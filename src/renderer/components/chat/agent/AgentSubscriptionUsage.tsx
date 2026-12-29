@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import { ChartPie, RefreshCw } from 'lucide-react'
+import type PQueue from 'p-queue'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -99,11 +100,15 @@ function QuotaTooltipContent({
 export function AgentSubscriptionUsage({
   agentId,
   sessionId,
-  cacheKey
+  cacheKey,
+  instanceName,
+  queue
 }: {
   agentId: string
   sessionId?: string
   cacheKey?: string
+  instanceName?: string
+  queue?: PQueue
 }) {
   const { t, i18n } = useTranslation()
   const sessionIdRef = useRef(sessionId)
@@ -133,11 +138,14 @@ export function AgentSubscriptionUsage({
 
   const { data, error, isValidating, mutate } = useSWR<SubscriptionUsage>(
     ['local-agent/subscription-usage', agentId, cacheKey ?? ''],
-    () =>
-      ipcApi.request('ai.local_agents.subscription_usage', {
-        agentId,
-        ...(sessionIdRef.current && { sessionId: sessionIdRef.current })
-      }),
+    () => {
+      const read = () =>
+        ipcApi.request('ai.local_agents.subscription_usage', {
+          agentId,
+          ...(sessionIdRef.current && { sessionId: sessionIdRef.current })
+        })
+      return queue ? queue.add(read, { throwOnTimeout: true }) : read()
+    },
     {
       revalidateOnMount: true,
       revalidateOnFocus: !refreshing,
@@ -301,10 +309,14 @@ export function AgentSubscriptionUsage({
 
   return (
     <OverviewSection
-      title={t('agent.right_pane.info.subscription_quota')}
+      title={
+        instanceName && usage.status === 'available' && usage.accountEmail
+          ? `${instanceName} · ${usage.accountEmail}`
+          : (instanceName ?? t('agent.right_pane.info.subscription_quota'))
+      }
       icon={<ChartPie />}
       id="subscription"
-      autoExpand={unavailable}
+      autoExpand={!!instanceName || unavailable}
       warning={unavailable}
       collapsedSummary={summary}
       badge={unavailable ? t('common.error') : count && count > 1 ? count : undefined}

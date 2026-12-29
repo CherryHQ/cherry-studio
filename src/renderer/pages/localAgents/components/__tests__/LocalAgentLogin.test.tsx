@@ -516,6 +516,23 @@ describe('external authentication', () => {
     expect(screen.queryByRole('button', { name: '登录' })).not.toBeInTheDocument()
   })
 
+  it('keeps a wrapped Antigravity login separate from an identical sibling launch', () => {
+    const runtime = { ...config, presetId: 'antigravity-acp', executableOverride: '/work/agy', args: ['acp'] }
+    const wrapped = {
+      ...props,
+      config: runtime,
+      authMethods: [{ id: 'oauth-personal', name: 'Google', type: 'agent' as const }]
+    }
+    const work = { id: 'work', localRuntime: { ...runtime, providerId: 'work-provider' } }
+    const personal = { id: 'personal', localRuntime: { ...runtime, providerId: 'personal-provider' } }
+    const { rerender } = render(<LocalAgentLogin {...wrapped} agent={work} freshCatalog={{ models: [] }} />)
+    expect(screen.getByRole('button', { name: '已登录' })).toBeVisible()
+    rerender(<LocalAgentLogin {...wrapped} agent={personal} modelsLoading />)
+    expect(screen.getByRole('status')).toHaveTextContent('加载中')
+    rerender(<LocalAgentLogin {...wrapped} agent={work} modelsLoading />)
+    expect(screen.getByRole('button', { name: '已登录' })).toBeVisible()
+  })
+
   it('reuses cached Antigravity signed-in status when revisiting while models refresh, and flips if auth fails', () => {
     const antigravityProps = {
       ...props,

@@ -36,6 +36,7 @@ import {
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AgentContextUsageSummary } from '@renderer/components/chat/agent/AgentContextUsageSummary'
+import { AgentSubscriptionUsage } from '@renderer/components/chat/agent/AgentSubscriptionUsage'
 import { ContextUsageMeter } from '@renderer/components/chat/contextUsage'
 import { KeyedMessageActivityStore } from '@renderer/components/chat/messages/hooks/useMessageActivityState'
 import MessageList from '@renderer/components/chat/messages/MessageList'
@@ -178,7 +179,6 @@ import {
   AgentSessionDetailsSections
 } from './AgentSessionDetailsSections'
 import { AgentShellFlowView, AgentWorkflowPendingView } from './AgentShellFlowView'
-import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
   AgentWorkbenchProvider,

@@ -115,6 +115,21 @@ function webviewCredentials(url: string) {
 const basic = (username?: string, password?: string) =>
   `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
 
+it('keeps the OpenCode process and pairing URL private to its owner until archive stops it', async () => {
+  const launch = { ...config, presetId: 'opencode' as const }
+  const first = await service.start(launch, 'primary')
+  await expect(service.openUrl('opencode', 'sibling')).rejects.toThrow()
+  await expect(service.start(launch, 'sibling')).rejects.toThrow()
+  await service.stopForAgent('sibling')
+  expect(await service.openUrl('opencode', 'primary')).toContain('/auth/connect/')
+  await service.stopForAgent('primary')
+  expect(service.isRunning('opencode')).toBe(false)
+  await expect(fetch(first.url!)).rejects.toThrow()
+  await expect(service.openUrl('opencode', 'sibling')).rejects.toThrow()
+  await service.start(launch, 'sibling')
+  await expect(service.openUrl('opencode', 'primary')).rejects.toThrow()
+})
+
 it('protects the opencode server with a generated password when the user configured none', async () => {
   const status = await service.start({ ...config, presetId: 'opencode' })
   expect((await fetch(status.url!)).status).toBe(401)

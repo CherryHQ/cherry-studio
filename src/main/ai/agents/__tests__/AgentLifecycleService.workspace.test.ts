@@ -15,6 +15,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { agentService } from '@data/services/AgentService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -144,6 +145,58 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         .run()
     }
   })
+
+  it('stops the archived agent’s WebUI before returning to the directory', async () => {
+    agentService.createAgentWithId('primary', {
+      name: 'OpenCode',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'opencode', enabled: true }
+    })
+    const stopForAgent = vi.mocked(application.get('LocalAgentWebUiService').stopForAgent).mockClear()
+    await lifecycle.archiveAgent('primary', { archiveSessions: true })
+    expect(stopForAgent).toHaveBeenCalledExactlyOnceWith('primary')
+  })
+
+  it.each(['hermes', 'openclaw', 'deepseek-harness', 'codebuddy-code'])(
+    'stops %s on archive according to process ownership',
+    async (presetId) => {
+      for (const id of ['first', 'second']) {
+        agentService.createAgentWithId(id, {
+          name: id,
+          type: 'local',
+          model: null,
+          localRuntime: { presetId, enabled: true }
+        })
+      }
+      const stop = vi
+        .mocked(
+          presetId === 'hermes'
+            ? application.get('HermesDashboardService').stop
+            : presetId === 'openclaw'
+              ? application.get('OpenClawService').stopGateway
+              : presetId === 'deepseek-harness'
+                ? application.get('DeepSeekHarnessService').stop
+                : application.get('CodeBuddyWebUiService').stopForAgent
+        )
+        .mockClear()
+      await lifecycle.archiveAgent('first', { archiveSessions: true })
+      if (presetId === 'codebuddy-code') expect(stop).toHaveBeenCalledExactlyOnceWith('first')
+      else expect(stop).not.toHaveBeenCalled()
+      stop.mockClear()
+      await lifecycle.archiveAgent('second', { archiveSessions: true })
+      expect(stop).toHaveBeenCalledTimes(1)
+      stop.mockClear()
+      agentService.createAgentWithId('last', {
+        name: 'last',
+        type: 'local',
+        model: null,
+        localRuntime: { presetId, enabled: true }
+      })
+      await lifecycle.deleteActiveAgentPermanently('last', true)
+      expect(stop).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('rejects a same-workspace request once the conversation has messages', async () => {
     insertAgentSessionMessages(dbh.db, {

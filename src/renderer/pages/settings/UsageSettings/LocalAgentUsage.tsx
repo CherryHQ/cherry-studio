@@ -1,14 +1,20 @@
 import { debounce } from 'es-toolkit/compat'
 import { Bot, ChevronDown, CircleAlert } from 'lucide-react'
+import PQueue from 'p-queue'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, EmptyState, SegmentedControl, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { AgentSubscriptionUsage } from '@renderer/components/chat/agent/AgentSubscriptionUsage'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useDataChange } from '@renderer/data/hooks/useDataChange'
+import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { ipcApi } from '@renderer/ipc'
 import { formatCompactNumber, formatCompactNumberWithTitle } from '@renderer/utils/number'
 import { cn } from '@renderer/utils/style'
+import { supportsPresetSubscriptionUsage } from '@shared/ai/localAgent'
 import type { LocalAgentUsageAgentSummary, LocalAgentUsageQuery } from '@shared/ai/localAgentUsage'
 
 import { type BoundedTimeRange, displayModelId } from './usageAnalytics'
@@ -635,6 +641,13 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
 export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
   const { t } = useTranslation()
   const [view, setView] = useState<LocalUsageView>('summary')
+  const { agents } = useAgents()
+  const [queue] = useState(() => new PQueue({ concurrency: 2 }))
+  const { data: negotiated } = useSWR(
+    'local-agent/negotiated-usage-sessions',
+    () => ipcApi.request('ai.local_agents.negotiated_usage_sessions'),
+    { shouldRetryOnError: false }
+  )
   return (
     <UsageSection>
       <UsageSectionHeader>
@@ -655,6 +668,25 @@ export function LocalAgentUsage({ range }: { range: BoundedTimeRange }) {
           ]}
         />
       </UsageSectionHeader>
+      <div className="space-y-2 empty:hidden">
+        {agents.map(({ id, name, localRuntime }) => {
+          if (!localRuntime?.enabled || localRuntime.sourceModelViaGateway) return null
+          const { providerId, providerCatalogFingerprint, nativeModel } = localRuntime
+          const declared = supportsPresetSubscriptionUsage(localRuntime)
+          const session = !declared && negotiated?.find((item) => item.agentId === id && item.providerId === providerId)
+          if (!declared && !session) return null
+          return (
+            <AgentSubscriptionUsage
+              key={id}
+              agentId={id}
+              sessionId={session ? session.sessionId : undefined}
+              cacheKey={JSON.stringify([providerId, providerCatalogFingerprint, nativeModel])}
+              instanceName={name}
+              queue={queue}
+            />
+          )
+        })}
+      </div>
       <UsagePanel>
         {view === 'summary' ? (
           <LocalAgentSummaryPanel key={`summary:${range.from}:${range.to}`} range={range} />

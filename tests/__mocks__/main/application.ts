@@ -146,7 +146,11 @@ export const defaultServiceInstances = {
     acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })),
     onLocalAgentEnabled: vi.fn()
   },
-  LocalAgentWebUiService: { isRunning: vi.fn(() => false), stop: vi.fn(async () => {}) },
+  LocalAgentWebUiService: {
+    isRunning: vi.fn(() => false),
+    stop: vi.fn(async () => {}),
+    stopForAgent: vi.fn(async () => {})
+  },
   OpenClawService: {
     isRunning: vi.fn(() => false),
     stopGateway: vi.fn(async () => ({ success: true }))
@@ -157,6 +161,7 @@ export const defaultServiceInstances = {
     stop: vi.fn(async () => {})
   },
   CodeBuddyWebUiService: {
+    stopForAgent: vi.fn(async () => {}),
     isRunning: vi.fn(() => false),
     getStatus: vi.fn(async () => ({ status: 'stopped' as const, owned: false })),
     stop: vi.fn(async () => {})

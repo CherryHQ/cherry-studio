@@ -11,7 +11,8 @@ export const codeCliHandlers: IpcHandlersFor<typeof codeCliRequestSchemas> = {
   },
   'code_cli.read_config': async (input) => {
     // Non-ENOENT read errors propagate to the router's error model by design.
-    return { files: await application.get('CodeCliService').readConfigFiles(input.targets) }
+    const service = application.get('CodeCliService')
+    return { files: await service.readAgentConfigFiles(input) }
   },
   'code_cli.write_config': async (input) => {
     try {

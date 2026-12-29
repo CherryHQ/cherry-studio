@@ -51,7 +51,7 @@ const logger = loggerService.withContext('ipc/ai')
 function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   draft: T,
   agentId?: string
-): T & { account?: LocalAgentAccount } {
+): T & { account?: LocalAgentAccount; providerId?: string } {
   if (!agentId) return draft
   const saved = agentProviderService.getBinding(agentId)
   if (
@@ -65,7 +65,12 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   )
     return draft
 
-  return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
+  return {
+    ...draft,
+    env: resolveLocalAgentCredentials(saved).env,
+    account: saved.account,
+    providerId: saved.providerId
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -341,23 +346,36 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
   },
   'ai.local_agents.detect': detectLocalAgents,
-  'ai.local_agents.web_start': ({ agentId, ...config }) =>
-    application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.web_stop': ({ presetId }) => application.get('LocalAgentWebUiService').stop(presetId),
-  'ai.local_agents.web_open': ({ presetId }) => application.get('LocalAgentWebUiService').openUrl(presetId),
-  'ai.codebuddy_web.status': () => application.get('CodeBuddyWebUiService').getStatus(),
-  'ai.codebuddy_web.start': ({ agentId, ...config }) =>
-    application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId)),
-  'ai.codebuddy_web.stop': () => application.get('CodeBuddyWebUiService').stop(),
+  'ai.local_agents.web_start': async ({ agentId, ...config }) => {
+    if (agentId && !agentService.agentExists(agentId)) throw new Error('Local agent is unavailable')
+    return application.get('LocalAgentWebUiService').start(resolveLocalAgentRequest(config, agentId), agentId)
+  },
+  'ai.local_agents.web_stop': ({ presetId, agentId }) =>
+    application.get('LocalAgentWebUiService').stop(presetId, agentId),
+  'ai.local_agents.web_open': ({ presetId, agentId }) =>
+    application.get('LocalAgentWebUiService').openUrl(presetId, agentId),
+  'ai.codebuddy_web.status': ({ agentId }) => application.get('CodeBuddyWebUiService').getStatus(agentId),
+  'ai.codebuddy_web.start': async ({ agentId, ...config }) => {
+    if (agentId && !agentService.agentExists(agentId)) throw new Error('Local agent is unavailable')
+    return application.get('CodeBuddyWebUiService').start(resolveLocalAgentRequest(config, agentId), agentId)
+  },
+  'ai.codebuddy_web.open': ({ agentId }) => application.get('CodeBuddyWebUiService').openUrl(agentId),
+  'ai.codebuddy_web.stop': ({ agentId }) => application.get('CodeBuddyWebUiService').stopForAgent(agentId),
   'ai.local_agents.open_terminal': ({ agentId, ...config }) =>
     openLocalAgentTerminal(resolveLocalAgentRequest(config, agentId)),
-  'ai.local_agents.check': async ({ agentId, ...config }) => {
+  'ai.local_agents.check': async ({ agentId, includeVersion, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
-    const resolved = resolveLocalAgentRequest(config, agentId)
-    const result = await checkLocalAgent(resolved)
-    if (!result.ok) invalidateLocalAgentCapabilities(resolved)
+    const runtime = resolveLocalAgentRequest(config, agentId)
+    const result = await checkLocalAgent(runtime)
+    if (!result.ok) invalidateLocalAgentCapabilities(runtime)
     if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
-    return result
+    if (!includeVersion || !runtime.executableOverride || !result.ok || result.protocolInfo?.agent?.version)
+      return result
+    const version = await application
+      .get('LocalAgentInstallService')
+      .getOverrideVersion(runtime.executableOverride, runtime.env)
+      .catch(() => undefined)
+    return { ...result, version }
   },
   'ai.local_agents.models': async ({ agentId, ...config }) => {
     if (agentId) application.get('LocalAgentAuthService').invalidateAgentSubscriptionUsage(agentId)
@@ -366,6 +384,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (agentId) application.get('AgentSessionRuntimeService').refreshIdleLocalSessionsForAgent(agentId)
     return catalog
   },
+  'ai.local_agents.negotiated_usage_sessions': async () =>
+    application.get('AgentSessionRuntimeService').listNegotiatedUsageSessions(),
   'ai.local_agents.subscription_usage': ({ agentId, sessionId, force }) =>
     application.get('LocalAgentAuthService').readSubscriptionUsage(agentId, sessionId, { force }),
   'ai.local_agents.read_account': ({ agentId, ...config }) =>

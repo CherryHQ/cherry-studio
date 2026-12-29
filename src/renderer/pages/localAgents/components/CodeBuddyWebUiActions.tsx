@@ -15,10 +15,12 @@ const logger = loggerService.withContext('CodeBuddyWebUiActions')
 export function CodeBuddyWebUiActions({
   config,
   agentId,
+  secondary,
   disabled
 }: {
   config: LocalAgentConfiguration
   agentId?: string
+  secondary?: boolean
   disabled: boolean
 }) {
   const { t } = useTranslation()
@@ -26,15 +28,18 @@ export function CodeBuddyWebUiActions({
   const status = useSharedCacheValue('feature.codebuddy.web_ui.status')
   const [pending, setPending] = useState(false)
   useEffect(() => {
-    void ipcApi.request('ai.codebuddy_web.status').catch((error) => {
+    if (secondary) return
+    void ipcApi.request('ai.codebuddy_web.status', { agentId }).catch((error) => {
       logger.warn('Failed to read CodeBuddy WebUI status', error as Error)
     })
-  }, [])
+  }, [agentId, secondary])
+  const managed = status?.owned || status?.status === 'starting'
+  if (managed ? status.agentId !== agentId : secondary) return null
   const open = (url: string) => {
     const target = new URL(url)
     target.searchParams.set('cherry_navigation_revision', String(Date.now()))
     openSmartMiniApp({
-      appId: 'codebuddy-web',
+      appId: `codebuddy-web-${agentId ?? 'default'}`,
       name: 'WorkBuddy Code',
       url: target.toString(),
       logo: cliTabIcon('codebuddy-code')
@@ -44,7 +49,7 @@ export function CodeBuddyWebUiActions({
     if (pending) return
     setPending(true)
     try {
-      if (stop) await ipcApi.request('ai.codebuddy_web.stop')
+      if (stop) await ipcApi.request('ai.codebuddy_web.stop', { agentId })
       else await ipcApi.request('ai.codebuddy_web.start', { ...config, ...(agentId && { agentId }) })
     } catch {
       toast.error(t(stop ? 'code.web_ui.stop_failed' : 'code.launch.error'))
@@ -62,7 +67,10 @@ export function CodeBuddyWebUiActions({
       onStart={() => void run(false)}
       onStop={status?.owned ? () => void run(true) : undefined}
       onOpen={() => {
-        if (status?.url) open(status.url)
+        ipcApi
+          .request('ai.codebuddy_web.open', { agentId })
+          .then(open)
+          .catch(() => toast.error(t('code.launch.error')))
       }}
     />
   )

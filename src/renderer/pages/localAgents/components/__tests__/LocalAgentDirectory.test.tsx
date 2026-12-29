@@ -42,7 +42,7 @@ function publishAgent(agent: AgentEntity) {
   MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
 }
 
-const navigation = vi.hoisted(() => ({ search: { id: 'claude' }, navigate: vi.fn() }))
+const navigation = vi.hoisted(() => ({ search: { id: 'claude' } as { id?: string; tool?: string }, navigate: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => navigation.search,
   useNavigate: () => navigation.navigate
@@ -81,6 +81,164 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('local agent settings navigation', () => {
+  it('adds an unconfigured sibling, renames it and archives only that instance', async () => {
+    const user = userEvent.setup()
+    const personal = localAgent('Personal', { presetId: 'claude', env: { CLAUDE_CONFIG_DIR: '/personal' } }, 'first')
+    const work = localAgent('Claude Code 2', { presetId: 'claude', enabled: false }, 'second')
+    publishAgent(personal)
+    const request = vi.mocked(ipcApi.request)
+    const respond = request.getMockImplementation()!
+    const publishBoth = () =>
+      MockUseDataApiUtils.mockQueryData('/agents', { items: [personal, { ...work }], total: 2, page: 1 })
+    request.mockImplementation(async (...args) => {
+      if (args[0] === 'ai.agent.create') {
+        publishBoth()
+        return work
+      }
+      if (args[0] === 'ai.local_agents.update_settings') {
+        work.name = 'Work'
+        publishBoth()
+        return work
+      }
+      if (args[0] === 'ai.agent.delete') {
+        publishAgent(personal)
+        return { deleted: true, deletedSessionIds: [] }
+      }
+      return respond(...args)
+    })
+    render(<LocalAgentDirectory />)
+    expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Personal · 更多' }))
+    await user.click(await screen.findByRole('menuitem', { name: '添加实例' }))
+    expect(await screen.findByRole('heading', { name: 'Claude Code 2' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.agent.create', {
+      name: 'Claude Code 2',
+      type: 'local',
+      model: null,
+      newLocalInstance: true,
+      localRuntime: { presetId: 'claude', enabled: false, args: [], env: {} }
+    })
+    expect(screen.getByRole('switch')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: '高级设置' }))
+    const name = screen.getByDisplayValue('Claude Code 2')
+    await user.clear(name)
+    await user.type(name, 'Work')
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.local_agents.update_settings', {
+      agentId: work.id,
+      name: 'Work',
+      settings: {}
+    })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+    await user.click(screen.getByRole('button', { name: 'Work · 更多' }))
+    await user.click(await screen.findByRole('menuitem', { name: '删除' }))
+    expect(await screen.findByRole('heading', { name: 'Personal' })).toBeVisible()
+    expect(request).toHaveBeenCalledWith('ai.agent.delete', { agentId: work.id, deleteSessions: true })
+    expect(screen.queryByRole('button', { name: 'Work · 更多' })).toBeNull()
+  })
+
+  it.each([
+    ['codex', 'openai-codex'],
+    ['goose', undefined]
+  ] as const)('keeps the %s shortcut and navigation identity for the primary only', async (presetId, tool) => {
+    const first = localAgent('Personal', { presetId }, 'first')
+    const second = localAgent('Work', { presetId }, 'second')
+    second.createdAt = '2026-12-01'
+    navigation.search = { id: 'second' }
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [second, first], total: 2, page: 1 })
+    const menu = vi.fn(() => [])
+    render(<LocalAgentDirectory getRowMenuItems={menu} />)
+    expect(menu).toHaveBeenCalledWith(presetId, tool, 'Personal')
+    expect(menu).toHaveBeenCalledWith('second', undefined, 'Work')
+    await userEvent.click(screen.getByRole('button', { name: /^Personal · (?!更多)/ }))
+    await waitFor(() => expect(navigation.search.id).toBe(presetId))
+  })
+
+  it('resolves preset links independently of list order and discards a dirty draft before switching siblings', async () => {
+    const user = userEvent.setup()
+    const first = localAgent('Personal', { presetId: 'codex', executableOverride: '/personal/codex' }, 'first')
+    const second = localAgent(
+      'Work',
+      { presetId: 'codex', executableOverride: '/work/codex', env: { CODEX_HOME: '/work' } },
+      'second'
+    )
+    second.createdAt = '2026-12-01'
+    navigation.search = { id: 'codex' }
+    mockPreferenceState.set('feature.code_cli.agent_order', ['second', 'codex'])
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [second, first], total: 2, page: 1 })
+    const actualCache = await vi.importActual<{ usePersistCache: typeof usePersistCache }>('@data/hooks/useCache')
+    await vi.mocked(usePersistCache).withImplementation(actualCache.usePersistCache, async () => {
+      const { rerender } = render(<LocalAgentDirectory />)
+      const orderedRows = screen.getAllByRole('button', { name: /^(Work|Personal) · 更多$/ })
+      expect(orderedRows.map((row) => row.getAttribute('aria-label'))).toEqual(['Work · 更多', 'Personal · 更多'])
+      expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible()
+      await user.click(screen.getByRole('button', { name: '高级设置' }))
+      await user.type(screen.getByDisplayValue('/personal/codex'), '-draft')
+      navigation.search = { id: second.id }
+      rerender(<LocalAgentDirectory />)
+      await user.click(await screen.findByRole('button', { name: '放弃修改' }))
+      expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+      await waitFor(() =>
+        expect(ipcApi.request).toHaveBeenCalledWith(
+          'ai.local_agents.models',
+          expect.objectContaining({
+            agentId: 'second',
+            executableOverride: '/work/codex',
+            env: { CODEX_HOME: '/work' }
+          })
+        )
+      )
+      await user.click(screen.getByRole('button', { name: '高级设置' }))
+      expect(screen.getByDisplayValue('/work/codex')).toBeVisible()
+      expect(screen.queryByDisplayValue('/personal/codex-draft')).toBeNull()
+    })
+  })
+
+  it('clears wrapper feedback on a legacy tool link and disables only the selected sibling', async () => {
+    const personal = localAgent('Personal', { presetId: 'codex', executableOverride: '/personal/codex' }, 'personal')
+    const work = localAgent('Work', { presetId: 'codex', executableOverride: '/work/codex', enabled: false }, 'work')
+    work.createdAt = '2026-12-01'
+    navigation.search = { id: work.id }
+    const publish = () => MockUseDataApiUtils.mockQueryData('/agents', { items: [personal, work], total: 2, page: 1 })
+    publish()
+    const request = vi.mocked(ipcApi.request)
+    const respond = request.getMockImplementation()!
+    request.mockImplementation(async (...args) => {
+      if (args[0] === 'ai.local_agents.check') return { ok: true, status: 'ready', version: '2.3.4' }
+      if (args[0] === 'ai.local_agents.update_settings') {
+        personal.localRuntime = { ...personal.localRuntime!, enabled: false }
+        publish()
+        return personal
+      }
+      return respond(...args)
+    })
+    const { rerender } = render(<LocalAgentDirectory />)
+    fireEvent.click(screen.getByRole('button', { name: '检查连接' }))
+    expect(await screen.findByText('v2.3.4')).toBeVisible()
+    expect(request).toHaveBeenCalledWith(
+      'ai.local_agents.check',
+      expect.objectContaining({
+        agentId: work.id,
+        executableOverride: '/work/codex',
+        includeVersion: true
+      })
+    )
+    navigation.search = { tool: 'openai-codex' }
+    rerender(<LocalAgentDirectory />)
+    expect(await screen.findByRole('heading', { name: 'Personal' })).toBeVisible()
+    expect(screen.queryByText('v2.3.4')).toBeNull()
+    fireEvent.click(screen.getByRole('switch'))
+    await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked())
+    expect(request).toHaveBeenCalledWith('ai.local_agents.update_settings', {
+      agentId: personal.id,
+      name: personal.name,
+      settings: { enabled: false }
+    })
+    expect(request).not.toHaveBeenCalledWith('ai.agent.delete', expect.anything())
+    expect(screen.getByRole('button', { name: 'Work · 更多' })).toBeVisible()
+  })
+
   it('keeps the Codex model list in place when switching models and skips saving the current choice', async ({
     onTestFinished
   }) => {
@@ -487,8 +645,30 @@ describe('local agent settings navigation', () => {
       return { models: [] }
     })
     render(<LocalAgentDirectory />)
-    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('ai.codebuddy_web.status'))
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('ai.codebuddy_web.status', { agentId: undefined }))
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('offers an external CodeBuddy WebUI only on the primary instance', async () => {
+    const presetId = 'codebuddy-code'
+    navigation.search = { id: presetId }
+    const primary = localAgent('Personal', { presetId }, 'new')
+    const secondary = localAgent('Work', { presetId }, 'second')
+    secondary.createdAt = '2026-12-01'
+    MockUseDataApiUtils.mockQueryData('/agents', { items: [primary, secondary], total: 2, page: 1 })
+    MockUseCacheUtils.setSharedCacheValue('feature.codebuddy.web_ui.status', { status: 'running', owned: false })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
+      if (route === 'ai.codebuddy_web.open') return 'http://127.0.0.1:54321/'
+      return { models: [] }
+    })
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('button', { name: '打开 WebUI' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.codebuddy_web.open', { agentId: primary.id })
+    expect(screen.queryByRole('button', { name: '停止服务' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Work · (?!更多)/ }))
+    expect(await screen.findByRole('heading', { name: 'Work' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '打开 WebUI' })).toBeNull()
   })
 
   it.each(['opencode', 'codebuddy-code'])(
@@ -501,7 +681,7 @@ describe('local agent settings navigation', () => {
       vi.mocked(ipcApi.request).mockImplementation(async (method) => {
         if (method === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
         if (method === route) return { status: 'running', owned: true, url }
-        if (method === 'ai.local_agents.web_open') return url
+        if (method === 'ai.local_agents.web_open' || method === 'ai.codebuddy_web.open') return url
         return { models: [] }
       })
       const { rerender } = render(<LocalAgentDirectory />)
@@ -512,13 +692,13 @@ describe('local agent settings navigation', () => {
       ).toBe(false)
       if (presetId === 'opencode')
         MockUseCacheUtils.setSharedCacheValue('feature.local_agent.web_ui.status', {
-          opencode: { status: 'running', url }
+          opencode: { status: 'running', agentId: 'test-local' }
         })
       else
         MockUseCacheUtils.setSharedCacheValue('feature.codebuddy.web_ui.status', {
           status: 'running',
           owned: true,
-          url
+          agentId: 'test-local'
         })
       rerender(<LocalAgentDirectory />)
       await userEvent.click(await screen.findByRole('button', { name: '打开 WebUI' }))
@@ -526,6 +706,55 @@ describe('local agent settings navigation', () => {
       expect(vi.mocked(ipcApi.request).mock.calls.filter(([method]) => method === route)).toHaveLength(1)
     }
   )
+
+  it.each(['opencode', 'codebuddy-code'])(
+    'keeps %s controls on the running sibling after restore',
+    async (presetId) => {
+      const restored = localAgent('Personal', { presetId }, 'first')
+      const owner = localAgent('Work', { presetId }, 'second')
+      owner.createdAt = '2026-12-01'
+      navigation.search = { id: presetId }
+      MockUseDataApiUtils.mockQueryData('/agents', { items: [owner, restored], total: 2, page: 1 })
+      if (presetId === 'opencode')
+        MockUseCacheUtils.setSharedCacheValue('feature.local_agent.web_ui.status', {
+          opencode: { status: 'running', agentId: owner.id }
+        })
+      else
+        MockUseCacheUtils.setSharedCacheValue('feature.codebuddy.web_ui.status', {
+          status: 'running',
+          owned: true,
+          agentId: owner.id
+        })
+      vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+        route === 'ai.local_agents.detect' ? ([{ presetId, path: '/test/cli' }] as never) : { models: [] }
+      )
+      render(<LocalAgentDirectory />)
+      expect(await screen.findByRole('heading', { name: 'Personal' })).toBeVisible()
+      expect(screen.queryByRole('button', { name: '打开 WebUI' })).toBeNull()
+      expect(screen.queryByRole('button', { name: '启动服务' })).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /^Work · (?!更多)/ }))
+      expect(await screen.findByRole('button', { name: '打开 WebUI' })).toBeEnabled()
+      await userEvent.click(screen.getByRole('button', { name: '停止服务' }))
+      expect(ipcApi.request).toHaveBeenCalledWith(
+        presetId === 'opencode' ? 'ai.local_agents.web_stop' : 'ai.codebuddy_web.stop',
+        expect.objectContaining({ agentId: owner.id })
+      )
+    }
+  )
+
+  it('does not offer another instance’s running OpenCode WebUI to the new primary', async () => {
+    navigation.search = { id: 'opencode' }
+    publishAgent(localAgent('Sibling', { presetId: 'opencode' }, 'sibling'))
+    MockUseCacheUtils.setSharedCacheValue('feature.local_agent.web_ui.status', {
+      opencode: { status: 'running', agentId: 'archived' }
+    })
+    vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+      route === 'ai.local_agents.detect' ? ([{ presetId: 'opencode', path: '/test/cli' }] as never) : { models: [] }
+    )
+    render(<LocalAgentDirectory />)
+    await screen.findByRole('switch', { name: '启用此智能体' })
+    expect(screen.queryByRole('button', { name: '打开 WebUI' })).toBeNull()
+  })
 
   it.each(['opencode', 'codebuddy-code'])('reports a stop failure accurately for %s WebUI', async (presetId) => {
     navigation.search = { id: presetId }
@@ -1144,57 +1373,45 @@ describe('local agent settings navigation', () => {
     expect(toggle).toBeChecked()
   })
 
-  it.each([
-    ['opencode', 'ai.local_agents.web_stop', false],
-    ['codebuddy-code', 'ai.codebuddy_web.stop', false],
-    ['hermes', 'hermes_dashboard.stop', false],
-    ['deepseek-harness', 'deepseek_harness.stop', false],
-    ['claude', undefined, false],
-    ['opencode', 'ai.local_agents.web_stop', true],
-    ['hermes', 'hermes_dashboard.stop', true],
-    ['deepseek-harness', 'deepseek_harness.stop', true]
-  ] as const)('stops WebUI after disabling %s via %s (stop fails=%s)', async (presetId, stopRoute, fails) => {
-    navigation.search = { id: presetId }
-    let agent = localAgent(presetId, { presetId })
-    publishAgent(agent)
-    const stops: unknown[][] = []
-    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
-      if (route === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
-      if (route === 'ai.agent.delete') {
-        expect(input).toEqual({ agentId: agent.id, deleteSessions: true })
-        agent = { ...agent, deletedAt: new Date().toISOString() }
-        publishAgent(agent)
-        return { deleted: true, deletedSessionIds: ['test-session'] }
-      }
-      if (
-        route === 'ai.local_agents.web_stop' ||
-        route === 'ai.codebuddy_web.stop' ||
-        route === 'hermes_dashboard.stop' ||
-        route === 'deepseek_harness.stop'
-      ) {
-        expect(agent.deletedAt).toBeDefined()
-        stops.push(input ? [route, input] : [route])
-        if (fails && route !== 'hermes_dashboard.stop' && route !== 'deepseek_harness.stop')
-          throw new Error('stop failed')
-        return { success: !fails, message: 'stop failed' }
-      }
-      return { models: [] }
-    })
-    render(<LocalAgentDirectory />)
-    await userEvent.click(await screen.findByRole('switch', { name: '启用此智能体' }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
-    expect(screen.getByRole('switch', { name: '启用此智能体' })).not.toBeChecked()
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: `停用 ${presetId} 并归档其对话？`,
-        okText: '停用并归档'
+  it.each(['opencode', 'codebuddy-code', 'hermes', 'deepseek-harness', 'claude'])(
+    'delegates %s teardown to archive',
+    async (presetId) => {
+      navigation.search = { id: presetId }
+      let agent = localAgent(presetId, { presetId })
+      publishAgent(agent)
+      const stops: unknown[][] = []
+      vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
+        if (route === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
+        if (route === 'ai.agent.delete') {
+          expect(input).toEqual({ agentId: agent.id, deleteSessions: true })
+          agent = { ...agent, deletedAt: new Date().toISOString() }
+          publishAgent(agent)
+          return { deleted: true, deletedSessionIds: ['test-session'] }
+        }
+        if (
+          route === 'ai.local_agents.web_stop' ||
+          route === 'ai.codebuddy_web.stop' ||
+          route === 'hermes_dashboard.stop' ||
+          route === 'deepseek_harness.stop'
+        ) {
+          expect(agent.deletedAt).toBeDefined()
+          stops.push(input ? [route, input] : [route])
+        }
+        return { models: [] }
       })
-    )
-    expect(stops).toEqual(
-      stopRoute ? [stopRoute === 'ai.local_agents.web_stop' ? [stopRoute, { presetId }] : [stopRoute]] : []
-    )
-    if (fails) expect(screen.getByText('停止服务失败，请重试。')).toBeVisible()
-  })
+      render(<LocalAgentDirectory />)
+      await userEvent.click(await screen.findByRole('switch', { name: '启用此智能体' }))
+      await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
+      expect(screen.getByRole('switch', { name: '启用此智能体' })).not.toBeChecked()
+      expect(popup.confirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: `停用 ${presetId} 并归档其对话？`,
+          okText: '停用并归档'
+        })
+      )
+      expect(stops).toEqual([])
+    }
+  )
 
   it.each(['cancel', 'failure'])(
     'leaves an enabled agent unchanged when archiving does not complete (%s)',

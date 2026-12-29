@@ -193,6 +193,38 @@ it('starts an authenticated owned process when a recorded port belongs to anothe
   expect((await fetch(externalUrl)).ok).toBe(true)
 })
 
+it('keeps an external Web UI available when the preset gains an agent', async () => {
+  const url = await externalServer(titleExample)
+  const external = { status: 'running', owned: false, url }
+  expect(await service.getStatus(undefined)).toEqual(external)
+  expect(await service.getStatus('new')).toEqual(external)
+  expect(await service.openUrl('new')).toBe(url)
+  expect(await service.start(config, 'new')).toEqual(external)
+  await rm(path.join(home, 'ports.json'))
+  expect(await service.getStatus('other')).toMatchObject({ status: 'stopped', owned: false })
+  await expect(service.openUrl('new')).rejects.toThrow()
+})
+
+it('protects CodeBuddy startup, authenticated URLs and teardown from siblings', async () => {
+  const starting = service.start(config, 'work')
+  await expect(service.start(config, 'other')).rejects.toThrow('another agent')
+  await service.stopForAgent('other')
+  const started = await starting
+  expect(application.get('CacheService').getShared('feature.codebuddy.web_ui.status')).toEqual({
+    status: 'running',
+    owned: true,
+    agentId: 'work'
+  })
+  expect(await service.getStatus('work')).toMatchObject({ agentId: 'work', url: started.url })
+  expect(await service.getStatus('other')).toEqual({ status: 'stopped', owned: false })
+  await expect(service.start(config, 'other')).rejects.toThrow('another agent')
+  await expect(service.openUrl('other')).rejects.toThrow()
+  await service.stop('other')
+  expect(await service.openUrl('work')).toBe(started.url)
+  await service.stopForAgent('work')
+  expect(service.isRunning()).toBe(false)
+})
+
 it('cancels queued starts when stop is requested', async () => {
   const starts = [service.start(config), service.start(config)]
   const results = Promise.allSettled(starts)

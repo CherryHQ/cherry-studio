@@ -24,7 +24,8 @@ import {
   getLocalRuntimeCapabilities,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
-  type LocalAgentRuntime
+  type LocalAgentRuntime,
+  supportsPresetSubscriptionUsage
 } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { WindowId } from '@shared/ipc/types'
@@ -43,11 +44,13 @@ const STARTUP_PREWARM_DELAY_MS = 2_000
 const STARTUP_PREWARM_CONCURRENCY = 2
 const PREWARM_CACHE_KEY = 'local_agent.subscription_usage.prewarm_agents' as const
 
-type AvailableSubscriptionUsage = Extract<SubscriptionUsageResult, { status: 'available' }>
+type UsageSnapshot = SubscriptionUsageResult & { accountEmail?: string }
+type AvailableSubscriptionUsage = Extract<UsageSnapshot, { status: 'available' }>
 type CachedSubscriptionUsage = {
   owner: string
   agentId: string
-  result: SubscriptionUsageResult
+  store?: string
+  result: UsageSnapshot
   lastAvailable?: AvailableSubscriptionUsage
   updatedAt: number
   expiresAt: number
@@ -65,9 +68,27 @@ type AuthAttempt = {
   consent?: { id: string; resolve(decision: BrowserDecision): void }
 }
 
-function credentialOwner(config: LocalAgentConfiguration) {
-  // Native presets can share a login store across multiple Agent providers.
-  return config.presetId ?? config.executableOverride ?? 'custom-acp'
+function credentialOwner(config: LocalAgentConfiguration & { providerId?: string }) {
+  return config.providerId ?? config.presetId ?? config.executableOverride ?? 'custom-acp'
+}
+
+function nativeCredentialStore(config: LocalAgentConfiguration & { account?: LocalAgentAccount }) {
+  const preset = getLocalAgentPreset(config.presetId)
+  const method = [...(preset?.account?.methods ?? []), ...(preset?.auth?.methods ?? [])].find(
+    ({ id }) => id === config.account?.methodId
+  )
+  if (method?.form === 'api-key' || method?.form === 'cloud') return
+  // Cursor browser sign-in always selects the application-wide SDK credentials.
+  if (preset?.protocol === 'cursor' && method?.form === 'browser') return preset.id
+  if (
+    (config.presetId && config.executableOverride) ||
+    config.account?.profileRef ||
+    Object.keys(config.env).some(
+      (key) => isSensitiveKey(key) || /(^|_)(HOME|CONFIG_DIR|PROFILE|USERPROFILE|APPDATA)$/i.test(key)
+    )
+  )
+    return
+  return preset?.id ?? (config.executableOverride && `custom-acp:${config.executableOverride}`)
 }
 
 function accountId(status: RuntimeAccountResult | undefined) {
@@ -89,7 +110,15 @@ function subscriptionRouteKey(config: LocalAgentRuntime, activeModel?: string) {
     .map((key) => [key, config.env[key]])
   return createHash('sha256')
     .update(
-      JSON.stringify([config.providerId, config.account, config.sourceModelId, activeModel ?? config.nativeModel, env])
+      JSON.stringify([
+        config.providerId,
+        config.executableOverride,
+        config.args,
+        config.account,
+        config.sourceModelId,
+        activeModel ?? config.nativeModel,
+        env
+      ])
     )
     .digest('base64url')
 }
@@ -108,11 +137,12 @@ function redactAuthMessage(message: string, config: LocalAgentConfiguration, sec
 @DependsOn(['BinaryManager'])
 export class LocalAgentAuthService extends BaseService {
   private shutdown = new AbortController()
-  private readonly usageRequests = new Map<string, Promise<SubscriptionUsageResult>>()
+  private readonly usageRequests = new Map<string, Promise<UsageSnapshot>>()
   private readonly usageAbortControllers = new Map<string, UsageProbeAttempt>()
   private readonly usageCache = new Map<string, CachedSubscriptionUsage>()
+  private readonly storeGenerations = new Map<string, number>()
   private readonly accountGenerations = new Map<string, number>()
-  private readonly authInvalidated = new Set<string>()
+  private readonly authInvalidated = new Map<string, string | undefined>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
 
@@ -181,6 +211,7 @@ export class LocalAgentAuthService extends BaseService {
     this.pending.set(key, attempt)
     const work = (async () => {
       await this.run(senderId, requestId, config, { methodId, ...options }, attempt, controller.signal)
+      this.invalidateNativeStore(config)
       const account = await resolveLocalRuntimeAccount(config)
       const status = await account
         .readAccount?.(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]))
@@ -251,6 +282,7 @@ export class LocalAgentAuthService extends BaseService {
     this.pending.set(key, attempt)
     const work = (async () => {
       await logoutLocalAgent(config, controller.signal)
+      this.invalidateNativeStore(config)
       controller.signal.throwIfAborted()
       if (agentId && resolved) {
         const updated = agentService.updateAgent(
@@ -278,12 +310,16 @@ export class LocalAgentAuthService extends BaseService {
   }
 
   getAccountGeneration(config: LocalAgentConfiguration): number {
-    return this.accountGenerations.get(credentialOwner(config)) ?? 0
+    const store = nativeCredentialStore(config)
+    return (
+      (this.accountGenerations.get(credentialOwner(config)) ?? 0) +
+      (store ? (this.storeGenerations.get(store) ?? 0) : 0)
+    )
   }
 
   recordAuthenticationFailure(config: LocalAgentConfiguration): void {
     const owner = credentialOwner(config)
-    this.authInvalidated.add(owner)
+    this.authInvalidated.set(owner, nativeCredentialStore(config))
     this.bumpAccountGeneration(owner)
   }
 
@@ -298,6 +334,20 @@ export class LocalAgentAuthService extends BaseService {
   async readAccount(config: LocalAgentConfiguration): Promise<RuntimeAccountResult> {
     if (this.authInvalidated.has(credentialOwner(config))) return { status: 'signed-out' }
     return readLocalAgentAccount(config)
+  }
+
+  private invalidateNativeStore(config: LocalAgentConfiguration) {
+    const store = nativeCredentialStore(config)
+    if (!store) return
+    this.storeGenerations.set(store, (this.storeGenerations.get(store) ?? 0) + 1)
+    for (const [owner, failedStore] of this.authInvalidated) {
+      if (failedStore === store) this.authInvalidated.delete(owner)
+    }
+    for (const [key, entry] of this.usageCache) {
+      if (entry.store !== store) continue
+      this.usageCache.delete(key)
+      this.broadcastSubscriptionUsage(entry.agentId, { status: 'unavailable' })
+    }
   }
 
   private bumpAccountGeneration(owner: string) {
@@ -499,7 +549,7 @@ export class LocalAgentAuthService extends BaseService {
     agentId: string,
     sessionId?: string,
     options?: { force?: boolean }
-  ): Promise<SubscriptionUsageResult> {
+  ): Promise<UsageSnapshot> {
     const resolveBinding = () => {
       if (!agentService.agentExists(agentId)) return undefined
       if (!sessionId) {
@@ -515,11 +565,11 @@ export class LocalAgentAuthService extends BaseService {
     }
     const config = resolveBinding()
     if (!config || config.sourceModelViaGateway) return { status: 'unsupported' }
-    const sessionModel = () =>
-      sessionId
-        ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info?.activeModel?.id
-        : undefined
-    const activeModel = sessionModel()
+    const sessionInfo = () =>
+      sessionId ? application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId).info : undefined
+    const info = sessionInfo()
+    if (!supportsPresetSubscriptionUsage(config) && !info?.subscriptionUsage) return { status: 'unsupported' }
+    const activeModel = info?.activeModel?.id
     if (getLocalRuntimeCapabilities(config.presetId).requiresActiveModelForSubscriptionUsage && !activeModel)
       return { status: 'unsupported' }
     const runtime = activeModel ? { ...config, nativeModel: activeModel } : config
@@ -527,9 +577,11 @@ export class LocalAgentAuthService extends BaseService {
     if ([...this.pending.values()].some((attempt) => attempt.owner === owner) || this.shutdown.signal.aborted)
       return { status: 'unavailable' }
     const generation = this.accountGenerations.get(owner)
+    const store = nativeCredentialStore(config)
+    const storeGeneration = store && this.storeGenerations.get(store)
     const agentGeneration = this.agentGenerations.get(agentId) ?? 0
     const routeKey = subscriptionRouteKey(config, activeModel)
-    const key = JSON.stringify([routeKey, generation, agentGeneration])
+    const key = JSON.stringify([agentId, routeKey, generation, storeGeneration, agentGeneration])
     const existing = this.usageRequests.get(key)
     if (existing) return existing
 
@@ -548,12 +600,13 @@ export class LocalAgentAuthService extends BaseService {
     // still feed backoff and the last available snapshot.
     const cancellation = AbortSignal.any([this.shutdown.signal, controller.signal])
     const signal = AbortSignal.any([cancellation, deadline.signal])
-    const cacheOutcome = (result: SubscriptionUsageResult): SubscriptionUsageResult => {
+    const cacheOutcome = (result: UsageSnapshot): UsageSnapshot => {
       const settledAt = Date.now()
       const previous = this.usageCache.get(key)
       if (result.status === 'available') {
         this.usageCache.set(key, {
           owner,
+          store,
           agentId,
           result,
           lastAvailable: result,
@@ -568,6 +621,7 @@ export class LocalAgentAuthService extends BaseService {
       if (result.status === 'unsupported' || result.status === 'signed-out') {
         this.usageCache.set(key, {
           owner,
+          store,
           agentId,
           result,
           updatedAt: settledAt,
@@ -582,6 +636,7 @@ export class LocalAgentAuthService extends BaseService {
       const backoffMs = Math.min(FAILURE_BACKOFF_BASE_MS * 2 ** (failureStreak - 1), FAILURE_BACKOFF_MAX_MS)
       this.usageCache.set(key, {
         owner,
+        store,
         agentId,
         result,
         lastAvailable: previous?.lastAvailable,
@@ -592,20 +647,25 @@ export class LocalAgentAuthService extends BaseService {
       return !force && previous?.lastAvailable ? previous.lastAvailable : result
     }
 
-    const read = async (): Promise<SubscriptionUsageResult> => {
-      let result: SubscriptionUsageResult
+    const read = async (): Promise<UsageSnapshot> => {
+      let result: UsageSnapshot
       let accountVerification: 'ok' | 'mismatch' | 'inconclusive' = 'ok'
       try {
         const account = await resolveLocalRuntimeAccount(runtime)
         if (!account.readSubscriptionUsage) {
           result = { status: 'unsupported' }
         } else {
-          const expectedAccount = config.account?.accountId
+          let expectedAccount = config.account?.accountId
+          let email: string | undefined
           const verifyAccount = async (): Promise<'match' | 'mismatch' | 'inconclusive' | 'deadline'> => {
-            if (!expectedAccount) return 'match'
-            if (!account.readAccount) return 'mismatch'
-            const currentAccount = await account.readAccount(signal)
-            if (accountId(currentAccount) === expectedAccount) return 'match'
+            if (!account.readAccount) return expectedAccount ? 'mismatch' : 'match'
+            const currentAccount = await account.readAccount(signal).catch(() => undefined)
+            const identity = accountId(currentAccount)
+            expectedAccount ??= identity
+            if (identity === expectedAccount) {
+              email = currentAccount?.account?.email
+              return 'match'
+            }
             if (!currentAccount || currentAccount.status === 'unknown') {
               return deadline.signal.aborted && !cancellation.aborted ? 'deadline' : 'inconclusive'
             }
@@ -614,7 +674,8 @@ export class LocalAgentAuthService extends BaseService {
           const preCheck = await verifyAccount()
           if (preCheck === 'match') {
             result = await account.readSubscriptionUsage(signal)
-            const postCheck = await verifyAccount()
+            const postCheck = expectedAccount ? await verifyAccount() : 'match'
+            if (result.status === 'available' && email) result = { ...result, accountEmail: email }
             if (postCheck !== 'match') {
               if (postCheck === 'mismatch' || postCheck === 'inconclusive') accountVerification = postCheck
               result = { status: 'unavailable' }
@@ -630,15 +691,18 @@ export class LocalAgentAuthService extends BaseService {
       if (
         cancellation.aborted ||
         generation !== this.accountGenerations.get(owner) ||
+        (store && storeGeneration !== this.storeGenerations.get(store)) ||
         agentGeneration !== (this.agentGenerations.get(agentId) ?? 0)
       ) {
         return { status: 'unavailable' }
       }
       const current = resolveBinding()
-      const currentModel = current ? sessionModel() : undefined
+      const currentInfo = current ? sessionInfo() : undefined
+      const currentModel = currentInfo?.activeModel?.id
       if (
         !current ||
         current.sourceModelViaGateway ||
+        (!supportsPresetSubscriptionUsage(current) && !currentInfo?.subscriptionUsage) ||
         (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
         subscriptionRouteKey(current, currentModel) !== routeKey
       ) {

@@ -132,6 +132,13 @@ vi.mock('@data/services/AgentService', () => ({
   agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
 }))
 
+vi.mock('@data/services/AgentProviderService', () => ({
+  agentProviderService: {
+    getBindingTx: () => undefined,
+    hasActivePresetTx: () => false
+  }
+}))
+
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({
   sweepAgentOrphans: vi.fn(),
   reclaimPurgedRuntimeSessions: vi.fn()
@@ -239,6 +246,8 @@ vi.mock('@application', () => ({
           listActiveWork: () => [],
           drainInFlight: async () => ({ stragglerIds: [] })
         }
+      if (name === 'LocalAgentWebUiService') return { stopForAgent: async () => {} }
+      if (name === 'CodeBuddyWebUiService') return { stopForAgent: async () => {} }
       throw new Error(`Unexpected application.get(${name})`)
     }
   }

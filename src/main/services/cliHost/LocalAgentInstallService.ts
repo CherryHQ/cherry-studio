@@ -23,6 +23,7 @@ import { regionService } from '@main/services/RegionService'
 import { mergeBinaryExecutionEnv, mergePathPrefixes } from '@main/utils/binaryEnv'
 import { isManagedBinaryPath } from '@main/utils/binaryResolver'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment } from '@main/utils/env'
 import { CHINA_NPM_REGISTRY, CHINA_PIP_INDEXES, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
 import {
   createOutputTail,
@@ -36,6 +37,7 @@ import {
   LOCAL_CLI_AGENT_PRESETS,
   type LocalAgentPreset,
   type LocalCliAgentPreset,
+  type LocalAgentConfiguration,
   type LocalAgentInstallResult,
   type LocalAgentUninstallComponent,
   type LocalAgentUninstallResult
@@ -459,7 +461,7 @@ export class LocalAgentInstallService extends BaseService {
     if (!preset) return
     if (this.failedAutoUpgradeVersions.get(presetId) === targetVersion) return
     if (this.removals.size || this.operations.has(preset.executable)) return
-    if (this.isPresetBusy([presetId])) {
+    if (isAgentHostRunning(presetId)) {
       logger.debug('Skipping auto-update while local agent host or session is active', { presetId, targetVersion })
       return
     }
@@ -477,6 +479,10 @@ export class LocalAgentInstallService extends BaseService {
         })
         return
       }
+      const idleSessions = await this.listIdleAgentSessionIds(
+        [presetId],
+        [{ executable: preset.executable, path: installed.detected.path }]
+      )
       if (
         (this.executableRevisions.get(preset.executable) ?? 0) !== revision ||
         this.abort.signal.aborted ||
@@ -485,7 +491,8 @@ export class LocalAgentInstallService extends BaseService {
         this.removals.size ||
         this.operations.has(preset.executable) ||
         !this.findEnabledAutoUpgradablePreset(presetId) ||
-        this.isPresetBusy([presetId])
+        isAgentHostRunning(presetId) ||
+        !idleSessions
       )
         return
       const result = await this.installTarget(preset, targetVersion, false)
@@ -698,7 +705,37 @@ export class LocalAgentInstallService extends BaseService {
     return systemOnly && installed.source === 'mise' ? { source: 'none' as const } : installed
   }
 
-  private listAgentSessionIds(presetIds: readonly string[]): string[] {
+  private async usesInstallation(
+    config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'env'>,
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<boolean> {
+    const override = config.executableOverride
+    if (!override) return true
+    const preset = LOCAL_CLI_AGENT_PRESETS.find(({ id }) => id === config.presetId)
+    if (components.some(({ executable }) => executable === preset?.terminalCli?.executable)) return true
+
+    const executable = path.isAbsolute(override)
+      ? override
+      : await findExecutableInEnv(override, {
+          env: mergeEnvironment(await getRawShellEnv(this.abort.signal), preset?.env, config.env),
+          signal: this.abort.signal
+        })
+    if (!executable) return false
+    const canonical = async (file: string) => {
+      const resolved = await resolveInstalledExecutable(file).catch(() => path.resolve(file))
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    }
+    const resolved = await canonical(executable)
+    for (const component of components) {
+      if (resolved === (await canonical(component.path))) return true
+    }
+    return false
+  }
+
+  private async listIdleAgentSessionIds(
+    presetIds: readonly string[],
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<string[] | undefined> {
     const targets = new Set(presetIds)
     const runtime = application.get('AgentSessionRuntimeService')
     const trackedIds = runtime.listTrackedSessionIds()
@@ -719,40 +756,45 @@ export class LocalAgentInstallService extends BaseService {
         .filter((agent) => agent.type === 'local')
         .map((agent) => [agent.id, agent])
     )
-    return trackedIds.filter((sessionId) => {
-      const connected = runtime.getConnectedLocalRuntime(sessionId)
-      if (connected) return targets.has(connected.presetId ?? '')
-      const agentId = agentIdBySessionId.get(sessionId)
-      const agent = agentId ? localAgentsById.get(agentId) : undefined
-      if (!agent) return false
-      const context = resolveLocalContext(sessionId)
-      const presetId = context
-        ? agentProviderService.getProviderConfiguration(context.providerId)?.presetId
-        : agent.localRuntime?.presetId
-      return targets.has(presetId ?? '')
-    })
+    const candidates: string[] = []
+    const affected: string[] = []
+    for (const sessionId of trackedIds) {
+      let provider: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'env'> | undefined =
+        runtime.getConnectedLocalRuntime(sessionId)
+      if (!provider) {
+        const agentId = agentIdBySessionId.get(sessionId)
+        const agent = agentId ? localAgentsById.get(agentId) : undefined
+        if (!agent) continue
+        const context = resolveLocalContext(sessionId)
+        provider = context ? agentProviderService.getProviderConfiguration(context.providerId) : agent.localRuntime
+      }
+      if (!provider?.presetId || !targets.has(provider.presetId)) continue
+      candidates.push(sessionId)
+      if (await this.usesInstallation(provider, components)) affected.push(sessionId)
+    }
+    // A wrapper may delegate to this installation. Check all candidates after resolving paths, but only close known users.
+    return candidates.some((id) => this.isSessionBusyForTeardown(id)) ? undefined : affected
   }
 
   private isSessionBusyForTeardown(sessionId: string): boolean {
     return application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'teardown' }).busy
   }
 
-  private hasBusyAgentSessions(presetIds: readonly string[]): boolean {
-    return this.listAgentSessionIds(presetIds).some((sessionId) => this.isSessionBusyForTeardown(sessionId))
-  }
-
-  private isPresetBusy(presetIds: readonly string[]): boolean {
-    return presetIds.some((presetId) => isAgentHostRunning(presetId)) || this.hasBusyAgentSessions(presetIds)
-  }
-
-  private async closeIdleAgentSessions(presetIds: readonly string[]): Promise<boolean> {
-    const sessionIds = this.listAgentSessionIds(presetIds)
-    if (sessionIds.some((sessionId) => this.isSessionBusyForTeardown(sessionId))) return false
+  private async closeIdleAgentSessions(
+    presetIds: readonly string[],
+    components: readonly LocalAgentUninstallComponent[]
+  ): Promise<boolean> {
+    const sessionIds = await this.listIdleAgentSessionIds(presetIds, components)
+    if (!sessionIds) return false
     return application.get('AgentSessionRuntimeService').closeIdleSessions(sessionIds)
   }
 
-  private async preparePresetForUpgrade(presetId: string): Promise<LocalAgentInstallResult | undefined> {
-    if (isAgentHostRunning(presetId) || !(await this.closeIdleAgentSessions([presetId]))) {
+  private async preparePresetForUpgrade(
+    preset: InstallTarget,
+    installedPath?: string
+  ): Promise<LocalAgentInstallResult | undefined> {
+    const components = installedPath ? [{ executable: preset.executable, path: installedPath }] : []
+    if (isAgentHostRunning(preset.id) || !(await this.closeIdleAgentSessions([preset.id], components))) {
       const result: LocalAgentInstallResult = { ok: false, reason: 'failed' }
       this.busyInstallResults.add(result)
       return result
@@ -768,6 +810,18 @@ export class LocalAgentInstallService extends BaseService {
     return version
   }
 
+  async getOverrideVersion(override: string, overrides: Record<string, string>) {
+    const env = mergeEnvironment(await getRawShellEnv(this.abort.signal), overrides)
+    const executable = path.isAbsolute(override) ? override : await findExecutableInEnv(override, { env })
+    if (!executable) return undefined
+    return (await readInstalledPackageVersion(executable)) ?? this.probeVersion(executable, env)
+  }
+
+  private async probeVersion(executable: string, env: Record<string, string>) {
+    const output = await this.run(executable, ['--version'], env, 8000)
+    return valid(output.trim()) ?? valid(output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0]) ?? undefined
+  }
+
   private async inspectInstalledVersion(target: InstallTarget) {
     const detected = await this.detect(target, { includeIncompatible: true })
     if (detected.source === 'none') return undefined
@@ -779,8 +833,7 @@ export class LocalAgentInstallService extends BaseService {
     }
     if (!current) {
       try {
-        const output = await this.run(detected.path, ['--version'], await getRawShellEnv(this.abort.signal), 8000)
-        current = valid(output.trim()) ?? valid(output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0]) ?? undefined
+        current = await this.probeVersion(detected.path, await getRawShellEnv(this.abort.signal))
       } catch {
         return { detected, current: undefined, probeFailed: true }
       }
@@ -1117,7 +1170,13 @@ export class LocalAgentInstallService extends BaseService {
           ({ executable }) => executable === agent.executable || executable === agent.terminalCli?.executable
         )
       )
-      if (!(await this.closeIdleAgentSessions(agents.map((agent) => agent.id)))) return { ok: false, reason: 'busy' }
+      if (
+        !(await this.closeIdleAgentSessions(
+          agents.map((agent) => agent.id),
+          components
+        ))
+      )
+        return { ok: false, reason: 'busy' }
       for (const agent of agents) {
         const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === agent.id)
         if (webUiId) await application.get('LocalAgentWebUiService').stop(webUiId)
@@ -1265,7 +1324,7 @@ export class LocalAgentInstallService extends BaseService {
         const upgradePlan = await this.resolveUpgradePlan(preset, recipe, existing.path, targetVersion, env)
         if (!upgradePlan) return { ok: false, reason: 'unsupported' }
         if (preset.protocol) {
-          const deferred = await this.preparePresetForUpgrade(preset.id)
+          const deferred = await this.preparePresetForUpgrade(preset, existing.path)
           if (deferred) return deferred
         }
         this.abort.signal.throwIfAborted()
@@ -1305,7 +1364,10 @@ export class LocalAgentInstallService extends BaseService {
           return { ok: true, reused: false, path: detected.path }
         }
       } else if (targetVersion && preset.protocol) {
-        const deferred = await this.preparePresetForUpgrade(preset.id)
+        const deferred = await this.preparePresetForUpgrade(
+          preset,
+          existing.source === 'none' ? undefined : existing.path
+        )
         if (deferred) return deferred
       }
       if (!recipe) return { ok: false, reason: 'unsupported' }

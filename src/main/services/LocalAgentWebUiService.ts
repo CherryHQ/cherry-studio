@@ -12,6 +12,7 @@ import { LOCAL_AGENT_WEB_UI_IDS, type LocalAgentWebUiId, type ManagedToolStatusS
 import { availableWebPort, LocalWebProcess, pollWebPage, readWebUrl } from './process'
 
 interface WebUiProcess {
+  agentId?: string
   web: LocalWebProcess
   status: ManagedToolStatusState
   authentication?: { origin: string; username: string; password: string }
@@ -67,12 +68,14 @@ export class LocalAgentWebUiService extends BaseService {
       .get('CacheService')
       .setShared(
         'feature.local_agent.web_ui.status',
-        Object.fromEntries([...this.processes].map(([id, process]) => [id, process.status]))
+        Object.fromEntries(
+          [...this.processes].map(([id, process]) => [id, { status: process.status.status, agentId: process.agentId }])
+        )
       )
     return status
   }
 
-  async start(config: LocalAgentConfiguration): Promise<ManagedToolStatusState> {
+  async start(config: LocalAgentConfiguration, agentId?: string): Promise<ManagedToolStatusState> {
     const id = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === config.presetId)
     if (!id) throw new Error('Unsupported Web UI agent')
     if (this.closing) throw new Error('Web UI startup cancelled')
@@ -80,6 +83,8 @@ export class LocalAgentWebUiService extends BaseService {
       web: new LocalWebProcess(`local-agent-web-ui:${id}`, 'Web UI'),
       status: { status: 'stopped' }
     }
+    if (this.isRunning(id) && instance.agentId !== agentId) throw new Error('Web UI belongs to another agent')
+    instance.agentId = agentId
     this.processes.set(id, instance)
     return instance.web.runStart(async (signal) => {
       if (instance.web.child && instance.status.status === 'running') return instance.status
@@ -155,10 +160,10 @@ export class LocalAgentWebUiService extends BaseService {
     })
   }
 
-  async openUrl(id: LocalAgentWebUiId): Promise<string> {
+  async openUrl(id: LocalAgentWebUiId, agentId?: string): Promise<string> {
     const entry = this.processes.get(id)
     const url = entry?.status.status === 'running' ? entry.status.url : undefined
-    if (!entry?.web.child || !url) throw new Error('Web UI is not running')
+    if (!entry?.web.child || entry.agentId !== agentId || !url) throw new Error('Web UI is not running')
     const credentials = entry.authentication
     if (id !== 'opencode' || !credentials) return url
     // OpenCode 2.x's web app ignores Basic auth and signs in only through a single-use pairing link.
@@ -167,19 +172,23 @@ export class LocalAgentWebUiService extends BaseService {
       headers: { Authorization: basicAuthorization(credentials) },
       signal: AbortSignal.timeout(5000)
     }).catch(() => undefined)
-    if (!response?.ok) {
-      await response?.body?.cancel()
-      return url
-    }
-    const { code } = ((await response.json().catch(() => undefined)) ?? {}) as { code?: unknown }
+    if (!response?.ok) await response?.body?.cancel()
+    const { code } = (response?.ok ? await response.json().catch(() => undefined) : undefined) ?? {}
+    if (!entry.web.child || entry.authentication !== credentials) throw new Error('Web UI is not running')
     return typeof code === 'string'
       ? new URL(`/auth/connect/${encodeURIComponent(code)}`, credentials.origin).href
       : url
   }
 
-  async stop(id: LocalAgentWebUiId): Promise<void> {
+  async stopForAgent(agentId: string): Promise<void> {
+    for (const [id, entry] of this.processes) {
+      if (entry.agentId === agentId) await this.stop(id)
+    }
+  }
+
+  async stop(id: LocalAgentWebUiId, agentId?: string): Promise<void> {
     const entry = this.processes.get(id)
-    if (!entry) return
+    if (!entry || (agentId !== undefined && entry.agentId !== agentId)) return
     await entry.web.runStop(async () => {
       await entry.web.stopChild()
       entry.authentication = undefined

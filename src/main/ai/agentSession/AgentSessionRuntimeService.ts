@@ -6918,9 +6918,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private localViewMetadata(config?: LocalAgentRuntime, info?: LocalAgentSessionInfo) {
     if (!config) return {}
     const subscriptionUsage =
-      !config.sourceModelViaGateway &&
-      (info?.subscriptionUsage ||
-        (getLocalAgentPreset(config.presetId)?.subscriptionUsage && supportsPresetSubscriptionUsage(config)))
+      !config.sourceModelViaGateway && (info?.subscriptionUsage || supportsPresetSubscriptionUsage(config))
     return {
       providerId: config.providerId,
       presetId: config.presetId,
@@ -7040,6 +7038,18 @@ export class AgentSessionRuntimeService extends BaseService {
     if (info) return { ...this.localViewMetadata(connection.localRuntime, info), info }
     const session = agentSessionService.getById(sessionId)
     return this.localIdleView(sessionId, session?.agentId)
+  }
+
+  listNegotiatedUsageSessions() {
+    const sessions: { agentId: string; sessionId: string; providerId: string }[] = []
+    for (const { agentId, sessionId } of this.entries.values()) {
+      const connection = this.localOptionConnection(sessionId)
+      const runtime = connection?.localRuntime
+      if (runtime && !runtime.sourceModelViaGateway && connection.localSessionInfo?.subscriptionUsage) {
+        sessions.push({ agentId, sessionId, providerId: runtime.providerId })
+      }
+    }
+    return sessions
   }
 
   getConnectedLocalRuntime(sessionId: string): LocalAgentRuntime | undefined {

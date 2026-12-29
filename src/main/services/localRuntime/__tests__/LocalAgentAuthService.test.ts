@@ -13,6 +13,7 @@ import '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { AgentSessionTurnTerminalEvent } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
+import { AcpManagement } from '@main/ai/runtime/acp/AcpManagement'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
@@ -338,6 +339,22 @@ describe('LocalAgentAuthService', () => {
     await rejection
   })
 
+  it.each([{ presetId: 'antigravity-acp' }, { executableOverride: '/custom/acp' }])(
+    'refreshes sibling sessions and failures on shared logout for %o',
+    async (cli) => {
+      const first = { ...cli, enabled: true, args: [], env: {}, providerId: 'one' }
+      const second = { ...first, providerId: 'two' }
+      const isolated = { ...first, providerId: 'three', env: { HOME: '/private' } }
+      service.recordAuthenticationFailure(second)
+      service.recordAuthenticationFailure(isolated)
+      const before = service.getAccountGeneration(second)
+      await service.logout(first)
+      expect(service.getAccountGeneration(second)).toBeGreaterThan(before)
+      expect(service.isAuthenticationInvalidated(second)).toBe(false)
+      expect(service.isAuthenticationInvalidated(isolated)).toBe(true)
+    }
+  )
+
   it('logs out ACP agents, clears saved localAccount, rejects non-ACP presets, and redacts secrets on error', async () => {
     const savedConfig: LocalAgentConfiguration = {
       presetId: 'antigravity-acp',
@@ -403,6 +420,113 @@ describe('subscription usage caching and backoff', () => {
       model: null,
       localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
     })
+
+  it('never enters ACP management to discover quota on a stopped OpenClaw gateway', async () => {
+    const agent = agentService.createAgentWithId('openclaw', {
+      name: 'OpenClaw',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'openclaw', enabled: true }
+    })
+    const probe = vi
+      .spyOn(AcpManagement.prototype, 'readSubscriptionUsage')
+      .mockResolvedValue({ status: 'unsupported' })
+    try {
+      expect(await quotaService.readSubscriptionUsage(agent.id)).toEqual({ status: 'unsupported' })
+      expect(probe).not.toHaveBeenCalled()
+    } finally {
+      probe.mockRestore()
+    }
+  })
+
+  it('allows an undeclared ACP quota reader only after the live session negotiated support', async () => {
+    const agent = agentService.createAgentWithId('qwen', {
+      name: 'Qwen',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'qwen', enabled: true }
+    })
+    const session = agentSessionService.create({ agentId: agent.id, name: 'Qwen', workspace: { type: 'system' } })
+    const usage = { status: 'available' as const, readAt: 1, windows: [] }
+    const probe = vi.spyOn(AcpManagement.prototype, 'readSubscriptionUsage').mockResolvedValue(usage)
+    const runtime = application.get('AgentSessionRuntimeService')
+    vi.mocked(runtime.getConnectedLocalRuntime).mockReturnValue(agent.localRuntime)
+    const view = vi.mocked(runtime.getLocalSessionView)
+    try {
+      expect(await quotaService.readSubscriptionUsage(agent.id, session.id)).toEqual({ status: 'unsupported' })
+      expect(probe).not.toHaveBeenCalled()
+      view.mockReturnValue({ info: { models: [], images: false, resume: true, subscriptionUsage: true } })
+      expect(await quotaService.readSubscriptionUsage(agent.id, session.id)).toEqual(usage)
+    } finally {
+      vi.mocked(runtime.getConnectedLocalRuntime).mockReset()
+      view.mockReturnValue({ info: null })
+      probe.mockRestore()
+    }
+  })
+
+  it('invalidates shared Cursor browser quota on sibling login while retaining independent API key quota', async () => {
+    const browser = {
+      presetId: 'cursor',
+      enabled: true,
+      args: [],
+      env: {},
+      account: { methodId: cursorLoginMethod.id, accountId: 'A' }
+    }
+    const first = agentService.createAgentWithId('first', {
+      name: 'First',
+      type: 'local',
+      model: null,
+      localRuntime: browser
+    })
+    const second = createCursorAgent('second')
+    const isolated = agentService.createAgentWithId('isolated', {
+      name: 'API',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'cursor', enabled: true, account: { methodId: 'cursor_api_key' } }
+    })
+    const usage = { status: 'available', readAt: 1, windows: [] }
+    mocks.readCursorQuota.mockResolvedValue(usage)
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'A', email: 'a@example.org' } })
+    await quotaService.readSubscriptionUsage(first.id)
+    await quotaService.readSubscriptionUsage(isolated.id)
+    mocks.authenticateCursor.mockResolvedValue(undefined)
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'B', email: 'b@example.org' } })
+    quotaService.recordAuthenticationFailure(first.localRuntime!)
+    const before = quotaService.getAccountGeneration(first.localRuntime!)
+    await quotaService.authenticate('switch', browser, cursorLoginMethod.id, undefined, null, second.id)
+
+    expect(quotaService.getAccountGeneration(first.localRuntime!)).toBeGreaterThan(before)
+    expect(quotaService.isAuthenticationInvalidated(first.localRuntime!)).toBe(false)
+    expect(quotaService.getAccountGeneration(isolated.localRuntime!)).toBe(0)
+    expect(await quotaService.readSubscriptionUsage(first.id)).toEqual({ status: 'unavailable' })
+    expect(await quotaService.readSubscriptionUsage(isolated.id)).toMatchObject(usage)
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a sibling account and its cached quota available after a runtime auth failure', async () => {
+    const work = createCursorAgent('work')
+    const personal = createCursorAgent('personal')
+    const usage = { status: 'available', readAt: 123, windows: [] }
+    mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { email: 'personal@example.org' } })
+    mocks.readCursorQuota.mockResolvedValueOnce(usage).mockResolvedValueOnce({ status: 'signed-out' })
+    expect(await quotaService.readSubscriptionUsage(personal.id)).toEqual({
+      ...usage,
+      accountEmail: 'personal@example.org'
+    })
+    expect(await quotaService.readSubscriptionUsage(work.id)).toEqual({ status: 'signed-out' })
+    quotaService.recordAuthenticationFailure(work.localRuntime!)
+    expect(await quotaService.readAccount(work.localRuntime!)).toEqual({ status: 'signed-out' })
+    expect(await quotaService.readAccount(personal.localRuntime!)).toMatchObject({
+      status: 'signed-in',
+      account: { email: 'personal@example.org' }
+    })
+    expect(await quotaService.readSubscriptionUsage(personal.id)).toEqual({
+      ...usage,
+      accountEmail: 'personal@example.org'
+    })
+    expect(mocks.readCursorQuota).toHaveBeenCalledTimes(2)
+  })
 
   it('shares cached available quota across sessions within the 5-minute cooldown and re-probes after expiry or force', async () => {
     const agent = createCursorAgent()

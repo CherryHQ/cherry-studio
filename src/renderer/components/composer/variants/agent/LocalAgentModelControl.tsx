@@ -161,6 +161,7 @@ export function LocalAgentModelControl({
     <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
       <LocalAgentModelSelector
         models={models}
+        agentName={agent.name}
         presetId={presetId}
         sourceRestrictions={{ ...selection.sourceRestrictions, native: nativeRestriction }}
         followCliLabel={followCliLabel}
@@ -175,7 +176,7 @@ export function LocalAgentModelControl({
           !!liveModels?.some((model) => model.registryModel)
         }
         error={sessionPicker || awaitingSession ? undefined : refreshError}
-        onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
+        onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.id })}
         side={side}
         align={align}
         onLoad={() => refresh().catch(() => {})}

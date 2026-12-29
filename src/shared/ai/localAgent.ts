@@ -46,10 +46,13 @@ export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | u
 }
 
 export function usesPresetAcpLaunch(config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>) {
+  return config.executableOverride === undefined && usesPresetAcpArguments(config)
+}
+
+export function usesPresetAcpArguments(config: Pick<LocalAgentConfiguration, 'presetId' | 'args'>) {
   const preset = getLocalAgentPreset(config.presetId)
   return (
     preset?.protocol === 'acp' &&
-    config.executableOverride === undefined &&
     (config.args.length === 0 ||
       (config.args.length === preset.args.length && config.args.every((arg, i) => arg === preset.args[i])))
   )
@@ -82,7 +85,8 @@ export function getLocalRuntimeCapabilities(presetId: string | undefined): Local
 export function supportsPresetSubscriptionUsage(
   config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args'>
 ): boolean {
-  return isAcpLocalAgentProtocol(config.presetId) ? usesPresetAcpLaunch(config) : true
+  const preset = getLocalAgentPreset(config.presetId)
+  return !!preset?.subscriptionUsage && (preset.protocol !== 'acp' || usesPresetAcpArguments(config))
 }
 
 export const LocalAgentConfigurationSchema = z.strictObject({
@@ -348,6 +352,7 @@ export const LocalAgentCheckResultSchema = z.object({
   ok: z.boolean(),
   status: z.enum(['ready', 'not-installed', 'authentication-required', 'incompatible', 'failed']),
   error: z.string().optional(),
+  version: z.string().optional(),
   protocolInfo: LocalAgentProtocolInfoSchema.optional()
 })
 export type LocalAgentCheckResult = z.infer<typeof LocalAgentCheckResultSchema>

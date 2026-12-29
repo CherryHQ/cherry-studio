@@ -843,6 +843,35 @@ describe('AgentSessionRuntimeService', () => {
     }
   )
 
+  it('exposes negotiated quota only for the connected native provider', async () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn({ ...baseTurnInput, agentType: 'local', modelId: 'runtime:agent-1' })
+    const runtime = {
+      presetId: 'qwen',
+      enabled: true,
+      args: [],
+      env: {},
+      providerId: 'provider-1',
+      sourceModelViaGateway: false
+    }
+    const info = { models: [], images: false, resume: true, subscriptionUsage: false }
+    getEntry(service).connection = {
+      close: vi.fn(),
+      send: vi.fn(),
+      events: [],
+      localRuntime: runtime,
+      localSessionInfo: info
+    }
+    expect(service.listNegotiatedUsageSessions()).toEqual([])
+    info.subscriptionUsage = true
+    expect(service.listNegotiatedUsageSessions()).toEqual([
+      { agentId: 'agent-1', sessionId: 'session-1', providerId: 'provider-1' }
+    ])
+    runtime.sourceModelViaGateway = true
+    expect(service.listNegotiatedUsageSessions()).toEqual([])
+    await service.closeSession('session-1')
+  })
+
   it('rejects a pending local suggestion after the native session switches models', async () => {
     await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
     const service = new AgentSessionRuntimeService()

@@ -64,6 +64,35 @@ it('reads the actual file and saves parameter edits without replacing the select
   })
 })
 
+it('reads and saves the configuration of the selected provider', async () => {
+  const agent = {
+    id: 'work',
+    localRuntime: {
+      providerId: 'work-provider',
+      presetId: 'claude',
+      enabled: true,
+      args: [],
+      env: { CLAUDE_CONFIG_DIR: '/work' }
+    }
+  }
+  const localAgent = { agentId: agent.id, providerId: agent.localRuntime.providerId }
+  render(<LocalAgentCliConfig tool={CodeCli.CLAUDE_CODE} agent={agent} />)
+  await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))
+  const editor = await screen.findByRole('textbox', { name: 'config' })
+  expect(ipcApi.request).toHaveBeenCalledWith('code_cli.read_config', { localAgent, targets: ['claude-settings'] })
+  const next = content.replace('medium', 'high')
+  fireEvent.change(editor, { target: { value: next } })
+  await userEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(ipcApi.request).toHaveBeenCalledWith(
+    'code_cli.write_config',
+    expect.objectContaining({
+      localAgent,
+      files: [{ target: 'claude-settings', content: next }]
+    })
+  )
+})
+
 it('blocks invalid JSON and requires confirmation before discarding edits', async () => {
   render(<LocalAgentCliConfig tool={CodeCli.CLAUDE_CODE} />)
   await userEvent.click(screen.getByRole('button', { name: 'CLI 配置文件' }))

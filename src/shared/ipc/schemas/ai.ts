@@ -117,6 +117,8 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
   model: UniqueModelIdSchema.nullable(),
   type: AgentEntitySchema.shape.type,
   localRuntime: CreateLocalAgentBindingSchema.optional(),
+  /** Allocate a new preset instance instead of enabling the legacy default. */
+  newLocalInstance: z.literal(true).optional(),
   avatarImage: ImageBytesSchema.optional(),
   /**
    * Create-only: ids of pre-existing global skills to enable for the new
@@ -128,11 +130,17 @@ export const CreateAgentCommandSchema = AgentBaseSchema.extend({
    * QR-login channels are always created inactive.
    */
   channels: z.array(AgentChannelDraftSchema).optional()
-}).refine(
-  (value) =>
-    value.type === 'local' ? !!value.localRuntime && value.model === null : !value.localRuntime && value.model !== null,
-  { message: 'Local agents require localRuntime; provider agents require a model' }
-)
+})
+  .refine((value) => !value.newLocalInstance || (value.localRuntime?.presetId && !value.localRuntime.providerId), {
+    message: 'A new local instance requires a preset and its own provider'
+  })
+  .refine(
+    (value) =>
+      value.type === 'local'
+        ? !!value.localRuntime && value.model === null
+        : !value.localRuntime && value.model !== null,
+    { message: 'Local agents require localRuntime; provider agents require a model' }
+  )
 export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 
 /**
@@ -665,19 +673,29 @@ export const aiRequestSchemas = {
     output: z.custom<ManagedToolStatusState>()
   }),
   'ai.local_agents.web_stop': defineRoute({
-    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS), agentId: z.string().min(1).optional() }),
     output: z.void()
   }),
   'ai.local_agents.web_open': defineRoute({
-    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS), agentId: z.string().min(1).optional() }),
     output: z.string()
   }),
-  'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
+  'ai.codebuddy_web.status': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.custom<CodeBuddyWebUiStatus>()
+  }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
     output: z.custom<CodeBuddyWebUiStatus>()
   }),
-  'ai.codebuddy_web.stop': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.codebuddy_web.open': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.string()
+  }),
+  'ai.codebuddy_web.stop': defineRoute({
+    input: z.object({ agentId: z.string().min(1).optional() }),
+    output: z.void()
+  }),
   'ai.local_agents.uninstall_components': defineRoute({
     input: z.object({ presetId: z.string().min(1), expectedPath: z.string().min(1) }),
     output: z.array(LocalAgentUninstallComponentSchema)
@@ -707,6 +725,10 @@ export const aiRequestSchemas = {
     }),
     output: LocalAgentInstallResultSchema
   }),
+  'ai.local_agents.negotiated_usage_sessions': defineRoute({
+    input: z.void(),
+    output: z.array(z.object({ agentId: z.string(), sessionId: z.string(), providerId: z.string() }))
+  }),
   'ai.local_agents.subscription_usage': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -716,6 +738,7 @@ export const aiRequestSchemas = {
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
+        accountEmail: z.string().optional(),
         readAt: z.number(),
         balances: z
           .array(
@@ -802,7 +825,7 @@ export const aiRequestSchemas = {
     output: z.object({ success: z.boolean(), message: z.string().optional() })
   }),
   'ai.local_agents.check': defineRoute({
-    input: localAgentRequestConfigSchema,
+    input: localAgentRequestConfigSchema.extend({ includeVersion: z.boolean().optional() }),
     output: LocalAgentCheckResultSchema
   }),
   'ai.local_agents.update_settings': defineRoute({

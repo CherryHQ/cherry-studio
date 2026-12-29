@@ -997,6 +997,18 @@ describe('antigravityProtocol', () => {
     expect(session.describeCommand!({ name: 'poteto-mode', description: 'Skill' })).toEqual({ skill: true })
   })
 
+  it('declines Antigravity quota with an unverified GEMINI_HOME', async () => {
+    const spawn = vi.fn()
+    expect(
+      await readAntigravitySubscriptionUsage(
+        { executable: 'agy', args: [], env: { GEMINI_HOME: '/tmp/gemini' }, cwd: '/test' },
+        spawn,
+        new AbortController().signal
+      )
+    ).toEqual({ status: 'unsupported' })
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
   it('preserves quota groups and periods via agy usage --json and omits the zero-date sentinel', async () => {
     const resetTime = '2026-12-19T21:51:57Z'
     const calls: string[][] = []
@@ -1093,8 +1105,7 @@ describe('antigravityProtocol', () => {
       { GEMINI_API_KEY: 'key' },
       { GOOGLE_API_KEY: 'key' },
       { GOOGLE_APPLICATION_CREDENTIALS: '/tmp/sa.json' },
-      { GOOGLE_CLOUD_PROJECT: 'proj' },
-      { GEMINI_HOME: '/tmp/gemini' }
+      { GOOGLE_CLOUD_PROJECT: 'proj' }
     ]
     for (const env of guardedEnvs) {
       await expect(

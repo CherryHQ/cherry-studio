@@ -18,6 +18,7 @@ import { resolveRequiredRuntime } from '@main/ai/runtime/cli/runtimeDependency'
 import { resolveCodexLaunch } from '@main/ai/runtime/codex/codexLaunch'
 import { BaseService } from '@main/core/lifecycle'
 import { detectLocalAgents } from '@main/services/localRuntime/localAgentCli'
+import type * as CommandResolver from '@main/utils/commandResolver'
 import type { LocalAgentConfiguration, LocalAgentRuntime } from '@shared/ai/localAgent'
 
 import { formatInstallErrorDetail, LocalAgentInstallService, mergeInstallProxyEnv } from '../LocalAgentInstallService'
@@ -157,8 +158,12 @@ vi.mock('@main/utils/shellEnv', () => ({
   })
 }))
 vi.mock('@main/utils/commandResolver', () => ({
-  findExecutableInEnv: async (name: string) =>
-    name === 'bun'
+  findExecutableInEnv: async (name: string, options: { env: Record<string, string> }) => {
+    if (name === 'managed-kilo') {
+      const resolver = await vi.importActual<typeof CommandResolver>('@main/utils/commandResolver')
+      return resolver.findExecutableInEnv(name, options)
+    }
+    return name === 'bun'
       ? state.bun || (state.runtimeAvailable || fs.existsSync(path.join(state.root, 'bun')) ? '/user/bin/bun' : null)
       : name === 'pnpm'
         ? state.pnpm || null
@@ -167,6 +172,7 @@ vi.mock('@main/utils/commandResolver', () => ({
             ? path.join(state.root, 'amp')
             : null
           : state.manager || null
+  }
 }))
 
 describe('local agent system installation', () => {
@@ -586,6 +592,18 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
   })
 
+  it('reports the version returned by the selected wrapper in its instance environment', async () => {
+    const wrapper = path.join(state.root, 'wrapper')
+    await writeFile(
+      wrapper,
+      '#!/usr/bin/env node\nif (process.argv[2] === "--version") console.log(process.env.WRAPPER_VERSION)',
+      { mode: 0o755 }
+    )
+    const service = new LocalAgentInstallService()
+    expect(await service.getOverrideVersion(wrapper, { WRAPPER_VERSION: 'tool 2.3.4' })).toBe('2.3.4')
+    expect(await service.getOverrideVersion(wrapper, { WRAPPER_VERSION: 'tool 3.2.1' })).toBe('3.2.1')
+  })
+
   it('reads a system package version without launching the agent and finds a newer release', async () => {
     const directory = path.join(state.root, '@kilocode', 'cli')
     await mkdir(directory, { recursive: true })
@@ -954,9 +972,51 @@ else process.exit(1);
     expect(state.openSessions).toHaveLength(1)
   })
 
+  it.each(['direct', 'symlink', 'PATH', 'wrapper'])(
+    'blocks uninstall for a busy %s override of the detected installation',
+    async (kind) => {
+      state.existing = path.join(state.root, 'managed-kilo')
+      await writeFile(state.existing, 'keep', { mode: 0o755 })
+      const alias = path.join(state.root, 'alias')
+      if (kind === 'wrapper') await writeFile(alias, 'exec managed-kilo', { mode: 0o755 })
+      if (kind === 'symlink') await symlink(state.existing, alias)
+      const sessionId = createLocalSession('pinned-kilo', 'kilo')
+      const agent = agentService.updateAgent('pinned-kilo', {
+        localRuntime: {
+          executableOverride:
+            kind === 'direct' ? state.existing : kind === 'symlink' || kind === 'wrapper' ? alias : 'managed-kilo',
+          env: { PATH: state.root }
+        }
+      })
+      if (kind === 'direct') state.liveSessions[sessionId] = agent!.localRuntime!
+      state.openSessions = [sessionId]
+      state.busy = true
+
+      expect(await new LocalAgentInstallService().uninstall('kilo', state.existing)).toEqual({
+        ok: false,
+        reason: 'busy'
+      })
+      expect(await readFile(state.existing, 'utf8')).toBe('keep')
+    }
+  )
+
+  it('defers an upgrade while a busy instance pins the installed package executable', async () => {
+    const { packageJson } = await setupUpgradeableKilo()
+    const sessionId = createLocalSession('pinned-upgrade', 'kilo')
+    agentService.updateAgent('pinned-upgrade', {
+      localRuntime: { executableOverride: path.join(path.dirname(packageJson), 'cli.js') }
+    })
+    state.openSessions = [sessionId]
+    state.busy = true
+    expect(await new LocalAgentInstallService().install('kilo', '7.8.1')).toMatchObject({ ok: false, reason: 'failed' })
+    expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.7.0')
+  })
+
   it('closes only sessions using the uninstalled preset, even if their Agent switched providers', async () => {
     const matching = createLocalSession('matching-kilo', 'kilo')
     const other = createLocalSession('other-agent', 'opencode')
+    const wrapped = createLocalSession('wrapped-kilo', 'kilo')
+    agentService.updateAgent('wrapped-kilo', { localRuntime: { executableOverride: '/my-wrapper' } })
     state.liveSessions[matching] = agentService.getAgent('matching-kilo')!.localRuntime!
     const providerId = agentService.getAgent('other-agent')!.localRuntime!.providerId
     agentService.updateAgent('matching-kilo', { localRuntime: { providerId } })
@@ -965,12 +1025,12 @@ else process.exit(1);
       name: 'second Kilo session',
       workspace: { type: 'system' }
     }).id
-    state.openSessions = [matching, other, additional]
+    state.openSessions = [matching, other, additional, wrapped]
     state.existing = path.join(state.root, 'managed-kilo')
     await writeFile(state.existing, 'managed')
 
     expect(await new LocalAgentInstallService().uninstall('kilo', state.existing)).toEqual({ ok: true })
-    expect(state.openSessions).toEqual([other, additional])
+    expect(state.openSessions).toEqual([other, additional, wrapped])
     expect(agentSessionService.listIdsByAgent('matching-kilo')).toHaveLength(2)
   })
 
@@ -1919,7 +1979,11 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
     expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
 
-    // 3. Session busy only under scope: 'archive' (secondary branch turn) defers auto-update
+    // A live wrapper can still invoke the shared installation during a secondary branch turn.
+    state.liveSessions[trackedSession] = {
+      ...agentService.getAgent('active-kilo')!.localRuntime!,
+      executableOverride: '/my-wrapper'
+    }
     state.busySessions[trackedSession] = { idle: false, archive: true, runtime: false }
     await scheduler.runScheduledAutoUpdate()
     expect(cache.setShared).not.toHaveBeenCalledWith('feature.local_agent.installing', expect.anything())
@@ -1931,6 +1995,7 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     state.busySessions = {}
     await scheduler.runScheduledAutoUpdate()
     expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+    expect(state.openSessions).toContain(trackedSession)
     expect(await installCalls()).toEqual([['install', '--global', '@kilocode/cli@7.8.1']])
 
     listIdsSpy.mockRestore()
@@ -2093,9 +2158,9 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await service.getVersion('kilo', true, { autoUpgrade: true })
     await vi.waitFor(async () => {
       expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
     })
     expect(await installCalls()).toHaveLength(2)
-    expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
 
     await service._doStop()
   })

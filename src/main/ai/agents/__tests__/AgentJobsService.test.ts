@@ -8,6 +8,7 @@
 
 import '@data/services/AgentSessionMessageService'
 import { setupTestDatabase } from '@test-helpers/db'
+import { defaultServiceInstances } from '@test-mocks/main/application'
 import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceExport } from '@test-mocks/main/DbService'
 import { eq } from 'drizzle-orm'
@@ -174,6 +175,10 @@ describe('AgentJobsService', () => {
           return service
         case 'AgentLifecycleService':
           return lifecycle
+        case 'LocalAgentWebUiService':
+          return defaultServiceInstances.LocalAgentWebUiService
+        case 'CodeBuddyWebUiService':
+          return defaultServiceInstances.CodeBuddyWebUiService
         case 'AgentDelegationService':
           return { cancelOwnedBy: async () => {} }
         case 'AiStreamManager':

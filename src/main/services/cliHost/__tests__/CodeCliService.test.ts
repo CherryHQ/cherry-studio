@@ -1660,6 +1660,30 @@ describe('CodeCliService', () => {
   })
 
   describe('writeConfigFiles', () => {
+    it('rejects a stale provider or another preset’s config target before accessing files', async () => {
+      const { codeCliService } = await loadModules()
+      const { agentProviderService } = await import('@data/services/AgentProviderService')
+      const localAgent = { agentId: 'work', providerId: 'work-provider' }
+      const binding = { presetId: 'codex', providerId: 'work-provider', enabled: true, args: [], env: {} }
+      const projection = vi.spyOn(agentProviderService, 'getProjection').mockReturnValue(binding)
+      try {
+        await expect(
+          codeCliService.writeConfigFiles({
+            localAgent: { ...localAgent, providerId: 'personal-provider' },
+            cliTool: CodeCli.OPENAI_CODEX,
+            files: [{ target: 'codex-config', content: 'model = "work"' }]
+          })
+        ).rejects.toThrow()
+        expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['claude-settings'] })).toThrow()
+        projection.mockReturnValue({ ...binding, presetId: 'opencode', env: { OPENCODE_CONFIG: '/other/file' } })
+        expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['opencode-config'] })).toThrow()
+        projection.mockReturnValue({ ...binding, presetId: 'mimocode', env: { MIMOCODE_CONFIG: '/other/file' } })
+        expect(() => codeCliService.readAgentConfigFiles({ localAgent, targets: ['mimocode-config'] })).toThrow()
+      } finally {
+        projection.mockRestore()
+      }
+    })
+
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {

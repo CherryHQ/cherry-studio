@@ -4,11 +4,10 @@ import type { ReactNode } from 'react'
 import { type Cache, SWRConfig } from 'swr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { AgentSubscriptionUsage } from '@renderer/components/chat/agent/AgentSubscriptionUsage'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { OutputFor } from '@shared/ipc/types'
-
-import { AgentSubscriptionUsage } from '../AgentSubscriptionUsage'
 
 vi.unmock('@cherrystudio/ui')
 

@@ -11,7 +11,7 @@ import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalPermissionChoice,
   localCliPresetById,
-  usesPresetAcpLaunch,
+  usesPresetAcpArguments,
   type LocalAgentConfiguration,
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
@@ -239,7 +239,7 @@ async function readAcpSubscriptionUsage(
 
 export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAccess {
   const cwd = application.getPath('cherry.bin')
-  const target = usesPresetAcpLaunch(config) ? acpPreset(config.presetId) : undefined
+  const target = usesPresetAcpArguments(config) ? acpPreset(config.presetId) : undefined
   const usage = target?.subscriptionUsage
   const account = target?.account
   return {
@@ -253,6 +253,8 @@ export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAcce
     }),
     async readSubscriptionUsage(signal) {
       if (config.sourceModelViaGateway) return { status: 'unsupported' }
+      if (config.executableOverride && usage?.transport === 'cli' && usage.readsHostCredentials)
+        return { status: 'unsupported' }
       if (!usage || usage.transport === 'acp') {
         return readAcpSubscriptionUsage(config, cwd, usage?.read ?? readNegotiatedAcpUsage, signal)
       }

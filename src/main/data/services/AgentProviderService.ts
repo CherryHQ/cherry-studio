@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { and, eq, inArray, notExists } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notExists } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable as bindings, agentProviderTable as providers } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import type { DbType } from '@data/db/types'
@@ -78,6 +79,16 @@ class AgentProviderService {
   getProjectionTx(tx: ReadDb, agentId: string): LocalAgentRuntime | undefined {
     const row = this.bindingRows(tx, [agentId])[0]
     return row ? bindingConfiguration(row.binding, row.provider) : undefined
+  }
+
+  hasActivePresetTx(tx: ReadDb, presetId: string): boolean {
+    return !!tx
+      .select({ id: bindings.agentId })
+      .from(bindings)
+      .innerJoin(providers, eq(providers.id, bindings.providerId))
+      .innerJoin(agentTable, eq(agentTable.id, bindings.agentId))
+      .where(and(eq(providers.presetId, presetId), isNull(agentTable.deletedAt)))
+      .get()
   }
 
   isEnabledTx(tx: ReadDb, agentId: string): boolean {

@@ -6,6 +6,7 @@ export interface ManagedToolStatusState {
 }
 
 export interface CodeBuddyWebUiStatus extends ManagedToolStatusState {
+  agentId?: string
   owned: boolean
 }
 
