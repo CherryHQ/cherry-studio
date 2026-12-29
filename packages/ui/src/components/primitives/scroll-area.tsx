@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 type ScrollAreaProps = ComponentProps<typeof ScrollAreaPrimitive.Root> & {
-  orientation?: 'vertical' | 'horizontal' | 'both'
+  orientation?: 'vertical' | 'horizontal' | 'both' | 'none'
   viewportProps?: ComponentProps<'div'> & { [key: `data-${string}`]: string | number | boolean | undefined }
   contentProps?: ComponentProps<'div'>
 }
@@ -25,7 +25,12 @@ function ScrollArea({
   contentProps,
   ...props
 }: ScrollAreaProps) {
-  const axes = orientation === 'both' ? (['vertical', 'horizontal'] as const) : [orientation]
+  const axes =
+    orientation === 'none'
+      ? ([] as const)
+      : orientation === 'both'
+        ? (['vertical', 'horizontal'] as const)
+        : [orientation]
 
   return (
     <ScrollAreaPrimitive.Root
@@ -48,7 +53,10 @@ function ScrollArea({
         <ScrollAreaPrimitive.Content
           {...contentProps}
           data-slot="scroll-area-content"
-          style={{ display: orientation === 'vertical' ? undefined : 'table', ...contentProps?.style }}>
+          style={{
+            display: orientation === 'horizontal' || orientation === 'both' ? 'table' : undefined,
+            ...contentProps?.style
+          }}>
           {children}
         </ScrollAreaPrimitive.Content>
       </ScrollAreaPrimitive.Viewport>

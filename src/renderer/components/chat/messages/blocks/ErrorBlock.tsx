@@ -229,6 +229,8 @@ const MessageErrorInfo: React.FC<{
     errorProviderId ??
     getMessageListItemModel(message)?.provider ??
     attributedFailureProviderId
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -280,7 +282,11 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
+    if (!providerId) return t(classification.i18nKey)
+    const labelKey = getProviderLabelKey(providerId, '')
+    return t(classification.i18nKey, {
+      provider: providerDisplayName || (labelKey ? t(labelKey) : providerId)
+    })
   }, [
     cherryCloudQuotaRejection,
     useAppOwnedHeading,
@@ -289,6 +295,7 @@ const MessageErrorInfo: React.FC<{
     creditReservation,
     error,
     localModelFailure,
+    providerDisplayName,
     providerId,
     t
   ])
