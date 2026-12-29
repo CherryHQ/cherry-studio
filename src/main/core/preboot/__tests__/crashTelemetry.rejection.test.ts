@@ -75,6 +75,19 @@ describe('presentProductionUnhandledRejection', () => {
     expect(telemetry.presentProductionUnhandledRejection(new Error('database locked'), 5_001)).toBe(true)
   })
 
+  it('does not throw from the rejection listener for a reason that cannot be inspected', () => {
+    const reason = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error('trap')
+        }
+      }
+    )
+
+    expect(telemetry.presentProductionUnhandledRejection(reason, 1_000)).toBe(false)
+  })
+
   it('only logs while no presenter is registered', () => {
     telemetry.setHandedOffErrorPresenter(null)
 
