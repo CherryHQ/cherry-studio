@@ -4,7 +4,7 @@ import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-
 import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
 import type { ToolType } from '@renderer/utils/message/toolOutput'
 import { isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
-import type { DeferredToolOutput } from '@shared/ai/transport'
+import type { DeferredCanonicalEdit, DeferredToolInput, DeferredToolOutput } from '@shared/ai/transport'
 
 export interface ToolApprovalOutcome {
   readonly approved: boolean
@@ -66,6 +66,8 @@ export interface ToolCallView {
   readonly identity: ToolCallIdentity
   readonly canonical?: CanonicalToolCall
   readonly input: unknown
+  readonly deferredInput?: DeferredToolInput
+  readonly deferredEdit?: DeferredCanonicalEdit
   readonly execution: ToolExecutionState
   readonly approvalPrompt?: ToolApprovalPrompt
   readonly approval?: ToolApprovalOutcome

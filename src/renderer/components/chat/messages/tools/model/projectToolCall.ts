@@ -5,7 +5,7 @@ import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { extractOutputMetadata, isToolType, type ToolMetadata, type ToolType } from '@renderer/utils/message/toolOutput'
 import { GENERATE_IMAGE_TOOL_NAME, PROVIDER_WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { isDeferredToolInput, isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { isPlainRecord } from '@shared/utils/type'
 
@@ -393,7 +393,9 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
 
   const cherryMeta = readCachedCherryCallMeta(toolPart)
   const canonicalTool = cherryMeta?.canonicalTool
+  const deferredEdit = cherryMeta?.deferredEdit
   const approvalPrompt = cherryMeta?.approval
+  const deferredInput = isDeferredToolInput(toolPart.input) ? toolPart.input : undefined
   const wireName = getToolName(toolPart).trim() || 'unknown'
   const canonicalDisplay = canonicalTool ? getCanonicalCoreDisplayToolName(canonicalTool) : undefined
   const displayName = canonicalDisplay ?? wireName
@@ -428,6 +430,7 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
       ? { questions: canonicalTool.questions, ...(canonicalTool.answers && { answers: canonicalTool.answers }) }
       : undefined
 
+  const displayInput = canonicalAskArgs ?? (deferredInput ? (deferredInput.summary ?? {}) : toolPart.input)
   const toolTaskId = toolPart.callProviderMetadata?.pi?.toolTaskId
   const view: ToolCallView = {
     id: toolCallId,
@@ -441,7 +444,9 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
       ...(mcp ? { mcp } : {})
     },
     ...(canonicalTool ? { canonical: canonicalTool } : {}),
-    input: canonicalAskArgs ?? toolPart.input,
+    input: displayInput,
+    ...(deferredInput ? { deferredInput } : {}),
+    ...(deferredEdit ? { deferredEdit } : {}),
     execution,
     ...(approvalPrompt ? { approvalPrompt } : {}),
     ...(approval ? { approval } : {}),

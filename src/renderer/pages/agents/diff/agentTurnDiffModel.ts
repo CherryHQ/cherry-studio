@@ -14,7 +14,12 @@ import type {
 } from '@cherrystudio/plugin-sdk/ui/agent'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import { isToolCallError, getToolCallRawOutput } from '@renderer/components/chat/messages/tools/model/toolCallView'
-import { projectFileEdits, loadRecordedEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
+import {
+  projectFileEdits,
+  loadRecordedEdits,
+  loadDeferredCanonicalEdits,
+  getCanonicalDiffBlocks
+} from '@renderer/services/agentDiff'
 import { PartOverrides, messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
@@ -56,6 +61,7 @@ export interface AgentFileEditStep {
   partial?: boolean
   fullContent?: string
   loadHunks?: () => Promise<DiffFileHunk[]>
+  loadFullContent?: () => Promise<string | undefined>
 }
 
 export interface AgentSessionTurnDiffModel {
@@ -117,6 +123,7 @@ export function isAgentDiffToolPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part as never)) return false
   const view = projectToolCall(part)
   if (!view) return false
+  if (view.deferredEdit) return true
   if (view.canonical) {
     return (
       view.canonical.kind === 'edit' ||
@@ -280,15 +287,21 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
     const view = projectToolCall(part, `${turnId}:tool:${i}`)
     if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
 
-    const payloads = projectFileEdits(view.canonical, view.identity.displayName || view.identity.wireName, view.input)
+    const payloads = projectFileEdits(
+      view.canonical,
+      view.identity.displayName || view.identity.wireName,
+      view.input,
+      view.deferredEdit
+    )
     if (payloads.length === 0) continue
 
     const toolMap = new Map<string, MutableFileAccumulator>()
     for (let payloadIdx = 0; payloadIdx < payloads.length; payloadIdx++) {
       const payload = payloads[payloadIdx]
       const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
-      const visible = Boolean(payload.hunks.length || payload.partial || payload.inOutput)
-      const deferredTokens = payload.inOutput
+      const isDeferred = Boolean(payload.inOutput || payload.deferredEditRef)
+      const visible = Boolean(payload.hunks.length || payload.partial || isDeferred)
+      const deferredTokens = isDeferred
         ? [
             `${turnId}:${view.id}:${payloadIdx}:${payload.changeKind}:${
               payload.stats ? `${payload.stats.additions}:${payload.stats.deletions}` : 'partial'
@@ -300,6 +313,7 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
       }
       const list = fileTimeline.get(displayPath) ?? []
       const output = payload.inOutput ? getToolCallRawOutput(view) : undefined
+      const deferredEditRef = payload.deferredEditRef
       list.push({
         edit: payload,
         output,
@@ -316,7 +330,14 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
           !payload.hunks[0].oldString
             ? payload.hunks[0].newString
             : undefined),
-        ...(payload.inOutput && { loadHunks: () => loadRecordedEdits(output) })
+        ...(payload.inOutput
+          ? { loadHunks: () => loadRecordedEdits(output) }
+          : deferredEditRef
+            ? {
+                loadHunks: () => loadDeferredCanonicalEdits(deferredEditRef).then((loaded) => loaded?.hunks ?? []),
+                loadFullContent: () => loadDeferredCanonicalEdits(deferredEditRef).then((loaded) => loaded?.fullContent)
+              }
+            : {})
       })
       fileTimeline.set(displayPath, list)
     }
@@ -806,9 +827,20 @@ async function replayFromWrite(
   const bounds = resolveScopeStepBounds(steps, scopeId)
   if (!bounds) return null
   let anchor = bounds.startIdx - 1
-  while (anchor >= 0 && steps[anchor].fullContent === undefined) anchor--
-  if (anchor < 0) return null
-  let content = steps[anchor].fullContent!
+  let content: string | undefined
+  while (anchor >= 0) {
+    signal?.throwIfAborted()
+    if (steps[anchor].fullContent !== undefined) {
+      content = steps[anchor].fullContent
+      break
+    }
+    if (steps[anchor].loadFullContent) {
+      content = await steps[anchor].loadFullContent!()
+      if (content !== undefined) break
+    }
+    anchor--
+  }
+  if (anchor < 0 || content === undefined) return null
   let oldContents = content
   const limit = 512 * 1024
   let budget = 8 * 1024 * 1024

@@ -20,10 +20,10 @@ export function useToolChanges(id: string | undefined, done: boolean, ...input: 
     [index, id, done]
   )
   const recorded = useSyncExternalStore(subscribe, () => (id && done ? index?.getToolChanges(id) : undefined))
-  const [canonical, name, args] = input
+  const [canonical, name, args, deferredEdit] = input
   const standalone = useMemo(
-    () => (done && !(index && id) ? projectFileEdits(canonical, name, args) : empty),
-    [done, index, id, canonical, name, args]
+    () => (done && !(index && id) ? projectFileEdits(canonical, name, args, deferredEdit) : empty),
+    [done, index, id, canonical, name, args, deferredEdit]
   )
   const [resolved, setResolved] = useState<{ input: Edits; changes: Edits }>()
   useEffect(() => {
@@ -31,12 +31,16 @@ export function useToolChanges(id: string | undefined, done: boolean, ...input: 
     if (!tasks.length) return
     let active = true
     void Promise.all(tasks).then(() => {
-      if (active) setResolved({ input: standalone, changes: projectFileEdits(canonical, name, args) })
+      if (active) setResolved({ input: standalone, changes: projectFileEdits(canonical, name, args, deferredEdit) })
     })
     return () => {
       active = false
     }
-  }, [standalone, canonical, name, args])
+  }, [standalone, canonical, name, args, deferredEdit])
   const changes = recorded ?? (resolved?.input === standalone ? resolved.changes : standalone)
-  return useMemo(() => changes.filter((change) => change.hunks.length || change.partial || change.inOutput), [changes])
+  return useMemo(
+    () =>
+      changes.filter((change) => change.hunks.length || change.partial || change.inOutput || change.deferredEditRef),
+    [changes]
+  )
 }

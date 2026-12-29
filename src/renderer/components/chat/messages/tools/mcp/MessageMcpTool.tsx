@@ -13,7 +13,7 @@ import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
+import type { DeferredToolInput, DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
@@ -296,6 +296,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
             }}>
             <ToolResponseContent
               isExpanded
+              deferredInput={view.deferredInput}
               deferredOutput={deferredOutput}
               args={isStreaming ? partialArguments : input}
               isStreaming={isStreaming}
@@ -421,12 +422,13 @@ const formatArgPreviewValue = (value: unknown, depth = 0): string => {
 
 const ToolResponseContent: FC<{
   isExpanded: boolean
+  deferredInput?: DeferredToolInput
   deferredOutput?: DeferredToolOutput
   args: unknown
   isStreaming: boolean
   response?: unknown
   responseText?: string
-}> = ({ isExpanded, args, isStreaming, responseText, response, deferredOutput }) => {
+}> = ({ isExpanded, deferredInput, args, isStreaming, responseText, response, deferredOutput }) => {
   const [shouldRender, setShouldRender] = useState(false)
 
   useEffect(() => {
@@ -449,6 +451,7 @@ const ToolResponseContent: FC<{
         responseText={responseText}
         response={responseText !== undefined || deferredOutput ? undefined : response}
       />
+      {deferredInput && <DeferredToolDetails resultRef={deferredInput.$deferredToolInput} section="input" />}
       {responseText === undefined && deferredOutput && (
         <>
           <DeferredMcpMedia resultRef={deferredOutput.$deferredToolResult} />

@@ -1124,4 +1124,169 @@ describe('buildAgentSessionTurnDiffModel', () => {
     )
     expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'drop.log', 'notes.tmp'])
   })
+
+  it('indexes deferredEdit summaries with zero IPC and lazily hydrates hunks and write replay without mutating message parts (AC3 & AC4)', async () => {
+    const ipcSpy = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route !== 'ai.tool.get_result') throw new Error(`Unexpected route: ${route}`)
+      const req = input as { toolCallId: string; section?: string; purpose?: string }
+      expect(req.section).toBe('canonicalEdit')
+      expect(req.purpose).toBe('full')
+      if (req.toolCallId === 'tc-deferred-write') {
+        return {
+          ok: true,
+          data: {
+            status: 'ready',
+            purpose: 'full',
+            output: {
+              filePath: '/ws/src/deferred.ts',
+              changeKind: 'added',
+              hunks: [{ oldString: '', newString: 'const a = 1\nconst b = 2\n', newStartLine: 1 }],
+              fullContent: 'const a = 1\nconst b = 2\n'
+            }
+          }
+        }
+      }
+      return {
+        ok: true,
+        data: {
+          status: 'ready',
+          purpose: 'full',
+          output: {
+            filePath: '/ws/src/deferred.ts',
+            changeKind: 'modified',
+            hunks: [{ oldString: 'const b = 2', newString: 'const b = 3' }]
+          }
+        }
+      }
+    })
+
+    const writePart = withCherryCallMeta(
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'tc-deferred-write',
+        toolName: 'Write',
+        state: 'output-available',
+        input: { file_path: '/ws/src/deferred.ts' },
+        output: 'wrote'
+      } as unknown as CherryMessagePart & { callProviderMetadata?: Record<string, unknown> },
+      {
+        canonicalTool: {
+          kind: 'write',
+          rawName: 'Write',
+          filePath: '/ws/src/deferred.ts',
+          created: true
+        } as never,
+        deferredEdit: {
+          $deferredToolResult: {
+            topicId: 'agent-session:s-def',
+            messageId: 'm-write',
+            partId: 'p-write',
+            toolCallId: 'tc-deferred-write'
+          },
+          filePath: '/ws/src/deferred.ts',
+          changeKind: 'added',
+          stats: { additions: 2, deletions: 0 },
+          byteLength: 32_768
+        }
+      }
+    )
+
+    const editPart = withCherryCallMeta(
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'tc-deferred-edit',
+        toolName: 'Edit',
+        state: 'output-available',
+        input: { file_path: '/ws/src/deferred.ts' },
+        output: 'edited'
+      } as unknown as CherryMessagePart & { callProviderMetadata?: Record<string, unknown> },
+      {
+        canonicalTool: {
+          kind: 'edit',
+          rawName: 'Edit',
+          filePath: '/ws/src/deferred.ts',
+          editStats: { additions: 1, deletions: 1 }
+        } as never,
+        deferredEdit: {
+          $deferredToolResult: {
+            topicId: 'agent-session:s-def',
+            messageId: 'm-edit',
+            partId: 'p-edit',
+            toolCallId: 'tc-deferred-edit'
+          },
+          filePath: '/ws/src/deferred.ts',
+          changeKind: 'modified',
+          stats: { additions: 1, deletions: 1 },
+          byteLength: 24_576
+        }
+      }
+    )
+
+    const snapshotBefore = JSON.stringify([writePart, editPart])
+    expect(isAgentDiffToolPart(writePart)).toBe(true)
+    expect(isAgentDiffToolPart(editPart)).toBe(true)
+
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('m-write', 'assistant', [writePart]), makeMessage('m-edit', 'assistant', [editPart])],
+      {},
+      '/ws'
+    )
+
+    // Indexing & listing summaries fires zero IPC calls.
+    expect(ipcSpy).not.toHaveBeenCalled()
+    expect(model.sessionFiles).toHaveLength(1)
+    expect(model.sessionFiles[0]).toMatchObject({
+      path: 'src/deferred.ts',
+      kind: 'added',
+      additions: 3,
+      deletions: 1
+    })
+    expect(model.sessionFileHunks.get('src/deferred.ts')).toEqual([])
+
+    const source = createBuiltInSessionDiffSource(
+      model,
+      {
+        partial: 'partial',
+        sessionAll: 'All session changes',
+        turnLabel: (n, c) => `Turn ${n} (${c})`,
+        emptyMessage: 'Empty'
+      },
+      { readWorkspaceFile: async () => null }
+    )
+
+    const scopeFiles = await source.listFiles(
+      { scope: { sessionId: 's-def', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
+      SESSION_ALL_SCOPE_ID
+    )
+    expect(scopeFiles).toHaveLength(1)
+    expect(ipcSpy).not.toHaveBeenCalled()
+
+    // Explicit diff open lazily loads canonicalEdit hunks for the selected scope.
+    const editFile = model.turnById.get('m-edit')!.files[0]
+    const diff = await source.loadFileDiff(
+      { scope: { sessionId: 's-def', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
+      `${TURN_SCOPE_PREFIX}m-edit`,
+      editFile
+    )
+    expect(diff.format).toBe('hunks')
+    if (diff.format === 'hunks') {
+      expect(diff.hunks).toEqual([{ oldString: 'const b = 2', newString: 'const b = 3' }])
+    }
+    expect(ipcSpy).toHaveBeenCalledTimes(1)
+
+    // Replaying full file contents lazily hydrates the prior deferred Write anchor and Edit hunk.
+    const fullContents = await source.loadFileContents!(
+      { scope: { sessionId: 's-def', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
+      `${TURN_SCOPE_PREFIX}m-edit`,
+      editFile
+    )
+    expect(fullContents).toEqual({
+      oldContents: 'const a = 1\nconst b = 2\n',
+      newContents: 'const a = 1\nconst b = 3\n'
+    })
+
+    // Original cached message parts remain strictly unmutated (AC4).
+    expect(JSON.stringify([writePart, editPart])).toBe(snapshotBefore)
+    ipcSpy.mockRestore()
+  })
 })

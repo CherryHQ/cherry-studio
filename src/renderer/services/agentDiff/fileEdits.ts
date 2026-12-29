@@ -1,7 +1,12 @@
 import { type CanonicalToolCall, type ToolContentBlock, ToolEditEntrySchema } from '@cherrystudio/agent-runtime/tools'
 import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
 import { getEditLineStats } from '@renderer/utils/diffStats'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import {
+  type DeferredCanonicalEdit,
+  type DeferredCanonicalEditPayload,
+  type DeferredToolResultRef,
+  isDeferredToolOutput
+} from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { heavyEdits, statsLane } from './jobs'
@@ -210,20 +215,50 @@ type ProjectedEdit = ExtractedEditPayload & {
   resolveStats?: () => Promise<void>
   stats: ReturnType<typeof getEditLineStats>
   inOutput: boolean
+  deferredEditRef?: DeferredToolResultRef
 }
 
 // Cards, turn footers and the review panel share the same immutable canonical tool.
 const projections = new WeakMap<object, { name: string; replaceAll: boolean; edits: readonly ProjectedEdit[] }>()
 
+function resolveDeferredEditFilePath(
+  deferredEdit: DeferredCanonicalEdit,
+  canonical: CanonicalToolCall | undefined
+): string {
+  if (deferredEdit.filePath?.trim()) return deferredEdit.filePath.trim()
+  if (canonical && 'filePath' in canonical && typeof canonical.filePath === 'string' && canonical.filePath.trim()) {
+    return canonical.filePath.trim()
+  }
+  return getCanonicalDiffBlocks(canonical)[0]?.path?.trim() ?? ''
+}
+
 export function projectFileEdits(
   canonical: CanonicalToolCall | undefined,
   name: string,
-  input: unknown
+  input: unknown,
+  deferredEdit?: DeferredCanonicalEdit
 ): readonly ProjectedEdit[] {
-  const key = canonical ?? (isPlainRecord(input) ? input : undefined)
+  const key = deferredEdit ?? canonical ?? (isPlainRecord(input) ? input : undefined)
   const cached = key && projections.get(key)
   const replaceAll = isPlainRecord(input) && input.replace_all === true
   if (cached && cached.name === name && cached.replaceAll === replaceAll) return cached.edits
+  if (deferredEdit) {
+    const filePath = resolveDeferredEditFilePath(deferredEdit, canonical)
+    if (!filePath) return []
+    const edits: ProjectedEdit[] = [
+      {
+        filePath,
+        changeKind: deferredEdit.changeKind ?? 'modified',
+        hunks: [],
+        ...(deferredEdit.partial && { partial: true }),
+        stats: deferredEdit.stats,
+        inOutput: false,
+        deferredEditRef: deferredEdit.$deferredToolResult
+      }
+    ]
+    projections.set(deferredEdit, { name, replaceAll, edits })
+    return edits
+  }
   const recorded = canonical?.kind === 'edit' || canonical?.kind === 'multi_edit' ? canonical.editStats : undefined
   const edits: ProjectedEdit[] = extractEditPayloads(canonical, name, input).map((change, index) => {
     const deferred = !recorded && key && !change.partial && typeof Worker !== 'undefined' && heavyEdits(change.hunks)
@@ -250,6 +285,40 @@ export function projectFileEdits(
   })
   if (key && edits.length) projections.set(key, { name, replaceAll, edits })
   return edits
+}
+
+export async function loadDeferredCanonicalEdits(
+  ref: DeferredToolResultRef
+): Promise<DeferredCanonicalEditPayload | null> {
+  const { toolResultService } = await import('@renderer/services/aiTransport')
+  const result = await toolResultService.read(ref, { purpose: 'full', section: 'canonicalEdit' })
+  if (result.status !== 'ready' || result.purpose !== 'full') return null
+  if (
+    !isPlainRecord(result.output) ||
+    typeof result.output.filePath !== 'string' ||
+    !Array.isArray(result.output.hunks)
+  ) {
+    return null
+  }
+  const hunks: DiffFileHunk[] = result.output.hunks.filter(isPlainRecord).map((hunk) =>
+    toDiffHunk({
+      oldString: typeof hunk.oldString === 'string' ? hunk.oldString : '',
+      newString: typeof hunk.newString === 'string' ? hunk.newString : '',
+      oldStartLine: typeof hunk.oldStartLine === 'number' ? hunk.oldStartLine : undefined,
+      newStartLine: typeof hunk.newStartLine === 'number' ? hunk.newStartLine : undefined
+    })
+  )
+  const changeKind: DiffFileChangeKind =
+    result.output.changeKind === 'added' || result.output.changeKind === 'deleted'
+      ? result.output.changeKind
+      : 'modified'
+  return {
+    filePath: result.output.filePath,
+    changeKind,
+    hunks,
+    ...(result.output.partial === true && { partial: true }),
+    ...(typeof result.output.fullContent === 'string' && { fullContent: result.output.fullContent })
+  }
 }
 
 const recordedHunks = ToolEditEntrySchema.array()

@@ -34,6 +34,7 @@ function key(ref: DeferredToolResultRef, options: AiToolResultReadOptions): stri
   return JSON.stringify([
     ref.topicId,
     ref.partId ?? [ref.messageId, ref.toolCallId],
+    options.section ?? 'output',
     options.purpose,
     options.purpose === 'text-range' ? (options.cursor ?? 0) : 0
   ])

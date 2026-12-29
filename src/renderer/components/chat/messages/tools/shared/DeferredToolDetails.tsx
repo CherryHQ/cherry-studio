@@ -4,23 +4,29 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi } from '@renderer/ipc'
-import type { DeferredToolResultRef } from '@shared/ai/transport'
+import type { DeferredToolPayloadSection, DeferredToolResultRef } from '@shared/ai/transport'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 
 export function DeferredToolDetails({
   resultRef,
-  fallbackText
+  fallbackText,
+  section
 }: {
   resultRef: DeferredToolResultRef
   fallbackText?: string
+  section?: DeferredToolPayloadSection
 }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('tool')
   const [cursors, setCursors] = useState([0])
-  const firstRange = useToolResult(resultRef, { purpose: 'text-range', cursor: 0 })
+  const firstRange = useToolResult(resultRef, { purpose: 'text-range', cursor: 0, ...(section && { section }) })
   const cursor = cursors.at(-1) ?? 0
-  const range = useToolResult(cursor === 0 ? undefined : resultRef, { purpose: 'text-range', cursor })
+  const range = useToolResult(cursor === 0 ? undefined : resultRef, {
+    purpose: 'text-range',
+    cursor,
+    ...(section && { section })
+  })
   const { state, isLoading } = cursor === 0 ? firstRange : range
 
   useEffect(() => {
@@ -29,7 +35,11 @@ export function DeferredToolDetails({
 
   const copy = async () => {
     try {
-      const result = await ipcApi.request('ai.tool.get_result', { ...resultRef, purpose: 'full' })
+      const result = await ipcApi.request('ai.tool.get_result', {
+        ...resultRef,
+        purpose: 'full',
+        ...(section && { section })
+      })
       if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
       const text = typeof result.output === 'string' ? result.output : JSON.stringify(result.output, null, 2)
       await actions?.copyText?.(text, { successMessage: t('message.copied') })
