@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
-  getProvider: vi.fn(() => ({ isEnabled: true })),
+  getProvider: vi.fn(() => ({ name: 'Anthropic', isEnabled: true })),
   getModel: vi.fn(() => ({ isEnabled: true })),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
@@ -84,12 +84,6 @@ vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProvi
 
 vi.mock('@application', () => ({
   application: { get: mocks.applicationGet, isReady: () => true }
-}))
-
-vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: {
-    getByProviderId: vi.fn(() => ({ name: 'Anthropic' }))
-  }
 }))
 
 const { AgentChatContextProvider } = await import('../AgentChatContextProvider')
