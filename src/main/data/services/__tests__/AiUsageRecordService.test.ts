@@ -109,12 +109,18 @@ describe('AiUsageRecordService', () => {
         {
           totalTokens: 999,
           taskTokenBudgetBaselineTokens: 900,
+          taskTokenBudgetSharedPriorTokens: 30_000,
           contextTokens: 11,
           runtimeTiming: { startedAt: 1, spans: [] }
         },
         { totalTokens: 12 }
       )
-    ).toMatchObject({ totalTokens: 12, taskTokenBudgetBaselineTokens: 900, contextTokens: 11 })
+    ).toMatchObject({
+      totalTokens: 12,
+      taskTokenBudgetBaselineTokens: 900,
+      taskTokenBudgetSharedPriorTokens: 30_000,
+      contextTokens: 11
+    })
   })
 
   beforeEach(() => {

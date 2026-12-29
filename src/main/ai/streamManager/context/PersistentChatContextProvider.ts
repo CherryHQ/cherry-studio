@@ -508,6 +508,15 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         ),
         assistantPlaceholders[0]?.placeholder.id
       )
+      // Persist the shared fold charge on every sibling placeholder: its
+      // usage rows sit on the first placeholder, so a later approval
+      // continuation of a sibling would otherwise seed its task budget
+      // from its own rows alone and drop the fold from the task total.
+      if (turnStartFoldTokens > 0) {
+        for (const { placeholder } of assistantPlaceholders.slice(1)) {
+          messageService.stampTaskTokenBudgetSharedPriorTokens(placeholder.id, turnStartFoldTokens)
+        }
+      }
       const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(userMessage.data.parts ?? [])
       const models_ = assistantPlaceholders.map(({ model, placeholder, rootSpan }, index) => ({
         modelId: model.id,
@@ -780,6 +789,14 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         toCompactionSink([anchor.id], subscriber),
         anchor.id
       )
+      // A multi-model sibling's seeded prior must be its OWN persisted usage
+      // (approval-requesting step, plus any fold this continuation just
+      // billed against the anchor) PLUS the shared turn-start fold charge
+      // stamped at submit — those fold rows live on the first placeholder,
+      // so the anchor's projection alone undercounts the task total.
+      const sharedPriorTokens = anchor.stats?.taskTokenBudgetSharedPriorTokens ?? 0
+      const taskTokenBudgetPriorUsedTokens =
+        sharedPriorTokens > 0 ? resolveTaskBudgetPriorUsedTokens(anchor.id) + sharedPriorTokens : undefined
       return {
         topicId: req.topicId,
         models: [
@@ -799,7 +816,8 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               anchor.data.turnOptions?.fastMode === true,
               retainedContext,
               clearContextMarkerId,
-              taskTokenBudgetExhausted
+              taskTokenBudgetExhausted,
+              taskTokenBudgetPriorUsedTokens
             ),
             rootSpan
           }

@@ -6,6 +6,8 @@ import { useMessageListRenderConfig } from '@renderer/components/chat/messages/h
 import { useMessagePlatformActions } from '@renderer/components/chat/messages/hooks/useMessagePlatformActions'
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListActions, MessageListItem } from '@renderer/components/chat/messages/types'
+import PermissionRequestComposer from '@renderer/components/composer/variants/PermissionRequestComposer'
+import { findNextPendingPermissionRequest } from '@renderer/components/composer/variants/permissionRequestComposerRequest'
 import { chat, writing, StreamFollow, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import type { Assistant } from '@renderer/types/assistant'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -39,6 +41,15 @@ const Messages: FC<Props> = ({
   )
   const viewportRef = useRef<HTMLDivElement>(null)
   const scrollKey = assistant?.id ?? 'runtime-default'
+  // Awaiting-approval tools render `null` inline (the composer override is
+  // the only approve/deny UI in the main chat); Quick Assistant has no
+  // composer surface, so render that same permission composer here or a
+  // covered tool call would pause with no way to answer it. Keyboard
+  // shortcuts stay off: this window's own Enter/Esc handling owns the keys.
+  const pendingPermissionRequest = useMemo(
+    () => (respondToolApproval ? findNextPendingPermissionRequest(partsByMessageId) : null),
+    [partsByMessageId, respondToolApproval]
+  )
 
   return (
     <StreamStyleContext value={route === 'summary' ? writing : chat}>
@@ -68,6 +79,14 @@ const Messages: FC<Props> = ({
           ))}
           {!isOutputted && <StreamWait />}
         </ScrollArea>
+        {pendingPermissionRequest && respondToolApproval && (
+          <PermissionRequestComposer
+            request={pendingPermissionRequest}
+            onRespond={respondToolApproval}
+            keyboardShortcuts={false}
+            className="shrink-0"
+          />
+        )}
         <StreamFollow key={`follow-${scrollKey}`} viewport={viewportRef} />
       </MessageContentProvider>
     </StreamStyleContext>

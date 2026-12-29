@@ -2069,6 +2069,12 @@ export function mergeMessageUsageProjection(
         // attempt would re-charge the failed attempt's usage.
         ...(messageOwned.taskTokenBudgetBaselineTokens !== undefined
           ? { taskTokenBudgetBaselineTokens: messageOwned.taskTokenBudgetBaselineTokens }
+          : {}),
+        // Same survival rule for the shared multi-model fold charge: an
+        // approval continuation of a sibling placeholder reads it after
+        // this attempt's paused stream already rebuilt the stats.
+        ...(messageOwned.taskTokenBudgetSharedPriorTokens !== undefined
+          ? { taskTokenBudgetSharedPriorTokens: messageOwned.taskTokenBudgetSharedPriorTokens }
           : {})
       }
     : messageOwned

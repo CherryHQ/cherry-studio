@@ -851,6 +851,20 @@ export class MessageService {
     })
   }
 
+  /**
+   * Stamp the shared turn-start fold charge onto a multi-model sibling
+   * placeholder. The fold's usage rows land on the first placeholder only,
+   * so an approval continuation of this sibling must re-add this charge to
+   * its own persisted usage when seeding the task token budget.
+   */
+  stampTaskTokenBudgetSharedPriorTokens(id: string, tokens: number): void {
+    application.get('DbService').withWriteTx((tx) => {
+      const row = this.getAddressableMessageRowTx(tx, id)
+      const stats: MessageStats = { ...row.stats, taskTokenBudgetSharedPriorTokens: Math.floor(tokens) }
+      tx.update(messageTable).set({ stats }).where(eq(messageTable.id, id)).run()
+    })
+  }
+
   /** Persist the durable compaction summary onto a message row. Serialized via withWriteTx (sync). */
   setCompactionSummary(id: string, summary: string): void {
     application.get('DbService').withWriteTx((tx) => {
@@ -1606,6 +1620,9 @@ export class MessageService {
         delete stats.timeFirstTokenMs
         delete stats.timeCompletionMs
         delete stats.timeThinkingMs
+        // A retry starts a fresh task budget (see the baseline stamp below);
+        // the original multi-model fold charge belongs to the failed attempt.
+        delete stats.taskTokenBudgetSharedPriorTokens
         const explicitBaseline = options?.taskTokenBudgetBaselineTokens
         const baselineTokens =
           typeof explicitBaseline === 'number' && Number.isFinite(explicitBaseline) && explicitBaseline >= 0

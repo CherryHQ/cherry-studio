@@ -702,6 +702,32 @@ describe('MessageService', () => {
 
       expect(reset.stats).toMatchObject({ totalTokens: 142, taskTokenBudgetBaselineTokens: 42 })
     })
+
+    it('stamps the shared fold charge on a sibling row and clears it on retry reset', async () => {
+      await seedMultiModelTree()
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: { parts: [{ type: 'data-error', data: { message: 'failed' } }] },
+          status: 'error',
+          stats: { totalTokens: 42, requestCount: 1 }
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      messageService.stampTaskTokenBudgetSharedPriorTokens('m-a1', 30_000)
+      expect(messageService.getById('m-a1').stats).toMatchObject({
+        totalTokens: 42,
+        taskTokenBudgetSharedPriorTokens: 30_000
+      })
+
+      // A retry starts a fresh task budget, so the failed attempt's shared
+      // fold charge must not leak into the retried attempt's seed.
+      const reset = messageService.resetAssistantForRetry('m-a1')
+
+      expect(reset.stats).toMatchObject({ totalTokens: 42, taskTokenBudgetBaselineTokens: 42 })
+      expect(reset.stats).not.toHaveProperty('taskTokenBudgetSharedPriorTokens')
+    })
   })
 
   describe('findPendingAssistantMessageIds', () => {

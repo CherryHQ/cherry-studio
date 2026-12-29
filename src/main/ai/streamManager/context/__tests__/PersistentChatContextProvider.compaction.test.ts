@@ -42,7 +42,8 @@ const {
   mockSummarizeModelMessages,
   mockCompactModelMessages,
   mockGetAssistantById,
-  mockFindFileEntryById
+  mockFindFileEntryById,
+  mockStampTaskTokenBudgetSharedPriorTokens
 } = vi.hoisted(() => ({
   mockGetProviderById: vi.fn(),
   mockResolveEffectiveEndpoint: vi.fn(),
@@ -52,7 +53,8 @@ const {
   mockSummarizeModelMessages: vi.fn(),
   mockCompactModelMessages: vi.fn(),
   mockGetAssistantById: vi.fn(),
-  mockFindFileEntryById: vi.fn()
+  mockFindFileEntryById: vi.fn(),
+  mockStampTaskTokenBudgetSharedPriorTokens: vi.fn()
 }))
 
 // The provider reads assistant.settings.contextSettings for the P2-D override.
@@ -89,6 +91,7 @@ vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
     finalizeAssistantMessage: vi.fn((id: string) => ({ id })),
     getPathToNode: mockGetPathToNode,
     setCompactionSummary: mockSetCompactionSummary,
+    stampTaskTokenBudgetSharedPriorTokens: mockStampTaskTokenBudgetSharedPriorTokens,
     getById: vi.fn(),
     isAwaitingInputLeaf: vi.fn(() => false),
     create: vi.fn(),
@@ -845,6 +848,10 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(prepared.models[0].request.taskTokenBudgetExhausted).toBeUndefined()
     expect(prepared.models[0].request.taskTokenBudgetPriorUsedTokens).toBeUndefined()
     expect(prepared.models[1].request.taskTokenBudgetPriorUsedTokens).toBe(1500)
+    // The shared charge is also stamped on the sibling placeholder so an
+    // approval continuation later re-adds it to that row's own usage.
+    expect(mockStampTaskTokenBudgetSharedPriorTokens).toHaveBeenCalledTimes(1)
+    expect(mockStampTaskTokenBudgetSharedPriorTokens).toHaveBeenCalledWith('ph1', 1500)
   })
 
   it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
