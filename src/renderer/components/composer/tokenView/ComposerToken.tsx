@@ -32,7 +32,8 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import {
   getQuoteTooltipContent,
   QUOTE_TOOLTIP_BODY_CLASS_NAME,
-  QUOTE_TOOLTIP_CONTENT_CLASS_NAME
+  QUOTE_TOOLTIP_CONTENT_CLASS_NAME,
+  truncateQuoteMiddle
 } from '@renderer/components/composer/quoteToken'
 import { parseReplyTokenPromptText } from '@renderer/components/composer/replyToken'
 import { parseLineCommentTokenTarget } from '@renderer/components/composer/selectionReferenceToken'
@@ -1193,10 +1194,12 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.quote,
-    inline: true,
     className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
     children: quotePreview ? (
-      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="quote">
+      // The fixed cap sits on the text: a percentage max-width is ignored when the message bubble sizes to its content.
+      <span
+        className="max-w-[20em] min-w-0 truncate break-normal whitespace-nowrap!"
+        data-composer-token-preview="quote">
         {quotePreview}
       </span>
     ) : undefined,
@@ -1223,7 +1226,9 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
 
   return (
     <NormalTooltip
-      content={<div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{quoteTooltipContent}</div>}
+      content={
+        <div className="wrap-anywhere whitespace-pre-wrap text-left">{truncateQuoteMiddle(quoteTooltipContent)}</div>
+      }
       side="top"
       sideOffset={6}
       delayDuration={300}
