@@ -4780,6 +4780,10 @@ describe('AgentComposer', () => {
     )
     await waitFor(() => expect(mocks.registeredLaunchers.get('agent-skills')?.[0].rootSearchItems).toHaveLength(5))
     const items = mocks.registeredLaunchers.get('agent-skills')![0].rootSearchItems!
+    expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
+      'mcp.server.list_skills',
+      expect.objectContaining({ serverId: 'one', owner: { agentId: 'agent-1', sessionId: 'session-1' } })
+    )
     expect(new Set(items.map((item) => item.id)).size).toBe(5)
     expect(items.filter((item) => item.label === 'pdf · one')).toHaveLength(2)
     expect(items.find((item) => item.label === 'pdf · two')?.description).toContain('skill://pdf/SKILL.md')

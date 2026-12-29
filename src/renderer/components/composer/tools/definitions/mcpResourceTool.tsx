@@ -12,6 +12,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { isSupportedToolUse } from '@renderer/utils/assistant'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { InputFor } from '@shared/ipc/types'
 import type { McpResource } from '@shared/types/mcp'
 
 import { mcpResourceToComposerToken } from '../../variants/shared/composerTokens'
@@ -26,7 +27,8 @@ export const MCP_RESOURCES_LAUNCHER_ID = 'mcp-resources'
 export const MCP_RESOURCE_INLINE_MAX_CHARS = 4000
 
 const logger = loggerService.withContext('mcpResourceTool')
-const listResources = (serverId: string) => ipcApi.request('mcp.server.list_resources', { serverId })
+const listResources = (source: InputFor<'mcp.server.list_resources'>) =>
+  ipcApi.request('mcp.server.list_resources', source)
 
 type McpResourceToolContext = ToolRenderContext<readonly [], readonly ['onTextChange']>
 
@@ -41,7 +43,7 @@ export function isTextLikeMcpResource(mimeType?: string): boolean {
 export const McpResourceComposerRuntime = ({ context }: { context: McpResourceToolContext }) => {
   const { actions, launcher, model, scope, session, t } = context
   const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.McpResources)
-  const resources = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
+  const { items: resources, owner } = useComposerMcpCatalog(context, isRootOpen || isOpen, listResources)
   // A pick fires an IPC read; the composer can unmount (or the user can pick again) before it lands,
   // and neither the insert nor the toast may run against a dead runtime.
   const isMountedRef = useRef(true)
@@ -123,6 +125,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         const preview = await ipcApi.request('mcp.server.read_resource_preview', {
           requestId,
           topicId: session?.sessionId,
+          ...(owner && { owner }),
           serverId: resource.serverId,
           uri: resource.uri,
           maxChars: MCP_RESOURCE_INLINE_MAX_CHARS
@@ -156,7 +159,7 @@ export const McpResourceComposerRuntime = ({ context }: { context: McpResourceTo
         if (requestIdRef.current === requestId) requestIdRef.current = undefined
       }
     },
-    [insertReferenceToken, insertText, resourceReader, t, session?.sessionId]
+    [insertReferenceToken, insertText, resourceReader, t, session?.sessionId, owner]
   )
 
   const items = useMemo<QuickPanelListItem[]>(() => {

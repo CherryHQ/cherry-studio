@@ -147,12 +147,20 @@ describe('McpResourceComposerRuntime', () => {
           ?.rootSearchItems?.filter((item) => item.action && !item.disabled)
           .map((item) => item.suffix)
       )
+    MockUseDataApiUtils.mockQueryData('/mcp-servers', {
+      items: [
+        { id: 's1', name: 'Files', isActive: true, type: 'inMemory', sourcePluginId: 'cherry.files' },
+        { id: 's2', name: 'Docs', isActive: true }
+      ],
+      total: 2,
+      page: 1
+    })
     const createSessionRuntimeView = (mcpServerIds: string[]) => (
       <McpResourceComposerRuntime
         context={{
           actions: { onTextChange: vi.fn() },
           state: {},
-          session: { agentId: 'agent-1', agentType: 'claude-code', mcpServerIds },
+          session: { agentId: 'agent-1', sessionId: 'session-1', agentType: 'claude-code', mcpServerIds },
           scope: TopicType.Session,
           launcher: { registerLaunchers: mocks.registerLaunchers },
           t
@@ -161,6 +169,10 @@ describe('McpResourceComposerRuntime', () => {
     )
     const { rerender } = render(createSessionRuntimeView(['s1']))
     await waitFor(() => expect(listedServers()).toEqual(new Set(['Files'])))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.list_resources', {
+      serverId: 's1',
+      owner: { agentId: 'agent-1', sessionId: 'session-1' }
+    })
 
     const pending = Promise.withResolvers<McpResource[]>()
     mocks.ipcRequest.mockReturnValueOnce(pending.promise)

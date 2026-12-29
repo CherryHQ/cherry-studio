@@ -100,7 +100,9 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
     setErrorText(undefined)
     try {
       if (inline) {
-        const fresh = await dataApiService.get(`/mcp-tasks/${detail.id}`)
+        const fresh = await dataApiService.get(`/mcp-tasks/${detail.id}`, {
+          query: { sessionId: detail.sessionId ?? undefined }
+        })
         if (!active.current) return
         const keys = new Set(listElicitEntries(fresh ?? null).map((entry) => entry.key))
         if (
@@ -130,6 +132,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       )
       const accepted = await ipcApi.request('mcp.task.respond_input', {
         taskId: detail.id,
+        sessionId: detail.sessionId ?? undefined,
         decision,
         ...(entries.length === 1 && decision === 'accept' && primary.params.mode !== 'url'
           ? { value: valuesByKey[primary.key] ?? {} }

@@ -439,6 +439,7 @@ describe('SessionMcpConnectorsSection', () => {
 
       expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
         taskId: 'task-1',
+        sessionId: 'sess-1',
         decision: 'accept',
         value: { interpretation: 'programming' },
         responses: {

@@ -13,6 +13,7 @@ import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
 import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
@@ -71,14 +72,16 @@ function detachedTaskLabelKey(status: McpTaskStatus): string {
 
 const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) => {
   const { t } = useTranslation()
+  const topicId = useOptionalMessageListTopicId()
+  const sessionId = topicId && isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : undefined
   const { data: detail, refetch } = useQuery('/mcp-tasks/:id', {
-    params: { id: initial.taskId }
+    params: { id: initial.taskId },
+    query: sessionId ? { sessionId } : undefined
   })
   useDataChange('/mcp-tasks/:id', () => void refetch(), {
     routeParams: { id: initial.taskId }
   })
   const host = use(McpComposerContext)
-  const topicId = useOptionalMessageListTopicId()
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -89,7 +92,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   const openRespond = async () => {
     setBusy(true)
     try {
-      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
+      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`, { query: { sessionId } })
       if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
       if (host && fresh.topicId && fresh.questionDigest) {
         if (fresh.topicId === topicId) host.requestTask(fresh)
@@ -106,7 +109,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   const cancelTask = async () => {
     setBusy(true)
     try {
-      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId })
+      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId, sessionId })
       void refetch()
     } catch (error) {
       logger.warn('Failed to cancel detached MCP task', error as Error)

@@ -82,6 +82,7 @@ describe('McpTaskRespondDialog', () => {
 
     expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
       taskId: 'task-multi',
+      sessionId: 'sess-1',
       decision: 'accept',
       responses: {
         env: { decision: 'accept', value: { envName: 'staging' } },
@@ -104,6 +105,7 @@ describe('McpTaskRespondDialog', () => {
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('mcp.task.respond_input', {
         taskId: detail.id,
+        sessionId: detail.sessionId,
         value: { envName: 'staging' },
         decision: 'accept',
         responses: { env: { decision: 'accept', value: { envName: 'staging' } } },
@@ -178,6 +180,7 @@ describe('McpTaskRespondDialog', () => {
 
     expect(requestSpy).toHaveBeenCalledWith('mcp.task.respond_input', {
       taskId: 'task-long',
+      sessionId: 'sess-1',
       decision: 'accept',
       value: { ticket: 'OPS-42' },
       responses: { approval: { decision: 'accept', value: { ticket: 'OPS-42' } } },

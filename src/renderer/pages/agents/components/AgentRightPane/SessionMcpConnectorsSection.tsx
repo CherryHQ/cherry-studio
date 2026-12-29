@@ -187,7 +187,7 @@ export function SessionMcpActivityProvider({
     void Promise.all(
       vanished.map((item) =>
         dataApiService
-          .get(`/mcp-tasks/${item.id}`)
+          .get(`/mcp-tasks/${item.id}`, { query: { sessionId } })
           .then((detail) => detail ?? null)
           .catch(() => null)
       )
@@ -210,7 +210,7 @@ export function SessionMcpActivityProvider({
     return () => {
       cancelled = true
     }
-  }, [queryEnabled, tasks])
+  }, [queryEnabled, sessionId, tasks])
 
   const runAction = async (
     id: string,
@@ -263,7 +263,7 @@ export function SessionMcpActivityProvider({
   const openRespondTask = async (taskId: string) => {
     setBusyId(taskId)
     try {
-      const detail = await dataApiService.get(`/mcp-tasks/${taskId}`)
+      const detail = await dataApiService.get(`/mcp-tasks/${taskId}`, { query: { sessionId } })
       if (detail && detail.status === 'input_required') setReviewDetail(detail)
     } catch (error) {
       logger.warn('Failed to inspect MCP task details', error as Error)
@@ -353,7 +353,7 @@ export function SessionMcpActivityProvider({
         cancelTask: (taskId) =>
           runAction(
             taskId,
-            () => ipcApi.request('mcp.task.cancel', { taskId }),
+            () => ipcApi.request('mcp.task.cancel', { taskId, sessionId }),
             'Failed to cancel MCP task',
             refetchTasks
           ),
