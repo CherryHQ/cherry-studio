@@ -47,6 +47,11 @@ const localStorageCategoryUsageSchema = z.object({
   bytes: z.number().int().nonnegative().nullable(),
   completeness: localStorageCompletenessSchema
 })
+const storageDirectoryTargetSchema = z.strictObject({
+  path: z.string().min(1),
+  pluginId: z.string().min(1),
+  providerId: z.string().min(1)
+})
 const localStorageClonedRepoSchema = z.object({
   providerId: z.string().min(1),
   pluginId: z.string(),
@@ -207,7 +212,11 @@ export const appRequestSchemas = {
     })
   }),
   'app.local_storage.remove_orphan_directory': defineRoute({
-    input: z.strictObject({ path: z.string().min(1), pluginId: z.string().min(1), providerId: z.string().min(1) }),
+    input: storageDirectoryTargetSchema,
+    output: z.void()
+  }),
+  'app.local_storage.remove_cloned_repo': defineRoute({
+    input: storageDirectoryTargetSchema.extend({ confirmLocalWork: z.boolean().optional() }),
     output: z.void()
   }),
   'app.relaunch': defineRoute({ input: z.void(), output: z.void() }),

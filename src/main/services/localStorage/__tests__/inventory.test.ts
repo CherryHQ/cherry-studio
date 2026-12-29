@@ -10,7 +10,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
 
 import { listRepos } from '../repositoryInventory'
-import { removeOrphanDirectory } from '../storageRemoval'
+import { removeClonedRepo, removeOrphanDirectory } from '../storageRemoval'
 import { listEnvironments } from '../workspaceInventory'
 
 const {
@@ -315,4 +315,37 @@ describe('managed directory inventory', () => {
       expect(storage.hasRemovalConflict(target)).toBe(false)
     }
   )
+
+  it('limits removal to the selected repository, checks late terminal use and forwards explicit consent', async () => {
+    const storage = new AgentWorkspaceStorageService()
+    const broadcast = removalFixture(storage)
+    const target = path.join(reposRoot, 'clone')
+    await fs.mkdir(target)
+    let active = true
+    const id = await terminal(storage, root)
+    const removeRepo = vi.fn(async ({ assertCurrent }: { assertCurrent: () => void }) => {
+      if (active) storage.observeUsageCwd(id, path.join(target, 'subdir'))
+      assertCurrent()
+      await fs.rmdir(target)
+    })
+    const repo = { id: 'repo', getRoot: async () => reposRoot, removeRepo }
+    repositories.push({ pluginId: 'test.storage', provider: repo })
+    const input = { path: target, pluginId: 'test.storage', providerId: repo.id }
+    await expect(removeOrphanDirectory(input)).rejects.toMatchObject({ code: localStorageErrorCodes.UNSAFE_TARGET })
+    await expect(removeClonedRepo({ ...input, providerId: provider.id })).rejects.toMatchObject({
+      code: localStorageErrorCodes.UNSAFE_TARGET
+    })
+    expect(removeRepo).not.toHaveBeenCalled()
+    await expect(removeClonedRepo(input)).rejects.toMatchObject({ code: localStorageErrorCodes.TARGET_IN_USE })
+    expect(removeRepo).toHaveBeenCalledWith(expect.objectContaining({ confirmLocalWork: false }), expect.anything())
+    expect(await fs.readdir(reposRoot)).toEqual(['clone'])
+    expect(broadcast).not.toHaveBeenCalled()
+    storage.releaseUsage(id)
+    active = false
+    await removeClonedRepo({ ...input, confirmLocalWork: true })
+    expect(removeRepo).toHaveBeenLastCalledWith(expect.objectContaining({ confirmLocalWork: true }), expect.anything())
+    expect(await fs.readdir(reposRoot)).toEqual([])
+    expect(broadcast).toHaveBeenCalledWith('app.local_storage.changed', { reason: 'repo_removed' })
+    expect(storage.hasRemovalConflict(target)).toBe(false)
+  })
 })

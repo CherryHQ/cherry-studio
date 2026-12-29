@@ -153,7 +153,13 @@ export interface AgentRepositoryStorageProvider {
   getRoot(ctx: CallContext): Promise<string>
   listRepos(ctx: CallContext): Promise<readonly AgentManagedRepository[]>
   removeRepo(
-    input: { readonly path: string; readonly protectedPaths: readonly string[]; readonly confirmLocalWork?: boolean },
+    input: {
+      readonly path: string
+      readonly protectedPaths: readonly string[]
+      readonly confirmLocalWork?: boolean
+      /** Recheck live claims and provider identity immediately before removal. */
+      readonly assertCurrent?: () => void
+    },
     ctx: CallContext
   ): Promise<void>
 }

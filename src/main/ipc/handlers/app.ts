@@ -14,6 +14,7 @@ import {
   inspectOverview,
   listEnvironments,
   listRepos,
+  removeClonedRepo,
   removeOrphanDirectory
 } from '@main/services/localStorage'
 import { regionService } from '@main/services/RegionService'
@@ -64,6 +65,7 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
   'app.local_storage.list_repos': () => listRepos(),
   'app.local_storage.list_environments': () => listEnvironments(),
   'app.local_storage.clean_safe_environments': ({ environmentIds }) => cleanSafeEnvironments(environmentIds),
+  'app.local_storage.remove_cloned_repo': (input) => removeClonedRepo(input),
   'app.local_storage.remove_orphan_directory': (input) => removeOrphanDirectory(input),
   'app.relaunch': async () => application.relaunch(),
   'app.path.resolve': async (filePath) => path.resolve(untildify(filePath)),

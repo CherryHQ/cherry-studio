@@ -1,5 +1,5 @@
 export { cleanSafeEnvironments } from './environmentCleanup'
-export { removeOrphanDirectory } from './storageRemoval'
+export { removeClonedRepo, removeOrphanDirectory } from './storageRemoval'
 export { inspectOverview } from './storageOverview'
 export { listEnvironments } from './workspaceInventory'
 export { listRepos } from './repositoryInventory'
