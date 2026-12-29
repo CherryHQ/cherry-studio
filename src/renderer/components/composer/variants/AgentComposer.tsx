@@ -49,6 +49,7 @@ import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
 import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessionContextUsage'
 import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
+import { useAgentSessionShellWakeups } from '@renderer/hooks/agent/useAgentSessionShellWakeups'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import {
@@ -2141,6 +2142,7 @@ const AgentComposerInner = ({
 
   // Queue mode (same as chat): while the session streams, follow-ups queue here and auto-drain on idle.
   const runtimeTopicId = useAgentSessionStreamTopic(sessionId)
+  const shellWakeups = useAgentSessionShellWakeups(sessionId)
   const usesNativeFollowupQueue = hasDurableFollowUp && Boolean(onEditQueuedFollowup)
   const openDeliverySender = useCallback((delivery: QueuedSessionDeliveryItem) => {
     openRoute(CONVERSATION_ROUTES.agent.path, {
@@ -2856,10 +2858,12 @@ const AgentComposerInner = ({
                   onOpenDelivery={openDeliverySender}
                 />
               ) : null}
-              {queuedFollowups.length > 0 || (!usesNativeFollowupQueue && queuedSessionDeliveries.length > 0) ? (
+              {queuedFollowups.length > 0 ||
+              (!usesNativeFollowupQueue && (queuedSessionDeliveries.length > 0 || shellWakeups.length > 0)) ? (
                 <QueuedFollowupsDock
                   items={queuedFollowups}
                   deliveries={usesNativeFollowupQueue ? undefined : queuedSessionDeliveries}
+                  shellWakeups={usesNativeFollowupQueue ? undefined : shellWakeups}
                   onOpenDelivery={usesNativeFollowupQueue ? undefined : openDeliverySender}
                   paused={followupPaused}
                   onTogglePause={() => setFollowupPaused(!followupPaused)}

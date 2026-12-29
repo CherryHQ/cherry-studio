@@ -8,6 +8,10 @@ import type {
   TerminalResourceState
 } from '@main/services/terminal/contracts'
 import type { TerminalResourceRef } from '@main/services/terminal/TerminalService'
+import {
+  AGENT_SESSION_SHELL_WAKEUPS_CACHE_KEY,
+  type AgentSessionPendingShellWakeups
+} from '@shared/ai/agentSessionShellWakeups'
 
 import {
   DEFAULT_MAX_SHELL_WAKEUP_ATTEMPTS,
@@ -198,7 +202,31 @@ export class AgentTaskNotificationService extends BaseService {
         conversation.wakeupOwners.get(wakeup.ownerKey)!.pending.add(execution.id)
         wakeup.completedAt = Date.now()
         this.shellCompletions.fire(wakeup.owner)
+        this.syncPendingWakeupCache(state.host.conversationId)
       }
+    }
+  }
+
+  /** Mirror the conversation's pending wakeups into the shared cache the queue dock renders. */
+  private syncPendingWakeupCache(conversationId: TerminalConversationId): void {
+    try {
+      const cache = application.get('CacheService')
+      const key = AGENT_SESSION_SHELL_WAKEUPS_CACHE_KEY(conversationId)
+      const conversation = this.conversations.get(conversationId)
+      const items: AgentSessionPendingShellWakeups = []
+      if (conversation) {
+        for (const ownerState of conversation.wakeupOwners.values()) {
+          for (const id of ownerState.pending) {
+            const execution = conversation.executions.get(id)
+            if (!execution?.state || !isShellStateFinal(execution.state)) continue
+            items.push({ id, ...(execution.command ? { command: execution.command } : {}) })
+          }
+        }
+      }
+      if (items.length > 0) cache.setShared(key, items)
+      else cache.deleteShared(key)
+    } catch {
+      // Cache mirror is best-effort; it must never break the wake state machine.
     }
   }
 
@@ -243,9 +271,12 @@ export class AgentTaskNotificationService extends BaseService {
         if (ownerState.retryBatch.executionIds.length === 0) ownerState.retryBatch = undefined
       }
     }
+    const conversationId = execution.state?.host.conversationId
+    if (conversationId) this.syncPendingWakeupCache(conversationId)
   }
 
   private notifyOwnerIfPending(ownerState: ShellWakeupOwnerState): void {
+    this.syncPendingWakeupCache(ownerState.owner.sessionId)
     if (ownerState.inFlight || ownerState.retryBatch) return
     if (ownerState.pending.size > 0) {
       this.shellCompletions.fire(ownerState.owner)
@@ -314,6 +345,7 @@ export class AgentTaskNotificationService extends BaseService {
     }
 
     if (tasks.length === 0) return undefined
+    this.syncPendingWakeupCache(conversationId)
     for (const [ownerKey, executionIds] of claimedByOwner) {
       const ownerState = conversation.wakeupOwners.get(ownerKey)
       if (!ownerState) continue
@@ -479,6 +511,7 @@ export class AgentTaskNotificationService extends BaseService {
           executionIds: liveIds,
           admitted: true
         }
+        this.syncPendingWakeupCache(conversationId)
         return {
           token,
           owner: ownerState.owner,
@@ -540,6 +573,7 @@ export class AgentTaskNotificationService extends BaseService {
       executionIds,
       admitted: false
     }
+    this.syncPendingWakeupCache(conversationId)
     return {
       token,
       owner: ownerState.owner,
@@ -718,6 +752,7 @@ export class AgentTaskNotificationService extends BaseService {
           retryAt: now
         }
       }
+      this.syncPendingWakeupCache(token.conversationId)
       return true
     }
 
@@ -732,6 +767,7 @@ export class AgentTaskNotificationService extends BaseService {
       wakeup.submissionId = undefined
       wakeup.tokenNonce = undefined
     }
+    this.syncPendingWakeupCache(token.conversationId)
     return true
   }
 
@@ -766,6 +802,7 @@ export class AgentTaskNotificationService extends BaseService {
           executionIds: liveIds,
           retryAt
         }
+        this.syncPendingWakeupCache(token.conversationId)
         return { status: 'retry_pending', retryAt }
       }
     }
@@ -848,6 +885,7 @@ export class AgentTaskNotificationService extends BaseService {
         ownerState.retryBatch = undefined
       }
     }
+    this.syncPendingWakeupCache(filter.conversationId)
     return count
   }
 
@@ -889,5 +927,6 @@ export class AgentTaskNotificationService extends BaseService {
         }
       }
     }
+    this.syncPendingWakeupCache(conversationId)
   }
 }
