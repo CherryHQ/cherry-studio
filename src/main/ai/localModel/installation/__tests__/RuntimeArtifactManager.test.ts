@@ -129,12 +129,41 @@ describe('runtime staging', () => {
     }
   })
 
-  it('reports whether sweep restored a receipt and returns restored IDs from sweepAll', async () => {
+  it('reports sweep outcome and returns restored IDs from sweepAll', async () => {
     restoreRuntimeFiles.mockImplementation(async (artifact: { id: string }) => artifact.id === 'onnxruntime-node')
 
-    await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe(true)
-    await expect(runtimeArtifactManager.sweep('sherpa-onnx')).resolves.toBe(false)
+    await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe('restored')
+    await expect(runtimeArtifactManager.sweep('sherpa-onnx')).resolves.toBe('unchanged')
     await expect(runtimeArtifactManager.sweepAll()).resolves.toEqual(['onnxruntime-node'])
+  })
+
+  it('returns busy when sweep is skipped for an active reservation and restores once released', async () => {
+    restoreRuntimeFiles.mockResolvedValue(true)
+    const release = await runtimeArtifactManager.reserve(['onnxruntime-node'], new AbortController().signal)
+    try {
+      await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe('busy')
+      expect(restoreRuntimeFiles).not.toHaveBeenCalled()
+    } finally {
+      release()
+    }
+    await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe('restored')
+    expect(restoreRuntimeFiles).toHaveBeenCalledOnce()
+  })
+
+  it('preserves a restored receipt result when staging cleanup fails', async () => {
+    restoreRuntimeFiles.mockImplementation(async (artifact: { id: string }) => artifact.id === 'onnxruntime-node')
+    const stagingPath = path.join(installDir, 'runtime', '.tmp')
+    const originalRm = (await import('node:fs')).promises.rm
+    const rmSpy = vi.spyOn((await import('node:fs')).promises, 'rm').mockImplementation(async (target, options) => {
+      if (target === stagingPath) throw Object.assign(new Error('resource busy'), { code: 'EBUSY' })
+      return originalRm(target, options)
+    })
+    try {
+      await expect(runtimeArtifactManager.sweep('onnxruntime-node')).resolves.toBe('restored')
+      await expect(runtimeArtifactManager.sweepAll()).resolves.toEqual(['onnxruntime-node'])
+    } finally {
+      rmSpy.mockRestore()
+    }
   })
 })
 describe('shared artifact installation', () => {

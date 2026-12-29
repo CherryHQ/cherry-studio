@@ -45,11 +45,13 @@ interface ArtifactInstall {
   waiters: number
 }
 
+export type RuntimeSweepResult = 'restored' | 'unchanged' | 'busy'
+
 interface RuntimeArtifactState {
   reservations: number
   operation?:
     | ArtifactInstall
-    | { kind: 'sweep'; promise: Promise<boolean> }
+    | { kind: 'sweep'; promise: Promise<RuntimeSweepResult> }
     | { kind: 'remove'; promise: Promise<void> }
 }
 
@@ -133,8 +135,8 @@ class RuntimeArtifactManager {
     await Promise.all(
       Object.values(SHARED_ARTIFACTS).map(({ id }) =>
         this.sweep(id)
-          .then((recovered) => {
-            if (recovered) restored.push(id)
+          .then((result) => {
+            if (result === 'restored') restored.push(id)
           })
           .catch((error) => {
             logger.warn('failed to sweep runtime staging', { id, error: String(error) })
@@ -144,15 +146,19 @@ class RuntimeArtifactManager {
     return restored
   }
 
-  async sweep(id: SharedArtifactId): Promise<boolean> {
+  async sweep(id: SharedArtifactId): Promise<RuntimeSweepResult> {
     const state = this.state(id)
     if (state.operation?.kind === 'sweep') return state.operation.promise
-    if (state.operation || state.reservations) return false
+    if (state.operation || state.reservations) return 'busy'
     const promise = this.run(state, async () => {
       const artifact = getSharedArtifact(id)
       const restored = await restoreRuntimeFiles(artifact)
-      await sweepArtifactStaging(artifact)
-      return restored
+      try {
+        await sweepArtifactStaging(artifact)
+      } catch (error) {
+        logger.warn('failed to sweep runtime staging', { id, error: String(error) })
+      }
+      return restored ? 'restored' : 'unchanged'
     })
     state.operation = { kind: 'sweep', promise }
     return promise

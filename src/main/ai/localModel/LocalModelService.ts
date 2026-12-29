@@ -159,6 +159,7 @@ type ModelOperation =
 @ServicePhase(Phase.Background)
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
+  private readonly runtimeRecoveries = new Map<SharedArtifactId, Promise<void>>()
   private readonly attemptedRuntimeRecovery = new Set<SharedArtifactId>()
   private verification?: AbortController
   private readonly operations = new Map<LocalModelBundleId, ModelOperation>()
@@ -175,30 +176,40 @@ export class LocalModelService extends BaseService {
     )
   }
 
-  private refreshRuntimeConsumers(restoredIds: readonly SharedArtifactId[]) {
-    if (restoredIds.length === 0 || this.verification?.signal.aborted) return
+  private refreshRuntimeConsumers(restoredIds: readonly SharedArtifactId[], signal = this.verification?.signal) {
+    if (restoredIds.length === 0 || signal?.aborted) return
     const restored = new Set(restoredIds)
-    for (const bundle of this.knownBundles()) {
-      if (this.operations.has(bundle.id)) continue
-      if (requiredArtifacts(bundle.runtime).some((id) => restored.has(id))) this.refreshStatus(bundle.id)
-    }
+    const affected = this.knownBundles().filter(
+      (bundle) => !this.operations.has(bundle.id) && requiredArtifacts(bundle.runtime).some((id) => restored.has(id))
+    )
+    if (affected.length > 0) this.refreshCatalogStatuses(affected.map((bundle) => ({ bundle })))
     this.notifyCatalogChange()
   }
 
   private maybeRecoverDriftedRuntime(id: SharedArtifactId) {
-    if (this.verification?.signal.aborted || this.attemptedRuntimeRecovery.has(id)) return
+    const signal = this.verification?.signal
+    if (signal?.aborted || this.attemptedRuntimeRecovery.has(id)) return
     if (!runtimeArtifactManager.hasDriftedReceipt(id)) return
     this.attemptedRuntimeRecovery.add(id)
-    void runtimeArtifactManager
+    const recovery = runtimeArtifactManager
       .sweep(id)
-      .then((restored) => {
-        if (!restored) return
+      .then((result) => {
+        if (signal?.aborted) return
+        if (result === 'busy') {
+          this.attemptedRuntimeRecovery.delete(id)
+          return
+        }
+        if (result !== 'restored') return
         this.attemptedRuntimeRecovery.delete(id)
-        this.refreshRuntimeConsumers([id])
+        this.refreshRuntimeConsumers([id], signal)
       })
       .catch((error) => {
-        logger.warn('failed to recover drifted shared runtime', { id, error: String(error) })
+        if (!signal?.aborted) logger.warn('failed to recover drifted shared runtime', { id, error: String(error) })
       })
+      .finally(() => {
+        if (this.runtimeRecoveries.get(id) === recovery) this.runtimeRecoveries.delete(id)
+      })
+    this.runtimeRecoveries.set(id, recovery)
   }
 
   private recommendations(context: HostContext) {
@@ -253,6 +264,7 @@ export class LocalModelService extends BaseService {
   protected async onInit(): Promise<void> {
     this.verification = new AbortController()
     const { signal } = this.verification
+    this.attemptedRuntimeRecovery.clear()
     localModelStorageService.restoreInstallations()
     this.registerDisposable(
       application.get('ProviderRegistryUpdaterService').onDidUpdate(() => {
@@ -262,7 +274,7 @@ export class LocalModelService extends BaseService {
     )
     const bundles = this.knownBundles()
     const sweeps = [
-      runtimeArtifactManager.sweepAll().then((restored) => this.refreshRuntimeConsumers(restored)),
+      runtimeArtifactManager.sweepAll().then((restored) => this.refreshRuntimeConsumers(restored, signal)),
       localModelStorageService.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error })),
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())
@@ -306,7 +318,7 @@ export class LocalModelService extends BaseService {
 
   private async stopVerification() {
     this.verification?.abort()
-    await Promise.allSettled(this.bundleSweeps.values())
+    await Promise.allSettled([...this.bundleSweeps.values(), ...this.runtimeRecoveries.values()])
   }
 
   protected async onDestroy(): Promise<void> {
@@ -552,58 +564,63 @@ export class LocalModelService extends BaseService {
     const { target, controller } = operation
     const previous = target.task === 'llm' && localModelStorageService.getInstallation(target.id)
     const replacing = previous && target.task === 'llm' && !sameChatRelease(previous.bundle, target)
-    const result = await installBundle({
-      replaceRelease: replacing
-        ? (commit) => {
-            const service = application.get('LlmInferenceService')
-            return target.task === 'llm' && target.weightsDir
-              ? service.replaceRuntime(target.id, controller.signal, commit, () =>
-                  localModelStorageService.restoreRelease(previous)
-                )
-              : service.replaceModelThen(target.id, controller.signal, commit)
-          }
-        : undefined,
-      target,
-      repairAccelerator: operation.repairAccelerator,
-      cpuOnly: target.task === 'llm' && getStoredChatSettings(target.id)?.memoryMode === 'cpu',
-      signal: controller.signal,
-      resolvePreference,
-      startupSweep: this.bundleSweeps.get(target.id),
-      onProgress: (snapshot) => {
-        if (operation.phase === 'installing') this.publishStatus(target, snapshot)
-      }
-    })
-    operation.phase = 'finalizing'
-    if (operation.repairAccelerator) {
-      const info = getBundleStatus(target)
-      this.publishStatus(target, {
-        ...info,
-        percent: info.status === 'ready' ? 100 : 0,
-        ...(result.kind === 'failed' && result.detail)
+    try {
+      const result = await installBundle({
+        replaceRelease: replacing
+          ? (commit) => {
+              const service = application.get('LlmInferenceService')
+              return target.task === 'llm' && target.weightsDir
+                ? service.replaceRuntime(target.id, controller.signal, commit, () =>
+                    localModelStorageService.restoreRelease(previous)
+                  )
+                : service.replaceModelThen(target.id, controller.signal, commit)
+            }
+          : undefined,
+        target,
+        repairAccelerator: operation.repairAccelerator,
+        cpuOnly: target.task === 'llm' && getStoredChatSettings(target.id)?.memoryMode === 'cpu',
+        signal: controller.signal,
+        resolvePreference,
+        startupSweep: this.bundleSweeps.get(target.id),
+        onProgress: (snapshot) => {
+          if (operation.phase === 'installing') this.publishStatus(target, snapshot)
+        }
       })
-      if (result.kind === 'failed') throw result.error
-      return result.kind === 'cancelled' ? 'cancelled' : 'ready'
+      operation.phase = 'finalizing'
+      if (operation.repairAccelerator) {
+        const info = getBundleStatus(target)
+        this.publishStatus(target, {
+          ...info,
+          percent: info.status === 'ready' ? 100 : 0,
+          ...(result.kind === 'failed' && result.detail)
+        })
+        if (result.kind === 'failed') throw result.error
+        return result.kind === 'cancelled' ? 'cancelled' : 'ready'
+      }
+      if (result.kind !== 'installed') {
+        const revision = bundleRevision(target)
+        this.interruptions.set(
+          target.id,
+          result.kind === 'failed'
+            ? { revision, kind: 'failed', detail: result.detail }
+            : { revision, kind: 'cancelled' }
+        )
+      }
+      if (result.kind !== 'installed' || replacing) await this.collectUnusedRuntimes()
+      this.syncRegistration()
+      if (result.kind === 'failed') {
+        this.publishStatus(target, { status: 'error', percent: 0, ...result.detail })
+        throw result.error
+      }
+      if (result.kind === 'cancelled') {
+        this.publishStatus(target, { status: 'not_downloaded', percent: 0 })
+        return 'cancelled'
+      }
+      this.publishStatus(target, { status: 'ready', percent: 100 })
+      return 'ready'
+    } finally {
+      for (const artifactId of requiredArtifacts(target.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
     }
-    if (result.kind !== 'installed') {
-      const revision = bundleRevision(target)
-      this.interruptions.set(
-        target.id,
-        result.kind === 'failed' ? { revision, kind: 'failed', detail: result.detail } : { revision, kind: 'cancelled' }
-      )
-    }
-    if (result.kind !== 'installed' || replacing) await this.collectUnusedRuntimes()
-    for (const artifactId of requiredArtifacts(target.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
-    this.syncRegistration()
-    if (result.kind === 'failed') {
-      this.publishStatus(target, { status: 'error', percent: 0, ...result.detail })
-      throw result.error
-    }
-    if (result.kind === 'cancelled') {
-      this.publishStatus(target, { status: 'not_downloaded', percent: 0 })
-      return 'cancelled'
-    }
-    this.publishStatus(target, { status: 'ready', percent: 100 })
-    return 'ready'
   }
 
   async cancel(id: LocalModelBundleId): Promise<void> {
@@ -663,12 +680,12 @@ export class LocalModelService extends BaseService {
         await hooks.afterRemove?.()
         this.syncRegistration()
         await this.collectUnusedRuntimes()
-        for (const artifactId of requiredArtifacts(bundle.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
         this.interruptions.delete(id)
         this.publishStatus(bundle, { status: 'not_downloaded', percent: 0 })
         return { removed: true }
       })
       .finally(() => {
+        for (const artifactId of requiredArtifacts(bundle.runtime)) this.attemptedRuntimeRecovery.delete(artifactId)
         this.operations.delete(id)
         releaseGuard?.()
         if (bundle.task === 'llm') this.notifyCatalogChange()
@@ -759,17 +776,20 @@ export class LocalModelService extends BaseService {
     if (!isArtifactSupported(artifact)) throw new Error(`Unsupported runtime: ${id}`)
     const preferred = id === 'llama-server' ? await detectLlamaAcceleration() : undefined
     const plans = runtimeArtifactManager.plan([id], preferred)
-    if (plans.length > 0) {
-      const llm = application.get('LlmInferenceService')
-      const residency = llm.residency()
-      if (residency?.session?.engine === id) await llm.unload(residency.id)
-      const registryOrder = artifactRegistryOrder(await resolvePreference())
-      await runtimeArtifactManager.ensure(plans[0], new AbortController().signal, undefined, registryOrder)
+    try {
+      if (plans.length > 0) {
+        const llm = application.get('LlmInferenceService')
+        const residency = llm.residency()
+        if (residency?.session?.engine === id) await llm.unload(residency.id)
+        const registryOrder = artifactRegistryOrder(await resolvePreference())
+        await runtimeArtifactManager.ensure(plans[0], new AbortController().signal, undefined, registryOrder)
+      }
+      await localModelStorageService.syncRuntimeVersion(id, artifact.version)
+      this.refreshCatalogStatuses([...builtinModelRecords, ...this.chats()])
+      this.syncRegistration()
+    } finally {
+      this.attemptedRuntimeRecovery.delete(id)
     }
-    await localModelStorageService.syncRuntimeVersion(id, artifact.version)
-    this.attemptedRuntimeRecovery.delete(id)
-    this.refreshCatalogStatuses([...builtinModelRecords, ...this.chats()])
-    this.syncRegistration()
   }
 
   resolveModelOpenTarget(id: LocalModelBundleId): { kind: 'dir' | 'file'; path: string } | null {
@@ -810,10 +830,12 @@ export class LocalModelService extends BaseService {
   }
 
   async cleanCache(): Promise<{ freedBytes: number }> {
+    const signal = this.verification?.signal
     this.attemptedRuntimeRecovery.clear()
     const before = await this.getStorageInfo()
     const beforeTotal = before.modelsBytes + before.runtimesBytes + before.cacheBytes
     const idleBundles = this.knownBundles().filter((bundle) => !this.operations.has(bundle.id))
+    let restoredRuntimes: SharedArtifactId[] = []
     await Promise.all([
       ...idleBundles.map((bundle) =>
         localModelStorageService
@@ -824,9 +846,12 @@ export class LocalModelService extends BaseService {
       runtimeArtifactManager
         .sweepArchives(localModelStorageService.referencedArchives())
         .catch((error) => logger.warn('Runtime cleanup failed', error as Error)),
-      runtimeArtifactManager.sweepAll(),
+      runtimeArtifactManager.sweepAll().then((restored) => {
+        restoredRuntimes = restored
+      }),
       this.collectUnusedRuntimes()
     ])
+    this.refreshRuntimeConsumers(restoredRuntimes, signal)
     const after = await this.getStorageInfo()
     const afterTotal = after.modelsBytes + after.runtimesBytes + after.cacheBytes
     return { freedBytes: Math.max(0, beforeTotal - afterTotal) }

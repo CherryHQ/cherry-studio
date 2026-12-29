@@ -95,18 +95,28 @@ const receiptSchema = z.object({
 })
 type VerifiedFiles = z.infer<typeof receiptSchema>['files']
 
-function unreadyKey(artifact: SharedArtifact, archive: RuntimeArchive) {
-  return `${artifact.id}:${archive.installSubdir}`
+type UnreadyPhase = 'check' | 'restore'
+
+function unreadyKey(artifact: SharedArtifact, archive: RuntimeArchive, phase: UnreadyPhase) {
+  return `${artifact.id}:${archive.installSubdir}:${phase}`
 }
 
 function reportUnready(
   artifact: SharedArtifact,
   archive: RuntimeArchive,
+  phase: UnreadyPhase,
   reason: string,
-  details?: { file?: string; recorded?: string; current?: string; recordedRelease?: string; expectedRelease?: string }
+  details?: {
+    file?: string
+    code?: string
+    recorded?: string
+    current?: string
+    recordedRelease?: string
+    expectedRelease?: string
+  }
 ) {
-  const key = unreadyKey(artifact, archive)
-  const signature = `${reason}:${details?.file ?? ''}`
+  const key = unreadyKey(artifact, archive, phase)
+  const signature = `${reason}:${details?.file ?? ''}:${details?.code ?? ''}`
   if (lastUnreadyReason.get(key) === signature) return
   lastUnreadyReason.set(key, signature)
   logger.warn('Shared runtime not ready', {
@@ -119,7 +129,8 @@ function reportUnready(
 }
 
 function clearUnready(artifact: SharedArtifact, archive: RuntimeArchive) {
-  lastUnreadyReason.delete(unreadyKey(artifact, archive))
+  lastUnreadyReason.delete(unreadyKey(artifact, archive, 'check'))
+  lastUnreadyReason.delete(unreadyKey(artifact, archive, 'restore'))
 }
 
 function releaseKey(artifact: SharedArtifact, archive: RuntimeArchive) {
@@ -138,10 +149,12 @@ function readReceipt(
     raw = fs.readFileSync(file, 'utf8')
   } catch (error) {
     if (!silent) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        if (fs.existsSync(path.join(dir, archive.entryFile))) reportUnready(artifact, archive, 'receipt_missing')
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT') {
+        if (fs.existsSync(path.join(dir, archive.entryFile)))
+          reportUnready(artifact, archive, 'check', 'receipt_missing')
       } else {
-        reportUnready(artifact, archive, 'receipt_invalid')
+        reportUnready(artifact, archive, 'check', 'receipt_unreadable', code ? { code } : undefined)
       }
     }
     return undefined
@@ -151,9 +164,12 @@ function readReceipt(
     const expectedRelease = releaseKey(artifact, archive)
     if (receipt.release === expectedRelease) return receipt.files
     if (!silent)
-      reportUnready(artifact, archive, 'release_mismatch', { recordedRelease: receipt.release, expectedRelease })
+      reportUnready(artifact, archive, 'check', 'release_mismatch', {
+        recordedRelease: receipt.release,
+        expectedRelease
+      })
   } catch {
-    if (!silent) reportUnready(artifact, archive, 'receipt_invalid')
+    if (!silent) reportUnready(artifact, archive, 'check', 'receipt_invalid')
   }
   return undefined
 }
@@ -187,12 +203,13 @@ function filesUnchanged(
   for (const name of [archive.entryFile, ...archive.supportFiles]) {
     const identity = fileIdentity(path.join(dir, name))
     if (!identity) {
-      if (!silent) reportUnready(artifact, archive, 'file_missing', { file: name })
+      if (!silent) reportUnready(artifact, archive, 'check', 'file_missing', { file: name })
       return false
     }
     const recorded = files[name]?.identity
     if (!identityMatches(recorded, identity)) {
-      if (!silent) reportUnready(artifact, archive, 'identity_mismatch', { file: name, recorded, current: identity })
+      if (!silent)
+        reportUnready(artifact, archive, 'check', 'identity_mismatch', { file: name, recorded, current: identity })
       return false
     }
   }
@@ -200,12 +217,24 @@ function filesUnchanged(
   return true
 }
 
+function archiveReceiptDrifted(artifact: SharedArtifact, archive: RuntimeArchive, files: VerifiedFiles): boolean {
+  const dir = artifactInstallDir(artifact, archive)
+  let drifted = false
+  for (const name of [archive.entryFile, ...archive.supportFiles]) {
+    const identity = fileIdentity(path.join(dir, name))
+    const recorded = files[name]?.identity
+    if (!identity || !recorded) return false
+    if (!identityMatches(recorded, identity)) drifted = true
+  }
+  return drifted
+}
+
 export function hasDriftedRuntimeReceipt(artifact: SharedArtifact): boolean {
   const release = getRuntimeRelease(artifact)
   if (!release) return false
   return runtimeArchives(release).some((archive) => {
     const files = readReceipt(artifact, archive, { silent: true })
-    return !!files && !filesUnchanged(artifact, archive, files, { silent: true })
+    return !!files && archiveReceiptDrifted(artifact, archive, files)
   })
 }
 
@@ -222,7 +251,7 @@ async function recordFiles(
     const identity = fileIdentity(file)
     if (!identity) {
       if (previous) {
-        reportUnready(artifact, archive, 'restore_file_missing', { file: name })
+        reportUnready(artifact, archive, 'restore', 'restore_file_missing', { file: name })
         return false
       }
       throw new Error(`Missing or empty runtime file: ${name}`)
@@ -230,7 +259,7 @@ async function recordFiles(
     const old = previous?.[name]
     const sha256 = identityMatches(old?.identity, identity) ? old!.sha256 : await hashFileSha256(file, signal)
     if (previous && (!old || old.sha256 !== sha256)) {
-      reportUnready(artifact, archive, 'restore_hash_mismatch', { file: name })
+      reportUnready(artifact, archive, 'restore', 'restore_hash_mismatch', { file: name })
       return false
     }
     if (identity !== fileIdentity(file)) throw new Error(`Runtime file changed during verification: ${name}`)
