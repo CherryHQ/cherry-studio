@@ -1,22 +1,14 @@
 # Agent Note: Sign in to an OpenAI-compatible gateway with OIDC
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-29-openai-oidc-provider.zh.md)
 
 ## Problem
 
-OpenAI-compatible providers authenticate with an API key only. An organization that runs its own gateway, such as LiteLLM behind Keycloak or Entra ID, already issues identity-provider tokens. Its users still have to hold a gateway key, which is usually shared, does not show who is calling, and outlives the user's access.
+OpenAI-compatible providers authenticated with an API key only. An organization that runs its own gateway, such as LiteLLM behind Keycloak or Entra ID, already issues identity-provider tokens. Its users still had to hold a gateway key, which is usually shared, does not show who is calling, and outlives the user's access.
 
-Cherry Studio already signs in to Codex, Grok CLI and CherryIN with PKCE, but each of those has a fixed issuer and client. No provider lets the user name their own.
-
-## Current behavior and evidence
-
-- The [OAuth runtime](../../../../src/main/services/oauth/runtime/README.md) owns PKCE, the loopback callback, token storage and refresh for login-based providers. Each provider supplies one definition.
-- The Grok CLI definition runs OIDC discovery, but pins every endpoint to `x.ai`.
-- `LoginOauthPanel` shows one generic message for every sign-in failure, although the main process knows the reason.
-- The error classifier reports a 401 as "API Key is invalid" even for providers that have no API key.
-- The loopback callback tolerates `EADDRNOTAVAIL` on `::1` but not `EAFNOSUPPORT`, so sign-in fails on a machine without IPv6.
+Cherry Studio already signed in to Codex, Grok CLI and CherryIN with PKCE, but each of those has a fixed issuer and client. No provider let the user name their own.
 
 ## Bounded context and domain model
 
@@ -32,8 +24,8 @@ A request flows from the connection to discovery, a browser sign-in, a stored se
 
 | Concern | Owner | Boundary |
 | --- | --- | --- |
-| Discovery, endpoint checks, display name | The `openai-oidc` definition in the OAuth runtime | Reads the connection from provider settings; adds no storage of its own |
-| Callback, exchange, storage, refresh, logout | The existing OAuth runtime | Unchanged and shared with the other login-based providers |
+| Discovery, endpoint checks, display name | [`openaiOidc.ts`](../../../../src/main/services/oauth/runtime/providers/openaiOidc.ts) in the [OAuth runtime](../../../../src/main/services/oauth/runtime/README.md) | Reads the connection from provider settings; adds no storage of its own |
+| Callback, exchange, storage, refresh, logout | The OAuth runtime | Shared with the other login-based providers |
 | Bearer token on chat and model listing | The provider config and model listing in `src/main/ai/provider` | Every request goes through `authenticatedFetch`; tokens never reach the renderer |
 | Connection form | The provider settings page | Saves the connection before it starts a sign-in, and disables the fields until logout |
 | Fixed connection while a session is stored | `ProviderService.update` | Checked inside the write transaction that every writer shares |
@@ -80,40 +72,43 @@ A request flows from the connection to discovery, a browser sign-in, a stored se
 - **Use a random callback port.** Identity providers that match the redirect URI exactly would reject it.
 - **Use `http://127.0.0.1` as the redirect host.** The Entra ID portal rejects it, so the redirect URI uses `localhost` and the callback listens on both loopback addresses.
 
-## Proposal
+## Decision
 
-Add a login-based provider, "OpenAI (OIDC)", with the ID `openai-oidc`.
+"OpenAI (OIDC)" is a login-based provider with the ID `openai-oidc`.
 
 - The settings page asks for the API host, issuer URL, client ID and scopes. Empty scopes mean `openid profile email offline_access`. It shows the redirect URI to register: `http://localhost:29874/oauth/callback`.
-- Sign-in runs discovery against the issuer, then the existing PKCE flow.
+- Sign-in runs discovery against the issuer, then the shared PKCE flow.
 - Chat and model listing send the access token. Chat Completions is the default endpoint, and a model may select the Responses API.
 - The connection is fixed from the start of a sign-in until logout. The main process refuses a change while a session is stored and discards a sign-in whose connection changed while the browser was open. The settings page disables the fields in both states.
-- The four failures listed above get their own messages. The callback-port and declined messages also apply to Codex and Grok CLI, which share the panel.
-- A 401 from a provider whose only credential is an OAuth sign-in no longer mentions an API key.
+- The four failures listed above have their own messages. The callback-port and declined messages also apply to Codex and Grok CLI, which share the panel.
+- A 401 from a provider whose only credential is an OAuth sign-in does not mention an API key.
 - The loopback callback treats `EAFNOSUPPORT` on `::1` as a missing IPv6 stack.
 
 Out of scope: several OIDC gateways, client secrets, signing out at the identity provider, and embedding or image endpoints beyond what the OpenAI-compatible adapter already does.
 
 ## Compatibility and migration
 
-The provider is new, and its settings are optional fields in the existing provider settings JSON, so no database migration is needed. Existing providers keep their stored data. Codex and Grok CLI change only in the wording of failures.
+The provider is new, and its settings are optional fields in the existing provider settings JSON, so there is no database migration. Existing providers keep their stored data. Codex and Grok CLI changed only in the wording of failures.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — With an API host, issuer and client ID, a user signs in through the browser with PKCE, and the provider is enabled and shows the account (verification: Electron)
-- AC2 — An insecure issuer, a mismatched issuer, or an insecure discovered endpoint is refused before the browser opens (verification: unit)
-- AC3 — Chat and model listing send the access token and no API-key header (verification: unit)
-- AC4 — An expired token is refreshed before use, a 401 causes one refresh and one retry, and a transient refresh failure keeps the session (verification: unit)
-- AC5 — The connection fields are disabled while a sign-in is pending and while signed in, and are enabled again after cancel, failure or logout (verification: renderer)
-- AC6 — An insecure issuer, failed discovery, busy callback port and declined authorization each show a distinct message (verification: renderer)
-- AC7 — A 401 from an OAuth-only provider shows sign-in guidance that does not mention an API key (verification: renderer)
-- AC8 — Sign-in completes over IPv4 when `::1` cannot be bound (verification: unit)
-- AC9 — The session survives an app restart, and logout clears the tokens but keeps the connection (verification: Electron)
-- AC10 — The main process refuses a connection change while a session is stored, accepts other edits, and discards a sign-in whose connection changed while the browser was open (verification: unit)
+- Changing the gateway, issuer, client ID or scopes requires logging out first.
+- A sign-in discarded because its connection changed shows the generic failure message, not the specific reason.
+- The API host may use plain HTTP, as other custom hosts may. The token then crosses the network unprotected; the user guide warns about it.
+- Tokens are stored unencrypted in the provider's auth config in the local database, as they are for Codex and Grok CLI.
+- When the identity provider does not answer, a request that needs a refresh fails only after the 30-second discovery timeout.
+- The callback transport, sign-in panel and error classifier are shared, so changes to them also affect Codex and Grok CLI. The callback transport also serves CherryIN.
+- Sign-in was exercised against Keycloak, and chat through LiteLLM. Entra ID and other hosted identity providers have not been tested.
 
-## Risks
+## Verification
 
-- **The API host may use plain HTTP.** This matches other custom hosts and suits home networks, but the token then crosses the network unprotected.
-- **Tokens are stored in the provider's auth config in the local database, unencrypted,** as they are for Codex and Grok CLI. This Spec does not change that.
-- **Shared code changes affect other providers.** The callback transport, sign-in panel and error classifier also serve Codex and Grok CLI; the callback transport also serves CherryIN.
-- **Identity providers differ.** Behavior against Entra ID and other hosted providers needs checking on a real tenant.
+- AC1 — Packaged macOS build against Keycloak 26.3.3: sign-in with PKCE enables the provider and shows the account; `openaiOidc.test.ts` covers the authorization request.
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`: an insecure issuer, a different issuer and an insecure token endpoint are refused while the client is created, before the browser opens.
+- AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`: chat, Responses and model-list requests carry the access token, and `X-Api-Key` is removed.
+- AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`: a 401 causes one refresh and one retry, and a transient refresh failure keeps the session. A run against Keycloak confirmed that an expired token is refreshed before the request.
+- AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`: the fields are disabled while a sign-in is pending and while signed in, and are enabled after a cancelled or failed sign-in. A development build confirmed that logout enables them.
+- AC6 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`: each of the four failures shows its own message, and any other failure shows the generic one.
+- AC7 — `pnpm exec vitest run src/renderer/utils/__tests__/errorClassifier.test.ts src/renderer/components/chat/messages/blocks/__tests__/ErrorBlock.test.tsx`: a 401 from an OAuth-only provider shows sign-in guidance without mentioning an API key.
+- AC8 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/LoopbackCallbackTransport.test.ts`: sign-in completes over IPv4 when binding `::1` fails with `EADDRNOTAVAIL` or `EAFNOSUPPORT`.
+- AC9 — Packaged macOS build against Keycloak 26.3.3: chat works after a restart without a new sign-in, and logout clears the tokens and keeps the connection.
+- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`: a connection change is refused while a session is stored, other edits are accepted, and tokens are discarded when the connection changes while the browser is open.

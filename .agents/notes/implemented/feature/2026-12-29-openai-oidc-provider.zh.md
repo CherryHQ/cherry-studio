@@ -1,22 +1,14 @@
 # Agent Note: 使用 OIDC 登录兼容 OpenAI 的网关
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-29-openai-oidc-provider.md) | 中文
 
 ## Problem
 
-兼容 OpenAI 的提供商目前只能使用 API Key 认证。自行运行网关的组织（例如部署在 Keycloak 或 Entra ID 之后的 LiteLLM）已经在签发身份提供方令牌，但其用户仍须持有网关密钥。这类密钥通常由多人共用，无法体现调用者身份，并且在用户失去访问权限后依然有效。
+此前，兼容 OpenAI 的提供商只能使用 API Key 认证。自行运行网关的组织（例如部署在 Keycloak 或 Entra ID 之后的 LiteLLM）已经在签发身份提供方令牌，但其用户当时仍须持有网关密钥。这类密钥通常由多人共用，无法体现调用者身份，并且在用户失去访问权限后依然有效。
 
-Cherry Studio 已通过 PKCE 登录 Codex、Grok CLI 和 CherryIN，但它们的 issuer 和客户端都是固定的，没有任何提供商允许用户指定自己的 issuer。
-
-## Current behavior and evidence
-
-- [OAuth 运行时](../../../../src/main/services/oauth/runtime/README.md)负责登录型提供商的 PKCE、回环回调、令牌存储和刷新。每个提供商只需提供一份定义。
-- Grok CLI 的定义会执行 OIDC 发现，但把所有端点固定在 `x.ai`。
-- `LoginOauthPanel` 对所有登录失败都显示同一条通用消息，尽管主进程知道具体原因。
-- 错误分类器把 401 报告为“API 密钥无效”，即使该提供商根本没有 API Key。
-- 回环回调可以容忍 `::1` 上的 `EADDRNOTAVAIL`，但不能容忍 `EAFNOSUPPORT`，因此在没有 IPv6 的机器上登录会失败。
+当时 Cherry Studio 已通过 PKCE 登录 Codex、Grok CLI 和 CherryIN，但它们的 issuer 和客户端都是固定的，没有任何提供商允许用户指定自己的 issuer。
 
 ## Bounded context and domain model
 
@@ -32,8 +24,8 @@ Cherry Studio 已通过 PKCE 登录 Codex、Grok CLI 和 CherryIN，但它们的
 
 | 关注点 | 所有者 | 边界 |
 | --- | --- | --- |
-| 发现、端点检查、显示名称 | OAuth 运行时中的 `openai-oidc` 定义 | 从提供商设置读取连接；不新增自己的存储 |
-| 回调、令牌交换、存储、刷新、登出 | 现有的 OAuth 运行时 | 保持不变，并与其他登录型提供商共用 |
+| 发现、端点检查、显示名称 | [`openaiOidc.ts`](../../../../src/main/services/oauth/runtime/providers/openaiOidc.ts)，位于 [OAuth 运行时](../../../../src/main/services/oauth/runtime/README.md) | 从提供商设置读取连接；不新增自己的存储 |
+| 回调、令牌交换、存储、刷新、登出 | OAuth 运行时 | 与其他登录型提供商共用 |
 | 聊天和模型列表请求中的 bearer 令牌 | `src/main/ai/provider` 中的提供商配置和模型列表 | 所有请求都经过 `authenticatedFetch`；令牌不会到达渲染进程 |
 | 连接表单 | 提供商设置页 | 在开始登录之前保存连接，并在登出之前禁用这些字段 |
 | 已保存会话时固定连接 | `ProviderService.update` | 在所有写入方共用的写事务中检查 |
@@ -80,16 +72,16 @@ Cherry Studio 已通过 PKCE 登录 Codex、Grok CLI 和 CherryIN，但它们的
 - **使用随机回调端口。** 精确匹配重定向 URI 的身份提供方会拒绝它。
 - **使用 `http://127.0.0.1` 作为重定向主机。** Entra ID 门户会拒绝该地址，因此重定向 URI 使用 `localhost`，回调则同时监听两个回环地址。
 
-## Proposal
+## Decision
 
-新增一个登录型提供商“OpenAI (OIDC)”，其 ID 为 `openai-oidc`。
+“OpenAI (OIDC)”是一个登录型提供商，其 ID 为 `openai-oidc`。
 
 - 设置页要求填写 API 地址、Issuer URL、客户端 ID 和 scope。scope 留空时使用 `openid profile email offline_access`。页面会显示需要注册的重定向 URI：`http://localhost:29874/oauth/callback`。
-- 登录时先对 issuer 执行发现，然后运行现有的 PKCE 流程。
+- 登录时先对 issuer 执行发现，然后运行共用的 PKCE 流程。
 - 聊天和模型列表发送访问令牌。默认端点为 Chat Completions，模型也可以选择 Responses API。
 - 从开始登录到登出为止，连接保持固定。已保存会话时，主进程拒绝变更；如果连接在浏览器打开期间发生变更，则丢弃该次登录。设置页在这两种状态下都会禁用相关字段。
 - 上述四种失败各有自己的消息。回调端口和授权被拒绝的消息也适用于共用该面板的 Codex 和 Grok CLI。
-- 对于唯一凭证是 OAuth 登录的提供商，401 不再提及 API Key。
+- 对于唯一凭证是 OAuth 登录的提供商，401 不会提及 API Key。
 - 回环回调把 `::1` 上的 `EAFNOSUPPORT` 视为缺少 IPv6 协议栈。
 
 不在范围内：多个 OIDC 网关、客户端密钥、在身份提供方登出，以及超出 OpenAI 兼容适配器现有能力的嵌入或图像端点。
@@ -98,22 +90,25 @@ Cherry Studio 已通过 PKCE 登录 Codex、Grok CLI 和 CherryIN，但它们的
 
 该提供商是新增的，其设置是现有提供商设置 JSON 中的可选字段，因此不需要数据库迁移。现有提供商的已存数据保持不变。Codex 和 Grok CLI 只有失败文案发生变化。
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — 填写 API 地址、issuer 和客户端 ID 后，用户可以在浏览器中通过 PKCE 登录，提供商随后启用并显示账号 (verification: Electron)
-- AC2 — 不安全的 issuer、不匹配的 issuer 或发现到的不安全端点会在打开浏览器之前被拒绝 (verification: unit)
-- AC3 — 聊天和模型列表发送访问令牌，且不发送 API Key 请求头 (verification: unit)
-- AC4 — 过期令牌在使用前刷新，401 会触发一次刷新和一次重试，暂时性的刷新失败会保留会话 (verification: unit)
-- AC5 — 连接字段在等待登录期间和已登录时禁用，并在取消、失败或登出后重新启用 (verification: renderer)
-- AC6 — 不安全的 issuer、发现失败、回调端口被占用和授权被拒绝分别显示不同的消息 (verification: renderer)
-- AC7 — 仅使用 OAuth 的提供商返回 401 时，显示不提及 API Key 的登录指引 (verification: renderer)
-- AC8 — 无法绑定 `::1` 时，登录可以通过 IPv4 完成 (verification: unit)
-- AC9 — 会话在应用重启后仍然有效；登出会清除令牌但保留连接 (verification: Electron)
-- AC10 — 已保存会话时，主进程拒绝变更连接，但接受其他编辑；如果连接在浏览器打开期间发生变更，则丢弃该次登录 (verification: unit)
+- 更改网关、issuer、客户端 ID 或 scope 之前必须先登出。
+- 因连接变更而被丢弃的登录会显示通用失败消息，而不是具体原因。
+- 与其他自定义地址一样，API 地址可以使用明文 HTTP。此时令牌会在没有保护的情况下经过网络；用户指南对此有提醒。
+- 与 Codex 和 Grok CLI 相同，令牌以未加密的形式保存在本地数据库的提供商认证配置中。
+- 如果身份提供方没有响应，需要刷新令牌的请求要等到 30 秒的发现超时之后才会失败。
+- 回调传输、登录面板和错误分类器是共用的，因此对它们的改动也会影响 Codex 和 Grok CLI。回调传输还服务于 CherryIN。
+- 登录已针对 Keycloak 验证，聊天已通过 LiteLLM 验证。Entra ID 和其他托管身份提供方尚未测试。
 
-## Risks
+## Verification
 
-- **API 地址可以使用明文 HTTP。** 这与其他自定义地址一致，也适合家庭网络，但令牌会在没有保护的情况下经过网络。
-- **令牌以未加密的形式保存在本地数据库的提供商认证配置中，** 与 Codex 和 Grok CLI 相同。本 Spec 不改变这一点。
-- **共享代码的改动会影响其他提供商。** 回调传输、登录面板和错误分类器也服务于 Codex 和 Grok CLI；回调传输还服务于 CherryIN。
-- **各身份提供方存在差异。** 针对 Entra ID 和其他托管提供方的行为需要在真实租户上验证。
+- AC1 — 针对 Keycloak 26.3.3 的 macOS 打包构建：通过 PKCE 登录后，提供商被启用并显示账号；`openaiOidc.test.ts` 覆盖授权请求。
+- AC2 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/openaiOidc.test.ts`：不安全的 issuer、不同的 issuer 和不安全的令牌端点会在创建客户端时被拒绝，此时浏览器尚未打开。
+- AC3 — `pnpm exec vitest run src/main/ai/provider/__tests__/openaiOidc.test.ts`：聊天、Responses 和模型列表请求都携带访问令牌，并移除 `X-Api-Key`。
+- AC4 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.test.ts`：401 会触发一次刷新和一次重试，暂时性的刷新失败会保留会话。针对 Keycloak 的运行确认了过期令牌会在发送请求之前刷新。
+- AC5 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`：等待登录期间和已登录时字段被禁用，登录被取消或失败后重新启用。开发构建确认了登出后字段会重新启用。
+- AC6 — `pnpm exec vitest run src/renderer/pages/settings/ProviderSettings/ProviderSpecific/__tests__/OpenAiOidcSettings.test.tsx`：四种失败分别显示各自的消息，其他失败显示通用消息。
+- AC7 — `pnpm exec vitest run src/renderer/utils/__tests__/errorClassifier.test.ts src/renderer/components/chat/messages/blocks/__tests__/ErrorBlock.test.tsx`：仅使用 OAuth 的提供商返回 401 时，显示不提及 API Key 的登录指引。
+- AC8 — `pnpm exec vitest run src/main/services/oauth/runtime/__tests__/LoopbackCallbackTransport.test.ts`：绑定 `::1` 因 `EADDRNOTAVAIL` 或 `EAFNOSUPPORT` 失败时，登录可以通过 IPv4 完成。
+- AC9 — 针对 Keycloak 26.3.3 的 macOS 打包构建：重启后无需重新登录即可聊天；登出会清除令牌并保留连接。
+- AC10 — `pnpm exec vitest run src/main/data/services/__tests__/ProviderService.oidcConnection.test.ts src/main/services/oauth/runtime/__tests__/OAuthRuntimeService.integration.test.ts`：已保存会话时拒绝变更连接，接受其他编辑；如果连接在浏览器打开期间发生变更，则丢弃令牌。
