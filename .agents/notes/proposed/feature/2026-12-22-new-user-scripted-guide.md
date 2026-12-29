@@ -237,7 +237,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - AC1 — After onboarding ends through Cherry Cloud sign-in with a usable model, the Work page shows the greeting and its four choices once, with no model request; it does not start after any other way of ending onboarding or after a later sign-in. (verification: Electron)
 - AC2 — Every choice before the first send adds the user's message and the matching preset line, shows Typing rather than Thinking, and makes no model request. (verification: renderer)
 - AC3 — Choosing a task fills the composer without sending; untouched guide text is replaced without asking, and text the user wrote or edited only after confirmation. (verification: renderer)
-- AC4 — Sending any message, choosing to look around, or pressing × removes the choices for good; closing the app midway keeps the conversation and the current choices, and deleting the conversation does not bring the greeting back. (verification: Electron)
+- AC4 — Sending any message, choosing to look around, or pressing × removes the preset choices for good; closing the app midway keeps the conversation and the current choices, and deleting the conversation does not bring the greeting back. (verification: Electron)
 - AC5 — The first real request contains the preset lines as earlier history, and a failed first send can be retried in the same conversation. (verification: unit)
 - AC6 — Preset messages offer no regenerate, edit or fork; a conversation holding only preset messages still allows choosing a project, gets an automatic title after the first send, and shows no context handoff notice. (verification: renderer)
 - AC7 — The script never overwrites, deletes or follows a link, and skips and reports files that are still downloading, in use or changed since the plan, on macOS and Windows. (verification: unit)
@@ -250,6 +250,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - AC14 — At 520 × 600, with keyboard only, with a screen reader and with reduced motion, every choice can be reached, understood and used. (verification: Electron)
 - AC15 — Events contain only the choice and whether each listed step happened, and none are sent without consent. (verification: unit)
 - AC16 — Each task meets the release gate on the free default model, and a task that does not is not offered. (verification: Electron)
+- AC17 — The three choices after a plan appear only while the skill holds a plan that has not been applied; Go ahead and Leave it for now send at once, and Let me change it only focuses the composer. (verification: renderer)
 
 ## Risks
 

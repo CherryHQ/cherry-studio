@@ -237,7 +237,7 @@ Status: proposed
 - AC1 — 引导页通过登录 Cherry Cloud 结束且有可用模型后，「工作」页显示一次问候和四个选项，没有模型请求；以其他方式结束引导页或之后再登录都不会触发。 (verification: Electron)
 - AC2 — 第一次发送之前的每个选项都会加入用户的消息和对应的预设台词，显示「正在输入」而不是「思考中」，且不发出模型请求。 (verification: renderer)
 - AC3 — 选择一件事只填写输入框，不发送；未改动的引导文字直接替换，用户写成或改过的文字确认后才替换。 (verification: renderer)
-- AC4 — 发送任何消息、选择先自己看看或点 × 后，选项不再出现；中途关闭应用会保留会话和当前选项，删除会话后不会再次问候。 (verification: Electron)
+- AC4 — 发送任何消息、选择先自己看看或点 × 后，预设选项不再出现；中途关闭应用会保留会话和当前选项，删除会话后不会再次问候。 (verification: Electron)
 - AC5 — 第一次真实请求把预设台词作为之前的历史带上，第一次发送失败后可以在同一会话中重试。 (verification: unit)
 - AC6 — 预设消息不提供重新生成、编辑或 fork；只含预设消息的会话仍可选择项目，第一次发送后自动命名，且不显示上下文交接提示。 (verification: renderer)
 - AC7 — 在 macOS 和 Windows 上，脚本从不覆盖、删除或跟随链接，并跳过和说明仍在下载、正被占用或计划之后有变化的文件。 (verification: unit)
@@ -250,6 +250,7 @@ Status: proposed
 - AC14 — 在 520 × 600 下，只用键盘、使用屏幕阅读器以及减少动态效果时，每个选项都能到达、理解和使用。 (verification: Electron)
 - AC15 — 事件只包含所选选项和所列步骤是否发生，用户未同意时不发送任何事件。 (verification: unit)
 - AC16 — 每件事都在免费默认模型上达到上线门槛，没有达到的不提供。 (verification: Electron)
+- AC17 — 计划后的三个选项只在技能存有尚未执行的计划时出现；「就这么整理」和「先不动了」立即发送，「我改一下」只把光标放进输入框。 (verification: renderer)
 
 ## 风险
 
