@@ -81,7 +81,7 @@ Isolated WebViews load HTML with local CSS from `com.cherryai.studio/apps/`. Off
 
 ### Mount a plugin's MCP tools
 
-Enable GitHub and Git, sign in with `gh` and select `cherry.github / review` for one Agent. Its main session can [read a PR by number](../../../../plugins/github/src/server/reviewMcp.ts) in that workspace with the page closed. [Registration](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server) grants no mount. See [approval rules](../ai/tool-approval.md#mcp-approval-contract).
+Enable GitHub and Git, sign in with `gh` and select `cherry.github / review` for one Agent. It and its subagents can [read a PR by number](../../../../plugins/github/src/server/reviewMcp.ts) in that workspace with the page closed. [Registration](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server) grants no mount. See [approval rules](../ai/tool-approval.md#mcp-approval-contract).
 
 ### Interactive plugin slots
 

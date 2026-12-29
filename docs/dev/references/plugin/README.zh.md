@@ -81,7 +81,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 ### 为 Agent 挂载插件的 MCP 工具
 
-启用 GitHub 和 Git，用 `gh` 登录，在指定 Agent 的 MCP 设置里选中 `cherry.github / review`。该 Agent 的主会话即可在当前工作区[按编号查询 PR](../../../../plugins/github/src/server/reviewMcp.ts)，无需打开页面。[注册](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server)不会自动挂载。参见[审批规则](../ai/tool-approval.md#mcp-approval-contract)。
+启用 GitHub 和 Git，用 `gh` 登录，在指定 Agent 的 MCP 设置里选中 `cherry.github / review`。它和子智能体都能在当前工作区[按编号查询 PR](../../../../plugins/github/src/server/reviewMcp.ts)，无需打开页面。[注册](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server)不会自动挂载。参见[审批规则](../ai/tool-approval.md#mcp-approval-contract)。
 
 ### 可交互的插件插槽
 
