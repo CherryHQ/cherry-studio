@@ -1192,6 +1192,13 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'gateway-provider:gw-primary-api',
       ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gateway-provider:gw-small-api'
     })
+    // Refusal attribution follows the pinned slot: the Sonnet alias executes
+    // as the gateway primary, so its slot credits that provider/model — not
+    // the pinned-away subscription tier.
+    expect(request?.refusalAttribution?.slots?.['gateway-provider:gw-primary-api']).toMatchObject({
+      providerId: 'gateway-provider'
+    })
+    expect(request?.refusalAttribution?.slots?.['subscription:sub-plan-api']).toBeUndefined()
     const current = await deriveConnectionConfig('session-1')
     expect(current.ok).toBe(true)
     if (!request || !current.ok) throw new Error('expected request and current config')

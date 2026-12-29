@@ -531,7 +531,27 @@ function AgentEditDialogContent({
     const submittedFormState = buildAgentFormState(formBaselineRef.current, submittedValues)
     const pending = diffAgentSaveIntent(submittedFormState, formBaselineRef.current)
     if (!pending) return
-    const attemptedKey = serializeAgentSaveAttempt(submittedValues, pending.payload)
+    // Stashes that exist at submit time: only a save submitted while a detour
+    // stash existed can flush the auto-clear (and thus invalidate it). Saves
+    // submitted before the stash was taken that land during the detour keep
+    // the stash — it holds the user's newer tier selection.
+    const stashedAtSubmit = { ...autoClearedTiersRef.current }
+    // A derived auto-clear (stashed tier, form shows empty) is encoded as an
+    // *omitted* tier, not `planModel: null`: the shared AgentService write
+    // boundary then decides clear-vs-preserve by routability (a tier another
+    // session still uses survives), while an explicit `null` stays reserved
+    // for a deliberate clear batched into the same PATCH. The baseline still
+    // advances past the derived clear below, so a flushed detour stays cleared
+    // in this dialog even when the service preserved the stored tier.
+    const payload: UpdateAgentDto = { ...pending.payload }
+    const derivedTierClears: Array<'planModel' | 'smallModel'> = []
+    for (const field of ['planModel', 'smallModel'] as const) {
+      if (stashedAtSubmit[field] && submittedFormState[field] === '' && payload[field] === null) {
+        delete payload[field]
+        derivedTierClears.push(field)
+      }
+    }
+    const attemptedKey = serializeAgentSaveAttempt(submittedValues, payload)
 
     // A close-triggered flush does not cancel the already scheduled debounce.
     // Keep both paths from resending an unchanged payload that already failed.
@@ -539,14 +559,9 @@ function AgentEditDialogContent({
 
     form.clearErrors('root')
     failedSaveKeyRef.current = null
-    // Stashes that exist at submit time: only a save submitted while a detour
-    // stash existed can flush the auto-clear (and thus invalidate it). Saves
-    // submitted before the stash was taken that land during the detour keep
-    // the stash — it holds the user's newer tier selection.
-    const stashedAtSubmit = { ...autoClearedTiersRef.current }
 
     try {
-      await updateAgent(pending.payload)
+      await updateAgent(payload)
     } catch (error) {
       logger.error('Failed to auto-save agent edit dialog', error as Error, { agentId: resource.id })
       failedSaveKeyRef.current = attemptedKey
@@ -558,7 +573,11 @@ function AgentEditDialogContent({
     // Commit only fields this request actually submitted. Baseline updates that
     // landed while it was in flight (such as authoritative skill initialization)
     // must survive so queued edits still diff against the persisted state.
-    replaceFormBaseline(advanceAgentFormBaseline(formBaselineRef.current, submittedFormState, pending.payload))
+    // Derived tier clears omitted from the payload still advance the baseline
+    // to the empty form state this save flushed.
+    const baselinePayload: UpdateAgentDto = { ...payload }
+    for (const field of derivedTierClears) baselinePayload[field] = null
+    replaceFormBaseline(advanceAgentFormBaseline(formBaselineRef.current, submittedFormState, baselinePayload))
 
     // A tier clear flushed by a save submitted while its detour stash existed
     // is committed: drop the stash so switching back cannot resurrect it. The
@@ -568,7 +587,7 @@ function AgentEditDialogContent({
       if (
         stashed &&
         submittedFormState[field] === '' &&
-        Object.prototype.hasOwnProperty.call(pending.payload, field) &&
+        (derivedTierClears.includes(field) || Object.prototype.hasOwnProperty.call(pending.payload, field)) &&
         autoClearedTiersRef.current[field] === stashed
       ) {
         delete autoClearedTiersRef.current[field]

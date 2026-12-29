@@ -797,6 +797,14 @@ function planAgentUpdate(agentId: string, input: SettingsInput, { self }: { self
   const next = applySettingsInput(baseline, input, agent.type, { creating: false })
   const diff = diffAgentUpdate(baseline, next)
   if (!diff) throw new Error('Nothing to change: every given value matches the current setting.')
+  // The tool input cannot set tiers, so every tier clear in this diff is the
+  // derived auto-clear from `clearIncompatibleTiers`. Encode it as an omitted
+  // tier (not `null`) so AgentService applies its routability decision —
+  // preserving a tier another session still uses — while an explicit `null`
+  // remains a deliberate clear from the editor. The preview summary below
+  // still describes the derived clear from the form diff.
+  if (diff.dto.planModel === null) delete diff.dto.planModel
+  if (diff.dto.smallModel === null) delete diff.dto.smallModel
   const effort = planReasoningEffort(agent, baseline, next)
   return {
     agentId,

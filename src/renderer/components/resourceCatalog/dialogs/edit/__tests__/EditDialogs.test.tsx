@@ -1412,9 +1412,31 @@ describe('edit dialogs', () => {
 
     // Suspend autosave, switch only the primary (first selector) across credential
     // routes, then resume: the gateway Sonnet pin cannot be honored by a subscription
-    // primary, so the dialog must clear it in the same save.
+    // primary, so the dialog drops it as a derived auto-clear. Derived clears are
+    // encoded as an omitted tier (not `planModel: null`, which means a deliberate
+    // clear) so AgentService applies clear-vs-preserve by routability.
     const name = screen.getByLabelText('Name')
     await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent' }
+      })
+    )
+  })
+
+  it('keeps a deliberate tier clear explicit when bundled with a cross-route primary switch', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, deliberately clear the Sonnet tier, then switch the
+    // primary across credential routes before resuming: the resumed save must
+    // still carry the explicit `planModel: null` clear.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getByRole('button', { name: 'Sonnet model Clear' }))
     await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
     await user.type(name, 'Renamed Agent')
 
@@ -1556,7 +1578,7 @@ describe('edit dialogs', () => {
     await user.type(name, 'Renamed Agent')
     await waitFor(() =>
       expect(updateAgentMock).toHaveBeenCalledWith({
-        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent', planModel: null }
+        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent' }
       })
     )
 

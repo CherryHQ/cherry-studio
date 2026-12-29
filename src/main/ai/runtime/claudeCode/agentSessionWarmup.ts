@@ -798,7 +798,19 @@ function resolveRouteModelRefs(
     const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primary)
     return { primary, opus: primary, sonnet: pinToPrimary(sonnet), haiku: pinToPrimary(haiku) }
   }
-  return { primary, opus: primary, sonnet, haiku }
+  // Gateway primaries cannot route external-CLI tiers (HTTP 400), so those
+  // refs pin to the primary here — the single place effective refs are built —
+  // rather than only when deriving wire model ids. Refusal attribution built
+  // from these refs then credits the model that actually executes, not the
+  // pinned-away subscription tier.
+  const pinExternalCliToPrimary = (ref: RuntimeModelRef) =>
+    ref.provider && isExternalCliProvider(ref.provider) ? primary : ref
+  return {
+    primary,
+    opus: primary,
+    sonnet: pinExternalCliToPrimary(sonnet),
+    haiku: pinExternalCliToPrimary(haiku)
+  }
 }
 
 /**
