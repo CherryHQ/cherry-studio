@@ -630,13 +630,21 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         }
 
         const errorContext = typeof params.errorContext === 'function' ? params.errorContext() : params.errorContext
-        const streamError = normalizeUpstreamTransportError(
-          normalizeStreamError(
-            getTerminalModelError(err),
-            errorContext?.providerId ?? params.providerId,
-            errorContext?.modelId ?? params.modelId
-          )
+        const classifiedStreamError = normalizeStreamError(
+          getTerminalModelError(err),
+          errorContext?.providerId ?? params.providerId,
+          errorContext?.modelId ?? params.modelId
         )
+        // Normalize from the original error, not the unwrapped terminal: a
+        // `RetryError` wrapper is the exhausted-budget marker downstream
+        // pre-output predicates rely on, and unwrapping here would erase it
+        // (the gateway object transport would then spend the inner budget a
+        // second time). Missing-finish conversion already produced its
+        // terminal replacement above and is disjoint from HTTP/2 failures.
+        const streamError =
+          classifiedStreamError instanceof MissingFinishReasonError
+            ? classifiedStreamError
+            : normalizeUpstreamTransportError(err)
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)
         if (action === 'retry') {

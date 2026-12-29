@@ -1,8 +1,9 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { InvalidResponseDataError } from 'ai'
+import { APICallError, InvalidResponseDataError, RetryError } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { normalizeUpstreamTransportError } from '@main/ai/runtime/aiSdk'
 import type { StreamListener } from '@main/ai/streamManager/types'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { createUniqueModelId, ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -717,6 +718,47 @@ describe('createGatewayObjectTransports (tool-input-error & file startup commitm
     // the object transport must not issue a second request of its own.
     expect(mockStreamPrompt).toHaveBeenCalledTimes(1)
     expect(mockStreamPrompt).toHaveBeenCalledWith(expect.objectContaining({ onModelTransportFailure }))
+  })
+
+  it('does not re-spend an exhausted inner retry budget on a normalized HTTP/2 startup failure', async () => {
+    // Prompt prediction (read-only fork) has no transport-aware caller, so
+    // this layer owns the startup retry — but only once. When the inner
+    // model wrap already exhausted its attempts, the Agent-normalized error
+    // still carries the `RetryError` marker in its cause chain; retrying
+    // here would issue a second full set of provider requests (8 instead
+    // of the inner budget's 4).
+    const transports = createGatewayObjectTransports({ agentContext })
+    const pending = transports['openai-completions']({ model: 'openai:gpt-4', messages: [], stream: true }, {})
+    const settled = pending.then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error })
+    )
+
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const exhausted = new RetryError({
+      message: 'Failed after 4 attempts. Last error: Upstream HTTP/2 stream failed',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        }),
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        })
+      ]
+    })
+    const normalized = normalizeUpstreamTransportError(exhausted)
+    await captured.listener!.onError({ status: 'error', error: serializeError(normalized) } as never, normalized)
+
+    const result = await settled
+    expect('error' in result).toBe(true)
+    expect(mockStreamPrompt).toHaveBeenCalledTimes(1)
   })
 
   it('does not retry a missing-finish-reason startup failure', async () => {

@@ -40,9 +40,18 @@ export function isMissingFinishReason(error: unknown): error is InvalidResponseD
 
 export type RecoverableModelTransportFailure = 'network-unavailable' | 'interrupted'
 
+export const UPSTREAM_STREAM_INTERRUPTED_MESSAGE =
+  'Connection interrupted while receiving the response. Retry the turn.'
+
 function isUpstreamHttp2StreamFailureText(text: string): boolean {
   const msg = text.toLowerCase()
   return (
+    // The normalized replacement's own message is a sentinel: once the raw
+    // provider text is replaced (or a serialization round-trip stringifies
+    // the cause, e.g. a plain-object cause becomes "[object Object]"), the
+    // actionable message is the only stable signal left for the Pi/Harness
+    // transport-failure predicates, so it must classify as interrupted too.
+    msg === UPSTREAM_STREAM_INTERRUPTED_MESSAGE.toLowerCase() ||
     msg.includes('upstream http/2 stream failed') ||
     msg.includes('http/2 stream') ||
     msg.includes('http2 stream') ||
@@ -53,9 +62,6 @@ function isUpstreamHttp2StreamFailureText(text: string): boolean {
     msg.includes('http2_protocol_error')
   )
 }
-
-export const UPSTREAM_STREAM_INTERRUPTED_MESSAGE =
-  'Connection interrupted while receiving the response. Retry the turn.'
 
 function errorRecord(node: unknown): Record<string, unknown> | undefined {
   return typeof node === 'object' && node !== null ? (node as Record<string, unknown>) : undefined
@@ -117,21 +123,67 @@ export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
  * The replacement carries `providerErrorCategory: 'stream'` so
  * `toExecutionFailure` maps to `stream_interrupted`, and `isRetryable`
  * so the UI treats the failed turn as retryable.
+ *
+ * The original is kept as `cause` (not an unwrapped terminal): a
+ * `RetryError` wrapper in the chain is the marker that the configured
+ * retry budget is already spent, and downstream pre-output retry
+ * predicates must still see it or they would spend that budget twice.
+ *
+ * Provider HTTP metadata is preserved too. When the chain carries an
+ * `APICallError`, the replacement is a fresh `APICallError` with the
+ * actionable message so its status and allowlisted response headers
+ * (request IDs, rate-limit headers) survive serialization and the
+ * internal gateway keeps forwarding them instead of flattening the
+ * failure to a header-less 500; the raw response body/data is dropped so
+ * the gateway detail message stays the actionable text rather than the
+ * raw upstream string. Plain-object chains without an `APICallError`
+ * copy any structured status/headers onto the plain replacement.
  */
 export function normalizeUpstreamTransportError(error: unknown): unknown {
   if (!isUpstreamHttp2StreamFailure(error)) return error
   if (isCancellation(error)) return error
-  // Keep the original value (including a plain-object provider error) as
-  // `cause` so its message/shape survives for logs instead of collapsing to
-  // `[object Object]`.
-  const normalized = new Error(UPSTREAM_STREAM_INTERRUPTED_MESSAGE, { cause: error })
-  ;(normalized as unknown as Record<string, unknown>).providerErrorCategory = 'stream'
-  ;(normalized as unknown as Record<string, unknown>).isRetryable = true
+  const nodes = errorChainNodes(error)
+  const apiError = nodes.find((node) => APICallError.isInstance(node))
+  let normalized: Error
+  if (APICallError.isInstance(apiError)) {
+    normalized = new APICallError({
+      ...apiError,
+      message: UPSTREAM_STREAM_INTERRUPTED_MESSAGE,
+      responseBody: undefined,
+      data: undefined,
+      cause: error,
+      isRetryable: true
+    })
+  } else {
+    // Keep the original value (including a plain-object provider error) as
+    // `cause` so its message/shape survives for logs instead of collapsing to
+    // `[object Object]`.
+    normalized = new Error(UPSTREAM_STREAM_INTERRUPTED_MESSAGE, { cause: error })
+    const record = normalized as unknown as Record<string, unknown>
+    for (const node of nodes) {
+      const nodeRecord = errorRecord(node)
+      if (!nodeRecord) continue
+      if (record.statusCode === undefined) {
+        if (typeof nodeRecord.statusCode === 'number') record.statusCode = nodeRecord.statusCode
+        else if (typeof nodeRecord.status === 'number') record.statusCode = nodeRecord.status
+      }
+      if (record.responseHeaders === undefined && nodeRecord.responseHeaders !== undefined) {
+        record.responseHeaders = nodeRecord.responseHeaders
+      }
+      if (record.url === undefined && typeof nodeRecord.url === 'string') record.url = nodeRecord.url
+      if (record.statusText === undefined && typeof nodeRecord.statusText === 'string') {
+        record.statusText = nodeRecord.statusText
+      }
+    }
+  }
+  const normalizedRecord = normalized as unknown as Record<string, unknown>
+  normalizedRecord.providerErrorCategory = 'stream'
+  normalizedRecord.isRetryable = true
   // Trusted fallback attribution is keyed by the original error object's
   // identity (see `attachErrorAttribution`); a fresh replacement would lose
   // it and `serializeError` would fall back to the primary provider/model.
   // Carry the first attribution found along the chain onto the replacement.
-  for (const node of errorChainNodes(error)) {
+  for (const node of nodes) {
     const attribution = getAttachedErrorAttribution(node)
     if (attribution) {
       attachErrorAttribution(normalized, attribution)

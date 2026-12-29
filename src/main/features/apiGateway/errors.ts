@@ -79,22 +79,42 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   }
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
+  // A normalized transport replacement is a plain `Error` carrying the
+  // original provider status/headers as fields; read them from the record
+  // so the gateway contract (status preserved, allowlisted request IDs and
+  // rate-limit headers forwarded) holds for those replacements too, not
+  // only for `APICallError` instances.
+  const errorRecord = record(error)
+  const statusCode =
+    api?.statusCode ??
+    (typeof errorRecord?.statusCode === 'number'
+      ? errorRecord.statusCode
+      : typeof errorRecord?.status === 'number'
+        ? errorRecord.status
+        : undefined)
+  // Body/data detail stays APICall-only: a plain error's own `data` field is
+  // provider payload that must not leak into the gateway detail (only the
+  // normalized replacement's status/headers are read from the record above).
+  const responseBody = api?.responseBody
+  const responseData = api?.data
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
   let body: Record<string, unknown>
   if (nonJsonProxy413) {
     body = { message: PROXY_413_ERROR_MESSAGE }
   } else {
     try {
-      body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
+      body = record(JSON.parse(responseBody ?? '')) ?? {}
     } catch {
-      body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+      body = record(responseData) ?? (responseBody ? { message: responseBody } : {})
     }
   }
   const cause = error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
   const headers = Object.fromEntries(
-    Object.entries(api?.responseHeaders ?? {}).filter(([name]) =>
-      /^(retry-after|request-id|x-request-id|(?:x-|anthropic-)?ratelimit-[a-z0-9-]+)$/i.test(name)
+    Object.entries(api?.responseHeaders ?? record(errorRecord?.responseHeaders) ?? {}).filter(
+      ([name, value]) =>
+        typeof value === 'string' &&
+        /^(retry-after|request-id|x-request-id|(?:x-|anthropic-)?ratelimit-[a-z0-9-]+)$/i.test(name)
     )
   )
   const detail = {
@@ -106,7 +126,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   }
   return {
     ...fallback,
-    ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
+    ...(statusCode !== undefined && { statusCode }),
     message: nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : error.message,
     [providerDetails]: { body, error: detail, headers, ...(nonJsonProxy413 && { nonJsonProxy413 }) }
   }
