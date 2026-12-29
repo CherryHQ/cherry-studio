@@ -17,9 +17,10 @@ import {
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { net } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import type { McpServerChange } from '@data/services/McpServerService'
@@ -516,7 +517,7 @@ describe('McpRuntimeService connection ownership', () => {
     getByIdMock.mockReturnValue({ ...server, type: 'stdio', dxtPath: '/packages/second' })
     response.resolve([])
     await expect(pending).rejects.toThrow('MCP skill request was invalidated')
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     await service.stopServer(server.id)
   })
 
@@ -1128,6 +1129,78 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
+  it('reuses legacy stdio discovery until a restart or a modern-only upgrade', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-prior-'))
+    const trace = path.join(dir, 'methods')
+    const script = `
+      const fs = require('node:fs')
+      const record = method => fs.appendFileSync(process.argv[1], method + '\\n')
+      record('spawn')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { method, id } = JSON.parse(line)
+        if (id == null) return
+        record(method)
+        const result = method === 'initialize'
+          ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'prior', version: '1' } }
+          : { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] }
+        const upgraded = fs.existsSync(process.argv[1] + '.modern')
+        const unsupported = { error: { code: -32601, message: 'Method not found' } }
+        let response = { result: upgraded ? { ...result, resultType: 'complete', ttlMs: 0, cacheScope: 'private' } : result }
+        if (method === 'server/discover') {
+          response = upgraded ? { result: { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } } } : unsupported
+        } else if (upgraded && method === 'initialize') {
+          response = unsupported
+        }
+        console.log(JSON.stringify({ jsonrpc: '2.0', id, ...response }))
+      })
+    `
+    const stdio: McpServer = {
+      id: 'stdio-prior',
+      name: 'prior',
+      type: 'stdio',
+      command: process.execPath,
+      args: ['-e', script, trace],
+      isActive: true
+    }
+    getByIdMock.mockReturnValue(stdio)
+    const actual = await vi.importActual<typeof ExternalMcpConnectionModule>('../connections/ExternalMcpConnection')
+    connectionFactoryMocks.createExternal.mockImplementation(actual.createExternalMcpConnection)
+    const methods = () => fs.readFileSync(trace, 'utf8').trim().split('\n')
+    const cold = ['spawn', 'server/discover', 'spawn', 'initialize', 'tools/list']
+    const warm = ['spawn', 'initialize', 'tools/list']
+    const first = new McpRuntimeService()
+    try {
+      await expect(first.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+      expect(methods()).toEqual(cold)
+      await first._doStop()
+      BaseService.resetInstances()
+      const second = new McpRuntimeService()
+      try {
+        await expect(second.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual([...cold, ...warm])
+        await second.restartServer(stdio.id)
+        await second.listTools(stdio.id)
+        expect(methods().filter((m) => m !== 'ping')).toEqual([...cold, ...warm, ...cold])
+      } finally {
+        await second._doStop()
+      }
+
+      fs.writeFileSync(trace + '.modern', '')
+      fs.writeFileSync(trace, '')
+      BaseService.resetInstances()
+      const upgraded = new McpRuntimeService()
+      try {
+        await expect(upgraded.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual(['spawn', 'initialize', 'spawn', 'server/discover', 'spawn', 'tools/list'])
+      } finally {
+        await upgraded._doStop()
+      }
+    } finally {
+      if (!first.isStopped) await first._doStop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
   it.each([true, false])('lists and calls tools over HTTP (malformed modern list: %s)', async (malformed) => {
     const service = new McpRuntimeService()
     const methods: string[] = []
@@ -1486,7 +1559,7 @@ describe('McpRuntimeService connect retry gate', () => {
     const create = vi.spyOn(service as any, 'createConnection').mockRejectedValueOnce(rejected)
 
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
     expect(create).toHaveBeenCalledTimes(1)
 
@@ -1533,7 +1606,7 @@ describe('McpRuntimeService connect retry gate', () => {
 
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     // `restartServer` clears connectFailures and tries once more, still non-interactively.
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
@@ -1799,11 +1872,11 @@ describe('McpRuntimeService connect retry gate', () => {
       close: async () => {}
     })
 
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     expect(create).not.toHaveBeenCalled()
 
     await service.listTools(server.id)
-    await expect(service.getServerVersion(server.id, false)).resolves.toBe('2.0.0')
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBe('2.0.0')
     expect(create).toHaveBeenCalledTimes(1)
   })
 
@@ -2172,6 +2245,13 @@ describe('redactSensitive (mcp-services-3)', () => {
     expect(out.keep).toBe('ok')
   })
 
+  it('preserves surrogate pairs when truncating long values', () => {
+    const truncated = redactSensitive(`${'a'.repeat(299)}😀b`) as string
+
+    expect(truncated.isWellFormed()).toBe(true)
+    expect(truncated).toBe(`${'a'.repeat(299)}…<3 more>`)
+  })
+
   it('does not stack-overflow on a circular enumerable graph', () => {
     const a: Record<string, unknown> = { name: 'a' }
     const b: Record<string, unknown> = { name: 'b', a }
@@ -2387,55 +2467,64 @@ describe('McpRuntimeService.restartServer (issue #16242)', () => {
     expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
   })
 
-  it('clears authorizing state and settles active server status when onChanged cancels a pending interactive connection without restart', async () => {
-    const service = new McpRuntimeService()
-    await (service as any).onInit()
-    const initialServer = {
-      id: 'server-1',
-      name: 'docs',
-      type: 'streamableHttp',
-      baseUrl: 'https://old.example/mcp',
-      isActive: true
-    } as McpServer
-    const updatedServer = {
-      ...initialServer,
-      baseUrl: 'https://new.example/mcp'
-    } as McpServer
-    getByIdMock.mockReturnValue(initialServer)
+  it.each([
+    { language: 'en-US', lastError: 'MCP server configuration changed. The previous connection was invalidated.' },
+    { language: 'zh-CN', lastError: 'MCP 服务器配置已更改，原连接已失效。' }
+  ] as const)(
+    'publishes the $language error and clears authorization when a config change cancels initialization',
+    async ({ language, lastError }) => {
+      const previousLanguage = MockMainPreferenceServiceUtils.getPreferenceValue('app.language')
+      onTestFinished(() => MockMainPreferenceServiceUtils.setPreferenceValue('app.language', previousLanguage))
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+      const initialServer = {
+        id: 'server-1',
+        name: 'docs',
+        type: 'streamableHttp',
+        baseUrl: 'https://old.example/mcp',
+        isActive: true
+      } as McpServer
+      const updatedServer = {
+        ...initialServer,
+        baseUrl: 'https://new.example/mcp'
+      } as McpServer
+      getByIdMock.mockReturnValue(initialServer)
 
-    const authorizingStarted = createDeferred<void>()
-    connectionFactoryMocks.createExternal.mockReset().mockImplementation(({ onAuthorizationStarted, signal }) => {
-      onAuthorizationStarted?.()
-      authorizingStarted.resolve()
-      return new Promise((_resolve, reject) => {
-        const abortSignal = signal as AbortSignal
-        abortSignal.addEventListener('abort', () => reject(abortSignal.reason), { once: true })
+      const authorizingStarted = createDeferred<void>()
+      connectionFactoryMocks.createExternal.mockReset().mockImplementation(({ onAuthorizationStarted, signal }) => {
+        onAuthorizationStarted?.()
+        authorizingStarted.resolve()
+        return new Promise((_resolve, reject) => {
+          const abortSignal = signal as AbortSignal
+          abortSignal.addEventListener('abort', () => reject(abortSignal.reason), { once: true })
+        })
       })
-    })
 
-    const pendingAuth = service.authorizeServer('server-1')
-    await authorizingStarted.promise
-    expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({
-      state: 'connecting',
-      authorizing: true
-    })
+      const pendingAuth = service.authorizeServer('server-1')
+      await authorizingStarted.promise
+      expect(MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1')).toMatchObject({
+        state: 'connecting',
+        authorizing: true
+      })
 
-    // Simulate a Doctor DataApi patch updating baseUrl while active without scheduling a restart.
-    getByIdMock.mockReturnValue(updatedServer)
-    onServerChangedMock.mock.calls.at(-1)![0]({ serverId: 'server-1', kind: 'updated' })
+      // Simulate a Doctor DataApi patch updating baseUrl while active without scheduling a restart.
+      getByIdMock.mockReturnValue(updatedServer)
+      onServerChangedMock.mock.calls.at(-1)![0]({ serverId: 'server-1', kind: 'updated' })
 
-    await expect(pendingAuth).rejects.toMatchObject({ name: 'AbortError' })
-    await vi.waitFor(() => {
-      const status = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as
-        | { state: string; authorizing?: boolean; authRequired?: boolean }
-        | undefined
-      expect(status).toMatchObject({ state: 'error' })
-      expect(status).not.toHaveProperty('authorizing')
-      expect(status).not.toHaveProperty('authRequired')
-    })
-    expect((service as any).pendingConnections.size).toBe(0)
-    expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
-  })
+      await expect(pendingAuth).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => {
+        const status = MockMainCacheServiceUtils.getSharedCacheValue('mcp.status.server-1') as
+          | { state: string; authorizing?: boolean; authRequired?: boolean }
+          | undefined
+        expect(status).toMatchObject({ state: 'error', lastError })
+        expect(status).not.toHaveProperty('authorizing')
+        expect(status).not.toHaveProperty('authRequired')
+      })
+      expect((service as any).pendingConnections.size).toBe(0)
+      expect((await service.getServerLogs('server-1')).some((entry) => entry.level === 'error')).toBe(false)
+    }
+  )
 
   it('preserves newer restart status when an earlier onChanged close finishes after restartServer supersedes it', async () => {
     const service = new McpRuntimeService()
@@ -2506,13 +2595,13 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       name: 'demo-pkg',
       command: 'node',
       args: ['index.js'],
-      env: { USER_ONLY: '1' },
+      env: { USER_ONLY: '1', PLATFORM: 'default' },
       dxtPath: pkgDir
     } as unknown as McpServer)
     const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
       command: 'bun',
       args: [path.join(pkgDir, 'win.js')],
-      env: { PLATFORM: 'win' }
+      env: { platform: 'win' }
     })
 
     try {
@@ -2520,7 +2609,10 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
         command: 'bun',
         args: [path.join(pkgDir, 'win.js')],
-        env: { USER_ONLY: '1', PLATFORM: 'win' }
+        env:
+          process.platform === 'win32'
+            ? { USER_ONLY: '1', PLATFORM: 'win' }
+            : { USER_ONLY: '1', PLATFORM: 'default', platform: 'win' }
       })
     } finally {
       resolveSpy.mockRestore()

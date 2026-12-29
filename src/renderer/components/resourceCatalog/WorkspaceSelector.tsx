@@ -1,18 +1,34 @@
 import { CircleSlash, FolderPlus, Loader2, Pencil, RotateCcw, Terminal, Trash2, TriangleAlert, X } from 'lucide-react'
-import { lazy, type ReactElement, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, EmptyState, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  DEFAULT_SELECTOR_CONTENT_HEIGHT,
+  EmptyState,
+  ScrollArea,
+  Selector,
+  type SelectorContentProps,
+  type SelectorMountStrategy,
+  Tooltip,
+  useSelectorLayout
+} from '@cherrystudio/ui'
 import { ModelSelectorRow, ModelSelectorRowActionButton } from '@renderer/components/ModelSelector'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
-import {
-  DEFAULT_SELECTOR_CONTENT_HEIGHT,
-  SelectorShell,
-  type SelectorShellMountStrategy,
-  type SelectorShellProps
-} from '@renderer/components/SelectorShell'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import { useListboxKeyboardNavigation } from '@renderer/hooks/useListboxKeyboardNavigation'
 import {
   useWorkspaceCreationTasks,
   workspaceCreationTaskService,
@@ -38,11 +54,39 @@ type SharedProps = {
   trigger: ReactElement
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
   disabled?: boolean
+}
+
+function WorkspaceListBody({
+  listboxId,
+  listRef,
+  children
+}: {
+  listboxId: string
+  listRef: RefObject<HTMLDivElement | null>
+  children: ReactNode
+}) {
+  const { availableListHeight } = useSelectorLayout()
+
+  return (
+    <ScrollArea
+      contentProps={{ className: 'px-1 py-1' }}
+      viewportProps={{
+        ref: listRef,
+        id: listboxId,
+        role: 'listbox',
+        tabIndex: -1,
+        className: 'outline-none'
+      }}
+      className="min-h-0 flex-1"
+      style={{ height: availableListHeight ?? DEFAULT_MIN_LIST_HEIGHT }}>
+      {children}
+    </ScrollArea>
+  )
 }
 
 export type WorkspaceSelectorProps = SharedProps & {
@@ -87,8 +131,6 @@ export function WorkspaceSelector({
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const { isPresent: isCreateDialogPresent } = useExitPresence(createDialogOpen ? true : null)
   const open = openProp ?? internalOpen
-  const listboxId = useId()
-  const listRef = useRef<HTMLDivElement>(null)
 
   const allTasks = useWorkspaceCreationTasks()
   const { data: workspaces, isLoading, refetch } = useQuery('/agent-workspaces')
@@ -127,10 +169,13 @@ export function WorkspaceSelector({
     setSearchValue('')
   }, [open, refetch])
 
-  const filteredWorkspaces = useMemo(
-    () => (workspaces ?? []).filter((workspace) => workspaceMatchesSearch(workspace, searchValue)),
-    [searchValue, workspaces]
-  )
+  const workspaceOptions = useMemo(() => {
+    if (isLoading) return []
+    return (workspaces ?? [])
+      .filter((workspace) => workspaceMatchesSearch(workspace, searchValue))
+      .map((workspace) => ({ value: workspace.id, workspace, disabled }))
+  }, [disabled, isLoading, searchValue, workspaces])
+  type WorkspaceOption = (typeof workspaceOptions)[number]
 
   const activeTasks = useMemo(
     () =>
@@ -139,15 +184,6 @@ export function WorkspaceSelector({
       ),
     [allTasks, searchValue]
   )
-
-  useEffect(() => {
-    if (!open || selectedId === null || !filteredWorkspaces.some((workspace) => workspace.id === selectedId)) {
-      return
-    }
-
-    const element = listRef.current?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(selectedId)}"]`)
-    element?.scrollIntoView({ block: 'start' })
-  }, [filteredWorkspaces, open, selectedId])
 
   const handleSelectWorkspace = useCallback(
     async (workspaceId: string | null) => {
@@ -161,6 +197,20 @@ export function WorkspaceSelector({
     },
     [handleOpenChange, onChange, selectedId]
   )
+
+  const { activeIndex, activeOptionId, getOptionId, handleKeyDown, listboxId, listRef, setActiveIndex } =
+    useListboxKeyboardNavigation({
+      open,
+      options: workspaceOptions,
+      value: selectedId,
+      onSelect: (option) => void handleSelectWorkspace(option.value)
+    })
+
+  useEffect(() => {
+    if (!open || selectedId === null || !workspaceOptions.some((option) => option.value === selectedId)) return
+    const element = listRef.current?.querySelector<HTMLElement>(`[data-option-id="${CSS.escape(selectedId)}"]`)
+    element?.scrollIntoView({ block: 'start' })
+  }, [listRef, open, selectedId, workspaceOptions])
 
   const handleOpenCreateDialog = useCallback(() => {
     launchSelectedIdRef.current = selectedIdRef.current
@@ -290,13 +340,17 @@ export function WorkspaceSelector({
     )
   }
 
-  const renderWorkspaceRow = (workspace: AgentWorkspaceEntity) => {
+  const renderWorkspaceRow = (option: WorkspaceOption, index: number) => {
+    const { workspace } = option
     const selected = workspace.id === selectedId
+    const active = index === activeIndex
 
     return (
-      <div key={workspace.id} className="py-0.5">
+      <div key={workspace.id} className="py-0.5" data-listbox-option-index={index}>
         <ModelSelectorRow
           selected={selected}
+          disabled={disabled}
+          focused={active}
           showSelectedIndicator={selected}
           leading={<WorkspaceIcon icon={workspace.icon} size={16} className="text-muted-foreground" />}
           actions={
@@ -309,10 +363,14 @@ export function WorkspaceSelector({
               <Trash2 className="size-3.5" />
             </ModelSelectorRowActionButton>
           }
-          onSelect={() => void handleSelectWorkspace(workspace.id)}
+          onSelect={() => void handleSelectWorkspace(option.value)}
           rootProps={{ 'data-option-row': workspace.id, className: 'pr-1' }}
           optionProps={{
+            id: getOptionId(index),
+            // Scrolling with the keyboard can move a row under a stationary pointer.
+            onMouseMove: () => !disabled && !active && setActiveIndex(index),
             'aria-selected': selected,
+            'data-active': active || undefined,
             'data-option-id': workspace.id
           }}>
           <span className="truncate text-foreground">{workspace.name}</span>
@@ -326,14 +384,14 @@ export function WorkspaceSelector({
       {activeTasks.length > 0 ? (
         <div
           data-testid="workspace-selector-tasks"
-          className={filteredWorkspaces.length > 0 ? 'mb-1.5 border-b border-border-subtle pb-1.5' : ''}>
+          className={workspaceOptions.length > 0 ? 'mb-1.5 border-b border-border-subtle pb-1.5' : ''}>
           <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
             {t('agent.workspace.create.task.section_in_progress')}
           </div>
           {activeTasks.map(renderTaskRow)}
         </div>
       ) : null}
-      {isLoading ? null : filteredWorkspaces.length === 0 ? (
+      {isLoading ? null : workspaceOptions.length === 0 ? (
         activeTasks.length === 0 ? (
           <EmptyState
             compact
@@ -342,65 +400,53 @@ export function WorkspaceSelector({
           />
         ) : null
       ) : (
-        filteredWorkspaces.map(renderWorkspaceRow)
+        workspaceOptions.map(renderWorkspaceRow)
       )}
     </>
   )
 
   return (
     <>
-      <SelectorShell
-        trigger={trigger}
-        open={open}
-        onOpenChange={handleOpenChange}
-        width={320}
-        side={side}
-        align={align}
-        sideOffset={sideOffset ?? 6}
-        contentClassName="min-w-[280px]"
-        mountStrategy={mountStrategy}
-        contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}
-        search={{
-          value: searchValue,
-          onChange: setSearchValue,
-          placeholder: t('agent.session.workspace_selector.search_placeholder'),
-          ariaControls: listboxId
-        }}
-        bottomAction={[
-          {
-            icon: <FolderPlus size={14} className="shrink-0" />,
-            label: t('agent.session.workspace_selector.create_new'),
-            disabled,
-            onClick: handleOpenCreateDialog
-          },
-          {
-            type: 'selectable',
-            icon: <CircleSlash size={14} className="shrink-0" />,
-            label: t('agent.session.workspace_selector.no_project'),
-            selected: selectedId === null,
-            onClick: () => void handleSelectWorkspace(null)
-          }
-        ]}>
-        {({ availableListHeight }) => {
-          const listHeight = availableListHeight ?? DEFAULT_MIN_LIST_HEIGHT
-
-          return (
-            <ScrollArea
-              contentProps={{ className: 'px-1 py-1' }}
-              viewportProps={{
-                ref: listRef,
-                id: listboxId,
-                role: 'listbox',
-                tabIndex: -1,
-                className: 'outline-none'
-              }}
-              className="min-h-0 flex-1"
-              style={{ height: listHeight }}>
+      <Selector.Root open={open} onOpenChange={handleOpenChange}>
+        <Selector.Trigger>{trigger}</Selector.Trigger>
+        <Selector.Content
+          width={320}
+          side={side}
+          align={align}
+          sideOffset={sideOffset ?? 6}
+          className="min-w-[280px]"
+          mountStrategy={mountStrategy}
+          contentHeight={DEFAULT_SELECTOR_CONTENT_HEIGHT}>
+          <Selector.Search
+            value={searchValue}
+            onKeyDown={handleKeyDown}
+            activeDescendant={activeOptionId}
+            onChange={setSearchValue}
+            placeholder={t('agent.session.workspace_selector.search_placeholder')}
+            clearLabel={t('common.clear')}
+            ariaControls={listboxId}
+          />
+          <Selector.Body>
+            <WorkspaceListBody listboxId={listboxId} listRef={listRef}>
               {workspaceListContent}
-            </ScrollArea>
-          )
-        }}
-      </SelectorShell>
+            </WorkspaceListBody>
+          </Selector.Body>
+          <Selector.Footer className="p-1">
+            <Selector.Action
+              icon={<FolderPlus size={14} className="shrink-0" />}
+              disabled={disabled}
+              onClick={handleOpenCreateDialog}>
+              {t('agent.session.workspace_selector.create_new')}
+            </Selector.Action>
+            <Selector.SelectableAction
+              icon={<CircleSlash size={14} className="shrink-0" />}
+              selected={selectedId === null}
+              onClick={() => void handleSelectWorkspace(null)}>
+              {t('agent.session.workspace_selector.no_project')}
+            </Selector.SelectableAction>
+          </Selector.Footer>
+        </Selector.Content>
+      </Selector.Root>
 
       {isCreateDialogPresent ? (
         <Suspense fallback={null}>

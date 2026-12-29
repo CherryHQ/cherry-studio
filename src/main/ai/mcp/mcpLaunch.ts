@@ -1,6 +1,7 @@
 import type { LoggerService } from '@logger'
 import { getBinaryPath, isBinaryExists } from '@main/utils/binaryResolver'
 import { findCommandInShellEnv, findExecutableInEnv } from '@main/utils/commandResolver'
+import { mergeEnvironment, sanitizeSpawnEnv } from '@main/utils/env'
 
 type Runner = {
   /** Bundled binary to fall back on when the command is missing from PATH; defaults to the command. */
@@ -136,21 +137,5 @@ export function buildStdioEnvironment(
   loginShellEnv: Record<string, string>,
   serverEnv: Record<string, string>
 ): Record<string, string> {
-  const env = { ...loginShellEnv, ...serverEnv }
-  if (process.platform !== 'win32') return env
-
-  const serverPathKey = Object.keys(serverEnv)
-    .filter((key) => key.toLowerCase() === 'path')
-    .at(-1)
-  const shellPathKey = Object.keys(loginShellEnv)
-    .filter((key) => key.toLowerCase() === 'path')
-    .at(-1)
-  const pathValue = serverPathKey ? serverEnv[serverPathKey] : shellPathKey ? loginShellEnv[shellPathKey] : undefined
-
-  for (const key of Object.keys(env)) {
-    if (key.toLowerCase() === 'path') delete env[key]
-  }
-  if (pathValue !== undefined) env.PATH = pathValue
-
-  return env
+  return sanitizeSpawnEnv(mergeEnvironment(loginShellEnv, serverEnv))
 }

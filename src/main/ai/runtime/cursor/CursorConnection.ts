@@ -1,3 +1,4 @@
+import type { ResourceLease } from '@cherrystudio/agent-runtime'
 import {
   bindCursorSteer,
   completeCursorCompaction,
@@ -23,7 +24,8 @@ import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
 
 export class CursorConnection extends LocalConnection {
-  private agent?: SDKAgent
+  private agent?: ResourceLease<SDKAgent>
+  private defaultModel?: Awaited<ReturnType<typeof openCursorSession>>['defaultModel']
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
   private get mode() {
@@ -41,7 +43,7 @@ export class CursorConnection extends LocalConnection {
   }
 
   get compact() {
-    const agent = this.agent
+    const agent = this.agent?.resource
     if (!agent?.summarize || this.headless || this.closed) return
     return async () => {
       if (this.pendingRun) throw new Error('Cursor already has an active run')
@@ -72,7 +74,7 @@ export class CursorConnection extends LocalConnection {
       permissionMode: () => this.mode.permissionMode
     })
     this.abort.signal.throwIfAborted()
-    const { agent, effort } = await openCursorSession({
+    const { agent, effort, lease, defaultModel } = await openCursorSession({
       cwd,
       env: this.config.env,
       readShellEnv: getShellEnv,
@@ -88,13 +90,14 @@ export class CursorConnection extends LocalConnection {
       throw error
     })
     if (this.closed || (resume && agent.agentId !== resume)) {
-      agent.close()
+      await lease.release()
       this.abort.signal.throwIfAborted()
       throw new LocalAgentSessionRestoreError('Cursor returned a different session')
     }
-    this.agent = agent
+    this.agent = lease
     if (agent.model) this.localSessionInfo.activeModel = { id: agent.model.id }
     this.modelForEffort = effort?.modelFor
+    this.defaultModel = defaultModel
     this.localSessionInfo.thoughtLevel = effort?.control
     this.publishResumeToken(agent.agentId)
     return this
@@ -132,7 +135,7 @@ export class CursorConnection extends LocalConnection {
       text: parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
       images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
     }
-    const agent = this.agent
+    const agent = this.agent?.resource
     if (!agent) throw new Error('Cursor SDK session is unavailable')
     this.begin(input)
     const signal = AbortSignal.any([this.abort.signal, this.turnAbort.signal])
@@ -189,7 +192,7 @@ export class CursorConnection extends LocalConnection {
             })
           }
         },
-        effort && this.modelForEffort?.(effort.currentValue)
+        effort ? this.modelForEffort?.(effort.currentValue) : this.defaultModel
       )
       const run = await this.pendingRun
       const steer = bindCursorSteer(run, (inputId) => {
@@ -282,7 +285,7 @@ export class CursorConnection extends LocalConnection {
         await run.wait()
       }
     } finally {
-      this.agent?.close()
+      await this.agent?.release()
       await this.browser?.dispose()
     }
   }

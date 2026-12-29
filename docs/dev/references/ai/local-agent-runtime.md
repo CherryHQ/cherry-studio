@@ -18,6 +18,7 @@ sources:
   - src/main/ai/runtime/cursor
   - packages/agent-runtime-acp/src
   - packages/agent-runtime/src/cliLogin.ts
+  - packages/agent-runtime/src/process.ts
   - packages/agent-runtime/src/permissionMode.ts
   - packages/agent-runtime-amp-acp/src
   - packages/agent-runtime-antigravity-acp/src
@@ -107,12 +108,21 @@ while retaining CLI installations and per-Agent skill choices.
   Codex adapter on demand. Each adapter publishes shared runtime events. Each turn
   establishes a source in its session
   context before publishing addressed text, reasoning, plan and tool updates.
-  Selecting an interactive ACP conversation in the active chat view opens or restores
-  its production connection in the background once its workspace is known. Read-only
-  history uses Cherry’s saved messages. The permission menu displays connection status
-  until the formal connection reports its choices. A send or command request joins
-  the same opening or restore. Activation reads the command catalog from that
-  connection, and retiring the connection drops its cached command descriptions.
+  Selecting an interactive ACP conversation in the active chat view runs lightweight
+  background prewarming (`prewarmOnly: true`) once its workspace directory exists on
+  disk: it spawns the CLI and completes `initialize` without calling `session/new` or
+  `session/load`, avoiding orphan sessions while eliminating cold process startup on
+  send (unmaterialized deferred system workspaces skip prewarm). Foreground connection
+  startup preempts in-flight background ACP `listModels` and subscription-usage probes
+  for the same agent/preset and bounds concurrent ACP handshakes. Read-only history
+  uses Cherry’s saved messages. While disconnected, the Composer populates models,
+  effort, config options, and permission choices immediately from the persisted
+  `local_agent.acp_capabilities` cache (or static permission choices before the first
+  connection), persists offline selections, and allows immediate sending; sending a
+  turn streams transient `data-runtime-status` stages (`launching`, `handshaking`,
+  `resuming`, `rebuilding`, `creating`, `configuring`) in the message list until output
+  begins and strips them before persistence. Activation reads the command catalog once
+  connected, and retiring the connection drops its cached command descriptions.
   The active view also refreshes Claude and Codex command catalogs through the
   session connection. Codex re-reads Skill metadata when the view becomes active.
   After the last interactive view leaves, a resumable idle connection is eligible for
@@ -121,21 +131,45 @@ while retaining CLI installations and per-Agent skill choices.
   The Code CLI service uses the same installation discovery. Runtime packages
   declare the native command rules, and Main provides the installed components,
   resolved environment, and platform operations.
+- Desktop Codex and verified ACP chats can share a live process for the same agent,
+  installation, working directory, arguments and environment. Gateway bindings,
+  executable overrides and unattended launches keep their own process.
+  ACP presets that share MCP-enabled sessions reuse a shared process on restore only
+  when their declared `capabilities.resumeSemantics.mcpServersMode` is `replace`;
+  `merge`, `reuse` and undeclared presets restore in a fresh process.
+  Codex supplies each browser lease through the thread's HTTP MCP headers and URL.
+  When a server has used thread MCP, restore in place only if the server reports
+  the thread is unloaded. Otherwise the desktop starts a separate server to prevent
+  reuse of a previous browser credential.
+  OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
+  so browser-enabled OpenCode chats still require isolation. Copilot, Goose, Kimi,
+  MiniMax and Qwen accept separate HTTP MCP servers per session. Each browser
+  lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
+  automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
+  preset declares this capability in `processSharing`. Unmarked presets, Claude
+  Code and native Pi RPC stay isolated.
+  Native session IDs route events and approvals. Compatible shared ACP transports
+  retain a short idle linger window (120 seconds) after the last chat closes so
+  subsequent chats reuse the warm process; settings changes and shutdown retire
+  lingering and prewarmed processes immediately. A disconnected process is never reused.
+- Cursor SDK objects and Pi Durable
+  Harness instances use in-process leases. A lease covers the native resource even
+  when the host releases individual thread handles.
 - ACP chat and Settings use separate entries in `@cherrystudio/agent-runtime-acp/v1`.
   Chat binds prompt, configuration, cancel and close to the native session ID. Checks
   and sign-in only perform the handshake and the requested authentication. Model
   discovery opens a temporary session, reads its reported catalog and closes it when
   supported. Settings connections expose no host files, terminals or browser MCP.
-  The ACP package owns the stdio process lifecycle for chat and Settings. Main
-  supplies the platform spawn operation, releases desktop leases and reads history
-  from Cherry's archive.
+  The ACP package uses the common Node launcher for chat and Settings. The launcher
+  starts the process, terminates its process tree on shutdown and waits for exit.
+  Main releases desktop leases and reads history from Cherry's archive.
   For a harness with its own ACP adapter, settings and launch read its CLI declaration
   from the same package. Main binds desktop services in `acpPresets.ts`. The adapter
   translates the native model, permission and session formats it supports.
 - Codex chat and Settings share the [Codex App Server launcher](../../../../packages/agent-runtime-codex/README.md).
   Main resolves the executable with the same component selection used by installation and passes
-  the workspace, environment and cross-platform process operations. The Codex package assembles the
-  stdio command and owns the launched server. Connection checks only initialize, and model discovery
+  the workspace and environment. The Codex package assembles the stdio command,
+  starts it with the common Node launcher and owns the server. Connection checks only initialize, and model discovery
   follows the catalog cursor. Chat opens or resumes the thread. Main supplies attachments and browser
   access, routes approval decisions and publishes incremental updates to the Cherry run.
 - Local Claude Code and built-in Claude Code share the Claude Agent SDK session reader,
@@ -143,7 +177,8 @@ while retaining CLI installations and per-Agent skill choices.
   workspace and account configuration. When discovery finds no Claude CLI, Agent Services
   and Code CLI can use the verified executable already downloaded for the built-in
   Claude Agent SDK. The Claude runtime package derives SDK
-  spawn options from that installation for both chat and Settings. Permission mode
+  spawn options from that installation for both chat and Settings. The desktop process
+  manager uses the common child launcher and tracks diagnostics and exit for the SDK. Permission mode
   and effort apply to the current query. Settings reads the initialization catalog
   without sending a message or creating a transcript.
 - Streams use `runtime:<agent-id>` as execution identity. It belongs to the stream.
@@ -169,7 +204,9 @@ while retaining CLI installations and per-Agent skill choices.
 - When host browser control is enabled, interactive sessions expose Cherry Studio's
   session-scoped built-in browser `automation` MCP (`LocalAgentMcpBridgeService`) over
   loopback Streamable HTTP with a per-session bearer token (or `stdioHttpMcpShim` when
-  an ACP agent lacks HTTP MCP capability). Per-agent `browserControl` (`inherit`,
+  an ACP agent lacks HTTP MCP capability). The stdio bridge copies each modern request's
+  protocol version and method into HTTP headers and includes the tool name for `tools/call`.
+  Legacy clients continue to use the version from `initialize`. Per-agent `browserControl` (`inherit`,
   `readonly`, or `disabled`, defaulting to `disabled` for custom ACP) and session mode
   (`plan` / `readOnly`) enforce read-only or disabled isolation; headless scheduled tasks
   and OpenClaw's ACP bridge (which rejects per-session `mcpServers`) omit browser
@@ -221,7 +258,7 @@ The ACP command format also permits entries without a type.
 Every local preset declares where its Skill identity comes from and how it is invoked.
 When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
 Grok Build distinguishes Skills, workflows, and plugin/user commands using ACP metadata: Skills insert Skill tokens, while workflows and plugin/user commands (even without arguments) route through ordinary user-message admission.
-Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
+Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Maki, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
 OpenCode and Amp offer namespaced selections from their native Skill catalogs.
 Cherry requests the selected Skill by name through the runtime's own Skill tool.
 
@@ -239,10 +276,17 @@ the original invocation and expands its Skills and tasks natively.
 
 Agent Services offers native models and Cherry models through the unified gateway.
 For ACP, a native selection in Agent Services saves the Agent's launch preference.
-The conversation picker shows configured gateway models while an ACP connection
-opens. Native choices and switches use the active ACP session after it connects.
-Adapters that expose their native catalog separately can load it when the session
-only reports its current model.
+The conversation picker renders cached native choices from
+`local_agent.acp_capabilities` (keyed by a non-secret SHA-256 launch fingerprint,
+stripping `liveOnly` options and capped at 64 LRU entries) alongside configured
+gateway models while disconnected, and persists offline selections to reconcile when
+the live session opens. Management-page model refreshes (`ai.local_agents.models`)
+seed or update cached models while preserving verified permission/config metadata;
+sign-in, sign-out, failed checks, version changes, CLI install/upgrade/uninstall, and
+disabling an Agent invalidate stale cached capabilities and broadcast fresh idle
+views to open conversations. Manual Re-detect (`ai.local_agents.detect`) bypasses
+`BinaryManager`'s 30 s `mise ls --json` cache. Adapters that expose their native
+catalog separately can load it when the session only reports its current model.
 
 A Cherry model default belongs to the Agent's provider binding. Selecting,
 switching or clearing it writes no CLI file and neither starts nor enables the user-facing API
@@ -373,7 +417,8 @@ own executable names, arguments and package sources.
   Windows matches environment keys case-insensitively. Arguments stay structured
   and logs and DataApi devtools redact argument and environment values.
 - Agent Services uses system package managers, official installers or registry
-  archives. It rejects package manager targets inside Cherry-managed paths.
+  archives. It rejects package manager targets inside Cherry-managed paths, and
+  refuses a registry archive without a `sha256` digest before downloading it.
   Version checks include installations below the runtime's ACP minimum. A newer
   package release is shown even when the active package manager cannot upgrade
   the detected executable in place.
@@ -392,6 +437,9 @@ own executable names, arguments and package sources.
   Registry and runs `muse acp` with the runtime's ACP flag. Sign in from Settings
   by confirming the device sign-in link, run `muse login` in a terminal, or
   provide `META_API_KEY`.
+  Maki installs with its official script. `maki acp` exits at startup until a
+  model provider is configured, so run `maki auth login` in a terminal or provide
+  a key such as `ANTHROPIC_API_KEY` before checking the connection.
   Antigravity requires the official CLI with ACP support (v1.5.0 or later).
   Chat, connection checks and model discovery use `agy acp`. DeepAgents checks its Anthropic
   and OpenAI provider packages even when reusing its adapter. Kiro supplies
@@ -494,12 +542,13 @@ to advertised ACP IDs. CLIs with config-file-only model selection use the
 configured default.
 
 The Settings picker reads the installed runtime's catalog. The ACP Composer
-shows connection status until the native session applies its initial
-configuration. It then reads and writes models through that session's model
-control. Standard ACP configuration responses or updates confirm the new
-model and its effort. A successful legacy setter acknowledges the requested
-model. The Composer distinguishes missing authentication, an empty catalog,
-a single current model and an unavailable model operation.
+populates model and effort choices immediately from `local_agent.acp_capabilities`
+while disconnected (or shows connection/loading status before the first cached run)
+and reconciles offline selections once the live session opens. Standard ACP
+configuration responses or updates confirm the new model and its effort. A successful
+legacy setter acknowledges the requested model. The Composer distinguishes missing
+authentication, an empty catalog, a single current model and an unavailable model
+operation.
 
 Codex uses paginated `model/list`, Claude reads SDK initialization, Cursor uses
 `Cursor.models.list()`, and Grok uses `_x.ai/models/list` when available. Ordinary
@@ -508,7 +557,12 @@ legacy model list. Each catalog entry carries its own advertised effort choices.
 A standard ACP probe can associate `thought_level` with the reported current
 model. Pi ACP's legacy thinking modes follow the same rule.
 
-Ordinary ACP conversations need a live connection to discover permission choices.
+Ordinary ACP conversations render cached permission choices immediately when
+available and fall back to static permission modes before the first live connection;
+live sessions reconcile the saved `permission_mode` on connect and passively refresh
+the capability cache. When cached capabilities confirm that an agent supports
+`bypassPermissions` only via launch flags, Cherry launches directly with those flags
+instead of performing a two-step restart.
 The permission menu, Plan Mode, and Shift+Tab save the same Agent configuration
 field, `permission_mode`. A session maps that setting to its own supported native
 choices before it admits a new turn. When several native choices map to one level,

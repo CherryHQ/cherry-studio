@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamText } from '@renderer/components/StreamText'
-import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
+import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -14,7 +16,7 @@ import MessageImageBlock from '../../blocks/MessageImageBlock'
 import ChatMarkdown from '../../markdown/ChatMarkdown'
 import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
+import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
@@ -28,6 +30,10 @@ const LazyToolAudioBlock = lazy(async () => {
   return { default: module.ToolAudioBlock }
 })
 
+const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
+  PI_BUILTIN_TOOLS.map((tool) => [tool.name, tool.category])
+)
+
 type GenericToolProps = {
   tool: GenericToolCall
   output?: unknown
@@ -35,6 +41,13 @@ type GenericToolProps = {
 }
 
 const RAW_COMMAND_KEYS = ['CommandLine', 'command', 'cmd'] as const
+
+// Claude Code projects these tools as generic calls whose titles are fixed English names.
+const GENERIC_TOOL_LABEL_KEYS = new Map<string, string>([
+  ['EnterPlanMode', 'message.tools.labels.enterPlanMode'],
+  [AgentToolsType.EnterWorktree, 'message.tools.labels.enterWorktree'],
+  [AgentToolsType.ExitWorktree, 'message.tools.labels.exitWorktree']
+])
 
 function extractCommand(args: unknown): { key: string; command: string } | undefined {
   if (!isPlainRecord(args)) return undefined
@@ -302,7 +315,7 @@ function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
   const live = useIsStreaming()
   return (
-    <StreamText source={text} live={live} settings={technical} markdown>
+    <StreamText source={text} live={live} settings={sourceCode} markdown>
       {(shown, busy) => (
         <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
       )}
@@ -374,17 +387,21 @@ function GenericToolHeader({
 }) {
   const { t } = useTranslation()
   const parsed = parseFunctionCallToolName(tool.name)
-  const name =
-    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
-  const title =
-    name && (tool.title === name || tool.title === tool.name)
-      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+  const isExternalMcp = Boolean(parsed && !isKnownCherryMcpServer(parsed.serverPart))
+  const name = parsed && !isExternalMcp ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const builtinKey = !isExternalMcp && name ? getBuiltinToolLabelKey(name) : undefined
+  const title = labelKey
+    ? t(labelKey)
+    : builtinKey && (tool.title === name || tool.title === tool.name)
+      ? t(builtinKey, { defaultValue: labelText })
       : labelText
-  const Icon = genericCategoryIcon(tool.category)
+  const category = (name && PI_TOOL_CATEGORIES.get(name)) || tool.category
+  const Icon = genericCategoryIcon(category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{title}</span>
+      <span className="truncate font-normal text-muted-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )
@@ -527,7 +544,7 @@ function GenericToolDetails({
   toolCallId
 }: GenericToolProps & { command?: { key: string; command: string } }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
 
   const argsEntries = getFilteredArgEntries(tool.args, command?.key)
   const filteredArgs =

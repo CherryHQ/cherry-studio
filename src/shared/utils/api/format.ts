@@ -224,7 +224,7 @@ export function isBareVertexApiHost(host: string): boolean {
   try {
     const url = new URL(trim(host))
     return (
-      url.hostname.endsWith('aiplatform.googleapis.com') &&
+      (url.hostname === 'aiplatform.googleapis.com' || url.hostname.endsWith('-aiplatform.googleapis.com')) &&
       url.pathname === '/' &&
       !url.port &&
       !url.search &&

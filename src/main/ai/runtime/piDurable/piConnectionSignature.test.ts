@@ -69,6 +69,7 @@ vi.mock('@main/ai/skills/SkillService', () => ({
   }
 }))
 const { capturePiConnectionSnapshot } = await import('./piConnectionSignature')
+const { MAX_AGENT_MCP_WARM_TIMEOUT_MS, warmAgentMcpToolCatalogs } = await import('../agentMcpServers')
 
 const agent = {
   id: 'agent-1',
@@ -102,6 +103,28 @@ beforeEach(() => {
 })
 
 describe('capturePiConnectionSnapshot', () => {
+  it('invalidates a warm local agent when the per-slot or input limit changes without mutating the catalog', async () => {
+    const bundle = 'qwen3.5-4b-q4_k_m'
+    const id = 'local-llm::qwen3.5-4b-q4_k_m'
+    const model = { id, providerId: 'local-llm', contextWindow: 262144 }
+    mocks.getProvider.mockReturnValue({ id: 'local-llm' })
+    mocks.getModel.mockReturnValue(model)
+    const snapshot = (contextSize: number, maxInputTokens = 0) => {
+      MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+        'feature.local_model.chat_settings': {
+          [bundle]: { contextSize, maxInputTokens, temperature: 0.7, topK: 20, topP: 0.9 }
+        }
+      })
+      return capturePiConnectionSnapshot('session-1', agent.id, id)
+    }
+    const first = await snapshot(32768)
+    const second = await snapshot(65536)
+    const limited = await snapshot(65536, 24576)
+    expect([first, second, limited].map(({ model }) => model.contextWindow)).toEqual([32768, 65536, 24576])
+    expect(new Set([first.signature, second.signature, limited.signature]).size).toBe(3)
+    expect(model.contextWindow).toBe(262144)
+  })
+
   // AC6: the result check is part of the connection, so a session that becomes a run session rebuilds.
   it('reports and signs whether the session is a task run session', async () => {
     const conversation = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
@@ -491,10 +514,64 @@ describe('capturePiConnectionSnapshot', () => {
     await expect(capturePiConnectionSnapshot('session-1', agent.id)).rejects.toThrow('Invalid Pi session snapshot')
   })
 
+  it('hands the global Context Management threshold to an ordinary session', async () => {
+    const initial = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(initial.compactionPercent).toBe(80)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 60)
+    const lowered = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(lowered.compactionPercent).toBe(60)
+    expect(lowered.signature).not.toBe(initial.signature)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.threshold_percent', 80)
+  })
+
+  it('leaves the threshold unset while context management or auto-compression is off', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', false)
+    const compressOff = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(compressOff.compactionPercent).toBeUndefined()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.enabled', true)
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', false)
+    const contextOff = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(contextOff.compactionPercent).toBeUndefined()
+    MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.enabled', true)
+  })
+
   it('keeps the object connection when the unrelated HTTP listener changes', async () => {
     const before = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.gatewayOrigin = 'http://127.0.0.1:9001'
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(after.signature).toBe(before.signature)
   })
+
+  // Catches app-only MCP tools leaking into the Pi model connection signature.
+  it('lists external MCP tools for the model audience with disabled tools excluded', async () => {
+    mocks.listTools.mockClear()
+    await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(mocks.listTools).toHaveBeenCalledWith('mcp-1', { audience: 'model', includeDisabled: false })
+  })
+
+  it('bounds catalog warming and reports still-connecting servers as pending', async () => {
+    const hung = Promise.withResolvers<void>()
+    mocks.warmToolsCache.mockImplementationOnce(() => hung.promise)
+    const started = Date.now()
+    try {
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', undefined, {
+        timeoutMs: 25
+      })
+      expect(Date.now() - started).toBeLessThan(2_000)
+      expect([...(snapshot.pendingMcpServerIds ?? [])]).toEqual(['mcp-1'])
+      expect(snapshot.mcpWarmPromises?.has('mcp-1')).toBe(true)
+    } finally {
+      hung.resolve()
+    }
+  })
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, MAX_AGENT_MCP_WARM_TIMEOUT_MS + 1])(
+    'rejects invalid warmAgentMcpToolCatalogs timeoutMs (%s)',
+    async (timeoutMs) => {
+      await expect(warmAgentMcpToolCatalogs(['mcp-1'], { timeoutMs })).rejects.toThrow(RangeError)
+    }
+  )
 })

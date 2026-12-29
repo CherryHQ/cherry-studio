@@ -199,12 +199,12 @@ to Main and is not a renderer-controlled visibility flag.
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
 bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
-reply with a fork checkpoint. The fork is a background session of the task that
-references the bound conversation's workspace and environment instead of copying
-them. When the runtime has no desktop fork, the conversation has no forkable reply,
-or fork preparation fails, the run starts from empty context in the same workspace.
-Its audit row records `contextSource: 'fresh'` with the reason; a forked run
-records `fork`, and other runs record no context source. A lost bound
+reply, preferring a native checkpoint and otherwise rebuilding from product history.
+The fork is a background session of the task that references the bound conversation's
+workspace and environment instead of copying them. When the conversation has no
+forkable reply or fork preparation fails, the run starts from empty context in the
+same workspace. Its audit row records `contextSource: 'fresh'` with the reason; a
+forked run records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form
@@ -291,10 +291,10 @@ the link, so several tasks can bind one conversation. `agent_session.task_id` ma
 a task's background run sessions. Session lists tell conversations apart by type alone,
 so desktop DataApi and remote lists show every conversation, task-linked or not, with
 background exclusion and pin ordering. The desktop sidebar and single-Agent panel
-each remember their own source, status and workspace filters. Both hide task-linked
-conversations by default, including manually bound conversations and retained results.
-A task link takes precedence over a channel link, followed by imported and ordinary
-conversations. These view filters leave history, search and direct navigation unchanged.
+each remember their own source, status and workspace filters. Both hide the
+scheduled source by default: conversations linked to tasks but bound by none, such as
+retained results. It takes precedence over a channel link, followed by imported and
+ordinary conversations. A bound conversation skips the scheduled source and stays listed. These view filters leave history, search and direct navigation unchanged.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
 visibility and Agent ownership before querying the task's conversation links.
@@ -497,6 +497,11 @@ before the next provider request. The later boundary transfers the captured attr
 unknown receipt retains the binding without resending. A successor with native lookup checks the
 original context and input ID. Connection generations fence stale callbacks.
 
+A paused user message records a withdrawn input. Delete can release its context binding
+in the same transaction if the message has no native receipt, placement, local handling,
+delivery or reply. A paused assistant reply alone never unlocks an input. An unknown
+submission outcome keeps its binding until the runtime resolves it.
+
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
 Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
@@ -523,6 +528,9 @@ A canonical command name takes precedence over an alias that shares its spelling
 The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
 before ordinary conversation admission. The draft retains the command's identity when its
 catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+A recognized `/compact` that disappears from the live catalog returns an unavailable
+notice and keeps the draft. Manual compaction request and rejection logs identify the
+session and rejection category without copying command arguments.
 For slash-shaped text missing from the Composer cache, Main checks the current catalog.
 The Composer sends it as chat when Main reports that the invocation is unrecognized or
 that the active runtime's catalog marks the entry for ordinary message admission.
@@ -620,7 +628,9 @@ Agent Sessions communicate through the same host-owned message and runtime path;
 processes never connect to one another. A delivery is an ordinary `agent_session_message` in the
 receiver Session plus Main-authored routing and lifecycle metadata. The database records work still
 owed. `AgentSessionDeliveryService` schedules directly from durable `accepted` rows; delivery never
-enters the runtime's process-local follow-up queue.
+enters the runtime's process-local follow-up queue. An accepted delivery also yields while the
+Session's composer follow-up queue has runnable items: draining, pausing, or emptying that queue
+wakes delivery scheduling again.
 
 ### Tool contract
 
@@ -1084,7 +1094,7 @@ the gateway credential and provider-prefixed model IDs. Provider execution owns
 upstream credentials, headers, key rotation and billing; editing those upstream
 settings does not invalidate a warm Query's gateway identity. Explicit external
 CLI subscription login retains native authentication. See the gateway's
-[internal endpoint policy](../api-gateway/README.md#internal-listener-for-cherry-consumers).
+[internal endpoint policy](../api-gateway/protocol-and-lifecycle.md#internal-listener-for-cherry-consumers).
 
 `RootMessageProjection` resolves sources to parts and applies live changes. Pi and Pi Durable
 root observers capture a single native source when reconciling structure. Their Main adapter
@@ -1350,6 +1360,10 @@ reopening native compaction history. Electron acceptance is checked separately.
 
 `piBehaviorHost.ts` implements the Pi Durable adapter's `DurableThreadHost` for one root.
 `DurableBackend` resolves that root by thread and owns the common settings and output store.
+When a user reconnects, live tasks in the root or its descendants retain the saved execution
+settings. Queued inputs alone require no startup host. Main still reconciles pending input
+projections and checks for live tasks, unfinished behavior and unacknowledged child archives.
+Opening the owning session restores its queue under the current settings when no tasks remain.
 The connection queries `hasGoal()` and `runState()` through the adapter. It does not read the behavior ledger.
 Approvals and questions use existing cards; a person's answer stays in their
 message parts, and the shared rules read a denial only from the call's blocked
@@ -1424,7 +1438,8 @@ windows release their subscriptions. Archive reconciliation preserves product ID
 and orders evidenced rows by committed native history followed by live content, correcting saved
 parent links when necessary; rows outside current native/live coverage remain retained in place.
 
-A reopened root restores durable child state without starting execution. Saved output remains
+A reopened root restores child origins from its snapshot. It opens writers for children with
+recovery work before scheduling resumes. An archived child opens on demand when it receives input. Saved output remains
 readable when native access cannot be restored. A child's native initialization failure is isolated
 from the parent and healthy siblings and leaves completed task results unchanged. Successful root
 opening clears startup failure state while keeping diagnostics in the log. Child input goes through that owner;
@@ -1555,12 +1570,16 @@ excerpts with 500/1,000 character budgets and an explicit omission marker. Faile
 retain at most 256 characters of error text. Persisted results reuse stored excerpts and
 structured identities without loading full blobs. Complete outputs remain in product
 history for display. Drivers use their ordinary input and attachment conversion.
-Pi Durable initializes reference text through a passive native write before dispatching the
-original input, so local commands and autonomous goal rounds retain the same model context.
-The native request ID deduplicates initialization across reopening. The reference entry starts
-no model run and is excluded from product projections and behavior-authorizing user history.
-Native admission still checks the original product message parts; reference context does
-not rewrite user messages or dispatch historical tools.
+Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
+write keyed by the context ID — before dispatching the original input, so local commands and
+autonomous goal rounds retain the same model context. The runtime accepts a seed only while
+committed native user input, assistant output, compaction, or prior reference context is absent,
+returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
+to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
+updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
+native history. The reference entry starts no model run and is excluded from product projections
+and behavior-authorizing user history. Native admission still checks the original product message
+parts; reference context does not rewrite user messages or dispatch historical tools.
 
 Fresh native bindings use the selected product position as their anchor, keeping sibling
 paths independent. Local commands route against the original input without reference-context
@@ -1597,9 +1616,12 @@ Operation snapshots, latest-operation pointers and per-source publication receip
 records. The importer ID and archive digest identify retries, which reuse the original Agent.
 Agent creation and the pending-creation marker commit atomically; preview, cancellation
 before creation and source validation failure create no Agent. Different archives get
-separate Agents, and a deleted destination is not silently recreated. A synchronous product
-transaction publishes each session, its messages, file references and receipt. Cancellation
-preserves completed sessions. Agent lifecycle pause/drain includes preparation and import.
+separate Agents, and a deleted destination is not silently recreated. When the original
+Agent is available, selecting the same archive again lets the user confirm a new import
+of permanently deleted conversations. Existing sessions, including those in the
+Recycle Bin, are skipped. A synchronous transaction publishes each session, its messages,
+file references and receipt. Cancellation preserves completed sessions. Agent lifecycle
+pause/drain includes preparation and import.
 The original ZIP is read directly without copying, modifying or deleting it. Operations
 retain its path and digest and verify the digest before import. Hashing and parsing share
 one opened file descriptor, retaining the original bytes when the path is replaced. Entry
@@ -1760,11 +1782,10 @@ after their entry is removed. Native projection refreshes replace saved bodies s
 terminal writes belong to `AiStreamManager`'s drain. Child input is rejected while paused or shutting
 down. The runtime registers admitted child input and queue changes (Resume, Save, and cancel edit)
 before dispatch and waits for them before draining the owning connection. In write-quiesce mode,
-native queued follow-ups at a confirmed user-action boundary remain in the snapshot without counting
-as stragglers. Each submission ID must match a follow-up in its own conversation's inbox. That inbox
-must record either `followUpsPaused` or `followUpsDeferred` with an `editHold` on the first queued
-follow-up. Missing inboxes, mismatched IDs, and other modes still require settlement. The connection
-settles native work, awaits queued observation delivery and in-flight callbacks, then reads committed
+the connection waits for live native tasks (including background children) and tracked runtime
+operations. Submissions can remain queued in the snapshot until the next user action, including
+steers and follow-ups retained after a failed run. Once native work settles, the connection
+awaits queued observation delivery and in-flight callbacks, then reads committed
 archives and performs the final flush. The barrier covers work continuing after an input
 acknowledgement and the final projection flush and native archive acknowledgement of child threads
 being released. No projection writer may run after that flush until resume. Closing also detaches

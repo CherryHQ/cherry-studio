@@ -46,7 +46,7 @@ import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
-import { isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
+import { isAnthropicModel, isVisionModel, supportsDynamicallyLoadedTools } from '@shared/utils/model'
 import { isExternalCliProvider, isSupportFastMode } from '@shared/utils/provider'
 import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
@@ -57,6 +57,11 @@ import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../type
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
 import { createClaudeCodeQueryOptions } from './queryOptions'
+import {
+  buildClaudeRefusalAttribution,
+  type ClaudeRefusalAttribution,
+  type ClaudeRefusalSlotAttribution
+} from './refusalPresentation'
 import { withSandboxedEnvDenied } from './sandboxSettings'
 import {
   buildClaudeCodeSessionSettings,
@@ -74,6 +79,7 @@ export interface ClaudeCodeAgentSessionQueryRequest extends WarmQueryRequest {
   sdkModelId: string
   contextWindow?: { model: string; tokens: number; outputReservation?: number }
   usageCapture: AgentSessionUsageCapture
+  refusalAttribution: ClaudeRefusalAttribution
 }
 
 interface RuntimeModelRef {
@@ -97,15 +103,16 @@ interface ClaudeCodeRouteFacts {
     haiku: string
   }
   /**
-   * Whether the primary model accepts dynamically-loaded tool declarations — the mechanism behind
+   * Whether all effective model slots accept dynamically-loaded tool declarations — the mechanism behind
    * the SDK's ToolSearch, which Cherry defaults to `ENABLE_TOOL_SEARCH=auto`
    * (settingsBuilder). False means `mergeRuntimeSettings` must force that env var to `false`
    * (deleting falls back to the CLI enabled default), or providers that reject the injected
    * blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every turn with
-   * `400 Invalid request: tokenization failed`. Computed from the effective connection
-   * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
+   * `400 Invalid request: tokenization failed`. Computed in `deriveRouteFacts` after
+   * captured-connection and external-cli pinning.
    */
   toolSearchCompatible: boolean
+  supportsDocuments: boolean
   /** Configured model identities keyed by every SDK alias that can appear in `result.modelUsage`. */
   usageModels: Extract<AgentSessionUsageCapture, { owner: 'agent-sdk' }>['frozenModels']
 }
@@ -114,6 +121,7 @@ interface ClaudeCodeRuntimeRoute extends ClaudeCodeRouteFacts {
   apiKey?: string
   customHeaders?: string | Readonly<Record<string, string>>
   usageCapture: AgentSessionUsageCapture
+  refusalAttribution: ClaudeRefusalAttribution
 }
 
 /** The gateway is local even when it binds a non-default loopback address such as 127.0.0.2. */
@@ -471,6 +479,7 @@ async function deriveConnectionConfigFromSnapshot(
     builtinMcp: materialized?.builtinMcp ?? builtinMcpContext(agent, knowledgeBaseIds, notificationContext).facts,
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
+    bootstrapDisabled: agent.configuration?.bootstrap_disabled ?? null,
     skills: [...skills].sort(),
     skillRoots: [...skillRoots].sort(),
     envVars: Object.entries(agent.configuration?.env_vars ?? {})
@@ -629,6 +638,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         builtinMcp,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
         supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
+        supportsDocuments: route.supportsDocuments,
         thinkingOptions:
           route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined,
         fastMode: nativeFastMode,
@@ -707,7 +717,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
           }
         }
       : {}),
-    usageCapture: route.usageCapture
+    usageCapture: route.usageCapture,
+    refusalAttribution: route.refusalAttribution
   }
 }
 
@@ -742,6 +753,54 @@ function resolveClaudeCodeThinkingOptions(
   }
 }
 
+function supportsAnthropicDocumentModel(model: Model | undefined): boolean {
+  return Boolean(model && isAnthropicModel(model))
+}
+
+function supportsGatewaySlotDocuments(
+  ref: RuntimeModelRef,
+  primaryRef: RuntimeModelRef,
+  primaryBaseUrl: string
+): boolean {
+  return (
+    usesAnthropicMessagesEndpoint(ref) &&
+    isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl) &&
+    supportsAnthropicDocumentModel(ref.model)
+  )
+}
+
+interface RouteModelRefs {
+  primary: RuntimeModelRef
+  opus: RuntimeModelRef
+  sonnet: RuntimeModelRef
+  haiku: RuntimeModelRef
+}
+
+function resolveRouteModelRefs(
+  primaryProvider: Provider,
+  primaryModel: Model,
+  primaryModelId: string,
+  planModel: UniqueModelId | null | undefined,
+  smallModel: UniqueModelId | null | undefined
+): RouteModelRefs {
+  const primary: RuntimeModelRef = {
+    providerId: primaryProvider.id,
+    modelId: primaryModelId,
+    apiModelId: primaryModel.apiModelId ?? primaryModelId,
+    contextWindow: primaryModel.contextWindow,
+    provider: primaryProvider,
+    model: primaryModel
+  }
+  // Captured turns pin background slots to their original primary; later edits cannot redirect them.
+  const sonnet = resolveRuntimeModelRef(planModel, primary)
+  const haiku = resolveRuntimeModelRef(smallModel, primary)
+  if (isExternalCliProvider(primaryProvider)) {
+    const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primary)
+    return { primary, opus: primary, sonnet: pinToPrimary(sonnet), haiku: pinToPrimary(haiku) }
+  }
+  return { primary, opus: primary, sonnet, haiku }
+}
+
 /**
  * Pure (read-only) half of the route resolution: branch decision, model-id slots, baseUrl and the
  * credentials fingerprint — everything the staleness signature needs. MUST stay side-effect free:
@@ -755,58 +814,43 @@ function deriveRouteFacts(
   primaryModelId: string,
   primaryBaseUrl: string,
   planModel: UniqueModelId | null | undefined,
-  smallModel: UniqueModelId | null | undefined
+  smallModel: UniqueModelId | null | undefined,
+  precomputedRefs?: RouteModelRefs
 ): ClaudeCodeRouteFacts {
-  const primaryRef: RuntimeModelRef = {
-    providerId: primaryProvider.id,
-    modelId: primaryModelId,
-    apiModelId: primaryModel.apiModelId ?? primaryModelId,
-    contextWindow: primaryModel.contextWindow,
-    provider: primaryProvider,
-    model: primaryModel
-  }
-  const opusRef = primaryRef
-  // Captured turns pin background slots to their original primary; later edits cannot redirect them.
-  const sonnetRef = resolveRuntimeModelRef(planModel, primaryRef)
-  const haikuRef = resolveRuntimeModelRef(smallModel, primaryRef)
+  const refs =
+    precomputedRefs ?? resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
+  const { primary: primaryRef, opus: opusRef, sonnet: sonnetRef, haiku: haikuRef } = refs
 
-  // ToolSearch is gated on the *primary* model only: it is the only one that can emit ToolSearch
-  // calls, and every dynamically-loaded tool declaration lands in the shared conversation the
-  // primary model must parse. Sub-models are pinned to the primary whenever they differ from
-  // `agent.model` (see `pinSubModelsToPrimary`), so keying on the primary never misses a
-  // per-turn model override.
-  const toolSearchCompatible = supportsDynamicallyLoadedTools(primaryRef.apiModelId)
+  // The CLI shares one ToolSearch policy across all effective slots, including sub-agents.
+  const toolSearchCompatible = [primaryRef, opusRef, sonnetRef, haikuRef].every((ref) =>
+    supportsDynamicallyLoadedTools(ref.apiModelId)
+  )
 
   // Subscription login cannot serve another provider or authenticate against the internal gateway.
   // Pin incompatible background slots to the primary instead of exporting subscription credentials.
   if (isExternalCliProvider(primaryProvider)) {
-    const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primaryRef)
-    const externalRefs = {
-      primary: primaryRef,
-      opus: primaryRef,
-      sonnet: pinToPrimary(sonnetRef),
-      haiku: pinToPrimary(haikuRef)
-    }
     const modelIds = {
-      primary: externalRefs.primary.apiModelId,
-      opus: externalRefs.opus.apiModelId,
-      sonnet: externalRefs.sonnet.apiModelId,
-      haiku: externalRefs.haiku.apiModelId
+      primary: refs.primary.apiModelId,
+      opus: refs.opus.apiModelId,
+      sonnet: refs.sonnet.apiModelId,
+      haiku: refs.haiku.apiModelId
     }
     return {
       branch: 'external-cli',
       credentialsFingerprint: 'external-cli',
       toolSearchCompatible,
+      supportsDocuments: Object.values(refs).every((ref) => supportsAnthropicDocumentModel(ref.model)),
       modelIds,
       usageModels: buildUsageModels([
-        { sdkModelId: modelIds.primary, ref: externalRefs.primary },
-        { sdkModelId: modelIds.opus, ref: externalRefs.opus },
-        { sdkModelId: modelIds.sonnet, ref: externalRefs.sonnet },
-        { sdkModelId: modelIds.haiku, ref: externalRefs.haiku }
+        { sdkModelId: modelIds.primary, ref: refs.primary },
+        { sdkModelId: modelIds.opus, ref: refs.opus },
+        { sdkModelId: modelIds.sonnet, ref: refs.sonnet },
+        { sdkModelId: modelIds.haiku, ref: refs.haiku }
       ])
     }
   }
 
+  const gatewayRefs = [primaryRef, opusRef, sonnetRef, haikuRef]
   const slotModelId = (ref: RuntimeModelRef) =>
     toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl))
   return {
@@ -814,6 +858,7 @@ function deriveRouteFacts(
     baseUrl: application.get('ApiGatewayService').getInternalGatewayOrigin(),
     credentialsFingerprint: gatewayCredentialsFingerprint(),
     toolSearchCompatible,
+    supportsDocuments: gatewayRefs.every((ref) => supportsGatewaySlotDocuments(ref, primaryRef, primaryBaseUrl)),
     modelIds: {
       primary: slotModelId(primaryRef),
       opus: slotModelId(opusRef),
@@ -822,6 +867,39 @@ function deriveRouteFacts(
     },
     usageModels: []
   }
+}
+
+/** Builds per-slot refusal attribution outside rebuild facts so warm-query signatures stay stable. */
+function buildRouteRefusalAttribution(
+  branch: ClaudeCodeRouteFacts['branch'],
+  modelIds: ClaudeCodeRouteFacts['modelIds'],
+  primaryRef: RuntimeModelRef,
+  primaryBaseUrl: string,
+  refs: RouteModelRefs
+): ClaudeRefusalAttribution {
+  const slotInfo = (ref: RuntimeModelRef): ClaudeRefusalSlotAttribution => ({
+    isFirstPartyAnthropic:
+      branch === 'external-cli' ||
+      (isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl) && Boolean(ref.model && isAnthropicModel(ref.model))),
+    providerId: ref.providerId,
+    ...(ref.provider?.name ? { providerName: ref.provider.name } : {}),
+    modelId: ref.modelId,
+    ...(ref.model?.name ? { modelName: ref.model.name } : {})
+  })
+  const primary = slotInfo(refs.primary)
+  const slotEntries: Array<[string | undefined, ClaudeRefusalSlotAttribution]> = []
+  for (const [alias, ref] of [
+    [modelIds.primary, refs.primary],
+    [modelIds.opus, refs.opus],
+    [modelIds.sonnet, refs.sonnet],
+    [modelIds.haiku, refs.haiku]
+  ] as const) {
+    const info = slotInfo(ref)
+    slotEntries.push([alias, info])
+    slotEntries.push([`${ref.providerId}:${ref.apiModelId}`, info])
+    slotEntries.push([`${ref.providerId}:${ref.modelId}`, info])
+  }
+  return buildClaudeRefusalAttribution(primary, slotEntries)
 }
 
 /** Effectful half: materializes the credentials for the branch {@link deriveRouteFacts} picked. */
@@ -835,11 +913,28 @@ async function resolveClaudeCodeRuntimeRoute(
   smallModel: UniqueModelId | null | undefined,
   source: SourceSnapshot
 ): Promise<ClaudeCodeRuntimeRoute> {
-  const facts = deriveRouteFacts(primaryProvider, primaryModel, primaryModelId, primaryBaseUrl, planModel, smallModel)
+  const refs = resolveRouteModelRefs(primaryProvider, primaryModel, primaryModelId, planModel, smallModel)
+  const facts = deriveRouteFacts(
+    primaryProvider,
+    primaryModel,
+    primaryModelId,
+    primaryBaseUrl,
+    planModel,
+    smallModel,
+    refs
+  )
+  const refusalAttribution = buildRouteRefusalAttribution(
+    facts.branch,
+    facts.modelIds,
+    refs.primary,
+    primaryBaseUrl,
+    refs
+  )
   switch (facts.branch) {
     case 'external-cli':
       return {
         ...facts,
+        refusalAttribution,
         usageCapture: {
           owner: 'agent-sdk',
           credentialReceipt: { attribution: 'auth', method: 'external-cli' },
@@ -853,6 +948,7 @@ async function resolveClaudeCodeRuntimeRoute(
       const gateway = await resolveApiGatewayRuntime(sessionId)
       return {
         ...facts,
+        refusalAttribution,
         baseUrl: gateway.baseUrl,
         apiKey: gateway.apiKey,
         customHeaders: gateway.usageHeaders,
@@ -869,6 +965,7 @@ function toConnectionRouteFacts(route: ClaudeCodeRuntimeRoute): ClaudeCodeRouteF
     baseUrl: route.baseUrl,
     credentialsFingerprint: route.credentialsFingerprint,
     toolSearchCompatible: route.toolSearchCompatible,
+    supportsDocuments: route.supportsDocuments,
     modelIds: route.modelIds,
     usageModels: route.usageModels
   }
@@ -968,14 +1065,15 @@ function mergeRuntimeSettings(
         ? {
             API_TIMEOUT_MS: settings.env?.API_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT),
             API_FORCE_IDLE_TIMEOUT: settings.env?.API_FORCE_IDLE_TIMEOUT ?? '0',
-            CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT)
+            CLAUDE_STREAM_IDLE_TIMEOUT_MS: settings.env?.CLAUDE_STREAM_IDLE_TIMEOUT_MS ?? String(DEFAULT_TIMEOUT),
+            // SDK 0.3.350+ defaults auto mode to Anthropic's server-side `safeguards` check, which
+            // fails immediately behind the local gateway; opt gateway routes into the local classifier.
+            CLAUDE_CODE_AUTO_MODE_SERVER: settings.env?.CLAUDE_CODE_AUTO_MODE_SERVER ?? '0'
           }
         : {}),
-      // Auto-mode permission classifier (SDK 0.3.284+, see anthropics/claude-code#101083 and
-      // CherryHQ/cherry-studio#21325): the CLI resolves it from ANTHROPIC_DEFAULT_SONNET_MODEL when set
-      // (else the main model) and no longer consults ANTHROPIC_DEFAULT_HAIKU_MODEL, which only serves
-      // background titles/summaries. CLAUDE_CODE_AUTO_MODE_MODEL and
-      // CLAUDE_INTERNAL_FC_OVERRIDES.tengu_auto_mode_config are currently unread — re-measure on SDK upgrades.
+      // Auto-mode local classifier (SDK 0.3.355, until the 2027-02-16 server-check cutover): the CLI
+      // resolves CLAUDE_CODE_AUTO_MODE_MODEL when set, else ANTHROPIC_DEFAULT_SONNET_MODEL, then falls
+      // back to ANTHROPIC_MODEL on failure. ANTHROPIC_DEFAULT_HAIKU_MODEL only serves titles/summaries.
       ANTHROPIC_MODEL: route.modelIds.primary,
       ANTHROPIC_DEFAULT_OPUS_MODEL: route.modelIds.opus,
       ANTHROPIC_DEFAULT_SONNET_MODEL: route.modelIds.sonnet,
@@ -994,7 +1092,11 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // Incompatible models require upfront schemas; deleting the variable restores the CLI default.
+  /**
+   * @quirk claude-cli-explicit-disable-tool-search: Explicitly set ENABLE_TOOL_SEARCH=false for models rejecting dynamic tool declarations
+   * @why Deleting ENABLE_TOOL_SEARCH is insufficient because Claude Code CLI 2.1.311 still enables ToolSearch when the env var is absent
+   * @revisit When Claude Code CLI disables ToolSearch when the variable is unset or respects model capability negotiation
+   */
   if (!route.toolSearchCompatible) {
     env.ENABLE_TOOL_SEARCH = 'false'
   }

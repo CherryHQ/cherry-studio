@@ -207,7 +207,7 @@ All hotfix development still starts from `main`:
    <!--LANG:END-->
    ```
 
-   Otherwise, keep `NONE` in the fence. Omitting the block is also accepted by automation, but preserving the PR template section is preferred. If a bilingual block is present, it must use the exact markers and contain Chinese content in the Chinese description.
+   Otherwise, keep `NONE` in the fence. Omitting the block is also accepted by automation, but preserving the PR template section is preferred. Use the exact markers and include Chinese text in the Chinese description. If the format is invalid, the workflow warns and skips the note. Classification and code backport continue.
 
 5. Wait for review and CI, then merge the pull request into `main`.
 
@@ -240,7 +240,7 @@ When the source pull request receives `backport-failed/v<version>` before a back
 1. Create a temporary conflict-resolution branch from the current `release/v<version>` head.
 2. Apply only the hotfix pull request's intended changes. Do not merge `main` into the release branch.
 3. Resolve conflicts in favor of the release branch plus the required fix; do not bring unrelated later `main` changes into the release.
-4. Run `PR_BODY="$(gh pr view <source-number> --json body --jq .body)" node scripts/release/hotfix-release-notes.js` to apply any provided bilingual note to `electron-builder.yml` and, for a stable release, release history. The command is a no-op when the note is `NONE` or absent.
+4. Run `PR_BODY="$(gh pr view <source-number> --json body --jq .body)" node scripts/release/hotfix-release-notes.js` to apply any provided bilingual note to `electron-builder.yml` and, for a stable release, release history. The command silently skips `NONE` or absent notes and warns before skipping malformed notes. Errors applying a valid note still stop the backport.
 5. Run validation appropriate to all changed code and metadata files.
 6. Create a signed, DCO-signed commit and open a pull request targeting `release/v<version>` for review.
 7. After it is merged, wait for release branch CI and the automatic draft rebuild.

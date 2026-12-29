@@ -7,6 +7,11 @@ import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 const MCP_TOOL_ID_MAX_LENGTH = 63
 const IDENTITY_DIGEST_LENGTH = 20
 
+declare const AI_SDK_MCP_WIRE_ID_BRAND: unique symbol
+
+/** Hashed AI SDK wire identifier produced by `buildMcpToolWireId` (distinct from raw tool names and Pi names). */
+export type AiSdkMcpWireId = string & { readonly [AI_SDK_MCP_WIRE_ID_BRAND]: true }
+
 export type McpToolWireIdInput = {
   serverId: string
   serverName: string
@@ -35,7 +40,7 @@ function toWireSlug(value: string): string {
   return toCamelCase(romanized)
 }
 
-export function buildMcpToolWireId({ serverId, serverName, toolName }: McpToolWireIdInput): string {
+export function buildMcpToolWireId({ serverId, serverName, toolName }: McpToolWireIdInput): AiSdkMcpWireId {
   const serverPart = toWireSlug(serverName) || 'server'
   const toolPart = toWireSlug(toolName) || 'tool'
   const digest = createHash('sha256')
@@ -47,5 +52,5 @@ export function buildMcpToolWireId({ serverId, serverName, toolName }: McpToolWi
   const suffix = `_${digest}`
   const body = `mcp__${serverPart}__${toolPart}`.slice(0, MCP_TOOL_ID_MAX_LENGTH - suffix.length).replace(/_+$/, '')
 
-  return `${body}${suffix}`
+  return `${body}${suffix}` as AiSdkMcpWireId
 }

@@ -7,8 +7,10 @@ import { toExecutionFailure } from '../executionFailure'
 import {
   extractProviderErrorFromValidationValue,
   getSafeProviderErrorMessage,
+  parseClaudeCodeSyntheticRefusal,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
+  stripAnthropicAupAttribution,
   stripClaudeCodeRejectionPrefix
 } from '../providerError'
 
@@ -249,6 +251,14 @@ describe('getSafeProviderErrorMessage', () => {
     expect(serialized).toHaveProperty('errors.0.message', 'provider concurrency limit reached')
     expect(JSON.stringify(serialized)).not.toMatch(/url-secret|private user prompt|header-secret|data-secret/)
   })
+
+  it('keeps surrogate pairs intact when truncating provider error messages', () => {
+    const message = `${'a'.repeat(499)}😀${'b'.repeat(100)}`
+    const truncated = `${'a'.repeat(499)}…`
+
+    expect(getSafeProviderErrorMessage({ message })).toBe(truncated)
+    expect(extractProviderErrorFromValidationValue({ error: { message } })).toMatchObject({ message: truncated })
+  })
 })
 
 describe('stripClaudeCodeRejectionPrefix', () => {
@@ -282,6 +292,69 @@ describe('stripClaudeCodeRejectionPrefix for proxy 413 errors', () => {
   })
 })
 
+describe('parseClaudeCodeSyntheticRefusal', () => {
+  it('parses CLI 0.3.311 refusal text with [1m] suffix and Message ID', () => {
+    const text = [
+      "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.",
+      '',
+      'Learn more: https://www.anthropic.com/legal/aup',
+      '',
+      'Message ID: msg_mock_30628'
+    ].join('\n')
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash',
+      messageId: 'msg_mock_30628'
+    })
+  })
+
+  it('parses CLI 0.3.355 refusal wording with safeguards banner and parenthetical AUP URL', () => {
+    const text = [
+      "API Error: cherryin:google/gemini-3.6-flash[1m]'s safeguards flagged this message (https://www.anthropic.com/legal/aup). This sometimes happens with safe, normal conversations. Claude Code can't respond to this message with cherryin:google/gemini-3.6-flash[1m].",
+      '',
+      'Try rephrasing the request in a new session or change your model.',
+      '',
+      'Request ID: req_30628'
+    ].join('\n')
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash',
+      messageId: 'req_30628'
+    })
+  })
+
+  it('parses CLI 0.3.355 "can\'t respond to your last message with" variant', () => {
+    const text =
+      "Claude Code can't respond to your last message with cherryin:google/gemini-3.6-flash[1m]. Safeguards sometimes flag harmless images (https://www.anthropic.com/legal/aup)."
+    expect(parseClaudeCodeSyntheticRefusal(text)).toEqual({
+      rawModel: 'cherryin:google/gemini-3.6-flash'
+    })
+  })
+
+  it.each([
+    'API Error: 400 Bad request',
+    'API Error: 401 Authentication Fails',
+    'API Error: Request rejected (429) · 套餐额度已耗尽。',
+    `API Error: 400 ${PROXY_413_ERROR_MESSAGE}`
+  ])('returns undefined for non-refusal error %j', (text) => {
+    expect(parseClaudeCodeSyntheticRefusal(text)).toBeUndefined()
+  })
+
+  it('does not treat an HTTP 403 AUP policy ban as a synthetic refusal', () => {
+    expect(
+      parseClaudeCodeSyntheticRefusal(
+        'API Error: 403 Account suspended for violating https://www.anthropic.com/legal/aup'
+      )
+    ).toBeUndefined()
+  })
+
+  it('strips Anthropic AUP links cleanly', () => {
+    expect(
+      stripAnthropicAupAttribution(
+        'Refused (https://www.anthropic.com/legal/aup)\n\nLearn more: https://www.anthropic.com/legal/aup\n\nNext step.'
+      )
+    ).toBe('Refused\n\nNext step.')
+  })
+})
+
 describe('structured provider error categories', () => {
   it.each([
     [{ responseBody: JSON.stringify({ error: { code: 'invalid_api_key' } }) }, 'auth'],
@@ -302,6 +375,39 @@ describe('structured provider error categories', () => {
     expect(error).toMatchObject({ responseBody: null, data: null })
     if (category) expect(error).toHaveProperty('providerErrorCodeCategory', category)
     else expect(error).not.toHaveProperty('providerErrorCodeCategory')
+  })
+})
+
+describe('Chinese quota serialization (#23588)', () => {
+  it('extracts Chinese exhaustion from a real API error without retaining private diagnostics', () => {
+    const error = new APICallError({
+      message: 'Forbidden',
+      url: 'https://api.example.com/chat?token=url-secret',
+      requestBodyValues: { prompt: 'private user prompt' },
+      statusCode: 403,
+      responseHeaders: { 'set-cookie': 'session=header-secret' },
+      responseBody: JSON.stringify({ error: { type: 'new_api_error', message: '用户额度不足, 剩余额度: ＄0.000000' } }),
+      data: { apiKey: 'data-secret' },
+      isRetryable: false
+    })
+
+    const serialized = serializeNestedProviderError(error)
+
+    expect(serialized).toMatchObject({
+      name: 'AI_APICallError',
+      message: '用户额度不足, 剩余额度: ＄0.000000',
+      providerErrorCategory: 'quota',
+      statusCode: 403,
+      stack: null,
+      url: '',
+      requestBodyValues: null,
+      responseHeaders: null,
+      responseBody: null,
+      data: null
+    })
+    expect(JSON.stringify(serialized)).not.toMatch(
+      /url-secret|private user prompt|header-secret|data-secret|new_api_error/
+    )
   })
 })
 
@@ -326,6 +432,28 @@ describe('Groq service-tier serialization', () => {
     expect(serializeNestedProviderError(retry)).toMatchObject({
       lastError: { message: body, statusCode: 400, providerErrorCategory: 'permission' },
       errors: [{ message: body, statusCode: 400, providerErrorCategory: 'permission' }]
+    })
+  })
+})
+
+describe('provider moderation rejection', () => {
+  it.each([
+    'This conversation was blocked by an upstream moderation rule. Start a new conversation and retry.',
+    '当前会话被上游审核规则拦截，请开启新会话后重试。'
+  ])('preserves the provider recovery instructions for %s', (message) => {
+    const error = new APICallError({
+      message: 'Response stream interrupted',
+      url: 'https://example.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify({ error: { type: 'server_error', code: 'bad_request', message } })
+    })
+    const serialized = serializeNestedProviderError(error) as SerializedError
+
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      message,
+      retryable: false,
+      failure: { reasonCode: 'content_filter', context: { statusCode: 400 } }
     })
   })
 })
@@ -1109,5 +1237,26 @@ describe('TypeValidationError carrying a provider error object (#27974)', () => 
       statusCode: 400,
       providerErrorCategory: 'content'
     })
+  })
+
+  it('unwraps flat { code, message } provider error payloads without an outer error wrapper (#20940)', () => {
+    const payload = {
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'",
+      request_id: 'req-123'
+    }
+    expect(extractProviderErrorFromValidationValue(payload)).toMatchObject({
+      code: 'InvalidParameter',
+      message: "Invalid 'id': message id must be a string starting with 'msg_'"
+    })
+
+    // Non-error Responses event envelopes must not be mistaken for flat error payloads.
+    expect(
+      extractProviderErrorFromValidationValue({
+        type: 'response.output_text.delta',
+        code: 'noop',
+        message: 'not an error'
+      })
+    ).toBeUndefined()
   })
 })

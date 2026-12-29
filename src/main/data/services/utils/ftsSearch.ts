@@ -161,6 +161,9 @@ export function searchWithCursor<Row, PublicItem>({
   const results: Array<SearchMappedItem<PublicItem>> = []
   let offset = 0
   let scannedCandidates = 0
+  // Only the first chunk fits the page. Each chunk can re-run the whole match, so small later ones
+  // would multiply that cost when most candidates fail regex validation.
+  let chunkSize = Math.min(FTS_SEARCH_CHUNK_SIZE, fetchLimit)
 
   while (results.length < fetchLimit) {
     const rows = fetchRows({
@@ -170,7 +173,7 @@ export function searchWithCursor<Row, PublicItem>({
       cursor: scanCursor,
       createdAtFromMs,
       offset,
-      chunkSize: FTS_SEARCH_CHUNK_SIZE
+      chunkSize
     })
 
     if (rows.length === 0) break
@@ -212,6 +215,9 @@ export function searchWithCursor<Row, PublicItem>({
       })
       break
     }
+
+    if (rows.length < chunkSize) break
+    chunkSize = FTS_SEARCH_CHUNK_SIZE
   }
 
   const itemsWithCursor = results.slice(0, limit)

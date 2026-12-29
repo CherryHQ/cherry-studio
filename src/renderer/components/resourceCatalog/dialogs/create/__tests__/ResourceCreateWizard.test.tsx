@@ -33,6 +33,7 @@ const autoConfigure = vi.hoisted(() => ({
 
 const modelHook = vi.hoisted(() => ({
   defaultModel: undefined as Model | undefined,
+  extraModels: [] as Model[],
   defaultProvider: { id: 'provider', name: 'Provider', isEnabled: true } as Provider | undefined,
   agentModelFilter: vi.fn<(agentType: AgentType | undefined, model: Model, provider?: Provider) => boolean>(() => true),
   unavailableModelIds: new Set<string>()
@@ -61,7 +62,9 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@renderer/hooks/useModel', () => ({
   useDefaultModel: () => ({ defaultModel: modelHook.defaultModel, isDefaultModelLoading: false }),
-  useModels: () => ({ models: modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [] }),
+  useModels: () => ({
+    models: [...modelHook.extraModels, ...(modelHook.defaultModel?.isEnabled ? [modelHook.defaultModel] : [])]
+  }),
   useModelById: (id: string | null) => ({ model: id === 'provider::model' ? { name: 'Picked model' } : undefined })
 }))
 
@@ -214,6 +217,7 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSe
 }))
 
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import { AgentEditDialog } from '../../edit/AgentEditDialog'
 import { ResourceCreateWizard } from '../ResourceCreateWizard'
@@ -263,12 +267,19 @@ const draft = {
 ${'Keep every instruction across tab switches.\n'.repeat(40)}DRAFT_END  `
 }
 
-function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) {
+function StepHarness({
+  form,
+  fallbackAvatar
+}: {
+  form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues>
+  fallbackAvatar?: string
+}) {
   const modelId = useWatch({ control: form.control, name: 'modelId' })
   const name = useWatch({ control: form.control, name: 'name' })
 
   return (
     <>
+      <div data-testid="fallback-avatar">{fallbackAvatar}</div>
       <div data-testid="model-id">{modelId ?? 'empty'}</div>
       <div data-testid="name">{name || 'empty'}</div>
       <DraftValues form={form} />
@@ -440,6 +451,7 @@ function expectDefaults(kind: ResourceCreateWizardKind, name = '') {
 
 afterEach(() => {
   cleanup()
+  modelHook.extraModels = []
   onSubmitSpy.mockReset()
   modelHook.defaultModel = undefined
   modelHook.defaultProvider = { id: 'provider', name: 'Provider', isEnabled: true } as Provider
@@ -636,6 +648,19 @@ describe('ResourceCreateWizard', () => {
     )
 
     expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
+  })
+
+  it('waits for the requested model to become selectable instead of substituting the global default', async () => {
+    modelHook.defaultModel = makeModel()
+    const local = makeModel('provider::local')
+    const wizard = () => (
+      <ResourceCreateWizard kind="agent" open initialModelId={local.id} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    )
+    const view = render(wizard())
+    expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
+    modelHook.extraModels = [local]
+    view.rerender(wizard())
+    await waitFor(() => expect(screen.getByTestId('model-id')).toHaveTextContent(local.id))
   })
 
   it('does not prefill a disabled default model', async () => {
@@ -1085,7 +1110,8 @@ describe('ResourceCreateWizard agent steps', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const command = submittedCommand(onSubmit)
-    expect(command.configuration).toEqual({ avatar: 'cherry-ip:sprout', permission_mode: 'auto' })
+    expect(command.configuration).toEqual({ avatar: expect.stringMatching(/^cherry-ip:/), permission_mode: 'auto' })
+    expect(command.configuration?.avatar).not.toBe('cherry-ip:sprout')
     expect(command).not.toHaveProperty('disabledTools')
     expect(command).not.toHaveProperty('mcps')
     expect(command).not.toHaveProperty('channels')
@@ -1211,7 +1237,6 @@ describe('ResourceCreateWizard auto create', () => {
     knowledgeBaseIds: ['kb-docs'],
     mcpServerIds: ['mcp-github'],
     skillIds: ['skill-review'],
-    permissionMode: 'default',
     enableWebSearch: false
   }
 
@@ -1261,15 +1286,42 @@ describe('ResourceCreateWizard auto create', () => {
     }
   )
 
-  it.each([
-    ['assistant', '💬'],
-    ['agent', 'cherry-ip:sprout']
-  ] as const)('starts a new %s with the %s avatar', (kind, avatar) => {
+  it('starts a new assistant with the 💬 avatar', () => {
     render(
-      <ResourceCreateWizard kind={kind} open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
+      <ResourceCreateWizard
+        kind="assistant"
+        open
+        onOpenChange={vi.fn()}
+        onStartConversation={vi.fn()}
+        onSubmit={vi.fn()}
+      />
     )
 
-    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(avatar)
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent('💬')
+  })
+
+  it('gives each opened Agent wizard one random avatar that re-renders keep until it reopens', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const first = pickRandomCherryIpAvatar()
+    const wizard = (open: boolean) => (
+      <ResourceCreateWizard kind="agent" open={open} onOpenChange={vi.fn()} onSubmit={vi.fn()} />
+    )
+    const { rerender } = render(wizard(true))
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(first)
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(first)
+
+    random.mockReturnValue(0.1)
+    const second = pickRandomCherryIpAvatar()
+    rerender(wizard(true))
+    expect(screen.getByTestId('draft-avatar')).toHaveTextContent(first)
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(first)
+
+    rerender(wizard(false))
+    rerender(wizard(true))
+    await waitFor(() => expect(screen.getByTestId('draft-avatar')).toHaveTextContent(second))
+    expect(screen.getByTestId('fallback-avatar')).toHaveTextContent(second)
+    expect(second).not.toBe(first)
+    random.mockRestore()
   })
 
   it('keeps Auto create disabled until the installed catalogs have loaded', async () => {
@@ -1346,7 +1398,7 @@ describe('ResourceCreateWizard auto create', () => {
       ...DEFAULT_AGENT_SETTINGS_PAYLOAD,
       avatar: '🔍',
       agentType: 'pi-durable',
-      permissionMode: 'default',
+      permissionMode: 'auto',
       name: 'PR Reviewer',
       modelId: 'provider::model',
       description: 'Reviews pull requests',
@@ -1702,7 +1754,7 @@ describe('ResourceCreateWizard auto create', () => {
     expect(screen.getByText('Reviews pull requests')).toBeVisible()
     expect(summaryValue(PROMPT_ROW)).toHaveTextContent('library.config.dialogs.create.result.prompt_generated')
     expect(summaryValue('common.model')).toHaveTextContent('Picked model')
-    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent('agent.settings.tooling.permissionMode.default.title')
+    expect(summaryValue(PERMISSION_ROW)).toHaveTextContent('agent.settings.tooling.permissionMode.auto.title')
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(`Builtin skill${LIST_SEPARATOR}Review skill`)
     expect(summaryValue(MCP_ROW)).toHaveTextContent('GitHub')
     expect(summaryValue(KNOWLEDGE_ROW)).toHaveTextContent('Docs')

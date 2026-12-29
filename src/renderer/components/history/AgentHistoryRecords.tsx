@@ -466,7 +466,7 @@ const AgentHistoryRecords = ({
             className="rounded-full object-cover"
             fallback={
               <EmojiIcon
-                emoji={getAgentAvatarFromConfiguration(agent?.configuration)}
+                emoji={getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)}
                 size={20}
                 className="text-foreground"
               />
@@ -536,7 +536,7 @@ const AgentHistoryRecords = ({
                   className="rounded-full object-cover"
                   fallback={
                     <EmojiIcon
-                      emoji={getAgentAvatarFromConfiguration(agent?.configuration)}
+                      emoji={getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)}
                       size={16}
                       className="text-foreground"
                     />

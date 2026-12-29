@@ -8,7 +8,7 @@ Status: implemented
 
 此前，Pi Durable 的各个使用方都从已提交日志重新计算出当前状态，Cherry 又在好几层重复这样做。#24500 的负载（一个会话约 5,500 条历史、12 个以上子智能体，并带内联图片）让每次重算都既昂贵又频繁：
 
-- **behavior 事实。** [`agent-behavior`](../../proposed/architecture/2026-10-18-agent-behavior-package.md) 把事实定义为完整谱系的历史、已出现的 key，以及直接子对话的事实。Durable 适配器每次读取都重新组装它们。#24714 之后只读新增的条目，但每次读取仍要：
+- **behavior 事实。** [`agent-behavior`](../../rejected/architecture/2026-10-18-agent-behavior-package.md) 把事实定义为完整谱系的历史、已出现的 key，以及直接子对话的事实。Durable 适配器每次读取都重新组装它们。#24714 之后只读新增的条目，但每次读取仍要：
   - 扫描本对话和每个子对话的全部任务；
   - 用缓存里的全部条目重算历史；
   - 对每个子对话，按每个保留的运行查一次 submission，并把子对话的整段历史加总。

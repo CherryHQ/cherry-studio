@@ -10,13 +10,13 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 
 ## Decision
 
-沿用[插件边界](../../proposed/architecture/2026-12-02-plugin-module-boundaries.md)，允许可信内置插件声明随应用分发的技能和会话级 MCP 能力。内置插件按业务域收敛在 `src/main/services/plugins/builtin/` 下（12 个智能体插件：`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`、`browser`、`computer-use`、`code-mate`，以及 2 个服务端插件：`github`、`vcs`，共 14 个内置插件）。除 `browser` 与 `computer-use` 继续共享 `automation` 外，每个业务域拥有独立的会话级 MCP 服务器（`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`）。旧服务器别名（`cherry-tools`、`agent-memory`、`skills`、`mcp-manager`、`assistant`、`assistant-files`、`doctor`）在已持久化的 `agent.disabled_tools`、历史消息卡片、引用和 Gen UI 解析中保持兼容，无需新增数据库迁移。含混合技能的插件通过 `runtimeOnlySkills`（如 `builtin.extensions` 下的 `cherry-cli-manager`）和 `standaloneSkills`（如 `builtin.extensions` 下的 `skill-creator`、`builtin.files` 下的 `office-transform`）声明边界。宿主负责组件身份、访问检查、激活与会话生命周期。只有可信代码可以绑定会话工厂。短说明通过 MCP 提供，详细流程放在技能中。
+沿用[插件边界](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)，允许可信内置插件声明随应用分发的技能和会话级 MCP 能力。内置插件按业务域收敛在 `src/main/services/plugins/builtin/` 下（12 个智能体插件：`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`、`browser`、`computer-use`、`code-mate`，以及 2 个服务端插件：`github`、`vcs`，共 14 个内置插件）。除 `browser` 与 `computer-use` 继续共享 `automation` 外，每个业务域拥有独立的会话级 MCP 服务器（`workspace`、`knowledge`、`schedules`、`extensions`、`files`、`app`、`web-search`、`image-generation`、`gen-ui`）。旧服务器别名（`cherry-tools`、`agent-memory`、`skills`、`mcp-manager`、`assistant`、`assistant-files`、`doctor`）在已持久化的 `agent.disabled_tools`、历史消息卡片、引用和 Gen UI 解析中保持兼容，无需新增数据库迁移。含混合技能的插件通过 `runtimeOnlySkills`（如 `builtin.extensions` 下的 `cherry-cli-manager`）和 `standaloneSkills`（如 `builtin.extensions` 下的 `skill-creator`、`builtin.files` 下的 `office-transform`）声明边界。宿主负责组件身份、访问检查、激活与会话生命周期。只有可信代码可以绑定会话工厂。短说明通过 MCP 提供，详细流程放在技能中。
 
 升级时复用已有技能记录和各智能体的选择。根据所属插件与组件偏好确定实际可用性。下一回合刷新会话定义，停用后拒绝旧连接发起的定时任务调用。停用访问权限时保留已保存的任务。
 
 浏览器控制、电脑控制和 Gen UI 各自沿用原设置中的开关。插件页和设置页读写同一条偏好，已有用户选择继续生效。浏览器和电脑控制共享 automation 服务器，分别声明各自的技能和工具组。Gen UI 仍由会话和渠道条件决定是否提供。
 
-内置插件的启停规则取代[插件生命周期提案](../../proposed/architecture/2026-12-16-plugin-ownership-and-lifecycle.md)中的相应约定。SQLite 通过 `plugin` 保存插件状态，通过 `plugin_component` 保存组件选择。浏览器、电脑控制和 Gen UI 沿用上文的功能开关。仅外部安装包有 `plugin_installation` 记录。移除未发布的两个插件偏好键。
+内置插件的启停规则取代[插件生命周期提案](../../implemented/architecture/2026-12-16-plugin-ownership-and-lifecycle.md)中的相应约定。SQLite 通过 `plugin` 保存插件状态，通过 `plugin_component` 保存组件选择。浏览器、电脑控制和 Gen UI 沿用上文的功能开关。仅外部安装包有 `plugin_installation` 记录。移除未发布的两个插件偏好键。
 
 每个 MCP 组件拥有独立的逻辑服务器 ID。`mcp_tool` 按服务器 ID 和工具名保存设置。浏览器和电脑控制可分别启停 `automation.js` 和 `automation.reset`。每个共享工具只有一份审批设置，由浏览器组件持有，在任一组件修改都对双方生效。停用其中一个组件会保留另一个组件的访问权限和共享审批选择。主进程合并默认值与用户设置，通过 DataApi 提供结果。会话工具不会作为外部连接再次挂载。标题、描述和参数结构来自工具发现。
 

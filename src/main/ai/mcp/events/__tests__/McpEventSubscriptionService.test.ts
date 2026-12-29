@@ -735,7 +735,7 @@ describe('McpEventSubscriptionService', () => {
 
     // #2: Session readonly_notify watch on pi-durable falls back to default (with autoApproveHeadlessTools: false),
     // while claude-code receives 'plan' to enforce hard read-only guards.
-    const sessWatch = await h.service.createSubscription({
+    await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
       sessionId: 'sess-rw',
@@ -755,7 +755,6 @@ describe('McpEventSubscriptionService', () => {
     })
     expect(h.deliveries[0].content).not.toContain('/tmp/before.ts')
     expect(h.service.listSubscriptions({ sessionId: 'sess-rw' })[0]?.status).toBe('completed')
-    void sessWatch
 
     dbh.db
       .insert(agentTable)

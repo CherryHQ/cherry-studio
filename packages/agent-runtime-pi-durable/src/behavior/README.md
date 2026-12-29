@@ -1,7 +1,7 @@
 # Pi Durable behavior
 
 Pi Durable owns goal rounds, subagents, tool gates and recovery. Main owns approval decisions.
-The [original proposal](../../../../.agents/notes/proposed/architecture/2026-10-18-agent-behavior-package.md)
+The [original proposal](../../../../.agents/notes/rejected/architecture/2026-10-18-agent-behavior-package.md)
 records the design history.
 
 - `core/` maps facts to decisions synchronously, without I/O. See [the rule core](#the-rule-core).
@@ -235,8 +235,9 @@ is in its TSDoc.
 
 Beyond [History projection](#history-projection):
 
-- A `tool-result` entry's `details` is projected unchanged: the rules read `blockedReport` from an `update_goal` result
-  and `outcome` from an `AskUserQuestion` result.
+- History retains `tool-result` details for `update_goal` (`blockedReport`), `AskUserQuestion` (`outcome`),
+  `subagent`, `subagent_fork`, `message_subagent` and `stop_subagent`. Other tools omit details from history.
+  Add a tool to `HISTORY_DETAIL_TOOLS` before a behavior rule reads its details.
 - When `Waits.untilIdle` resolves, `LiveFacts.runEnd` is already the run that just ended; `ChildFacts.lastItem` is the
   child's last history entry.
 

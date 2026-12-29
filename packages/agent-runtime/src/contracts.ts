@@ -1,5 +1,7 @@
 import type { DynamicToolUIPart, UIMessage } from 'ai'
 
+import type { RuntimeCapabilities } from './capabilities'
+
 declare const identity: unique symbol
 export type RuntimeId<K extends string> = string & { readonly [identity]: K }
 export type BackendId = RuntimeId<'backend'>
@@ -87,7 +89,15 @@ export interface Subagent {
 }
 export interface Activity {
   readonly state: 'active' | 'idle' | 'unknown'
-  readonly modelRetry?: { readonly modelId: string; readonly attempt: number; readonly reason: string }
+  readonly modelRetry?: {
+    readonly modelId: string
+    readonly attempt: number
+    readonly reason: string
+    /** Epoch ms when the retry backoff window began. */
+    readonly retryFrom?: number
+    /** Epoch ms when the next retry attempt is scheduled. */
+    readonly retryAt?: number
+  }
 }
 export type ContextCategoryKey =
   | 'messages'
@@ -245,8 +255,14 @@ export interface ThreadHandle {
   interrupt?: () => Promise<OperationResult<void>>
   release(): Promise<void>
 }
-export interface AgentRuntime {
-  open(ref: Thread): Promise<OperationResult<ThreadHandle>>
+export interface AgentRuntime<
+  CreateOptions = never,
+  OpenOptions = CreateOptions,
+  Handle extends ThreadHandle = ThreadHandle
+> {
+  readonly capabilities?: RuntimeCapabilities
+  create?(options: CreateOptions): Promise<OperationResult<Handle>>
+  open(ref: Thread, options?: OpenOptions): Promise<OperationResult<Handle>>
   shutdown(): Promise<OperationResult<void>>
 }
 export interface RuntimeEffortControl<Value extends string = string> {

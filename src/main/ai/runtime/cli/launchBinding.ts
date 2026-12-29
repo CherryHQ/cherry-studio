@@ -83,6 +83,8 @@ function localized(error: unknown): unknown {
       return new Error(t('code.cli_config.missing_credentials', error.params))
     case 'code.cli_config.model_conflict':
       return new Error(t('code.cli_config.model_conflict', error.params))
+    case 'code.cli_config.dotenv_value_incompatible':
+      return new Error(t('code.cli_config.dotenv_value_incompatible'))
     default:
       return error
   }
@@ -210,6 +212,8 @@ async function applyBinding(
       ANTHROPIC_BASE_URL: credential.baseUrl,
       ANTHROPIC_AUTH_TOKEN: credential.apiKey,
       ANTHROPIC_API_KEY: '',
+      // Local gateway drops Anthropic's server-side `safeguards`; keep local auto-mode checks active.
+      CLAUDE_CODE_AUTO_MODE_SERVER: env.CLAUDE_CODE_AUTO_MODE_SERVER ?? '0',
       ...Object.fromEntries(CLAUDE_PROVIDER_RESETS.map((key) => [key, ''])),
       ...Object.fromEntries(CLAUDE_MODEL_ROLES.map((key) => [key, address]))
     }

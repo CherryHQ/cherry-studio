@@ -42,7 +42,7 @@ async function send({
     apiKey: 'test-key',
     name: 'test-provider',
     baseURL: 'https://provider.example/v1',
-    fetch: createCustomParamsFetch(fetch, customParams)
+    fetch: createCustomParamsFetch(fetch, customParams, true)
   }
   const model =
     adapter === 'openai'

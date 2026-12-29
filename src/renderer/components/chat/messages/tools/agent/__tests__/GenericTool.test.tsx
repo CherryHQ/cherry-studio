@@ -15,6 +15,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mockTranslate }) }
 vi.mock('@cherrystudio/ui', () => vi.importActual('@cherrystudio/ui'))
 vi.mock('../../../MessageListProvider', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  useOptionalMessageFileActions: () => mockMessageListActions(),
   useOptionalMessageListActions: () => mockMessageListActions()
 }))
 
@@ -162,6 +163,56 @@ describe('GenericTool', () => {
     expect(screen.getByText('/report.txt')).toBeInTheDocument()
     expect(screen.getByText(':7')).toBeInTheDocument()
     expect(screen.queryByText(':null')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['EnterPlanMode', 'Enter Plan Mode', '进入计划模式'],
+    ['EnterWorktree', 'EnterWorktree', '进入工作树'],
+    ['ExitWorktree', 'ExitWorktree', '退出工作树']
+  ])('localizes the Claude Code %s header in zh-CN', (name, title, label) => {
+    const translations = zhCnLocale as Record<string, string>
+    mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
+    try {
+      render(<Tool tool={{ kind: 'generic', name, title, category: 'plan', args: {} }} />)
+      expect(screen.getByText(label)).toBeInTheDocument()
+      expect(screen.queryByText(/^(Enter|Exit)/)).not.toBeInTheDocument()
+    } finally {
+      mockTranslate.mockImplementation((key: string) => key)
+    }
+  })
+
+  it('renders generic tool titles with muted normal styling', () => {
+    const { rerender } = render(
+      <Tool tool={{ kind: 'generic', name: 'custom_tool', title: 'Custom tool', category: 'other' }} />
+    )
+    expect(screen.getByText('Custom tool')).toHaveClass('font-normal', 'text-muted-foreground')
+
+    rerender(<Tool tool={{ kind: 'generic', name: 'search_tool', title: 'Search tool', category: 'search' }} />)
+    expect(screen.getByText('Search tool')).toHaveClass('font-normal', 'text-muted-foreground')
+  })
+
+  it('renders Pi shell task tools with muted shell-row styling', () => {
+    const translations = zhCnLocale as Record<string, string>
+    mockTranslate.mockImplementation((key: string) => translations[key] ?? key)
+    try {
+      const { container } = render(
+        <Tool
+          tool={{
+            kind: 'generic',
+            name: 'shell_task_read',
+            title: 'shell_task_read',
+            category: 'other',
+            args: { execution_id: 'exec-1' }
+          }}
+        />
+      )
+      const label = screen.getByText('读取 Shell 任务输出')
+      expect(label).toHaveClass('font-normal', 'text-muted-foreground')
+      expect(label).not.toHaveClass('font-medium')
+      expect(container.querySelector('.lucide-terminal')).toBeInTheDocument()
+    } finally {
+      mockTranslate.mockImplementation((key: string) => key)
+    }
   })
 
   it('renders updated terminal output blocks cleanly', async () => {

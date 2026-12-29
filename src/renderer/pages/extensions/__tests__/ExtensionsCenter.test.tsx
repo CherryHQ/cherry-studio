@@ -256,6 +256,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
     expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
 
+    await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
+
     // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
     expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()
@@ -519,6 +522,63 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
+    const user = userEvent.setup()
+    const onInstalled = vi.fn()
+    const onOpenChange = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onInstalled={onInstalled} />)
+    const target = { pluginId: 'cherry.github', version: '1.2.3' }
+    const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
+    const calls = () => mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.'))
+    expect(calls()).toHaveLength(0)
+    mocks.ipcRequest.mockRejectedValueOnce(new Error('offline'))
+    await user.click(screen.getByRole('tab', { name: 'Official' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('cherry.github')).toBeVisible()
+    expect(screen.getByText(/1\.2\.3/)).toHaveTextContent(/2.*KB/)
+    expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
+    const preview = { ...target, ...consent, hostAccess: ['agent.context.provide'] }
+    mocks.ipcRequest.mockResolvedValueOnce(preview)
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    expect(await screen.findByText('agent.context.provide')).toBeVisible()
+    expect(screen.getByText('Provide context to the agent')).toBeVisible()
+    expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
+    expect(screen.getByText(/stays disabled/)).toBeVisible()
+    expect(onInstalled).not.toHaveBeenCalled()
+    mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+    await user.click(screen.getByRole('button', { name: 'Install' }))
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce())
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
+    expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
+  })
+
+  it.each([true, false])(
+    'releases official consent when the user leaves the source, including a late result (late=%s)',
+    async (late) => {
+      const user = userEvent.setup()
+      const target = { pluginId: 'cherry.github', version: '1.0.0' }
+      const pending = Promise.withResolvers<unknown>()
+      const preview = { ...target, previewId: 'dropped', capabilityDigest: 'a'.repeat(64), hostAccess: [] }
+      mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 128 }]).mockReturnValueOnce(pending.promise)
+      render(<InstallExtensionDialog open onOpenChange={vi.fn()} />)
+      await user.click(screen.getByRole('tab', { name: 'Official' }))
+      await user.click(await screen.findByRole('button', { name: 'Download' }))
+      if (!late) {
+        pending.resolve(preview)
+        await screen.findByRole('button', { name: 'Install' })
+      }
+      await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+      if (late) pending.resolve(preview)
+      await waitFor(() =>
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.cancel', { previewId: preview.previewId })
+      )
+      expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
+    }
+  )
+
   it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
@@ -1454,6 +1514,63 @@ describe('ExtensionsSourcesPage', () => {
 })
 
 describe('ExtensionsScanPage', () => {
+  it('shows the global empty result only after every category finishes scanning', async () => {
+    mocks.systemSkillsState.skills = []
+    let finishPlugins!: (value: never[]) => void
+    const pendingPlugins = new Promise<never[]>((resolve) => {
+      finishPlugins = resolve
+    })
+    mocks.ipcRequest.mockImplementation(async (route: string) =>
+      route === 'plugin.discover_local' ? pendingPlugins : []
+    )
+    render(<ExtensionsScanPage />)
+
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+    await act(async () => finishPlugins([]))
+    expect(await screen.findByText(i18next.t('extensions.scan.empty_title'))).toBeVisible()
+    expect(screen.getByText(i18next.t('extensions.scan.empty_description'))).toBeVisible()
+  })
+
+  it('shows a discovery error without claiming all categories were scanned empty', async () => {
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') throw new Error('Local directory is unreadable')
+      return []
+    })
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText('Local directory is unreadable')).toBeVisible()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_title'))).not.toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+  })
+
+  it('limits the empty message to the selected category when a local skill exists', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'cursor-helper',
+        name: 'Cursor helper',
+        description: 'Local skill',
+        directoryPath: '/skills/cursor-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/skills/cursor-helper' }]
+      }
+    ]
+    mocks.ipcRequest.mockResolvedValue([])
+    render(<ExtensionsScanPage />)
+
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.skills.title')} 1` }))
+    expect(await screen.findByText('Cursor helper')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.plugins.title')} 0` }))
+    expect(await screen.findByText(i18next.t('settings.plugins.emptyTitle'))).toBeVisible()
+    expect(screen.queryByText(i18next.t('extensions.scan.empty_description'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.mcp.shortTitle')} 0` }))
+    expect(await screen.findByText(i18next.t('settings.mcp.sync.noServersAvailable'))).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: `${i18next.t('settings.skills.title')} 1` }))
+    expect(screen.getByText('Cursor helper')).toBeVisible()
+  })
+
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })

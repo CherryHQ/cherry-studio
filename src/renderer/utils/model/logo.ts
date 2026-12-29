@@ -32,7 +32,12 @@ export function getModelLogoRef(model: LogoModel | undefined | null, providerId?
     // Both model lookups run before the provider fallback, so an opaque ID still gets its name's artwork.
     return modelArtworkRef(id) ?? modelArtworkRef(name) ?? resolveProviderIconRef(pid)
   }
-  return resolveModelIconRef(id) ?? resolveModelIconRef(name)
+  return (
+    resolveModelIconRef(id) ??
+    resolveModelToProviderIconRef(id) ??
+    resolveModelIconRef(name) ??
+    resolveModelToProviderIconRef(name)
+  )
 }
 
 function modelArtworkRef(modelId: string): IconRef | undefined {

@@ -139,6 +139,14 @@ re-export chains, imported class maps, unknown function results, or runtime muta
 It cannot decide whether an ancestor's inset is intentional. It reports without an automatic fix:
 class movement can affect nested layouts, virtual lists, and scroll anchoring.
 
+The `no-viewport-overflow-hide` rule prevents desynchronizing Radix custom scrollbars from
+viewport scrollability. It rejects hiding overflow (`overflow-hidden`, `overflow-clip`,
+`overflow-y-hidden`, `overflow-x-hidden`, or equivalent inline styles) on an active scroll axis of
+`ScrollArea`, `SettingsContentColumn`, or virtual list wrappers, and rejects CSS slot overrides
+that hide `[data-slot="scroll-area-scrollbar"]` or hide overflow on `[data-slot="scroll-area-viewport"]`.
+Pass `orientation="none"` (or narrow `orientation` to the active scroll axis) so Radix unmounts
+inactive scrollbars and sets viewport overflow atomically.
+
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
@@ -148,10 +156,41 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
 - `cherry-ui/no-dark-variant-shadowing` rejects bare `dark:<color>` utilities paired with un-darked interactive/state utilities on the same color property slot (`bg`, `text`, `border`, `ring`, `fill`, `stroke`) without a matching `dark:<state>` override, because `@custom-variant dark (&:is(.dark *))` shadows state variants in dark mode. Scope the dark base to the mutually exclusive state (e.g., `dark:data-[state=off]:...`), add a paired `dark:<state>` utility, or use a semantic token.
+- `cherry-ui/no-bare-span-element-wrapper` rejects unstyled `<span>` wrappers around JSX elements (or local JSX variables) inside flex containers or non-`asChild` `<Tooltip>` components, where the blockified `<span>` creates an inline formatting context with an inherited `line-height` strut that shifts `inline-flex`/icon children vertically. Remove the redundant `<span>` or style it as `inline-flex items-center`.
+- `cherry-ui/no-inline-box-in-nonflex-wrapper` rejects wrapping explicit `inline-flex` or `inline-block` elements inside a non-flex `<div>`/`<span>` wrapper (in horizontal flex rows or `inline-block` wrappers) or a default `inline-block` non-`asChild` `<Tooltip>`. Add `flex items-center` / `inline-flex items-center` to the wrapper, pass `asChild` / `classNames={{ placeholder: '... inline-flex items-center' }}` on `<Tooltip>`, or remove the wrapper.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
+`chat-row-layout.mjs` guards conditional row slots:
+- `chat-row-layout/no-empty-slot-gap` rejects conditional `div` slot wrappers (`shrink-0`) inside a `gap-*` flex container unless they include `empty:hidden`. A React element is truthy even when it renders `null`, so an empty wrapper still consumes gap space. Render slots with `empty:hidden` wrappers (or avoid the wrapper) in chat and composer components.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/chat-row-layout.test.ts`.
+
+`composer-boundaries.mjs` enforces compositional isolation on conversation and composer hot paths instead of prop-drilling behind `React.memo`:
+- `composer-boundaries/no-volatile-composer-props` rejects drilling volatile streaming, context-usage, quota/suggestion, per-turn target, or local-session props (`messages`, `uiMessages`, `liveAssistants`, `activeLiveReply`, `partsByMessageId`, `streamingLayers`, `contextUsage`, `localView`, `providerQuotaExhausted`, `suggestSubscriptionModel`, `lastUsedModelId`, `lastUsedModelPending`, `chatTarget`, `queuedSessionDeliveries`, `promptSuggestionMessages`) into composer slots, variants, or `ComposerSurface`, and also rejects passing whole business-entity or resolved-query props (`topic`, `session`, `activeAgent`, `activeModel`, `assistantContext`, `providers`, `workspaceWarning`) into `ChatComposerSlot` or `AgentComposerSlot`. Pass primitive IDs and subscribe inside leaf islands via `ChatComposerStateProvider`, `AgentComposerStateProvider`, or selector hooks instead.
+- `composer-boundaries/no-inline-surface-render-props` rejects inline functions passed to `ComposerSurface` render props (`sendAccessory`, `renderLeftControls`, `renderAboveControls`, `renderBelowControls`, `renderCompactControls`, `renderPrimaryAction`) so fresh closures cannot trigger redundant surface re-renders.
+- `composer-boundaries/no-memo-defeated-props` rejects inline functions, objects, or arrays passed directly to memoized conversation/composer slots (`ChatComposerSlot`, `AgentComposerSlot`, `ChatMain`, `AgentChatMain`), where fresh references silently defeat `React.memo`.
+- `composer-boundaries/no-unselected-volatile-subscriptions` rejects calling whole-snapshot volatile hooks (`useLocalAgentSessionInfo`, `useCherryCloudReceipt`) directly inside conversation/composer shell components (`ChatContentInner`, `AgentChat`, `AgentComposerInner`, `ChatComposerInner`, `ComposerSurface`, `ComposerSurfaceRuntime`); use narrow selector hooks or move the subscription into a leaf island component.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/composer-boundaries.test.ts`.
+
 The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on floating menu surfaces (`DropdownMenuContent`, `DropdownMenuSubContent`, `ContextMenuContent`, `ContextMenuSubContent`), `PopoverContent`, `Switch`, `Checkbox`, `RadioGroupItem`, `ControlRow`, and `ControlSlot`, preventing consumers from overriding shared radius, shadow, border, ring, background, padding (for menus), switch dimensions, manual vertical alignment offsets (`m-*`, `mt-*`, `mb-*`, `my-*`, `translate-y-*`, `self-*`) on `Checkbox` and `RadioGroupItem`, `items-*` overrides on `ControlRow`, or height/alignment/offset overrides on `ControlSlot` via `className`. Align inline controls with `ControlRow` or `ControlSlot` from `@cherrystudio/ui`. Use `surface="bare"` on `PopoverContent` when rendering a custom surface inside. `no-raw-colors` and `no-unknown-classes` remain disabled while existing callers are audited incrementally. The ScrollArea padding and UI composition rules remain errors. Re-enabling shadcn warnings will block CI under `--deny-warnings`. Exact class exceptions retained in `oxlint.config.mts` cover existing global CSS and DOM hooks; they do not allow arbitrary Tailwind utilities. `outline-dot` and `outline-text` are descendant selector hooks, not raw outline colors. Undefined color utilities must use the semantic tokens in DESIGN.md.
+
+## Derived state
+
+`derived-state.mjs` rejects effect bodies that call a `useState` setter whose state was initialized from a prop when the effect depends on that prop, including components wrapped in `memo(...)`. Derive the value during render (for example `const active = activated || selected`) or reset the state with a `key`; keep `useEffect` for external synchronization. Existing occurrences are recorded in `derived-state-baseline.mjs`; remove entries when their owner migrates.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
+
+## Tool media persistence boundary
+
+`tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:
+
+- `tool-media/no-raw-message-write` rejects direct calls to `saveMessage`, `saveMessagesTx`, `saveMessageTx`, `saveCompletedMessageParts`, and `replaceMessageParts` outside `AgentSessionMessageService` and the writer. Use either a `*WithDeferredToolMedia` writer (synchronous save plus post-save externalization) or `preparePersistedMessageParts` + `savePreparedMessagesTx` (pre-save externalization).
+- `tool-media/no-persisted-parts-cast` rejects casting to `PersistedMessageParts` outside the writer; the brand is only produced by the writer's preparation helpers.
+- `tool-media/no-raw-message-table-sql` rejects raw SQL against `agent_session_message*` / `agent_session_tool_output` outside `src/main/data/`. Add a method to `AgentSessionMessageService` instead.
+
+Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/tool-media-boundary.test.ts`.
 
 ## Import layout
 
@@ -182,3 +221,32 @@ Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule f
 - Rejects untyped escape hatches across Main and Renderer: direct or statically resolved (`const`, template literal, concatenation, object property) `plugin.host.*` IPC calls outside `hostApiTransport.ts`, `invokeWire` member/destructuring/import access anywhere in `src/main/**` or `src/renderer/**` outside the host IPC runtime/transport, `any`, double assertions through `unknown` and casts to `never` in Host API contracts, runtime, transports and handlers, and `sessions` internals inside `packages/plugin-sdk/src/api/index.ts`.
 
 Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.
+
+## Session readiness boundaries
+
+`session-readiness-boundary.mjs` keeps agent-session busy and idle checks routed through the single owner (`AgentSessionRuntimeService.getSessionBusyState(sessionId, { scope })` in Main and `useAgentSessionReadiness(sessionId)` in Renderer):
+
+- `session-readiness/no-deprecated-busy-shorthand` rejects `.isSessionBusy(...)` and `.isSessionBusyForArchive(...)` in production Main modules outside `AgentSessionRuntimeService.ts`.
+- `session-readiness/no-ad-hoc-busy-primitives` rejects direct calls to `isAgentSessionRuntimeBusy`, `hasAgentSessionRuntimeBackgroundWork`, `toolApprovalRegistry.hasSession`, and `.hasQueuedItemsForSession` outside their owning modules.
+- `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
+
+Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.
+
+## MCP catalog warming boundary
+
+`mcp-warm-boundary.mjs` prevents AI runtime and tool-resolution paths from awaiting `McpCatalogService.warmToolsCache()` directly (upstream MCP connect timeout floor is 180 s):
+
+- `mcp-warm/no-direct-warm-tools-cache` rejects `.warmToolsCache(...)` calls across production `src/main/ai/**` modules outside `McpCatalogService.ts` and the audited bounded warmers (`agentMcpServers.ts`, `claudeCode/mcpCatalog.ts`, `resolveAssistantMcpTools.ts`). Use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-warm-boundary.test.ts` to verify the rule fixtures.
+
+## MCP runtime and catalog contract boundaries
+
+`mcp-contract-boundary.mjs` enforces four MCP safety invariants across Main and Pi runtime adapters:
+
+- `mcp-contract/no-connecting-mcp-in-hot-path` rejects connecting MCP queries (`getServerCapabilities`, `getServerVersion`, and `application.get('McpRuntimeService').listTools`) in `src/main/ai/runtime/**`, `src/main/ai/toolApproval/**`, and `src/main/ai/tools/**`; use cache-only `McpCatalogService.listTools` or `getConnectedServerCapabilities` instead.
+- `mcp-contract/no-raw-mcp-tools-cache` rejects direct `CacheService` access to `mcp.tools.*` keys outside `McpCatalogService.ts` so `audience` and `includeDisabled` filtering cannot be bypassed.
+- `mcp-contract/require-call-tool-timeout` requires MCP SDK `client.callTool(...)` forwarding calls in `src/main/ai/**` and `packages/agent-runtime-pi/src/**` to pass an explicit `timeout` option (e.g. `MCP_FORWARDING_TIMEOUT_MS`) instead of relying on the SDK's silent 60 s default.
+- `mcp-contract/no-discarded-mcp-subscription` rejects discarded return values from `onToolsCacheUpdated`, `onCatalogChanged`, and `onResourceUpdated` across production Main modules so listener `Disposable` handles are stored or registered for teardown.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-contract-boundary.test.ts` to verify the rule fixtures.
