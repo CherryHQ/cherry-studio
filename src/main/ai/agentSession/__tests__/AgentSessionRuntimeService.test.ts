@@ -2564,6 +2564,41 @@ describe('AgentSessionRuntimeService', () => {
       expect(entry.retainedFailedTurns?.size ?? 0).toBe(0)
     })
 
+    it('drops retained failed replies and finishes close when the session was already deleted', async () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      const apply = (
+        service as unknown as { applyRuntimeStateEvent(entry: unknown, event: unknown): void }
+      ).applyRuntimeStateEvent.bind(service)
+      apply(entry, { type: 'turn-admitted', turn })
+      apply(entry, {
+        type: 'reply-delivery-failed',
+        turn,
+        error: { name: 'Error', message: 'terminal write rejected', stack: null }
+      })
+      service.markTurnTerminal('session-1', 'error', turn.turnId)
+      expect(entry.retainedFailedTurns?.has(turn.turnId)).toBe(true)
+
+      // Deletion commits before the runtime close runs (AgentLifecycleService),
+      // so the retained reply can never persist. The flush must drop it and let
+      // teardown finish instead of stranding the runtime entry forever.
+      mocks.saveMessage.mockImplementation(() => {
+        throw new Error('Session not found')
+      })
+      mocks.getSessionMessage.mockReturnValue({ id: 'assistant-1', role: 'assistant', data: { parts: [] } })
+      mocks.getSessionById.mockImplementation(() => {
+        throw DataApiErrorFactory.notFound('Session', 'session-1')
+      })
+
+      await expect(service.closeSession('session-1')).resolves.toBeUndefined()
+
+      expect(getEntry(service)).toBeUndefined()
+      expect(entry.retainedFailedTurns?.size ?? 0).toBe(0)
+      expect(entry.closing).toBeFalsy()
+    })
+
     it('retargets the branch anchor from a deleted busy-rejected reply to its replacement', () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)

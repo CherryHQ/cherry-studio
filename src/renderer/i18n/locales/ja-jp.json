@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "サブエージェントを開く",
   "agent.session.pin.title": "タスクを固定",
   "agent.session.reorder.error.failed": "セッションの並び替えに失敗しました",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "検索タスク",
   "agent.session.search.title": "タスクを検索",
   "agent.session.show.agent_avatar": "エージェントアバター",

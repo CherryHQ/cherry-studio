@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "เปิดเอเจนต์ย่อย",
   "agent.session.pin.title": "ปักหมุดงาน",
   "agent.session.reorder.error.failed": "ไม่สามารถเรียงลำดับเซสชันใหม่ได้",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "ค้นหางาน",
   "agent.session.search.title": "ค้นหางาน",
   "agent.session.show.agent_avatar": "อวตารเอเจนต์",

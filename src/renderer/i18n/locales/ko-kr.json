@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "하위 에이전트 열기",
   "agent.session.pin.title": "작업 고정",
   "agent.session.reorder.error.failed": "세션 순서를 변경하지 못했습니다",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "작업 검색",
   "agent.session.search.title": "작업 검색",
   "agent.session.show.agent_avatar": "에이전트 아바타",

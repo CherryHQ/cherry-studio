@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "開啟子智能體",
   "agent.session.pin.title": "固定任務",
   "agent.session.reorder.error.failed": "無法重新排序工作階段",
+  "agent.session.retry.not_accepted": "重試未被接受",
+  "agent.session.retry.original_not_found": "未找到要重試的原始訊息",
   "agent.session.search.placeholder": "搜尋任務",
   "agent.session.search.title": "搜尋任務",
   "agent.session.show.agent_avatar": "智能體頭像",

@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "打开子智能体",
   "agent.session.pin.title": "固定任务",
   "agent.session.reorder.error.failed": "会话排序失败",
+  "agent.session.retry.not_accepted": "重试未被接受",
+  "agent.session.retry.original_not_found": "未找到要重试的原始消息",
   "agent.session.search.placeholder": "搜索任务",
   "agent.session.search.title": "搜索任务",
   "agent.session.show.agent_avatar": "智能体头像",

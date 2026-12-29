@@ -6608,7 +6608,26 @@ export class AgentSessionRuntimeService extends BaseService {
       }).persistAssistant({ finalMessage: turn.projection?.prepare(message, status) ?? message, status })
       this.closeTurn(turn)
     }
-    this.persistRetainedFailedTurns(entry)
+    try {
+      this.persistRetainedFailedTurns(entry)
+    } catch (error) {
+      // A delete commits before it closes the runtime, so the retained reply
+      // can never persist into the deleted (or trashed) session. Dropping it
+      // lets teardown finish; rethrowing would strand the entry forever.
+      // A still-existing session keeps the failure so a later close retries.
+      let sessionMissing = false
+      try {
+        agentSessionService.getById(entry.sessionId)
+      } catch (lookupError) {
+        sessionMissing = isDataApiResourceNotFoundError(lookupError, 'Session')
+      }
+      if (!sessionMissing) throw error
+      logger.warn('Dropping retained failed replies for deleted session on close', {
+        sessionId: entry.sessionId,
+        error
+      })
+      entry.retainedFailedTurns?.clear()
+    }
     if (this.entries.get(entry.sessionId) === entry) {
       try {
         this.clearApiRetry(entry)

@@ -1554,6 +1554,108 @@ describe('useAgentChatRuntimeState', () => {
     expect(mocks.sendTurn.mock.calls[1][1]).toEqual({ throwOnError: true })
   })
 
+  it('does not resolve a busy retry anchor from an acknowledgement of another session', async () => {
+    const { rerender } = renderHook(
+      ({ sessionId }) => useAgentChatRuntimeState({ sessionId, sessionMessagesEnabled: true, reservedMessages: [] }),
+      { initialProps: { sessionId: 'session-1' } }
+    )
+    const userAId = '01900000-0000-7000-8000-00000000000a'
+    const userRowA = {
+      id: userAId,
+      role: 'user',
+      parts: [{ type: 'text', text: 'continue' }]
+    } as unknown as CherryUIMessage
+    const assistantA = { id: 'assistant-a', role: 'assistant', parts: [] } as unknown as CherryUIMessage
+    const executionA = { executionId: 'runtime:agent-1', attemptId: 1, anchorMessageId: 'assistant-a' }
+    // Session A acknowledges "continue" and caches its persisted row skeleton.
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        { mode: 'started', activeExecutions: [executionA], reservedMessages: [userRowA, assistantA] },
+        { text: 'continue' }
+      )
+    })
+    // The hook stays mounted across the switch to session B, whose history has
+    // no such row. A same-text busy rejection there must not borrow A's row id.
+    rerender({ sessionId: 'session-2' })
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onError(new Error('another turn is already in progress'), {
+        text: 'continue'
+      })
+    })
+    const notification = toast.getToastQueue().toasts.at(-1)
+    expect(notification?.action).toBeDefined()
+    await act(async () => {
+      await notification!.action!.onClick()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
+    const body = (mocks.sendTurn.mock.calls[0][0] as { options?: { body?: Record<string, unknown> } }).options?.body
+    expect(body?.resendUnsentMessageId).toBeUndefined()
+    expect(body?.userMessageParts).toEqual([{ type: 'text', text: 'continue' }])
+  })
+
+  it('inherits frozen turnOptions when retrying a terminal failure from history', async () => {
+    renderHook(() =>
+      useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })
+    )
+    const onTopicFinish = mocks.useTopicCompletion.mock.lastCall?.[2]
+    expect(onTopicFinish).toBeDefined()
+    const userAId = '01900000-0000-7000-8000-00000000000a'
+    const userRowA = {
+      id: userAId,
+      role: 'user',
+      parts: [{ type: 'text', text: 'hello' }]
+    } as unknown as CherryUIMessage
+    const assistantA = {
+      id: 'assistant-a',
+      role: 'assistant',
+      parts: [],
+      metadata: {
+        parentId: userAId,
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true }
+      }
+    } as unknown as CherryUIMessage
+    const executionA = { executionId: 'runtime:agent-1', attemptId: 1, anchorMessageId: 'assistant-a' }
+    await act(async () => {
+      await mocks.controllerOptions.mock.lastCall![0].onAccepted(
+        { mode: 'started', activeExecutions: [executionA], reservedMessages: [userRowA, assistantA] },
+        { text: 'hello' }
+      )
+    })
+    // A terminal provider failure (no stored submit payload): Retry rebuilds
+    // from the persisted row, which must carry the frozen turn controls
+    // instead of falling back to the agent defaults in Main.
+    await act(async () => {
+      onTopicFinish(executionA.executionId, {
+        attemptId: 1,
+        userMessageId: userAId,
+        message: {
+          ...assistantA,
+          parts: [{ type: 'data-error', data: { name: 'Error', message: 'fetch failed: connection reset' } }]
+        },
+        isError: true,
+        isAbort: false
+      })
+    })
+    const notification = toast.getToastQueue().toasts.at(-1)
+    expect(notification?.action).toBeDefined()
+    await act(async () => {
+      await notification!.action!.onClick()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTurn.mock.calls[0][0]).toMatchObject({
+      text: 'hello',
+      options: {
+        body: {
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: true,
+          userMessageParts: [{ type: 'text', text: 'hello' }],
+          resendUnsentMessageId: userAId
+        }
+      }
+    })
+  })
+
   it('recovers a busy retry from the admission acknowledgement when history has not loaded the row', async () => {
     renderHook(() =>
       useAgentChatRuntimeState({ sessionId: 'session-1', sessionMessagesEnabled: true, reservedMessages: [] })

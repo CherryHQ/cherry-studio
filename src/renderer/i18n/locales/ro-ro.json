@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Deschide subagentul",
   "agent.session.pin.title": "Fixează sarcina",
   "agent.session.reorder.error.failed": "Nu s-a putut reordona sesiunile",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Căutare sarcini",
   "agent.session.search.title": "Căutare sarcini",
   "agent.session.show.agent_avatar": "Avatar agent",

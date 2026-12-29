@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Open subagent",
   "agent.session.pin.title": "Pin task",
   "agent.session.reorder.error.failed": "Failed to reorder sessions",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Search tasks",
   "agent.session.search.title": "Search tasks",
   "agent.session.show.agent_avatar": "Agent avatar",

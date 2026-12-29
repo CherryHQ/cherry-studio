@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Mở agent phụ",
   "agent.session.pin.title": "Ghim nhiệm vụ",
   "agent.session.reorder.error.failed": "Không thể sắp xếp lại các phiên",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Tìm kiếm nhiệm vụ",
   "agent.session.search.title": "Tìm kiếm tác vụ",
   "agent.session.show.agent_avatar": "Ảnh đại diện tác nhân",

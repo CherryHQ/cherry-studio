@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Άνοιγμα υπο-πράκτορα",
   "agent.session.pin.title": "Σταθεροποίηση εργασίας",
   "agent.session.reorder.error.failed": "Αποτυχία αναδιάταξης συνεδριών",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Αναζήτηση εργασιών",
   "agent.session.search.title": "Αναζήτηση εργασιών",
   "agent.session.show.agent_avatar": "Άβαταρ πράκτορα",

@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Otevřít podagenta",
   "agent.session.pin.title": "Připnout úlohu",
   "agent.session.reorder.error.failed": "Nepodařilo se změnit pořadí relací",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Hledat úlohy",
   "agent.session.search.title": "Hledat úlohy",
   "agent.session.show.agent_avatar": "Avatar agenta",

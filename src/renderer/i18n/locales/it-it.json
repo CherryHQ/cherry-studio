@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Apri subagente",
   "agent.session.pin.title": "Fissa attività",
   "agent.session.reorder.error.failed": "Impossibile riordinare le sessioni",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Cerca attività",
   "agent.session.search.title": "Cerca attività",
   "agent.session.show.agent_avatar": "Avatar dell’agente",

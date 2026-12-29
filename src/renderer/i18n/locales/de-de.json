@@ -497,6 +497,8 @@
   "agent.session.openSubagent": "Subagent öffnen",
   "agent.session.pin.title": "Aufgabe anheften",
   "agent.session.reorder.error.failed": "Fehler beim Neuordnen der Sitzungen",
+  "agent.session.retry.not_accepted": "Retry was not accepted",
+  "agent.session.retry.original_not_found": "Original message not found for retry",
   "agent.session.search.placeholder": "Suchaufgaben",
   "agent.session.search.title": "Aufgaben suchen",
   "agent.session.show.agent_avatar": "Agent-Avatar",
