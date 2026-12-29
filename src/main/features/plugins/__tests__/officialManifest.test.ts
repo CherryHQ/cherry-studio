@@ -10,7 +10,7 @@ const extension = {
   $schema:
     'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
   engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
-  native: { ui: './com.cherryai.studio/ui/index.mjs' },
+  native: { server: './com.cherryai.studio/server/index.mjs' },
   hostAccess: ['agent.context.provide']
 }
 const root = {
@@ -19,7 +19,7 @@ const root = {
   version: '1.0.0',
   extensions: { [key]: extension }
 }
-const target = { sdk: '1.1.0', cherry: '2.3.1' }
+const target = { sdk: '1.0.0', cherry: '2.3.1' }
 const path = '/extensions/' + key
 
 function manifest(overrides: object) {
@@ -34,17 +34,12 @@ describe('official plugin manifest', () => {
     )
   })
 
-  it('derives identity from the root and accepts both UI-only and hosted manifests', () => {
+  it('derives server identity from the root', () => {
     expect(parseOfficialManifest(manifest({}), target)).toEqual({
       pluginId: 'cherry.sample',
       version: '1.0.0',
       extension
     })
-    const hosted = {
-      native: { server: './com.cherryai.studio/server/index.mjs' },
-      contributes: { mcpServers: { review: { kind: 'hosted' } } }
-    }
-    expect(parseOfficialManifest(manifest(hosted), target).extension).toEqual({ ...extension, ...hosted })
   })
 
   it('detects repeated decoded keys before projection and escapes JSON pointers', () => {
@@ -97,14 +92,15 @@ describe('official plugin manifest', () => {
   it('rejects obsolete contracts, unsafe entry paths and undeclared access at the extension boundary', () => {
     for (const [change, pointer] of [
       [{ $schema: 'https://example.org/v2' }, '/$schema'],
-      [{ native: {} }, '/native'],
-      [{ native: { ui: './../index.mjs' } }, '/native/ui'],
-      [{ native: { main: './index.mjs' } }, '/native/main'],
+      [{ native: {} }, '/native/server'],
+      [{ native: { server: './../index.mjs' } }, '/native/server'],
+      [{ native: { ...extension.native, ui: './com.cherryai.studio/ui/index.mjs' } }, '/native/ui'],
+      [{ native: { ...extension.native, main: './index.mjs' } }, '/native/main'],
       [{ hostAccess: ['unknown'] }, '/hostAccess/0'],
       [{ hostAccess: ['agent.context.provide', 'agent.context.provide'] }, '/hostAccess'],
       [{ contracts: { 'vcs.git': '^1.0.0' } }, '/contracts'],
       [{ engines: { ...extension.engines, sdk: 'broken' } }, '/engines/sdk'],
-      [{ contributes: { mcpServers: { review: { kind: 'hosted' } } } }, '/native/server']
+      [{ contributes: { mcpServers: { review: { kind: 'hosted' } } } }, '/contributes']
     ] as const) {
       expect(() => parseOfficialManifest(manifest(change))).toThrow(
         expect.objectContaining({ stage: 'extension', pointer: path + pointer })

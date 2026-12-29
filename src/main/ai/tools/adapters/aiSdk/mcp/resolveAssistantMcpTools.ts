@@ -129,7 +129,7 @@ export async function resolveAssistantMcpToolIds(assistantId: string): Promise<s
           timeoutMs: WARM_TOOLS_TIMEOUT_MS
         })
       }
-      const tools = catalog.listTools(server.id, { audience: 'model' })
+      const tools = catalog.listTools(server.id, { audience: 'model', includeDisabled: false })
       return tools.filter((tool) => chatTool(server, tool)).map((tool) => tool.id)
     })
   )

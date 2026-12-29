@@ -1,5 +1,5 @@
 diff --git a/dist/api/anthropic-messages.js b/dist/api/anthropic-messages.js
-index e54a4db..fd6af9a 100644
+index 0f5d987..d7af0b7 100644
 --- a/dist/api/anthropic-messages.js
 +++ b/dist/api/anthropic-messages.js
 @@ -3,7 +3,7 @@ import { ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, AN
@@ -11,7 +11,7 @@ index e54a4db..fd6af9a 100644
  import { AssistantMessageEventStream } from "../utils/event-stream.js";
  import { shortHash } from "../utils/hash.js";
  import { headersToRecord } from "../utils/headers.js";
-@@ -463,6 +463,9 @@ export const stream = (model, context, options) => {
+@@ -468,6 +468,9 @@ export const stream = (model, context, options) => {
      const stream = new AssistantMessageEventStream();
      const compat = getAnthropicCompat(model);
      const normalizedContext = resolveTranscript(context, compat.supportsMidConvoSystemMessages);
@@ -21,7 +21,7 @@ index e54a4db..fd6af9a 100644
      const currentTools = getCurrentTools(normalizedContext.messages);
      (async () => {
          const output = {
-@@ -482,6 +485,7 @@ export const stream = (model, context, options) => {
+@@ -487,6 +490,7 @@ export const stream = (model, context, options) => {
              stopReason: "pending",
              timestamp: Date.now(),
          };
@@ -29,7 +29,7 @@ index e54a4db..fd6af9a 100644
          try {
              let client;
              let isOAuth;
-@@ -519,7 +523,10 @@ export const stream = (model, context, options) => {
+@@ -525,7 +529,10 @@ export const stream = (model, context, options) => {
                  ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
                  maxRetries: 0,
              };
@@ -41,7 +41,7 @@ index e54a4db..fd6af9a 100644
                  maxRetries: options?.maxRetries,
                  maxRetryDelayMs: options?.maxRetryDelayMs,
                  signal: options?.signal,
-@@ -583,7 +590,7 @@ export const stream = (model, context, options) => {
+@@ -593,7 +600,7 @@ export const stream = (model, context, options) => {
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
@@ -50,7 +50,7 @@ index e54a4db..fd6af9a 100644
                  await options?.onProviderStreamEvent?.(event, model);
                  if (event.type === "message_start") {
                      output.responseId = event.message.id;
-@@ -808,10 +815,13 @@ export const stream = (model, context, options) => {
+@@ -829,10 +836,13 @@ export const stream = (model, context, options) => {
          }
          catch (error) {
              output.stopReason = options?.signal?.aborted ? "aborted" : "error";
@@ -65,7 +65,7 @@ index e54a4db..fd6af9a 100644
      })();
      return stream;
  };
-@@ -1125,6 +1135,14 @@ function buildParams(model, context, isOAuthToken, options, flags) {
+@@ -1156,6 +1166,14 @@ function buildParams(model, context, isOAuthToken, options, flags) {
      if (allowedFallbackModels && allowedFallbackModels.length > 0) {
          params.fallbacks = allowedFallbackModels.map((fallback) => ({ model: fallback.model }));
      }
@@ -81,7 +81,7 @@ index e54a4db..fd6af9a 100644
  }
  // Normalize tool call IDs to match Anthropic's required pattern and length
 diff --git a/dist/api/bedrock-converse-stream.js b/dist/api/bedrock-converse-stream.js
-index 127be2f..c96fec9 100644
+index cf761e1..bd891d8 100644
 --- a/dist/api/bedrock-converse-stream.js
 +++ b/dist/api/bedrock-converse-stream.js
 @@ -27,6 +27,9 @@ export const stream = (model, context, options = {}) => {
@@ -94,7 +94,7 @@ index 127be2f..c96fec9 100644
      (async () => {
          const output = {
              role: "assistant",
-@@ -160,7 +163,7 @@ export const stream = (model, context, options = {}) => {
+@@ -164,7 +167,7 @@ export const stream = (model, context, options = {}) => {
                  const tools = convertToolConfig(getCurrentTools(normalizedContext.messages), options.toolChoice, supportsStrictMode, disablePreferredStrictTools);
                  let commandInput = {
                      modelId: model.id,
@@ -103,7 +103,7 @@ index 127be2f..c96fec9 100644
                      system: buildSystemPrompt(initialSystemPrompt, model, cacheRetention, options.env),
                      inferenceConfig: {
                          ...(inferenceMaxTokens !== undefined && { maxTokens: inferenceMaxTokens }),
-@@ -793,7 +796,7 @@ function convertToolResultContent(content) {
+@@ -799,7 +802,7 @@ function convertToolResultContent(content) {
          result.push({ text: EMPTY_TEXT_PLACEHOLDER });
      return result;
  }
@@ -112,7 +112,7 @@ index 127be2f..c96fec9 100644
      const result = [];
      const transformedMessages = transformMessages(withoutInitialSystemMessage(context.messages), model, normalizeToolCallId);
      for (let i = 0; i < transformedMessages.length; i++) {
-@@ -952,6 +955,14 @@ function convertMessages(context, model, cacheRetention, env) {
+@@ -958,6 +961,14 @@ function convertMessages(context, model, cacheRetention, env) {
              });
          }
      }
@@ -162,10 +162,10 @@ index 47af0d3..83d1673 100644
      return stream;
  };
 diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
-index 58d29c4..c6a400a 100644
+index 3aae1d4..32fb724 100644
 --- a/dist/api/google-shared.d.ts
 +++ b/dist/api/google-shared.d.ts
-@@ -9,7 +9,7 @@ type GoogleApiType = "google-generative-ai" | "google-vertex";
+@@ -9,7 +9,7 @@ type GoogleApiType = "google-generative-ai" | "google-vertex" | "google-interact
   * Mirrors Google's ThinkingLevel enum values.
   */
  export type GoogleApiThinkingLevel = "THINKING_LEVEL_UNSPECIFIED" | "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | "XHIGH";
@@ -188,7 +188,7 @@ index 704476d..3f755ff 100644
      serviceTier?: ResponseCreateParamsStreaming["service_tier"];
      textVerbosity?: "low" | "medium" | "high";
 diff --git a/dist/api/openai-completions-reasoning.d.ts b/dist/api/openai-completions-reasoning.d.ts
-index 9dc5bce..a038032 100644
+index f3a8b0a..e49c563 100644
 --- a/dist/api/openai-completions-reasoning.d.ts
 +++ b/dist/api/openai-completions-reasoning.d.ts
 @@ -36,6 +36,10 @@ export type CompletionsThinkingSignature = {
@@ -203,7 +203,7 @@ index 9dc5bce..a038032 100644
      kind: "opaque";
      field?: OpenAICompletionsReasoningField;
 diff --git a/dist/api/openai-completions-reasoning.js b/dist/api/openai-completions-reasoning.js
-index 4311c71..b06c4c5 100644
+index 9892987..c747359 100644
 --- a/dist/api/openai-completions-reasoning.js
 +++ b/dist/api/openai-completions-reasoning.js
 @@ -12,7 +12,7 @@ export function decodeThinkingSignature(signature) {
@@ -242,7 +242,7 @@ index 4311c71..b06c4c5 100644
          return undefined;
      if (field === undefined)
 diff --git a/dist/api/openai-completions.js b/dist/api/openai-completions.js
-index 433aa30..5c667d5 100644
+index add2925..d76d3fa 100644
 --- a/dist/api/openai-completions.js
 +++ b/dist/api/openai-completions.js
 @@ -78,6 +78,9 @@ function resolveCacheRetention(cacheRetention, env) {
@@ -316,7 +316,7 @@ index 433aa30..5c667d5 100644
              const ensureToolCallBlock = (toolCall) => {
                  const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
                  const name = toolCall.function?.name ?? toolCall.custom?.name ?? "";
-@@ -351,15 +374,19 @@ export const stream = (model, context, options) => {
+@@ -351,16 +374,20 @@ export const stream = (model, context, options) => {
                      }
                      const reasoningOpaque = deltaFields.reasoning_opaque;
                      if (typeof reasoningOpaque === "string" && reasoningOpaque.length > 0) {
@@ -330,15 +330,16 @@ index 433aa30..5c667d5 100644
 +                    }
                      const reasoningDetails = choice.delta.reasoning_details;
                      if (Array.isArray(reasoningDetails)) {
-                         for (const detail of reasoningDetails) {
-                             if (!isOpenAIReasoningDetail(detail))
+                         for (const rawDetail of reasoningDetails) {
+                             const detail = parseOpenAIReasoningDetail(rawDetail);
+                             if (!detail)
                                  continue;
 -                            ensureThinkingBlock("");
 +                            retainReasoningReplayBlock();
                              streamedReasoningDetails ??= [];
                              appendOpenAIReasoningDetail(streamedReasoningDetails, detail);
                          }
-@@ -367,6 +394,7 @@ export const stream = (model, context, options) => {
+@@ -368,6 +395,7 @@ export const stream = (model, context, options) => {
                      if (choice.delta.content !== null &&
                          choice.delta.content !== undefined &&
                          choice.delta.content.length > 0) {
@@ -346,7 +347,7 @@ index 433aa30..5c667d5 100644
                          const block = ensureTextBlock();
                          block.text += choice.delta.content;
                          stream.push({
-@@ -378,6 +406,7 @@ export const stream = (model, context, options) => {
+@@ -379,6 +407,7 @@ export const stream = (model, context, options) => {
                      }
                      if (choice?.delta?.tool_calls) {
                          for (const toolCall of choice.delta.tool_calls) {
@@ -354,7 +355,7 @@ index 433aa30..5c667d5 100644
                              const { block, state } = ensureToolCallBlock(toolCall);
                              if (!block.id && toolCall.id) {
                                  block.id = toolCall.id;
-@@ -408,8 +437,11 @@ export const stream = (model, context, options) => {
+@@ -409,8 +438,11 @@ export const stream = (model, context, options) => {
                      }
                  }
              }
@@ -367,7 +368,7 @@ index 433aa30..5c667d5 100644
              }
              if (options?.signal?.aborted) {
                  throw new Error("Request was aborted");
-@@ -433,11 +465,7 @@ export const stream = (model, context, options) => {
+@@ -434,11 +466,7 @@ export const stream = (model, context, options) => {
              stream.end();
          }
          catch (error) {
@@ -380,7 +381,7 @@ index 433aa30..5c667d5 100644
              output.stopReason = options?.signal?.aborted ? "aborted" : "error";
              output.errorMessage = formatProviderError(normalizeProviderError(error));
              // Some providers via OpenRouter give additional information in this field.
-@@ -451,6 +479,9 @@ export const stream = (model, context, options) => {
+@@ -452,6 +480,9 @@ export const stream = (model, context, options) => {
              stream.push({ type: "error", reason: output.stopReason, error: output });
              stream.end();
          }
@@ -390,7 +391,7 @@ index 433aa30..5c667d5 100644
      })();
      return stream;
  };
-@@ -553,6 +584,14 @@ function buildParams(model, context, options, compat = getCompat(model), cacheRe
+@@ -554,6 +585,14 @@ function buildParams(model, context, options, compat = getCompat(model), cacheRe
      }
      if (cacheControl) {
          applyAnthropicCacheControl(messages, params.tools, cacheControl);
@@ -405,7 +406,7 @@ index 433aa30..5c667d5 100644
      }
      if (options?.toolChoice) {
          params.tool_choice = options.toolChoice;
-@@ -915,9 +954,12 @@ export function convertMessages(model, context, compat, options) {
+@@ -916,9 +955,12 @@ export function convertMessages(model, context, compat, options) {
              const thinkingBlocks = msg.content.filter(isThinkingContentBlock);
              const toolCalls = msg.content.filter(isToolCallBlock);
              const reasoningReplay = resolveReasoningReplay(thinkingBlocks, toolCalls);
@@ -419,7 +420,7 @@ index 433aa30..5c667d5 100644
                      // Convert thinking blocks to plain text (no tags to avoid model mimicking them)
                      const thinkingText = nonEmptyThinkingBlocks
                          .map((block) => sanitizeSurrogates(block.thinking))
-@@ -935,7 +977,7 @@ export function convertMessages(model, context, compat, options) {
+@@ -936,7 +978,7 @@ export function convertMessages(model, context, compat, options) {
                      }
                      // reasoning_details is the structured alternative to a raw reasoning field.
                      if (reasoningReplay?.kind !== "details") {
@@ -428,7 +429,7 @@ index 433aa30..5c667d5 100644
                          if (model.provider === "opencode-go" && field === "reasoning") {
                              field = "reasoning_content";
                          }
-@@ -976,7 +1018,7 @@ export function convertMessages(model, context, compat, options) {
+@@ -977,7 +1019,7 @@ export function convertMessages(model, context, compat, options) {
                      };
                  });
              }
@@ -437,7 +438,7 @@ index 433aa30..5c667d5 100644
                  assistantMsg.reasoning_details = reasoningReplay.details;
              }
              else if (reasoningReplay?.kind === "opaque") {
-@@ -1073,6 +1115,9 @@ export function convertMessages(model, context, compat, options) {
+@@ -1074,6 +1116,9 @@ export function convertMessages(model, context, compat, options) {
   */
  function resolveReasoningReplay(thinkingBlocks, toolCalls) {
      const signatures = thinkingBlocks.map((block) => decodeThinkingSignature(block.thinkingSignature));
@@ -447,7 +448,7 @@ index 433aa30..5c667d5 100644
      const details = signatures.find((signature) => signature?.kind === "details");
      if (details)
          return details;
-@@ -1314,4 +1359,4 @@ function getCompat(model) {
+@@ -1315,4 +1360,4 @@ function getCompat(model) {
          vllmPriority: model.compat.vllmPriority,
      };
  }
@@ -502,10 +503,11 @@ index 78abc6e..e522f2a 100644
      return stream;
  };
 diff --git a/dist/api/simple-options.js b/dist/api/simple-options.js
-index a119bf9..aadba47 100644
+index a119bf9..1e4f765 100644
 --- a/dist/api/simple-options.js
 +++ b/dist/api/simple-options.js
-@@ -31,15 +31,20 @@
+@@ -30,16 +30,21 @@ export function resolveSamplingParams(model, thinkingLevel, requestParams) {
+ }
  export function buildBaseOptions(model, context, options, apiKey) {
      const samplingParams = resolveSamplingParams(model, options?.reasoning ?? "off", options?.samplingParams);
 +    const maxTokens = options?.maxTokens ?? (model.maxTokens > 0 ? model.maxTokens : undefined);
@@ -528,10 +530,10 @@ index a119bf9..aadba47 100644
          disableContinuation: options?.disableContinuation,
          headers: options?.headers,
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 5d104ef..b0a0ff5 100644
+index 961e6f7..2ba5396 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -36,4 +36,5 @@ export * from "./utils/transcript.ts";
+@@ -37,4 +37,5 @@ export * from "./utils/transcript.ts";
  export { uuidv7 } from "./utils/uuid.ts";
  export * from "./utils/validation.ts";
  export { PI_AI_VERSION } from "./utils/version.ts";
@@ -550,10 +552,10 @@ index a45b616..ea4a06b 100644
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/dist/models.js b/dist/models.js
-index 4738726..7406e06 100644
+index 43d6838..3d4296e 100644
 --- a/dist/models.js
 +++ b/dist/models.js
-@@ -713,7 +713,7 @@ export function calculateCost(model, usage) {
+@@ -733,7 +733,7 @@ export function calculateCost(model, usage) {
      usage.cost.totalFromProvider = false;
      return usage.cost;
  }
@@ -562,7 +564,7 @@ index 4738726..7406e06 100644
  export function getSupportedThinkingLevels(model) {
      if (!model.reasoning)
          return ["off"];
-@@ -721,7 +721,7 @@ export function getSupportedThinkingLevels(model) {
+@@ -741,7 +741,7 @@ export function getSupportedThinkingLevels(model) {
          const mapped = model.thinkingLevelMap?.[level];
          if (mapped === null)
              return false;
@@ -659,10 +661,10 @@ index f83eee5..4d9cb2a 100644
      description: "Provider value sent for each thinking level. A string is sent to the provider; null hides the level. Levels left out use the provider's default value for off through high; xhigh and max are opt-in and only offered when mapped to a string.",
  });
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index da7e14b..a0db8ae 100644
+index b09fa45..7d044c9 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -106,7 +106,10 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
+@@ -107,7 +107,10 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
       */
      maxRetryDelayMs?: number;
  }
@@ -673,7 +675,7 @@ index da7e14b..a0db8ae 100644
      /**
       * Optional callback invoked after each HTTP response is received, including error responses and
       * responses to retried attempts. Successful responses are reported before their body stream is consumed.
-@@ -139,6 +142,12 @@ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
+@@ -140,6 +143,12 @@ export interface StreamOptions extends ProviderRequestOptions<Model<Api>> {
       * Default: "short".
       */
      cacheRetention?: CacheRetention;
@@ -686,7 +688,7 @@ index da7e14b..a0db8ae 100644
      /**
       * Optional session identifier for providers that support session-based caching.
       * Providers can use this to enable prompt caching, request routing, or other
-@@ -370,7 +379,18 @@ export interface DeferredHandle {
+@@ -376,7 +385,18 @@ export interface DeferredHandle {
   * accept system messages mid-conversation send each one in place; other providers
   * rebuild the leading system message from the replayed state.
   */
@@ -705,7 +707,7 @@ index da7e14b..a0db8ae 100644
      role: "system";
      /** Instruction text. On the leading message this is the base prompt; later, additional instructions. */
      content: string | TextContent[];
-@@ -426,6 +446,12 @@ export interface AssistantMessage {
+@@ -432,6 +452,12 @@ export interface AssistantMessage {
  }
  /** A tool call that another tool made while it ran, for example from a codemode script. */
  export interface NestedToolCallRecord {
@@ -718,7 +720,7 @@ index da7e14b..a0db8ae 100644
      id: string;
      name: string;
      /** Omitted when over the size limits; `argumentsBytes` then gives their size. */
-@@ -438,10 +464,12 @@ export interface NestedToolCallRecord {
+@@ -444,10 +470,12 @@ export interface NestedToolCallRecord {
      /** Error text, truncated. */
      error?: string;
  }
@@ -733,7 +735,7 @@ index da7e14b..a0db8ae 100644
      complete: boolean;
  }
  export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails> extends true ? {
-@@ -450,6 +478,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
+@@ -456,6 +484,8 @@ export type ToolResultMessage<TDetails = JsonValue> = IsJsonCompatible<TDetails>
      toolName: string;
      content: (TextContent | ImageContent)[];
      details?: JsonRepresentation<TDetails>;

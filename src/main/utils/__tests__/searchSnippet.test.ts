@@ -33,6 +33,46 @@ describe('searchSnippet', () => {
     }
   )
 
+  it('preserves code inside formatted prose without exposing the link destination', () => {
+    expect(stripMarkdownFormatting('**See** [`List<Order>`](https://example.com) and `unit * count * tax`.')).toBe(
+      'See List<Order> and unit * count * tax.'
+    )
+  })
+
+  it('keeps inline code searchable after an escaped backtick', () => {
+    const text = 'Use \\` to show a backtick, then `<MCV_EscapedBeforeWidget />`.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use \\` to show a backtick, then <MCV_EscapedBeforeWidget />.')
+    expect(buildSearchSnippet(text, ['MCV_EscapedBeforeWidget'], 'substring')).toContain('<MCV_EscapedBeforeWidget />')
+  })
+
+  it('keeps markup literal inside tilde fences and strips tags in prose', () => {
+    const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
+    expect(
+      stripMarkdownFormatting(text)
+        .trim()
+        .split(/\s*\n\s*/)
+    ).toEqual(['<input name="address">', 'Name'])
+  })
+
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
+  })
+
+  it('preserves literal markers and backticks in a multi-backtick span', () => {
+    expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
+  })
+
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
 

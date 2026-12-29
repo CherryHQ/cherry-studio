@@ -135,6 +135,17 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://pass.wafer.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `GLM-5.3`、`Kimi-K3.1-Pro`、`DeepSeek-V4.1-Flash` 等模型 ID。实时模型列表可查看 [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models)，模型说明见 [Wafer 文档](https://docs.wafer.ai/serverless/models)。
 
+## 使用 Router.dog 作为自定义 AI 服务商
+
+[Router.dog](https://router.dog/) 是第三方模型聚合服务，通过兼容 OpenAI 的接口提供多家厂商的模型。
+
+1. **获取 API 密钥：** 登录 [Router.dog](https://router.dog/)，在「API 密钥」页面创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Router.dog`
+   * **API 密钥：** 填入您的 Router.dog API Key。
+   * **端点设置 → OpenAI：** `https://api.router.dog/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-6.2-sol`、`claude-sonnet-5.6`、`deepseek-v4.1-flash` 等模型 ID。完整模型列表与价格可查看 [https://router.dog/pricing](https://router.dog/pricing)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。

@@ -42,16 +42,19 @@ export function entryGuard() {
 
 export type PackageChannel = 'official' | 'community'
 
-export function validateFiles(
+type Manifest = ReturnType<typeof parseOfficialManifest | typeof parseCommunityManifest>
+type ManifestParser<M> = (bytes: Uint8Array, target?: PluginTarget) => M
+
+export function validateFiles<M extends Manifest>(
   files: ReadonlyMap<string, Uint8Array>,
-  target?: PluginTarget,
-  channel: PackageChannel = 'official'
+  parse: ManifestParser<M>,
+  target?: PluginTarget
 ) {
   const raw = files.get(manifestPath)
   if (!raw) throw new Error('Missing plugin.json')
-  const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
   const manifest = parse(raw, target)
-  const { native, workers } = manifest.extension
+  const { native } = manifest.extension
+  const workers = 'workers' in manifest.extension ? manifest.extension.workers : undefined
   const entries = new Set(Object.values(native).flatMap((path) => (path ? [path.slice(2)] : [])))
   for (const slot of ['summary', 'header'] as const) {
     const worker = workers?.[slot]
@@ -83,7 +86,7 @@ export function validateFiles(
   }
   for (const [path, data] of files) {
     if (path.endsWith('.mjs') && !entries.has(path)) throw new Error(`Undeclared entry: ${path}`)
-    if (path.endsWith('.css') && !native.ui) throw new Error('Styles require a UI entry')
+    if (path.endsWith('.css') && !('ui' in native && native.ui)) throw new Error('Unexpected renderer stylesheet')
     if (data.includes(0)) throw new Error('Binary payload is not supported')
     new TextDecoder('utf-8', { fatal: true }).decode(data)
   }
@@ -110,15 +113,20 @@ interface ArchiveOptions {
 }
 
 export function readCommunityArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
-  return readArchive(bytes, options, 'community')
+  return readArchive(bytes, options, parseCommunityManifest, ({ pluginId }) => communityPackage(pluginId))
 }
 
 /** Authenticate supplied integrity before decoding. Local tooling can also inspect unsigned builds. */
 export function readOfficialArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
-  return readArchive(bytes, options, 'official')
+  return readArchive(bytes, options, parseOfficialManifest, npmPackage)
 }
 
-function readArchive(bytes: Uint8Array, options: ArchiveOptions, channel: PackageChannel) {
+function readArchive<M extends Manifest>(
+  bytes: Uint8Array,
+  options: ArchiveOptions,
+  parse: ManifestParser<M>,
+  packageName: (manifest: M) => string
+) {
   if (!bytes.length || bytes.length > maxTarballBytes) throw new Error('Invalid archive length')
   const hash = createHash('sha512').update(bytes).digest()
   const integrity = 'sha512-' + hash.toString('base64')
@@ -157,11 +165,10 @@ function readArchive(bytes: Uint8Array, options: ArchiveOptions, channel: Packag
   const raw = files.get('package.json')
   if (!raw) throw new Error('Missing npm metadata')
   files.delete('package.json')
-  const manifest = validateFiles(files, options.target, channel)
+  const manifest = validateFiles(files, parse, options.target)
   const metadata = readOfficialJson(raw, 4096)
-  const expected = channel === 'community' ? communityPackage(manifest.pluginId) : npmPackage(manifest)
   const result = identity.safeParse(metadata)
-  if (!result.success || result.data.name !== expected || result.data.version !== manifest.version)
+  if (!result.success || result.data.name !== packageName(manifest) || result.data.version !== manifest.version)
     throw new Error('Unexpected npm package identity')
   return { manifest, integrity, digest: hash.toString('hex'), metadata, files: Object.fromEntries(files) }
 }

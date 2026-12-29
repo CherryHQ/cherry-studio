@@ -186,7 +186,11 @@ describe('PluginRegistryService', () => {
       id,
       setup(ctx) {
         ctx.registerSurfaces({
-          declaration: { summary: { id: 'list', label: 'Rows' }, routes: [{ id: 'detail', label: 'Detail' }] },
+          declaration: {
+            summary: { id: 'list', labelKey: 'Rows' },
+            routes: [{ id: 'detail' }],
+            panel: { id: 'page', titleKey: 'Review' }
+          },
           identity: async () => 'alice',
           read
         })

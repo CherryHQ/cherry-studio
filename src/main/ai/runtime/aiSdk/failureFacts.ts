@@ -117,8 +117,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
     'reason' in error &&
     (error.reason === 'model_error' || error.reason === 'model-error')
   ) {
+    const status = extractHttpStatus(error.message)
     const provider = providerFailureFacts(error)
-    if (provider?.reason === 'model' || (provider?.reason === 'quota' && extractHttpStatus(error.message) === 403)) {
+    if (provider?.reason === 'model' || (provider?.reason === 'quota' && (status === 402 || status === 403))) {
       return { ...facts, ...provider }
     }
   }
