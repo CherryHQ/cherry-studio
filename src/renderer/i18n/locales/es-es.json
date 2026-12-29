@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Buscar proyectos",
   "agent.session.workspace_selector.select_failed": "Error al seleccionar la carpeta.",
   "agent.session.workspace_status.inaccessible": "La ruta del espacio de trabajo no es accesible: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "No se puede cambiar de proyecto porque la carpeta del espacio de trabajo predeterminada ya contiene archivos. Mueve o elimina esos archivos primero, o inicia una nueva tarea.",
   "agent.session_delivery.execution_failed": "Error de ejecución",
   "agent.session_delivery.execution_interrupted": "Ejecución interrumpida",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",

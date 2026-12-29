@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Search projects",
   "agent.session.workspace_selector.select_failed": "Failed to select folder.",
   "agent.session.workspace_status.inaccessible": "Workspace path is not accessible: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Cannot switch projects because the default workspace folder already contains files. Move or remove those files first, or start a new task.",
   "agent.session_delivery.execution_failed": "Execution failed",
   "agent.session_delivery.execution_interrupted": "Execution interrupted",
   "agent.session_delivery.from": "From {{agent}} / {{session}}",

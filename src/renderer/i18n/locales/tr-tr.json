@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Projelerde ara",
   "agent.session.workspace_selector.select_failed": "Klasör seçilemedi.",
   "agent.session.workspace_status.inaccessible": "Çalışma alanı yoluna erişilemiyor: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Varsayılan çalışma alanı klasörü zaten dosya içerdiği için proje değiştirilemiyor. Önce bu dosyaları taşıyın veya silin ya da yeni bir görev başlatın.",
   "agent.session_delivery.execution_failed": "Yürütme başarısız",
   "agent.session_delivery.execution_interrupted": "Yürütme kesildi",
   "agent.session_delivery.from": "Gönderen: {{agent}} / {{session}}",

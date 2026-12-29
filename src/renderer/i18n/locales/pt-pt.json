@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Pesquisar projetos",
   "agent.session.workspace_selector.select_failed": "Falha ao selecionar pasta.",
   "agent.session.workspace_status.inaccessible": "O caminho do workspace não está acessível: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Não é possível mudar de projeto porque a pasta do espaço de trabalho predefinida já contém ficheiros. Mova ou remova esses ficheiros primeiro ou inicie uma nova tarefa.",
   "agent.session_delivery.execution_failed": "Falha na execução",
   "agent.session_delivery.execution_interrupted": "Execução interrompida",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",

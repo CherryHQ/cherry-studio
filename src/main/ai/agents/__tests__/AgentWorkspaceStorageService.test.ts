@@ -9,6 +9,7 @@ import { create } from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
@@ -550,5 +551,109 @@ describe(`workspace storage protocol (${process.platform})`, () => {
         }
       }
     )
+
+    it('succeeds when a descendant subdirectory is registered as a user workspace while keeping archive and purge blocked', async () => {
+      const nested = path.join(workspace.path, 'project')
+      await mkdir(nested, { recursive: true })
+      await writeFile(path.join(nested, 'keep.txt'), 'user work')
+      agentWorkspaceService.findOrCreateByPath(nested)
+
+      await expect(service.ensureActiveSystemWorkspace(workspace)).resolves.toBeUndefined()
+      expect(await readFile(path.join(nested, 'keep.txt'), 'utf8')).toBe('user work')
+      expect(await service.archiveWorkspace(workspace, quiesce)).toBe('blocked')
+      expect(await service.purgeWorkspace(workspace, quiesce)).toBe(false)
+      expect(await readFile(path.join(nested, 'keep.txt'), 'utf8')).toBe('user work')
+    })
+  })
+
+  describe('hasSystemWorkspaceUserContentsSync', () => {
+    it('returns false for missing, empty, or OS-metadata-only directories', async () => {
+      const missing = path.join(root, '2026-10-14', 'missing-session')
+      expect(service.hasSystemWorkspaceUserContentsSync(missing)).toBe(false)
+
+      const empty = path.join(root, '2026-10-14', 'empty-session')
+      await mkdir(empty, { recursive: true })
+      expect(service.hasSystemWorkspaceUserContentsSync(empty)).toBe(false)
+
+      for (const metadata of ['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']) {
+        await writeFile(path.join(empty, metadata), '')
+      }
+      expect(service.hasSystemWorkspaceUserContentsSync(empty)).toBe(false)
+    })
+
+    it('returns true for normal files, hidden files, subdirectories, or storage sidecars', async () => {
+      const dir = path.join(root, '2026-10-14', 'content-session')
+      await mkdir(dir, { recursive: true })
+
+      await writeFile(path.join(dir, 'important.pdf'), 'pdf')
+      expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
+      await rm(path.join(dir, 'important.pdf'))
+
+      await writeFile(path.join(dir, '.env'), 'SECRET=1')
+      expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
+      await rm(path.join(dir, '.env'))
+
+      await mkdir(path.join(dir, 'subdir'))
+      expect(service.hasSystemWorkspaceUserContentsSync(dir)).toBe(true)
+      await rm(path.join(dir, 'subdir'), { recursive: true })
+
+      const sidecarOnly = path.join(root, '2026-10-14', 'sidecar-only')
+      await writeFile(`${sidecarOnly}.tar.gz`, 'archive')
+      expect(service.hasSystemWorkspaceUserContentsSync(sidecarOnly)).toBe(true)
+      await rm(`${sidecarOnly}.tar.gz`)
+
+      await writeFile(`${sidecarOnly}.storage.json`, '{}')
+      expect(service.hasSystemWorkspaceUserContentsSync(sidecarOnly)).toBe(true)
+    })
+
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX directory permissions.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'fails closed when the directory cannot be read',
+      async () => {
+        const unreadable = path.join(root, '2026-10-14', 'unreadable')
+        await mkdir(unreadable, { recursive: true })
+        await chmod(unreadable, 0o000)
+        try {
+          expect(service.hasSystemWorkspaceUserContentsSync(unreadable)).toBe(true)
+        } finally {
+          await chmod(unreadable, 0o755)
+        }
+      }
+    )
+  })
+
+  describe('isHealthyActiveSystemWorkspace', () => {
+    it('returns true only for an unblocked real directory under the managed root without storage sidecars', async () => {
+      expect(await service.isHealthyActiveSystemWorkspace(workspace.path)).toBe(true)
+
+      service.blockRelocation(workspace.path)
+      expect(await service.isHealthyActiveSystemWorkspace(workspace.path)).toBe(false)
+      service.completeRelocation(workspace.path, workspace.path)
+
+      const outside = path.join(path.dirname(root), `outside-health-${Date.now()}`)
+      expect(await service.isHealthyActiveSystemWorkspace(outside)).toBe(false)
+
+      await writeFile(`${workspace.path}.storage.json`, '{}')
+      expect(await service.isHealthyActiveSystemWorkspace(workspace.path)).toBe(false)
+      await rm(`${workspace.path}.storage.json`)
+
+      await writeFile(`${workspace.path}.tar.gz`, 'archive')
+      expect(await service.isHealthyActiveSystemWorkspace(workspace.path)).toBe(false)
+      await rm(`${workspace.path}.tar.gz`)
+
+      await rm(workspace.path, { recursive: true, force: true })
+      expect(await service.isHealthyActiveSystemWorkspace(workspace.path)).toBe(false)
+    })
+
+    it('returns false when the workspace path traverses a symlink', async () => {
+      const outside = await mkdtemp(path.join(os.tmpdir(), 'workspace-health-outside-'))
+      try {
+        const link = path.join(root, 'linked-health')
+        await symlink(outside, link, 'junction')
+        expect(await service.isHealthyActiveSystemWorkspace(path.join(link, 'session'))).toBe(false)
+      } finally {
+        await rm(outside, { recursive: true, force: true })
+      }
+    })
   })
 })

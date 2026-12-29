@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "ค้นหาโปรเจกต์",
   "agent.session.workspace_selector.select_failed": "ไม่สามารถเลือกโฟลเดอร์ได้",
   "agent.session.workspace_status.inaccessible": "ไม่สามารถเข้าถึงเส้นทางเวิร์กสเปซ: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "ไม่สามารถสลับโปรเจกต์ได้เนื่องจากโฟลเดอร์พื้นที่ทำงานเริ่มต้นมีไฟล์อยู่แล้ว โปรดย้ายหรือลบไฟล์เหล่านั้นก่อน หรือเริ่มงานใหม่",
   "agent.session_delivery.execution_failed": "ดำเนินการไม่สำเร็จ",
   "agent.session_delivery.execution_interrupted": "การดำเนินการถูกขัดจังหวะ",
   "agent.session_delivery.from": "จาก {{agent}} / {{session}}",

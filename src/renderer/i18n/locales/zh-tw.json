@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "搜尋專案",
   "agent.session.workspace_selector.select_failed": "選擇資料夾失敗。",
   "agent.session.workspace_status.inaccessible": "工作區路徑無法存取：{{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "無法切換專案，因為預設工作區資料夾中已包含檔案。請先移走或刪除這些檔案，或建立新工作。",
   "agent.session_delivery.execution_failed": "執行失敗",
   "agent.session_delivery.execution_interrupted": "執行中斷",
   "agent.session_delivery.from": "來自 {{agent}} / {{session}}",

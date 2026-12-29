@@ -564,6 +564,7 @@
   "agent.session.workspace_selector.search_placeholder": "Szukaj projektów",
   "agent.session.workspace_selector.select_failed": "Nie udało się wybrać folderu.",
   "agent.session.workspace_status.inaccessible": "Ścieżka obszaru roboczego jest niedostępna: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Nie można przełączyć projektu, ponieważ domyślny folder przestrzeni roboczej zawiera już pliki. Najpierw przenieś lub usuń te pliki albo rozpocznij nowe zadanie.",
   "agent.session_delivery.execution_failed": "Wykonanie nie powiodło się",
   "agent.session_delivery.execution_interrupted": "Wykonanie przerwane",
   "agent.session_delivery.from": "Od {{agent}} / {{session}}",

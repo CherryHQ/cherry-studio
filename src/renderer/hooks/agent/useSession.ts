@@ -43,6 +43,7 @@ import type {
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { ConversationListSort } from '@shared/data/types/conversationList'
 import type { Pin } from '@shared/data/types/pin'
+import { isAgentSessionWorkspaceNotEmptyError } from '@shared/ipc/errors/ai'
 
 const DEFAULT_SESSION_PAGE_SIZE = 20
 const SESSION_PINS_QUERY = { entityType: 'session' } as const
@@ -598,7 +599,10 @@ export const useUpdateSession = () => {
         await invalidate(['/agent-sessions', `/agent-sessions/${id}`, '/agent-workspaces'])
         return session
       } catch (error) {
-        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        const description = isAgentSessionWorkspaceNotEmptyError(error)
+          ? t('agent.session.workspace_switch.non_empty_system_workspace')
+          : getErrorMessage(error)
+        toast.error({ title: t('agent.session.update.error.failed'), description })
         return undefined
       }
     },

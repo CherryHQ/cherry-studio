@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Hledat projekty",
   "agent.session.workspace_selector.select_failed": "Nepodařilo se vybrat složku.",
   "agent.session.workspace_status.inaccessible": "Cesta pracovního prostoru není dostupná: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Nelze přepnout projekt, protože výchozí složka pracovního prostoru již obsahuje soubory. Nejprve tyto soubory přesuňte nebo odstraňte, nebo začněte novou úlohu.",
   "agent.session_delivery.execution_failed": "Spuštění selhalo",
   "agent.session_delivery.execution_interrupted": "Spuštění přerušeno",
   "agent.session_delivery.from": "Od {{agent}} / {{session}}",

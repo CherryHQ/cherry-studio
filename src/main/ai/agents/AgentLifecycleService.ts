@@ -66,6 +66,13 @@ export class AgentSessionArchiveBusyError extends Error {
   }
 }
 
+export class AgentSessionWorkspaceNotEmptyError extends Error {
+  constructor() {
+    super('Cannot switch projects because the default workspace folder already contains files')
+    this.name = 'AgentSessionWorkspaceNotEmptyError'
+  }
+}
+
 export class AgentLifecyclePausedError extends Error {
   constructor() {
     super('Agent lifecycle writes are paused')
@@ -421,11 +428,25 @@ export class AgentLifecycleService extends BaseService {
             : current.workspace.type === 'user' && current.workspaceId === source.workspaceId
         agentSessionService.assertWorkspaceChangeAllowed(id)
         if (unchanged) return current
-        const updated = await application
-          .get('AgentSessionRuntimeService')
-          .changeWorkspace(id, () =>
-            application.get('TerminalService').changeWorkspace(id, () => agentSessionService.setWorkspace(id, source))
-          )
+        const assertSystemWorkspaceSwitchable = () => {
+          if (current.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM || source.type !== AGENT_WORKSPACE_TYPE.USER) {
+            return
+          }
+          const workspaceSessionIds = agentSessionService.listIdsByWorkspace(current.workspaceId)
+          if (!workspaceSessionIds.every((sid) => sid === id)) return
+          if (
+            application.get('AgentWorkspaceStorageService').hasSystemWorkspaceUserContentsSync(current.workspace.path)
+          ) {
+            throw new AgentSessionWorkspaceNotEmptyError()
+          }
+        }
+        assertSystemWorkspaceSwitchable()
+        const updated = await application.get('AgentSessionRuntimeService').changeWorkspace(id, () =>
+          application.get('TerminalService').changeWorkspace(id, () => {
+            assertSystemWorkspaceSwitchable()
+            return agentSessionService.setWorkspace(id, source)
+          })
+        )
         if (!hasPendingRestore() && !updated.environment && updated.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
           try {
             await application.get('AgentWorkspaceStorageService').ensureActiveSystemWorkspace({
@@ -537,7 +558,10 @@ export class AgentLifecycleService extends BaseService {
     if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
     await this.runOperation('reconcile-active-system-workspaces', async () => {
       if (signal?.aborted || hasPendingRestore()) return
-      for (const { id } of agentSessionService.listSystemWorkspaceSessions()) {
+      const candidates = agentSessionService
+        .listSystemWorkspaceSessions()
+        .filter((workspace) => workspace.deletedAt === null || workspace.sharedWithLiveSession)
+      for (const { id } of candidates) {
         if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
         await this.sessionLocks.runExclusive(id, async () => {
           if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
@@ -546,6 +570,7 @@ export class AgentLifecycleService extends BaseService {
             if (!active) continue
             try {
               const storage = application.get('AgentWorkspaceStorageService')
+              if (await storage.isHealthyActiveSystemWorkspace(workspace.path)) continue
               await storage.reconcileWorkspace(workspace, 'active', this.quiesceWorkspace)
               if (!storage.isRelocationBlocked(workspace.path)) {
                 await storage.ensureActiveSystemWorkspace(workspace)
@@ -573,6 +598,7 @@ export class AgentLifecycleService extends BaseService {
             const active = workspace.deletedAt === null || workspace.sharedWithLiveSession
             try {
               const storage = application.get('AgentWorkspaceStorageService')
+              if (active && (await storage.isHealthyActiveSystemWorkspace(workspace.path))) continue
               await storage.reconcileWorkspace(
                 workspace,
                 active ? 'active' : 'archived',

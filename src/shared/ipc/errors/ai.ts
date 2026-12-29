@@ -29,6 +29,8 @@ export const aiErrorCodes = {
   AI_AGENT_WORKSPACE_NOT_FOUND: 'AI_AGENT_WORKSPACE_NOT_FOUND',
   /** Preparing or verifying a session's managed system workspace directory failed. */
   AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE: 'AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE',
+  /** Switching a session off its unshared system workspace was rejected because the folder already contains files. */
+  AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY: 'AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY',
   /** Creating an empty project targeted a folder path that already exists on disk. */
   AI_AGENT_WORKSPACE_ALREADY_EXISTS: 'AI_AGENT_WORKSPACE_ALREADY_EXISTS',
   /** Git initialization was requested when no usable Git executable was detected. */
@@ -98,6 +100,10 @@ export function isAgentWorkspaceNotFoundError(e: unknown): e is IpcError {
 
 export function isAgentSessionWorkspaceUnavailableError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE
+}
+
+export function isAgentSessionWorkspaceNotEmptyError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY
 }
 
 export function isAgentSessionArchiveBusyError(e: unknown): e is IpcError {

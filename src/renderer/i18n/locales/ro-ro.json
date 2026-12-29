@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Caută proiecte",
   "agent.session.workspace_selector.select_failed": "Nu s-a reușit selectarea directorului.",
   "agent.session.workspace_status.inaccessible": "Calea către spațiul de lucru nu este accesibilă: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Nu se poate schimba proiectul deoarece folderul implicit al spațiului de lucru conține deja fișiere. Mutați sau eliminați mai întâi acele fișiere sau începeți o activitate nouă.",
   "agent.session_delivery.execution_failed": "Execuție eșuată",
   "agent.session_delivery.execution_interrupted": "Execuție întreruptă",
   "agent.session_delivery.from": "De la {{agent}} / {{session}}",

@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Cerca progetti",
   "agent.session.workspace_selector.select_failed": "Impossibile selezionare la cartella.",
   "agent.session.workspace_status.inaccessible": "Il percorso dell'area di lavoro non è accessibile: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Impossibile cambiare progetto perché la cartella dell'area di lavoro predefinita contiene già dei file. Sposta o rimuovi prima quei file oppure avvia una nuova attività.",
   "agent.session_delivery.execution_failed": "Esecuzione non riuscita",
   "agent.session_delivery.execution_interrupted": "Esecuzione interrotta",
   "agent.session_delivery.from": "Da {{agent}} / {{session}}",

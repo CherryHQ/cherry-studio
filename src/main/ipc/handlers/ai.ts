@@ -12,7 +12,11 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
-import { AgentLifecyclePausedError, AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import {
+  AgentLifecyclePausedError,
+  AgentSessionArchiveBusyError,
+  AgentSessionWorkspaceNotEmptyError
+} from '@main/ai/agents/AgentLifecycleService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
@@ -520,6 +524,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
       )
     } catch (error) {
+      if (error instanceof AgentSessionWorkspaceNotEmptyError)
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY, error.message)
       if (isDataApiResourceNotFoundError(error, 'Workspace'))
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
       if (isDataApiResourceNotFoundError(error, 'Session'))

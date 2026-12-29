@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "Tìm kiếm dự án",
   "agent.session.workspace_selector.select_failed": "Không thể chọn thư mục.",
   "agent.session.workspace_status.inaccessible": "Đường dẫn không gian làm việc không thể truy cập: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "Không thể chuyển đổi dự án vì thư mục không gian làm việc mặc định đã chứa tệp. Hãy di chuyển hoặc xóa các tệp đó trước, hoặc bắt đầu một tác vụ mới.",
   "agent.session_delivery.execution_failed": "Thực thi thất bại",
   "agent.session_delivery.execution_interrupted": "Thực thi bị gián đoạn",
   "agent.session_delivery.from": "Từ {{agent}} / {{session}}",

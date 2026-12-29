@@ -540,6 +540,7 @@
   "agent.session.workspace_selector.search_placeholder": "프로젝트 검색",
   "agent.session.workspace_selector.select_failed": "폴더를 선택하지 못했습니다.",
   "agent.session.workspace_status.inaccessible": "워크스페이스 경로에 접근할 수 없습니다: {{path}}",
+  "agent.session.workspace_switch.non_empty_system_workspace": "기본 작업 공간 폴더에 이미 파일이 있어 프로젝트를 전환할 수 없습니다. 먼저 해당 파일을 이동하거나 삭제하거나 새 작업을 시작하세요.",
   "agent.session_delivery.execution_failed": "실행 실패",
   "agent.session_delivery.execution_interrupted": "실행 중단됨",
   "agent.session_delivery.from": "{{agent}} / {{session}}에서",

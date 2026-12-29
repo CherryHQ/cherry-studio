@@ -6,7 +6,11 @@ import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkServ
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
-import { AgentLifecyclePausedError, AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import {
+  AgentLifecyclePausedError,
+  AgentSessionArchiveBusyError,
+  AgentSessionWorkspaceNotEmptyError
+} from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
@@ -71,6 +75,11 @@ vi.mock('@main/ai/agents/AgentLifecycleService', () => ({
     constructor(readonly sessionIds: string[]) {
       super('Agent Sessions are busy')
     }
+  },
+  AgentSessionWorkspaceNotEmptyError: class AgentSessionWorkspaceNotEmptyError extends Error {
+    constructor() {
+      super('Cannot switch projects because the default workspace folder already contains files')
+    }
   }
 }))
 
@@ -120,6 +129,7 @@ const agentLifecycleService = {
   deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
   openSessionWorkspace: vi.fn(),
+  setSessionWorkspace: vi.fn(),
   reassignSession: vi.fn(),
   restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
@@ -1062,6 +1072,19 @@ describe('aiHandlers — agent sessions & tasks', () => {
     ).rejects.toBe(unavailable)
 
     expect(warn).toHaveBeenCalledTimes(4)
+  })
+
+  it('workspace.set maps AgentSessionWorkspaceNotEmptyError to AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY', async () => {
+    agentLifecycleService.setSessionWorkspace.mockRejectedValueOnce(new AgentSessionWorkspaceNotEmptyError())
+
+    await expect(
+      aiHandlers['ai.agent.session.workspace.set'](
+        { sessionId: 's1', workspace: { type: 'user', workspaceId: 'w1' } },
+        ctx
+      )
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY
+    })
   })
 
   it('respond_tool_approval delegates to AiService with the resolved sender WebContents', async () => {
