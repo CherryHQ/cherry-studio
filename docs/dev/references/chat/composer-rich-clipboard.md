@@ -15,7 +15,7 @@ composer.
 ## Goals
 
 - Preserve composer tokens across internal copy/paste for `skill`, `file`,
-  `command`, `knowledge`, `reference`, `quote`, and `promptVariable` content.
+  `command`, `knowledge`, `reference`, `quote`, `reply`, and `promptVariable` content.
 - Keep regular clipboard behavior useful outside Cherry Studio through
   `text/plain` and `text/html`.
 - Never expose unsanitized token JSON, parseable composer token metadata in
@@ -75,8 +75,8 @@ copy (after line-ending normalization) restores from there. Alternatives were
 rejected: reading the system clipboard on paste makes every external paste async
 and reads unrelated clipboard data; writing through a synthetic copy event needs
 the deprecated `execCommand`; fingerprinting `text/html` leaks an origin marker.
-The accepted cost is that `quote` and `promptVariable` tokens from message
-copies lose token identity after an app restart or in another Cherry Studio
+The accepted cost is that `quote`, `reply`, and `promptVariable` tokens from
+message copies lose token identity after an app restart or in another Cherry Studio
 instance; `skill` and `knowledge` tokens still restore through plain text
 markers.
 
@@ -98,7 +98,7 @@ markers.
 - Path-derived file token ids are never written to the clipboard. If the current
   renderer session has the original file metadata, the token may still be
   restored through a handle.
-- `quote` and `promptVariable` tokens are restored from sanitized token fields. The private fragment retains a quote’s source message ID when the same renderer session restores it.
+- `quote`, `reply`, and `promptVariable` tokens are restored from sanitized token fields. The private fragment retains a quote or reply's source message ID when the same renderer session restores it.
 - Unsupported, unsafe, or unresolved token segments fall back to their visible
   text.
 - A fragment is restored only from the paste event's clipboard data or from the

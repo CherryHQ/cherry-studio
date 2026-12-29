@@ -479,6 +479,31 @@ describe('McpSettings', () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
+  it('disables activation while the parent plugin is off and unlocks it after the parent is enabled', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'managed',
+      name: 'Managed',
+      type: 'stdio',
+      command: 'node',
+      installSource: 'plugin',
+      sourcePluginId: 'acme-tools',
+      sourcePluginEnabled: false,
+      isActive: false
+    }
+    const user = userEvent.setup()
+    const view = render(<McpSettings />)
+    const toggle = screen.getByRole('switch')
+    expect(toggle).toBeDisabled()
+    await user.click(toggle)
+    expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+    currentServer = { ...currentServer, sourcePluginEnabled: true }
+    view.rerender(<McpSettings />)
+    expect(toggle).toBeEnabled()
+    await user.click(toggle)
+    await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } }))
+  })
+
   it('does not start a managed server if the parent still gates activation after PATCH', async () => {
     currentSearch = {}
     currentServer = {
@@ -696,4 +721,194 @@ describe('McpSettings', () => {
     expect(await screen.findByText('resource_v2')).toBeInTheDocument()
     expect(screen.queryByText('resource_v1')).not.toBeInTheDocument()
   })
+
+  it.each(['tab', 'activation'])('keeps resources when templates fail during %s loading', async (entry) => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isActive: entry === 'tab', isTrusted: true }
+    mocks.runtimeStatus = { state: entry === 'tab' ? 'connected' : 'disabled' }
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve('11.0.0')
+      if (channel === 'mcp.server.list_resources') {
+        return Promise.resolve([
+          { uri: 'docs://guide', name: 'Available guide', serverId: currentServer.id, serverName: currentServer.name }
+        ])
+      }
+      if (channel === 'mcp.server.list_resource_templates') return Promise.reject(new Error('Template query failed'))
+      return Promise.resolve([])
+    })
+    const user = userEvent.setup()
+    const { rerender } = render(<McpSettings />)
+    if (entry === 'activation') {
+      await user.click(screen.getByRole('switch'))
+      await waitFor(() => expect(mocks.updateMcpServer).toHaveBeenCalledWith({ body: { isActive: true } }))
+      await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled())
+      currentServer = { ...currentServer, isActive: true }
+      mocks.runtimeStatus = { state: 'connected' }
+      rerender(<McpSettings />)
+    }
+    await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+    expect(await screen.findByText('Available guide')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'settings.mcp.templates.title' })).not.toBeInTheDocument()
+    expect(mocks.popupError).not.toHaveBeenCalled()
+  })
+
+  it.each(['tab', 'activation'])(
+    'retries templates after a transient %s failure when returning to Resources',
+    async (entry) => {
+      currentSearch = {}
+      currentServer = { ...currentServer, isActive: entry === 'tab', isTrusted: true }
+      mocks.runtimeStatus = { state: entry === 'tab' ? 'connected' : 'disabled' }
+      let failing = true
+      mocks.request.mockImplementation((channel: string) => {
+        if (channel === 'mcp.server.get_version') return Promise.resolve('11.0.0')
+        if (channel === 'mcp.server.list_resources')
+          return Promise.resolve([
+            { uri: 'docs://guide', name: 'Guide', serverId: currentServer.id, serverName: currentServer.name }
+          ])
+        if (channel === 'mcp.server.list_resource_templates')
+          return failing
+            ? Promise.reject(new Error('Temporary template failure'))
+            : Promise.resolve([
+                {
+                  name: 'Recovered template',
+                  uriTemplate: 'docs://{id}',
+                  serverId: currentServer.id,
+                  serverName: currentServer.name
+                }
+              ])
+        return Promise.resolve([])
+      })
+      const user = userEvent.setup()
+      const { rerender } = render(<McpSettings />)
+      if (entry === 'activation') {
+        await user.click(screen.getByRole('switch'))
+        await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled())
+        currentServer = { ...currentServer, isActive: true }
+        mocks.runtimeStatus = { state: 'connected' }
+        rerender(<McpSettings />)
+      }
+      await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+      expect(await screen.findByText('Guide')).toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Logs' }))
+      failing = false
+      await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
+      expect(await screen.findByRole('heading', { name: 'Recovered template' })).toBeInTheDocument()
+      expect(screen.getByText('Guide')).toBeInTheDocument()
+    }
+  )
+
+  it('replaces resources after restart despite template failure and still clears a failed resource catalog', async () => {
+    currentSearch = {}
+    currentServer = { ...currentServer, isActive: true }
+    mocks.runtimeStatus = { state: 'connected' }
+    let revision = 1
+    let templateFailure = false
+    let resourceFailure = false
+    mocks.request.mockImplementation((channel: string) => {
+      if (channel === 'mcp.server.get_version') return Promise.resolve('11.0.0')
+      if (channel === 'mcp.server.list_resources') {
+        return resourceFailure
+          ? Promise.reject(new Error('Resource query failed'))
+          : Promise.resolve([
+              {
+                uri: `docs://guide/${revision}`,
+                name: `Guide revision ${revision}`,
+                serverId: currentServer.id,
+                serverName: currentServer.name
+              }
+            ])
+      }
+      if (channel === 'mcp.server.list_resource_templates') {
+        return templateFailure
+          ? Promise.reject(new Error('Template query failed'))
+          : Promise.resolve([
+              {
+                uriTemplate: 'docs://{id}',
+                name: 'Document template',
+                serverId: currentServer.id,
+                serverName: currentServer.name
+              }
+            ])
+      }
+      return Promise.resolve([])
+    })
+    const user = userEvent.setup()
+    render(<McpSettings />)
+    await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.resources' }))
+    expect(await screen.findByText('Guide revision 1')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Document template' })).toBeInTheDocument()
+
+    const catalogListener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+    revision = 2
+    templateFailure = true
+    act(() => catalogListener?.({ serverId: currentServer.id, kind: 'resources' }))
+    expect(await screen.findByText('Guide revision 2')).toBeInTheDocument()
+    expect(screen.queryByText('Guide revision 1')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Document template' })).not.toBeInTheDocument()
+
+    resourceFailure = true
+    templateFailure = false
+    act(() => catalogListener?.({ serverId: currentServer.id, kind: 'resources' }))
+    await waitFor(() => expect(screen.queryByText('Guide revision 2')).not.toBeInTheDocument())
+    expect(screen.queryByRole('heading', { name: 'Document template' })).not.toBeInTheDocument()
+  })
+
+  it.each(['success', 'failure'])(
+    'ignores a stale resource/template %s after a newer catalog arrives',
+    async (outcome) => {
+      currentSearch = {}
+      currentServer = { ...currentServer, isActive: true }
+      mocks.runtimeStatus = { state: 'connected' }
+      const resources = Promise.withResolvers<unknown[]>()
+      const templates = Promise.withResolvers<unknown[]>()
+      let latest = false
+      mocks.request.mockImplementation((channel: string) => {
+        if (channel === 'mcp.server.get_version') return Promise.resolve('11.0.0')
+        if (channel === 'mcp.server.list_resources')
+          return latest
+            ? Promise.resolve([
+                { uri: 'docs://new', name: 'Newest guide', serverId: currentServer.id, serverName: currentServer.name }
+              ])
+            : resources.promise
+        if (channel === 'mcp.server.list_resource_templates')
+          return latest
+            ? Promise.resolve([
+                {
+                  uriTemplate: 'docs://new/{id}',
+                  name: 'Newest template',
+                  serverId: currentServer.id,
+                  serverName: currentServer.name
+                }
+              ])
+            : templates.promise
+        return Promise.resolve([])
+      })
+      const user = userEvent.setup()
+      render(<McpSettings />)
+      await user.click(screen.getByRole('radio', { name: 'settings.mcp.tabs.resources' }))
+      latest = true
+      const catalogListener = mocks.on.mock.calls.find(([event]) => event === 'mcp.catalog.changed')?.[1]
+      act(() => catalogListener?.({ serverId: currentServer.id, kind: 'resources' }))
+      expect(await screen.findByText('Newest guide')).toBeInTheDocument()
+      await act(async () => {
+        resources.resolve([
+          { uri: 'docs://old', name: 'Stale guide', serverId: currentServer.id, serverName: currentServer.name }
+        ])
+        if (outcome === 'failure') templates.reject(new Error('Stale template failure'))
+        else
+          templates.resolve([
+            {
+              uriTemplate: 'docs://old/{id}',
+              name: 'Stale template',
+              serverId: currentServer.id,
+              serverName: currentServer.name
+            }
+          ])
+      })
+      expect(screen.getByText('Newest guide')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Newest template' })).toBeInTheDocument()
+      expect(screen.queryByText('Stale guide')).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Stale template' })).not.toBeInTheDocument()
+    }
+  )
 })

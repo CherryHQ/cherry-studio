@@ -20,6 +20,9 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
+import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
+import { resolveTargetAgentRuntime } from '@main/ai/agentSession/sessionTransition'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -33,6 +36,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
+import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { validateEditedInput } from '../../agentSession/editInput'
@@ -42,6 +46,7 @@ import {
 } from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -212,6 +217,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!driver) {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
+    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
+    // Pi's gateway rejects disabled selections. Check before accepting the draft or replacing history.
+    if (agent.type === 'pi-durable' && providerModel) {
+      const { providerId, modelId } = providerModel
+      if (!providerService.getByProviderId(providerId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_PROVIDER_DISABLED')
+      if (!modelService.getByKey(providerId, modelId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_MODEL_DISABLED')
+    }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { useAgentDefaultModel })
 
@@ -233,7 +247,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const uniqueModelId: ExecutionId = providerUniqueModelId ?? `runtime:${agent.id}`
     const localRuntime = agent.localRuntime
-    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
     const modelName =
       providerUniqueModelId && providerModel
         ? providerUniqueModelId === agent.model
@@ -459,11 +472,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       if (ctx?.hasLiveStream) throw new AgentSessionEditError('busy')
       runtime.assertSessionEditable(validated.sessionId)
       await validateEditedInput(validated.userMessageParts)
+      validated.userMessageParts = stripContextHandoffPart(validated.userMessageParts)
       validated.shouldAutoNameInitialTurn = false
+      const editAgent = validated.agentType === 'claude-code' ? agentService.getAgent(validated.agentId) : undefined
+      const claudeConfigDir = editAgent
+        ? ((await resolveTargetAgentRuntime(validated.sessionId, editAgent, { headless: validated.headless }))
+            ?.claudeConfigDir ?? null)
+        : undefined
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
@@ -483,7 +502,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               validated.sessionId,
               validated.userMessageId,
               nativeSessionId,
-              sourceBackendId
+              sourceBackendId,
+              nativeEdit ? undefined : claudeConfigDir
             )
           else if (validated.agentType === 'pi-durable')
             reserved = reserveDurableBranchTx(
@@ -493,6 +513,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeSessionId,
               nativeContextId
             )
+          else if (validated.agentType === 'local')
+            reserved = reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,
@@ -514,7 +536,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    if (
+      application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
+        .busy
+    ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }

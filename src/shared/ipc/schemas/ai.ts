@@ -71,6 +71,11 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import {
+  ContextHandoffAgentSchema,
+  ContextHandoffFromAgentSchema,
+  ContextHandoffModeSchema
+} from '@shared/data/types/uiParts'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
 import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
@@ -326,6 +331,14 @@ const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
 ])
 
 export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
+export const AgentSessionTransitionPreviewSchema = z.strictObject({
+  kind: z.enum(['none', ...ContextHandoffModeSchema.options]),
+  fromAgent: ContextHandoffFromAgentSchema.optional(),
+  toAgent: ContextHandoffAgentSchema.optional(),
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
 
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
@@ -651,7 +664,7 @@ export const aiRequestSchemas = {
     output: LocalAgentUninstallResultSchema
   }),
   'ai.local_agents.version': defineRoute({
-    input: z.object({ presetId: z.string().min(1), latest: z.boolean() }),
+    input: z.object({ presetId: z.string().min(1), latest: z.boolean(), autoUpgrade: z.boolean().optional() }),
     output: z.object({
       current: z.string().optional(),
       latest: z.string().optional(),
@@ -833,7 +846,18 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
-    output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
+    output: z.strictObject({
+      messageId: z.uuid(),
+      version: z.string(),
+      parts: z.array(z.custom<CherryMessagePart>()),
+      replacementScope: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('none') }),
+          z.strictObject({ kind: z.literal('failed_reply'), messageId: z.string().min(1) }),
+          z.strictObject({ kind: z.literal('other') })
+        ])
+        .optional()
+    })
   }),
   'ai.agent.session.change_followups': defineRoute({
     input: z.strictObject({
@@ -970,6 +994,13 @@ export const aiRequestSchemas = {
   'ai.agent.session.open_path': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1), path: z.string().min(1) }),
     output: z.void()
+  }),
+  'ai.agent.session.get_transition_preview': defineRoute({
+    input: z.strictObject({
+      sessionId: z.string().min(1),
+      branchHeadId: z.string().min(1).optional()
+    }),
+    output: AgentSessionTransitionPreviewSchema
   }),
 
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──

@@ -18,6 +18,18 @@ const params = (overrides: Partial<MessageCreateParams>): MessageCreateParams =>
 })
 
 describe('AnthropicMessageConverter.toUIMessages', () => {
+  it('never borrows a missing tool ID from an earlier turn', () => {
+    const request = params({
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: '', name: 'echo', input: {} }] },
+        { role: 'user', content: 'Start over' },
+        { role: 'assistant', content: 'OK' },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: '', content: 'unrelated' }] }
+      ]
+    })
+    expect(() => converter.toUIMessages(request)).toThrow(/tool_result/)
+  })
+
   it('retains Messages JSON schema and PDF documents', async () => {
     const converter = new AnthropicMessageConverter()
     const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }

@@ -10,7 +10,7 @@ import type { RyzenGenerationRequest } from '../../../engines/ryzenHybridBridge/
 import { disposeLlm, llmHandlers } from '../inferenceLlmHandlers'
 
 // A broken, unrelated binding must not prevent a Ryzen session from starting.
-vi.mock('../../../engines/nodeLlamaCpp/executor', () => {
+vi.mock('../../../engines/llamaServer/executor', () => {
   throw new Error('Unexpected llama.cpp executor import')
 })
 
@@ -37,6 +37,15 @@ lines.on('line',line=>{
  if(!detectLoops||stopSequences[0]!=='END'||sampling.seed!==42||sampling.minP!==0.05)process.exit(1)
  if(stopAfterToolCalls!==prompt.includes('<tools>')||thinkingBudget!==(prompt.endsWith('<think>\\n')?(stopAfterToolCalls?1024:4096):0))process.exit(1)
  if(sampling.repeatPenalty!==1.05||sampling.topK!==20||sampling.topP!==0.9||sampling.temperature!==0||sampling.frequencyPenalty!==0.2||sampling.presencePenalty!==0.5)process.exit(1)
+ if(prompt.includes('budget-test')){
+   const thinking=prompt.endsWith('<think>\\n')
+   const prefix=prompt.includes('partial')?'隐私</think>16':''
+   if(!thinking && (maxTokens!==(prefix?904:3976)||prompt.includes('隐私')||prompt.includes('仍在思考')))process.exit(1)
+   const delta=thinking?(prefix||'仍在思考'):prompt.endsWith('16')?'件':'16件'
+   console.log(JSON.stringify({delta}))
+   console.log(JSON.stringify({input:8,generated:thinking?maxTokens:2,length:thinking}))
+   return
+ }
  if(prompt.includes('<tools>')){
    if(!prompt.includes('"name":"get_weather"')||!prompt.includes('<function=get_weather>')||!prompt.includes('<tool_response>')||!prompt.includes('rain'))process.exit(1)
    const pieces=['计划</think>\\n<to','ol_call>\\n<function=get_weather>\\n<parameter=city>\\nParis\\n</parameter>\\n<parameter=days>2</parameter>\\n</function>\\n</tool_call>']
@@ -174,9 +183,55 @@ lines.on('line',line=>{
       { type: 'text', text: '\n' },
       { type: 'tool-call', toolName: 'get_weather', input: '{"city":"Paris","days":2}', toolCallId: expect.any(String) }
     ])
-    expect(emit.mock.calls.flat()).toEqual([
-      { type: 'session_info', session: { engine: input.engine, backend: 'vulkan', placement: 'split' } }
+    const emitted = emit.mock.calls.flat()
+    expect(emitted).toEqual([
+      {
+        type: 'session_info',
+        session: {
+          engine: input.engine,
+          backend: 'vulkan',
+          placement: 'split',
+          loadMs: expect.any(Number),
+          pids: [expect.any(Number)]
+        }
+      }
     ])
+    expect(emitted[0].type === 'session_info' && emitted[0].session.pids?.[0]).not.toBe(process.pid)
+    const budgetRequest = {
+      ...input,
+      runtime: { ...input.runtime, maxContextSize: 8192 },
+      stream: false,
+      maxOutputTokens: 5000,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'budget-test' }] }]
+    } satisfies RyzenGenerationRequest
+    await expect(llmHandlers.generate(budgetRequest, context)).resolves.toMatchObject({
+      content: [
+        { type: 'reasoning', text: '仍在思考' },
+        { type: 'text', text: '16件' }
+      ],
+      finishReason: { unified: 'stop' },
+      usage: { outputTokens: { total: 1026 } }
+    })
+    await expect(llmHandlers.generate({ ...budgetRequest, maxOutputTokens: 512 }, context)).resolves.toMatchObject({
+      content: [{ type: 'reasoning', text: '仍在思考' }],
+      finishReason: { unified: 'length' },
+      usage: { outputTokens: { total: 512 } }
+    })
+    await expect(
+      llmHandlers.generate({ ...budgetRequest, nativeThinkingBudget: true }, context)
+    ).resolves.toMatchObject({
+      finishReason: { unified: 'length' },
+      usage: { outputTokens: { total: 5000 } }
+    })
+    budgetRequest.prompt[0].content[0].text = 'budget-test partial'
+    await expect(llmHandlers.generate({ ...budgetRequest, tools: undefined }, context)).resolves.toMatchObject({
+      content: [
+        { type: 'reasoning', text: '隐私' },
+        { type: 'text', text: '16件' }
+      ],
+      finishReason: { unified: 'stop' },
+      usage: { outputTokens: { total: 4098 } }
+    })
     delete input.tools
     input.placement = { mode: 'gpu' }
     input.prompt[0] = { role: 'user', content: [{ type: 'text', text: 'cut' }] }

@@ -39,6 +39,7 @@ import { deriveModelGroupName } from '@shared/utils/model'
 import {
   isAIGatewayProvider,
   isGeminiProvider,
+  isNewApiProvider,
   isOllamaProvider,
   isSupportedOpenRouterChatModel,
   isVertexProvider,
@@ -59,6 +60,7 @@ import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
+import { parseOpenRouterReasoningMetadata } from './listModels/openRouterReasoning'
 import {
   createVertexModelListRequest,
   DEFAULT_VERTEX_MODEL_PUBLISHERS,
@@ -264,12 +266,12 @@ function readOllamaContextLength(modelInfo: Record<string, unknown> | undefined)
  * alone overruns the window and Ollama truncates the conversation away (#18643). Its own guidance
  * puts agent and coding workloads at 64k+, which only the model's real window can satisfy.
  */
-async function fetchOllamaContextWindow(
+async function fetchOllamaModelDetails(
   baseUrl: string,
   provider: Provider,
   model: string,
   signal?: AbortSignal
-): Promise<number | undefined> {
+): Promise<{ contextWindow?: number; vision?: boolean }> {
   try {
     const { value } = await postJsonToApi({
       url: `${baseUrl}/api/show`,
@@ -283,11 +285,14 @@ async function fetchOllamaContextWindow(
       abortSignal: signal,
       fetch: modelListFetch
     })
-    return readOllamaContextLength(value.model_info)
+    return {
+      contextWindow: readOllamaContextLength(value.model_info),
+      vision: value.capabilities?.includes('vision')
+    }
   } catch (error) {
     // A model that cannot be inspected still belongs in the list; it falls back to the default window.
-    logger.warn('failed to read Ollama context length', { model, error })
-    return undefined
+    logger.warn('failed to read Ollama model details', { model, error })
+    return {}
   }
 }
 
@@ -304,19 +309,19 @@ const ollamaFetcher: ModelFetcher = {
       abortSignal: signal
     })
     const models = dedup(response.models, (m) => m.name)
-    const contextWindows = await Promise.all(
-      models.map((m) => fetchOllamaContextWindow(baseUrl, provider, m.name, signal))
-    )
+    const details = await Promise.all(models.map((m) => fetchOllamaModelDetails(baseUrl, provider, m.name, signal)))
     return listing(
       models.map((m, index) => {
+        const { contextWindow, vision } = details[index]
         const capabilities: Model['capabilities'] = []
         if (m.capabilities?.includes('thinking')) capabilities.push(MODEL_CAPABILITY.REASONING)
         if (m.capabilities?.includes('tools')) capabilities.push(MODEL_CAPABILITY.FUNCTION_CALL)
         if (m.capabilities?.includes('embedding')) capabilities.push(MODEL_CAPABILITY.EMBEDDING)
+        if (vision || m.capabilities?.includes('vision')) capabilities.push(MODEL_CAPABILITY.IMAGE_RECOGNITION)
         return toModel(m.name, provider, {
           ownedBy: 'ollama',
           capabilities,
-          ...(contextWindows[index] ? { contextWindow: contextWindows[index] } : {})
+          ...(contextWindow ? { contextWindow } : {})
         })
       })
     )
@@ -554,7 +559,7 @@ const codexFetcher: ModelFetcher = {
 }
 
 const ovmsFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ovms,
+  match: (p) => matchesPreset(p, SystemProviderIds.ovms),
   fetch: async (provider, signal) => {
     // The servable-status document lives at /v1/config; the provider's chat base URL points at
     // the OpenAI-compatible /v3 namespace, which has no GET /config. Strip whatever version the
@@ -612,7 +617,7 @@ const comfyuiFetcher: ModelFetcher = {
 }
 
 const togetherFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.together,
+  match: (p) => matchesPreset(p, SystemProviderIds.together),
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -664,10 +669,8 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
     values
       .map((value) => {
         const normalized = value.trim().toLowerCase()
-        return (
-          ENDPOINT_TYPE_ALIASES[normalized] ??
-          (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
-        )
+        const alias = Object.hasOwn(ENDPOINT_TYPE_ALIASES, normalized) ? ENDPOINT_TYPE_ALIASES[normalized] : undefined
+        return alias ?? (ENDPOINT_TYPE_VALUES.has(normalized) ? (normalized as EndpointType) : undefined)
       })
       .filter((value): value is EndpointType => Boolean(value)),
     (value) => value
@@ -684,11 +687,7 @@ function normalizeEndpointTypes(values: string[] | undefined): EndpointType[] | 
 }
 
 const newApiFetcher: ModelFetcher = {
-  match: (p) =>
-    p.id === SystemProviderIds['new-api'] ||
-    p.presetProviderId === 'new-api' ||
-    p.id === SystemProviderIds.cherryin ||
-    p.id === SystemProviderIds.aionly,
+  match: isNewApiProvider,
   fetch: async (provider, signal) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const response = await getFromApi({
@@ -747,7 +746,17 @@ const tokenDanceFetcher: ModelFetcher = {
 }
 
 const openRouterFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.openrouter,
+  match: (p) => {
+    if (p.id === SystemProviderIds.openrouter) return true
+    if (p.presetProviderId !== SystemProviderIds.openrouter) return false
+    // Copies inherit registry URLs even when the user points them at a different relay.
+    const urls = p.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
+    const base = formatApiHost(getBaseUrl(p))
+    return (
+      urls?.default === `${base}/models` &&
+      [urls.embedding, urls.image, urls.reranker].every((url) => url?.startsWith(`${base}/`))
+    )
+  },
   fetch: async (provider, signal, options) => {
     const headers = defaultHeaders(provider)
     const modelsApiUrls = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.modelsApiUrls
@@ -812,9 +821,13 @@ const openRouterFetcher: ModelFetcher = {
         // A different OpenRouter endpoint may still list this ID as usable.
         excluded.delete(m.id.trim())
         const imageModel = imageModelsById.get(m.id)
+        // Keep OpenRouter's inline reasoning declaration so registry-missed models retain controls.
+        const openRouterReasoning = imageModel ? undefined : parseOpenRouterReasoningMetadata(m)
         const model = toModel(m.id, provider, {
           name: imageModel?.name ?? m.name,
           ownedBy: m.owned_by,
+          ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+          ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {}),
           ...(imageModel
             ? {
                 capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
@@ -833,7 +846,7 @@ const openRouterFetcher: ModelFetcher = {
 }
 
 const ppioFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.ppio,
+  match: (p) => matchesPreset(p, SystemProviderIds.ppio),
   fetch: async (provider, signal, options) => {
     const baseUrl = formatApiHost(getBaseUrl(provider))
     const headers = defaultHeaders(provider)
@@ -893,7 +906,7 @@ const ppioFetcher: ModelFetcher = {
 }
 
 const aiHubMixFetcher: ModelFetcher = {
-  match: (p) => p.id === SystemProviderIds.aihubmix,
+  match: (p) => matchesPreset(p, SystemProviderIds.aihubmix),
   fetch: async (provider, signal) => {
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider)).replace(/\/v1$/, '')}/api/v1/models`,
@@ -1037,7 +1050,8 @@ const openAIFetcher: ModelFetcher = {
     warnSkippedOpenAIModelEntries(provider.id, response)
     return listing(
       dedup(response.data, (m) => m.id)
-        .filter((m) => isSupportedOpenAIModel(m.id))
+        // The OpenAI preset can point at a compatible host, whose catalog declares outputs too.
+        .filter((m) => isSupportedOpenAIModel(m.id) && !isDecisionOnlyOpenAIModel(m))
         .map((m) => toModel(m.id, provider, { ownedBy: m.owned_by }))
     )
   }
@@ -1094,13 +1108,17 @@ async function listOpenAICompatibleModels(
     provider,
     dedup(response.data, (m) => m.id)
   )
+  const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
-    supported.map((m) =>
-      toModel(m.id, provider, {
+    supported.map((m) => {
+      const openRouterReasoning = isOpenRouterPreset ? parseOpenRouterReasoningMetadata(m) : undefined
+      return toModel(m.id, provider, {
         name: m.name || m.id,
-        ownedBy: m.owned_by
+        ownedBy: m.owned_by,
+        ...(openRouterReasoning?.isReasoning ? { capabilities: [MODEL_CAPABILITY.REASONING] } : {}),
+        ...(openRouterReasoning?.reasoning ? { reasoning: openRouterReasoning.reasoning } : {})
       })
-    ),
+    }),
     excluded
   )
 }

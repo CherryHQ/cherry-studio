@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { QWEN3_TTS_BUNDLE_ID, VoiceModelSupport } from '@shared/ai/localVoice'
+import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
 
 import { mlxVoiceSupport } from '../../voicePlatform'
 import { createQwen3SpeechModel, qwen3SpeechDefinition } from '../qwen3Tts'
@@ -16,6 +17,7 @@ vi.mock('@application', async () => {
 })
 
 const synthesize = vi.fn()
+const stream = vi.fn()
 let directory: string
 const wav = Buffer.from('UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==', 'base64')
 
@@ -25,7 +27,7 @@ beforeEach(async () => {
     filename ? join(directory, filename) : directory
   )
   vi.mocked(application.get).mockImplementation(((name: string) => {
-    if (name === 'TtsInferenceService') return { synthesize }
+    if (name === 'TtsInferenceService') return { synthesize, stream }
     if (name === 'LocalModelService') return { refreshStatus: () => ({ status: 'ready' }) }
     throw new Error(`Unexpected service ${name}`)
   }) as never)
@@ -33,6 +35,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   synthesize.mockReset()
+  stream.mockReset()
   vi.restoreAllMocks()
   await rm(directory, { recursive: true, force: true })
 })
@@ -108,5 +111,40 @@ describe('Qwen3-TTS adapter', () => {
       VoiceModelSupport.UnsupportedArchitecture
     )
     expect(mlxVoiceSupport({ platform: 'win32', arch: 'x64' })).toBe(VoiceModelSupport.UnsupportedPlatform)
+  })
+
+  it('closes the underlying inference output iterator when the PCM stream consumer exits early', async () => {
+    let closedUnderlying = false
+    const pcmPayload = new Uint8Array(new Float32Array([0.1, 0.2]).buffer)
+    stream.mockResolvedValue({
+      finishInput: async () => undefined,
+      closed: Promise.resolve(),
+      completed: Promise.resolve(),
+      output: (async function* () {
+        try {
+          yield { metadata: { type: 'format', sampleRate: 24000, channels: 1 } }
+          yield { metadata: { type: 'pcm', startFrame: 0 }, payload: pcmPayload }
+          yield { metadata: { type: 'pcm', startFrame: 2 }, payload: pcmPayload }
+        } finally {
+          closedUnderlying = true
+        }
+      })()
+    })
+
+    const op = qwen3SpeechDefinition.speechOperations.find(
+      (candidate) => candidate.input === SpeechInputKind.Text && candidate.output === SpeechOutputKind.PcmStream
+    )!
+    const execution = op.start({ kind: SpeechInputKind.Text, text: 'Hello' }, { voice: 'vivian', language: 'en-US' })
+    const output = await execution.output
+    expect(output.kind).toBe(SpeechOutputKind.PcmStream)
+    if (output.kind === SpeechOutputKind.PcmStream) {
+      const iter = output.chunks[Symbol.asyncIterator]()
+      const first = await iter.next()
+      expect(first.done).toBe(false)
+      await iter.return?.()
+    }
+    await Promise.resolve()
+    expect(closedUnderlying).toBe(true)
+    await execution.cancel()
   })
 })

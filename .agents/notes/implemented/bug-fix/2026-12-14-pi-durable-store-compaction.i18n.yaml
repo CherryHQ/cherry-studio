@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-pi-durable-store-compaction.md
-2026-12-14-pi-durable-store-compaction.md: 16c0de545e77612b90a3129018b967636a2f033f
-2026-12-14-pi-durable-store-compaction.zh.md: dba33289f92faad45bd8445e2ad56fd633661340

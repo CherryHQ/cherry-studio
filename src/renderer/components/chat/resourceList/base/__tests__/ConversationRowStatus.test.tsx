@@ -36,4 +36,12 @@ describe('ConversationRowStatus', () => {
     expect(badge).toHaveAccessibleName('message.tools.status.error')
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
   })
+
+  it('renders pending status with a blue dot instead of an icon', () => {
+    const { container } = render(<ConversationRowStatus status="pending" testId="row-status" />)
+
+    expect(screen.getByTestId('row-status')).toHaveAccessibleName('message.tools.status.running')
+    expect(container.querySelector('.rounded-full.bg-info')).toBeInTheDocument()
+    expect(container.querySelector('svg')).not.toBeInTheDocument()
+  })
 })
