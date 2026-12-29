@@ -19,15 +19,16 @@ describe('dataPanelSearchSchema', () => {
     expect(dataPanelSearchSchema.parse({})).toEqual({})
   })
 
-  it('supports direct links to the repository and environment inventories and ignores stale views', () => {
-    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'repos' })).toEqual({
-      panel: 'local_storage',
-      view: 'repos'
-    })
-    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'worktrees' })).toEqual({
-      panel: 'local_storage',
-      view: 'worktrees'
-    })
+  it.each(['worktrees', 'repos', 'app_data', 'dependencies', 'local_models'])(
+    'preserves the %s storage view',
+    (view) => {
+      expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view })).toEqual({
+        panel: 'local_storage',
+        view
+      })
+    }
+  )
+  it('degrades unknown view values', () => {
     expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'invalid' })).toEqual({
       panel: 'local_storage',
       view: undefined

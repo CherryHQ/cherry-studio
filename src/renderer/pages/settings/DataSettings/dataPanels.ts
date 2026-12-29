@@ -23,7 +23,7 @@ export type DataPanelKey = (typeof DATA_PANEL_KEYS)[number]
 export const DEFAULT_DATA_PANEL: DataPanelKey = 'data'
 
 /** Secondary views inside the Local Storage panel */
-export const LOCAL_STORAGE_SUBVIEWS = ['worktrees', 'repos'] as const
+export const LOCAL_STORAGE_SUBVIEWS = ['worktrees', 'repos', 'app_data', 'local_models', 'dependencies'] as const
 
 export type LocalStorageSubview = (typeof LOCAL_STORAGE_SUBVIEWS)[number]
 

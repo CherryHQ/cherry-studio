@@ -698,10 +698,11 @@ const ModelRow = memo(function ModelRow({
   )
 })
 
-const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string }> = ({
-  initialCategory = 'llm',
-  initialId
-}) => {
+const LocalModelsSection: FC<{
+  initialCategory?: CategoryTab
+  initialId?: string
+  initialView?: 'discover' | 'local'
+}> = ({ initialView = 'discover', initialCategory = initialView === 'local' ? 'all' : 'llm', initialId }) => {
   const { t } = useTranslation()
   const navigateToWork = useNavigateToWork()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
@@ -719,7 +720,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
     [reload, refreshInstallation, refreshSession]
   )
   const [tab, setTab] = useState<CategoryTab>(initialCategory)
-  const [view, setView] = useState('discover')
+  const [view, setView] = useState<string>(initialView)
   const local = view === 'local'
   function changeView(value: string) {
     setView(value)
@@ -899,6 +900,8 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
       ) : (
         <>
           <LocalModelBrowser
+            key={initialView === 'local' ? view : undefined}
+            largestFirst={initialView === 'local' && local}
             models={visibleModels}
             statuses={statuses}
             local={local}

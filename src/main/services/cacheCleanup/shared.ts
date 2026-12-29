@@ -96,12 +96,15 @@ function isExcludedPath(candidatePath: string, excludedPaths: ReadonlySet<string
   return false
 }
 
+type EntryObserver = (name: string, size: Readonly<SizeMeasurement>) => void
+
 async function measurePath(
   targetPath: string,
   item: string,
   excludedPaths: ReadonlySet<string> = new Set(),
   nested = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onEntry?: EntryObserver
 ): Promise<SizeMeasurement> {
   signal?.throwIfAborted()
   const resolvedPath = path.resolve(targetPath)
@@ -152,6 +155,7 @@ async function measurePath(
   const result: SizeMeasurement = { bytes: 0, issues: [] }
   for (const entry of entries) {
     const child = await measurePath(path.join(inspectionPath, entry), item, excludedPaths, true, signal)
+    onEntry?.(entry, child)
     result.bytes += child.bytes
     result.issues.push(...child.issues)
   }
@@ -181,7 +185,7 @@ export function toSizeSnapshot(
 }
 
 export async function measurePaths(
-  targets: ReadonlyArray<{ item: string; path: string; excludedPaths?: ReadonlySet<string> }>,
+  targets: ReadonlyArray<{ item: string; path: string; excludedPaths?: ReadonlySet<string>; onEntry?: EntryObserver }>,
   signal?: AbortSignal
 ): Promise<SizeMeasurement> {
   const uniqueTargets = new Map<string, (typeof targets)[number]>()
@@ -222,9 +226,9 @@ export async function measurePaths(
 
   return mergeMeasurements(
     await Promise.all(
-      [...uniqueTargets.values()].map(async ({ item, path: targetPath, excludedPaths }) => {
+      [...uniqueTargets.values()].map(async ({ item, path: targetPath, excludedPaths, onEntry }) => {
         const canonicalExclusions = await getCanonicalExclusions(excludedPaths)
-        return measurePath(targetPath, item, canonicalExclusions, false, signal)
+        return measurePath(targetPath, item, canonicalExclusions, false, signal, onEntry)
       })
     )
   )

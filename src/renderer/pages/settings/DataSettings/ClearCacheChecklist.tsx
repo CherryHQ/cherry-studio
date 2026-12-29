@@ -216,7 +216,7 @@ export function useOverviewCacheCleanup({
   }, [t])
 
   const runSingleCleanup = useCallback(
-    async (group: CacheCleanupGroup) => {
+    async (group: CacheCleanupGroup, name: string) => {
       try {
         const isLegacy = group === 'legacy_v1'
         const legacyMarkerReady = !isLegacy || beginLegacyV1Cleanup()
@@ -247,13 +247,17 @@ export function useOverviewCacheCleanup({
           results.push({ group: 'legacy_v1', status: 'failed' })
         }
 
-        const succeeded = results.some(
-          (result) => result.group === group && ['cleared', 'not_found'].includes(result.status)
-        )
-        if (!succeeded) {
-          toast.warning(t('settings.data.clear_cache.partial_success'))
+        const status = results.find((item) => item.group === group)?.status
+        if (status === 'cleared') {
+          toast.success(t('settings.data.clear_cache.success', { name }))
+        } else if (status === 'not_found') {
+          toast.info(t('settings.data.clear_cache.not_found', { name }))
+        } else if (status === 'skipped') {
+          toast.warning(t('settings.data.clear_cache.skipped', { name }))
+        } else if (status === 'failed' || !status) {
+          toast.error(t('settings.data.clear_cache.error'))
         } else {
-          toast.success(t('settings.data.clear_cache.success'))
+          toast.warning(t('settings.data.clear_cache.partial_success'))
         }
       } catch (error) {
         logger.error('Cache cleanup failed', error as Error)
@@ -264,9 +268,19 @@ export function useOverviewCacheCleanup({
   )
 
   const clearSingleGroup = useCallback(
-    async (group: CacheCleanupGroup) => {
+    async ({ group, titleKey }: (typeof CLEANUP_OPTIONS)[number]) => {
       if (cleaningGroup !== null) return
       if (group === 'legacy_v1' && !(await confirmLegacyV1Delete())) return
+      if (group === 'site_data') {
+        const confirmed = await popup.confirm({
+          title: t(titleKey),
+          content: t('settings.data.clear_cache.options.site_data.description'),
+          okText: t('common.clear'),
+          cancelText: t('common.cancel'),
+          okButtonProps: { danger: true }
+        })
+        if (!confirmed || !mountedRef.current) return
+      }
 
       setCleaningGroup(group)
       setRefreshingGroups((prev) => {
@@ -275,7 +289,7 @@ export function useOverviewCacheCleanup({
         return next
       })
       try {
-        await runSingleCleanup(group)
+        await runSingleCleanup(group, t(titleKey))
         if (mountedRef.current) {
           setLegacyMarker(hasLegacyV1Marker())
           if (group === 'legacy_v1') {
@@ -294,7 +308,7 @@ export function useOverviewCacheCleanup({
         })
       }
     },
-    [cleaningGroup, confirmLegacyV1Delete, onRefreshOverview, runSingleCleanup]
+    [cleaningGroup, confirmLegacyV1Delete, onRefreshOverview, runSingleCleanup, t]
   )
 
   const renderSize = useCallback(

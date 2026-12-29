@@ -1,7 +1,7 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { BookOpen, CloudUpload, FileText, FolderCog, FolderInput, HardDrive, Import, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { type FC, lazy, Suspense } from 'react'
+import { type FC, lazy, Suspense, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MenuDivider, RowFlex } from '@cherrystudio/ui'
@@ -52,6 +52,18 @@ const DataSettings: FC = () => {
   const menu = panelParam ?? DEFAULT_DATA_PANEL
   const rawView = typeof search.view === 'string' ? search.view : undefined
   const localStorageView = LOCAL_STORAGE_SUBVIEWS.find((view) => view === rawView)
+
+  const viewport = useRef<HTMLDivElement>(null)
+  const overviewScroll = useRef(0)
+  const storageModels = menu === 'local_storage' && localStorageView === 'local_models'
+
+  useLayoutEffect(() => {
+    if (menu !== 'local_storage') {
+      overviewScroll.current = 0
+      return
+    }
+    if (viewport.current) viewport.current.scrollTop = localStorageView ? 0 : overviewScroll.current
+  }, [menu, localStorageView])
 
   const menuItems: DataMenuItem[] = [
     { key: 'divider_data_management', isDivider: true, text: t('settings.data.divider.data_management') },
@@ -107,7 +119,12 @@ const DataSettings: FC = () => {
           )
         )}
       </SettingsSubmenu>
-      <SettingsContentColumn theme={theme}>
+      <SettingsContentColumn
+        theme={theme}
+        viewportProps={{ ref: viewport }}
+        width={storageModels ? 'wide' : 'form'}
+        contentProps={storageModels ? { className: 'h-full' } : undefined}
+        innerClassName={storageModels ? 'flex h-full min-h-0 flex-col' : undefined}>
         {menu === 'data' ? (
           <BasicDataSettings />
         ) : (
@@ -122,13 +139,14 @@ const DataSettings: FC = () => {
             {menu === 'local_storage' && (
               <LocalStorageSettings
                 view={localStorageView}
-                onViewChange={(nextView) =>
+                onViewChange={(nextView) => {
+                  if (nextView && !localStorageView) overviewScroll.current = viewport.current?.scrollTop ?? 0
                   void navigate({
                     to: '/settings/data',
                     search: nextView ? { panel: 'local_storage', view: nextView } : { panel: 'local_storage' },
                     replace: !nextView
                   })
-                }
+                }}
               />
             )}
             {menu === 'notion' && <NotionSettings />}

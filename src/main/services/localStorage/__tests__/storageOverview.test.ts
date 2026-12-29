@@ -89,6 +89,10 @@ describe('inspectOverview', () => {
           return appUserData
         case 'app.userdata.data':
           return appDataDir
+        case 'app.database.file':
+          return path.join(appDataDir, 'db.sqlite')
+        case 'feature.files.data':
+          return path.join(appDataDir, 'Files')
         case 'app.userdata.runtime':
           return path.join(appUserData, 'Runtime')
         case 'app.userdata.runtime.models':
@@ -148,7 +152,8 @@ describe('inspectOverview', () => {
         { group: 'orphaned_data', size: { bytes: 25, accuracy: 'exact', completeness: 'complete' } },
         { group: 'legacy_v1', size: { bytes: 0, accuracy: 'estimated', completeness: 'complete' } }
       ],
-      appDataOverlapBytes: 25
+      appDataOverlapBytes: 25,
+      filesOverlapBytes: 25
     })
     listActivePathsMock.mockReturnValue([])
   })
@@ -163,6 +168,11 @@ describe('inspectOverview', () => {
     await writeSizedFile(path.join(nestedWorktree, 'wt.bin'), 250)
     await writeSizedFile(path.join(normalRepo, 'file.txt'), 300)
     await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
+    await writeSizedFile(path.join(appDataDir, 'db.sqlite-wal'), 9)
+    await writeSizedFile(path.join(appDataDir, 'db.sqlite-shm'), 11)
+    await writeSizedFile(path.join(appDataDir, 'db.sqlite-journal'), 13)
+    await writeSizedFile(path.join(appDataDir, 'extra.sqlite'), 17)
+    await writeSizedFile(path.join(appDataDir, 'Files', 'photo.jpg'), 19)
     await writeSizedFile(path.join(appDataDir, 'Files', 'orphan.bin'), 25)
     await writeSizedFile(path.join(appUserData, 'Runtime', 'models', 'model.bin'), 600)
     await writeSizedFile(path.join(appUserData, 'Runtime', 'trace', 'run.log'), 120)
@@ -178,7 +188,15 @@ describe('inspectOverview', () => {
     const byKey = Object.fromEntries(overview.categories.map((c) => [c.key, c.bytes]))
     expect(byKey.worktrees).toBe(250)
     expect(byKey.repos).toBe(300) // excludes nestedWorktree placed inside reposRoot
-    expect(byKey.app_data).toBe(500) // 525 raw - 25 overlap
+    expect(byKey.app_data).toBe(569)
+    expect(overview.breakdown).toMatchObject({
+      database: { bytes: 533 },
+      files: { bytes: 19 },
+      other: { bytes: 17 },
+      toolchain: { bytes: 280 },
+      runtime: { bytes: 70 },
+      ovms: { bytes: 90 }
+    })
     expect(byKey.local_models).toBe(710) // 600 + 110
     expect(byKey.dependencies).toBe(440) // 280 + 70 + 90
     expect(byKey.cache_logs).toBe(175)
@@ -192,7 +210,7 @@ describe('inspectOverview', () => {
     const customInAppData = path.join(appDataDir, 'custom-wt')
     await writeSizedFile(path.join(appDataDir, 'db.sqlite'), 500)
     await writeSizedFile(path.join(customInAppData, 'checkout.bin'), 200)
-    cacheInspectWithOverlapMock.mockResolvedValueOnce({ results: [], appDataOverlapBytes: 0 })
+    cacheInspectWithOverlapMock.mockResolvedValueOnce({ results: [], appDataOverlapBytes: 0, filesOverlapBytes: 0 })
     listActivePathsMock.mockReturnValue([customInAppData])
 
     const overview = await inspectOverview()
@@ -214,7 +232,7 @@ describe('inspectOverview', () => {
       return prevImpl(key)
     })
 
-    cacheInspectWithOverlapMock.mockResolvedValueOnce({ results: [], appDataOverlapBytes: 0 })
+    cacheInspectWithOverlapMock.mockResolvedValueOnce({ results: [], appDataOverlapBytes: 0, filesOverlapBytes: 0 })
     listActivePathsMock.mockReturnValue([customInCanonicalData])
 
     const overview = await inspectOverview()
