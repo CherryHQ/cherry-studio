@@ -71,7 +71,7 @@ Runtime Drivers (PiDurable out-of-band seed/delta | Claude/Local inline withAgen
 - **绝不因零预算静默丢失增量（`delta-handoff-zero-budget`）：** 保守容量估算绝不能把待交付的 `resume_with_delta` 预算压成 0 token 并在未送出增量的情况下静默放行本轮提交。未滚动的增量轮次始终保持 `MIN_DELTA_FLOOR_TOKENS = 512` 正下限（仅受 `maxTokensCap` 上限约束）；第 1 层回退调用方在未执行滚动时消费 `existingThreadBudget` 而非较大的 `freshBudget`。
 - **同智能体普通 `reuse` 永不自动滚动：** 容量自动滚动仅适用于 `resume_with_delta`。同智能体正常对话维持同步 `turn-admitted` 准入、原生续跑并交由其自身压缩机制处理。
 - **单轮滚动有界性与发送前时机：** 单轮内从 `resume_with_delta` 到 `create_fresh` 的自动滚动最多执行一次，严格发生在 `turn-admitted` 与 `connection.send()` 之前，且仅在 `freshHeadroom > deltaHeadroom` 时触发，在不改动数据库 schema 的前提下保持 `ActiveHarnessContext` 与 `PendingHarnessContext` 不变式。
-- **内联斜杠命令安全且不破坏路径：** `/\u2060` 脱敏仅作用于历史内联交接文本的行首、空白或 JSON/引号边界（`(?<=^|[\s"'`([{])\/([^\s/"'`)\]}]+)(?=[\s"'`)\]}]|$)`），并显式跳过常见单段 POSIX 根目录（`/tmp`、`/etc`、`/home`、`/var`、`/usr`、`/bin`、`/opt`、`/dev`、`/proc`、`/sys`、`/root`、`/mnt`、`/srv`、`/lib`、`/sbin`、`/run`、`/media`、`/boot`、`/lib64`、`/volumes`、`/applications`、`/library`、`/system`、`/users`）、多段路径（`/Users/...`、`/usr/bin/node`）与 URL。维护类斜杠命令（`/compact`、`/clear`、`/context`、`/cost`、`/status`、`/help`、`/doctor`、`/model`）抑制内联交接与 `data-handoff`；提示词类斜杠命令（如 `/review`）保持在第 0 字节，脱敏后的交接上下文追加在命令之后。
+- **内联斜杠命令安全、不破坏路径且不误丢交接：** `/\u2060` 脱敏仅作用于历史内联交接文本的行首、空白或 JSON/引号边界（`(?<=^|[\s"'`([{])\/([^\s/"'`)\]},.;:!?]+)(?=[\s"'`)\]},.;:!?]|$)`），并显式跳过常见单段 POSIX 根目录（`/tmp`、`/etc`、`/home`、`/var`、`/usr`、`/bin`、`/opt`、`/dev`、`/proc`、`/sys`、`/root`、`/mnt`、`/srv`、`/lib`、`/sbin`、`/run`、`/media`、`/boot`、`/lib64`、`/volumes`、`/applications`、`/library`、`/system`、`/users`）、多段路径（`/Users/...`、`/usr/bin/node`）与 URL。出站斜杠分类依据会话当前运行时支持的命令目录（`supportedCommands`）：未识别的斜杠形态普通对话（如未声明 `/model` 的 Local Codex 上的 `/model`）按普通消息处理绝不丢弃交接；仅已识别的重置/压缩命令（`/compact`、`/clear`）抑制内联交接与 `data-handoff`；其余经消息准入路由的已识别命令（如 `/review` 或 ACP 提示词命令）保持在第 0 字节并将脱敏上下文附在命令之后。
 - **稳定的省略清单契约：** `readSessionHistoryWithManifest` 发生任何轮次级省略时，均输出与省略提示一致的精确 `omissionManifest`（省略消息 ID 与数量）；无省略时返回 `undefined`。
 
 ## 生命周期、故障与恢复
@@ -84,8 +84,8 @@ Runtime Drivers (PiDurable out-of-band seed/delta | Claude/Local inline withAgen
 | 自动滚动重建连接期间用户点击 Stop | 宿主在 `connection.send()` 前中止。由于 `oldContextId` 从未被提前卸载，兄弟分支保持完整，新分配的 `pending` 上下文（`handoffStatus: 'pending'`、`handoffCutoffMessageId: preTurnHead`）保持有效，下一轮可继续完成全量交接，不丢历史。 |
 | 仅本轮新输入本身耗尽估算余量（`freshHeadroom <= deltaHeadroom`） | 宿主跳过滚动（避免重连死循环），改按 `512` token 的 `MIN_DELTA_FLOOR_TOKENS` 下限投递有界增量而非零预算跳过。若只是估算保守（如工作区路径附件或高密度文本），增量仍会安全投递；若提示词确实超出上游窗口，则由上游报错拒收，未投递增量保留待重试。 |
 | `getContextUsage()` 返回 `unknown` / `unsupported` 或超时 | 增量模式回退到同模型缓存读数或保守动态上限，不阻断发送；新建模式依次回退 L2（观测/配置态加基线静态底噪）-> L3 安全默认值。 |
-| 内联 Runtime 收到 `/compact` 等维护类命令且存在待投递/增量交接 | 内联防护层抑制内联 `context` 与该轮 `data-handoff` 分隔线，确保原生命令原样执行。 |
-| 内联 Runtime 收到 `/review` 等提示词类斜杠命令且存在交接上下文 | 内联防护层将 `/review` 保留在第 0 字节，并在命令后追加经 `/\u2060` 脱敏的交接上下文，使 CLI 既能识别命令又能拿到跨智能体上下文。 |
+| 内联 Runtime 收到已识别的 `/compact` 或 `/clear` 命令且存在待投递/增量交接 | 内联防护层抑制内联 `context` 与该轮 `data-handoff` 分隔线，确保原生命令原样执行；未识别的斜杠形态文本（如 Codex 上的 `/model`）按普通消息投递，绝不丢失交接。 |
+| 内联 Runtime 收到已识别的提示词或消息路由斜杠命令（如 `/review` 等）且存在交接上下文 | 内联防护层将 `/command` 保留在第 0 字节，并在命令后追加经 `/\u2060` 脱敏的交接上下文，使 CLI 既能识别命令又能拿到跨智能体上下文。 |
 
 ## 可证伪假设与重审条件
 
@@ -126,11 +126,11 @@ Runtime Drivers (PiDurable out-of-band seed/delta | Claude/Local inline withAgen
 
 ## 验收标准
 
-- AC1 — 当智能体 B 在分支 1 上智能体 A 最后一轮之后提交了已完成的手动 `/compact` 锚点，切回智能体 A 时 `previewSessionTransition` 与 `resolveTurnHandover` 均在分支 1 上解析为 `create_fresh`（折叠 B 的经验证压缩摘要），而不含该压缩锚点的平行分支 2 仍为 A 解析为 `resume_with_delta`，且 B 上的自动压缩或 A 自身早先的手动 `/compact` 均不会退役 A。 (verification: unit)
+- AC1 — 当智能体 B 在分支 1 上智能体 A 最后一轮之后提交了已完成的手动 `/compact` 锚点，切回智能体 A 时 `previewSessionTransition` 与 `resolveTurnHandover` 均在分支 1 上解析为 `create_fresh`（折叠 B 的经验证压缩摘要），而不含该压缩锚点的平行分支 2 仍为 A 解析为 `resume_with_delta`，B 上的自动压缩不会退役 A，且独立手动 `/compact` 显式记录 `data.contextId` 归属，确保 A 自身执行的手动 `/compact`（即使在刚切回 A 时立即执行）绝不会退役 A 自身或跳过 B 的未交付轮次。 (verification: unit)
 - AC2 — `evaluateHandoffBudget` 消费 `ThreadContextUsage`（`free`、`reserved`、`outputReservation`、非 `messages` 的 `included` 分类）且在增量模式下绝不重复扣减静态底噪，在新建模式下扣减 L1/L2/L3 Runtime 静态底噪，对按路径转发的 `file://` 文本附件按路径清单计费并叠加文本 BPE 与图片读头尺寸估算，保留 `512` token 增量下限（`existingThreadBudget`）防止保守估算静默丢增量，并随大段提示词或图片按比例收紧交接预算。 (verification: unit)
-- AC3 — `sessionHistory` 将兜底预算委托给 `evaluateHandoffBudget`（未滚动增量调用使用 `existingThreadBudget` 以保证第 1 层部署安全），按视觉预算约束保留的历史文件，并在发生轮次裁剪时返回包含精确省略轮次数与省略消息 ID 边界的结构化 `omissionManifest`，未省略时返回 `undefined`。 (verification: unit)
-- AC4 — 当 `resume_with_delta` 目标上下文满足 `deltaHeadroom < 1_024` 且 `freshHeadroom > deltaHeadroom` 时，`AgentSessionRuntimeService` 在 `turn-admitted` 之前通过分支安全的 `excludeContextId` 分配单次滚动至新上下文，以 `contextMode: 'seed'` 投递 `full` 交接并写入 `full` 模式的 `data-handoff` 分隔线，保留共享旧根的兄弟分支 `active` 上下文并在激活时回收无引用旧根；同智能体普通 `reuse` 绝不滚动；本轮输入单独耗尽估算余量时保留 `512` token 增量下限；触发 Stop 时干净中止。 (verification: unit)
-- AC5 — Claude Code 与 Local/ACP 的内联交接投递会在空白与 JSON/引号边界对历史 `/command` 词元注入 `/\u2060` 脱敏且不修改多段 POSIX 路径、单段 POSIX 根目录（`/tmp`、`/etc`、`/home`）与 URL，在维护类斜杠命令（`/compact`、`/clear`、`/context`、`/cost`、`/status`、`/help`、`/doctor`、`/model`）上抑制内联交接与 `data-handoff`，在提示词类斜杠命令（如 `/review`）上保持命令位于第 0 字节并将脱敏上下文附在命令之后，且不影响 Pi Durable 的带外 `seedReference`/`syncDelta`。 (verification: unit)
+- AC3 — `sessionHistory` 将兜底预算委托给 `evaluateHandoffBudget`（未滚动增量调用使用 `existingThreadBudget` 以保证第 1 层部署安全），在远端/跨方言校准时强制满足 `calibratedTextTokens + retainedFileTokens <= tokenBudget` 联合上限，并在发生轮次裁剪时返回包含精确省略轮次数与省略消息 ID 边界的结构化 `omissionManifest`，未省略时返回 `undefined`。 (verification: unit)
+- AC4 — 当 `resume_with_delta` 目标上下文满足 `deltaHeadroom < 1_024` 且 `freshHeadroom > deltaHeadroom` 时，`AgentSessionRuntimeService` 在 `turn-admitted` 之前通过分支安全的 `excludeContextId` 分配单次滚动至新上下文，以 `contextMode: 'seed'` 投递 `full` 交接并写入 `full` 模式的 `data-handoff` 分隔线，保留共享旧根的兄弟分支 `active` 上下文并在激活时回收无引用旧根，按 `(runtimeKind, workspace)` 维度隔离运行时静态底噪观测缓存；同智能体普通 `reuse` 绝不滚动；本轮输入单独耗尽估算余量时保留 `512` token 增量下限；触发 Stop 时干净中止。 (verification: unit)
+- AC5 — Claude Code 与 Local/ACP 的内联交接投递会在空白与 JSON/引号边界对历史 `/command` 词元注入 `/\u2060` 脱敏且不修改多段 POSIX 路径、单段 POSIX 根目录（`/tmp`、`/etc`、`/home`）与 URL，依据会话当前运行时支持的命令目录分类以保证未识别斜杠普通对话（如 Codex 上的 `/model`）照常投递交接，仅在已识别的 `/compact` / `/clear` 上抑制内联交接与 `data-handoff`，在其余已识别斜杠命令（如 `/review`）上保持命令位于第 0 字节并将脱敏上下文附在命令之后，且不影响 Pi Durable 的带外 `seedReference`/`syncDelta`。 (verification: unit)
 - AC6 — 基于 `@copilotkit/aimock` 的真实 harness 集成测试通过真实轮次提交端到端验证跨智能体真实 `compact()` 手动退役、真实大提示词与图片附件轮次提交保持在窗口预算内、真实 Pi Durable 接近满窗 `resume_with_delta` 自动滚动且保留兄弟分支上下文，以及增量余量充足时维持高 KV 前缀缓存命中率。 (verification: unit)
 - AC7 — 更新后的架构文档（`docs/dev/references/ai/agent-session-architecture.md` 与 `docs/dev/references/ai/agent-session-runtime.md`）、既有决策文档双向交叉引用以及双语 Agent Note 生命周期迁移通过 `pnpm docs:check` 与 `pnpm agent-notes:check-transition`。 (verification: docs gate)
 
