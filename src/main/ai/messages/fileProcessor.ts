@@ -431,7 +431,13 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
     }
     try {
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
-      const clamped = requiresResize ? await clampImageForModel(bytes) : null
+      let clamped: Uint8Array | null = null
+      if (requiresResize) {
+        // Apply the screenshot rule before a generic downscale loses the original geometry.
+        const { targetWidth, targetHeight, needsResize } = resolveCompressedDimensions(width, height, 'full')
+        const maxEdge = needsResize ? Math.max(targetWidth, targetHeight) : MAX_COMPRESSED_IMAGE_EDGE
+        clamped = await clampImageForModel(bytes, maxEdge, 'preserve')
+      }
       if (clamped) {
         bytes = Buffer.from(clamped)
         const clampedMetadata = await sharp(bytes, {

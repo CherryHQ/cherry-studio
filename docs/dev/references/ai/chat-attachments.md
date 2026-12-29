@@ -81,13 +81,16 @@ Decided per file part in `prepareChatMessages`
   checks; video remains gated because its Files API cannot host these uploads.
   The main process resizes local PNG, JPEG, WebP and GIF attachments with an edge
   over 8000 px to fit within 2000 px, preserving format, animation and frame timing.
+  For long screenshots with a short edge of at least 768 px, the long edge can
+  reach 4096 px to keep text readable.
   It then pads edges shorter than 15 px with opaque white. Stored FileEntry and
   persisted message part bytes remain unchanged. Compliant images, remote URLs
   and formats outside the strict decoder, including AVIF/HEIC, pass through unchanged.
   A failed resize or subsequent padding step produces a per-file failure note.
   Padding alone can fall back to the original image. APNG transforms reject invalid
-  frame records, more than 4096 frames, or more than 64 million combined input and
-  output pixels across all frames. These failures also produce a per-file note.
+  frame records, more than 4096 frames, or an estimated working set above 256 MB
+  for compressed data, scanlines, compositing and encoding. These failures also
+  produce a per-file note.
   Oversized GIF and WebP images that exceed 100 million pixels across all frames
   also produce a per-file note. A 512-entry LRU caches unchanged and rejected
   images by SHA-256 digest of the data URL. Replacement images share the 32 MiB

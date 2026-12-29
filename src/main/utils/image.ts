@@ -7,10 +7,8 @@ import { fileTypeFromBuffer } from 'file-type'
 const ENTITY_IMAGE_DIMENSION = 128
 /** Decode-work bound: a small file can still declare huge dimensions (bomb). */
 const MAX_ENTITY_INPUT_PIXELS = 100_000_000
-/** Aggregate decode budget for animated PNGs: unlike a single canvas, an APNG expands to
- *  width × height × frames RGBA buffers in memory, so the per-canvas limit is not enough.
- *  64M pixels ≈ 256 MB of retained frame data — transiently tolerable, beyond it is not. */
-export const MAX_APNG_DECODE_PIXELS = 64_000_000
+/** Estimate the working set before UPNG allocates any frame buffers. */
+const MAX_APNG_TRANSFORM_BYTES = 256_000_000
 // Tiny frames still need separate decoder records, buffers and encoder state.
 const MAX_APNG_TRANSFORM_FRAMES = 4096
 
@@ -73,7 +71,8 @@ export async function transcodeToPng(bytes: Uint8Array): Promise<Uint8Array> {
  */
 export async function clampImageForModel(
   bytes: Uint8Array,
-  maxEdge: number = MODEL_IMAGE_MAX_EDGE
+  maxEdge: number = MODEL_IMAGE_MAX_EDGE,
+  animation: 'first-frame' | 'preserve' = 'first-frame'
 ): Promise<Uint8Array | null> {
   const sharp = (await import('sharp')).default
   const probe = sharp(bytes, { failOn: 'none' })
@@ -84,6 +83,10 @@ export async function clampImageForModel(
   const height = metadata.pageHeight ?? metadata.height
   if (!width || !height) throw new Error('could not read image dimensions')
   if (width <= maxEdge && height <= maxEdge) return null
+  // Tool results and OCR only need the first frame. Chat attachments opt into animation.
+  if (animation === 'first-frame') {
+    return probe.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).toBuffer()
+  }
   if (isApng(bytes)) return clampApng(bytes, width, height, maxEdge)
   return sharp(bytes, { failOn: 'none', animated: true })
     .rotate()
@@ -157,14 +160,22 @@ export function isApng(bytes: Uint8Array): boolean {
 }
 
 function assertApngBudget(
+  encodedBytes: number,
   width: number,
   height: number,
   outputWidth: number,
   outputHeight: number,
   frameCount: number
 ) {
-  const pixels = (width * height + outputWidth * outputHeight) * frameCount
-  if (pixels > MAX_APNG_DECODE_PIXELS) {
+  // UPNG.decode retains inflated scanlines, possibly including a separate default
+  // image. Allow 16-bit RGBA and two bytes of scanline overhead per row.
+  const scanlines = (width * 8 + 2) * height * (frameCount + 1)
+  // toRGBA8 retains each snapshot alongside current, previous, empty and tile buffers.
+  const canvases = width * height * 4 * (frameCount + 4)
+  // Count the resized frames, encoder copies, filtered data and encoded output.
+  const output = outputWidth * outputHeight * 4 * frameCount * 4
+  // The source slice, IDAT and fdAT buffers and a compressed frame can coexist.
+  if (encodedBytes * 4 + scanlines + canvases + output > MAX_APNG_TRANSFORM_BYTES) {
     throw new ImageDecodeBudgetError(
       `APNG decode/output expansion of ${width}x${height}+${outputWidth}x${outputHeight} across ${frameCount} frames exceeds the decode budget`
     )
@@ -185,7 +196,7 @@ async function transformApng(
     frameOffsets.push(offset)
   })
   if (!info) invalidApng('missing animation control chunk')
-  assertApngBudget(width, height, outputWidth, outputHeight, info.frameCount)
+  assertApngBudget(bytes.byteLength, width, height, outputWidth, outputHeight, info.frameCount)
   const source = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
   const decoded = UPNG.decode(source)
   const frames = UPNG.toRGBA8(decoded)

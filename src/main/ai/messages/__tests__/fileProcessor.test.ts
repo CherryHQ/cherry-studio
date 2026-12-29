@@ -231,6 +231,13 @@ describe('attachment image padding', () => {
     expect(await sharp(output).metadata()).toMatchObject({ width: 2000, height: 20 })
   })
 
+  it('keeps text legible on long screenshots that need a provider resize', async () => {
+    const part = partFor(await input(1080, 10000))
+    const result = await materializeNativeFilePart(part)
+    const output = Buffer.from(result!.url.split(',')[1], 'base64')
+    expect(await sharp(output).metadata()).toMatchObject({ width: 442, height: 4096 })
+  })
+
   it('downscales an oversized image before applying the minimum-edge padding', async () => {
     const part = partFor(await input(9000, 4))
 
@@ -579,7 +586,8 @@ describe('compressImagePayload — CherryIN image compression', () => {
 
       const outBytes = Buffer.from(out!.base64, 'base64')
       expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
-      expect(await fs.readFile(imgPath)).toEqual(png)
+      // Compare the original bytes without materializing millions of indexed properties.
+      expect((await fs.readFile(imgPath)).equals(png)).toBe(true)
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }

@@ -1,7 +1,7 @@
 import UPNG from '@pdf-lib/upng'
 import { makeRepeatedFrameApng } from '@test-helpers/file/animatedPng'
 import sharp from 'sharp'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   clampImageForModel,
@@ -89,7 +89,7 @@ describe('clampImageForModel', () => {
       .withMetadata({ orientation: 6 })
       .toBuffer()
 
-    const out = await clampImageForModel(bytes)
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
 
     expect(await sharp(out!).metadata()).toMatchObject({ format: 'jpeg', width: 500, height: 2000 })
   })
@@ -107,7 +107,7 @@ describe('clampImageForModel', () => {
     }
     const bytes = Buffer.from(UPNG.encode([frame(40), frame(200)], width, height, 0, [100, 200]))
 
-    const out = await clampImageForModel(bytes)
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
 
     const decoded = UPNG.decode(out!.buffer.slice(out!.byteOffset, out!.byteOffset + out!.byteLength) as ArrayBuffer)
     expect(decoded.width).toBe(2000)
@@ -133,7 +133,7 @@ describe('clampImageForModel', () => {
     }
     const bytes = Buffer.from(UPNG.encode([frame(0), frame(255)], width, height, 0, [100, 200]))
 
-    const out = await clampImageForModel(bytes)
+    const out = await clampImageForModel(bytes, 2000, 'preserve')
 
     const decoded = UPNG.decode(out!.buffer.slice(out!.byteOffset, out!.byteOffset + out!.byteLength) as ArrayBuffer)
     expect([decoded.width, decoded.height]).toEqual([2000, 2])
@@ -146,6 +146,33 @@ describe('clampImageForModel', () => {
     }
   })
 
+  it('counts decoder buffers before expanding an APNG whose frame pixels alone would fit', async () => {
+    const png = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const bytes = makeRepeatedFrameApng(png, 2)
+    // Two input and two output frames account for only 26M pixels, but the decoder
+    // also retains inflated scanlines and multiple full-size compositing canvases.
+    const decode = vi.spyOn(UPNG, 'decode').mockImplementation(() => {
+      throw new Error('unexpected APNG decode')
+    })
+    try {
+      await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
+      expect(decode).not.toHaveBeenCalled()
+    } finally {
+      decode.mockRestore()
+    }
+  })
+
+  it('keeps the first-frame resize for tool results without expanding the animation', async () => {
+    const png = await sharp({ create: { width: 2100, height: 12, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const out = await clampImageForModel(makeRepeatedFrameApng(png, 2))
+    expect(await sharp(out!).metadata()).toMatchObject({ width: 2000, height: 11 })
+    expect(Buffer.from(out!).includes('acTL')).toBe(false)
+  })
+
   it('refuses an APNG whose aggregate frame expansion exceeds the decode budget', async () => {
     // A small file can declare a huge canvas and many frames: decoding would expand
     // width × height × frames RGBA buffers in memory (here 72M pixels ≈ 288 MB).
@@ -155,7 +182,7 @@ describe('clampImageForModel', () => {
       .toBuffer()
     const bytes = makeRepeatedFrameApng(big, 8)
 
-    await expect(clampImageForModel(bytes)).rejects.toThrow(ImageDecodeBudgetError)
+    await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
   })
 
   it('counts actual frame records when acTL understates the frame count', async () => {
@@ -166,7 +193,7 @@ describe('clampImageForModel', () => {
       .toBuffer()
     const bytes = makeRepeatedFrameApng(wide, 320, 1)
 
-    await expect(clampImageForModel(bytes)).rejects.toThrow(ImageDecodeBudgetError)
+    await expect(clampImageForModel(bytes, 2000, 'preserve')).rejects.toThrow(ImageDecodeBudgetError)
   })
 })
 
