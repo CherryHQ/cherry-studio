@@ -308,12 +308,23 @@ describe('usePaintingComposerInputFiles', () => {
     expect(out.entries).toEqual([])
   })
 
-  it('clears the draft when switching provider', async () => {
+  it('preserves the draft when switching provider between two edit models', async () => {
+    // Iterate transition (generate-only → edit, often across providers) must
+    // keep the reference: only a positive `reject` clears.
     const { result, rerender } = renderSwitchHarness({ inputCapability: 'accept', providerId: 'openai' })
     await attachChip(result)
     expect(result.current.files).toHaveLength(1)
 
     rerender({ inputCapability: 'accept', providerId: 'gemini' })
+    expect(result.current.files).toHaveLength(1)
+  })
+
+  it('clears the draft when switching provider to a model that cannot accept images', async () => {
+    const { result, rerender } = renderSwitchHarness({ inputCapability: 'accept', providerId: 'openai' })
+    await attachChip(result)
+    expect(result.current.files).toHaveLength(1)
+
+    rerender({ inputCapability: 'reject', providerId: 'gemini' })
     expect(result.current.files).toEqual([])
   })
 
@@ -398,7 +409,7 @@ describe('usePaintingComposerInputFiles', () => {
     const release = deferPhysicalPath()
     const { result, rerender } = renderRaceHarness({ inputCapability: 'accept', providerId: 'openai' })
 
-    rerender({ inputCapability: 'accept', providerId: 'gemini' })
+    rerender({ inputCapability: 'reject', providerId: 'gemini' })
     release()
     await flushMicrotasks()
 

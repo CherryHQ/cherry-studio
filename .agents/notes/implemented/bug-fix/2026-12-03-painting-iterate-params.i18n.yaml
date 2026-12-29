@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-painting-iterate-params.md
+2026-12-03-painting-iterate-params.md: 6dc8e32bf2361ffdbe60ee455e28317769c01b69
+2026-12-03-painting-iterate-params.zh.md: d3500ad681a63ee510cacdb64e8cdf8cfe29322f
