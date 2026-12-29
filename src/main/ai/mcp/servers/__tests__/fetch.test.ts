@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const fetchRemoteTextMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: fetchRemoteTextMock
+  fetchRemoteDocument: fetchRemoteTextMock
 }))
 
 import { createFetchServer } from '../fetch'
@@ -17,7 +17,7 @@ describe('fetch MCP server', () => {
   })
 
   it('fetches HTML through the strict remote target helper with caller headers', async () => {
-    fetchRemoteTextMock.mockResolvedValue('<html><body><h1>Hello</h1></body></html>')
+    fetchRemoteTextMock.mockResolvedValue({ text: '<html><body><h1>Hello</h1></body></html>', inputKind: 'html' })
 
     const result = await callFetchTool('fetch_html', {
       url: 'https://example.com/page',
@@ -35,7 +35,7 @@ describe('fetch MCP server', () => {
     // Mirrors fetchRemoteText: hops are opt-in, and 0 turns any 3xx into an error.
     fetchRemoteTextMock.mockImplementation(async (_url: string, options: { maxRedirects?: number }) => {
       if (!options.maxRedirects) throw new Error('HTTP error: 301')
-      return '<h1>Skill</h1>'
+      return { text: '<h1>Skill</h1>', inputKind: 'html' }
     })
 
     const result = await callFetchTool('fetch_html', { url: 'https://officecli.ai/SKILL.md' })
@@ -44,18 +44,25 @@ describe('fetch MCP server', () => {
     expect(toolText(result)).toBe('<h1>Skill</h1>')
   })
 
+  it.each(['fetch_markdown', 'fetch_txt'])('preserves literal text in %s', async (tool) => {
+    const text = '# Setup\n\n    client.login(<token>)\n    client.run()\n'
+    fetchRemoteTextMock.mockResolvedValue({ text, inputKind: 'text' })
+
+    expect(toolText(await callFetchTool(tool, { url: 'https://example.com/raw' }))).toBe(text)
+  })
+
   it('returns compact JSON, markdown and plain text renderings', async () => {
-    fetchRemoteTextMock.mockResolvedValueOnce('{ "ok": true }')
+    fetchRemoteTextMock.mockResolvedValueOnce({ text: '{ "ok": true }', inputKind: 'text' })
     expect(toolText(await callFetchTool('fetch_json', { url: 'https://example.com/data.json' }))).toBe('{"ok":true}')
 
     const html =
       '<html><head><style>p{}</style></head><body><h1>Title</h1><script>x()</script><p>Body  text</p></body></html>'
-    fetchRemoteTextMock.mockResolvedValueOnce(html)
+    fetchRemoteTextMock.mockResolvedValueOnce({ text: html, inputKind: 'html' })
     expect(toolText(await callFetchTool('fetch_markdown', { url: 'https://example.com' }))).toBe(
       'Title\n=====\n\nBody text'
     )
 
-    fetchRemoteTextMock.mockResolvedValueOnce(html)
+    fetchRemoteTextMock.mockResolvedValueOnce({ text: html, inputKind: 'html' })
     expect(toolText(await callFetchTool('fetch_txt', { url: 'https://example.com' }))).toBe('TitleBody text')
   })
 
@@ -65,7 +72,7 @@ describe('fetch MCP server', () => {
     expect(failed.isError).toBe(true)
     expect(toolText(failed)).toContain('HTTP error: 500')
 
-    fetchRemoteTextMock.mockResolvedValueOnce('not json')
+    fetchRemoteTextMock.mockResolvedValueOnce({ text: 'not json', inputKind: 'text' })
     expect((await callFetchTool('fetch_json', { url: 'https://example.com' })).isError).toBe(true)
 
     const invalid = await callFetchTool('fetch_html', { url: 'not a url' })
