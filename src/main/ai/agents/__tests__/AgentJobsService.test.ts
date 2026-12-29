@@ -60,7 +60,7 @@ vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataA
 vi.mock('../runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
 import { AgentJobsService, AgentTaskDomainError } from '../AgentJobsService'
-import { AgentLifecycleService } from '../AgentLifecycleService'
+import { AgentLifecycleService, AgentSessionArchiveBusyError } from '../AgentLifecycleService'
 import {
   AGENT_TASK_RUN_RETENTION_JOB,
   agentTaskRunRetentionJobHandler,
@@ -2309,6 +2309,129 @@ describe('AgentJobsService', () => {
       } catch (error) {
         expect((error as AgentTaskDomainError).code).toBe('TASK_STATE_CONFLICT')
       }
+    })
+
+    // Catches updateTask clobbering the bound conversation's workspace when the same reuseSessionId
+    // is re-submitted alongside a different workspace field.
+    it('keeps the bound conversation workspace when updateTask re-specifies the same reuseSessionId with a different workspace', () => {
+      const wsA = agentWorkspaceService.findOrCreateByPath('/tmp/ws-bound-owner-a')
+      const wsB = agentWorkspaceService.findOrCreateByPath('/tmp/ws-bound-owner-b')
+      const convoA = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Bound in A',
+        workspace: { type: 'user', workspaceId: wsA.id }
+      })
+      const task = service.createTask(AGENT_ID, {
+        ...form,
+        name: 'bound-ws-invariant',
+        workspace: { type: 'user', workspaceId: wsA.id },
+        reuseSession: true,
+        reuseSessionId: convoA.id
+      })
+
+      const updated = service.updateTask(AGENT_ID, task.id, {
+        reuseSession: true,
+        reuseSessionId: convoA.id,
+        workspace: { type: 'user', workspaceId: wsB.id }
+      })
+
+      expect(updated?.reuseSessionId).toBe(convoA.id)
+      expect(updated?.workspace).toEqual({ type: 'user', workspaceId: wsA.id })
+    })
+
+    // Catches pauseTask racing ahead of a failing deleteTask and getting silently re-enabled by deleteTask rollback.
+    it('serializes pauseTask behind deleteTask rollback so a busy delete never silently re-enables a paused task', async () => {
+      const task = service.createTask(AGENT_ID, { ...form, name: 'pause-delete-race' })
+      const convo = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Busy convo',
+        workspace: { type: 'system' }
+      })
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, convo.id))
+
+      let enteredClose!: () => void
+      let releaseClose!: () => void
+      const closeEntered = new Promise<void>((resolve) => {
+        enteredClose = resolve
+      })
+      const closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve
+      })
+      runtime.isSessionBusyForArchive.mockReturnValue(false)
+      runtime.closeSessionForArchive.mockImplementationOnce(async () => {
+        enteredClose()
+        await closeGate
+        throw new AgentSessionArchiveBusyError([convo.id])
+      })
+
+      const deletePromise = service.deleteTask(AGENT_ID, task.id, { deleteConversations: true })
+      await closeEntered
+
+      const pausePromise = service.pauseTask(AGENT_ID, task.id)
+      await Promise.resolve()
+      releaseClose()
+
+      await expect(deletePromise).rejects.toBeInstanceOf(AgentSessionArchiveBusyError)
+      const paused = await pausePromise
+      expect(paused?.status).toBe('paused')
+      expect(agentTaskService.getTask(AGENT_ID, task.id)?.enabled).toBe(false)
+      expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
+    })
+
+    // Catches deleteTask rollback re-arming a schedule whose local agent was disabled mid-delete.
+    it('does not re-arm a schedule on deleteTask rollback if its local agent was disabled while suspended', async () => {
+      const localId = 'local-disabled-mid-delete'
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: localId,
+          type: 'local',
+          name: 'Local Disabled Mid Delete',
+          instructions: '',
+          orderKey: localId
+        })
+        .run()
+      application.get('DbService').withWriteTx((tx) =>
+        agentProviderService.setBindingTx(tx, localId, {
+          executableOverride: '/custom/acp',
+          enabled: true
+        })
+      )
+      const task = service.createTask(localId, { ...form, name: 'local-rollback-race' })
+      const convo = agentSessionService.create({
+        agentId: localId,
+        name: 'Local busy convo',
+        workspace: { type: 'system' }
+      })
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, convo.id))
+
+      let enteredClose!: () => void
+      let releaseClose!: () => void
+      const closeEntered = new Promise<void>((resolve) => {
+        enteredClose = resolve
+      })
+      const closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve
+      })
+      runtime.isSessionBusyForArchive.mockReturnValue(false)
+      runtime.closeSessionForArchive.mockImplementationOnce(async () => {
+        enteredClose()
+        await closeGate
+        throw new AgentSessionArchiveBusyError([convo.id])
+      })
+
+      const deletePromise = service.deleteTask(localId, task.id, { deleteConversations: true })
+      await closeEntered
+
+      agentService.updateAgent(localId, { localRuntime: { enabled: false } })
+      releaseClose()
+
+      await expect(deletePromise).rejects.toBeInstanceOf(AgentSessionArchiveBusyError)
+      expect(agentTaskService.getTask(localId, task.id)?.enabled).toBe(false)
+      expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
+      expect(jobScheduleService.getById(task.id)?.metadata).toMatchObject({
+        agentTrash: { resumeOnRestore: true }
+      })
     })
   })
 })

@@ -433,12 +433,21 @@ export class AgentTaskService {
     return references.map(({ schedule }) => ({ id: schedule.id, name: schedule.name ?? '' }))
   }
 
-  getTaskById(taskId: string): TaskWithRevision | null {
-    const snapshot = jobScheduleService.getById(taskId)
+  private resolveTaskFromSnapshotTx(tx: DbOrTx, snapshot: JobScheduleSnapshot | null): TaskWithRevision | null {
     if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return null
     const template = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
-    if (!template || !this.getActiveAgentIds([template.agentId]).has(template.agentId)) return null
-    return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
+    if (!template || !this.getActiveAgentIdsTx(tx, [template.agentId]).has(template.agentId)) return null
+    const reuseSessionId = agentSessionService.getByTaskScheduleIdTx(tx, snapshot.id)?.id ?? null
+    const channelIds = agentChannelService.getSubscribedChannelIdsByTaskIdsTx(tx, [snapshot.id]).get(snapshot.id) ?? []
+    return this.toScheduledTaskEntity(snapshot, reuseSessionId, channelIds)
+  }
+
+  getTaskByIdTx(tx: DbOrTx, taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(tx, jobScheduleService.getByIdTx(tx, taskId))
+  }
+
+  getTaskById(taskId: string): TaskWithRevision | null {
+    return this.resolveTaskFromSnapshotTx(application.get('DbService').getDb(), jobScheduleService.getById(taskId))
   }
 
   /** Transactional visibility + owner check for command handlers running inside withWriteTx. */
@@ -507,6 +516,12 @@ export class AgentTaskService {
    * cases are indistinguishable (`null`) on purpose. AgentJobsService relies
    * on this as the ownership/type guard for every by-id command.
    */
+  getTaskTx(tx: DbOrTx, agentId: string, taskId: string): ScheduledTaskEntity | null {
+    const task = this.getTaskByIdTx(tx, taskId)
+    if (!task || task.agentId !== agentId) return null
+    return toTaskEntity(task)
+  }
+
   getTask(agentId: string, taskId: string): ScheduledTaskEntity | null {
     const task = this.getTaskById(taskId)
     if (!task || task.agentId !== agentId) return null

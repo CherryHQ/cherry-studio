@@ -26,6 +26,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable, agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { remoteCommandTable } from '@data/db/schemas/remoteCommand'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -851,16 +852,153 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       reason: 'GRANT_REVOKED'
     })
     expect(
-      (
-        await rpcError('agent.tasks.create', {
-          commandId: randomUUID(),
-          agentId: AGENT_ID,
-          name: 'After revoke',
-          prompt: 'Blocked',
-          trigger: { kind: 'interval', ms: 60_000 },
-          workspace: { kind: 'system' }
-        })
-      ).data
-    ).toMatchObject({ reason: 'GRANT_REVOKED' })
+      await rpcError('agent.tasks.create', {
+        commandId: randomUUID(),
+        agentId: AGENT_ID,
+        name: 'After revoke',
+        prompt: 'Blocked',
+        trigger: { kind: 'interval', ms: 60_000 },
+        workspace: { kind: 'system' }
+      })
+    ).toMatchObject({ data: { reason: 'GRANT_REVOKED' } })
+  })
+
+  it('serializes remote update/resume behind deleteTask and re-checks revoked grants after acquiring taskLocks', async () => {
+    const wsA = agentWorkspaceService.findOrCreateByPath('/tmp/remote-ws-bound-a')
+    const wsB = agentWorkspaceService.findOrCreateByPath('/tmp/remote-ws-bound-b')
+    const convoA = agentSessionService.create({
+      agentId: AGENT_ID,
+      name: 'Bound remote convo',
+      workspace: { type: 'user', workspaceId: wsA.id }
+    })
+    const boundTask = agentJobs.createTask(AGENT_ID, {
+      name: 'Bound remote workspace invariant',
+      prompt: 'Check',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { type: 'user', workspaceId: wsA.id },
+      timeoutMinutes: 5,
+      reuseSession: true,
+      reuseSessionId: convoA.id
+    })
+
+    // Re-specifying the already-bound conversation alongside a different workspace must keep the conversation's workspace
+    const invariantReceipt = await rpc('agent.tasks.update', {
+      commandId: randomUUID(),
+      taskId: boundTask.id,
+      reuse: { kind: 'reuse', sessionId: convoA.id },
+      workspace: { kind: 'registered', id: wsB.id }
+    })
+    expect(invariantReceipt.status).toBe('applied')
+    expect((invariantReceipt.result as { task: Record<string, unknown> }).task).toMatchObject({
+      workspace: { kind: 'registered', id: wsA.id },
+      reuse: { kind: 'reuse', sessionId: convoA.id }
+    })
+
+    // Concurrent agent.tasks.update must wait for deleteTask and never mutate mid-delete
+    const runtimeSvc = application.get('AgentSessionRuntimeService')
+    const runDeleteRace = async <T>(
+      name: string,
+      issueRemote: (taskId: string) => Promise<T>,
+      assertWhileSuspended: (taskId: string) => void
+    ): Promise<T> => {
+      const raceTask = agentJobs.createTask(AGENT_ID, {
+        name,
+        prompt: 'Original',
+        trigger: { kind: 'interval', ms: 60_000 },
+        workspace: { type: 'system' },
+        timeoutMinutes: 5
+      })
+      const raceSession = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: `${name} session`,
+        workspace: { type: 'system' }
+      })
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, raceTask.id, raceSession.id))
+
+      let enteredClose!: () => void
+      let releaseClose!: () => void
+      const closeEntered = new Promise<void>((resolve) => {
+        enteredClose = resolve
+      })
+      const closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve
+      })
+      const closeSpy = vi.spyOn(runtimeSvc, 'closeSessionForArchive').mockImplementationOnce(async () => {
+        enteredClose()
+        await closeGate
+      })
+      try {
+        const deletePromise = agentJobs.deleteTask(AGENT_ID, raceTask.id, { deleteConversations: true })
+        await closeEntered
+
+        const remotePromise = issueRemote(raceTask.id)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        assertWhileSuspended(raceTask.id)
+
+        releaseClose()
+        expect(await deletePromise).toBe(true)
+        const result = await remotePromise
+        expect(scheduler.has(`schedule:${raceTask.id}`)).toBe(false)
+        return result
+      } finally {
+        closeSpy.mockRestore()
+      }
+    }
+
+    const updateRaceReceipt = await runDeleteRace(
+      'Delete-update race',
+      (taskId) => rpc('agent.tasks.update', { commandId: randomUUID(), taskId, name: 'Mid-delete rename' }),
+      (taskId) => {
+        expect(scheduler.has(`schedule:${taskId}`)).toBe(false)
+        expect(agentTaskService.getTaskById(taskId)?.name).toBe('Delete-update race')
+      }
+    )
+    expect(updateRaceReceipt).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
+
+    const resumeRaceReceipt = await runDeleteRace(
+      'Delete-resume race',
+      (taskId) => rpc('agent.tasks.resume', { commandId: randomUUID(), taskId }),
+      (taskId) => {
+        expect(scheduler.has(`schedule:${taskId}`)).toBe(false)
+      }
+    )
+    expect(resumeRaceReceipt).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
+
+    // Revoking the agent grant while agent.tasks.run is queued on taskLocks must execute zero side effects
+    const revokeTask = agentJobs.createTask(AGENT_ID, {
+      name: 'Queued revoke guard',
+      prompt: 'Must not run',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { type: 'system' },
+      timeoutMinutes: 5
+    })
+    let enteredLock!: () => void
+    let releaseLock!: () => void
+    const lockEntered = new Promise<void>((resolve) => {
+      enteredLock = resolve
+    })
+    const lockGate = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    const holderPromise = agentJobs.withTaskLock(revokeTask.id, async () => {
+      enteredLock()
+      await lockGate
+    })
+    await lockEntered
+
+    const runCmdId = randomUUID()
+    const queuedRun = rpcError('agent.tasks.run', { commandId: runCmdId, taskId: revokeTask.id })
+    await new Promise((resolve) => setTimeout(resolve, 25))
+
+    // Revoke before releasing the per-task lock
+    apiGatewayPairedDeviceService.revokeRemoteCapability(pairedDeviceId, 'agent')
+    releaseLock()
+    await holderPromise
+
+    expect((await queuedRun).data).toMatchObject({ reason: 'GRANT_REVOKED' })
+    expect(jobService.list({ scheduleId: revokeTask.id })).toHaveLength(0)
+    // Queued command was never admitted into durable receipts after grant revocation
+    const receipts = dbh.db.select({ commandId: remoteCommandTable.commandId }).from(remoteCommandTable).all()
+    expect(receipts.some((row) => row.commandId === runCmdId)).toBe(false)
   })
 })

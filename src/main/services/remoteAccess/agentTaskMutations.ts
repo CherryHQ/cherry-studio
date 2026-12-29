@@ -22,7 +22,7 @@ import {
   assertNever,
   mapDataApiErrorToRemoteReason
 } from './agentHandlerContext'
-import { getTask } from './agentTaskQueries'
+import { getTask, getTaskTx } from './agentTaskQueries'
 
 export type TaskMutationMethod = Extract<
   TaskMethod,
@@ -164,9 +164,10 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
       const receipt = await ctx.command(auth, 'agent.tasks.pause', params, undefined, async () => {
         try {
           const existing = requireVisibleTask(params.taskId)
-          const paused = await application
-            .get('AgentJobsService')
-            .pauseTask(existing.agentId, params.taskId, { strictState: true })
+          const paused = await application.get('AgentJobsService').pauseTask(existing.agentId, params.taskId, {
+            strictState: true,
+            beforeExecute: () => ctx.access.requireAgent()
+          })
           if (!paused) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
           return { status: 'applied', result: { task: getTask(paused.id) } }
         } catch (error) {
@@ -178,17 +179,20 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
     },
 
     'agent.tasks.resume': async (params, auth) => {
-      const receipt = await ctx.command(auth, 'agent.tasks.resume', params, undefined, async () => {
-        try {
-          const existing = requireVisibleTask(params.taskId)
-          const resumed = application
-            .get('AgentJobsService')
-            .resumeTask(existing.agentId, params.taskId, { strictState: true })
-          if (!resumed) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-          return { status: 'applied', result: { task: getTask(resumed.id) } }
-        } catch (error) {
-          mapTaskMutationError(error)
-        }
+      const receipt = await application.get('AgentJobsService').withTaskLock(params.taskId, async () => {
+        ctx.access.requireAgent()
+        return await ctx.command(auth, 'agent.tasks.resume', params, undefined, async () => {
+          try {
+            const existing = requireVisibleTask(params.taskId)
+            const resumed = application
+              .get('AgentJobsService')
+              .resumeTask(existing.agentId, params.taskId, { strictState: true })
+            if (!resumed) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+            return { status: 'applied', result: { task: getTask(resumed.id) } }
+          } catch (error) {
+            mapTaskMutationError(error)
+          }
+        })
       })
       ctx.access.requireAgent()
       return receipt
@@ -197,14 +201,16 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
     'agent.tasks.run': async (params, auth) => {
       const { receipt } = await application.get('AgentJobsService').runTaskNow(params.taskId, {
         idempotencyKey: `remote-task-run:${auth.deviceId}:${auth.grantId}:${params.commandId}`,
-        runInTx: (enqueueTx) =>
-          ctx.applyCommand(auth, 'agent.tasks.run', params, undefined, (tx) => {
+        runInTx: (enqueueTx) => {
+          ctx.access.requireAgent()
+          return ctx.applyCommand(auth, 'agent.tasks.run', params, undefined, (tx) => {
             try {
               return { status: 'applied', result: enqueueTx(tx) }
             } catch (error) {
               mapTaskMutationError(error)
             }
           })
+        }
       })
       ctx.access.requireAgent()
       return receipt
@@ -216,7 +222,9 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
           const existing = requireVisibleTask(params.taskId)
           const cancelResult = await application
             .get('AgentJobsService')
-            .cancelTaskRun(existing.agentId, params.taskId, params.runId, 'Cancelled via remote access')
+            .cancelTaskRun(existing.agentId, params.taskId, params.runId, 'Cancelled via remote access', {
+              beforeExecute: () => ctx.access.requireAgent()
+            })
           const disposition = toCancelDisposition(cancelResult.outcome)
           return {
             status: 'applied',
@@ -259,26 +267,46 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
     },
 
     'agent.tasks.update': async (params, auth) => {
-      const receipt = await ctx.command(auth, 'agent.tasks.update', params, undefined, async () => {
-        try {
-          const existing = requireVisibleTask(params.taskId)
-          const patch: AgentTaskPatch = {
-            ...(params.name !== undefined ? { name: params.name } : {}),
-            ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
-            ...(params.trigger !== undefined ? { trigger: toTimeTrigger(params.trigger) } : {}),
-            ...(params.workspace !== undefined ? { workspace: toWorkspaceSource(params.workspace) } : {}),
-            ...(params.timeoutMinutes !== undefined ? { timeoutMinutes: toTimeoutMinutes(params.timeoutMinutes) } : {}),
-            ...toUpdateReuse(params.reuse),
-            channelIds: undefined
+      const receipt = await application.get('AgentJobsService').withTaskLock(params.taskId, async () => {
+        ctx.access.requireAgent()
+        let updatedInfo:
+          | { agentId: string; taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean }
+          | undefined
+        const { receipt: commandReceipt, applied } = await ctx.applyCommand(
+          auth,
+          'agent.tasks.update',
+          params,
+          undefined,
+          (tx) => {
+            try {
+              const owner = agentTaskService.getTaskOwnerByIdTx(tx, params.taskId)
+              if (!owner) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+              const patch: AgentTaskPatch = {
+                ...(params.name !== undefined ? { name: params.name } : {}),
+                ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
+                ...(params.trigger !== undefined ? { trigger: toTimeTrigger(params.trigger) } : {}),
+                ...(params.workspace !== undefined ? { workspace: toWorkspaceSource(params.workspace) } : {}),
+                ...(params.timeoutMinutes !== undefined
+                  ? { timeoutMinutes: toTimeoutMinutes(params.timeoutMinutes) }
+                  : {}),
+                ...toUpdateReuse(params.reuse),
+                channelIds: undefined
+              }
+              const result = application.get('AgentJobsService').updateTaskTx(tx, owner.agentId, params.taskId, patch, {
+                expectedUpdatedAt: params.expectedUpdatedAt
+              })
+              if (!result) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+              updatedInfo = { ...result, agentId: owner.agentId }
+              return { status: 'applied', result: { task: getTaskTx(tx, params.taskId) } }
+            } catch (error) {
+              mapTaskMutationError(error)
+            }
           }
-          const updated = application.get('AgentJobsService').updateTask(existing.agentId, params.taskId, patch, {
-            expectedUpdatedAt: params.expectedUpdatedAt
-          })
-          if (!updated) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-          return { status: 'applied', result: { task: getTask(updated.id) } }
-        } catch (error) {
-          mapTaskMutationError(error)
+        )
+        if (applied && updatedInfo) {
+          application.get('AgentJobsService').afterTaskUpdated(updatedInfo.agentId, updatedInfo)
         }
+        return commandReceipt
       })
       ctx.access.requireAgent()
       return receipt
@@ -289,7 +317,8 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
         try {
           const existing = requireVisibleTask(params.taskId)
           const deleted = await application.get('AgentJobsService').deleteTask(existing.agentId, params.taskId, {
-            deleteConversations: params.deleteConversations
+            deleteConversations: params.deleteConversations,
+            beforeExecute: () => ctx.access.requireAgent()
           })
           if (!deleted) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
           return {

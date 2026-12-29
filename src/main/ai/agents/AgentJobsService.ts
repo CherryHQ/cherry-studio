@@ -293,17 +293,38 @@ export class AgentJobsService extends BaseService {
     return entity
   }
 
-  updateTask(
+  /**
+   * Serialize an external orchestration step (such as a durable remote task mutation)
+   * on the same per-task mutex used by `deleteTask`, `pauseTask`, `runTaskNow`,
+   * `runTask`, and `cancelTaskRun`. Callers must not invoke another locking method
+   * on `AgentJobsService` inside `fn` (non-reentrant mutex).
+   */
+  withTaskLock<T>(taskId: string, fn: () => Promise<T> | T): Promise<T> {
+    return this.taskLocks.runExclusive(taskId, fn)
+  }
+
+  updateTaskTx(
+    tx: DbOrTx,
     agentId: string,
     taskId: string,
     patch: AgentTaskPatch,
     options?: { expectedUpdatedAt?: string }
-  ): ScheduledTaskEntity | null {
-    const existing = this.getActiveTask(agentId, taskId)
+  ): { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean } | null {
+    const ownerState = agentTaskService.getTaskOwnerStateTx(tx, agentId)
+    if (ownerState === 'not-found') return null
+    const existing = agentTaskService.getTaskTx(tx, agentId, taskId)
     if (!existing) return null
+    const snapshot = jobScheduleService.getByIdTx(tx, taskId)
+    if (!snapshot) throw new AgentTaskDomainError('TASK_NOT_FOUND', `Task not found: ${taskId}`)
+    if (options?.expectedUpdatedAt !== undefined && snapshot.updatedAt !== options.expectedUpdatedAt) {
+      throw new AgentTaskDomainError('STALE_REVISION', 'Task changed since it was last read')
+    }
     this.assertPromptNotReserved(patch.prompt)
     if (patch.channelIds !== undefined) {
-      this.assertChannelsBelongToAgent(agentId, patch.channelIds)
+      this.assertChannelsBelongToAgentTx(tx, agentId, patch.channelIds)
+    }
+    if (patch.workspace !== undefined) {
+      this.assertWorkspaceExistsTx(tx, patch.workspace)
     }
 
     const schedulePatch: UpdateJobScheduleDto = {}
@@ -336,88 +357,109 @@ export class AgentJobsService extends BaseService {
       !workspacesEqual(patch.workspace, existing.workspace)
     const reuseConfigChanged = reuseChanged || workspaceChanged || bindingChanged
 
+    const currentReuse = readTaskSessionReuse(snapshot.metadata)
+    const reuseRevision = currentReuse.revision + (reuseConfigChanged ? 1 : 0)
+    if (reuseConfigChanged) {
+      // Read-merge-write inside the tx: `updateTx` replaces `metadata`
+      // wholesale, so preserve unrelated schedule state.
+      schedulePatch.metadata = writeTaskSessionReuse(snapshot.metadata, {
+        enabled: nextReuseEnabled,
+        revision: reuseRevision
+      })
+      agentSessionService.clearTaskScheduleTx(tx, taskId)
+    }
+    // A chosen conversation always owns the task's workspace — even when re-specifying the
+    // already-bound conversation alongside a different workspace field in the same patch.
+    const workspace = chosenSessionId
+      ? reuseConfigChanged
+        ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
+        : this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId)
+      : (patch.workspace ?? existing.workspace)
+    if (
+      isMissedTask(snapshot.metadata) &&
+      schedulePatch.trigger &&
+      (schedulePatch.trigger.kind !== 'once' || schedulePatch.trigger.at > Date.now())
+    ) {
+      schedulePatch.metadata = clearMissedTask(schedulePatch.metadata ?? snapshot.metadata)
+      schedulePatch.enabled = false
+    }
+    if (templateChanged || reuseConfigChanged) {
+      // The armed callback re-reads the row before each fire, so a template
+      // write takes effect next fire without touching the timer.
+      schedulePatch.jobInputTemplate = {
+        agentId,
+        prompt: patch.prompt ?? existing.prompt,
+        timeoutMinutes: nextTimeoutMinutes,
+        workspace,
+        reuseRevision
+      }
+    }
     const jobManager = application.get('JobManager')
-    application.get('DbService').withWriteTx((tx) => {
-      const snapshot = jobScheduleService.getByIdTx(tx, taskId)
-      if (!snapshot) throw new AgentTaskDomainError('TASK_NOT_FOUND', `Task not found: ${taskId}`)
-      if (options?.expectedUpdatedAt !== undefined && snapshot.updatedAt !== options.expectedUpdatedAt) {
-        throw new AgentTaskDomainError('STALE_REVISION', 'Task changed since it was last read')
-      }
-      if (patch.workspace !== undefined) {
-        this.assertWorkspaceExistsTx(tx, patch.workspace)
-      }
-      const currentReuse = readTaskSessionReuse(snapshot.metadata)
-      const reuseRevision = currentReuse.revision + (reuseConfigChanged ? 1 : 0)
-      if (reuseConfigChanged) {
-        // Read-merge-write inside the tx: `updateTx` replaces `metadata`
-        // wholesale, so preserve unrelated schedule state.
-        schedulePatch.metadata = writeTaskSessionReuse(snapshot.metadata, {
-          enabled: nextReuseEnabled,
-          revision: reuseRevision
-        })
-        agentSessionService.clearTaskScheduleTx(tx, taskId)
-      }
-      const workspace =
-        reuseConfigChanged && chosenSessionId
-          ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
-          : (patch.workspace ?? existing.workspace)
-      if (
-        isMissedTask(snapshot.metadata) &&
-        schedulePatch.trigger &&
-        (schedulePatch.trigger.kind !== 'once' || schedulePatch.trigger.at > Date.now())
-      ) {
-        schedulePatch.metadata = clearMissedTask(schedulePatch.metadata ?? snapshot.metadata)
-        schedulePatch.enabled = false
-      }
-      if (templateChanged || reuseConfigChanged) {
-        // The armed callback re-reads the row before each fire, so a template
-        // write takes effect next fire without touching the timer.
-        schedulePatch.jobInputTemplate = {
-          agentId,
-          prompt: patch.prompt ?? existing.prompt,
-          timeoutMinutes: nextTimeoutMinutes,
-          workspace,
-          reuseRevision
-        }
-      }
-      try {
-        jobManager.updateJobScheduleTx(tx, taskId, schedulePatch)
-      } catch (error) {
-        normalizeScheduleMutationError(error)
-      }
-      if (patch.channelIds !== undefined) {
-        agentChannelService.replaceTaskSubscriptionsTx(tx, taskId, patch.channelIds)
-      }
-    })
+    try {
+      jobManager.updateJobScheduleTx(tx, taskId, schedulePatch)
+    } catch (error) {
+      normalizeScheduleMutationError(error)
+    }
+    if (patch.channelIds !== undefined) {
+      agentChannelService.replaceTaskSubscriptionsTx(tx, taskId, patch.channelIds)
+    }
+    return {
+      taskId,
+      triggerChanged: schedulePatch.trigger !== undefined,
+      sessionLinksChanged: reuseConfigChanged
+    }
+  }
+
+  afterTaskUpdated(
+    agentId: string,
+    result: { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean }
+  ): void {
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
-    agentTaskService.notifyReadModelChange([taskId], 'projection', { sessionLinksChanged: reuseConfigChanged })
-    if (schedulePatch.trigger !== undefined) {
-      jobManager.syncJobScheduleTimerById(taskId)
+    agentTaskService.notifyReadModelChange([result.taskId], 'projection', {
+      sessionLinksChanged: result.sessionLinksChanged
+    })
+    if (result.triggerChanged) {
+      application.get('JobManager').syncJobScheduleTimerById(result.taskId)
     }
+    logger.info('Task updated', { taskId: result.taskId, agentId })
+  }
 
-    logger.info('Task updated', { taskId, agentId })
+  updateTask(
+    agentId: string,
+    taskId: string,
+    patch: AgentTaskPatch,
+    options?: { expectedUpdatedAt?: string }
+  ): ScheduledTaskEntity | null {
+    const result = application
+      .get('DbService')
+      .withWriteTx((tx) => this.updateTaskTx(tx, agentId, taskId, patch, options))
+    if (!result) return null
+    this.afterTaskUpdated(agentId, result)
     return this.getActiveTask(agentId, taskId)
   }
 
   async pauseTask(
     agentId: string,
     taskId: string,
-    options?: { strictState?: boolean }
+    options?: { strictState?: boolean; beforeExecute?: () => void }
   ): Promise<ScheduledTaskEntity | null> {
-    const existing = this.getActiveTask(agentId, taskId)
-    if (!existing) return null
-    if (options?.strictState && (existing.status === 'completed' || existing.status === 'missed')) {
-      throw new AgentTaskDomainError('TASK_STATE_CONFLICT', `Task in "${existing.status}" state cannot be paused`)
-    }
-    // State-aware no-op: `setEnabled`'s changes>0 only reflects row existence,
-    // and pausing an already-paused task would still bump `updatedAt`. The
-    // read-decide-write sequence is fully synchronous — no await gap.
-    if (!existing.enabled) return existing
-    await application.get('JobManager').pauseJobScheduleById(taskId)
-    agentTaskService.notifyReadModelChange([taskId])
-    logger.info('Task paused', { taskId, agentId })
-    return this.getActiveTask(agentId, taskId)
+    return this.taskLocks.runExclusive(taskId, async () => {
+      options?.beforeExecute?.()
+      const existing = this.getActiveTask(agentId, taskId)
+      if (!existing) return null
+      if (options?.strictState && (existing.status === 'completed' || existing.status === 'missed')) {
+        throw new AgentTaskDomainError('TASK_STATE_CONFLICT', `Task in "${existing.status}" state cannot be paused`)
+      }
+      // State-aware no-op: `setEnabled`'s changes>0 only reflects row existence,
+      // and pausing an already-paused task would still bump `updatedAt`. The
+      // read-decide-write sequence is fully synchronous — no await gap.
+      if (!existing.enabled) return existing
+      await application.get('JobManager').pauseJobScheduleById(taskId)
+      agentTaskService.notifyReadModelChange([taskId])
+      logger.info('Task paused', { taskId, agentId })
+      return this.getActiveTask(agentId, taskId)
+    })
   }
 
   resumeTask(agentId: string, taskId: string, options?: { strictState?: boolean }): ScheduledTaskEntity | null {
@@ -456,8 +498,13 @@ export class AgentJobsService extends BaseService {
   }
 
   /** @returns `false` when the task is not found / not owned by `agentId` (no distinction — no existence leak). */
-  async deleteTask(agentId: string, taskId: string, options: { deleteConversations?: boolean } = {}): Promise<boolean> {
+  async deleteTask(
+    agentId: string,
+    taskId: string,
+    options: { deleteConversations?: boolean; beforeExecute?: () => void } = {}
+  ): Promise<boolean> {
     return this.taskLocks.runExclusive(taskId, async () => {
+      options.beforeExecute?.()
       const existing = this.getActiveTask(agentId, taskId)
       if (!existing) return false
       const jobs = application.get('JobManager')
@@ -466,7 +513,7 @@ export class AgentJobsService extends BaseService {
       let deleted: boolean
       try {
         deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, {
-          ...options,
+          deleteConversations: options.deleteConversations,
           onAdmitted: async () => {
             for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
               await jobs.cancel(job.id, 'Task deleted')
@@ -474,7 +521,23 @@ export class AgentJobsService extends BaseService {
           }
         })
       } catch (error) {
-        if (wasEnabled) jobs.resumeJobScheduleById(taskId)
+        if (wasEnabled) {
+          const ownerState = agentTaskService.getTaskOwnerStateTx(application.get('DbService').getDb(), agentId)
+          if (ownerState === 'active') {
+            jobs.resumeJobScheduleById(taskId)
+          } else if (ownerState === 'disabled') {
+            // Owner local agent was disabled while deletion was suspended; keep the task paused
+            // and restore the resumeOnRestore marker so re-enabling the agent resumes it cleanly.
+            application.get('DbService').withWriteTx((tx) => {
+              const snapshot = jobScheduleService.getByIdTx(tx, taskId)
+              if (snapshot && !snapshot.enabled) {
+                jobScheduleService.updateTx(tx, taskId, {
+                  metadata: { ...snapshot.metadata, agentTrash: { resumeOnRestore: true } }
+                })
+              }
+            })
+          }
+        }
         throw error
       }
       if (deleted) {
@@ -609,8 +672,15 @@ export class AgentJobsService extends BaseService {
   }
 
   /** Cancel an active scheduled task run, guarding task visibility, run ownership, and job identity. */
-  async cancelTaskRun(agentId: string, taskId: string, runId: string, reason?: string): Promise<JobCancelResult> {
+  async cancelTaskRun(
+    agentId: string,
+    taskId: string,
+    runId: string,
+    reason?: string,
+    options?: { beforeExecute?: () => void }
+  ): Promise<JobCancelResult> {
     return this.taskLocks.runExclusive(taskId, async () => {
+      options?.beforeExecute?.()
       const existing = this.getActiveTask(agentId, taskId)
       if (!existing) {
         throw new AgentTaskDomainError('TASK_NOT_FOUND', `Task not found: ${taskId}`)
@@ -769,9 +839,5 @@ export class AgentJobsService extends BaseService {
         throw new Error(`Channel not found: ${channelId}`)
       }
     }
-  }
-
-  private assertChannelsBelongToAgent(agentId: string, channelIds: readonly string[]): void {
-    this.assertChannelsBelongToAgentTx(application.get('DbService').getDb(), agentId, channelIds)
   }
 }
