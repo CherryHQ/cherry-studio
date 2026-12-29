@@ -1,6 +1,6 @@
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import { surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { publishedSurfaces, surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 type Scope = InputFor<'plugin.surface.read'>['scope']
@@ -28,10 +28,10 @@ export class SurfaceViews {
   constructor(
     readonly pluginId: string,
     readonly generation: number,
-    readonly workers?: SurfaceWorkers
+    public workers?: SurfaceWorkers
   ) {
     this.off = ipcApi.on('plugin.surface.reset', (event) => {
-      if (event.pluginId === pluginId && event.generation === generation) this.reset()
+      if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
     })
   }
 
@@ -108,9 +108,16 @@ export class SurfaceViews {
     const { owner, scope } = source
     source.loading ??= ipcApi
       .request('plugin.surface.read', { ...owner, scope })
-      .then((reading) => {
-        if (source.owner === owner && (!source.reading || reading.revision > source.reading.revision))
-          source.reading = { ...reading, owner }
+      .then(async (reading) => {
+        if (source.owner !== owner || (source.reading && reading.revision <= source.reading.revision)) return
+        // A signed approval may arrive after this window mounted the static document.
+        if (reading.viewProps && !this.workers) {
+          const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)
+          if (source.owner !== owner || this.sources.get(JSON.stringify(scope)) !== source) return
+          const { data } = publishedSurfaces.safeParse(manifest)
+          if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
+        }
+        source.reading = { ...reading, owner }
       })
       .catch(() => {
         if (source.owner === owner && source.reading)
@@ -133,10 +140,13 @@ export class SurfaceViews {
     await Promise.all([...this.sources.values()].map((source) => this.load(source)))
   }
 
-  reset() {
-    this.pending.clear()
-    this.selected.clear()
-    for (const notify of this.panelListeners) notify()
+  reset(documentsOnly = false) {
+    if (documentsOnly) this.workers = undefined
+    else {
+      this.pending.clear()
+      this.selected.clear()
+      for (const notify of this.panelListeners) notify()
+    }
     for (const source of this.sources.values()) {
       void this.release(source.owner)
       source.owner = { ...source.owner, instance: crypto.randomUUID() }

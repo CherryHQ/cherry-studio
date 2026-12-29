@@ -315,22 +315,21 @@ it('limits display props to the approved contribution and requires a matching fa
   const pages = new Map([['detail', 'page']])
   const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
-  const publication = new SurfacePublication({ ...provider, declaration }, pages, undefined, workers)
-  expect(() => new SurfacePublication(provider, pages, undefined, workers)).toThrow(/contribution/)
-  expect(
-    () =>
-      new SurfacePublication(
-        {
-          ...provider,
-          declaration: {
-            ...declaration,
-            header: { ...declaration.header, route: 'detail' }
-          }
-        },
-        pages,
-        undefined,
-        workers
-      )
+  const expiry = Date.now() + 60_000
+  const publication = new SurfacePublication({ ...provider, declaration }, pages)
+  publication.setWorkers(workers, expiry)
+  expect(() => new SurfacePublication(provider, pages).setWorkers(workers, expiry)).toThrow(/contribution/)
+  expect(() =>
+    new SurfacePublication(
+      {
+        ...provider,
+        declaration: {
+          ...declaration,
+          header: { ...declaration.header, route: 'detail' }
+        }
+      },
+      pages
+    ).setWorkers(workers, expiry)
   ).toThrow(/contribution/)
   const viewProps = { header: { number: 42 }, summary: { number: 17 } }
   const source = { ...snapshot(17), header: snapshot(42).summary, actions: snapshot(42, 17).actions, viewProps }

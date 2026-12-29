@@ -7,6 +7,7 @@ import * as server from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
+import { officialAccess } from './access'
 import { catalog, namespace } from './contracts'
 import { linkOfficialServer, serverHostModules } from './link'
 import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
@@ -30,13 +31,8 @@ export function createOfficialClient() {
   return host && new OfficialPluginClient(pinnedCatalogKey(), host)
 }
 
-/** Only trusted bootstrap can approve a reviewed archive for the renderer's Worker environment. */
-export async function prepareOfficialServer(
-  pkg: VerifiedPackage,
-  signal: AbortSignal,
-  generation: number,
-  approval?: { pluginId: string; digest: string }
-) {
+/** The signed approval applies only to the verified archive. */
+export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortSignal, generation: number) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
@@ -51,8 +47,9 @@ export async function prepareOfficialServer(
     if (name.startsWith(prefix) && name.endsWith('.html'))
       pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
   }
+  const access = officialAccess(pluginId, extension.hostAccess)
   let workers: SurfaceWorkers | undefined
-  if (extension.workers && approval?.pluginId === pluginId && approval.digest === pkg.archive.digest) {
+  if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
     for (const slot of ['summary', 'header'] as const) {
       const worker = extension.workers[slot]
@@ -63,5 +60,5 @@ export async function prepareOfficialServer(
         }
     }
   }
-  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers)
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers, access)
 }

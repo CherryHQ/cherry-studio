@@ -28,6 +28,12 @@ export function isReleaseVersion(version: string) {
   return !semver.prerelease(version)?.some((part) => /^\d+$/.test(String(part)) && !Number.isSafeInteger(Number(part)))
 }
 
+export function isEngineRange(range: string) {
+  if (!semver.validRange(range)) return false
+  // A contradictory alternative can hide a higher satisfiable minimum in minVersion(range).
+  return range.split('||').some((clause) => semver.minVersion(clause) !== null)
+}
+
 export class ManifestError extends Error {
   readonly stage: 'json' | 'root' | 'extension' | 'compatibility'
   readonly pointer: string
@@ -93,17 +99,24 @@ export interface PluginTarget {
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
 export function parseOfficialManifest(text: string | Uint8Array, target?: PluginTarget) {
-  return parseManifest(text, validateFields, validateExtension, target)
+  return parseManifest(text, validateFields, validateExtension, isEngineRange, target)
 }
 
 export function parseCommunityManifest(text: string | Uint8Array, target?: PluginTarget) {
-  return parseManifest(text, validateCommunity, validateCommunityExtension, target)
+  return parseManifest(
+    text,
+    validateCommunity,
+    validateCommunityExtension,
+    (range) => !!semver.validRange(range),
+    target
+  )
 }
 
 function parseManifest<E extends { engines: PluginTarget }>(
   text: string | Uint8Array,
   validateIdentity: typeof validateFields,
   validate: ValidateFunction<E>,
+  validRange: (range: string) => boolean,
   target?: PluginTarget
 ) {
   const root = readOfficialJson(text, 256 * 1024)
@@ -118,9 +131,12 @@ function parseManifest<E extends { engines: PluginTarget }>(
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]
     const pointer = extensionPath + '/engines/' + engine
-    if (!semver.validRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
+    if (!validRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
+  }
+  for (const engine of ['sdk', 'cherry'] as const) {
+    const range = extension.engines[engine]
     if (target && !semver.satisfies(target[engine], range)) {
-      throw new ManifestError('compatibility', pointer, 'Incompatible engine version')
+      throw new ManifestError('compatibility', extensionPath + '/engines/' + engine, 'Incompatible engine version')
     }
   }
   return {

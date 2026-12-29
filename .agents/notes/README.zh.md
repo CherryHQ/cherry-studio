@@ -150,7 +150,7 @@ Status: rejected — <one-line decisive reason>
 
 ### Architecture Spec 格式
 
-自 `2026-12-26` 起，新建的 `proposed/architecture/` Spec 必须使用领域优先（Domain-First）的 Architecture Spec 章节顺序；其他类别的 note 只要包含任一 Architecture Spec 专属章节，同样按此规范校验。领域建模、所有权、不变量、故障恢复与可证伪假设必须位于 `## Alternatives considered` 与 `## Proposal` 之前：
+自 `2026-12-26` 起新建的 `proposed/architecture/` Spec，以及自 `2026-12-29` 起跨 `proposed/`、`implemented/`、`rejected/` 全部生命周期的 `architecture` 与 `feature` 类 note，都必须使用领域优先（Domain-First / DDD）的 Architecture Spec 章节顺序。`bug-fix`、`simplification`、`process`、`testing` 类 note 默认沿用上方 5 节精简模板，且只要包含任一 Architecture Spec 专属章节即自动按此规范校验（涉及跨限界上下文归属、线协议或状态机恢复不变量时建议启用）。领域建模、所有权、不变量、故障恢复与可证伪假设必须位于 `## Alternatives considered` 与 `## Proposal` / `## Decision` 之前：
 
 ```markdown
 ## Problem

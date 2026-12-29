@@ -373,9 +373,10 @@ describe('DurableBackend retired resource reclamation', () => {
     const registry = owner['registry']
     const baselineExtensions = registry.snapshot().installed().length
     const extensionsPerRoot = createdDesktops[0].desktop.registry.snapshot().installed().length
-    // One shared backend-level extension (`cherry.media-tasks`) lives on `owner['registry']` alongside per-root extensions.
-    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 1)
+    // Two shared backend-level extensions (`cherry.media-tasks`, `cherry.codemode-tasks`) live on `owner['registry']`.
+    expect(baselineExtensions).toBe(extensionsPerRoot * 2 + 2)
     expect(registry.snapshot().extension('cherry.media-tasks')).toBeDefined()
+    expect(registry.snapshot().extension('cherry.codemode-tasks')).toBeDefined()
 
     let activePrimary = primary
     let activePrimaryDesktop = createdDesktops[0]
@@ -1183,5 +1184,34 @@ describe('DurableBackend retired resource reclamation', () => {
       expect(installed.extension(extension.name)).toBeUndefined()
     }
     expect(sibling.connection.contextId).toBeTruthy()
+  })
+
+  it('propagates live desktop cherry.mcp updates to backend registry and stops syncing after retirement', async () => {
+    const { primary, owner } = await openSiblingPair()
+    const root = primary.connection['access']!.root
+    const mcpExt = root.desktop.registry
+      .snapshot()
+      .installed()
+      .find((extension) => extension.name.endsWith('/cherry.mcp'))!
+    expect(mcpExt).toBeDefined()
+
+    const updated = defineExtension({
+      ...mcpExt,
+      namespaces: [{ name: 'mcp__late', description: 'Late server' }]
+    })
+    root.desktop.registry.install(updated)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBe(updated)
+
+    await primary.connection.close()
+    connections.splice(connections.indexOf(primary.connection), 1)
+    await owner.retireRoot(root)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBeUndefined()
+
+    const stale = defineExtension({
+      ...mcpExt,
+      namespaces: [{ name: 'mcp__stale', description: 'Stale after retirement' }]
+    })
+    root.desktop.registry.install(stale)
+    expect(owner['registry'].snapshot().extension(mcpExt.name)).toBeUndefined()
   })
 })

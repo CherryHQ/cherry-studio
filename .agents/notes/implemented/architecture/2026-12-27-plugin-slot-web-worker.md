@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
+The [online update decision](2026-12-29-official-plugin-online-updates.md) lets production verify a publisher’s approval for each archive. The exact digest check, separate Worker permission and static fallback still apply.
+
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
 
 ## Problem
@@ -96,7 +98,7 @@ QuickJS adds a second engine, explicit API injection and resource controls. Thos
 
 The [official extension](../../../../src/main/features/plugins/package/official/contracts.ts) requires a server. An optional Worker requires `ui.worker` in `hostAccess`. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../src/main/features/plugins/package/official/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
 
-The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) passes verified code to the publication only if trusted startup approved this plugin ID and the exact SHA-512 archive digest. A server cannot grant permission through its own declaration. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
+The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) keeps verified Worker code private until the user allows `ui.worker` and a signed decision matches the catalog sequence, plugin ID, version and SHA-512 integrity. A server cannot grant itself access. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
 
 A browser Worker separates scheduling and DOM access. [Worker APIs](https://developer.mozilla.org/en-US/docs/Web/API/WorkerGlobalScope) include network and origin-scoped storage. A [Blob Worker inherits the creator's policy](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers#content_security_policy), and the [main window policy](../../../../src/renderer/windows/main/index.html) permits broad connections. Admission must explicitly trust the code with that environment. If the required restrictions cannot be enforced, keep the declarative path. [Community review](2026-12-26-community-plugin-distribution.md) grants no such trust.
 
@@ -110,7 +112,7 @@ The server produces both fallback and display props from one set of facts. Only 
 
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 
-The [isolated trial](../../../../scripts/official-plugins/trial.sh) approves its locally built GitHub archive. Production installs from the signed catalog and grants no Worker approval by default.
+The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
 
 ## Consequences
 
