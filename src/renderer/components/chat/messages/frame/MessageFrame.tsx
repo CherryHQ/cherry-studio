@@ -634,7 +634,9 @@ const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) =>
                 )}
                 {task.outputTail && (
                   <ScrollArea type="auto" className="max-h-32 rounded-md bg-background/60">
-                    <pre className="px-2 py-1 font-mono text-[11px] leading-4 text-muted-foreground">{task.outputTail}</pre>
+                    <pre className="px-2 py-1 font-mono text-[11px] leading-4 text-muted-foreground">
+                      {task.outputTail}
+                    </pre>
                   </ScrollArea>
                 )}
               </li>
