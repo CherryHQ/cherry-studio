@@ -46,7 +46,7 @@ function createFakeVcs(opts?: {
   const branch = opts?.branch ?? 'feat/test'
 
   return {
-    id: 'builtin.vcs',
+    id: 'cherry.git',
     detectRepository: vi.fn(async () => ({
       root: '/repo',
       commonDir: '/repo/.git',

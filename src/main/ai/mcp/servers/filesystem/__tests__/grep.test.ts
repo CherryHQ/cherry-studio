@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
@@ -340,6 +341,23 @@ describe('grep MCP ripgrep integration', () => {
   })
 
   const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)(
+    'uses the file encoding for both byte and text matches without decoding UTF-16 twice',
+    async () => {
+      vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+      const root = await createTempDir('grep-encoding-')
+      // The bytes for 系统 also form valid UTF-8, so ripgrep reports that line as text.
+      const log = '这是一份本地备份任务日志，记录目标目录与任务执行结果。\r\nERROR: 失败\r\nERROR: 系统\r\n'
+      await fs.writeFile(path.join(root, 'report.log'), iconv.encode(log, 'gbk'))
+      await fs.writeFile(path.join(root, 'windows.log'), Buffer.from('\uFEFFERROR: 目录不存在\r\n', 'utf16le'))
+
+      const result = getTextContent(await grepTool({ pattern: 'ERROR', include: '*.log' }, root))
+      expect(result).toContain('1: ERROR: 目录不存在')
+      expect(result).toContain('2: ERROR: 失败')
+      expect(result).toContain('3: ERROR: 系统')
+    }
+  )
 
   it.skipIf(!rgPath)('matches path-scoped include patterns relative to the searched directory', async () => {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)

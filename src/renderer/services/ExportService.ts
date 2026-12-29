@@ -11,6 +11,7 @@ import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
+import { dataApiService } from '@data/DataApiService'
 import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { getProviderLabelKey } from '@renderer/i18n/label'
@@ -215,6 +216,14 @@ const sanitizeReasoningContent = (content: string): string => {
   })
 }
 
+// A custom provider id is not a translation key; its configured name lives in provider settings.
+const getProviderExportName = async (providerId: string): Promise<string> => {
+  const labelKey = getProviderLabelKey(providerId, '')
+  if (labelKey) return i18n.t(labelKey)
+  const provider = await dataApiService.get(`/providers/${providerId}`).catch(() => undefined)
+  return provider?.name || providerId
+}
+
 const getRoleText = async (
   role: string,
   modelName?: string,
@@ -238,13 +247,13 @@ const getRoleText = async (
       // Author-first (mirrors the on-screen header); model is secondary when the author is known.
       assistantText += author?.name ? `${authorLabel} | ${modelName}` : modelName
       if (showModelProviderInMarkdown && providerId) {
-        const providerDisplayName = i18n.t(getProviderLabelKey(providerId), { defaultValue: providerId })
+        const providerDisplayName = await getProviderExportName(providerId)
         assistantText += ` | ${providerDisplayName}`
         return assistantText
       }
       return assistantText
     } else if (showModelProviderInMarkdown && providerId) {
-      const providerDisplayName = i18n.t(getProviderLabelKey(providerId), { defaultValue: providerId })
+      const providerDisplayName = await getProviderExportName(providerId)
       assistantText += `${authorLabel} | ${providerDisplayName}`
       return assistantText
     }
@@ -275,6 +284,9 @@ const formatCitationsAsFootnotes = (citations: string, formatLabel: (num: string
 
   return footnotes.join('\n\n')
 }
+
+const getMarkdownContent = (message: ExportableMessage, includeImages = true) =>
+  getComposerTextFromMessage(message, getMainTextContent(message, { includeImages }))
 
 const createBaseMarkdown = async (
   message: ExportableMessage,
@@ -327,10 +339,7 @@ const createBaseMarkdown = async (
   // Image-bearing exports pass an interleaved text+image serialization here (already
   // composer-token processed) and bypass the shared extraction — user messages would
   // otherwise have their parts text re-extracted, dropping the images again.
-  const rawContent =
-    rawContentOverride !== undefined
-      ? rawContentOverride
-      : getComposerTextFromMessage(message, getMainTextContent(message))
+  const rawContent = rawContentOverride ?? getMarkdownContent(message)
   // Tool-derived citations live as `[cite:id]` markers in the text with no persisted
   // reference metadata, so resolve them to plain `[N]` here — otherwise the internal
   // marker leaks into the export and the sources list comes back empty. Messages that
@@ -579,8 +588,11 @@ const buildMarkdownWithImages = async (
     logger.warn('No image-mode chooser provided; aborting an image-bearing markdown export')
     return null
   }
-  if (mode === null || mode === 'none') {
-    return mode === null ? null : { markdown: await build(), pendingWrites: [] }
+  if (mode === null) return null
+  if (mode === 'none') {
+    // A GenUI image can live in a different message from the attachment that opened the chooser.
+    const overrides = new Map(messages.map((message) => [message.id, getMarkdownContent(message, false)]))
+    return { markdown: await build(overrides), pendingWrites: [] }
   }
   const { overrides, pendingWrites, skippedCount } = await serializeMessagesWithImages(hydrated, mode, refs)
   const totalSkipped = skippedCount + unresolved

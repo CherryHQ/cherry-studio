@@ -363,7 +363,7 @@ void __assertEquiv
 ### 4. 极薄 Git 边界校验与旧脚本退役
 
 - **Layer 1（本 PR）升级**：
-  - [verify-agent-note-format.ts](../../../../scripts/docsGovernance/verify-agent-note-format.ts) 为包含任一 Architecture Spec 特征章节的 note 校验 12 节领域优先结构（必填章节、非空、无重复、领域章节严格位于 `## Alternatives considered` 与 `## Proposal`/`## Decision` 之前），并对 `>= 2026-12-26` 的 `proposed/architecture/` note 强制启用该规范。
+  - [verify-agent-note-format.ts](../../../../scripts/docsGovernance/verify-agent-note-format.ts) 为包含任一 Architecture Spec 特征章节的 note 校验 12 节领域优先结构（必填章节、非空、无重复、领域章节严格位于 `## Alternatives considered` 与 `## Proposal`/`## Decision` 之前），对 `>= 2026-12-26` 的 `proposed/architecture/` note 强制启用该规范，并自 `2026-12-29` 起扩展至 `proposed/`、`implemented/`、`rejected/` 全部生命周期下的 `architecture` 与 `feature` 类 note。
   - [Agent Notes 规范](../../README.md) 同步补充 Architecture Spec 格式说明。
 - **Layer 2 新增与修复**：
   - `verify-archived-agent-notes.ts`：强制执行 SHA-256 封存完整性与 `manifest.json` 元数据校验。
@@ -398,7 +398,7 @@ void __assertEquiv
 
 ## 验证
 
-- AC1 — `scripts/docsGovernance/verify-agent-note-format.ts` 与 `scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts`（29/29 单测通过）对显式采用或 `>= 2026-12-26` 的 `proposed/architecture/` 笔记强制执行 12 节领域优先 Architecture Spec 规范与顺序（兼容既有 `2026-12-25` 提案），且 `pnpm docs:check-notes` 在全量活跃语料上通过。
+- AC1 — `scripts/docsGovernance/verify-agent-note-format.ts` 与 `scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts` 对显式采用、`>= 2026-12-26` 的 `proposed/architecture/` 笔记，以及 `>= 2026-12-29` 的 `proposed/`、`implemented/`、`rejected/` 下全部 `architecture`/`feature` 笔记强制执行 12 节领域优先 Architecture Spec 规范与顺序（兼容截断日期前的存量笔记），且 `pnpm docs:check-notes` 在全量活跃语料上通过。
 - AC2 — `packages/docs-content-mapper/`（`src/transform.ts`、`src/protocol/rpcServer.ts`、`src/cli.ts`）、`tsconfig.docs.json` 与 `scripts/docsGovernance/check-docs-types.mjs` 通过 `pnpm test:docs-content-mapper`（`packages/docs-content-mapper/tests/transform.test.ts` 与 `packages/docs-content-mapper/tests/integration.test.ts` 共 19/19 单测与真实 TS 7.1.2 `--noEmit --runExternalCode` 集成测试），执行严格字面路径存在性检查（经 `cherry-docs9007` 拦截同词干错扩展名拼写）、编译嵌套可执行代码块，并保持 `tsconfig.docs.json` 不依赖 `packages/*/dist/` 且不被根 `tsconfig.json` `references` 引入。
 - AC3 — `packages/docs-content-mapper/tests/integration.test.ts` 验证重复 `INV-*` ID 通过 `SpanMapKind.Atom` 将 `TS2717` 精准映射到冲突 Markdown 行，且缺失的 `Enforced by:` 路径经 `cherry-docs9007` 报编译错而不短路同文件语义检查；全部 25 个域共 118 条活跃 `INV-*` 声明均通过 `pnpm docs:check-types`。
 - AC4 — `packages/docs-content-mapper/tests/integration.test.ts` 验证漂移的 `ts type-equiv` 块通过独立 `TransformResult.supplemental` 模块报 `TS2322`（无中心 manifest），失效的 `ts bad` 块通过 `DiagnosticDirectives`（`policy: 1`）报 `cherry-docs9001`，并覆盖引用块与缩进列表内的多行代码块；`docs/dev/guidelines/agent-thread-boundaries.md`、`docs/dev/guidelines/api-gateway-dialects.md`、`docs/dev/references/ai/README.md` 与 `docs/dev/references/api-gateway/README.md` 中的实战 `ts type-equiv`、`ts check`、`ts bad` 围栏全部通过 `pnpm docs:check-types`。

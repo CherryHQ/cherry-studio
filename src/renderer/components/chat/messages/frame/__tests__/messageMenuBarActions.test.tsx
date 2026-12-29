@@ -4,6 +4,7 @@ import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import tasks from '@cherrystudio/gen-ui-protocol/fixtures/tasks.json'
 import { defaultMessageMenuConfig, type MessageListActions } from '@renderer/components/chat/messages/types'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { commandService, menuRegistryService } from '@renderer/services/command'
@@ -783,6 +784,17 @@ describe('messageMenuBarActions', () => {
 
     expect(copyText).toHaveBeenCalledWith('hello', { successMessage: 'message.copied' })
     expect(setCopied).toHaveBeenCalledWith(true)
+  })
+
+  it('copies task titles and badge values without host actions', async () => {
+    const copyText = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [{ type: 'tool-render_ui', toolCallId: 'ui', state: 'output-available', input: tasks, output: {} }]
+    })
+    await executeMessageMenuBarAction('copy', context)
+    expect(copyText.mock.calls[0][0]).toMatch(/Build[\s\S]*Failed[\s\S]*Test[\s\S]*Passed/)
+    expect(copyText.mock.calls[0][0]).not.toContain('open-build')
   })
 
   it.each([false, true])('copies Inline UI metrics with optional reply text (%s)', async (withText) => {

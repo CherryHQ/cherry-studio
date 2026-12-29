@@ -18,6 +18,10 @@
       "types": "./src/domain/pluginEvent.ts",
       "default": "./src/domain/pluginEvent.ts"
     },
+    "./domain/plugin-slots": {
+      "types": "./src/domain/pluginSlots.ts",
+      "default": "./src/domain/pluginSlots.ts"
+    },
     "./ui/diff": {
       "types": "./src/ui/diff.ts",
       "default": "./src/ui/diff.ts"

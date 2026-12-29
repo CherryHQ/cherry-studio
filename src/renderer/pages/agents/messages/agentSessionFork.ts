@@ -16,11 +16,7 @@ export function agentSessionForkAvailability(
   }
   if (message.role !== 'assistant') return false
   const failure =
-    message.isRunBoundary === false || message.status === 'pending'
-      ? 'not_turn_boundary'
-      : actions
-        ? actions.fork
-        : 'unsupported_checkpoint'
+    message.isRunBoundary === false ? 'not_turn_boundary' : actions ? actions.fork : 'unsupported_checkpoint'
   const enabled = failure === null
   return {
     visible: true,

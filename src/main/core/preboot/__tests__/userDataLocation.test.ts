@@ -75,8 +75,7 @@ function stubElectron(opts: ElectronStubOptions = {}) {
       isPackaged,
       getPath,
       setPath: setPathMock,
-      // Consumed by core/paths/constants.ts (now in this module's import
-      // graph via resolveDevUserDataSuffix) when isPackaged is false.
+      // Path constants redirect logs for unpackaged runs.
       setAppLogsPath: vi.fn()
     }
   }))
@@ -301,18 +300,6 @@ describe('resolveUserDataLocation', () => {
       expect(setPathMock).toHaveBeenCalledTimes(1)
     })
 
-    it('app.isPackaged=false: appends configured dev suffix', async () => {
-      vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', 'DevQuito')
-      stubConstants({ isLinux: false, isWin: false, isPortable: false })
-      stubElectron({ isPackaged: false, userData: resolvePath('/mock/userData') })
-      stubBootConfig()
-      stubFs()
-      const { resolveUserDataLocation } = await loadModule()
-      resolveUserDataLocation()
-      expect(setPathMock).toHaveBeenCalledWith('userData', resolvePath('/mock/userDataDevQuito'))
-      expect(setPathMock).toHaveBeenCalledTimes(1)
-    })
-
     it('app.isPackaged=false: creates and selects the configured dev profile userData', async () => {
       vi.stubEnv('CS_DEV_PROFILE_ROOT', '/private/tmp/cherry-profile')
       stubConstants({ isLinux: false, isWin: false, isPortable: false })
@@ -328,18 +315,6 @@ describe('resolveUserDataLocation', () => {
       expect(setPathMock).toHaveBeenCalledWith('temp', '/private/tmp/cherry-profile/home/temp')
       expect(setPathMock).toHaveBeenCalledWith('userData', '/private/tmp/cherry-profile/userData')
       expect(bootConfigGetMock).not.toHaveBeenCalled()
-    })
-
-    it('app.isPackaged=false: blank configured dev suffix falls back to Dev', async () => {
-      vi.stubEnv('CS_DEV_USER_DATA_SUFFIX', '   ')
-      stubConstants({ isLinux: false, isWin: false, isPortable: false })
-      stubElectron({ isPackaged: false, userData: resolvePath('/mock/userData') })
-      stubBootConfig()
-      stubFs()
-      const { resolveUserDataLocation } = await loadModule()
-      resolveUserDataLocation()
-      expect(setPathMock).toHaveBeenCalledWith('userData', resolvePath('/mock/userDataDev'))
-      expect(setPathMock).toHaveBeenCalledTimes(1)
     })
 
     it('BootConfig has matching exe with valid path: setPath called with that path', async () => {

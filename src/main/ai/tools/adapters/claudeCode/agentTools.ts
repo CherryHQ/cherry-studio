@@ -32,7 +32,9 @@ function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, Mcp
     const server = mcpServerService.findByIdOrName(id)
     if (!server?.isActive) continue
     try {
-      for (const tool of application.get('McpCatalogService').listTools(server.id, { audience: 'model' })) {
+      for (const tool of application
+        .get('McpCatalogService')
+        .listTools(server.id, { audience: 'model', includeDisabled: false })) {
         add(buildClaudeMcpRuntimeToolName(id, tool.name), {
           serverId: server.id,
           serverKey: normalize(id),

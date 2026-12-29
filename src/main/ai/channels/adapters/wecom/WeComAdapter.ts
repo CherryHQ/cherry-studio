@@ -288,6 +288,7 @@ export class WeComAdapter extends ChannelAdapter {
       }
     })
     this.responses.set(this.key(chatId, opts), context)
+    using delivery = this.reserveInbound(chatId)
     const images: ImageAttachment[] = []
     const files: FileAttachment[] = []
     let text = ''
@@ -374,6 +375,7 @@ export class WeComAdapter extends ChannelAdapter {
       if (!this.lifetime.signal.aborted) await this.sendMessage(chatId, t('common.wecom_attachment_failed'), opts)
       return
     }
+    if (delivery.previous) await delivery.previous
     if (signal.aborted) return
     const identity = {
       chatId,

@@ -47,6 +47,26 @@ describe('getDirectoryContents', () => {
     vi.mocked(net.fetch).mockReset()
   })
 
+  it.each([
+    ['/Courses/C# notes', '/Courses/C%23%20notes', '/Courses/C# notes'],
+    ['资料/Release%20Notes', '/%E8%B5%84%E6%96%99/Release%2520Notes', '/资料/Release%20Notes']
+  ])('lists a folder with a literal name %s', async (target, encodedPath, decodedPath) => {
+    const xml = buildPropfindXml(`/dav${encodedPath}/`, [
+      { href: `/dav${encodedPath}/child/`, name: 'child', isDir: true }
+    ])
+    vi.mocked(net.fetch).mockResolvedValueOnce(new Response(xml, { status: 207 }))
+
+    const entries = await getDirectoryContents('token', target)
+
+    expect(net.fetch).toHaveBeenCalledWith(
+      `${NUTSTORE_HOST}${encodedPath}`,
+      expect.objectContaining({ method: 'PROPFIND' })
+    )
+    expect(entries).toEqual([
+      expect.objectContaining({ filename: `${decodedPath}/child`, basename: 'child', type: 'directory' })
+    ])
+  })
+
   it('follows Link rel="next" pagination across pages when using a Fetch Response', async () => {
     const page1Xml = buildPropfindXml('/dav/backups/', [
       { href: '/dav/backups/folder-a/', name: 'folder-a', isDir: true }
@@ -202,7 +222,7 @@ describe('getDirectoryContents', () => {
         })
       )
 
-    const entries = await getDirectoryContents('token-123', '/my%20backups')
+    const entries = await getDirectoryContents('token-123', '/my backups')
 
     expect(net.fetch).toHaveBeenCalledTimes(2)
     expect(net.fetch).toHaveBeenNthCalledWith(

@@ -20,13 +20,14 @@ async function run([command, ...args]: string[]) {
     console.log(JSON.stringify({ unsigned: true, ...verifyPackage(path, rest[0], channel) }, null, 2))
     return
   }
-  if (!path || rest.length || !['schemas', 'validate'].includes(command)) {
+  if (!path || path.startsWith('--') || rest.length || !['schemas', 'validate'].includes(command)) {
     throw new Error(
       'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json>'
     )
   }
   if (command === 'schemas') {
-    for (const [filename, source] of generateSchemas(channel === 'community')) {
+    const files = generateSchemas(channel === 'community')
+    for (const [filename, source] of files) {
       const dest = join(path, filename)
       mkdirSync(dirname(dest), { recursive: true })
       writeFileSync(dest, source)
