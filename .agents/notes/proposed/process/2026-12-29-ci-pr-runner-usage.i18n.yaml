@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/process/2026-12-29-ci-pr-runner-usage.md
+2026-12-29-ci-pr-runner-usage.md: f54cfd2952a60f09ff6f20ce05283570299d3d30
+2026-12-29-ci-pr-runner-usage.zh.md: d67bba4112065ddc2f53b0a57532ba9fff0a86bb
