@@ -34,6 +34,16 @@ const loginKeys = {
     description_detail: 'settings.provider.grok_cli.description_detail',
     signing_in: 'settings.provider.grok_cli.signing_in',
     sign_in_button: 'settings.provider.grok_cli.sign_in_button'
+  },
+  oidc: {
+    sign_in_success: 'settings.provider.oidc.logged_in',
+    sign_in_failed: 'settings.provider.oidc.sign_in_failed',
+    logged_in: 'settings.provider.oidc.logged_in',
+    account: 'settings.provider.codex.account',
+    description: 'settings.provider.oidc.description',
+    description_detail: 'settings.provider.oidc.description_detail',
+    signing_in: 'settings.provider.codex.signing_in',
+    sign_in_button: 'settings.provider.oidc.sign_in_button'
   }
 }
 
@@ -43,6 +53,9 @@ interface LoginOauthPanelProps {
   i18nNs: keyof typeof loginKeys
   /** Surface the provider account id (Codex's ChatGPT id) when signed in. */
   showAccountId?: boolean
+  signInDisabled?: boolean
+  /** Runs before the sign-in request, e.g. to save settings it depends on. A rejection aborts sign-in. */
+  onBeforeSignIn?: () => Promise<void>
 }
 
 /**
@@ -52,7 +65,13 @@ interface LoginOauthPanelProps {
  * result — the access token never reaches the renderer. Codex and Grok CLI use it
  * with different i18n namespaces; Codex additionally surfaces an account id.
  */
-const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAccountId = false }) => {
+const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
+  providerId,
+  i18nNs,
+  showAccountId = false,
+  signInDisabled = false,
+  onBeforeSignIn
+}) => {
   const { t } = useTranslation()
   const invalidateCache = useInvalidateCache()
   const keys = loginKeys[i18nNs]
@@ -100,6 +119,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     signInRequestIdRef.current = requestId
     const request = Promise.resolve().then(async () => {
       try {
+        await onBeforeSignIn?.()
         const account = await ipcApi.request('oauth.sign_in', { providerId, requestId })
         await applySignInSuccess(account)
       } catch (error) {
@@ -117,7 +137,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     })
     signInRequestRef.current = request
     return request
-  }, [applySignInSuccess, providerId, keys, t])
+  }, [applySignInSuccess, onBeforeSignIn, providerId, keys, t])
 
   const attachActiveSignIn = useCallback(async () => {
     const requestId = crypto.randomUUID()
@@ -247,7 +267,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button disabled={signingIn} onClick={() => void startSignIn()}>
+            <Button disabled={signingIn || signInDisabled} onClick={() => void startSignIn()}>
               {signingIn ? <RefreshCw className="size-4 animate-spin" /> : <LogIn className="size-4" />}
               {signingIn ? t(keys.signing_in) : t(keys.sign_in_button)}
             </Button>

@@ -26,6 +26,7 @@ import { providerService } from '@main/data/services/ProviderService'
 import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { OPENAI_OIDC_PROVIDER_ID } from '@shared/data/presets/openaiOidc'
 import type { EndpointType, ListedModels, Model } from '@shared/data/types/model'
 import {
   createUniqueModelId,
@@ -57,7 +58,7 @@ import {
   headersWithoutCredentials
 } from '../utils/provider'
 import { refreshCodexClientVersion } from './codexClientVersion'
-import { buildCodexFetch } from './config'
+import { buildCodexFetch, buildOpenAiOidcFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
@@ -567,6 +568,17 @@ const codexFetcher: ModelFetcher = {
         })
       })
     )
+  }
+}
+
+const openAiOidcFetcher: ModelFetcher = {
+  match: (p) => p.id === OPENAI_OIDC_PROVIDER_ID,
+  fetch: (provider, signal) => {
+    const oidcFetch = buildOpenAiOidcFetch()
+    return listOpenAICompatibleModels(provider, formatApiHost(getBaseUrl(provider)), signal, {
+      headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
+      fetch: (input, init) => oidcFetch(input, { ...init, cache: 'no-store' })
+    })
   }
 }
 
@@ -1117,11 +1129,12 @@ function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseI
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  auth: { headers: Record<string, string>; fetch?: FetchFunction } = { headers: defaultHeaders(provider) }
 ): Promise<ProviderModelListing> {
   const response = await getFromApi({
     url: `${baseUrl}/models`,
-    headers: defaultHeaders(provider),
+    ...auth,
     responseSchema: OpenAIModelsResponseSchema,
     abortSignal: signal
   })
@@ -1435,6 +1448,7 @@ const fetchers: ModelFetcher[] = [
   vertexFetcher,
   copilotFetcher,
   codexFetcher,
+  openAiOidcFetcher,
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,

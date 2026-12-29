@@ -312,6 +312,8 @@ const MODEL_TO_PROVIDER_PATTERNS: ReadonlyArray<[RegExp, string]> = [
 const PROVIDER_ID_ALIASES: Record<string, string> = {
   // Codex is an OpenAI product; reuse the OpenAI mark until a dedicated glyph exists.
   'openai-codex': 'openai',
+  // Generic OpenAI-compatible endpoint with OIDC sign-in.
+  'openai-oidc': 'openai',
   // Grok CLI is an xAI product; reuse the Grok mark.
   'grok-cli': 'grok',
   'azure-openai': 'azureai',

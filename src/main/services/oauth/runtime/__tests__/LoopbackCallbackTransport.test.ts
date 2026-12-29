@@ -1,6 +1,6 @@
-import type { Server } from 'node:http'
+import { Server } from 'node:http'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LoopbackCallbackTransport } from '../LoopbackCallbackTransport'
 
@@ -150,5 +150,25 @@ describe('LoopbackCallbackTransport', () => {
     const res = await fetch(`http://127.0.0.1:${port2}/callback?code=c2&state=s2`)
     expect(res.status).toBe(200)
     expect(await second).toBe('c2')
+  })
+
+  it.each(['EADDRNOTAVAIL', 'EAFNOSUPPORT'])('signs in over IPv4 when binding ::1 fails with %s', async (code) => {
+    const listen = Server.prototype.listen
+    const spy = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, ...args: unknown[]) {
+      if (args[1] !== '::1') return Reflect.apply(listen, this, args)
+      queueMicrotask(() => this.emit('error', Object.assign(new Error(code), { code })))
+      return this
+    })
+    const dualStack = new LoopbackCallbackTransport({ ...CONFIG, hosts: ['127.0.0.1', '::1'] })
+    try {
+      const promise = dualStack.waitForAuthorizationCode('expected', AbortSignal.timeout(5000))
+      await dualStack.ready
+      const port = await activePort(dualStack)
+      await fetch(`http://127.0.0.1:${port}/callback?code=the-code&state=expected`)
+      await expect(promise).resolves.toBe('the-code')
+    } finally {
+      dualStack.close()
+      spy.mockRestore()
+    }
   })
 })

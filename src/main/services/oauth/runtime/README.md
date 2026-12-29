@@ -7,9 +7,9 @@ or before wiring a new OAuth consumer through it.
 ## Scope & boundary
 
 This runtime drives the PKCE authorization-code flow for providers whose
-credential the app itself holds and refreshes: **Codex, Grok CLI, CherryIN**. It
-owns the flow (authorize → callback → token exchange → persist → refresh) plus
-the provider's enablement: a successful sign-in flips the provider `isEnabled`
+credential the app itself holds and refreshes: **Codex, Grok CLI, CherryIN,
+OpenAI (OIDC)**. It owns the flow (authorize → callback → token exchange →
+persist → refresh) plus the provider's enablement: a successful sign-in flips the provider `isEnabled`
 on, and logout flips it off (and resets `authConfig` to `api-key`).
 
 `authenticatedFetch` reports missing credentials and terminal refresh failures as
@@ -49,7 +49,7 @@ Three pieces, all keyed by `providerId`:
   rather than taking by injection — the `OAuthTokenStore` interface is the seam
   a future consumer would inject through (see "Extending").
 - **`LoopbackCallbackTransport`** — receives authorization codes through a
-  localhost HTTP server for Codex, Grok and CherryIN.
+  localhost HTTP server for Codex, Grok, CherryIN and OpenAI (OIDC).
 - **`providers/<id>.ts`** — one file per login provider: its client/urls/scope/
   transport plus optional behavior hooks. **`providerDefinitions.ts`** is the
   registry that wires each definition onto its provider id.
@@ -128,3 +128,13 @@ the account id. Cancellation requires a request registered by the calling window
 API-key retrieval has a 30-second timeout. An empty key list completes sign-in and
 lets the user create a key before trying again. A retrieval error retains the stored
 OAuth tokens and releases the login so the user can retry.
+
+## OpenAI (OIDC)
+
+`openai-oidc` signs in to an identity provider the user names and sends the access
+token to their own OpenAI-compatible gateway, such as LiteLLM. The issuer, client id
+and scopes come from the provider's `settings.oidc`, so discovery accepts any host but
+requires the discovered issuer to match and every endpoint to use HTTPS, except on
+loopback. Register `http://localhost:29874/oauth/callback` as the redirect URI of a
+public client with PKCE. The host is `localhost` because the Entra ID portal rejects
+`http://127.0.0.1`. Sign-out clears the local tokens only.

@@ -191,6 +191,15 @@ export const ProviderSettingsSchema = z.object({
   // User notes
   notes: z.string().optional(),
 
+  // OpenAI (OIDC) sign-in configuration. Non-secret: the app is a public PKCE client.
+  oidc: z
+    .object({
+      issuer: z.string().optional(),
+      clientId: z.string().optional(),
+      scope: z.string().optional()
+    })
+    .optional(),
+
   // GitHub Copilot auth state (stored here because v2 Provider has no isAuthed column)
   isAuthed: z.boolean().optional(),
   oauthUsername: z.string().optional(),

@@ -106,7 +106,7 @@ export class LoopbackCallbackTransport {
           })
           server.once('error', (err: NodeJS.ErrnoException) => {
             this.activeServers = this.activeServers.filter((activeServer) => activeServer !== server)
-            if (host === '::1' && err.code === 'EADDRNOTAVAIL') {
+            if (host === '::1' && (err.code === 'EADDRNOTAVAIL' || err.code === 'EAFNOSUPPORT')) {
               resolveListen()
               server.close()
               return
