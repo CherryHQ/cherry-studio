@@ -8,10 +8,25 @@ import { app, type Session, session } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type * as EnvironmentModule from '@data/services/AgentWorkspaceEnvironmentService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { inspectOrphanBaseArtifacts } from '@main/features/knowledge/base/orphanBaseArtifacts'
 import { cacheCleanupService } from '@main/services/cacheCleanup'
 
+const registeredRoots = vi.fn(() => [] as unknown[])
+const releasedPaths = vi.hoisted(() => vi.fn<() => string[]>(() => []))
+const activePaths = vi.hoisted(() => vi.fn<() => string[]>(() => []))
+vi.mock('@data/services/AgentWorkspaceEnvironmentService', async (importOriginal) => ({
+  ...(await importOriginal<typeof EnvironmentModule>()),
+  agentWorkspaceEnvironmentService: {
+    listActivePaths: activePaths,
+    listStoragePaths: () => [
+      ...activePaths().map((path) => ({ path, releasedAt: null })),
+      ...releasedPaths().map((path) => ({ path, releasedAt: 1 }))
+    ]
+  }
+}))
+vi.mock('@data/services/AgentWorkspaceService', () => ({ agentWorkspaceService: { listStorageClaims: () => [] } }))
 const bootConfigGet = vi.hoisted(() => vi.fn())
 const hasPendingRestoreMock = vi.hoisted(() => vi.fn(() => false))
 const removeOrphanBaseArtifacts = vi.hoisted(() => vi.fn())
@@ -111,6 +126,7 @@ describe('CacheCleanupService', () => {
   }
 
   beforeEach(async () => {
+    releasedPaths.mockReset()
     vi.clearAllMocks()
     toolchainBusy = false
     cleanTrace = async () => {}
@@ -124,6 +140,8 @@ describe('CacheCleanupService', () => {
       return true
     })
     vi.mocked(application.get).mockImplementation(((name: string) => {
+      if (name === 'PluginRegistryService')
+        return { getProviderEntries: registeredRoots, runPluginOperation: (_id: string, fn: () => unknown) => fn() }
       if (name === 'BinaryManager') {
         return { tryClearDownloadCaches: async (clear: () => Promise<unknown>) => (toolchainBusy ? null : clear()) }
       }
@@ -137,6 +155,7 @@ describe('CacheCleanupService', () => {
           }
         }
       }
+      if (name === 'AgentWorkspaceStorageService') return { reserveRemovalPath: () => () => {} }
       if (name === 'TraceStorageService') return { cleanLocalData: cleanTrace }
       if (name === 'FileManager') return MockMainFileManagerExport.fileManager
       if (name === 'KnowledgeService') return { inspectOrphanBaseArtifacts, removeOrphanBaseArtifacts }
@@ -153,6 +172,8 @@ describe('CacheCleanupService', () => {
 
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
       const paths: Record<string, string> = {
+        'feature.plugins.user_assets.worktrees': rootPath('Worktrees'),
+        'feature.plugins.user_assets.repos': rootPath('Repos'),
         'app.userdata': userDataPath,
         'app.userdata.data': path.join(userDataPath, 'Data'),
         'app.session': rootPath('Session'),
@@ -353,6 +374,45 @@ describe('CacheCleanupService', () => {
       await expectExisting(cache)
     } finally {
       partitionLookup.mockImplementation(lookup)
+    }
+  })
+
+  it('protects a newly registered custom storage root even before the first environment exists', async () => {
+    const checkout = path.join(tracePath, 'custom')
+    const file = path.join(checkout, '.env')
+    await writeTestFile(file, 'keep')
+    cleanTrace = () => fs.rm(tracePath, { recursive: true, force: true })
+    await cacheCleanupService.inspect(['normal_cache'])
+    const provider = {
+      id: 'custom',
+      getRoots: async () => ({ activeEnvironmentsRoot: checkout, defaultEnvironmentsRoot: checkout })
+    }
+    registeredRoots.mockImplementation((token?: { id: string }) =>
+      token?.id === 'agent.workspace.storage' ? [{ pluginId: 'workspace-only', provider }] : []
+    )
+    try {
+      const { results } = await cacheCleanupService.run(['normal_cache'])
+      expect(await fs.readFile(file, 'utf8')).toBe('keep')
+      expect(results[0]?.status).toBe('partial')
+    } finally {
+      registeredRoots.mockReset()
+    }
+  })
+
+  it('preserves a newly active checkout under an aliased trace root when clearing cache', async () => {
+    const checkout = path.join(tracePath, 'checkout')
+    const file = path.join(checkout, '.env')
+    await writeTestFile(file, 'keep')
+    await fs.symlink(tracePath, rootPath('alias'), 'junction')
+    cleanTrace = () => fs.rm(tracePath, { recursive: true, force: true })
+    await cacheCleanupService.inspect(['normal_cache'])
+    activePaths.mockReturnValue([rootPath('alias', 'checkout')])
+    try {
+      const { results } = await cacheCleanupService.run(['normal_cache'])
+      expect(await fs.readFile(file, 'utf8')).toBe('keep')
+      expect(results[0]?.status).toBe('partial')
+    } finally {
+      activePaths.mockReturnValue([])
     }
   })
 
@@ -951,5 +1011,97 @@ describe('CacheCleanupService', () => {
     await Promise.all([first, second])
 
     expect(defaultSession.clearData).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports appDataOverlapBytes only for orphaned_data and legacy_v1 targets inside app.userdata.data', async () => {
+    const orphanBaseId = '55555555-5555-4555-8555-555555555555'
+    const orphanBasePath = rootPath('Data', 'KnowledgeBase', orphanBaseId)
+    await writeTestFile(path.join(orphanBasePath, 'index.bin'), '1234567890') // 10 bytes inside Data
+    const oldMtime = new Date(Date.now() - 10 * 60 * 1000)
+    await fs.utimes(orphanBasePath, oldMtime, oldMtime)
+    vi.mocked(knowledgeBaseService.listAllIds).mockReturnValue(new Set())
+
+    const restoreDataPath = rootPath('Data.restore', 'leftover.bin')
+    await writeTestFile(restoreDataPath, '123456') // 6 bytes outside Data
+
+    MockMainFileManagerExport.fileManager.inspectOrphanFiles.mockResolvedValueOnce({
+      ...emptyFileSweepReport,
+      plannedDeleteBytes: 25 // inside Data/Files
+    })
+
+    const { results, appDataOverlapBytes } = await cacheCleanupService.inspectWithOverlap([
+      'orphaned_data',
+      'legacy_v1'
+    ])
+    const orphanResult = results.find((r) => r.group === 'orphaned_data')
+    expect(orphanResult?.size.bytes).toBe(41) // 25 + 10 + 6
+    expect(appDataOverlapBytes).toBe(35) // 25 (Data/Files) + 10 (Data/KnowledgeBase), excludes Data.restore (6)
+  })
+
+  it('excludes canonical worktree paths inside feature.trace during inspectWithOverlap', async () => {
+    const customWt = path.join(tracePath, 'custom-wt')
+    await writeTestFile(path.join(tracePath, 'trace.log'), '1234567890') // 10 bytes
+    await writeTestFile(path.join(customWt, 'checkout.bin'), '12345678901234567890') // 20 bytes
+    const canonicalCustomWt = await fs.realpath(customWt)
+
+    const { results } = await cacheCleanupService.inspectWithOverlap(['normal_cache'], {
+      excludedPaths: new Set([canonicalCustomWt])
+    })
+    const normalCache = results.find((r) => r.group === 'normal_cache')
+    expect(normalCache?.size.bytes).toBe(10)
+  })
+
+  it('excludes pre-enumerated historical log files nested under an excluded worktree ancestor', async () => {
+    const keptLog = path.join(logsPath, 'old-main.log')
+    const excludedWorktreeRoot = logsPath
+    await writeTestFile(keptLog, '123456789012345') // 15 bytes
+
+    const withoutExclusions = await cacheCleanupService.inspectWithOverlap(['logs'])
+    expect(withoutExclusions.results.find((r) => r.group === 'logs')?.size.bytes).toBe(15)
+
+    const withExclusions = await cacheCleanupService.inspectWithOverlap(['logs'], {
+      excludedPaths: new Set([excludedWorktreeRoot])
+    })
+    expect(withExclusions.results.find((r) => r.group === 'logs')?.size.bytes).toBe(0)
+  })
+
+  it('protects kept files after a root change, then allows cache cleanup after the directory is gone', async () => {
+    const kept = path.join(tracePath, 'old-root', 'checkout')
+    const secret = path.join(kept, '.env')
+    await writeTestFile(secret, 'retained')
+    releasedPaths.mockReturnValue([kept])
+    cleanTrace = () => fs.rm(tracePath, { recursive: true, force: true })
+    await cacheCleanupService.run(['normal_cache'])
+    expect(await fs.readFile(secret, 'utf8')).toBe('retained')
+    await fs.rm(kept, { recursive: true })
+    const normal = path.join(tracePath, 'ordinary')
+    await writeTestFile(normal, 'cache')
+    await cacheCleanupService.run(['normal_cache'])
+    await expectMissing(normal)
+  })
+
+  it('excludes the whole Files sweep from preview if a nested checkout prevents clearing it', async () => {
+    const protectedFile = rootPath('Data', 'Files', 'checkout', '.env')
+    await writeTestFile(protectedFile, 'keep')
+    activePaths.mockReturnValue([path.dirname(protectedFile)])
+    try {
+      const manager = MockMainFileManagerExport.fileManager
+      manager.inspectOrphanFiles.mockResolvedValue({ ...emptyFileSweepReport, plannedDeleteBytes: 99 })
+      const preview = await cacheCleanupService.inspect(['orphaned_data'])
+      expect(preview.results[0]?.size.bytes ?? 0).toBe(0)
+      expect((await cacheCleanupService.run(['orphaned_data'])).results[0]?.status).toBe('skipped')
+      expect(manager.cleanupOrphanFiles).not.toHaveBeenCalled()
+      expect(await fs.readFile(protectedFile, 'utf8')).toBe('keep')
+    } finally {
+      activePaths.mockReturnValue([])
+    }
+  })
+
+  it('attributes an old mini-app file to the Files overlap without changing the legacy IPC response', async () => {
+    await writeTestFile(rootPath('Data', 'Files', 'custom-minapps.json'), '1234567890')
+    const preview = await cacheCleanupService.inspectWithOverlap(['legacy_v1'])
+    expect(preview).toMatchObject({ filesOverlapBytes: 10, appDataOverlapBytes: 10 })
+    expect(preview.results[0]?.size.bytes).toBe(10)
+    expect(await cacheCleanupService.inspect(['legacy_v1'])).toEqual({ results: preview.results })
   })
 })

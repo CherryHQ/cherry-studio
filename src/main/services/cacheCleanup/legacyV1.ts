@@ -9,7 +9,7 @@ import { application } from '@application'
 import { bootConfigService } from '@data/bootConfig'
 import { loggerService } from '@logger'
 import { getNormalizedExecutablePath } from '@main/core/preboot/userDataLocation'
-import { atomicWriteFile } from '@main/utils/file'
+import { atomicWriteFile, isSameOrInside } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
@@ -26,6 +26,7 @@ import {
   resultFromSteps,
   toSizeSnapshot
 } from './shared'
+import { protectCleanup } from './workspaceProtection'
 
 const logger = loggerService.withContext('CacheCleanup')
 
@@ -544,24 +545,48 @@ async function applyJsonMutation(mutation: JsonMutation): Promise<CleanupStepRes
   }
 }
 
-export async function inspectLegacyV1(): Promise<CacheCleanupSizeSnapshot> {
+export interface LegacyV1Inspection {
+  filesOverlapBytes: number
+  snapshot: CacheCleanupSizeSnapshot
+  /** Bytes from legacy v1 files that physically reside inside `app.userdata.data`. */
+  appDataOverlapBytes: number
+}
+
+export async function inspectLegacyV1Detailed(excludedPaths?: ReadonlySet<string>): Promise<LegacyV1Inspection> {
   const plan = await collectLegacyCleanupPlan()
-  const targetMeasurement = await measurePaths(
-    plan.targets.map(({ item, path: targetPath }) => ({ item, path: targetPath }))
-  )
+  const appDataDir = application.getPath('app.userdata.data')
+  const filesRoot = application.getPath('feature.files.data')
+  const files: CleanupTarget[] = []
+  const otherData: CleanupTarget[] = []
+  const outside: CleanupTarget[] = []
+  for (const target of plan.targets) {
+    if (!isSameOrInside(target.path, appDataDir)) outside.push(target)
+    else if (isSameOrInside(target.path, filesRoot)) files.push(target)
+    else otherData.push(target)
+  }
+  const measure = (targets: CleanupTarget[]) =>
+    measurePaths(targets.map(({ item, path }) => ({ item, path, excludedPaths })))
+  const [inFiles, inData, elsewhere] = await Promise.all([measure(files), measure(otherData), measure(outside)])
   const mutationBytes = plan.mutations.reduce((total, mutation) => total + mutation.estimatedBytes, 0)
-  return toSizeSnapshot(
-    {
-      bytes: targetMeasurement.bytes + mutationBytes,
-      issues: [...plan.issues, ...targetMeasurement.issues]
-    },
-    'estimated'
-  )
+  return {
+    snapshot: toSizeSnapshot(
+      {
+        bytes: inFiles.bytes + inData.bytes + elsewhere.bytes + mutationBytes,
+        issues: [...plan.issues, ...inFiles.issues, ...inData.issues, ...elsewhere.issues]
+      },
+      'estimated'
+    ),
+    filesOverlapBytes: inFiles.bytes,
+    appDataOverlapBytes: inFiles.bytes + inData.bytes
+  }
 }
 
 export async function clearLegacyV1(): Promise<CacheCleanupGroupResult> {
   const plan = await collectLegacyCleanupPlan()
-  const steps = await Promise.all([...plan.targets.map(removeCleanupTarget), ...plan.mutations.map(applyJsonMutation)])
+  const steps = await Promise.all([
+    ...plan.targets.map(removeCleanupTarget),
+    ...plan.mutations.map((m) => protectCleanup(m.path, () => applyJsonMutation(m)))
+  ])
   steps.push(...plan.issues.map(() => ({ state: 'skipped' as const })))
   return resultFromSteps('legacy_v1', steps)
 }
