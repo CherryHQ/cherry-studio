@@ -32,6 +32,7 @@ import {
   type IdleShellWakeupClaim,
   type ShellCompletionItem,
   type ShellWakeupOwner,
+  summarizeShellCommand,
   toolCallCommand
 } from '@main/ai/agentSession/shellCompletion'
 import {
@@ -7558,10 +7559,13 @@ function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState 
 /** The summary the background-work divider shows when it is expanded. */
 function backgroundWorkTask(task: ShellCompletionItem, command?: string): BackgroundWorkTask {
   const process = task.process
+  // The transcript lookup misses codemode-wrapped calls (the recorded part is the wrapper), so the
+  // command recorded at launch is the fallback.
+  const text = command ?? (task.command ? summarizeShellCommand(task.command) : undefined)
   return {
     executionId: task.executionId,
     ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
-    ...(command ? { command } : {}),
+    ...(text ? { command: text } : {}),
     ...(process.kind === 'exited'
       ? { exitCode: process.exitCode, ...(process.signal !== null ? { signal: process.signal } : {}) }
       : { processKind: process.kind }),

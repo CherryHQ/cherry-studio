@@ -71,6 +71,7 @@ interface Execution {
   id: TerminalResourceId
   state?: TerminalResourceState
   toolCallId?: string
+  command?: string
 }
 interface Conversation {
   executions: Map<TerminalResourceId, Execution>
@@ -110,7 +111,8 @@ export class AgentTaskNotificationService extends BaseService {
     sessionId: TerminalConversationId,
     id: TerminalResourceId,
     toolCallId: string | undefined,
-    wakeupBinding?: ShellWakeupLaunchBinding
+    wakeupBinding?: ShellWakeupLaunchBinding,
+    command?: string
   ) {
     let conversation = this.conversations.get(sessionId)
     if (!conversation) {
@@ -139,7 +141,7 @@ export class AgentTaskNotificationService extends BaseService {
       }
     }
 
-    conversation.executions.set(id, { id, toolCallId, wakeup })
+    conversation.executions.set(id, { id, toolCallId, wakeup, ...(command ? { command } : {}) })
   }
 
   publishShellReceipt(ref: TerminalResourceRef): void {
@@ -240,21 +242,21 @@ export class AgentTaskNotificationService extends BaseService {
           wakeup.ownerGeneration = ownerState.generation
           execution.completion = 'claimed'
           execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId))
+          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, execution.command))
           continue
         }
         // Wake-cancelled or exhausted tasks still preserve ordinary same-thread passive reporting unless discarded.
         if ((wakeup.state === 'cancelled' || wakeup.state === 'exhausted') && execution.completion === 'pending') {
           execution.completion = 'claimed'
           execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId))
+          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, execution.command))
         }
         continue
       }
       if (execution.completion === 'pending') {
         execution.completion = 'claimed'
         execution.passiveClaimNonce = nonce
-        tasks.push(toShellCompletionItem(state, execution.toolCallId))
+        tasks.push(toShellCompletionItem(state, execution.toolCallId, execution.command))
       }
     }
 
@@ -335,7 +337,7 @@ export class AgentTaskNotificationService extends BaseService {
       for (const execId of inFlight.executionIds) {
         const exec = conversation.executions.get(execId)
         if (exec?.state && exec.wakeup?.state === 'idle_continuation') {
-          tasks.push(toShellCompletionItem(exec.state, exec.wakeup.toolCallId))
+          tasks.push(toShellCompletionItem(exec.state, exec.wakeup.toolCallId, exec.command))
         }
       }
       claims.push({
@@ -400,7 +402,7 @@ export class AgentTaskNotificationService extends BaseService {
           wakeup.attempts = attempt
           wakeup.tokenNonce = nonce
           wakeup.ownerGeneration = ownerState.generation
-          tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId))
+          tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, execution.command))
         }
         ownerState.inFlight = {
           route: 'idle',
@@ -461,7 +463,7 @@ export class AgentTaskNotificationService extends BaseService {
       wakeup.tokenNonce = nonce
       wakeup.ownerGeneration = ownerState.generation
       executionIds.push(execution.id)
-      tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId))
+      tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, execution.command))
     }
     ownerState.inFlight = {
       route: 'idle',
@@ -798,7 +800,9 @@ export class AgentTaskNotificationService extends BaseService {
       const state = execution.state
       if (execution.completion !== 'pending' || !state || state.context.contextId !== thread) continue
       if (state.cleanup !== 'confirmed' && state.cleanup !== 'unconfirmed') continue
-      updates.push(toShellCompletionItem(state, execution.wakeup?.toolCallId ?? execution.toolCallId))
+      updates.push(
+        toShellCompletionItem(state, execution.wakeup?.toolCallId ?? execution.toolCallId, execution.command)
+      )
     }
     return updates
   }

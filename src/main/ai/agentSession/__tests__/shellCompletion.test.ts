@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { SHELL_TASK_COMMAND_MAX_LENGTH, summarizeShellCommand, toolCallCommand } from '../shellCompletion'
+import {
+  SHELL_TASK_COMMAND_MAX_LENGTH,
+  summarizeShellCommand,
+  toShellCompletionItem,
+  toolCallCommand
+} from '../shellCompletion'
 
 describe('summarizeShellCommand', () => {
   it('collapses newlines and runs of spaces to one line', () => {
@@ -57,5 +62,28 @@ describe('toolCallCommand', () => {
 
   it('summarizes the command it returns', () => {
     expect(toolCallCommand([dynamicTool('call-1', { command: 'echo   a\n echo b' })], 'call-1')).toBe('echo a echo b')
+  })
+})
+
+describe('toShellCompletionItem', () => {
+  it('carries the command recorded at launch, and omits it when absent', () => {
+    const state = {
+      id: 'exec-1',
+      outputCursor: 3,
+      stopReason: 'root_exited',
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    } as never
+    expect(toShellCompletionItem(state, 'call-1', 'echo hi')).toEqual({
+      executionId: 'exec-1',
+      toolCallId: 'call-1',
+      command: 'echo hi',
+      outputCursor: 3,
+      stopReason: 'root_exited',
+      cleanup: 'confirmed',
+      process: { kind: 'exited', exitCode: 0, signal: null }
+    })
+    expect(toShellCompletionItem(state, 'call-1').command).toBeUndefined()
+    expect('command' in toShellCompletionItem(state, 'call-1', '')).toBe(false)
   })
 })

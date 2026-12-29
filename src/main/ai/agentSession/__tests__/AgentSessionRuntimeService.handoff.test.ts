@@ -664,6 +664,45 @@ it('records the bounded command each completed task ran, for the divider', async
   ])
 })
 
+it('prefers the command recorded on the claim task when the transcript only holds a wrapper', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  const nativeThreadId = f.context.nativeThreadId as string
+  const result = await f.service.admitShellTaskContinuation({
+    token: { conversationId: 'root', route: 'idle', batchId: 'batch-2', attempt: 1, nonce: 'nonce-2' },
+    owner: { sessionId: 'root', contextId: f.context.id, nativeThreadId, replyId: f.replyB.id },
+    batchId: 'batch-2',
+    submissionId: 'shell-task:batch-2',
+    attempt: 1,
+    maxAttempts: 3,
+    tasks: [
+      {
+        executionId: 'exec-2',
+        // A codemode-wrapped bash call: no bash part with this id exists in the transcript.
+        toolCallId: 'call-wrapped-nowhere',
+        command: 'sleep 30;\n  echo  CODEX',
+        outputCursor: 0,
+        stopReason: 'root_exited',
+        cleanup: 'confirmed',
+        process: { kind: 'exited', exitCode: 0, signal: null }
+      }
+    ]
+  } as never)
+
+  expect(result.status).toBe('admitted')
+  expect(f.service['shellWakeTasks'].get('root\nshell-task:batch-2')).toEqual([
+    expect.objectContaining({
+      executionId: 'exec-2',
+      toolCallId: 'call-wrapped-nowhere',
+      command: 'sleep 30; echo CODEX'
+    })
+  ])
+})
+
 it('does not adopt an unrelated failed assistant reply as a shell wake retry', async () => {
   const f = await fixture()
   const finish = f.openB()

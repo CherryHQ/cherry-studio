@@ -93,6 +93,8 @@ class ShellExecutableError extends Error {
 interface PipeOptions {
   cwd: string
   env: Record<string, string>
+  /** Raw command text for the transcript's background-work detail (never sent to the model). */
+  command?: string
   timeout?: number
   signal?: AbortSignal
   waitSeconds?: number
@@ -217,7 +219,8 @@ export class TerminalTools {
           this.conversationId,
           id,
           call.toolCallId ?? call.id,
-          shell === 'bash' ? options.wakeup : undefined
+          shell === 'bash' ? options.wakeup : undefined,
+          options.command
         ),
       onOutput: options.onData,
       launch: {
@@ -595,6 +598,7 @@ export class TerminalTools {
           signal: context.abortSignal,
           background,
           waitSeconds,
+          command: typeof command === 'string' ? command : command.join(' '),
           wakeup: typeof command === 'string' ? wakeup : undefined,
           onData: (data, truncated, source) => {
             if (truncated) throw new Error('Shell output observation was truncated')

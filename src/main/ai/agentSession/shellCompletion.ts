@@ -34,6 +34,8 @@ export type ShellWakeupDeliveryState =
 export interface ShellCompletionItem {
   readonly executionId: TerminalResourceId
   readonly toolCallId?: string
+  /** Raw command line the task ran, as recorded at launch (the transcript may only hold a codemode wrapper). */
+  readonly command?: string
   readonly outputCursor: number
   readonly stopReason?: TerminalStopReason
   readonly cleanup: TerminalCleanup
@@ -95,10 +97,15 @@ export function isQualifyingShellWakeupOutcome(state: TerminalResourceState): bo
   return state.stopReason === undefined || state.stopReason === 'root_exited' || state.stopReason === 'deadline'
 }
 
-export function toShellCompletionItem(state: TerminalResourceState, toolCallId?: string): ShellCompletionItem {
+export function toShellCompletionItem(
+  state: TerminalResourceState,
+  toolCallId?: string,
+  command?: string
+): ShellCompletionItem {
   return {
     executionId: state.id,
     ...(toolCallId ? { toolCallId } : {}),
+    ...(command ? { command } : {}),
     outputCursor: state.outputCursor,
     stopReason: state.stopReason,
     cleanup: state.cleanup,
