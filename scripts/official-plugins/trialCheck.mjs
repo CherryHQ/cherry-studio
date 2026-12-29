@@ -774,9 +774,86 @@ async function pluginWorkers(p) {
   }
   return found
 }
+const reviewReads = () => {
+  const file = join(resources, 'trial/mcp-reads')
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+async function mountReview({ data }, sessionId) {
+  const { agentId } = await data('GET', '/agent-sessions/' + sessionId)
+  const agent = '/agents/' + agentId
+  const servers = async () =>
+    (await data('GET', '/mcp-servers')).items.filter((s) => s.sourcePluginId === 'cherry.github')
+  const entries = await servers()
+  expect(entries).toHaveLength(1)
+  const [server] = entries
+  expect((await data('GET', agent)).mcps ?? []).not.toContain(server.id)
+  await data('PATCH', agent, { mcps: [server.id] })
+  const access = (name, field, value) =>
+    data('PATCH', '/mcp-servers/' + server.id + '/tool-access', {
+      kind: 'tool',
+      server: server.name,
+      name,
+      field,
+      value
+    })
+  return { id: server.id, access }
+}
+
+async function checkReviewMount(data, sessionId, serverId) {
+  const { agentId } = await data('GET', '/agent-sessions/' + sessionId)
+  const { items } = await data('GET', '/mcp-servers')
+  expect(items.filter((s) => s.sourcePluginId === 'cherry.github')).toMatchObject([
+    { id: serverId, toolSettings: { get_pull_request: { enabled: false } } }
+  ])
+  expect((await data('GET', '/agents/' + agentId)).mcps).toEqual([serverId])
+  expect(reviewReads()).toBe('42\n42\n')
+}
+
+function reviewTurn(model, serverId, sessionId, name, hidden = false) {
+  const prefix = ('mcp__' + serverId + '__').replaceAll('-', '_')
+  const prompt = (hidden ? 'Disabled review ' : 'Trial review ') + name
+  const searchId = (hidden ? 'hidden_' : 'find_') + name
+  const readId = 'call_' + name
+  const done = hidden ? 'Hidden after restart' : 'Done ' + name
+  const call = (id, tool, args) => ({ toolCalls: [{ id, name: tool, arguments: JSON.stringify(args) }] })
+  if (!hidden) model.addFixture({ match: { toolCallId: readId }, response: { content: done } })
+  model.addFixture({
+    match: { toolCallId: searchId },
+    response: hidden ? { content: done } : call(readId, prefix + name, { number: 42 })
+  })
+  model.addFixture({
+    match: { userMessage: prompt },
+    response: call(searchId, 'tool_search', { query: 'pull_request', limit: 10 })
+  })
+  return async (p, data) => {
+    await p.bringToFront()
+    await expect(p.locator('webview')).toHaveCount(0)
+    const box = p.locator('[contenteditable=true]').first()
+    await box.click()
+    await p.keyboard.insertText(prompt)
+    await p.keyboard.press('Enter')
+    const reply = (id) => model.wireRequests.find((r) => r.body.messages?.at(-1)?.tool_call_id === id)?.body
+    await expect.poll(() => !!reply(searchId)).toBe(true)
+    const offered = reply(searchId).tools.map((t) => t.function.name)
+    expect(offered.filter((t) => t.startsWith(prefix))).toEqual(hidden ? [] : [prefix + name])
+    return async () => {
+      if (!hidden) await expect.poll(() => reply(readId)?.messages.at(-1).content).toContain('Restore the widget label')
+      await expect
+        .poll(async () => {
+          const { items } = await data('GET', '/agent-sessions/' + sessionId + '/messages')
+          return items.find((m) => m.role === 'assistant' && m.searchableText.includes(done))?.status
+        })
+        .toBe('success')
+      await snap(p, hidden ? 'mcp-disabled' : 'mcp-' + name)
+      console.log(hidden ? 'Disabled tool hidden after restart' : 'Mounted Agent read PR 42 through', name)
+    }
+  }
+}
+
 async function verifyUpdates(model) {
   const pluginId = 'cherry.github'
-  const sessionId = await launch(async (host) => {
+  const { sessionId, serverId, disabled } = await launch(async (host) => {
     const { api, open, data, page } = host
     await installPackage(host, 'GitHub', 'package.tgz')
     await installPackage(host, 'Git', 'git/package.tgz')
@@ -785,9 +862,19 @@ async function verifyUpdates(model) {
     expect(start.version).toBe('1.0.0')
     expect(git.version).toBe('1.0.0')
     const sessionId = await prepare(host, model)
+    const review = await mountReview(host, sessionId)
+    const initial = reviewTurn(model, review.id, sessionId, 'get_pull_request')
+    const replacement = reviewTurn(model, review.id, sessionId, 'read_pull_request')
+    const disabled = reviewTurn(model, review.id, sessionId, 'get_pull_request', true)
+    model.addFixture({ match: {}, response: { content: 'Fixture response' } })
     const route = '/app/agents?sessionId=' + sessionId
     const p = await open('review', route)
     await p.bringToFront()
+    await review.access('get_pull_request', 'autoApprove', true)
+    const complete = await initial(p, data)
+    await complete()
+    expect(reviewReads()).toBe('42\n')
+    await review.access('get_pull_request', 'enabled', false)
     const summary = await overview(p)
     await expect(button(summary, 'Failed only')).toBeVisible()
     await expect.poll(() => pluginWorkers(p)).toEqual(['1.0.0'])
@@ -825,12 +912,13 @@ async function verifyUpdates(model) {
         await button(settings, 'Install Plugin').click()
         await dialog.getByRole('tab', { name: 'Official' }).click()
       } else await button(source, 'Check for updates').click()
-      await expect(dialog.getByText(pluginId, { exact: true })).toBeVisible()
-      await expect(dialog.getByRole('listitem')).toHaveCount(1)
-      await expect(dialog).toContainText((await githubState(api)).version + ' → ' + version)
+      const offer = dialog.getByRole('listitem')
+      await expect(offer).toHaveCount(1)
+      await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+      await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
       await snap(source, 'offer-' + version)
-      await button(dialog, 'Download').click()
+      await button(offer, 'Download').click()
       await expect(dialog.getByText(reason)).toBeVisible()
       expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json', version + '/package.tgz'])
       await snap(source, 'review-' + version)
@@ -901,21 +989,31 @@ async function verifyUpdates(model) {
     const choice = (await api('plugin.workspace.list', { pluginId, generation: clone.generation })).items.find(
       (item) => item.name === 'widgets'
     )
-    const cloning = page.evaluate((input) => window.api.ipcApi.request('plugin.workspace.resolve', input), {
-      ...clone,
-      phase: 'prepare',
-      token: choice.token
-    })
+    // Closing the trial on an earlier assertion failure can reject the in-flight IPC request.
+    const cloning = page
+      .evaluate((input) => window.api.ipcApi.request('plugin.workspace.resolve', input), {
+        ...clone,
+        phase: 'prepare',
+        token: choice.token
+      })
+      .catch((error) => ({ transportError: error.message }))
     await expect.poll(() => existsSync(join(resources, 'trial/cloning'))).toBe(true)
-    state('seventeen')
+    state('mcp-hold')
+    await review.access('read_pull_request', 'autoApprove', true)
+    const finishRead = await replacement(p, data)
+    await expect.poll(reviewReads).toBe('42\n42\n')
     await update('1.3.0', '1.3.0', /Close plugin pages/, detail)
     expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
     await api('plugin.workspace.cancel', clone)
     expect(await cloning).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
+    state('seventeen')
+    await finishRead()
     await expect.poll(current).toMatchObject({ official: { pending: { timing: 'live' } } })
     await button(detail, 'Retry').click()
     await expect.poll(() => current()).toMatchObject({ version: '1.3.0', runtimeState: 'active' })
     await inspectWindows('1.3.0')
+    await checkReviewMount(data, sessionId, review.id)
     await update('1.4.0', '1.4.0', /Restart Cherry Studio/, detail)
     expect(await current()).toMatchObject({
       version: '1.3.0',
@@ -934,9 +1032,9 @@ async function verifyUpdates(model) {
     await expect.poll(() => pluginWorkers(p)).toEqual([])
     await snap(p, 'static-unapproved')
     console.log('Lagging approval, no Worker or live replacement even after toggling')
-    return sessionId
+    return { sessionId, serverId: review.id, disabled }
   })
-  await launch(async ({ api, open }) => {
+  await launch(async ({ api, data, open }) => {
     expect(await githubState(api)).toMatchObject({ version: '1.4.0', runtimeState: 'active' })
     expect((await api('plugin.get', { pluginId })).official.denied).toEqual(['agent.context.provide'])
     expect(await gitState(api)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
@@ -949,6 +1047,16 @@ async function verifyUpdates(model) {
     await expect(button(p, 'Failed only')).toBeVisible()
     await expect.poll(() => pluginWorkers(p)).toEqual(['1.4.0'])
     await snap(p, 'approval-restored')
+    await api('mcp.server.refresh_tools', { serverId })
+    const listed = await p.evaluate(
+      async (id) => (await window.api.cache.getAllShared())['mcp.tools.' + id]?.value,
+      serverId
+    )
+    expect(listed).toMatchObject([{ name: 'get_pull_request' }])
+    const complete = await disabled(p, data)
+    await complete()
+    await checkReviewMount(data, sessionId, serverId)
+    if (!(await button(p, 'View PR').isVisible())) await overview(p, review17)
     await button(p, 'View PR').click()
     await view(p, 'Change the widget icon #17')
     assert.equal(await guest(p, 'document.title'), 'GitHub 1.4.0')
