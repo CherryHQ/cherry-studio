@@ -29912,9 +29912,9 @@
     {
       "apiModelId": "nvidia/ai-synthetic-video-detector",
       "capabilities": {
-        "remove": ["video-recognition"]
+        "remove": ["video-recognition", "file-input"]
       },
-      "inputModalities": ["text"],
+      "inputModalities": [],
       "modelId": "synthetic-video-detector",
       "pricing": {
         "input": {
@@ -61782,5 +61782,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "bc2152c6907c584e"
+  "version": "a0877ebabdf64bfb"
 }

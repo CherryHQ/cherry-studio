@@ -127,15 +127,17 @@ export default openaiCompatible({
       apiModelId: 'nvidia/riva-translate-4b-instruct-v2',
       pricing: FREE_PRICING
     },
-    // Served under a renamed id; resolves to the existing base model. Its
-    // video-only base input is stripped here for the same transport reason
-    // as Cosmos above, leaving text as the only input this host receives.
+    // Served under a renamed id; resolves to the existing base model. Video
+    // is its only documented input and this app's chat transport cannot
+    // deliver video parts to this host, so the offer clears the input claim
+    // entirely instead of inventing a text capability the detector does not
+    // document.
     {
       modelId: 'synthetic-video-detector',
       apiModelId: 'nvidia/ai-synthetic-video-detector',
       pricing: FREE_PRICING,
-      capabilities: { remove: ['video-recognition'] },
-      inputModalities: ['text']
+      capabilities: { remove: ['video-recognition', 'file-input'] },
+      inputModalities: []
     },
     {
       modelId: 'llama-3-1-nemoguard-8b-topic-control',

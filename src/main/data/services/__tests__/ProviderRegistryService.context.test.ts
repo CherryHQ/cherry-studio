@@ -234,12 +234,15 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(isVisionModel(cosmos.merged)).toBe(true)
     // The chat transport cannot deliver video parts to this host, so neither
     // Cosmos nor the (video-only) synthetic-video detector may advertise
-    // video input on the NVIDIA provider.
+    // video input on the NVIDIA provider. The detector's only documented
+    // input is video, so it claims no input modality here at all.
     expect(isVideoModel(cosmos.merged)).toBe(false)
     expect(cosmos.merged.inputModalities).toEqual(['text', 'image'])
     const detector = resolveServed('nvidia/ai-synthetic-video-detector')
     expect(isVideoModel(detector.merged)).toBe(false)
-    expect(detector.merged.inputModalities).toEqual(['text'])
+    expect(detector.merged.inputModalities).toBeUndefined()
+    expect(detector.merged.capabilities).not.toContain('video-recognition')
+    expect(detector.merged.capabilities).not.toContain('file-input')
 
     // The hosted endpoint is free; $0 override pricing must not leak the base
     // models' paid rates from other providers (#28198 review).

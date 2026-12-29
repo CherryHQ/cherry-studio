@@ -570,6 +570,13 @@ describe('mergePresetModel — edge cases', () => {
     expect(model.inputModalities).toBeUndefined()
   })
 
+  it('empty inputModalities [] from override → clears the preset claim to undefined', () => {
+    const preset = { id: 'test', name: 'Test', inputModalities: ['video'] } as any
+    const override = { providerId: 'test', modelId: 'test', inputModalities: [] } as any
+    const model = mergePresetModel(preset, override, 'test')
+    expect(model.inputModalities).toBeUndefined()
+  })
+
   it('replaceWith from catalogOverride becomes a UniqueModelId', () => {
     const preset = { id: 'gpt-4', name: 'GPT-4' } as any
     const override = { providerId: 'openai', modelId: 'gpt-4', replaceWith: 'gpt-4o' } as any

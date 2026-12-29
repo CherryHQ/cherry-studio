@@ -634,7 +634,11 @@ function applyPresetAndOverride(presetModel: ProtoModelConfig, catalogOverride: 
     if (catalogOverride.limits?.maxInputTokens != null) maxInputTokens = catalogOverride.limits.maxInputTokens
     if (contextWindow != null && maxInputTokens != null) maxInputTokens = Math.min(maxInputTokens, contextWindow)
     if (catalogOverride.endpointTypes?.length) endpointTypes = [...catalogOverride.endpointTypes]
-    if (catalogOverride.inputModalities?.length) inputModalities = [...catalogOverride.inputModalities]
+    // An explicit empty override clears the preset's input claim (undefined =
+    // no modality claimed, matching the empty-preset handling above) instead
+    // of inventing a replacement modality.
+    if (catalogOverride.inputModalities != null)
+      inputModalities = catalogOverride.inputModalities.length ? [...catalogOverride.inputModalities] : undefined
     if (catalogOverride.outputModalities?.length) outputModalities = [...catalogOverride.outputModalities]
     if (catalogOverride.replaceWith) replaceWith = catalogOverride.replaceWith
   }

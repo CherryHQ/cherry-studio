@@ -10,7 +10,7 @@ NVIDIA 预设目录由 models.dev 的 `nvidia` 列表生成，而该列表已与
 
 ## Decision
 
-`src/providers/nvidia.ts` 不再声明 `modelsDevProvider` 与 `modelTemplates`，改为显式列出实时接口提供的模型（33 个 ID，2026-12-28 已核实），每行携带精确的 `apiModelId` 并钉死 $0 定价，避免其他厂商同名模型的基础定价泄漏到 NVIDIA 用量统计。Cosmos Reason2 8B 与 AI Synthetic Video Detector 在该 provider 上的 offer 会剥离 `video-recognition` 与视频输入，因为应用的聊天传输无法向该主机投递视频部件；基础模型本身的 creator 级视频能力保持不变。仅保留已在该主机上验证的两个 reasoning contract（Nemotron 3 Ultra 的 effort wire、Nemotron 3 Nano Omni 的 budget wire），后继模型在针对 NVIDIA 主机完成审计前保持 fail-closed。两个 decision 接口模型不作为聊天预设提供——它们只服务 `/v1/decisions` 与 `/v1/systemone`，而应用并未实现这两个接口——但保留 creator 条目以便同步解析仍可匹配。Cosmos Reason2 8B、Nemotron 3.5 Decision 8B 与 Llama 3.1 NemoGuard Topic Control 手工登记在 `src/creators/nvidia.ts`，Pplx Decider v1.3 登记在 `src/creators/perplexity.ts`。在架清单只存放在一个共享测试 fixture 中，由 registry 测试与主进程测试共同引用。
+`src/providers/nvidia.ts` 不再声明 `modelsDevProvider` 与 `modelTemplates`，改为显式列出实时接口提供的模型（33 个 ID，2026-12-28 已核实），每行携带精确的 `apiModelId` 并钉死 $0 定价，避免其他厂商同名模型的基础定价泄漏到 NVIDIA 用量统计。Cosmos Reason2 8B 在该 provider 上的 offer 会剥离 `video-recognition` 与视频输入，因为应用的聊天传输无法向该主机投递视频部件；AI Synthetic Video Detector 唯一记录的输入就是视频，因此其 offer 彻底清除输入声明（显式空 `inputModalities`，合并结果为不声明任何输入），而不是虚构文本能力；基础模型本身的 creator 级视频能力保持不变。仅保留已在该主机上验证的两个 reasoning contract（Nemotron 3 Ultra 的 effort wire、Nemotron 3 Nano Omni 的 budget wire），后继模型在针对 NVIDIA 主机完成审计前保持 fail-closed。两个 decision 接口模型不作为聊天预设提供——它们只服务 `/v1/decisions` 与 `/v1/systemone`，而应用并未实现这两个接口——但保留 creator 条目以便同步解析仍可匹配。Cosmos Reason2 8B、Nemotron 3.5 Decision 8B 与 Llama 3.1 NemoGuard Topic Control 手工登记在 `src/creators/nvidia.ts`，Pplx Decider v1.3 登记在 `src/creators/perplexity.ts`。在架清单只存放在一个共享测试 fixture 中，由 registry 测试与主进程测试共同引用。
 
 ## Alternatives considered
 
@@ -23,6 +23,6 @@ NVIDIA 预设列表现在与在架目录一致（不含 decision 接口模型；
 ## Verification
 
 - Regression — `pnpm --filter @cherrystudio/provider-registry test`：NVIDIA 在架清单对应关系加上目录不变式与 source-sync 检查，能捕获预设漂移以及源码与目录不一致而未重新生成的情况。
-- Regression — `pnpm test:main src/main/data/services/__tests__/ProviderRegistryService.context.test.ts`：每个在架 ID 都能解析到预设、预设列表等于在架集合、通过模型 handler 创建 Cosmos Reason2 8B 时预设链接会落库、Cosmos 与 synthetic-video detector 在该 provider 上不宣称视频输入，且 NVIDIA 的 $0 定价不被付费基础定价覆盖。
+- Regression — `pnpm test:main src/main/data/services/__tests__/ProviderRegistryService.context.test.ts`：每个在架 ID 都能解析到预设、预设列表等于在架集合、通过模型 handler 创建 Cosmos Reason2 8B 时预设链接会落库、Cosmos 与 synthetic-video detector 在该 provider 上不宣称视频输入（detector 不声明任何输入模态），且 NVIDIA 的 $0 定价不被付费基础定价覆盖。
 - Regression — `tsx scripts/generate-catalog.ts --write --provider nvidia`：作用域重生成精确复现已提交的 NVIDIA 行，证明每日更新会保留人工目录。
 - Regression — `pnpm --filter @cherrystudio/provider-registry compat:check`：删除行后目录仍与冻结的 v5 wire schema 兼容。

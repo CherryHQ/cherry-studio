@@ -55,12 +55,15 @@ describe('NVIDIA served catalog correspondence', () => {
   })
 
   it('does not advertise video input on the NVIDIA offers the chat transport cannot carry', () => {
-    for (const [apiId, inputModalities] of [
-      ['nvidia/cosmos-reason2-8b', ['text', 'image']],
-      ['nvidia/ai-synthetic-video-detector', ['text']]
-    ] as const) {
+    const cases = [
+      ['nvidia/cosmos-reason2-8b', { remove: ['video-recognition'] }, ['text', 'image']],
+      // The detector's only documented input is video, so its offer clears
+      // the input claim entirely rather than inventing a text capability.
+      ['nvidia/ai-synthetic-video-detector', { remove: ['video-recognition', 'file-input'] }, []]
+    ] as const
+    for (const [apiId, capabilities, inputModalities] of cases) {
       const override = registry.findOverride('nvidia', apiId)
-      expect(override?.capabilities).toEqual({ remove: ['video-recognition'] })
+      expect(override?.capabilities).toEqual(capabilities)
       expect(override?.inputModalities).toEqual(inputModalities)
     }
   })
