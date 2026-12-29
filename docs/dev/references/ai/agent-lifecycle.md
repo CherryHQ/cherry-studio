@@ -14,6 +14,8 @@ sources:
   - src/main/data/services/AgentWorkspaceService.ts
   - src/main/data/services/AgentWorkspaceEnvironmentService.ts
   - src/main/ai/agents/WorkspaceEnvironmentService.ts
+  - src/main/ai/agents/workspaceStoragePaths.ts
+  - plugins/vcs/src/server/worktreeProvisioner.ts
   - packages/plugin-sdk/src/server/agent/index.ts
   - src/main/utils/file/pathIdentity.ts
   - src/main/services/LegacyBackupManager.ts
@@ -175,9 +177,8 @@ linked to the task. With `deleteConversations`, the same transaction first moves
 conversations the task links, the ones it bound or reported into
 (`AgentTaskService.listRelatedConversationIds`), to the Recycle Bin.
 Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
-refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
-asks nobody about workspace environments, so like the trash purge it releases the
-environments no other Session uses.
+refuses a busy Session. Removing a task run detaches its environment and preserves
+the working directory.
 
 Reconciliation reads owners including archived rows. Missing owners permit
 schedule deletion; archived owners require suspension, not deletion; active owners
@@ -344,18 +345,22 @@ or pooling its window also cancels the request.
   `agent_workspace` claims at or beneath the environment's canonical directory
   (evaluated outside `withWriteTx` with per-path permission isolation) and hold
   a workspace storage path reservation across async provider checks and
-  deletion. Release clears `provisioner_state_json` and sets `releasedAt` in
+  deletion. Ordinary provisioning calls `reserveDirectory` before taking ownership
+  of its destination. Another environment, retained files or a terminal inside
+  the target blocks removal. Git calls `assertCurrent` after preparing the
+  command and before starting the process. Release clears `provisioner_state_json` and sets `releasedAt` in
   one transaction. With `keepFiles` the host only stops tracking the directory
   and leaves it to the user, which also works while the provisioning plugin is
   inactive. Otherwise the provisioner's `release` removes it; without `force`
   the host refuses while `inspectRelease` reports risks.
-- **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
-  deletion with its Sessions, and parent `agent_workspace` deletion) then sweep
-  only the environment IDs owned by the deleted Sessions or workspace, releasing
-  those left without Sessions whose provisioner reports no risks and whose
-  directory contains no ordinary workspace. Risky ones stay unreleased on disk.
-  Permanently deleting an active Session skips the sweep: its confirmation
-  dialog asks the user to remove or keep the directory.
+- **Purging Sessions** and deleting Agents or workspaces only detach references.
+  The host records the detachment time in the same transaction as the change.
+  The environment and directory remain available after the final reference is
+  gone. Deleting a parent workspace sets the environment's workspace ID to null.
+  The permanent-delete dialog cannot release an environment or stop tracking it.
+  Users manage detached environments in Local Storage. Removing the final path
+  claim, including a workspace without sessions, starts a full retention period.
+  Automatic cleanup defaults to off.
 
 ## Backup and shutdown
 

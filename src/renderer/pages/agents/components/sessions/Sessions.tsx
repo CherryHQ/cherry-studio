@@ -864,8 +864,6 @@ const Sessions = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
-          environment: current?.environment,
-          sessionId: id,
           boundTaskNames: tasks.map((task) => task.name),
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()

@@ -117,10 +117,8 @@ export function createCherryPluginWindowCommands(
           return permanentDeletePopup.show({
             kind: 'conversation',
             target: 'session',
-            sessionId,
             name: session.name,
             workspace: session.workspace,
-            environment: session.environment ?? undefined,
             action: () => deleteAgentSessionPermanently(sessionId)
           })
         }

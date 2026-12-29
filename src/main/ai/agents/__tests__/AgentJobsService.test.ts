@@ -66,7 +66,6 @@ import {
   ORPHAN_RUN_SESSION_GRACE_MS
 } from '../agentTaskRunRetentionJobHandler'
 import { runAgentTask } from '../runAgentTask'
-import { workspaceEnvironmentService } from '../WorkspaceEnvironmentService'
 
 const AGENT_ID = 'agent-1'
 const OTHER_AGENT_ID = 'agent-2'
@@ -1775,9 +1774,7 @@ describe('AgentJobsService', () => {
       )
     })
 
-    // Catches a run session's environment outliving it: nobody is asked about it, unlike a user's deletion.
-    it('releases the environment of a deleted run session that no other session uses', async () => {
-      const release = vi.spyOn(workspaceEnvironmentService, 'releaseUnreferenced').mockResolvedValue()
+    it('retains the environment when deleting its last run session', async () => {
       const task = service.createTask(AGENT_ID, form)
       const run = seedRunSession(task.id)
       dbh.db
@@ -1798,8 +1795,13 @@ describe('AgentJobsService', () => {
       await service.drainInFlight({ timeoutMs: 5000 })
 
       expect(sessionRow(run.id)).toBeUndefined()
-      expect(release).toHaveBeenCalledWith(['env-run'])
-      release.mockRestore()
+      expect(
+        dbh.db
+          .select()
+          .from(agentWorkspaceEnvironmentTable)
+          .where(eq(agentWorkspaceEnvironmentTable.id, 'env-run'))
+          .get()?.releasedAt
+      ).toBeNull()
     })
 
     // Catches the sweep deleting a session too early, stopping at a busy one, or keeping records forever.

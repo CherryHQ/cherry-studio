@@ -118,7 +118,6 @@ interface ResolvedProvisioner {
  */
 export class WorkspaceEnvironmentService {
   private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
-  private releaseSweep: Promise<void> = Promise.resolve()
 
   /** Pin one provider until the caller finishes publication or compensation, even if its registration changes. */
   withForkProvisioner<T>(
@@ -299,7 +298,11 @@ export class WorkspaceEnvironmentService {
   }
 
   setSessionEnvironment(sessionId: string, environmentId: string | null): AgentSessionEntity {
-    return agentSessionService.setEnvironment(sessionId, environmentId)
+    const session = agentSessionService.setEnvironment(sessionId, environmentId)
+    application
+      .get('IpcApiService')
+      .broadcast('agent.workspace.environment.changed', { workspaceId: session.workspaceId })
+    return session
   }
 
   /** Concurrent calls with the same `operationId` share one provisioning run. */
@@ -324,15 +327,11 @@ export class WorkspaceEnvironmentService {
     return true
   }
 
-  /** `excludeSessionId` is a session about to be deleted, so it does not count as using the environment. */
-  async inspectRelease(
-    environmentId: string,
-    excludeSessionId?: string
-  ): Promise<WorkspaceEnvironmentReleaseInspection> {
+  async inspectRelease(environmentId: string): Promise<WorkspaceEnvironmentReleaseInspection> {
     const environment = this.getUnreleased(environmentId)
     const inUse = () =>
       agentWorkspaceEnvironmentService.isReleasing(environmentId) ||
-      this.isInUse(environmentId, excludeSessionId) ||
+      agentWorkspaceEnvironmentService.hasSession(environmentId) ||
       hasOtherClaims(environment) ||
       application.get('AgentWorkspaceStorageService').hasRemovalConflict(environment.path)
     const { pluginId, provisionerId } = environment
@@ -384,7 +383,7 @@ export class WorkspaceEnvironmentService {
     let pathReservation: ReturnType<AgentWorkspaceStorageService['reserveRemovalPath']> | undefined
     try {
       const environment = this.getUnreleased(environmentId)
-      if (this.isInUse(environmentId)) {
+      if (agentWorkspaceEnvironmentService.hasSession(environmentId)) {
         throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment still has active sessions')
       }
       const { pluginId, provisionerId } = environment
@@ -432,7 +431,11 @@ export class WorkspaceEnvironmentService {
               if (this.findProvisioner(pluginId, provisionerId)?.provider !== resolved.provider) {
                 throw new IpcError(WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND, 'Workspace provisioner changed')
               }
-              if (!pathReservation?.isCurrent() || this.isInUse(environmentId) || hasOtherClaims(environment)) {
+              if (
+                !pathReservation?.isCurrent() ||
+                agentWorkspaceEnvironmentService.hasSession(environmentId) ||
+                hasOtherClaims(environment)
+              ) {
                 throw new IpcError(
                   WorkspaceEnvironmentErrorCode.IN_USE,
                   'Workspace environment acquired a new reference'
@@ -468,37 +471,6 @@ export class WorkspaceEnvironmentService {
     } finally {
       pathReservation?.()
       releaseReservation()
-    }
-  }
-
-  /**
-   * After sessions are purged: release environments left without sessions
-   * whose provisioner reports no risks. Sweeps run one at a time.
-   */
-  releaseUnreferenced(environmentIds?: readonly string[]): Promise<void> {
-    const scope = environmentIds ? [...new Set(environmentIds)] : undefined
-    if (scope && scope.length === 0) return this.releaseSweep
-    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced(scope))
-    return this.releaseSweep
-  }
-
-  private async sweepUnreferenced(environmentIds?: readonly string[]): Promise<void> {
-    let environments: AgentWorkspaceEnvironmentEntity[]
-    try {
-      environments = agentWorkspaceEnvironmentService.listUnreferenced(environmentIds)
-    } catch (error) {
-      logger.warn('Listing unreferenced workspace environments failed', error as Error)
-      return
-    }
-    for (const environment of environments) {
-      try {
-        const inspection = await this.inspectRelease(environment.id)
-        if (!inspection.available || inspection.inUse || inspection.risks.length > 0) continue
-        const options = Object.fromEntries(inspection.options.map((option) => [option.id, option.defaultChecked]))
-        await this.release(environment.id, { keepFiles: false, force: false, options })
-      } catch (error) {
-        logger.warn(`Automatic release of workspace environment ${environment.id} failed`, error as Error)
-      }
     }
   }
 
@@ -735,27 +707,7 @@ export class WorkspaceEnvironmentService {
     return validateProvisionerInput(provider.stateSchema, stored)
   }
 
-  /** Owned cascade descendants are deleted with `excludeSessionId`, so they do not keep the environment in use. */
-  private isInUse(environmentId: string, excludeSessionId?: string): boolean {
-    const usage = agentWorkspaceEnvironmentService.listSessionUsage(environmentId)
-    if (!excludeSessionId) return usage.length > 0
-    const excludedIds = new Set([excludeSessionId])
-    let added = true
-    while (added) {
-      added = false
-      for (const row of usage) {
-        if (row.ownerSessionId && excludedIds.has(row.ownerSessionId) && !excludedIds.has(row.id)) {
-          excludedIds.add(row.id)
-          added = true
-        }
-      }
-    }
-    return usage.some(({ id }) => !excludedIds.has(id))
-  }
-
   private notifyReleased(environmentId: string, workspaceId: string | null): void {
-    const sessionIds = agentWorkspaceEnvironmentService.listSessionUsage(environmentId).map((session) => session.id)
-    if (sessionIds.length > 0) agentSessionService.notifyReadModelChange(sessionIds, 'projection')
     const ipc = application.get('IpcApiService')
     if (workspaceId) {
       ipc.broadcast('agent.workspace.environment.changed', { workspaceId })
