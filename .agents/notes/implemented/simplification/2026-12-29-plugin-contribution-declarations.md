@@ -19,13 +19,13 @@ The [packaged Server](../../../../plugins/github/src/server/official.ts) now reg
 | Fact | Authoritative writer | Consumer and lifetime |
 | --- | --- | --- |
 | Package identity, engines, entry points, requested access and Worker protocol | Plugin manifest | Installer and host verify a specific signed archive before execution. |
-| Page ID within a package | GitHub route list | Build emits one file per ID. The Server publishes the same set for that release. |
+| Page destination | Plugin Server | Placements and actions carry a route. The page renders the requested view. |
 | Placement and handler | Plugin Server in `setup(ctx)` | An activation owns its registrations. A window renders only the current publication. |
 | Configurable built-in tool | Shared settings catalog keyed by server and tool | The editor and configuration tool share the same IDs across Agent runtimes. Main owns execution and approval. |
 
 ## Ownership and boundaries
 
-The [single-entry proposal](../../proposed/simplification/2026-12-30-official-plugin-page-entry.md) revisits only page-to-file mapping. Explicit placements and activation checks remain in force.
+The [single-entry decision](2026-12-30-official-plugin-page-entry.md) retires the shared route list. Explicit placements and activation checks remain in force.
 
 The [host extension contract](../architecture/2026-12-28-plugin-host-extensions.md) owns placement, artwork and preferences. The [window lifecycle](../architecture/2026-12-16-plugin-ownership-and-lifecycle.md) owns atomic publication and disposal. The [built-in catalog decision](../architecture/2026-12-24-agent-builtin-plugin-tool-catalog.md) owns synchronous settings and covers only user choices.
 
@@ -41,19 +41,18 @@ The [host extension contract](../architecture/2026-12-28-plugin-host-extensions.
 
 ```mermaid
 flowchart TD
-    R[GitHub route IDs] --> B[HTML files]
-    R --> S[Server bundle]
-    M[Manifest with Worker ID] --> S
+    R[GitHub page source] --> B[apps/index.html]
+    M[Manifest with Worker ID] --> S[Server bundle]
     M --> V[Host verifies signed archive]
     B --> V
     S --> V
     V --> H[Run Server setup privately]
-    H --> C[Check pages, slots and grants]
+    H --> C[Check entry, slots and grants]
     C -->|valid| P[Commit and publish once]
     C -->|invalid| D[Discard candidate registrations]
 ```
 
-Opening the review inbox uses an explicit launchpad entry and its verified HTML. If the next archive lacks the declared page or an approved Worker targets the wrong slot ID, fail preparation before any new slot or hook becomes visible. Dispose the candidate. Recover only an authorized committed release under the [online update rules](../architecture/2026-12-29-official-plugin-online-updates.md). A corrected archive can retry through the same path.
+Opening the review inbox uses an explicit launchpad entry and the shared document. If the next archive lacks the required HTML or an approved Worker targets the wrong slot ID, fail preparation before any new slot or hook becomes visible. Dispose the candidate. Recover only an authorized committed release under the [online update rules](../architecture/2026-12-29-official-plugin-online-updates.md). A corrected archive can retry through the same path.
 
 ## Falsifiable assumptions and revisit conditions
 
@@ -69,7 +68,7 @@ A full static inventory can catch omissions before setup. It also requires a mat
 2. **Local UI.** The [UI schema](../../../../src/shared/utils/pluginManifest.ts) accepts `data`, `declarative` and `sandboxed-ui` through `plugin.ui_manifest`. It rejects executable `trusted-worker` UI and reserved `allowCommandReplacement` settings. Programmatic commands, the Server execution check and verified slot Workers remain independent.
 3. **Built-in tools.** Settings list only configurable tools and groups. [Main's complete inventory](../../../../src/main/services/plugins/builtinPluginCatalog.ts) owns execution. The catalog tests check unique entries, ownership and group membership. Read-only classification, policy and preferences remain separate.
 4. **Worker.** [Slots](../../../../plugins/github/src/slots.ts) read `extensions['com.cherryai.studio'].workers.summary.id` from `plugin.json` without a fallback. The host independently [checks the slot](../../../../src/shared/utils/pluginSurfaces.ts) and execution approval. A valid static GenUI summary remains available without Worker approval.
-5. **Pages.** The [build](../../../../plugins/github/vite.config.ts) emits `apps/<id>.html` and the [Server](../../../../plugins/github/src/server/surfaces.tsx) derives `routes` from one [route list](../../../../plugins/github/src/routes.json). Launchpads are explicit. [Activation](../../../../src/main/services/plugins/SurfacePublication.ts) verifies each declared page.
+5. **Pages.** The [build](../../../../plugins/github/vite.config.ts) emits `apps/index.html`. The [Server](../../../../plugins/github/src/server/surfaces.tsx) chooses destinations. [Activation](../../../../src/main/services/plugins/SurfacePublication.ts) requires the document for a panel or launcher.
 6. **Hooks.** The [SDK](../../../../packages/plugin-sdk/src/server/index.ts) takes a handler and its optional policy at `ctx.hooks.tap(token, handler, { onError: 'deny' })`. [HookRegistry](../../../../src/main/services/plugins/HookRegistry.ts) validates the token ID and accepts only `pass` or `deny`. Observe and collect default to `pass`, transform and policy to `deny`. The activation owns the disposable.
 
 [Access control](../../../../src/main/features/plugins/package/official/access.ts) rejects undeclared protected hooks during registration. Invocation checks the effective grant and activation generation, then discards revoked or stale results. The policy covers handler failure only. Git and GitHub retain `agent.context.provide` in their manifests.
@@ -88,5 +87,5 @@ Registration tests exercise the installed package. Its build still consumes the 
 - AC2 — `PluginManagerService.test.ts`, `pluginActivation.test.ts`, `uiPluginRegistry.test.ts` and `AgentWorkbench.test.tsx` checked IPC, supported local UI lifetimes, forbidden manifests and settings, and programmatic commands.
 - AC3 — `builtinPluginTools.test.ts`, Agent editor tests and `agentConfigTools.integration.test.ts` checked visible IDs, ownership, duplicates, group and knowledge filtering and saved choices in both runtimes.
 - AC4 — GitHub's `build.test.ts` changed only the manifest Worker ID. `SurfacePublication.test.ts` and `PluginManagerService.test.ts` checked mismatched IDs and the static summary without Worker approval.
-- AC5 — The build fixture added one route and observed its HTML and Server route without a third launchpad. Archive and activation tests rejected missing page bytes before publication.
+- AC5 — The GitHub build test checks one document and two launchers. Archive tests reject per-route HTML. Activation tests reject a missing entry before publication.
 - AC6 — SDK type checks, Git and GitHub tests, `HookRegistry.test.ts` and `PluginRegistryService.test.ts` covered single registration, failure defaults and overrides, invalid policies, undeclared access, in-flight revocation and disposal.

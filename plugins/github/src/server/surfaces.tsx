@@ -17,7 +17,6 @@ import {
   sessionOverviewPrKey
 } from '../review'
 import type { ReviewSummaryProps } from '../reviewSummary'
-import routes from '../routes.json' with { type: 'json' }
 import { githubSlots } from '../slots'
 import type { GitHubAdapter } from './githubAdapter'
 import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
@@ -174,7 +173,6 @@ export function createReviewSurfaces(
     summary: { ...githubSlots.summary, icon: 'pull-request' },
     header: { ...githubSlots.header, icon: 'create-pull-request' },
     panel: { ...githubSlots.panel, icon: 'pull-request', requiresWorkspace: true },
-    routes: routes.map((id) => ({ id })),
     launchpad: [
       { ...githubSlots.inbox, route: 'inbox', artwork: 'pr-review.svg' },
       { ...githubSlots.issues, route: 'issues', artwork: 'issues.svg' }

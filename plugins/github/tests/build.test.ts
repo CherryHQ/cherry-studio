@@ -49,7 +49,7 @@ afterAll(() => {
   if (output) rmSync(output, { recursive: true, force: true })
 })
 
-it('ships one server, its summary Worker and isolated GitHub pages from the checked-in manifest', async () => {
+it('ships one server, its summary Worker and one isolated GitHub page from the checked-in manifest', async () => {
   const manifest = readFileSync('plugins/github/plugin.json')
   expect(readFileSync(join(output, 'plugin.json'))).toEqual(manifest)
   const { name, version, extensions } = JSON.parse(manifest.toString())
@@ -95,12 +95,12 @@ it('ships one server, its summary Worker and isolated GitHub pages from the chec
     workspace: { id: 'github-repo' },
     panel: { id: 'github-pr', requiresWorkspace: true }
   })
-  expect(declaration.routes.map(({ id }: { id: string }) => id)).toEqual(['detail', 'inbox', 'issues', 'create'])
-  for (const { id } of declaration.routes) {
-    const page = readFileSync(join(root, 'apps', id + '.html'), 'utf8')
-    expect(page).toContain('/model')
-    expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
-  }
+  expect(readdirSync(join(root, 'apps'))).toEqual(['index.html'])
+  expect(declaration).not.toHaveProperty('routes')
+  const page = readFileSync(join(root, 'apps/index.html'), 'utf8')
+  expect(page).toBe(readFileSync('plugins/github/src/page.html', 'utf8'))
+  expect(page).toContain('/model')
+  expect(page).not.toMatch(/<script[^>]+src=|@cherrystudio|window\.api/)
   const locales = 'plugins/github/src/locales'
   const sources = readdirSync(locales).filter((file) => file.endsWith('.json'))
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
@@ -212,7 +212,7 @@ it('scopes the packaged review tool to one repository and credential per call wi
   }
 })
 
-it('ships a new route without granting a placement and uses the manifest Worker ID', async ({ onTestFinished }) => {
+it('uses the Worker ID from the manifest in the packaged summary', async ({ onTestFinished }) => {
   const fixture = mkdtempSync(join(process.cwd(), 'plugins/github/.plugin-test-'))
   onTestFinished(() => rmSync(fixture, { recursive: true, force: true }))
   for (const path of ['package.json', 'build.mjs', 'vite.config.ts', 'src']) {
@@ -221,7 +221,6 @@ it('ships a new route without granting a placement and uses the manifest Worker 
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
   manifest.extensions['com.cherryai.studio'].workers.summary.id = 'review-fixture'
   writeFileSync(join(fixture, 'plugin.json'), JSON.stringify(manifest))
-  writeFileSync(join(fixture, 'src/routes.json'), JSON.stringify(['detail', 'inbox', 'issues', 'create', 'extra-page']))
   const dir = join(fixture, 'dist')
   build(fixture, dir)
   const registerSurfaces = vi.fn()
@@ -238,11 +237,6 @@ it('ships a new route without granting a placement and uses the manifest Worker 
   })
   const { declaration } = registerSurfaces.mock.calls[0][0]
   expect(declaration.summary.id).toBe('review-fixture')
-  expect(declaration.routes).toContainEqual({ id: 'extra-page' })
-  expect(readdirSync(join(dir, 'com.cherryai.studio/apps')).sort()).toEqual(
-    declaration.routes.map(({ id }: { id: string }) => id + '.html').sort()
-  )
-  expect(declaration.launchpad.map(({ route }: { route: string }) => route)).toEqual(['inbox', 'issues'])
 }, 60000)
 
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {

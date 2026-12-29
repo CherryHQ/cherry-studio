@@ -8,7 +8,8 @@ sources:
   - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
   - plugins/github/src/server/reviewMcp.ts
-  - plugins/github/src/routes.json
+  - plugins/github/src/server/surfaces.tsx
+  - plugins/github/src/page.html
   - packages/plugin-sdk/src/server/index.ts
   - src/main/services/plugins/HostedMcpServer.ts
   - src/main/ai/mcp/hostedMount.ts
@@ -75,9 +76,11 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 停用后仍显示已验证的名称、描述和图标。插件包声明[默认值](../../../../plugins/github/src/slots.ts)和[展示位置](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge)。用户需重新选择快捷入口和徽标。已有仓库保留在原处。
 
-服务端 TSX 在同一份快照中编排徽标、概览的顶部操作和摘要。宿主应用主题并校验 `actionRef`。构建脚本和服务端共用一份[页面 ID 列表](../../../../plugins/github/src/routes.json)，启动入口用 `launchpad` 单独声明。固定快捷入口需要 `panel` 和已声明的 `header.route`，否则返回 `SurfaceSnapshot.header`。用 `summaryCount` 显示数量。
+服务端 TSX 在同一份快照中编排徽标、概览的顶部操作和摘要。宿主应用主题并校验 `actionRef`。用 `summaryCount` 显示数量。固定快捷入口需要 `panel` 和 `header.route`。动态顶部操作通过 `SurfaceSnapshot.header` 返回。
 
-隔离的 WebView 从 `com.cherryai.studio/apps/` 加载带页面内样式的 HTML。官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
+声明 `panel` 或 `launchpad` 入口的插件只打包一份自带样式的 `com.cherryai.studio/apps/index.html`。[服务端](../../../../plugins/github/src/server/surfaces.tsx)通过启动项、固定顶部操作或已绑定的动作提供 `route`。宿主校验入口，在隔离的 WebView 中打开已验证的 HTML。[页面](../../../../plugins/github/src/page.html)根据 `/model` 返回的 `route` 切换视图。增加视图无需新增文件或维护路由表。
+
+官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
 ### 为 Agent 挂载插件的 MCP 工具
 

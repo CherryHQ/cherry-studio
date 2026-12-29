@@ -81,7 +81,7 @@ interface ActivationSession {
   readonly lifetime: AbortController
   readonly mcp: Map<string, HostedMcpServer>
   setupComplete?: boolean
-  invalidMcp?: boolean
+  registrationError?: Error
   rpc?: { router: AnyRouter }
   surfaces?: SurfacePublication
   disposed: boolean
@@ -104,7 +104,7 @@ function beginOperation(session: ActivationSession) {
 interface PluginRecord {
   access?: RegistrationAccess
   staged: boolean
-  pages?: ReadonlyMap<string, string>
+  pageHtml?: string
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -235,7 +235,7 @@ export class PluginRegistryService extends BaseService {
     mod: ServerPluginModule,
     generation: number,
     signal: AbortSignal,
-    pages?: ReadonlyMap<string, string>,
+    pageHtml?: string,
     workers?: SurfaceWorkers,
     access?: RegistrationAccess
   ) {
@@ -249,7 +249,7 @@ export class PluginRegistryService extends BaseService {
     const id = mod.id
     record.staged = true
     record.access = access
-    record.pages = pages
+    record.pageHtml = pageHtml
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -276,8 +276,9 @@ export class PluginRegistryService extends BaseService {
           !session
         )
           throw new Error('Stale server registration')
-        if (session.invalidMcp || [...session.mcp.values()].some((entry) => entry.signal.aborted))
-          throw new Error('Invalid MCP registration')
+        // Setup can catch a registration error. Do not publish the rest of an incomplete activation.
+        if (session.registrationError) throw session.registrationError
+        if ([...session.mcp.values()].some((entry) => entry.signal.aborted)) throw new Error('Invalid MCP registration')
         if (session.surfaces?.declaration.versionControl && !session.rpc)
           throw new Error('Missing version control RPC router')
         return session
@@ -991,8 +992,8 @@ export class PluginRegistryService extends BaseService {
           typeof factory !== 'function' ||
           session.mcp.has(key)
         ) {
-          session.invalidMcp = true
-          throw new Error('Invalid or duplicate MCP registration')
+          session.registrationError = new Error('Invalid or duplicate MCP registration')
+          throw session.registrationError
         }
         const server = new HostedMcpServer(pluginId, factory, session.lifetime.signal, () => beginOperation(session))
         session.mcp.set(key, server)
@@ -1004,12 +1005,18 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(provider, record.pages, (documentsOnly?: boolean) => {
-          if (!record.staged)
-            application
-              .get('IpcApiService')
-              .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
-        })
+        let surfaces: SurfacePublication
+        try {
+          surfaces = new SurfacePublication(provider, record.pageHtml, (documentsOnly?: boolean) => {
+            if (!record.staged)
+              application
+                .get('IpcApiService')
+                .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+          })
+        } catch (error) {
+          session.registrationError = toLogError(error)
+          throw error
+        }
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))
