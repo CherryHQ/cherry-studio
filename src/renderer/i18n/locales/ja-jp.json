@@ -7665,6 +7665,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "無効なブラックリストエントリー: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "以下の形式を使用してください（改行区切り）\nパターンマッチ: *://*.example.com/*\n正規表現: /example\\.(net|org)/",
   "settings.tool.websearch.check": "チェック",
+  "settings.tool.websearch.check_exa_mcp_key_required": "ExaMCP の無料枠を使い切りました。Exa の設定で API キーを追加してください。ExaMCP でも同じキーが使われます。",
   "settings.tool.websearch.check_failed": "検証に失敗しました",
   "settings.tool.websearch.check_page_fetch_failed": "Querit から応答がありましたが、テストページ（{{url}}）を取得できませんでした。URL 取得機能は検証できていません。",
   "settings.tool.websearch.check_querit_invalid_response": "Querit からの応答の形式が正しくありません。",

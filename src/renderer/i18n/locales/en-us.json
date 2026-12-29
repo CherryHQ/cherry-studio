@@ -7665,6 +7665,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Invalid blacklist entries: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Please use the following format (separated by newlines)\nPattern matching: *://*.example.com/*\nRegular expression: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Check",
+  "settings.tool.websearch.check_exa_mcp_key_required": "The free ExaMCP quota is exhausted. Add an API key in Exa settings. ExaMCP uses the same key.",
   "settings.tool.websearch.check_failed": "Verification failed",
   "settings.tool.websearch.check_page_fetch_failed": "Querit responded, but could not fetch the test page ({{url}}). URL fetching was not verified.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit returned an invalid response format.",

@@ -7665,6 +7665,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "以下黑名单条目无效：{{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "请使用以下格式（换行分隔）\n匹配模式：*://*.example.com/*\n正则表达式：/example\\.(net|org)/",
   "settings.tool.websearch.check": "检测",
+  "settings.tool.websearch.check_exa_mcp_key_required": "ExaMCP 免费额度已用完。请在 Exa 设置中添加 API 密钥，ExaMCP 会共用该密钥。",
   "settings.tool.websearch.check_failed": "验证失败",
   "settings.tool.websearch.check_page_fetch_failed": "Querit 已响应，但无法抓取测试页面（{{url}}）。URL 抓取功能未得到验证。",
   "settings.tool.websearch.check_querit_invalid_response": "Querit 返回的响应格式不正确。",

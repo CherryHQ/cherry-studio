@@ -7665,6 +7665,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "잘못된 차단 목록 항목: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "다음 형식을 사용하세요(줄바꿈으로 구분)\n패턴 일치: *://*.example.com/*\n정규식: /example\\.(net|org)/",
   "settings.tool.websearch.check": "확인",
+  "settings.tool.websearch.check_exa_mcp_key_required": "ExaMCP 무료 할당량을 모두 사용했습니다. Exa 설정에서 API 키를 추가하세요. ExaMCP도 같은 키를 사용합니다.",
   "settings.tool.websearch.check_failed": "검증 실패",
   "settings.tool.websearch.check_page_fetch_failed": "Querit이 응답했지만 테스트 페이지({{url}})를 가져오지 못했습니다. URL 가져오기는 검증되지 않았습니다.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit에서 반환한 응답의 형식이 올바르지 않습니다.",

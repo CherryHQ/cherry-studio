@@ -7665,6 +7665,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Các mục danh sách đen không hợp lệ: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Vui lòng dùng định dạng sau (mỗi mục một dòng)\nKhớp mẫu: *://*.example.com/*\nBiểu thức chính quy: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Kiểm tra",
+  "settings.tool.websearch.check_exa_mcp_key_required": "Đã hết hạn mức miễn phí của ExaMCP. Hãy thêm khóa API trong phần cài đặt Exa. ExaMCP dùng chung khóa này.",
   "settings.tool.websearch.check_failed": "Xác minh thất bại",
   "settings.tool.websearch.check_page_fetch_failed": "Querit đã phản hồi nhưng không thể tải trang thử nghiệm ({{url}}). Chức năng tải nội dung từ URL chưa được xác minh.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit trả về phản hồi có định dạng không hợp lệ.",
