@@ -33,8 +33,10 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
+import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
 import { agentFollowupService, type AgentFollowupSummaryView } from '@main/ai/agentSession/AgentFollowupService'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -369,35 +371,115 @@ export function sliceContent(
   }
 }
 
+export function countPendingInteractionsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+  const uniqueIds = [...new Set(sessionIds)]
+  const counts = new Map<string, number>()
+  if (uniqueIds.length === 0) return counts
+
+  const idsBySession = agentSessionMessageService.listPendingApprovalIdsBySessionIds(uniqueIds)
+  const targetSet = new Set(uniqueIds)
+  const liveCandidates = toolApprovalRegistry
+    .listPending({ excludePresentations: ['application'] })
+    .filter((entry) => targetSet.has(entry.sessionId))
+
+  if (liveCandidates.length > 0) {
+    const eligible = agentSessionService.listEligibleSessionMetadataByIds(
+      liveCandidates.map((entry) => entry.sessionId)
+    )
+    for (const entry of liveCandidates) {
+      if (!eligible.has(entry.sessionId)) continue
+      let ids = idsBySession.get(entry.sessionId)
+      if (!ids) {
+        ids = new Set<string>()
+        idsBySession.set(entry.sessionId, ids)
+      }
+      ids.add(entry.approvalId)
+    }
+  }
+
+  for (const [sessionId, ids] of idsBySession) {
+    if (ids.size > 0) counts.set(sessionId, ids.size)
+  }
+  return counts
+}
+
+export function countPendingInteractionsForSession(sessionId: string): number {
+  return countPendingInteractionsBySessionIds([sessionId]).get(sessionId) ?? 0
+}
+
+export function mapLinkedSource(linkedSource: AgentSessionEntity['linkedSource']): AgentSession['linkedSource'] {
+  if (linkedSource === undefined) return undefined
+  switch (linkedSource) {
+    case 'scheduled':
+      return 'scheduled'
+    case 'channel':
+      return 'channel'
+    default:
+      return linkedSource satisfies never
+  }
+}
+
+function mapWorkspaceKind(type: AgentSessionEntity['workspace']['type']): NonNullable<AgentSession['workspaceKind']> {
+  switch (type) {
+    case 'system':
+      return 'system'
+    case 'user':
+      return 'registered'
+    default:
+      return type satisfies never
+  }
+}
+
+export function historyRevisionOf(session: Pick<AgentSessionEntity, 'id' | 'createdAt'>): string {
+  const latest = agentSessionMessageService.getHistoryRevisionTimestamp(session.id)
+  return String(Math.max(latest ?? 0, Date.parse(session.createdAt)))
+}
+
 export function toSessionSummary(
   session: AgentSessionEntity,
   activeExecutionId?: string,
   options?: {
     includeControls?: boolean
+    pendingInteractionCount?: number
+    pinned?: boolean
+    historyRevision?: string
     agentType?: AgentType
     precomputedFollowups?: AgentFollowupSummaryView
   }
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
-  const historyRevision = revisionOf(session.updatedAt)
+  const historyRevision = options?.historyRevision ?? historyRevisionOf(session)
+  const idleRevision = revisionOf(session.updatedAt)
+  const pinned = options?.pinned ?? pinService.isPinned('session', session.id)
+  const linkedSource = mapLinkedSource(session.linkedSource)
   const resolvedAgentType = options?.agentType ?? agentService.getAgent(session.agentId)?.type
   const followupsSummary =
-    options?.precomputedFollowups ??
-    agentFollowupService.getSummary(session.id, {
-      agentType: resolvedAgentType,
-      hasActiveExecution: Boolean(activeExecutionId)
-    })
+    session.deletedAt != null
+      ? undefined
+      : (options?.precomputedFollowups ??
+        agentFollowupService.getSummary(session.id, {
+          agentType: resolvedAgentType,
+          hasActiveExecution: Boolean(activeExecutionId)
+        }))
   const controls = options?.includeControls ? projectSessionControls(session) : undefined
   return {
     sessionId: session.id,
     agentId: session.agentId,
     workspaceId: session.workspaceId,
-    workspaceKind: session.workspace.type === 'system' ? 'system' : 'registered',
+    workspaceKind: mapWorkspaceKind(session.workspace.type),
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision }),
     ...(controls ? { controls } : {}),
+    pinned: session.deletedAt != null ? false : pinned,
+    completedAt: session.completedAt != null ? new Date(session.completedAt).toISOString() : null,
+    ...(linkedSource ? { linkedSource } : {}),
+    lastActivityAt: new Date(session.lastActivityAt).toISOString(),
+    ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {}),
+    ...(options?.pendingInteractionCount !== undefined
+      ? { pendingInteractionCount: options.pendingInteractionCount }
+      : {}),
     ...(followupsSummary
       ? {
           followups: {
@@ -418,6 +500,10 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
+  const sessionIds = sessions.map((session) => session.id)
+  const pinnedIds = pinService.getPinnedEntityIds('session', sessionIds)
+  const historyRevisions = agentSessionMessageService.getHistoryRevisionTimestamps(sessionIds)
+  const pendingCounts = countPendingInteractionsBySessionIds(sessionIds)
   const agentTypes = new Map<string, AgentType | undefined>()
   const activeExecutionIds = new Map<string, string | undefined>()
   const followupBatch: Array<{ sessionId: string; agentType?: AgentType; hasActiveExecution: boolean }> = []
@@ -428,16 +514,22 @@ export function buildSessionSummaries(
     }
     const activeExecutionId = resolveActiveExecutionId(session.id)
     activeExecutionIds.set(session.id, activeExecutionId)
-    followupBatch.push({
-      sessionId: session.id,
-      agentType: agentTypes.get(session.agentId),
-      hasActiveExecution: Boolean(activeExecutionId)
-    })
+    if (session.deletedAt == null) {
+      followupBatch.push({
+        sessionId: session.id,
+        agentType: agentTypes.get(session.agentId),
+        hasActiveExecution: Boolean(activeExecutionId)
+      })
+    }
   }
   const followupsBySessionId = agentFollowupService.getSummaries(followupBatch)
   return sessions.flatMap((session) => {
     if (!session.agentId) return []
+    const historyRevision = String(Math.max(historyRevisions.get(session.id) ?? 0, Date.parse(session.createdAt)))
     const summary = toSessionSummary(session, activeExecutionIds.get(session.id), {
+      pinned: pinnedIds.has(session.id),
+      historyRevision,
+      pendingInteractionCount: pendingCounts.get(session.id) ?? 0,
       agentType: agentTypes.get(session.agentId),
       precomputedFollowups: followupsBySessionId.get(session.id)
     })
@@ -799,7 +891,7 @@ export function listMessages(
   partsMode?: 'paged'
 ): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
-  if (revisionOf(session.updatedAt) !== historyRevision)
+  if (historyRevisionOf(session) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
   const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
   const page = queryPage<AgentMessageListItem>((attemptLimit) => {
@@ -873,7 +965,7 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   return projected ? utf8(projected.text) : undefined
 }
 
-function describePersistedInteraction(
+export function describePersistedInteraction(
   messageId: string,
   revision: string,
   part: Extract<CherryMessagePart, { toolCallId: string }>,
@@ -1480,9 +1572,15 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
   items: AgentSessionEntity[]
   nextCursor: string | null
 } {
+  if (query.inTrash && query.taskId) {
+    return { items: [], nextCursor: null }
+  }
   const options = {
     agentId: query.agentId,
     workspaceId: query.workspaceId,
+    q: query.search,
+    inTrash: query.inTrash,
+    requireAgent: true,
     cursor: query.cursor,
     limit: query.limit ?? DEFAULT_PAGE
   }

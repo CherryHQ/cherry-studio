@@ -171,6 +171,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       lastTimelinePosition: () => 0,
       replaceMessageParts: mocks.replaceMessageParts,
       markAssistantMessageTerminalError: vi.fn(),
+      getHistoryRevisionTimestamp: () => undefined,
       getSessionMessage: mocks.getSessionMessage,
       getStoredMessagePart: mocks.getStoredMessagePart,
       getStoredMessageParts: mocks.getStoredMessageParts,

@@ -295,6 +295,79 @@ v1 backward compatibility: older clients ignore the summary and continue using e
 `agent.messages.send` flows, while newer clients rely on additive follow-up fields/events and
 JSON-RPC `METHOD_NOT_FOUND` on older hosts rather than a new `connection.hello` capability flag.
 
+## Cross-session attention and catalog sync
+
+Cross-session attention discovery and incremental catalog sync extend the existing Agent grant
+through `agent.attention.list`, `agent.catalog.sync`, and optional
+`sessionSchema.pendingInteractionCount`. No new `connection.hello` capability flag is added:
+these methods and any future attention/catalog subscriptions are opt-in, and older hosts return
+JSON-RPC `METHOD_NOT_FOUND` for unsupported methods. This v1 extension is strictly pull-based:
+`agentNotificationSchema` remains closed (`agent.events` and `resetRequired`) and hosts emit
+zero unsolicited catalog or attention notifications. Connection-wide push notifications are
+deferred to protocol v2 (#26918).
+
+`agent.attention.list` accepts optional `agentId`, `kinds` (`interaction` and/or `execution`),
+and standard page parameters. It returns `catalogEpoch`, `catalogRevision`, `attentionRevision`,
+and a byte-budgeted page of discriminated `attentionItemSchema` entries: pending
+`interaction` items carry compact `interactionSummarySchema` snapshots directly answerable via
+`agent.interactions.respond` without subscribing to the session (read full input or form via
+`agent.interactions.get` when needed), followed by active foreground `execution` items. Page one
+(when `cursor` is omitted) includes `summary: { pendingInteractionCount, activeExecutionCount }`.
+
+`agent.catalog.sync` accepts optional `catalogEpoch`, `sinceRevision`, and `agentId`, returning
+current revisions, `changed`, affected `domains` (`agents`, `sessions`, `attention`), live
+`pendingInteractionCount` and `activeExecutionCount`, optional `changedSessionIds` (bounded to
+256 IDs), and `truncated`. Unchanged revisions return `changed: false` and empty `domains` in
+O(1) memory lookups; missing or mismatched `catalogEpoch`, invalid `sinceRevision`, or history
+overflow returns `truncated: true` so clients perform a full refresh.
+
+`sessionSchema.pendingInteractionCount` exposes the per-session deduplicated pending approval
+count without bumping `historyRevision` when approval state changes. Approvals with `'message'`
+presentation present in both the live registry and persisted SQLite parts are deduplicated by
+approval ID so each counts and appears once; desktop-only `'application'`-presentation approvals
+are excluded. Because `pendingInteractionCount` is optional and older hosts return JSON-RPC
+`METHOD_NOT_FOUND` for `agent.attention.list` and `agent.catalog.sync`, v1 clients and hosts
+without these methods retain existing per-session flows unchanged.
+
+## Session lifecycle and organization
+
+Remote Session lifecycle and organization methods reuse the existing Agent grant without adding
+a new `connection.hello` capability flag: `agent.sessions.update`, `agent.sessions.delete`,
+`agent.sessions.restore`, and `agent.sessions.setWorkspace`, together with `search` and
+`inTrash` filters on `agent.sessions.list` and additive `sessionSchema` metadata.
+
+`sessionSchema` adds optional `pinned`, `completedAt` (ISO timestamp or `null`), `linkedSource`
+(`'scheduled' | 'channel'`), `lastActivityAt`, and `deletedAt` (present only for trashed
+sessions). Because `sessionSchema` uses `.looseObject()`, older v1 peers ignore additive
+metadata in lists, checkpoints, and `session.updated` events. Clients rely on additive field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts that do not implement the new methods.
+
+- `agent.sessions.update` is a direct idempotent RPC taking `sessionId` and at least one of
+  `title` (Unicode text, at most 255 UTF-16 units), `pinned`, or `completed`, returning
+  `{ session }`. Pin-only and completion-only updates preserve `updatedAt`; title edits mark the
+  name as manually edited. Missing, trashed, background, and orphan sessions return `NOT_FOUND`.
+- `agent.sessions.setWorkspace` is a direct idempotent RPC taking `sessionId` and explicit
+  `workspace` (`{ kind: 'system' }` or `{ kind: 'registered', id }`), returning `{ session }`.
+  Workspace switching is allowed only on empty sessions; non-empty sessions return `CONFLICT`,
+  unknown or spoofed workspaces return `NOT_FOUND`, and paused lifecycle writes return
+  `TARGET_UNAVAILABLE`.
+- `agent.sessions.delete` and `agent.sessions.restore` are durable `commandId`-backed commands
+  taking `{ commandId, sessionId }` and returning `CommandReceipt`. Retrying a `commandId` with
+  a different `sessionId` returns `IDEMPOTENCY_CONFLICT`. `agent.sessions.delete` performs
+  Recycle Bin soft-delete only (permanent purge remains Desktop-only) and returns `deletedAt` in
+  its applied receipt; busy sessions reject with `CONFLICT`, paused lifecycle writes reject with
+  `TARGET_UNAVAILABLE`, and missing, trashed, background, or orphan sessions reject with
+  `NOT_FOUND`. `agent.sessions.restore` restores a trashed conversation whose owning Agent is
+  active and rejects active, missing, background, orphan, or archived-Agent sessions with
+  `NOT_FOUND`.
+- Deleting a session evicts its active remote journal and sends
+  `agent.subscriptions.resetRequired` with reason `RESET_REQUIRED` to active subscribers.
+  Subsequent subscribes fail with `NOT_FOUND` until restore, after which subscribing begins a
+  fresh `streamEpoch`.
+- `agent.sessions.list` accepts optional `search` (Unicode text, at most 256 UTF-16 units,
+  matching session name and description) and `inTrash` (boolean). Combining `inTrash: true` with
+  `taskId` returns an empty page. Orphan (missing-Agent) and background sessions remain excluded.
+
 ## Agent details and runtime controls
 
 The Agent export defines six direct, idempotent RPCs under the existing Agent grant
