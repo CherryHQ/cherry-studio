@@ -46,13 +46,16 @@ const fake = vi.hoisted(() => {
     listeners: StreamListener[]
   }
   const activeStreams = new Map<string, ActiveFakeStream>()
+  const terminalDispatchTopics = new Set<string>()
   const activityListeners = new Set<(event: { topicId: string; active: boolean }) => void>()
   const abortedTopics: Array<{ topicId: string; reason: string; runId?: string }> = []
   return {
     activeStreams,
+    terminalDispatchTopics,
     abortedTopics,
     reset() {
       activeStreams.clear()
+      terminalDispatchTopics.clear()
       activityListeners.clear()
       abortedTopics.length = 0
     },
@@ -86,8 +89,11 @@ const fake = vi.hoisted(() => {
     manager: {
       hasLiveStream: (topicId: string) =>
         topicId.startsWith('agent-session:') && activeStreams.has(topicId.slice('agent-session:'.length)),
+      hasTerminalDispatchInFlight: (topicId: string) => terminalDispatchTopics.has(topicId),
+      hasTerminalPersistenceInFlight: () => false,
       hasUnsettledTopicWork: (topicId: string) =>
-        topicId.startsWith('agent-session:') && activeStreams.has(topicId.slice('agent-session:'.length)),
+        (topicId.startsWith('agent-session:') && activeStreams.has(topicId.slice('agent-session:'.length))) ||
+        terminalDispatchTopics.has(topicId),
       getActiveStreamRunId: (topicId: string) =>
         topicId.startsWith('agent-session:')
           ? activeStreams.get(topicId.slice('agent-session:'.length))?.runId
@@ -1322,6 +1328,71 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
       sinceRevision: cursor.catalogRevision
     })
     expect(afterTopicPin).toMatchObject({ changed: false, domains: [] })
+  })
+
+  it('preserves clean terminal completion for a chained execution when successor starts during in-flight terminal dispatch', async () => {
+    const topicId = `agent-session:${sessionId}`
+    const runId1 = randomUUID()
+    const runId2 = randomUUID()
+    const journal = hub.journal(sessionId)
+
+    fake.fireTopicActivity(topicId, true, { runId: runId1, replace: true })
+    journal.poll()
+    expect(journal.activeExecutionId).toBe(runId1)
+    const run1Listener = fake.activeStreams.get(sessionId)!.listeners[0]
+    expect(run1Listener).toBeDefined()
+
+    const persisted = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: randomUUID(),
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Turn 1 complete' }] }
+      }
+    })
+
+    // Simulate chained follow-up replacing activeStreams while run-1's terminal dispatch is still running.
+    fake.terminalDispatchTopics.add(topicId)
+    fake.activeStreams.set(sessionId, { runId: runId2, awaitingApproval: false, listeners: [] })
+
+    const beforeSeq = Number(journal.cursor.seq)
+    journal.poll()
+    // Must NOT falsely abandon run-1 as failed while its terminal dispatch is still in flight.
+    expect(journal.activeExecutionId).toBe(runId1)
+    expect(
+      journal.eventsAfter(beforeSeq, remoteLimits.recordBytes).filter((e) => e.kind === 'execution.updated')
+    ).toEqual([])
+
+    // Run-1's terminal listener delivers clean completion with persisted history; journal then attaches to run-2.
+    await run1Listener.onDone?.({
+      topicId,
+      modelId: 'm1',
+      status: 'success',
+      isTopicDone: false,
+      persistence: {
+        status: 'saved',
+        message: {
+          messageId: persisted.id,
+          messageRevision: String(Date.parse(persisted.updatedAt)),
+          historyRevision: String(Date.parse(persisted.updatedAt))
+        }
+      }
+    } as never)
+    fake.terminalDispatchTopics.delete(topicId)
+
+    const terminalEvents = journal
+      .eventsAfter(beforeSeq, remoteLimits.recordBytes)
+      .filter((e) => e.kind === 'execution.updated')
+    const run1Events = terminalEvents.filter((e) => e.payload.executionId === runId1).map((e) => e.payload)
+    expect(run1Events.some((e) => e.status === 'failed')).toBe(false)
+    expect(run1Events.at(-1)).toMatchObject({
+      executionId: runId1,
+      status: 'completed',
+      durable: true
+    })
+    expect(journal.activeExecutionId).toBe(runId2)
+    expect(fake.activeStreams.get(sessionId)!.listeners).toHaveLength(1)
   })
 
   it('rejects agent.attention.list and agent.catalog.sync with GRANT_REVOKED after device revocation', async () => {

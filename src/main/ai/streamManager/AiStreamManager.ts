@@ -1309,6 +1309,11 @@ export class AiStreamManager extends BaseService {
     return (this.terminalPersistenceCounts.get(topicId) ?? 0) > 0
   }
 
+  /** True while terminal listeners (`onDone` / `onPaused` / `onError`) are still running for this topic. */
+  hasTerminalDispatchInFlight(topicId: string): boolean {
+    return this.terminalDispatchInFlight.has(topicId)
+  }
+
   /** True while archiving this topic could strand an admitted or queued chat turn. */
   hasUnsettledTopicWork(topicId: string): boolean {
     const status = this.activeStreams.get(topicId)?.status

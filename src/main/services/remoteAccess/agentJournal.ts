@@ -344,6 +344,14 @@ export class SessionJournal {
     const liveRunId = manager.getActiveStreamRunId?.(this.topicId)
     if (this.listener?.current) {
       if (!liveRunId || this.listener.executionId === liveRunId) return
+      // Keep the prior listener intact while its terminal dispatch/persistence is still delivering
+      // onDone/onPaused/onError (e.g., a chained follow-up started during terminal broadcast).
+      if (
+        manager.hasTerminalDispatchInFlight?.(this.topicId) ||
+        manager.hasTerminalPersistenceInFlight?.(this.topicId)
+      ) {
+        return
+      }
       const staleExecutionId = this.listener.executionId
       this.listener.dispose()
       this.listener = undefined
@@ -994,6 +1002,11 @@ export class SessionJournal {
       })
     }
     this.publishSession()
+    const manager = application.get('AiStreamManager')
+    const liveRunId = manager.getActiveStreamRunId?.(this.topicId)
+    if (manager.hasLiveStream(this.topicId) && (!liveRunId || liveRunId !== execution.executionId)) {
+      this.poll()
+    }
   }
 
   dispose(): void {
