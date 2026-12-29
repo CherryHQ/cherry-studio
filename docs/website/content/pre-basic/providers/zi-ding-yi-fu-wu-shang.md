@@ -146,6 +146,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → OpenAI：** `https://api.router.dog/v1`
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gpt-6.2-sol`、`claude-sonnet-5.6`、`deepseek-v4.1-flash` 等模型 ID。完整模型列表与价格可查看 [https://router.dog/pricing](https://router.dog/pricing)。
 
+## 使用 OakLM 作为自定义 AI 服务商
+
+[OakLM](https://oaklm.com/) 提供预付费的纯文本推理 API，支持 DeepSeek、GLM、Kimi 和 Qwen 模型，兼容 OpenAI 与 Anthropic 接口。
+
+1. **获取 API 密钥：** 在 [oaklm.com](https://oaklm.com/#signup) 注册账户，在 **Billing** 页面充值或选择套餐，然后在 **API keys** 页面创建密钥。密钥只显示一次。
+2. **添加自定义服务商：**
+   * **提供商名称：** `OakLM`
+   * **API 密钥：** 填入您的 OakLM API Key。
+   * **端点设置 → OpenAI：** `https://api.oaklm.com/v1`
+   * **端点设置 → Anthropic：** `https://api.oaklm.com/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-flash-4.1-cyber`、`deepseek-v4.1-flash-1214`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
