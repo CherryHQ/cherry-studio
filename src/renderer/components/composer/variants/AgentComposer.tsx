@@ -2045,6 +2045,7 @@ const AgentComposerInner = ({
         const attachments = payload.attachments ?? []
         const originals = launchOptions?.initialParts?.filter((part): part is FileUIPart => part.type === 'file') ?? []
         const retainedParts = attachments.map((attachment) => {
+          if (attachment.prePublishedPart) return attachment.prePublishedPart
           const index =
             launchSeed?.files.findIndex((file) => file.fileTokenSourceId === attachment.fileTokenSourceId) ?? -1
           return index >= 0 ? originals[index] : undefined

@@ -276,9 +276,11 @@ export interface RuntimeEffortControl<Value extends string = string> {
 export interface RuntimeModelOption {
   id: string
   name: string
+  resolvedModel?: string
   description?: string
   _meta?: Record<string, unknown>
   effort?: {
+    id?: string
     options: RuntimeEffortControl['options']
     defaultValue?: string
   }

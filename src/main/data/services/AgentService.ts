@@ -70,6 +70,11 @@ export interface AgentUpdatedEvent {
   taskScheduleIds?: string[]
 }
 
+export interface AgentCatalogChangedEvent {
+  readonly kind: 'membership' | 'projection'
+  readonly agentIds: readonly string[]
+}
+
 export interface AgentPurgeImpact {
   readonly purgedIds: readonly string[]
   readonly affectedSessionIds: readonly string[]
@@ -312,6 +317,8 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
 export class AgentService {
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
+  private readonly _onCatalogChanged = new Emitter<AgentCatalogChangedEvent>()
+  readonly onCatalogChanged: Event<AgentCatalogChangedEvent> = this._onCatalogChanged.event
 
   getActiveTypeTx(tx: DbOrTx, agentId: string): AgentType {
     const row = tx
@@ -371,6 +378,7 @@ export class AgentService {
       { endpoint: '/agents', kind, entityIds },
       { endpoint: '/agents/:agentId', entityIds }
     ])
+    this._onCatalogChanged.fire({ kind, agentIds: entityIds })
   }
 
   /** Publish the post-commit effects of a retention purge. */
@@ -381,6 +389,9 @@ export class AgentService {
     // Prompt bindings deliberately survive trashing and disappear only at retention purge.
     promptService.notifyTargetBindingsChanged()
     agentSessionService.notifyReadModelChange(impact.affectedSessionIds, 'projection')
+    if (impact.affectedSessionIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(impact.affectedSessionIds, false)
+    }
     if (impact.affectedChannelIds.length > 0) {
       const affectedChannelIds = [...new Set(impact.affectedChannelIds)]
       notifyDataApiDataChange([
@@ -498,6 +509,7 @@ export class AgentService {
       }
     }
     notifyDataApiDataChange(effects)
+    this._onCatalogChanged.fire({ kind: 'membership', agentIds: [id] })
     return agent
   }
 
@@ -668,6 +680,7 @@ export class AgentService {
   /** Publish an Agent creation/restore only after the caller-owned transaction commits. */
   emitAgentCreated(agent: AgentEntity): void {
     notifyDataApiDataChange([{ endpoint: '/agents', kind: 'membership', entityIds: [agent.id] }])
+    this._onCatalogChanged.fire({ kind: 'membership', agentIds: [agent.id] })
   }
 
   /** Return the active built-in Agent or restore one from trusted package defaults. */
@@ -1152,6 +1165,7 @@ export class AgentService {
     } = {}
   ): {
     deleted: boolean
+    permanent?: boolean
     deletedSessionIds: string[] | undefined
     purgedSessionIds?: string[]
     retainedSessionIds?: string[]
@@ -1238,6 +1252,7 @@ export class AgentService {
     })()
     return {
       deleted: result.rowsAffected > 0,
+      permanent,
       deletedSessionIds:
         deleteSessions && result.sessionImpact && 'deletedSessionIds' in result.sessionImpact
           ? result.sessionImpact.deletedSessionIds
@@ -1281,6 +1296,20 @@ export class AgentService {
     this.notifyReadModelChange([id], 'membership')
     promptService.notifyTargetBindingsChanged()
     pinService.notifyPurged()
+    const purgedIds = impact.purgedSessionIds ?? []
+    if (purgedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(purgedIds, true)
+    }
+    const purgedSet = new Set(purgedIds)
+    const trashedIds = (impact.deletedSessionIds ?? []).filter((sessionId) => !purgedSet.has(sessionId))
+    if (trashedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(trashedIds, false)
+    }
+    // Permanent agent deletion orphans retained conversations (agentId -> null), removing them from Remote Access.
+    const retainedIds = impact.retainedSessionIds ?? []
+    if (impact.permanent && retainedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(retainedIds, false)
+    }
   }
 
   deleteAgentTx(tx: DbOrTx, id: string): { rowsAffected: number } {
@@ -1424,6 +1453,7 @@ export class AgentService {
    */
   reorder(id: string, anchor: OrderRequest): void {
     application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
+    this._onCatalogChanged.fire({ kind: 'projection', agentIds: [id] })
     logger.info('Reordered agent', { id })
   }
 
@@ -1442,6 +1472,7 @@ export class AgentService {
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
     application.get('DbService').withWriteTx((tx) => this.reorderBatchTx(tx, moves))
+    this._onCatalogChanged.fire({ kind: 'projection', agentIds: [...new Set(moves.map((move) => move.id))] })
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {

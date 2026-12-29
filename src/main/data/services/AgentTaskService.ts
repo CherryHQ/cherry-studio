@@ -739,7 +739,10 @@ export class AgentTaskService {
 
   listTaskSessions(
     taskId: string,
-    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'>
+    query: Pick<ListAgentSessionsQuery, 'agentId' | 'workspaceId' | 'cursor' | 'limit'> & {
+      q?: string
+      requireAgent?: boolean
+    }
   ): CursorPaginationResponse<AgentSessionEntity> {
     const task = this.getTaskById(taskId)
     if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }

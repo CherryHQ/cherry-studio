@@ -3,6 +3,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import {
   agentTaskRunFactsFromJob,
@@ -228,7 +229,11 @@ export class AgentJobsService extends BaseService {
     if (!settled) logger.warn('Stopped with schedule work still in flight past the drain deadline')
   }
 
-  createTaskTx(tx: DbOrTx, agentId: string, form: AgentTaskForm): { taskId: string; sessionLinksChanged: boolean } {
+  createTaskTx(
+    tx: DbOrTx,
+    agentId: string,
+    form: AgentTaskForm
+  ): { taskId: string; sessionLinksChanged: boolean; boundSessionId?: string } {
     this.assertAgentIsActiveTx(tx, agentId)
     this.assertPromptNotReserved(form.prompt)
     const channelIds = form.channelIds ?? []
@@ -271,22 +276,29 @@ export class AgentJobsService extends BaseService {
     if (channelIds.length > 0) {
       agentChannelService.replaceTaskSubscriptionsTx(tx, created.id, channelIds)
     }
-    return { taskId: created.id, sessionLinksChanged: Boolean(chosenSessionId) }
+    return { taskId: created.id, sessionLinksChanged: Boolean(chosenSessionId), boundSessionId: chosenSessionId }
   }
 
-  afterTaskCreated(agentId: string, taskId: string, options: { sessionLinksChanged?: boolean } = {}): void {
+  afterTaskCreated(
+    agentId: string,
+    taskId: string,
+    options: { sessionLinksChanged?: boolean; boundSessionId?: string } = {}
+  ): void {
     agentTaskService.notifyReadModelChange([taskId], 'membership', {
       sessionLinksChanged: Boolean(options.sessionLinksChanged)
     })
+    if (options.boundSessionId) {
+      agentSessionService.notifySessionUpdated(options.boundSessionId, false)
+    }
     application.get('JobManager').syncJobScheduleTimerById(taskId)
     logger.info('Task created', { taskId, agentId })
   }
 
   createTask(agentId: string, form: AgentTaskForm): ScheduledTaskEntity {
-    const { taskId, sessionLinksChanged } = application
+    const { taskId, sessionLinksChanged, boundSessionId } = application
       .get('DbService')
       .withWriteTx((tx) => this.createTaskTx(tx, agentId, form))
-    this.afterTaskCreated(agentId, taskId, { sessionLinksChanged })
+    this.afterTaskCreated(agentId, taskId, { sessionLinksChanged, boundSessionId })
 
     const entity = agentTaskService.getTask(agentId, taskId)
     if (!entity) throw new Error(`Task ${taskId} disappeared after create`)
@@ -309,7 +321,7 @@ export class AgentJobsService extends BaseService {
     taskId: string,
     patch: AgentTaskPatch,
     options?: { expectedUpdatedAt?: string }
-  ): { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean } | null {
+  ): { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean; affectedSessionIds: string[] } | null {
     const ownerState = agentTaskService.getTaskOwnerStateTx(tx, agentId)
     if (ownerState === 'not-found') return null
     const existing = agentTaskService.getTaskTx(tx, agentId, taskId)
@@ -357,9 +369,12 @@ export class AgentJobsService extends BaseService {
       !workspacesEqual(patch.workspace, existing.workspace)
     const reuseConfigChanged = reuseChanged || workspaceChanged || bindingChanged
 
+    const affectedSessionIds = new Set<string>()
     const currentReuse = readTaskSessionReuse(snapshot.metadata)
     const reuseRevision = currentReuse.revision + (reuseConfigChanged ? 1 : 0)
     if (reuseConfigChanged) {
+      const previousBoundSessionId = agentTaskConversationService.getBoundSessionIdTx(tx, taskId)
+      if (previousBoundSessionId) affectedSessionIds.add(previousBoundSessionId)
       // Read-merge-write inside the tx: `updateTx` replaces `metadata`
       // wholesale, so preserve unrelated schedule state.
       schedulePatch.metadata = writeTaskSessionReuse(snapshot.metadata, {
@@ -375,6 +390,7 @@ export class AgentJobsService extends BaseService {
         ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
         : this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId)
       : (patch.workspace ?? existing.workspace)
+    if (reuseConfigChanged && chosenSessionId) affectedSessionIds.add(chosenSessionId)
     if (
       isMissedTask(snapshot.metadata) &&
       schedulePatch.trigger &&
@@ -406,19 +422,28 @@ export class AgentJobsService extends BaseService {
     return {
       taskId,
       triggerChanged: schedulePatch.trigger !== undefined,
-      sessionLinksChanged: reuseConfigChanged
+      sessionLinksChanged: reuseConfigChanged,
+      affectedSessionIds: [...affectedSessionIds]
     }
   }
 
   afterTaskUpdated(
     agentId: string,
-    result: { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean }
+    result: {
+      taskId: string
+      triggerChanged: boolean
+      sessionLinksChanged: boolean
+      affectedSessionIds?: readonly string[]
+    }
   ): void {
     // Unconditional: the projection carries name/prompt/trigger too, and
     // updateTx always bumps updatedAt — a silent rename strands IM/MCP windows.
     agentTaskService.notifyReadModelChange([result.taskId], 'projection', {
       sessionLinksChanged: result.sessionLinksChanged
     })
+    for (const sessionId of result.affectedSessionIds ?? []) {
+      agentSessionService.notifySessionUpdated(sessionId, false)
+    }
     if (result.triggerChanged) {
       application.get('JobManager').syncJobScheduleTimerById(result.taskId)
     }
@@ -745,7 +770,10 @@ export class AgentJobsService extends BaseService {
         expectedAgentId: params.agentId
       })
     })
-    if (bound) agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
+    if (bound) {
+      agentTaskService.notifyReadModelChange([params.scheduleId], 'projection', { sessionLinksChanged: true })
+      agentSessionService.notifySessionUpdated(params.sessionId, false)
+    }
     return bound
   }
 

@@ -239,7 +239,7 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
     },
 
     'agent.tasks.create': async (params, auth) => {
-      let created: { taskId: string; sessionLinksChanged: boolean } | undefined
+      let created: { taskId: string; sessionLinksChanged: boolean; boundSessionId?: string } | undefined
       const { receipt, applied } = await ctx.applyCommand(auth, 'agent.tasks.create', params, undefined, (tx) => {
         try {
           const form: AgentTaskForm = {
@@ -258,9 +258,10 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
         }
       })
       if (applied && created) {
-        application
-          .get('AgentJobsService')
-          .afterTaskCreated(params.agentId, created.taskId, { sessionLinksChanged: created.sessionLinksChanged })
+        application.get('AgentJobsService').afterTaskCreated(params.agentId, created.taskId, {
+          sessionLinksChanged: created.sessionLinksChanged,
+          boundSessionId: created.boundSessionId
+        })
       }
       ctx.access.requireAgent()
       return receipt
@@ -270,7 +271,13 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
       const receipt = await application.get('AgentJobsService').withTaskLock(params.taskId, async () => {
         ctx.access.requireAgent()
         let updatedInfo:
-          | { agentId: string; taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean }
+          | {
+              agentId: string
+              taskId: string
+              triggerChanged: boolean
+              sessionLinksChanged: boolean
+              affectedSessionIds: string[]
+            }
           | undefined
         const { receipt: commandReceipt, applied } = await ctx.applyCommand(
           auth,

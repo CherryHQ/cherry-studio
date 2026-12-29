@@ -160,6 +160,22 @@ export class AgentTaskConversationService {
     return [...taskIds]
   }
 
+  /** The conversation currently bound to the task, if any. */
+  getBoundSessionIdTx(tx: DbOrTx, taskId: string): string | undefined {
+    return tx
+      .select({ sessionId: agentTaskConversationTable.sessionId })
+      .from(agentTaskConversationTable)
+      .where(and(eq(agentTaskConversationTable.taskId, taskId), eq(agentTaskConversationTable.isBound, true)))
+      .get()?.sessionId
+  }
+
+  /** Every conversation linked to the task (bound or delivered). */
+  listLinkedSessionIdsTx(tx: DbOrTx, taskId: string): string[] {
+    return this.linkedSessionIdsQuery(tx, taskId)
+      .all()
+      .map((row) => row.sessionId)
+  }
+
   /** The conversations linked to the task, as a subquery for session reads. */
   linkedSessionIdsQuery(tx: Pick<DbOrTx, 'select'>, taskId: string) {
     return tx

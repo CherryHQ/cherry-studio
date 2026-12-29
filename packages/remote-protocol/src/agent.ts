@@ -11,6 +11,23 @@ export {
   questionInputSchema,
   agentAuthorizationSchema,
   agentCursorSchema,
+  agentTypeSchema,
+  agentPermissionModeSchema,
+  reasoningEffortOptionSchema,
+  serviceTierSelectionSchema,
+  localAgentProtocolSchema,
+  modelSourceSchema,
+  modelDefaultKindSchema,
+  modelCapabilitySchema,
+  localModelSelectionStatusSchema,
+  controlApplicationSchema,
+  modelEffortOptionItemSchema,
+  modelEffortMetadataSchema,
+  modelServiceTierMetadataSchema,
+  sessionEffortControlSchema,
+  sessionConfigChoiceSchema,
+  sessionConfigOptionSchema,
+  sessionControlsSchema,
   sessionSchema,
   messageSchema,
   messageSummarySchema,
@@ -48,10 +65,62 @@ export type {
   InteractionForm,
   InteractionNotice,
   ContentRef,
-  CommandReceipt
+  CommandReceipt,
+  RemoteAgentType,
+  RemoteAgentPermissionMode,
+  RemoteReasoningEffortOption,
+  RemoteServiceTierSelection,
+  RemoteLocalAgentProtocol,
+  RemoteModelSource,
+  RemoteModelDefaultKind,
+  RemoteModelCapability,
+  RemoteLocalModelSelectionStatus,
+  RemoteModelSummary,
+  RemoteModelOption,
+  RemoteSessionEffortControl,
+  RemoteSessionConfigChoice,
+  RemoteSessionConfigOption,
+  RemoteSessionControls
 } from './agent/resources'
+export {
+  AGENT_INSTRUCTIONS_MAX_BYTES,
+  agentResourceRefSchema,
+  agentLocalRuntimeSummarySchema,
+  agentPermissionChoiceSchema,
+  agentPermissionControlSchema,
+  agentDetailSchema,
+  sessionCreateEffortSchema,
+  controlMethods
+} from './agent/controls'
+export type {
+  ControlMethod,
+  AgentResourceRef,
+  AgentLocalRuntimeSummary,
+  AgentPermissionChoice,
+  AgentPermissionControl,
+  AgentDetail,
+  SessionCreateEffort
+} from './agent/controls'
 export { agentAvatarSchema, agentMethods } from './agent/methods'
 export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
+export { sessionManagementMethods } from './agent/sessionManagement'
+export type { SessionManagementMethod } from './agent/sessionManagement'
+export {
+  followupMethods,
+  followupPersistenceSchema,
+  followupStateSchema,
+  followupSummarySchema,
+  followupAttachmentSchema,
+  followupItemSchema
+} from './agent/followups'
+export type {
+  FollowupMethod,
+  FollowupPersistence,
+  FollowupState,
+  AgentFollowupSummary,
+  AgentFollowupAttachment,
+  AgentFollowupItem
+} from './agent/followups'
 export {
   taskMethods,
   taskStatusSchema,
@@ -77,6 +146,14 @@ export type {
   TaskRun,
   TaskResultLocation
 } from './agent/tasks'
+export {
+  attentionMethods,
+  attentionKindSchema,
+  catalogDomainSchema,
+  attentionSummarySchema,
+  attentionItemSchema
+} from './agent/attention'
+export type { AttentionMethod, AttentionKind, CatalogDomain, AttentionSummary, AttentionItem } from './agent/attention'
 export { agentEventSchema, agentEventBatchSchema, agentNotificationSchema, agentProjectionSchema } from './agent/events'
 export type { AgentEvent, AgentEventBatch, AgentProjection } from './agent/events'
 export {

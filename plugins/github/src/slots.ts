@@ -1,4 +1,3 @@
-/** The server declaration and the optional Worker build must agree on slot identity. */
 export const githubSlots = {
   setup: { titleKey: 'settings.status.title' },
   settings: { titleKey: 'plugin.title', descriptionKey: 'plugin.description' },

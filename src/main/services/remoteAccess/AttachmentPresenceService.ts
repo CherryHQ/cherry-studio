@@ -98,6 +98,18 @@ export class AttachmentPresenceService extends BaseService {
       this.markChanged(row.input.sessionId)
     }
   }
+  clear(owner: FileIntakeOwner, selectionId: string | undefined, commandId?: string): void {
+    if (!selectionId) return
+    const key = this.key(owner, selectionId)
+    const row = this.rows.get(key)
+    if (!row || (commandId !== undefined && row.commandId !== commandId)) return
+    this.rows.delete(key)
+    this.markChanged(row.input.sessionId)
+    if (this.rows.size === 0 && this.expiryTimer) {
+      clearTimeout(this.expiryTimer)
+      this.expiryTimer = undefined
+    }
+  }
   owners(): string[] {
     return [...new Set([...this.rows.values()].map((row) => row.owner.ownerId))]
   }
