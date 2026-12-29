@@ -1272,15 +1272,13 @@ export class AcpConnection extends LocalConnection {
       const model = boundGateway
         ? resolveConfiguredAcpModel(this.config.presetId, selection.model, available)
         : selection.model
-      if (resume && !boundGateway && session.acp.model.activeModel?.id) {
-        if (
-          !this.target.sessionModelOverride ||
-          session.acp.model.activeModel.id === model ||
-          !available.includes(model)
-        ) {
-          return
-        }
-      }
+      if (
+        resume &&
+        !boundGateway &&
+        session.acp.model.activeModel?.id &&
+        (!this.target.sessionModelOverride || !available.length)
+      )
+        return
       if (session.acp.model.activeModel?.id === model) return
       reportStage('configuring')
       const tCfg0 = performance.now()
