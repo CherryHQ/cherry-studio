@@ -859,6 +859,12 @@ export function previewAgentConfigChange(approvalId: string): AgentConfigChangeP
   }
 }
 
+/** True when `toolName` requires a UI-rendered agent configuration diff preview before approval. */
+export function isAgentConfigApprovalTool(toolName: string): boolean {
+  const name = parseFunctionCallToolName(toolName)
+  return Boolean(name && getAgentConfigToolKind(name.serverPart, name.toolPart))
+}
+
 /** Resolve only configuration approvals here. Other tools keep their original decisions. */
 export function prepareAgentConfigApproval(
   approvalId: string,

@@ -28,7 +28,8 @@ import {
   bindLocalContext,
   localBindingMatches,
   localContext,
-  type LocalLaunchTarget
+  type LocalLaunchTarget,
+  subagentDelegationMatchesTarget
 } from '../agentSession/localContext'
 import { bindNativeInput } from '../agentSession/nativeSubmission'
 import { contextRuntimeBackendKey } from '../agentSession/threadOwnership'
@@ -143,6 +144,9 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     if (this.closed || this.authFailed) return 'rebuild'
     const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
     if (currentGeneration !== this.accountGeneration) return 'rebuild'
+    if (!this.headless && !subagentDelegationMatchesTarget(this.target, this.sessionId, this.agentId)) {
+      return 'rebuild'
+    }
     return localBindingMatches(
       this.target,
       current,
@@ -520,6 +524,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           toolCallId: id,
           toolName: name,
           originalInput: input,
+          ...(options?.canonicalTool ? { canonicalTool: options.canonicalTool } : {}),
           contextId,
           signal: AbortSignal.any([this.abort.signal, turn, ...(signal ? [signal] : [])]),
           resolve: (decision) => {

@@ -2057,6 +2057,76 @@ describe('AgentSessionRuntimeService', () => {
       expect(mocks.resolveToolApproval).not.toHaveBeenCalled()
     })
 
+    it('resolves internal anchorMessageId for delegation-parent approvals without poisoning localToolRefusal and blocks human steering during delivery turns', async () => {
+      const service = new AgentSessionRuntimeService()
+      const input = {
+        ...baseTurnInput,
+        agentType: 'pi-durable',
+        modelId: localLlmUniqueModelId('qwen3.5-9b-q4_0'),
+        deliveryTurnKind: 'delegation-reply' as const
+      }
+      service.beginTurn(input)
+      const sendInteractive = vi.fn()
+      getEntry(service).connection = {
+        close: vi.fn(),
+        send: vi.fn(),
+        sendInteractive,
+        events: []
+      }
+
+      // Human message sent while an automatic delivery turn is running must queue instead of steering into the delivery turn.
+      service.enqueueUserMessage(input.sessionId, userMessage('human-during-delivery'))
+      expect(sendInteractive).not.toHaveBeenCalled()
+      expect(getEntry(service).pendingTurns).toHaveLength(1)
+
+      // Persisted message-scoped approval without external anchorId fails unless allowInternalAnchorResolution is set.
+      const resolve = vi.fn()
+      mocks.applyToolApprovalDecision.mockReturnValue(true)
+      toolApprovalRegistry.register({
+        approvalId: 'approval-delegated-msg',
+        sessionId: input.sessionId,
+        toolCallId: 'tool-delegated-1',
+        toolName: 'Bash',
+        originalInput: { command: 'rm -rf build' },
+        presentation: 'message',
+        resolve
+      })
+      toolApprovalRegistry.setAnchorMessageId('approval-delegated-msg', 'persisted-anchor-msg')
+
+      expect(service.respondToolApproval('approval-delegated-msg', { approved: false, reason: 'Denied' })).toEqual({
+        ok: false,
+        reason: 'rejected'
+      })
+      expect(
+        service.respondToolApproval(
+          'approval-delegated-msg',
+          { approved: false, reason: 'Out of scope' },
+          undefined,
+          undefined,
+          { source: 'delegation-parent', allowInternalAnchorResolution: true }
+        )
+      ).toEqual({ ok: true })
+
+      expect(mocks.applyToolApprovalDecision).toHaveBeenCalledWith(
+        input.sessionId,
+        'persisted-anchor-msg',
+        {
+          approvalId: 'approval-delegated-msg',
+          approved: false,
+          reason: 'Out of scope'
+        },
+        'live'
+      )
+      expect(resolve).toHaveBeenCalledWith({
+        approved: false,
+        reason: 'Out of scope',
+        reasonSource: 'delegation-parent'
+      })
+      // Parent-agent denial must not trigger human localToolRefusal stop/text-only clamping.
+      expect(service.getInteractionState(input.sessionId).localToolRefusal).toBeUndefined()
+      await service.closeSession(input.sessionId)
+    })
+
     it('keeps the background agent waiting when its persisted interaction cannot be settled', () => {
       const resolve = vi.fn()
       mocks.applyToolApprovalDecision.mockReturnValue(false)
@@ -3630,6 +3700,8 @@ describe('AgentSessionRuntimeService', () => {
       knowledgeBaseIds: [],
       fastMode: false,
       headless: false,
+      localWorkingDirectory: undefined,
+      trustedNotifyChannels: undefined,
       useAgentDefaultModel: false
     })
     expect(connection.close).not.toHaveBeenCalled()
@@ -4199,6 +4271,8 @@ describe('AgentSessionRuntimeService', () => {
         knowledgeBaseIds: [],
         fastMode: false,
         headless: false,
+        localWorkingDirectory: undefined,
+        trustedNotifyChannels: undefined,
         useAgentDefaultModel: false
       })
       expect(firstConnection.close).toHaveBeenCalledOnce()
@@ -4251,6 +4325,8 @@ describe('AgentSessionRuntimeService', () => {
           knowledgeBaseIds: [],
           fastMode: false,
           headless: false,
+          localWorkingDirectory: undefined,
+          trustedNotifyChannels: undefined,
           useAgentDefaultModel: false
         })
       )

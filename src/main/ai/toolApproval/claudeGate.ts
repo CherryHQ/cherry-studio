@@ -424,6 +424,13 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
         return deny('Approval emitter not ready')
       }
       const parentToolCallId = agentId ? config.resolveParentToolCallId?.(agentId) : undefined
+      const resolvedCommandPolicy = commandPolicy
+        ? {
+            ...commandPolicy.evidence,
+            reason:
+              guard?.reason ?? commandPolicy.reason ?? opts.decisionReason ?? t('command_approval.permission_required')
+          }
+        : undefined
       return new Promise<PermissionResult>((resolve) => {
         const pending = toolApprovalRegistry.register({
           approvalId,
@@ -431,6 +438,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
           toolCallId: opts.toolUseID,
           toolName,
           originalInput: input,
+          ...(resolvedCommandPolicy ? { commandPolicy: resolvedCommandPolicy } : {}),
           presentation,
           signal: opts.signal,
           ...(claudeToolRequiresUserInteraction(toolName)
@@ -496,18 +504,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
               transport: AGENT_RUNTIME_CAPABILITIES['claude-code'].transport,
               toolName,
               ...(parentToolCallId ? { parentToolCallId } : {}),
-              ...(commandPolicy
-                ? {
-                    commandPolicy: {
-                      ...commandPolicy.evidence,
-                      reason:
-                        guard?.reason ??
-                        commandPolicy.reason ??
-                        opts.decisionReason ??
-                        t('command_approval.permission_required')
-                    }
-                  }
-                : {})
+              ...(resolvedCommandPolicy ? { commandPolicy: resolvedCommandPolicy } : {})
             } satisfies CherryToolMeta
           }
         })
