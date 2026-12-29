@@ -149,7 +149,7 @@ describe('previewAgentSystemPrompt', () => {
     dbh.db.transaction((tx) => agentSessionService.advanceLastActivityAtTx(tx, second.id, Date.now() + 1000))
 
     const preview = await previewAgentSystemPrompt(draft({ agentId: agent.id, sessionId: first.id }))
-    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path)
+    expect(block(preview, 'cwd')?.text).toBe(first.workspace.path.replaceAll('\\', '/'))
     expect(block(preview, 'project_context')?.text).toContain('Instructions for first')
     expect(block(preview, 'project_context')?.text).not.toContain('Instructions for second')
 

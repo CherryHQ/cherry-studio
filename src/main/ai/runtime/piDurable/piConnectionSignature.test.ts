@@ -75,6 +75,7 @@ vi.mock('@main/ai/skills/SkillService', () => ({
   }
 }))
 const { capturePiConnectionSnapshot } = await import('./piConnectionSignature')
+const { MAX_AGENT_MCP_WARM_TIMEOUT_MS, warmAgentMcpToolCatalogs } = await import('../agentMcpServers')
 
 const agent = {
   id: 'agent-1',
@@ -534,11 +535,15 @@ describe('capturePiConnectionSnapshot', () => {
     mocks.getAgent.mockImplementation((id: string) => (id === 'source-agent' ? undefined : recipient))
     const ineligible = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(ineligible.signature).not.toBe(eligible.signature)
+    // The policy fact is structural, so the warm-connection reconcile must
+    // rebuild rather than reuse the snapshot signature for a catalog sync.
+    expect(ineligible.structuralSignature).not.toBe(eligible.structuralSignature)
 
     mocks.getAgent.mockImplementation(withSource)
     mocks.hasBoundChannel.mockReturnValue(true)
     const bound = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(bound.signature).not.toBe(eligible.signature)
+    expect(bound.structuralSignature).not.toBe(eligible.structuralSignature)
     mocks.hasBoundChannel.mockReturnValue(false)
     mocks.getAgent.mockReturnValue(agent)
   })
@@ -573,4 +578,34 @@ describe('capturePiConnectionSnapshot', () => {
     const after = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     expect(after.signature).toBe(before.signature)
   })
+
+  // Catches app-only MCP tools leaking into the Pi model connection signature.
+  it('lists external MCP tools for the model audience with disabled tools excluded', async () => {
+    mocks.listTools.mockClear()
+    await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    expect(mocks.listTools).toHaveBeenCalledWith('mcp-1', { audience: 'model', includeDisabled: false })
+  })
+
+  it('bounds catalog warming and reports still-connecting servers as pending', async () => {
+    const hung = Promise.withResolvers<void>()
+    mocks.warmToolsCache.mockImplementationOnce(() => hung.promise)
+    const started = Date.now()
+    try {
+      const snapshot = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model', undefined, {
+        timeoutMs: 25
+      })
+      expect(Date.now() - started).toBeLessThan(2_000)
+      expect([...(snapshot.pendingMcpServerIds ?? [])]).toEqual(['mcp-1'])
+      expect(snapshot.mcpWarmPromises?.has('mcp-1')).toBe(true)
+    } finally {
+      hung.resolve()
+    }
+  })
+
+  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, MAX_AGENT_MCP_WARM_TIMEOUT_MS + 1])(
+    'rejects invalid warmAgentMcpToolCatalogs timeoutMs (%s)',
+    async (timeoutMs) => {
+      await expect(warmAgentMcpToolCatalogs(['mcp-1'], { timeoutMs })).rejects.toThrow(RangeError)
+    }
+  )
 })

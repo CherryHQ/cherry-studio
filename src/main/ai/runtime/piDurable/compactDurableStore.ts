@@ -84,7 +84,7 @@ export async function compactDurableStoreFile(
   const source = application.getPath('feature.agents.durable.stores', store.fileName)
   const analysis = analyzeSqliteStoreRetention(source, retentionRequest(store.id, snapshot))
   if (analysis.status === 'deferred') return 'deferred'
-  const storage = await openDurableStorage(store, 'ro')
+  const storage = await openDurableStorage(store, 'ro', { migration: 'forbid' })
   try {
     if (!(await settled(storage))) return 'deferred'
     for (const claim of snapshot.contexts) {

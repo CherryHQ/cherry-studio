@@ -14,6 +14,8 @@ import {
 } from '@main/ai/agents/sharedUserProfileEligibility'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
+  DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS,
+  MAX_AGENT_MCP_WARM_TIMEOUT_MS,
   type McpServerSnapshotMap,
   type NotifyChannel,
   agentHasChannelBinding,
@@ -25,6 +27,7 @@ import { listPiSessionSkillSources, piRoleSkillPaths } from '@main/ai/skills/piS
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
@@ -59,6 +62,12 @@ export interface PiConnectionSnapshot {
   compactionPercent?: number
   /** A task run session checks its final answer against the run result schema. */
   taskRunResult?: boolean
+  /** External MCP server IDs whose catalog warm did not settle before startup proceeded. */
+  pendingMcpServerIds?: ReadonlySet<string>
+  /** Single-flighted per-server warm promises continuing in the background past the startup cap. */
+  mcpWarmPromises?: ReadonlyMap<string, Promise<void>>
+  /** Hash of reconcilable facts excluding external MCP tool lists (which hot-sync into `cherry.mcp`). */
+  structuralSignature?: string
   signature: string
 }
 
@@ -84,7 +93,7 @@ export async function capturePiConnectionSnapshot(
   agentId: string,
   requestedModelId?: UniqueModelId,
   selectedKnowledgeBaseIds?: readonly string[],
-  warmCatalogs = false
+  warmCatalogs: boolean | { timeoutMs: number } = false
 ): Promise<PiConnectionSnapshot> {
   function readSource() {
     const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
@@ -98,8 +107,23 @@ export async function capturePiConnectionSnapshot(
 
     return { session, agent, modelId }
   }
-  // Re-read the binding after asynchronous discovery. Only the final snapshot needs prompts and skills.
-  if (warmCatalogs) await warmAgentMcpToolCatalogs(readSource().agent.mcps ?? [])
+  // Re-read the binding after bounded asynchronous discovery. Slow external MCP servers continue
+  // warming in the background and mount as pending namespaces instead of stalling startup.
+  let pendingMcpServerIds: ReadonlySet<string> | undefined
+  let mcpWarmPromises: ReadonlyMap<string, Promise<void>> | undefined
+  if (warmCatalogs) {
+    const initial = readSource()
+    const hasLegacyDisabled = initial.agent.disabledTools?.some((entry) => entry.startsWith(LEGACY_DSH_TOOL_PREFIX))
+    const timeoutMs =
+      typeof warmCatalogs === 'object'
+        ? warmCatalogs.timeoutMs
+        : hasLegacyDisabled
+          ? MAX_AGENT_MCP_WARM_TIMEOUT_MS
+          : DEFAULT_AGENT_MCP_WARM_TIMEOUT_MS
+    const warmed = await warmAgentMcpToolCatalogs(initial.agent.mcps ?? [], { timeoutMs })
+    pendingMcpServerIds = warmed.pendingServerIds
+    mcpWarmPromises = warmed.warmPromises
+  }
   const { session, agent, modelId } = readSource()
   const parsed = parseUniqueModelId(modelId)
   const provider = providerService.getByProviderId(parsed.providerId)
@@ -128,53 +152,55 @@ export async function capturePiConnectionSnapshot(
       .filter(Boolean)
       .join('\n\n') || undefined
   const mcpTools = mcpServers.flatMap((server) =>
-    'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
+    'id' in server
+      ? [{ serverId: server.id, tools: catalog.listTools(server.id, { audience: 'model', includeDisabled: false }) }]
+      : []
   )
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const compactionPercent = globalCompactionPercent()
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
+  const structuralFacts = {
+    agent: { ...agent, updatedAt: undefined, configuration },
+    session: {
+      workspaceId: session.workspaceId,
+      workspace: session.workspace,
+      environmentId: session.environmentId ?? null,
+      environment: session.environment ?? null
+    },
+    compactionPercent,
+    taskRunResult,
+    modelId,
+    provider,
+    model,
+    apiKeys,
+    roleSkills: piRoleSkillPaths(agent),
+    enabledSkills,
+    workspaceSkillPaths,
+    // The filtered catalog below captures enablement. Keep live approval choices out of the key.
+    mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
+    mcpInstructions,
+    linkedChannel,
+    notificationContext,
+    builtinTools: builtin.facts.tools,
+    knowledgeBaseIds,
+    effectiveLanguage,
+    // Inherited-profile policy (#25615): the prompt presents the
+    // recorded source's profile only while it stays eligible and this
+    // Agent stays unbound, so eligibility/binding changes must
+    // invalidate a warm Pi connection on the next turn. This is a
+    // structural (rebuild) fact, unlike the hot-synced mcpTools catalog.
+    sharedUserProfilePolicy: hasUnconfirmedSharedUserProfileSource(agent.configuration)
+      ? sharedUserProfilePolicyFact(agent.configuration, agentHasChannelBinding(agent.id))
+      : null,
+    modelTransport: 'gateway-objects'
+  }
+  const structuralSignature = createHash('sha256')
+    .update(JSON.stringify(stableValue(structuralFacts)))
+    .digest('hex')
   const signature = createHash('sha256')
-    .update(
-      JSON.stringify(
-        stableValue({
-          agent: { ...agent, updatedAt: undefined, configuration },
-          session: {
-            workspaceId: session.workspaceId,
-            workspace: session.workspace,
-            environmentId: session.environmentId ?? null,
-            environment: session.environment ?? null
-          },
-          compactionPercent,
-          taskRunResult,
-          modelId,
-          provider,
-          model,
-          apiKeys,
-          roleSkills: piRoleSkillPaths(agent),
-          enabledSkills,
-          workspaceSkillPaths,
-          // The filtered catalog below captures enablement. Keep live approval choices out of the key.
-          mcpServers: mcpServers.map((server) => ('id' in server ? { ...server, toolSettings: undefined } : server)),
-          mcpTools,
-          mcpInstructions,
-          linkedChannel,
-          notificationContext,
-          builtinTools: builtin.facts.tools,
-          knowledgeBaseIds,
-          effectiveLanguage,
-          // Inherited-profile policy (#25615): the prompt presents the
-          // recorded source's profile only while it stays eligible and this
-          // Agent stays unbound, so eligibility/binding changes must
-          // invalidate a warm Pi connection on the next turn.
-          sharedUserProfilePolicy: hasUnconfirmedSharedUserProfileSource(agent.configuration)
-            ? sharedUserProfilePolicyFact(agent.configuration, agentHasChannelBinding(agent.id))
-            : null,
-          modelTransport: 'gateway-objects'
-        })
-      )
-    )
+    .update(JSON.stringify(stableValue({ ...structuralFacts, mcpTools })))
     .digest('hex')
 
   return {
@@ -193,6 +219,9 @@ export async function capturePiConnectionSnapshot(
     builtinMcp: builtin,
     mcpServerSnapshots,
     linkedChannel,
+    ...(pendingMcpServerIds ? { pendingMcpServerIds } : {}),
+    ...(mcpWarmPromises ? { mcpWarmPromises } : {}),
+    structuralSignature,
     signature
   }
 }
