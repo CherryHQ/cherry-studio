@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nsh_core::desktop::WindowAttributes;
-use nsh_core::element::desktop::{current_window, window};
+use nsh_core::element::desktop::{current_window, title_bar, window};
 use nsh_core::prelude::*;
 use nsh_shadcn::{self as ui, AlertVariant, ButtonSize, ButtonVariant, IconName};
 use serde_json::{Value, json};
@@ -134,6 +134,56 @@ enum BrandSize {
     Sm,
     Md,
     Lg,
+}
+
+fn nearest_existing_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut candidate = PathBuf::from(trimmed);
+    loop {
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+        if !candidate.pop() {
+            return None;
+        }
+    }
+}
+
+/// Insert zero-width break opportunities after path separators so long Windows paths wrap
+/// cleanly inside compact Alert boxes instead of overflowing past the right border.
+fn soft_wrap_paths(message: &str) -> String {
+    let mut out = String::with_capacity(message.len() + 16);
+    for ch in message.chars() {
+        out.push(ch);
+        if matches!(ch, '\\' | '/') {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
+/// Immersive top chrome strip: draggable across empty space (`.window_drag(true)`), keeping
+/// interactive controls clear of Windows top-right minimize/close buttons and macOS traffic lights.
+fn immersive_header_bar(
+    left: impl IntoElement + 'static,
+    right: impl IntoElement + 'static,
+) -> impl IntoElement {
+    let insets = title_bar();
+    let pad_left = insets.left.0.max(20.0);
+    // Windows hidden title bar with maximizable=false renders 2 caption buttons (2 * 46 = 92pt).
+    let min_right = if cfg!(windows) { 96.0 } else { 20.0 };
+    let pad_right = insets.right.0.max(min_right);
+
+    view()
+        .window_drag(true)
+        .app_class(cls("h-10 w-full flex-row items-center justify-between shrink-0"))
+        .pl(px(pad_left))
+        .pr(px(pad_right))
+        .child(view().window_drag(false).child(left))
+        .child(view().window_drag(false).child(right))
 }
 
 fn cherry_brand_mark(size: BrandSize) -> impl IntoElement {
@@ -395,87 +445,98 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
             ViewMode::Setup => {
                 let ver_text = version_for_welcome.clone();
                 view()
-                    .app_class(cls("flex-1 px-7 py-5 justify-between"))
-                    .child(
-                        view().app_class(cls("flex-row items-center justify-end")).child(
-                            ui::button("")
-                                .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
-                                .ghost()
-                                .sm()
-                                .icon(Some(IconName::Globe))
-                                .on_press(toggle_locale),
-                        ),
-                    )
+                    .app_class(cls("flex-1"))
+                    .child(immersive_header_bar(
+                        view(),
+                        ui::button("")
+                            .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
+                            .ghost()
+                            .sm()
+                            .icon(Some(IconName::Globe))
+                            .on_press(toggle_locale),
+                    ))
                     .child(
                         view()
-                            .app_class(cls("flex-1 items-center justify-center gap-6"))
+                            .app_class(cls("flex-1 px-7 pb-5 justify-between"))
                             .child(
                                 view()
-                                    .app_class(cls("items-center gap-3.5"))
-                                    .child(cherry_brand_mark(BrandSize::Lg))
+                                    .app_class(cls("flex-1 items-center justify-center gap-6"))
                                     .child(
                                         view()
-                                            .app_class(cls("items-center gap-1.5"))
+                                            .app_class(cls("items-center gap-3.5"))
+                                            .child(cherry_brand_mark(BrandSize::Lg))
                                             .child(
-                                                text(move || {
-                                                    SharedString::from(locale.get().copy().welcome_title)
-                                                })
-                                                .app_class(cls(
-                                                    "text-2xl font-bold tracking-tight text-foreground",
-                                                )),
+                                                view()
+                                                    .app_class(cls("items-center gap-1.5"))
+                                                    .child(
+                                                        text(move || {
+                                                            SharedString::from(
+                                                                locale.get().copy().welcome_title,
+                                                            )
+                                                        })
+                                                        .app_class(cls(
+                                                            "text-2xl font-bold tracking-tight text-foreground",
+                                                        )),
+                                                    )
+                                                    .child(
+                                                        text(move || {
+                                                            SharedString::from(
+                                                                locale.get().copy().welcome_subtitle,
+                                                            )
+                                                        })
+                                                        .app_class(cls(
+                                                            "text-sm text-muted-foreground",
+                                                        )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        view()
+                                            .app_class(cls("w-72 gap-2.5"))
+                                            .child(
+                                                ui::button("")
+                                                    .label(move || {
+                                                        Some(SharedString::from(
+                                                            locale.get().copy().one_click_install,
+                                                        ))
+                                                    })
+                                                    .lg()
+                                                    .app_class(cls("w-full"))
+                                                    .disabled(move || {
+                                                        install_dir.get().trim().is_empty()
+                                                    })
+                                                    .on_press(start_install),
                                             )
                                             .child(
-                                                text(move || {
-                                                    SharedString::from(locale.get().copy().welcome_subtitle)
-                                                })
-                                                .app_class(cls("text-sm text-muted-foreground")),
+                                                ui::button("")
+                                                    .label(move || {
+                                                        Some(SharedString::from(
+                                                            locale.get().copy().custom_install,
+                                                        ))
+                                                    })
+                                                    .outline()
+                                                    .lg()
+                                                    .app_class(cls("w-full"))
+                                                    .on_press(move || mode.set(ViewMode::Custom)),
                                             ),
                                     ),
                             )
-                            .child(
-                                view()
-                                    .app_class(cls("w-72 gap-2.5"))
-                                    .child(
-                                        ui::button("")
-                                            .label(move || {
-                                                Some(SharedString::from(
-                                                    locale.get().copy().one_click_install,
-                                                ))
-                                            })
-                                            .lg()
-                                            .app_class(cls("w-full"))
-                                            .disabled(move || install_dir.get().trim().is_empty())
-                                            .on_press(start_install),
-                                    )
-                                    .child(
-                                        ui::button("")
-                                            .label(move || {
-                                                Some(SharedString::from(
-                                                    locale.get().copy().custom_install,
-                                                ))
-                                            })
-                                            .outline()
-                                            .lg()
-                                            .app_class(cls("w-full"))
-                                            .on_press(move || mode.set(ViewMode::Custom)),
-                                    ),
-                            ),
+                            .child(view().app_class(cls("items-center pb-1")).child(
+                                text(move || {
+                                    let hint = locale.get().copy().default_target_hint;
+                                    if ver_text.is_empty() {
+                                        SharedString::from(hint)
+                                    } else {
+                                        SharedString::from(format!("v{ver_text} · {hint}"))
+                                    }
+                                })
+                                .app_class(cls("text-xs text-muted-foreground")),
+                            )),
                     )
-                    .child(view().app_class(cls("items-center pb-1")).child(
-                        text(move || {
-                            let hint = locale.get().copy().default_target_hint;
-                            if ver_text.is_empty() {
-                                SharedString::from(hint)
-                            } else {
-                                SharedString::from(format!("v{ver_text} · {hint}"))
-                            }
-                        })
-                        .app_class(cls("text-xs text-muted-foreground")),
-                    ))
                     .into_element()
             }
 
-            // 2. CUSTOM INSTALL ROUTE (Single-layer flat canvas, flush-left back button)
+            // 2. CUSTOM INSTALL ROUTE (Immersive top bar, flush-left back button, single-layer flat canvas)
             ViewMode::Custom => {
                 let pu_dir = per_user_for_scope.clone();
                 let pm_dir = per_machine_for_scope.clone();
@@ -496,9 +557,8 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                     let cur = install_dir.get();
                     spawn(async move {
                         let mut dialog = file_dialog().title(dialog_title);
-                        let trimmed = cur.trim();
-                        if !trimmed.is_empty() {
-                            dialog = dialog.directory(PathBuf::from(trimmed));
+                        if let Some(existing) = nearest_existing_dir(&cur) {
+                            dialog = dialog.directory(existing);
                         }
                         if let Ok(Some(picked)) = dialog.open_folder().await {
                             install_dir.set(picked.to_string_lossy().into_owned());
@@ -508,47 +568,43 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                 };
 
                 view()
-                    .app_class(cls("flex-1 px-7 py-5 justify-between gap-4"))
+                    .app_class(cls("flex-1"))
+                    .child(immersive_header_bar(
+                        ui::button("")
+                            .label(move || Some(SharedString::from(locale.get().copy().back)))
+                            .ghost()
+                            .sm()
+                            .icon(Some(IconName::ChevronLeft))
+                            .app_class(cls("-ml-1"))
+                            .on_press(move || mode.set(ViewMode::Setup)),
+                        ui::button("")
+                            .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
+                            .ghost()
+                            .sm()
+                            .icon(Some(IconName::Globe))
+                            .on_press(toggle_locale),
+                    ))
                     .child(
                         view()
-                            .app_class(cls("flex-row items-center justify-between"))
-                            .child(
-                                ui::button("")
-                                    .label(move || Some(SharedString::from(locale.get().copy().back)))
-                                    .ghost()
-                                    .sm()
-                                    .icon(Some(IconName::ChevronLeft))
-                                    .app_class(cls("-ml-2.5"))
-                                    .on_press(move || mode.set(ViewMode::Setup)),
-                            )
-                            .child(
-                                ui::button("")
-                                    .label(move || {
-                                        Some(SharedString::from(locale.get().copy().lang_toggle))
-                                    })
-                                    .ghost()
-                                    .sm()
-                                    .icon(Some(IconName::Globe))
-                                    .app_class(cls("-mr-2.5"))
-                                    .on_press(toggle_locale),
-                            ),
-                    )
-                    .child(
-                        view()
-                            .app_class(cls("flex-1 gap-4"))
+                            .app_class(cls("flex-1 px-7 pt-1 pb-5 justify-between gap-4"))
                             .child(
                                 view()
-                                    .app_class(cls("flex-row items-center gap-3"))
-                                    .child(cherry_brand_mark(BrandSize::Sm))
+                                    .app_class(cls("flex-1 gap-4"))
                                     .child(
-                                        text(move || {
-                                            SharedString::from(locale.get().copy().custom_title)
-                                        })
-                                        .app_class(cls(
-                                            "text-lg font-bold tracking-tight text-foreground",
-                                        )),
-                                    ),
-                            )
+                                        view()
+                                            .app_class(cls("flex-row items-center gap-3"))
+                                            .child(cherry_brand_mark(BrandSize::Sm))
+                                            .child(
+                                                text(move || {
+                                                    SharedString::from(
+                                                        locale.get().copy().custom_title,
+                                                    )
+                                                })
+                                                .app_class(cls(
+                                                    "text-lg font-bold tracking-tight text-foreground",
+                                                )),
+                                            ),
+                                    )
                             // Install Location
                             .child(
                                 view()
@@ -771,217 +827,259 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                     .disabled(move || install_dir.get().trim().is_empty())
                                     .on_press(start_install),
                             ),
+                    ),
                     )
                     .into_element()
             }
 
             // 3. PROGRESS / COMPLETION / ERROR
             ViewMode::Progress => view()
-                .app_class(cls("flex-1 px-8 py-5 justify-between"))
-                .child(
-                    view().app_class(cls("flex-row items-center justify-end")).child(
-                        ui::button("")
-                            .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
-                            .ghost()
-                            .sm()
-                            .icon(Some(IconName::Globe))
-                            .on_press(toggle_locale),
-                    ),
-                )
+                .app_class(cls("flex-1"))
+                .child(immersive_header_bar(
+                    view(),
+                    ui::button("")
+                        .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
+                        .ghost()
+                        .sm()
+                        .icon(Some(IconName::Globe))
+                        .on_press(toggle_locale),
+                ))
                 .child(
                     view()
-                        .app_class(cls("flex-1 items-center justify-center gap-5"))
-                        .child(cherry_brand_mark(BrandSize::Lg))
+                        .app_class(cls("flex-1 px-8 pb-5 justify-between gap-4"))
                         .child(
                             view()
-                                .app_class(cls("items-center gap-1.5"))
+                                .app_class(cls("flex-1 items-center justify-center gap-4"))
+                                .child(cherry_brand_mark(BrandSize::Lg))
                                 .child(
-                                    text(move || {
-                                        let loc = locale.get();
-                                        let op = operation.get();
-                                        let c = loc.copy();
-                                        let title = if is_error.get() {
-                                            c.progress_fail_title(loc, op)
-                                        } else if is_done.get() {
-                                            c.progress_done_title(loc, op)
-                                        } else {
-                                            c.progress_title(loc, op)
-                                        };
-                                        SharedString::from(title)
-                                    })
-                                    .app_class(cls(
-                                        "text-xl font-bold tracking-tight text-foreground",
-                                    )),
+                                    view()
+                                        .app_class(cls("items-center gap-1.5"))
+                                        .child(
+                                            text(move || {
+                                                let loc = locale.get();
+                                                let op = operation.get();
+                                                let c = loc.copy();
+                                                let title = if is_error.get() {
+                                                    c.progress_fail_title(loc, op)
+                                                } else if is_done.get() {
+                                                    c.progress_done_title(loc, op)
+                                                } else {
+                                                    c.progress_title(loc, op)
+                                                };
+                                                SharedString::from(title)
+                                            })
+                                            .app_class(cls(
+                                                "text-xl font-bold tracking-tight text-foreground",
+                                            )),
+                                        )
+                                        .child(dynamic(move || {
+                                            (!is_error.get()).then(|| {
+                                                view()
+                                                    .app_class(cls("flex-row items-center gap-2"))
+                                                    .child(dynamic(move || {
+                                                        (!is_done.get()).then(|| {
+                                                            ui::spinner().app_class(cls(
+                                                                "size-3.5 text-[#EA5E5D]",
+                                                            ))
+                                                        })
+                                                    }))
+                                                    .child(
+                                                        text(move || {
+                                                            let loc = locale.get();
+                                                            let op = operation.get();
+                                                            let c = loc.copy();
+                                                            if is_done.get() {
+                                                                SharedString::from(
+                                                                    c.done_subtext(loc, op),
+                                                                )
+                                                            } else {
+                                                                SharedString::from(format!(
+                                                                    "{} {}%",
+                                                                    c.phase_label(loc, phase.get()),
+                                                                    progress_pct.get()
+                                                                ))
+                                                            }
+                                                        })
+                                                        .app_class(cls(
+                                                            "text-sm text-muted-foreground",
+                                                        )),
+                                                    )
+                                            })
+                                        })),
                                 )
-                                .child(dynamic(move || {
-                                    (!is_error.get()).then(|| {
-                                        view()
-                                            .app_class(cls("flex-row items-center gap-2"))
-                                            .child(dynamic(move || {
-                                                (!is_done.get()).then(|| {
-                                                    ui::spinner().app_class(cls(
-                                                        "size-3.5 text-[#EA5E5D]",
-                                                    ))
-                                                })
-                                            }))
-                                            .child(
-                                                text(move || {
-                                                    let loc = locale.get();
-                                                    let op = operation.get();
-                                                    let c = loc.copy();
-                                                    if is_done.get() {
-                                                        SharedString::from(c.done_subtext(loc, op))
-                                                    } else {
-                                                        SharedString::from(format!(
-                                                            "{} {}%",
-                                                            c.phase_label(loc, phase.get()),
-                                                            progress_pct.get()
+                                .child(
+                                    view()
+                                        .app_class(cls("w-full max-w-[380px] gap-3"))
+                                        .child(cherry_progress_bar(progress_pct, is_error))
+                                        .child(dynamic(move || {
+                                            is_error.get().then(|| {
+                                                ui::alert()
+                                                    .variant(AlertVariant::Destructive)
+                                                    .icon(IconName::CircleAlert)
+                                                    .child(ui::alert_title("").title(move || {
+                                                        let loc = locale.get();
+                                                        Some(SharedString::from(
+                                                            loc.copy().progress_fail_title(
+                                                                loc,
+                                                                operation.get(),
+                                                            ),
                                                         ))
-                                                    }
-                                                })
-                                                .app_class(cls("text-sm text-muted-foreground")),
-                                            )
-                                    })
-                                })),
+                                                    }))
+                                                    .child(ui::alert_description("").description(
+                                                        move || {
+                                                            Some(SharedString::from(
+                                                                soft_wrap_paths(&error_message.get()),
+                                                            ))
+                                                        },
+                                                    ))
+                                            })
+                                        }))
+                                        .child(dynamic(move || {
+                                            let procs = blocking_processes.get();
+                                            (!procs.is_empty()).then(move || {
+                                                let list = procs
+                                                    .iter()
+                                                    .map(|p| {
+                                                        format!("• {} (PID {})", p.name, p.pid)
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                                    .join("\n");
+                                                ui::alert()
+                                                    .variant(AlertVariant::Destructive)
+                                                    .icon(IconName::TriangleAlert)
+                                                    .child(ui::alert_title("").title(move || {
+                                                        Some(SharedString::from(
+                                                            locale.get().copy().blocking_title,
+                                                        ))
+                                                    }))
+                                                    .child(ui::alert_description("").description(
+                                                        move || {
+                                                            Some(SharedString::from(format!(
+                                                                "{}\n{}",
+                                                                locale.get().copy().blocking_desc,
+                                                                list
+                                                            )))
+                                                        },
+                                                    ))
+                                                    .child(
+                                                        view()
+                                                            .app_class(cls(
+                                                                "flex-row items-center gap-2 pt-2",
+                                                            ))
+                                                            .child(
+                                                                ui::button("")
+                                                                    .label(move || {
+                                                                        Some(SharedString::from(
+                                                                            locale
+                                                                                .get()
+                                                                                .copy()
+                                                                                .retry,
+                                                                        ))
+                                                                    })
+                                                                    .outline()
+                                                                    .sm()
+                                                                    .icon(Some(IconName::RefreshCw))
+                                                                    .on_press(move || {
+                                                                        handle_lock_action("retry")
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                ui::button("")
+                                                                    .label(move || {
+                                                                        Some(SharedString::from(
+                                                                            locale
+                                                                                .get()
+                                                                                .copy()
+                                                                                .force_close,
+                                                                        ))
+                                                                    })
+                                                                    .destructive()
+                                                                    .sm()
+                                                                    .on_press(move || {
+                                                                        handle_lock_action(
+                                                                            "force_close",
+                                                                        )
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                ui::button("")
+                                                                    .label(move || {
+                                                                        Some(SharedString::from(
+                                                                            locale
+                                                                                .get()
+                                                                                .copy()
+                                                                                .cancel,
+                                                                        ))
+                                                                    })
+                                                                    .ghost()
+                                                                    .sm()
+                                                                    .on_press(move || {
+                                                                        handle_lock_action("cancel")
+                                                                    }),
+                                                            ),
+                                                    )
+                                            })
+                                        })),
+                                ),
                         )
                         .child(
                             view()
-                                .app_class(cls("w-full max-w-[360px] gap-4"))
-                                .child(cherry_progress_bar(progress_pct, is_error))
+                                .app_class(cls("flex-row items-center justify-center shrink-0 min-h-9 pt-1"))
                                 .child(dynamic(move || {
-                                    is_error.get().then(|| {
-                                        ui::alert()
-                                            .variant(AlertVariant::Destructive)
-                                            .icon(IconName::CircleAlert)
-                                            .child(ui::alert_title("").title(move || {
-                                                let loc = locale.get();
-                                                Some(SharedString::from(
-                                                    loc.copy()
-                                                        .progress_fail_title(loc, operation.get()),
-                                                ))
-                                            }))
-                                            .child(ui::alert_description("").description(move || {
-                                                Some(SharedString::from(error_message.get()))
-                                            }))
-                                    })
-                                }))
-                                .child(dynamic(move || {
-                                    let procs = blocking_processes.get();
-                                    (!procs.is_empty()).then(move || {
-                                        let list = procs
-                                            .iter()
-                                            .map(|p| format!("• {} (PID {})", p.name, p.pid))
-                                            .collect::<Vec<_>>()
-                                            .join("\n");
-                                        ui::alert()
-                                            .variant(AlertVariant::Destructive)
-                                            .icon(IconName::TriangleAlert)
-                                            .child(ui::alert_title("").title(move || {
-                                                Some(SharedString::from(
-                                                    locale.get().copy().blocking_title,
-                                                ))
-                                            }))
-                                            .child(ui::alert_description("").description(move || {
-                                                Some(SharedString::from(format!(
-                                                    "{}\n{}",
-                                                    locale.get().copy().blocking_desc,
-                                                    list
-                                                )))
-                                            }))
-                                            .child(
-                                                view()
-                                                    .app_class(cls(
-                                                        "flex-row items-center gap-2 pt-2",
+                                    if is_done.get() {
+                                        Some(
+                                            ui::button("")
+                                                .label(move || {
+                                                    Some(SharedString::from(
+                                                        locale.get().copy().done,
                                                     ))
-                                                    .child(
-                                                        ui::button("")
-                                                            .label(move || {
-                                                                Some(SharedString::from(
-                                                                    locale.get().copy().retry,
-                                                                ))
-                                                            })
-                                                            .outline()
-                                                            .sm()
-                                                            .icon(Some(IconName::RefreshCw))
-                                                            .on_press(move || {
-                                                                handle_lock_action("retry")
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        ui::button("")
-                                                            .label(move || {
-                                                                Some(SharedString::from(
-                                                                    locale.get().copy().force_close,
-                                                                ))
-                                                            })
-                                                            .destructive()
-                                                            .sm()
-                                                            .on_press(move || {
-                                                                handle_lock_action("force_close")
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        ui::button("")
-                                                            .label(move || {
-                                                                Some(SharedString::from(
-                                                                    locale.get().copy().cancel,
-                                                                ))
-                                                            })
-                                                            .ghost()
-                                                            .sm()
-                                                            .on_press(move || {
-                                                                handle_lock_action("cancel")
-                                                            }),
-                                                    ),
-                                            )
-                                    })
+                                                })
+                                                .outline()
+                                                .sm()
+                                                .icon(Some(IconName::Check))
+                                                .on_press(move || {
+                                                    host_post("close", json!({ "ok": true }));
+                                                })
+                                                .into_element(),
+                                        )
+                                    } else if is_error.get() {
+                                        Some(
+                                            ui::button("")
+                                                .label(move || {
+                                                    Some(SharedString::from(
+                                                        locale.get().copy().close,
+                                                    ))
+                                                })
+                                                .outline()
+                                                .icon(Some(IconName::X))
+                                                .on_press(move || {
+                                                    host_post("close", json!({ "ok": false }));
+                                                })
+                                                .into_element(),
+                                        )
+                                    } else {
+                                        None
+                                    }
                                 })),
                         ),
-                )
-                .child(
-                    view()
-                        .app_class(cls("flex-row items-center justify-center min-h-9 pb-1"))
-                        .child(dynamic(move || {
-                            if is_done.get() {
-                                Some(
-                                    ui::button("")
-                                        .label(move || {
-                                            Some(SharedString::from(locale.get().copy().done))
-                                        })
-                                        .outline()
-                                        .sm()
-                                        .icon(Some(IconName::Check))
-                                        .on_press(move || {
-                                            host_post("close", json!({ "ok": true }));
-                                        })
-                                        .into_element(),
-                                )
-                            } else if is_error.get() {
-                                Some(
-                                    ui::button("")
-                                        .label(move || {
-                                            Some(SharedString::from(locale.get().copy().close))
-                                        })
-                                        .outline()
-                                        .icon(Some(IconName::X))
-                                        .on_press(move || {
-                                            host_post("close", json!({ "ok": false }));
-                                        })
-                                        .into_element(),
-                                )
-                            } else {
-                                None
-                            }
-                        })),
                 )
                 .into_element(),
 
             // 4. UNINSTALL CONFIRMATION
             ViewMode::Uninstall => view()
-                .app_class(cls("flex-1 px-7 py-5 justify-between gap-4"))
+                .app_class(cls("flex-1"))
+                .child(immersive_header_bar(
+                    view(),
+                    ui::button("")
+                        .label(move || Some(SharedString::from(locale.get().copy().lang_toggle)))
+                        .ghost()
+                        .sm()
+                        .icon(Some(IconName::Globe))
+                        .on_press(toggle_locale),
+                ))
                 .child(
                     view()
-                        .app_class(cls("flex-row items-center justify-between"))
+                        .app_class(cls("flex-1 px-7 pt-1 pb-5 justify-between gap-4"))
                         .child(
                             view()
                                 .app_class(cls("flex-row items-center gap-3"))
@@ -1009,17 +1107,6 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                         ),
                                 ),
                         )
-                        .child(
-                            ui::button("")
-                                .label(move || {
-                                    Some(SharedString::from(locale.get().copy().lang_toggle))
-                                })
-                                .ghost()
-                                .sm()
-                                .icon(Some(IconName::Globe))
-                                .on_press(toggle_locale),
-                        ),
-                )
                 .child(
                     view()
                         .app_class(cls("flex-1 gap-4 justify-center"))
@@ -1116,17 +1203,18 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                                 .outline()
                                 .on_press(handle_cancel),
                         )
-                        .child(
-                            ui::button("")
-                                .label(move || {
-                                    Some(SharedString::from(
-                                        locale.get().copy().confirm_uninstall,
-                                    ))
-                                })
-                                .destructive()
-                                .icon(Some(IconName::Trash2))
-                                .on_press(confirm_uninstall),
-                        ),
+                            .child(
+                                ui::button("")
+                                    .label(move || {
+                                        Some(SharedString::from(
+                                            locale.get().copy().confirm_uninstall,
+                                        ))
+                                    })
+                                    .destructive()
+                                    .icon(Some(IconName::Trash2))
+                                    .on_press(confirm_uninstall),
+                            ),
+                    ),
                 )
                 .into_element(),
         }))

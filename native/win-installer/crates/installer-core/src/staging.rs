@@ -1,6 +1,8 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -71,11 +73,36 @@ pub fn stage_version(
     bundle_source: &dyn BundleSource,
     ui: &dyn UiHost,
 ) -> Result<StageReport> {
+    stage_version_with_progress_range(
+        install_root,
+        manifest,
+        trusted_public_key_b64,
+        bundle_source,
+        ui,
+        0.0,
+        1.0,
+    )
+}
+
+/// Same as [`stage_version`], mapping progress monotonically into `[start_frac, end_frac]` so
+/// multi-step callers (`perform_fresh_install`, `migrate_nsis_install`) never jump backwards.
+pub fn stage_version_with_progress_range(
+    install_root: &Path,
+    manifest: &ReleaseManifest,
+    trusted_public_key_b64: &str,
+    bundle_source: &dyn BundleSource,
+    ui: &dyn UiHost,
+    start_frac: f32,
+    end_frac: f32,
+) -> Result<StageReport> {
     verify_manifest(manifest, trusted_public_key_b64)?;
+
+    let span = (end_frac - start_frac).max(0.0);
+    let map_frac = |t: f32| (start_frac + t.clamp(0.0, 1.0) * span).clamp(0.0, 1.0);
 
     ui.on_progress(ProgressEvent {
         phase: ProgressPhase::Preparing,
-        fraction: Some(0.0),
+        fraction: Some(map_frac(0.0)),
         message: format!("Preparing Cherry Studio {}", manifest.version),
         detail: None,
     });
@@ -94,8 +121,13 @@ pub fn stage_version(
     let mut reused_files: usize = 0;
     let mut reused_bytes: u64 = 0;
     let mut missing: Vec<&FileEntry> = Vec::new();
+    let total_files = manifest.files.len().max(1);
+    let mut last_emit = Instant::now()
+        .checked_sub(Duration::from_millis(100))
+        .unwrap_or_else(Instant::now);
+    let mut last_pct: i32 = -1;
 
-    for entry in &manifest.files {
+    for (idx, entry) in manifest.files.iter().enumerate() {
         let rel = sanitize_relative_path(&entry.path)?;
         let dst = stage_dir.join(&rel);
         if let Some(ref current_dir) = active_dir {
@@ -107,6 +139,18 @@ pub fn stage_version(
                 link_or_copy(&candidate, &dst)?;
                 reused_files += 1;
                 reused_bytes += entry.size;
+                let frac = map_frac(((idx + 1) as f32 / total_files as f32) * 0.12);
+                let pct = (frac * 100.0).round() as i32;
+                if pct != last_pct && last_emit.elapsed() >= Duration::from_millis(40) {
+                    last_pct = pct;
+                    last_emit = Instant::now();
+                    ui.on_progress(ProgressEvent {
+                        phase: ProgressPhase::Preparing,
+                        fraction: Some(frac),
+                        message: format!("Preparing Cherry Studio {}", manifest.version),
+                        detail: None,
+                    });
+                }
                 continue;
             }
         }
@@ -114,7 +158,9 @@ pub fn stage_version(
     }
 
     let total_download_bytes: u64 = missing.iter().map(|e| e.range.length).sum();
+    let total_uncompressed_bytes: u64 = missing.iter().map(|e| e.size.max(1)).sum();
     let mut downloaded_bytes: u64 = 0;
+    let mut written_bytes: u64 = 0;
     let mut downloaded_files: usize = 0;
 
     let ranges: Vec<_> = missing.iter().map(|e| e.range.clone()).collect();
@@ -124,15 +170,22 @@ pub fn stage_version(
         DEFAULT_MAX_COALESCED_CHUNK,
     );
 
+    let reuse_base = if reused_files > 0 { 0.12 } else { 0.0 };
+    let extract_span = 0.96 - reuse_base;
+
     for chunk in coalesced {
         let chunk_end = chunk.offset + chunk.length;
+        let pre_frac = map_frac(
+            reuse_base
+                + if total_uncompressed_bytes > 0 {
+                    (written_bytes as f32 / total_uncompressed_bytes as f32) * extract_span
+                } else {
+                    extract_span
+                },
+        );
         ui.on_progress(ProgressEvent {
             phase: ProgressPhase::Downloading,
-            fraction: if total_download_bytes > 0 {
-                Some(downloaded_bytes as f32 / total_download_bytes as f32)
-            } else {
-                Some(1.0)
-            },
+            fraction: Some(pre_frac),
             message: format!("Downloading update {}...", manifest.version),
             detail: Some(format!(
                 "{:.1} / {:.1} MB",
@@ -165,6 +218,28 @@ pub fn stage_version(
             atomic_replace(&tmp, &dst)?;
             downloaded_files += 1;
             downloaded_bytes += entry.range.length;
+            written_bytes += entry.size.max(1);
+
+            let file_frac = map_frac(
+                reuse_base
+                    + if total_uncompressed_bytes > 0 {
+                        (written_bytes as f32 / total_uncompressed_bytes as f32) * extract_span
+                    } else {
+                        extract_span
+                    },
+            );
+            let pct = (file_frac * 100.0).round() as i32;
+            let is_last = downloaded_files == missing.len();
+            if is_last || (pct != last_pct && last_emit.elapsed() >= Duration::from_millis(40)) {
+                last_pct = pct;
+                last_emit = Instant::now();
+                ui.on_progress(ProgressEvent {
+                    phase: ProgressPhase::Staging,
+                    fraction: Some(file_frac),
+                    message: format!("Writing Cherry Studio {}...", manifest.version),
+                    detail: None,
+                });
+            }
         }
     }
 
@@ -188,7 +263,7 @@ pub fn stage_version(
 
     ui.on_progress(ProgressEvent {
         phase: ProgressPhase::Staging,
-        fraction: Some(1.0),
+        fraction: Some(map_frac(1.0)),
         message: format!("Version {} ready to install", manifest.version),
         detail: Some(format!(
             "Reused {reused_files} unchanged files, fetched {downloaded_files} updated files"
@@ -208,10 +283,23 @@ pub fn stage_version(
 /// Verify that every file listed in `manifest` exists inside `dir` with matching SHA-256.
 /// Uses bounded parallel worker threads on multi-file releases to keep apply verification fast.
 pub fn verify_directory_against_manifest(dir: &Path, manifest: &ReleaseManifest) -> Result<()> {
+    verify_directory_against_manifest_with_progress(dir, manifest, |_, _| {})
+}
+
+pub fn verify_directory_against_manifest_with_progress<F>(
+    dir: &Path,
+    manifest: &ReleaseManifest,
+    on_progress: F,
+) -> Result<()>
+where
+    F: Fn(usize, usize) + Sync,
+{
     let files = &manifest.files;
+    let total = files.len().max(1);
     if files.len() < 16 {
-        for entry in files {
+        for (idx, entry) in files.iter().enumerate() {
             verify_single_file(dir, entry)?;
+            on_progress(idx + 1, total);
         }
         return Ok(());
     }
@@ -222,19 +310,22 @@ pub fn verify_directory_against_manifest(dir: &Path, manifest: &ReleaseManifest)
         .clamp(2, 8);
     let chunk_size = files.len().div_ceil(threads);
     let first_err: std::sync::Mutex<Option<InstallerError>> = std::sync::Mutex::new(None);
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    let verified_count = AtomicUsize::new(0);
 
     std::thread::scope(|s| {
         for chunk in files.chunks(chunk_size) {
             let err_ref = &first_err;
             let cancel_ref = &cancelled;
+            let count_ref = &verified_count;
+            let cb = &on_progress;
             s.spawn(move || {
                 for entry in chunk {
-                    if cancel_ref.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancel_ref.load(Ordering::Relaxed) {
                         return;
                     }
                     if let Err(err) = verify_single_file(dir, entry) {
-                        cancel_ref.store(true, std::sync::atomic::Ordering::Relaxed);
+                        cancel_ref.store(true, Ordering::Relaxed);
                         if let Ok(mut guard) = err_ref.lock()
                             && guard.is_none()
                         {
@@ -242,6 +333,8 @@ pub fn verify_directory_against_manifest(dir: &Path, manifest: &ReleaseManifest)
                         }
                         return;
                     }
+                    let done = count_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                    cb(done, total);
                 }
             });
         }

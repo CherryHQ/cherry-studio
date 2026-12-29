@@ -26,9 +26,9 @@ use nsh_platform_windows as platform;
 
 pub use crate::app::InitialUiProps;
 
-const UI_MAIN_WINDOW_JSON: &str = r#"{"defaultPosition":"center","resizable":false}"#;
+const UI_MAIN_WINDOW_JSON: &str = r#"{"defaultPosition":"center","resizable":false,"maximizable":false,"titleBar":{"style":"hidden","height":40}}"#;
 const UI_CAPABILITIES_JSON: &str =
-    r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel","close"],"windows":true,"picker":{"files":true}}"#;
+    r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel","close"],"windows":true,"picker":true}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
@@ -450,7 +450,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (520, 460), initial, channel, &bridge);
+    let ok = run_nsh_window(title, (520, 480), initial, channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -521,7 +521,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (500, 360), initial, channel, &bridge);
+    let ok = run_nsh_window(title, (500, 380), initial, channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -608,7 +608,7 @@ where
         }
     });
 
-    run_nsh_window(window_title, (480, 330), initial, channel, &bridge);
+    run_nsh_window(window_title, (500, 390), initial, channel, &bridge);
     let _ = handle.join();
 
     result_slot
@@ -785,6 +785,29 @@ mod tests {
         assert_eq!(locale_for_tag("zh-CN"), "zh");
         assert_eq!(locale_for_tag("zh_Hans"), "zh");
         assert_eq!(locale_for_tag("en-US"), "en");
+    }
+
+    #[test]
+    fn capabilities_and_immersive_window_json_parse_without_dropped_grants() {
+        let caps_val: Value = serde_json::from_str(UI_CAPABILITIES_JSON).unwrap();
+        let (caps, dropped) = nsh_core::access::Capabilities::from_json_lenient(&caps_val).unwrap();
+        assert!(
+            dropped.is_empty(),
+            "UI_CAPABILITIES_JSON must not drop any capability: {dropped:?}"
+        );
+        assert!(
+            caps.picker,
+            "picker capability must be boolean true so FileDialog.open_folder works on Windows"
+        );
+
+        let win_val: Value = serde_json::from_str(UI_MAIN_WINDOW_JSON).unwrap();
+        let opts = nsh_core::desktop::MainWindowOptions::from_json(&win_val).unwrap();
+        assert_eq!(opts.attributes.resizable, Some(false));
+        assert_eq!(opts.attributes.maximizable, Some(false));
+        assert_eq!(
+            opts.attributes.title_bar.as_ref().map(|tb| tb.style),
+            Some(nsh_core::desktop::TitleBarStyle::Hidden)
+        );
     }
 
     #[test]
