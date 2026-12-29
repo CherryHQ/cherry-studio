@@ -283,7 +283,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
                 {isSystemWorkspace ? (
                   <CircleSlash className="size-3.5" />
                 ) : (
-                  <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                  <WorkspaceIcon workspaceId={selectedWorkspace?.id} icon={selectedWorkspace?.icon} size={14} />
                 )}
                 <span className="min-w-0 truncate">{workspaceLabel}</span>
                 <ChevronDown className="size-3.5" />

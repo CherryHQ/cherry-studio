@@ -1,5 +1,5 @@
 import { Folder, FolderOpen, FolderPlus, GitBranch, TriangleAlert } from 'lucide-react'
-import { type ComponentType, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ComponentType, use, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
@@ -27,6 +27,7 @@ import {
   TabsTrigger
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { ActivityLifecycleContext } from '@renderer/components/layout/KeepAliveActivity'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { useInvalidateCache, useMutation } from '@renderer/data/hooks/useDataApi'
@@ -38,20 +39,23 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { isWorkspaceCreationAbortError } from '@renderer/services/workspaceCreationErrors'
 import {
+  resolveWorkspaceCreationIcon,
   type WorkspaceCreationEditDraft,
   workspaceCreationTaskService,
   type WorkspaceCreationTaskService
 } from '@renderer/services/WorkspaceCreationTaskService'
+import { prepareWorkspaceIconEdit, workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import {
   type AgentWorkspaceEntity,
   isValidWorkspaceFolderName,
-  parseWorkspaceIcon,
-  type UpdateAgentWorkspaceDto
+  parseWorkspaceIcon
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { isAgentWorkspaceAlreadyExistsError, isAgentWorkspaceGitUnavailableError } from '@shared/ipc/errors/ai'
+import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
+import { workspaceRegistrationEdits } from '@shared/utils/workspaceRegistrationEdits'
 
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
@@ -80,6 +84,13 @@ function getPathBasename(targetPath: string): string {
     ? Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
     : normalized.lastIndexOf('/')
   return separatorIndex >= 0 ? normalized.slice(separatorIndex + 1) || targetPath : normalized || targetPath
+}
+
+function releaseFolder(selectionId?: string) {
+  if (!selectionId) return
+  void ipcApi.request('ai.agent.workspace.icon.forget', { selectionId }).catch(() => {
+    // The host also drops the selection on replacement or document teardown.
+  })
 }
 
 function joinChildPath(parentDir: string, folderName: string): string {
@@ -118,8 +129,25 @@ export function WorkspaceCreateDialog({
   const [openSeq, setOpenSeq] = useState(0)
   const [activeSourceKey, setActiveSourceKey] = useState<string>(HOST_LOCAL_SOURCE_KEY)
   const [name, setName] = useState('')
-  const [icon, setIcon] = useState<string | null>(null)
-  const [localFolderPath, setLocalFolderPath] = useState<string | null>(null)
+  const [previewPending, setPreviewPending] = useState(false)
+  const [editedIcon, setEditedIcon] = useState<string | null>()
+  const [localFolder, setLocalFolder] = useState<OutputFor<'ai.agent.workspace.select_folder'>>(null)
+  const localFolderPath = localFolder?.path
+  const selectionId = open ? localFolder?.selectionId : undefined
+  const folderRequest = useRef<symbol | null>(null)
+  const activity = use(ActivityLifecycleContext)
+  const suspended = useRef<{ id: string; cancel: () => void } | null>(null)
+  useEffect(() => {
+    if (!selectionId) return
+    // Switching tabs disconnects effects without closing the project form.
+    if (suspended.current?.id === selectionId) suspended.current.cancel()
+    suspended.current = null
+    return () => {
+      const release = () => releaseFolder(selectionId)
+      if (activity?.isHidden()) suspended.current = { id: selectionId, cancel: activity.onSuspendedCleanup(release) }
+      else release()
+    }
+  }, [activity, selectionId])
   const [emptyParentDir, setEmptyParentDir] = useState<string | null>(null)
   const [loadingEmptyDefaults, setLoadingEmptyDefaults] = useState(false)
   const [selectingEmptyParentDir, setSelectingEmptyParentDir] = useState(false)
@@ -137,12 +165,9 @@ export function WorkspaceCreateDialog({
   const [selectingFolder, setSelectingFolder] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  const iconRef = useRef<string | null>(icon)
-  iconRef.current = icon
+  const pendingSuggestedIconRef = useRef<string | undefined>(undefined)
   const isNameManuallyEditedRef = useRef(false)
   const lastSuggestedNameRef = useRef('')
-  const isIconManuallyEditedRef = useRef(false)
-  const lastSuggestedIconRef = useRef<string | null>(null)
   const isInitGitManuallyToggledRef = useRef(false)
   const isEmptyParentDirManuallyEditedRef = useRef(false)
   const emptyDefaultsLoadedForOpenSeqRef = useRef<number | null>(null)
@@ -166,11 +191,11 @@ export function WorkspaceCreateDialog({
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
       setOpenSeq((prev) => prev + 1)
+      setEditedIcon(initialDraft?.isIconManuallyEdited ? initialDraft.icon : undefined)
       if (initialDraft) {
         setActiveSourceKey(initialDraft.sourceKey)
         setName(initialDraft.name)
-        setIcon(initialDraft.icon)
-        setLocalFolderPath(null)
+        setLocalFolder(null)
         setEmptyParentDir(null)
         setLoadingEmptyDefaults(false)
         setSelectingEmptyParentDir(false)
@@ -182,16 +207,13 @@ export function WorkspaceCreateDialog({
         setErrorMsg(null)
         isNameManuallyEditedRef.current = initialDraft.isNameManuallyEdited
         lastSuggestedNameRef.current = initialDraft.name
-        isIconManuallyEditedRef.current = initialDraft.isIconManuallyEdited
-        lastSuggestedIconRef.current = initialDraft.icon
         isInitGitManuallyToggledRef.current = false
         isEmptyParentDirManuallyEditedRef.current = false
         emptyDefaultsLoadedForOpenSeqRef.current = null
       } else {
         setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
         setName('')
-        setIcon(null)
-        setLocalFolderPath(null)
+        setLocalFolder(null)
         setEmptyParentDir(null)
         setLoadingEmptyDefaults(false)
         setSelectingEmptyParentDir(false)
@@ -203,13 +225,13 @@ export function WorkspaceCreateDialog({
         setErrorMsg(null)
         isNameManuallyEditedRef.current = false
         lastSuggestedNameRef.current = ''
-        isIconManuallyEditedRef.current = false
-        lastSuggestedIconRef.current = null
         isInitGitManuallyToggledRef.current = false
         isEmptyParentDirManuallyEditedRef.current = false
         emptyDefaultsLoadedForOpenSeqRef.current = null
       }
     } else if (!open && prevOpenRef.current) {
+      folderRequest.current = null
+      setLocalFolder(null)
       setVisitedSources(new Set())
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
@@ -289,11 +311,6 @@ export function WorkspaceCreateDialog({
         ? ''
         : (activePluginDraft?.suggestedName?.trim() ?? '')
 
-  const rawSuggestedIcon = isHostSource ? null : (activePluginDraft?.suggestedIcon?.trim() ?? null)
-  const activeSuggestedIcon = rawSuggestedIcon && parseWorkspaceIcon(rawSuggestedIcon) ? rawSuggestedIcon : null
-  const activeSuggestedIconRef = useRef<string | null>(activeSuggestedIcon)
-  activeSuggestedIconRef.current = activeSuggestedIcon
-
   // Keep pre-filled edit draft values intact while an async plugin source finishes loading its selection.
   const suppressEmptySuggestedSync =
     Boolean(initialDraft && initialDraft.sourceKey === activeSourceKey) &&
@@ -309,38 +326,47 @@ export function WorkspaceCreateDialog({
     }
   }, [activeSuggestedName, suppressEmptySuggestedSync])
 
-  useEffect(() => {
-    if (suppressEmptySuggestedSync && activeSuggestedIcon === null) return
-    if (activeSuggestedIcon === lastSuggestedIconRef.current) return
-    lastSuggestedIconRef.current = activeSuggestedIcon
-    if (!isIconManuallyEditedRef.current) {
-      setIcon(activeSuggestedIcon)
-    }
-  }, [activeSuggestedIcon, suppressEmptySuggestedSync])
+  const icon = resolveWorkspaceCreationIcon(
+    editedIcon,
+    suppressEmptySuggestedSync ? initialDraft?.icon : undefined,
+    activePluginDraft?.suggestedIcon
+  )
 
   const handlePluginDraftChange = useCallback((sourceKey: string, draft: AgentWorkspaceSourceDraft) => {
     setPluginDrafts((prev) => ({ ...prev, [sourceKey]: draft }))
     if (sourceKey === activeSourceKeyRef.current) {
+      // A plugin may update the draft and finish preparation before React commits the new draft.
+      pendingSuggestedIconRef.current = draft.suggestedIcon
       setErrorMsg(null)
     }
   }, [])
 
+  function clearProjectImage() {
+    if (parseWorkspaceIcon(editedIcon)?.kind === 'project') setEditedIcon(undefined)
+  }
+
   const handleSelectFolder = async () => {
     if (submitting || selectingFolder) return
+    const request = Symbol()
+    folderRequest.current = request
     setSelectingFolder(true)
     setErrorMsg(null)
     try {
-      const folderPath = await ipcApi.request('file.select_folder', { canCreateDirectory: true })
-      if (!mountedRef.current) return
-      if (folderPath) {
-        setLocalFolderPath(folderPath)
+      const folder = await ipcApi.request('ai.agent.workspace.select_folder')
+      if (!mountedRef.current || folderRequest.current !== request) {
+        releaseFolder(folder?.selectionId)
+        return
+      }
+      if (folder) {
+        if (folder.path !== localFolderPath) clearProjectImage()
+        setLocalFolder(folder)
       }
     } catch (error) {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || folderRequest.current !== request) return
       logger.error('Failed to select workspace folder', error as Error)
       setErrorMsg(formatErrorMessageWithPrefix(error, t('agent.session.workspace_selector.select_failed')))
     } finally {
-      if (mountedRef.current) setSelectingFolder(false)
+      if (mountedRef.current && folderRequest.current === request) setSelectingFolder(false)
     }
   }
 
@@ -393,7 +419,7 @@ export function WorkspaceCreateDialog({
 
   const canSubmit =
     activeSourceKey === HOST_LOCAL_SOURCE_KEY
-      ? Boolean(localFolderPath)
+      ? Boolean(localFolderPath) && !previewPending
       : activeSourceKey === HOST_EMPTY_SOURCE_KEY
         ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameError)
         : Boolean(activePluginEntry && activePluginDraft?.canSubmit)
@@ -401,6 +427,7 @@ export function WorkspaceCreateDialog({
   const handleSubmit = async () => {
     if (!canSubmit || submitPhaseRef.current !== 'idle') return
 
+    pendingSuggestedIconRef.current = activePluginDraft?.suggestedIcon
     const controller = new AbortController()
     abortControllerRef.current = controller
     setPhase('preparing')
@@ -418,12 +445,11 @@ export function WorkspaceCreateDialog({
       const parsedPath = AbsoluteFilePathSchema.parse(prepared.path)
       const trimmedName = name.trim()
       const finalName = trimmedName || prepared.suggestedName?.trim() || getPathBasename(parsedPath)
-      const trimmedPreparedIcon = prepared.suggestedIcon?.trim()
-      const validPreparedIcon =
-        trimmedPreparedIcon && parseWorkspaceIcon(trimmedPreparedIcon) ? trimmedPreparedIcon : null
-      const finalIcon = isIconManuallyEditedRef.current
-        ? iconRef.current
-        : (validPreparedIcon ?? iconRef.current ?? activeSuggestedIconRef.current)
+      const finalIcon = resolveWorkspaceCreationIcon(
+        editedIcon,
+        pendingSuggestedIconRef.current,
+        prepared.suggestedIcon
+      )
 
       let workspace = await ipcApi.request('ai.agent.workspace.register', {
         path: parsedPath,
@@ -431,21 +457,20 @@ export function WorkspaceCreateDialog({
         icon: finalIcon
       })
 
-      // `ai.agent.workspace.register` preserves an existing row's name/icon on path collision;
-      // apply only explicit user edits on top so auto-suggestions never clobber saved icons.
-      const patch: UpdateAgentWorkspaceDto = {}
-      if (isNameManuallyEditedRef.current && trimmedName && trimmedName !== workspace.name) {
-        patch.name = trimmedName
-      }
-      if (isIconManuallyEditedRef.current && (finalIcon ?? null) !== (workspace.icon ?? null)) {
-        patch.icon = finalIcon ?? null
-      }
+      const edit = await prepareWorkspaceIconEdit(workspace.id, finalIcon, workspace.icon)
+      const patch = workspaceRegistrationEdits(
+        workspace,
+        isNameManuallyEditedRef.current ? trimmedName : undefined,
+        editedIcon === undefined ? undefined : edit.icon
+      )
       if (Object.keys(patch).length > 0) {
         workspace = await updateWorkspace({
           params: { workspaceId: workspace.id },
           body: patch
         })
       }
+
+      if (activeSourceKey === HOST_LOCAL_SOURCE_KEY && edit.refresh) workspaceIconService.invalidate(workspace.id)
 
       if (initialDraft?.replaceTaskId) {
         taskService.dismissTask(initialDraft.replaceTaskId)
@@ -484,7 +509,7 @@ export function WorkspaceCreateDialog({
         const workspace = await ipcApi.request('ai.agent.workspace.create_empty', {
           parentDir: parsedParentDir,
           name: trimmedNameInput,
-          icon: iconRef.current,
+          ...(editedIcon !== undefined ? { icon: editedIcon } : {}),
           initGit: gitAvailable === false ? false : initGit
         })
         await Promise.all([
@@ -521,17 +546,14 @@ export function WorkspaceCreateDialog({
 
         const trimmedName = name.trim()
         const displayName = trimmedName || activeSuggestedName || t('common.unnamed')
-        const resolvedIcon = isIconManuallyEditedRef.current
-          ? iconRef.current
-          : (iconRef.current ?? activeSuggestedIconRef.current)
 
         taskService.startTask({
           sourceKey: activeSourceKey,
           name: displayName,
           trimmedName,
           isNameManuallyEdited: isNameManuallyEditedRef.current,
-          icon: resolvedIcon,
-          isIconManuallyEdited: isIconManuallyEditedRef.current,
+          icon: resolveWorkspaceCreationIcon(editedIcon, pendingSuggestedIconRef.current),
+          isIconManuallyEdited: editedIcon !== undefined,
           targetPathPreview: activePluginDraft.targetPathPreview,
           sourceFormState: activePluginDraft.formState,
           replaceTaskId: initialDraft?.replaceTaskId,
@@ -609,6 +631,7 @@ export function WorkspaceCreateDialog({
             if (activePluginEntry && !visitedSources.has(activeSourceKey)) {
               setVisitedSources(new Set(visitedSources).add(activeSourceKey))
             }
+            if (nextKey !== activeSourceKey) clearProjectImage()
             setActiveSourceKey(nextKey)
             setErrorMsg(null)
           }}
@@ -661,11 +684,13 @@ export function WorkspaceCreateDialog({
               </Label>
               <div className="flex items-center gap-2">
                 <WorkspaceIconPicker
+                  key={open ? (localFolderPath ?? undefined) : undefined}
+                  previewPending={previewPending}
+                  onPreviewPendingChange={setPreviewPending}
+                  workspacePath={activeSourceKey === HOST_LOCAL_SOURCE_KEY ? localFolderPath : undefined}
+                  selectionId={activeSourceKey === HOST_LOCAL_SOURCE_KEY ? selectionId : undefined}
                   value={icon}
-                  onChange={(nextIcon) => {
-                    setIcon(nextIcon)
-                    isIconManuallyEditedRef.current = true
-                  }}
+                  onChange={setEditedIcon}
                   disabled={submitting}
                   portalContainer={contentEl}
                 />

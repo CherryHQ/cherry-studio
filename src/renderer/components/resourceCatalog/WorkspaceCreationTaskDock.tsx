@@ -147,7 +147,12 @@ function WorkspaceCreationTaskCard({
       className="pointer-events-auto flex flex-col gap-2 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg [-webkit-app-region:no-drag]">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <WorkspaceIcon icon={task.icon} size={16} className="text-muted-foreground" />
+          <WorkspaceIcon
+            workspaceId={task.workspace?.id}
+            icon={task.icon}
+            size={16}
+            className="text-muted-foreground"
+          />
           {task.status === 'running' ? (
             <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
           ) : task.status === 'succeeded' ? (

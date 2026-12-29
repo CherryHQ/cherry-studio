@@ -141,6 +141,33 @@ describe('WorkspaceCreationTaskService', () => {
     expect(service.getSnapshot().tasks).toHaveLength(0)
   })
 
+  const avatar = 'url:https://example.com/team.png'
+  it.each([
+    { draft: 'lucide:rocket', prepared: avatar, expected: avatar },
+    { draft: 'lucide:rocket', prepared: 'project:private.png', expected: 'lucide:rocket' },
+    { draft: 'project:private.png', prepared: 'lucide:unknown', expected: null }
+  ])(
+    'registers the best valid suggestion ($expected) but keeps the existing automatic choice on completion',
+    async ({ draft, prepared, expected }) => {
+      const existing = makeWorkspace({ id: 'ws-existing', icon: null })
+      registerWorkspace.mockResolvedValueOnce(existing)
+      service.startTask({
+        sourceKey: 'builtin.github:repos',
+        name: 'demo-repo',
+        trimmedName: '',
+        isNameManuallyEdited: false,
+        icon: draft,
+        isIconManuallyEdited: false,
+        prepare: async () => ({ path: existing.path, suggestedIcon: prepared })
+      })
+
+      await flushMicrotasks()
+      expect(registerWorkspace).toHaveBeenCalledWith(expect.objectContaining({ icon: expected }))
+      expect(patchWorkspace).not.toHaveBeenCalled()
+      expect(service.getSnapshot().tasks[0]).toMatchObject({ status: 'succeeded', icon: null, workspace: existing })
+    }
+  )
+
   it('defers selection to Switch button and pauses auto-dismiss while logs are expanded', async () => {
     const onCreated = vi.fn()
     const { taskId } = service.startTask({
@@ -242,7 +269,7 @@ describe('WorkspaceCreationTaskService', () => {
       if (attempt === 1) {
         throw new Error(`fatal: Remote branch missing not found in upstream origin (${ctx?.operationId})`)
       }
-      return { path: '/tmp/repos/acme/demo', suggestedName: 'demo' }
+      return { path: '/tmp/repos/acme/demo', suggestedName: 'demo', suggestedIcon: 'lucide:rocket' }
     })
 
     const { taskId } = service.startTask({
@@ -251,7 +278,7 @@ describe('WorkspaceCreationTaskService', () => {
       trimmedName: 'demo',
       isNameManuallyEdited: true,
       icon: null,
-      isIconManuallyEdited: false,
+      isIconManuallyEdited: true,
       targetPathPreview: '/tmp/repos/acme/demo',
       sourceFormState: { url: 'https://github.com/acme/demo', branch: 'missing' },
       prepare
@@ -273,6 +300,8 @@ describe('WorkspaceCreationTaskService', () => {
       draft: {
         sourceKey: 'builtin.vcs:git-clone',
         name: 'demo',
+        icon: null,
+        isIconManuallyEdited: true,
         sourceFormState: { url: 'https://github.com/acme/demo', branch: 'missing' },
         replaceTaskId: taskId
       }
@@ -282,6 +311,8 @@ describe('WorkspaceCreationTaskService', () => {
     await flushMicrotasks()
 
     expect(prepare).toHaveBeenCalledTimes(2)
+    expect(registerWorkspace).toHaveBeenCalledWith(expect.objectContaining({ icon: null }))
+    expect(patchWorkspace).not.toHaveBeenCalled()
     expect(service.getSnapshot().tasks[0]).toMatchObject({
       id: taskId,
       operationId: 'op-2',
@@ -307,7 +338,7 @@ describe('WorkspaceCreationTaskService', () => {
     await flushMicrotasks()
     expect(patchWorkspace).not.toHaveBeenCalled()
 
-    // Explicit manual reset to default folder (`null`) PATCHes `{ icon: null }`.
+    // An explicit reset to automatic mode must override the saved icon.
     registerWorkspace.mockResolvedValueOnce(
       makeWorkspace({ id: 'ws-reset', name: 'team\\repo', icon: 'lucide:rocket' })
     )

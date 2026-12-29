@@ -181,7 +181,9 @@ const SessionItem = ({
   const nameAnimationClassName = isRenaming ? 'animation-shimmer' : isNewlyRenamed ? 'animation-reveal' : ''
   // The row truncates its title, so the hover card carries the full name, when the session
   // was last active, and the workspace it runs in (absent for system workspaces).
+  const isSystemSession = isSystemWorkspaceSession(session)
   const workspacePath = session.workspace?.path
+  const iconWorkspaceId = isSystemSession ? undefined : session.workspace?.id
   const primaryWorkdir = getPrimarySessionWorkdir(session)
   const lastActivityLabel = useMemo(
     () => formatSessionTime(session.lastActivityAt, i18n.language),
@@ -197,7 +199,7 @@ const SessionItem = ({
       </span>
       {workspacePath && (
         <span className="text-muted-foreground flex items-center gap-1">
-          <WorkspaceIcon icon={session.workspace.icon} size={12} />
+          <WorkspaceIcon workspaceId={iconWorkspaceId} icon={session.workspace.icon} current={isActive} size={12} />
           <span className="truncate">{session.workspace.name || workspacePath}</span>
         </span>
       )}
@@ -294,8 +296,7 @@ const SessionItem = ({
   const showInlineStatusFallback =
     !showAvatarStatus && showStatusCluster && !showSlotStreamStatus && !showSlotBackgroundClock
   const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
-  const isSystemSession = isSystemWorkspaceSession(session)
-  const showProjectChip = showProject && !isSystemSession && Boolean(session.workspace?.path)
+  const showProjectChip = showProject && !isSystemSession && Boolean(workspacePath)
   const showTimeChip = showTime && Boolean(timeValue)
   const showModelChip = showModel && Boolean(modelLabel)
   const hasBuiltinMeta = showProjectChip || showTimeChip || showModelChip
@@ -598,7 +599,13 @@ const SessionItem = ({
                 data-testid="agent-session-meta-project"
                 title={session.workspace.name || session.workspace.path}
                 className="inline-flex min-w-0 max-w-28 shrink items-center gap-1">
-                <WorkspaceIcon icon={session.workspace.icon} size={11} className="shrink-0" />
+                <WorkspaceIcon
+                  workspaceId={iconWorkspaceId}
+                  icon={session.workspace.icon}
+                  current={isActive}
+                  size={11}
+                  className="shrink-0"
+                />
                 <span className="truncate">
                   {session.workspace.name || getWorkspacePathLabel(session.workspace.path)}
                 </span>

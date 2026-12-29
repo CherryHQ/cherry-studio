@@ -30,10 +30,12 @@ import {
   Terminal,
   Wrench
 } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 
+import { useWorkspaceIcon } from '@renderer/hooks/agent/useWorkspaceIcon'
+import { workspaceIconService } from '@renderer/services/WorkspaceIconService'
 import { cn } from '@renderer/utils/style'
-import { parseWorkspaceIcon, type WorkspaceIconId } from '@shared/data/api/schemas/agentWorkspaces'
+import { parseWorkspaceIcon, PROJECT_ICON_MARKER, type WorkspaceIconId } from '@shared/data/api/schemas/agentWorkspaces'
 
 export const WORKSPACE_LUCIDE_ICONS: Record<WorkspaceIconId, LucideIcon> = {
   folder: Folder,
@@ -68,14 +70,63 @@ export const WORKSPACE_LUCIDE_ICONS: Record<WorkspaceIconId, LucideIcon> = {
 
 export interface WorkspaceIconProps {
   readonly icon?: string | null
+  readonly workspaceId?: string
+  readonly current?: boolean
   readonly open?: boolean
   readonly size?: number
   readonly className?: string
 }
 
-export function WorkspaceIcon({ icon, open = false, size = 16, className }: WorkspaceIconProps) {
+function getWorkspaceLucideIcon(id: WorkspaceIconId, open?: boolean) {
+  return id === 'folder' && open ? FolderOpen : WORKSPACE_LUCIDE_ICONS[id]
+}
+
+function ProjectFileIcon({ icon, workspaceId, current, size, open, className }: WorkspaceIconProps) {
+  const [visible, setVisible] = useState(false)
+  const [failed, setFailed] = useState<string>()
+  const watch = useCallback((node: HTMLSpanElement | null) => {
+    if (!node) return
+    return workspaceIconService.observe(node, setVisible)
+  }, [])
+  const thumbnail = useWorkspaceIcon(visible ? workspaceId : undefined, { current, icon: icon ?? null })?.thumbnail
+  const Fallback = getWorkspaceLucideIcon('folder', open)
+  return (
+    <span
+      ref={watch}
+      aria-hidden="true"
+      style={{ width: size, height: size }}
+      className={cn('inline-flex shrink-0 items-center justify-center', className)}>
+      {thumbnail && failed !== thumbnail ? (
+        <img
+          src={thumbnail}
+          alt=""
+          width={size}
+          height={size}
+          className="size-full object-contain"
+          onError={() => setFailed(thumbnail)}
+        />
+      ) : (
+        <Fallback size={size} style={{ width: size, height: size }} />
+      )}
+    </span>
+  )
+}
+
+export function WorkspaceIcon({ icon, workspaceId, current, open = false, size = 16, className }: WorkspaceIconProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const parsed = parseWorkspaceIcon(icon)
+  if (workspaceId && (!icon || icon === PROJECT_ICON_MARKER)) {
+    return (
+      <ProjectFileIcon
+        icon={icon}
+        workspaceId={workspaceId}
+        current={current}
+        size={size}
+        open={open}
+        className={className}
+      />
+    )
+  }
 
   if (parsed?.kind === 'url' && failedUrl !== parsed.url) {
     return (
@@ -110,25 +161,8 @@ export function WorkspaceIcon({ icon, open = false, size = 16, className }: Work
     )
   }
 
-  if (parsed?.kind === 'lucide') {
-    const Icon = parsed.id === 'folder' && open ? FolderOpen : WORKSPACE_LUCIDE_ICONS[parsed.id]
-    return (
-      <Icon
-        aria-hidden="true"
-        size={size}
-        style={{ width: size, height: size }}
-        className={cn('shrink-0', className)}
-      />
-    )
-  }
-
-  const DefaultFolderIcon = open ? FolderOpen : Folder
+  const Icon = getWorkspaceLucideIcon(parsed?.kind === 'lucide' ? parsed.id : 'folder', open)
   return (
-    <DefaultFolderIcon
-      aria-hidden="true"
-      size={size}
-      style={{ width: size, height: size }}
-      className={cn('shrink-0', className)}
-    />
+    <Icon aria-hidden="true" size={size} style={{ width: size, height: size }} className={cn('shrink-0', className)} />
   )
 }

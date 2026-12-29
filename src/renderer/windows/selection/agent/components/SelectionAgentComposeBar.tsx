@@ -147,7 +147,13 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           workspaceId === null ? (
             <CircleSlash className="size-3.5 text-muted-foreground" />
           ) : (
-            <WorkspaceIcon icon={workspace?.icon} size={14} className="text-muted-foreground" />
+            <WorkspaceIcon
+              workspaceId={workspace?.id}
+              icon={workspace?.icon}
+              current
+              size={14}
+              className="text-muted-foreground"
+            />
           )
         }
         label={

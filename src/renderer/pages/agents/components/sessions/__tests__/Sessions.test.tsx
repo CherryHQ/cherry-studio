@@ -739,7 +739,9 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.rename.trigger': 'Project settings',
         'agent.workspace.create.title': 'Create project',
         'agent.workspace.create.icon_aria': 'Select project icon',
-        'agent.workspace.create.icon_reset': 'Reset icon',
+        'agent.workspace.icon.automatic': 'Automatically detect the project icon',
+        'agent.workspace.icon.files': 'Project files',
+        'agent.workspace.icon.folder': 'Folder',
         'agent.workspace.create.icon_tab_emoji': 'Emoji',
         'agent.workspace.create.icon_tab_icons': 'Icons',
         'agent.workspace.create.name_label': 'Project name',
@@ -4330,6 +4332,7 @@ describe('Sessions', () => {
 
     const iconDialog = await screen.findByRole('dialog')
     await user.click(within(iconDialog).getByRole('button', { name: 'Select project icon' }))
+    await user.click(await screen.findByRole('tab', { name: 'Icons' }))
     await user.click(await screen.findByRole('radio', { name: 'rocket' }))
     await user.click(within(iconDialog).getByRole('button', { name: 'Save' }))
 

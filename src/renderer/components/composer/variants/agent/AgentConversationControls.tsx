@@ -16,7 +16,7 @@ import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderDisplayNameById } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 import type { LocalAgentSessionView } from '@shared/ai/localAgent'
-import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 
@@ -364,8 +364,8 @@ export function WorkspaceControl({
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
   const hasWarning = Boolean(workspaceWarning)
-  const isSystemWorkspace = workspace?.type === 'system'
-  const hasActiveUserWorkspace = Boolean(workspace && !isSystemWorkspace)
+  const isSystemWorkspace = workspace?.type === AGENT_WORKSPACE_TYPE.SYSTEM
+  const hasActiveUserWorkspace = workspace?.type === AGENT_WORKSPACE_TYPE.USER
   const baseTriggerClassName = compact
     ? cn(
         'h-6.5 shrink-0 gap-1.5 rounded-md px-1.5 text-xs font-normal shadow-none hover:bg-background/70 active:bg-background/80',
@@ -381,18 +381,25 @@ export function WorkspaceControl({
   const iconWrapClass = 'size-4'
   const labelMaxWidthClass = compact ? 'max-w-48' : 'max-w-40'
   const selectorValue = isSystemWorkspace ? null : workspaceId
+  const iconWorkspaceId = hasActiveUserWorkspace ? (workspace.id ?? workspaceId ?? undefined) : undefined
   const workspaceLabel = isSystemWorkspace
     ? t('agent.session.workspace_selector.no_project')
     : (workspace?.name ?? selectWorkspaceLabel)
   const canQuickClearWorkspace = Boolean(onWorkspaceChange && workspace && !iconOnly)
-  if (!onWorkspaceChange && workspace?.type === 'user' && workspace.path) {
+  if (!onWorkspaceChange && hasActiveUserWorkspace && workspace.path) {
     const openButtonContent = (
       <>
         {hasWarning ? (
           <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
         ) : (
           <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
-            <WorkspaceIcon icon={workspace.icon} size={iconSize} className="text-muted-foreground" />
+            <WorkspaceIcon
+              workspaceId={iconWorkspaceId}
+              icon={workspace.icon}
+              current
+              size={iconSize}
+              className="text-muted-foreground"
+            />
           </span>
         )}
         <span className={cn('truncate', labelMaxWidthClass, iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
@@ -460,7 +467,9 @@ export function WorkspaceControl({
       ) : (
         <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
           <WorkspaceIcon
+            workspaceId={iconWorkspaceId}
             icon={workspace?.icon}
+            current
             size={iconSize}
             className={cn(
               'text-muted-foreground transition-all duration-200',

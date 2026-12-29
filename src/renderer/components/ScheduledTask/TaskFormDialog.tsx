@@ -791,7 +791,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                       {isSystemWorkspace ? (
                         <CircleSlash size={14} />
                       ) : (
-                        <WorkspaceIcon icon={selectedWorkspace?.icon} size={14} />
+                        <WorkspaceIcon workspaceId={selectedWorkspace?.id} icon={selectedWorkspace?.icon} size={14} />
                       )}
                       <span>{workspaceLabel}</span>
                       <ChevronDown size={14} />
