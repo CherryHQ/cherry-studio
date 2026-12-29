@@ -124,7 +124,8 @@ export async function agentTerminalEndedNewShell(app: RegressionApp, page: Page,
   const region = surface.getByRole('region', { name: TERMINAL, exact: true })
   const input = surface.getByLabel(INPUT, { exact: true })
   const output = surface.getByLabel(OUTPUT, { exact: true })
-  const status = surface.getByRole('status')
+  // Command block headers also expose role=status (running / exit code), so match the ended banner by its text.
+  const status = surface.getByRole('status').filter({ hasText: ENDED })
   const newTerminal = surface.getByRole('button', { name: NEW_TERMINAL, exact: true })
   const attachShells = async (step: string, sessionId: string) =>
     testInfo.attach(`${step} terminal resources`, {
