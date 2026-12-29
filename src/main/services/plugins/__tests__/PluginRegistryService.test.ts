@@ -207,7 +207,7 @@ describe('PluginRegistryService', () => {
     const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
     await expect(load('primary')).rejects.toThrow()
     expect(read).not.toHaveBeenCalled()
-    stage.publish()
+    stage.publish(new Map())
     await expect(load(null)).rejects.toThrow()
     const view = await load('primary')
     expect(view.refs).toEqual(['open'])
@@ -248,7 +248,7 @@ describe('PluginRegistryService', () => {
       code: PluginErrorCode.UNAVAILABLE
     })
     const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
-    replacement.publish()
+    replacement.publish(new Map())
     await expect(load('primary')).rejects.toThrow()
     await expect(
       pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
@@ -277,16 +277,16 @@ describe('PluginRegistryService', () => {
     await expect(context.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
     context.events.emit('status', {})
     expect(broadcastSpy).not.toHaveBeenCalled()
-    staged.publish()
+    staged.publish(new Map())
     expect(await collect()).toMatchObject([{ content: 'ok' }])
     expect(service.getProviders(fixtureDemoProviderToken)).toMatchObject([{ id: 'sample' }])
     expect(service.getRuntime(id)).toMatchObject({ runtimeState: 'active', generation: 4 })
     const retired = context
     await staged.dispose()
     const next = await service.preparePlugin(mod, 5, signal)
-    next.publish()
+    next.publish(new Map())
     await staged.dispose()
-    expect(() => staged.publish()).toThrow('Stale')
+    expect(() => staged.publish(new Map())).toThrow('Stale')
     await expect(retired.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
     expect(await collect()).toHaveLength(1)
     await next.dispose()
@@ -307,7 +307,7 @@ describe('PluginRegistryService', () => {
       1,
       new AbortController().signal
     )
-    prepared.publish()
+    prepared.publish(new Map())
     const operation = service.runPluginOperation(id, async ({ signal }) => {
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
       return ctx.system.shellEnv()
@@ -333,7 +333,7 @@ describe('PluginRegistryService', () => {
     })
     const signal = new AbortController().signal
     const prepared = await service.preparePlugin(mod, 1, signal)
-    prepared.publish()
+    prepared.publish(new Map())
     await expect(prepared.dispose()).rejects.toThrow()
     expect(done).toHaveBeenCalledOnce()
     await expect(service.preparePlugin(mod, 2, signal)).rejects.toMatchObject({ code: 'CONFLICT' })
@@ -380,7 +380,7 @@ describe('PluginRegistryService', () => {
       }
     })
     const prepared = await service.preparePlugin(first, 1, new AbortController().signal)
-    prepared.publish()
+    prepared.publish(new Map())
     const cleanup = vi.fn()
     await service.registerPlugin(defineServerPlugin({ id: 'fixture.second', setup: () => cleanup }))
     await service._doDestroy()
@@ -522,7 +522,7 @@ describe('PluginRegistryService', () => {
       undefined,
       { allows: () => allowed, hook: () => (allowed ? 'allowed' : 'denied') }
     )
-    staged.publish()
+    staged.publish(new Map())
     const pending = service.collect(demoContextHook, { target: 'workspace' })
     await entered.promise
     allowed = false

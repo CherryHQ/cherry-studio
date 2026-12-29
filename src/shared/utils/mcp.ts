@@ -57,8 +57,12 @@ export type BuiltinMcpServer = McpServer & {
   name: BuiltinMcpServerName
 }
 
+export function isHostedMcpServer(server: Pick<McpServer, 'type' | 'installSource' | 'sourcePluginId'>): boolean {
+  return server.type === 'inMemory' && (server.installSource === 'plugin' || !!server.sourcePluginId)
+}
+
 export const isInMemoryBuiltinMcpServer = (server: McpServer): server is BuiltinMcpServer & { type: 'inMemory' } => {
-  return server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
+  return !isHostedMcpServer(server) && server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
 }
 
 /** `settings.mcpMode` if set; else the shared default ('manual' — only linked

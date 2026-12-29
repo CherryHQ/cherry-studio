@@ -49,7 +49,7 @@ import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { McpPrompt, McpResource, McpServerLogEntry } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
 import type { McpSkillEntry } from '@shared/types/mcpSkills'
-import type { BuiltinMcpServerName } from '@shared/utils/mcp'
+import { type BuiltinMcpServerName, isHostedMcpServer } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
 import { clampSurrogateBoundary } from '@shared/utils/text'
@@ -72,6 +72,7 @@ import type { McpResourceObservationState } from './connections/McpConnection'
 import type { EventDescriptor } from './extensions/events'
 import type { DetailedTask } from './extensions/tasks'
 import { classifyMcpFailure, McpConfigurationError } from './failureFacts'
+import { createHostedMcpEndpoint, hostedRegistration } from './hostedMcp'
 import { isMcpCancellation } from './mcpAbort'
 import { getMcpAppResourceUri, isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { mcpPackageService } from './McpPackageService'
@@ -472,6 +473,7 @@ export class McpRuntimeService extends BaseService {
       .update(
         JSON.stringify({
           type: server.type,
+          registration: hostedRegistration(server)?.incarnation,
           baseUrl: server.baseUrl,
           command: server.command,
           args: Array.isArray(server.args) ? server.args : [],
@@ -578,6 +580,14 @@ export class McpRuntimeService extends BaseService {
     if (!legacyCandidateGeneration) this.connectionGenerations.set(serverKey, generation)
     const events = this.connectionEvents(server, generation)
 
+    if (isHostedMcpServer(server)) {
+      return createInProcessMcpConnection({
+        appVersion: app.getVersion(),
+        endpoint: createHostedMcpEndpoint(server),
+        events,
+        connectTimeoutMs
+      })
+    }
     if (mcpTransportKind(server) === 'inMemory') {
       return createInProcessMcpConnection({
         appVersion: app.getVersion(),
@@ -638,7 +648,7 @@ export class McpRuntimeService extends BaseService {
   private logFailure(server: McpServer, operation: string, error: unknown, signal?: AbortSignal): void {
     const failure = classifyMcpFailure(
       error,
-      mcpTransportKind(server) !== 'inMemory',
+      !isHostedMcpServer(server) && mcpTransportKind(server) !== 'inMemory',
       signal ? isMcpCancellation(error, signal) : false
     )
     logAiFailure(
@@ -970,6 +980,7 @@ export class McpRuntimeService extends BaseService {
         if (
           SdkError.isInstance(error) &&
           error.code === SdkErrorCode.InvalidResult &&
+          !isHostedMcpServer(server) &&
           mcpTransportKind(server) !== 'inMemory' &&
           this.connections.get(serverKey) === connection &&
           connection.era === 'modern'
@@ -2083,6 +2094,10 @@ export class McpRuntimeService extends BaseService {
     const updated = new Set(changes?.updatedIds)
     const pending: Promise<void>[] = []
     for (const server of servers) {
+      if (isHostedMcpServer(server)) {
+        application.get('McpCatalogService').clearSharedToolsCache(server.id)
+        continue
+      }
       if (!server.isActive) {
         pending.push(this.stopInactiveServer(server.id))
         continue
