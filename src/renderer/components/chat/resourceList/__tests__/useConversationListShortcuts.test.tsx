@@ -35,6 +35,7 @@ const tabs: TabsContextValue = {
   setActiveTab: vi.fn(),
   updateTab: vi.fn(),
   openTab: () => 'tab',
+  replaceActiveRoute: vi.fn(),
   pinTab: vi.fn(),
   unpinTab: vi.fn(),
   reorderTabs: vi.fn(),
