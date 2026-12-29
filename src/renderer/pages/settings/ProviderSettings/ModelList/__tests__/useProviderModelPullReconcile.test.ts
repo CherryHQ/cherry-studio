@@ -6,13 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
 const { reconcileTriggerMock } = vi.hoisted(() => ({
   reconcileTriggerMock: vi.fn()
 }))
+const updateModelsMock = vi.fn()
 const createModelsMock = vi.fn()
 const deleteModelsMock = vi.fn()
 const enableProviderWhenModelsAvailableMock = vi.fn()
@@ -32,6 +33,7 @@ const useProviderMock = vi.fn()
 vi.mock('@renderer/hooks/useModel', () => ({
   useModelMutations: () => ({
     createModels: createModelsMock,
+    updateModels: updateModelsMock,
     deleteModels: deleteModelsMock,
     isCreating: false,
     isDeleting: false,
@@ -128,6 +130,33 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelCount).toBe(1)
     expect(result.current.staleModelIds).toEqual(['openai::local-model'])
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
+  })
+
+  it('adds newly reported vision to a saved custom Ollama tag without replacing other capabilities', async () => {
+    const saved = {
+      ...localModel,
+      id: 'ollama::local:latest',
+      providerId: 'ollama',
+      presetModelId: undefined,
+      apiModelId: 'local:latest',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
+    }
+    const discovered = { ...saved, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+    const unchanged = { ...discovered, id: 'ollama::vision:latest' }
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    useModelsMock.mockReturnValue({ models: [saved, unchanged] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({ models: [discovered, unchanged] })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(updateModelsMock).toHaveBeenCalledWith([
+      {
+        uniqueModelId: saved.id,
+        patch: { capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+      }
+    ])
+    expect(createModelsMock).not.toHaveBeenCalled()
   })
 
   it('uses current discovered metadata when a saved model has the same id', async () => {

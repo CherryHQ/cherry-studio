@@ -15,10 +15,10 @@ import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/Prov
 import { toast } from '@renderer/services/toast'
 import { serializeHealthCheckError } from '@renderer/utils/error'
 import { classifyError } from '@renderer/utils/errorClassifier'
-import { MODELS_BATCH_MAX_ITEMS } from '@shared/data/api/schemas/models'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODELS_BATCH_MAX_ITEMS, MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import { getRawModelId } from '@shared/utils/model'
-import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 import { chunkArray } from '../utils/chunkArray'
 import { getModelInUseAsDefaultUniqueModelId } from './errorMessage'
@@ -84,7 +84,7 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [translateModelId] = usePreference('feature.translate.model_id')
   const { provider, enableProvider } = useProvider(providerId)
   const { models } = useModels({ providerId })
-  const { createModels, deleteModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
+  const { createModels, deleteModels, updateModels, isCreating, isDeleting, isBulkDeleting } = useModelMutations()
   const { trigger: reconcileModels, isLoading: isReconciling } = useMutation(
     'POST',
     '/providers/:providerId/models:reconcile',
@@ -128,10 +128,26 @@ export function useProviderModelPullReconcile(providerId: string) {
     setHasLoadedCompleteRemoteModels(false)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models: remoteModels, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
-      const fetched = models.filter((model) => model.name?.trim())
+      const fetched = remoteModels.filter((model) => model.name?.trim())
+      if (provider && isOllamaProvider(provider)) {
+        // A tag can be replaced in place. A failed /api/show also omits vision, so only add confirmed support.
+        const vision = MODEL_CAPABILITY.IMAGE_RECOGNITION
+        const visionIds = new Set(
+          fetched
+            .filter((model) => !model.presetModelId && model.capabilities.includes(vision))
+            .map((model) => model.id)
+        )
+        const updates = models
+          .filter((model) => !model.presetModelId && visionIds.has(model.id) && !model.capabilities.includes(vision))
+          .map((model) => ({ uniqueModelId: model.id, patch: { capabilities: [...model.capabilities, vision] } }))
+        for (const batch of chunkArray(updates, MODELS_BULK_UPDATE_MAX_ITEMS)) {
+          await updateModels(batch)
+          if (!isLatestLoad()) return null
+        }
+      }
       if (skippedModels.length > 0) {
         toast.warning({
           title: t('settings.models.manage.models_not_listed', { count: skippedModels.length }),
@@ -157,7 +173,7 @@ export function useProviderModelPullReconcile(providerId: string) {
     } finally {
       if (isLatestLoad()) setIsLoadingModels(false)
     }
-  }, [providerId, t])
+  }, [models, provider, providerId, t, updateModels])
 
   const openPullReconcile = useCallback(() => {
     setPullReconcileDrawerOpen(true)
