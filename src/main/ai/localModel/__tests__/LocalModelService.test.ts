@@ -50,6 +50,8 @@ const {
   chatDownloadSize,
   keptBundleBytes,
   isArtifactReady,
+  hasDriftedReceipt,
+  sweepRuntime,
   installedArtifactVersion,
   installedArtifactDir,
   resolveOpenTarget,
@@ -65,6 +67,8 @@ const {
   chatDownloadSize: vi.fn(),
   keptBundleBytes: vi.fn(() => 0),
   isArtifactReady: vi.fn(),
+  hasDriftedReceipt: vi.fn((_id: string) => false),
+  sweepRuntime: vi.fn(async (_id: string): Promise<'restored' | 'unchanged' | 'busy'> => 'unchanged'),
   installedArtifactVersion: vi.fn((_artifact: { id: string }): string | undefined => undefined),
   installedArtifactDir: vi.fn((_artifact: { id: string }): string | undefined => undefined),
   resolveOpenTarget: vi.fn((): { kind: 'dir' | 'file'; path: string } | null => null),
@@ -161,8 +165,9 @@ vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
     runtimeArtifactManager: Object.assign(runtimeArtifactManager, {
       isSupported: () => true,
       isReady: isArtifactReady,
+      hasDriftedReceipt,
       plan: () => [],
-      sweep: vi.fn(async () => {}),
+      sweep: sweepRuntime,
       reserve: vi.fn(async () => () => {})
     })
   }
@@ -191,6 +196,8 @@ beforeEach(() => {
   MockMainCacheServiceUtils.resetMocks()
   MockMainPreferenceServiceUtils.resetMocks()
   isArtifactReady.mockReturnValue(true)
+  hasDriftedReceipt.mockReset().mockReturnValue(false)
+  sweepRuntime.mockReset().mockResolvedValue('unchanged')
   removeArtifactIfUnused.mockResolvedValue(true)
   sweepStaleDownloads.mockResolvedValue(undefined)
   onDisk({})
@@ -277,6 +284,126 @@ describe('lifecycle', () => {
     const swept = sweepStaleDownloads.mock.calls.map((call) => call[0].id).sort()
     expect(swept).toEqual(expect.arrayContaining([...Object.keys(LOCAL_MODEL_BUNDLES), 'qwen4-35b-a3b-ud-iq1_s']))
     expect(new Set(swept).size).toBe(swept.length)
+  })
+
+  it('refreshes affected built-in models in one write and bumps catalog revision when startup sweep restores onnxruntime-node', async () => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    const cacheService = (await import('@application')).application.get('CacheService')
+    const setShared = vi.spyOn(cacheService, 'setShared')
+    try {
+      onDisk({ [EMBEDDING]: INSTALLED, [OCR]: INSTALLED })
+      sweepRuntime.mockImplementation(async (id: string) => {
+        if (id !== 'onnxruntime-node') return 'unchanged'
+        isArtifactReady.mockReturnValue(true)
+        return 'restored'
+      })
+      isArtifactReady.mockReturnValue(false)
+
+      await service._doInit()
+
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[EMBEDDING]).toMatchObject({
+        status: 'ready'
+      })
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]).toMatchObject({
+        status: 'ready'
+      })
+      expect(setShared.mock.calls.filter(([key]) => key === LOCAL_MODEL_STATUS_CACHE_KEY)).toHaveLength(1)
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY)).toBe(1)
+      await service._doStop()
+    } finally {
+      setShared.mockRestore()
+    }
+  })
+
+  it('retries after busy sweep, stops retrying after unchanged sweep, and refreshes consumers on cleanCache restore', async () => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    await service._doInit()
+    onDisk({ [EMBEDDING]: INSTALLED, [OCR]: INSTALLED })
+    isArtifactReady.mockImplementation((id: string) => id !== 'onnxruntime-node')
+    hasDriftedReceipt.mockImplementation((id: string) => id === 'onnxruntime-node')
+
+    // A busy skip must not poison attemptedRuntimeRecovery.
+    sweepRuntime.mockReset().mockResolvedValueOnce('busy')
+    service.getRuntimeInfo()
+    await vi.waitFor(() => expect(sweepRuntime).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // Once a real attempt returns unchanged, polling stops retrying.
+    sweepRuntime.mockResolvedValueOnce('unchanged')
+    service.refreshStatus(EMBEDDING)
+    await vi.waitFor(() => expect(sweepRuntime).toHaveBeenCalledTimes(2))
+    service.refreshStatus(EMBEDDING)
+    service.getRuntimeInfo()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sweepRuntime).toHaveBeenCalledTimes(2)
+
+    // When cleanCache() itself restores a runtime, affected consumers are refreshed and revision bumped.
+    const revisionBefore = MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY) ?? 0
+    sweepRuntime.mockReset().mockImplementation(async (id: string) => {
+      if (id !== 'onnxruntime-node') return 'unchanged'
+      isArtifactReady.mockReturnValue(true)
+      return 'restored'
+    })
+    await service.cleanCache()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[EMBEDDING]?.status).toBe(
+      'ready'
+    )
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[OCR]?.status).toBe('ready')
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY)).toBe(
+      revisionBefore + 1
+    )
+    await service._doStop()
+  })
+
+  it('ignores late drifted-runtime recovery after stop', async () => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    await service._doInit()
+    onDisk({ [EMBEDDING]: INSTALLED, [OCR]: INSTALLED })
+    isArtifactReady.mockImplementation((id: string) => id !== 'onnxruntime-node')
+    hasDriftedReceipt.mockImplementation((id: string) => id === 'onnxruntime-node')
+    const recovery = Promise.withResolvers<'restored' | 'unchanged' | 'busy'>()
+    sweepRuntime
+      .mockReset()
+      .mockImplementation((id: string) => (id === 'onnxruntime-node' ? recovery.promise : Promise.resolve('unchanged')))
+
+    service.getRuntimeInfo()
+    const stop = service._doStop()
+    recovery.resolve('restored')
+    await stop
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[EMBEDDING]).toBeUndefined()
+  })
+
+  it('clears attemptedRuntimeRecovery on re-init so drifted recovery can run again', async () => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    await service._doInit()
+    onDisk({ [EMBEDDING]: INSTALLED, [OCR]: INSTALLED })
+    isArtifactReady.mockImplementation((id: string) => id !== 'onnxruntime-node')
+    hasDriftedReceipt.mockImplementation((id: string) => id === 'onnxruntime-node')
+    sweepRuntime.mockReset().mockResolvedValue('unchanged')
+
+    service.getRuntimeInfo()
+    await vi.waitFor(() => expect(sweepRuntime).toHaveBeenCalledTimes(1))
+    await service._doStop()
+
+    sweepRuntime.mockReset().mockResolvedValue('unchanged')
+    await service._doInit()
+    sweepRuntime.mockReset().mockImplementation(async (id: string) => {
+      if (id !== 'onnxruntime-node') return 'unchanged'
+      isArtifactReady.mockReturnValue(true)
+      return 'restored'
+    })
+    service.getRuntimeInfo()
+    await vi.waitFor(() =>
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)?.[EMBEDDING]?.status).toBe(
+        'ready'
+      )
+    )
+    expect(sweepRuntime).toHaveBeenCalledWith('onnxruntime-node')
+    await service._doStop()
   })
 
   it('waits for its own model sweep before starting a download', async () => {

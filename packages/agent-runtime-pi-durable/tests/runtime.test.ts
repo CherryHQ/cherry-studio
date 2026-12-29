@@ -11,18 +11,22 @@ import {
   fauxToolCall,
   type FauxResponseStep
 } from '@earendil-works/pi-ai'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   configure,
   createRegistry,
   defineExtension,
   defineTool,
+  Harness,
   MemoryStorage,
   StorageRequestError,
-  type ConversationId
+  type ConversationId,
+  type RegistryReader
 } from '@earendil-works/pi-durable'
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj, str } from '@earendil-works/pi-schema'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   isLivePartInput,
@@ -1521,4 +1525,113 @@ it('refuses a seed after native user input even before a model answer lands', as
   expect(await root.durable.seedReference('seed-late', 'Late bootstrap history')).toBe('history-exists')
   provider.resolve()
   await runtime.settled()
+}, 20_000)
+
+// Catches full uninstall/reinstall churn in syncRegistry when a pending MCP namespace resolves live.
+it('incrementally syncs an updated extension and wakes a parked pending-namespace codemode call', async () => {
+  const originalOpen = Harness.open.bind(Harness)
+  let harnessRegistry: RegistryReader | undefined
+  const openSpy = vi.spyOn(Harness, 'open').mockImplementationOnce((storage, opts, ctx) => {
+    harnessRegistry = opts.registry
+    return originalOpen(storage, opts, ctx)
+  })
+  onTestFinished(() => openSpy.mockRestore())
+
+  const { runtime, faux, registry } = await setup()
+  expect(harnessRegistry).toBeDefined()
+  expect(harnessRegistry).not.toBe(registry)
+  const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
+  const unrelated = defineExtension({
+    name: 'unrelated.ext',
+    tools: [
+      defineTool({
+        name: 'unrelated_ping',
+        description: 'stays installed',
+        parameters: obj({}),
+        execute: async () => ({ output: [{ type: 'text', text: 'ok' }] })
+      })
+    ]
+  })
+  registry.install(codemode)
+  registry.install(unrelated)
+  registry.install(
+    defineExtension({
+      name: 'mcp.ext',
+      namespaces: [{ name: 'mcp__slow', description: 'Slow server', pending: true }],
+      tools: []
+    })
+  )
+
+  const toolExecuted = gate()
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall('codemode', {
+        code: "return await tools.mcp__slow__fetch({ text: 'WOKE' })"
+      }),
+      { stopReason: 'toolUse' }
+    ),
+    fauxAssistantMessage('all done')
+  ])
+
+  const root = confirmed(await runtime.create(sessionOptions))
+  expect((await root.input.submit!(draft('call slow tool'))).status).toBe('acknowledged')
+
+  // Wait until the pending tool task is parked sleeping on the gate, then resolve the namespace live.
+  await expect
+    .poll(
+      async () =>
+        runtime.durable.commit(async (tx) => {
+          const tasks = await tx.scanTasks({ conversationId: conversationId(root.thread.id), status: 'sleeping' }, 16)
+          return tasks.items.some((task) => task.kind === 'pi.tool')
+        }, BACKGROUND_CONTEXT),
+      { timeout: 10_000 }
+    )
+    .toBe(true)
+
+  const nextMcp = defineExtension({
+    name: 'mcp.ext',
+    namespaces: [{ name: 'mcp__slow', description: 'Slow server' }],
+    tools: [
+      defineTool({
+        name: 'mcp__slow__fetch',
+        namespace: { name: 'mcp__slow', description: 'Slow server' },
+        description: 'Fetch after connect',
+        parameters: obj({ text: str() }),
+        callers: ['model', 'tools'],
+        deferred: true,
+        execute: async ({ text }) => {
+          toolExecuted.resolve()
+          return { output: [{ type: 'text', text }] }
+        }
+      })
+    ]
+  })
+  let publications = 0
+  let unrelatedDropped = false
+  const stopObserving = harnessRegistry!.subscribe(() => {
+    publications += 1
+    if (harnessRegistry!.snapshot().extension('unrelated.ext') !== unrelated) unrelatedDropped = true
+  })
+  onTestFinished(stopObserving)
+  registry.install(nextMcp)
+  stopObserving()
+
+  expect(publications).toBe(1)
+  expect(unrelatedDropped).toBe(false)
+
+  await toolExecuted.promise
+  await runtime.settled()
+
+  const entries = await runtime.durable.commit(
+    (tx) => tx.scanEntries({ conversationId: conversationId(root.thread.id) }, 100),
+    BACKGROUND_CONTEXT
+  )
+  const toolResult = entries.items
+    .flatMap((entry) => entry.model ?? [])
+    .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
+  expect(toolResult).toMatchObject({
+    isError: false,
+    content: expect.arrayContaining([{ type: 'text', text: 'WOKE' }])
+  })
+  expect(harnessRegistry!.snapshot().extension('unrelated.ext')).toBe(unrelated)
 }, 20_000)

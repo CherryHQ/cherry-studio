@@ -458,6 +458,7 @@ export function buildPathRegistry() {
     'external.glm_acp.config': path.join(sysHome, '.config', 'glm-acp-agent'),
     'external.cline.data': path.join(sysHome, '.cline', 'data'),
     'external.kilo.config': path.join(sysHome, '.config', 'kilo'),
+    'external.mimocode.config': path.join(sysHome, '.config', 'mimocode'),
     'external.goose.config': isWin
       ? path.join(sysHome, 'AppData', 'Roaming', 'Block', 'goose', 'config')
       : path.join(sysHome, '.config', 'goose'),
