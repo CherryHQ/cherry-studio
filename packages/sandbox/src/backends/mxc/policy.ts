@@ -53,7 +53,14 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       }
     : { ...spec.command.env }
   const request: ContainerRequest = {
-    containment: { type: windows ? 'processcontainer' : process.platform === 'linux' ? 'bubblewrap' : 'seatbelt' },
+    // Stdio RPC guests use dedicated JSON-RPC pipes and do not need PTY allocation; raw commands may need PTYs.
+    containment: windows
+      ? { type: 'processcontainer' }
+      : process.platform === 'linux'
+        ? { type: 'bubblewrap' }
+        : spec.channel === 'stdio'
+          ? { type: 'seatbelt', config: { nestedPty: false } }
+          : { type: 'seatbelt' },
     command: (windows ? '' : 'exec ') + [spec.command.executable, ...spec.command.args].map(quote).join(' '),
     workingDirectory: spec.command.cwd,
     environment,
@@ -103,8 +110,8 @@ export function compilePolicy(spec: SandboxSpec): { request: ContainerRequest; e
       limitations: [
         ...(windows
           ? [
-              'MXC selects the Windows isolation tier; AppContainer/DACL temporarily changes ACLs on granted paths.',
-              'Windows system resources accessible to AppContainers remain available; grants do not describe every runtime access.',
+              'MXC ProcessContainer requires native BaseContainer (PSEC); legacy AppContainer/host-prep fallbacks are removed.',
+              'Windows system resources accessible to BaseContainer remain available; grants do not describe every runtime access.',
               'Win32k calls are enabled for DLL initialization; clipboard and input injection are requested denied, but UI isolation has not been independently verified.',
               'Explicit denyRead/denyWrite overrides are rejected on Windows because MXC 1.0.0 did not enforce them in native tests.',
               'MXC owns the Windows Job and policy cleanup; detached process-tree cleanup has not been independently certified.'

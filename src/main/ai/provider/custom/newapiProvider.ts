@@ -23,11 +23,12 @@ import {
 import { OpenAIResponsesLanguageModel } from '@ai-sdk/openai/internal'
 import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, RerankingModelV3 } from '@ai-sdk/provider'
 import type { FetchFunction } from '@ai-sdk/provider-utils'
-import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
+import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
 import { applyReasoningModelMaxTokensConversion, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 
 export const NEWAPI_PROVIDER_NAME = 'newapi' as const
+const generateGeminiId = createIdGenerator({ prefix: NEWAPI_PROVIDER_NAME })
 
 export type NewApiEndpointType =
   | 'openai'
@@ -96,7 +97,7 @@ export function createNewApi(options: NewApiProviderSettings = {}): NewApiProvid
       baseURL,
       headers: () => ({ ...headers, 'x-goog-api-key': resolveApiKey() }),
       fetch: customFetch,
-      generateId: () => `${NEWAPI_PROVIDER_NAME}-${Date.now()}`,
+      generateId: generateGeminiId,
       supportedUrls: () => ({})
     })
   }

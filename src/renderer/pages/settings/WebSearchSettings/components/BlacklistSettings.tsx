@@ -3,21 +3,17 @@ import type { FC } from 'react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Textarea } from '@cherrystudio/ui'
-import { SettingGroup, SettingSubtitle } from '@renderer/components/SettingsPrimitives'
-import { useTheme } from '@renderer/hooks/useTheme'
+import { Alert, Button, HelpTooltip, Textarea } from '@cherrystudio/ui'
+import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useWebSearchSettings } from '@renderer/hooks/useWebSearch'
+import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 
 import { useWebSearchPersist } from '../hooks/useWebSearchPersist'
 import { parseWebSearchBlacklistInput } from '../utils/webSearchBlacklist'
 
-interface Props {
-  variant?: 'card' | 'plain'
-}
-
-const BlacklistSettings: FC<Props> = ({ variant = 'card' }) => {
-  const { theme } = useTheme()
+const BlacklistSettings: FC = () => {
   const { t } = useTranslation()
   const [invalidEntries, setInvalidEntries] = useState<string[]>([])
   const { excludeDomains, setExcludeDomains } = useWebSearchSettings()
@@ -55,17 +51,20 @@ const BlacklistSettings: FC<Props> = ({ variant = 'card' }) => {
   }
 
   return (
-    <SettingGroup theme={theme} variant={variant}>
-      <div className="flex min-h-6 items-center">
-        <SettingSubtitle>{t('settings.tool.websearch.blacklist')}</SettingSubtitle>
-      </div>
-      <div className="relative mt-2.5">
+    <SettingRow className="items-start">
+      <SettingRowTitle className="min-h-8">
+        {t('settings.tool.websearch.blacklist')}
+        <HelpTooltip
+          content={<span className="whitespace-pre-line">{t('settings.tool.websearch.blacklist_tooltip')}</span>}
+        />
+      </SettingRowTitle>
+      <div className={cn(settingsControlClasses.inlineText, 'ml-auto flex flex-col items-end gap-2')}>
         <Textarea.Input
           aria-label={t('settings.tool.websearch.blacklist')}
           value={blacklistInput}
           onChange={(e) => setBlacklistInput(e.target.value)}
-          placeholder={t('settings.tool.websearch.blacklist_tooltip')}
-          className="max-h-32 min-h-20 rounded-lg pr-20 text-sm leading-5 shadow-none"
+          placeholder="*://*.example.com/*"
+          className="max-h-32 min-h-20 text-left text-sm leading-5 shadow-none"
           rows={3}
         />
         {blacklistDirty && (
@@ -73,7 +72,7 @@ const BlacklistSettings: FC<Props> = ({ variant = 'card' }) => {
             type="button"
             size="sm"
             variant="outline"
-            className="absolute right-2 bottom-2 h-7 px-2.5"
+            className="h-8"
             onClick={() => void updateManualBlacklist(blacklistInput)}>
             {t('common.save')}
           </Button>
@@ -88,7 +87,7 @@ const BlacklistSettings: FC<Props> = ({ variant = 'card' }) => {
           type="error"
         />
       )}
-    </SettingGroup>
+    </SettingRow>
   )
 }
 export default BlacklistSettings

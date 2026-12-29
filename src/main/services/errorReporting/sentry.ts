@@ -1,10 +1,11 @@
 import * as Sentry from '@sentry/electron/main'
+import { app } from 'electron'
 
 import { application } from '@application'
 import { getClientId } from '@main/utils/systemInfo'
 import { getSentryBuildContext, getSentryLogContext, sanitizeSentryEvent } from '@shared/utils/sentry'
 
-import { dependencies, name, version } from '../../../../package.json'
+import { dependencies, name } from '../../../../package.json'
 
 const SENTRY_DSN = 'https://194ceab3bd44e686bd3ebda9de3c20fd@o4509184559218688.ingest.us.sentry.io/4509184569442304'
 
@@ -37,6 +38,7 @@ function consentGranted(): boolean {
 
 export function initSentry(): void {
   if (import.meta.env.DEV) return
+  const version = app.getVersion()
   const buildContext = getSentryBuildContext(name, version, __APP_EDITION__)
 
   Sentry.init({

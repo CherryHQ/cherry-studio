@@ -70,7 +70,7 @@ export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, ho
   if (handlers['session/set_config_option'])
     app.onRequest(methods.agent.session.setConfigOption, handlers['session/set_config_option'])
   const peer = app.connect(ndJsonStream(incoming.writable, outgoing.readable))
-  const runtime = createAcpRuntime({
+  const options: AcpRuntimeOptions = {
     backendId: runtimeId<'backend'>('fixture'),
     connect: async () => ({
       stream: ndJsonStream(outgoing.writable, incoming.readable),
@@ -82,8 +82,10 @@ export function fixture(handlers: Partial<AgentRequestHandlersByMethod> = {}, ho
     loadConfiguration: async () => configuration,
     report: (error) => errors.push(error),
     ...host
-  })
+  }
+  const runtime = createAcpRuntime(options)
   return {
+    options,
     runtime,
     peer,
     cancelled,

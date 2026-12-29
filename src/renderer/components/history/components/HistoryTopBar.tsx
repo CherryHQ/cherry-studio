@@ -88,7 +88,7 @@ const HistoryTopBar = ({
 
   return (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-2 bg-card px-2">
+      <div className="flex h-11 shrink-0 items-center gap-2 px-2">
         {toolbarLeading ? <div className="flex shrink-0 items-center">{toolbarLeading}</div> : null}
 
         <div className="w-[220px] max-w-[38vw] [&_[data-slot=input-group-control]]:h-8 [&_[data-slot=input-group]]:h-8">
@@ -198,6 +198,7 @@ const HistoryTopBar = ({
               selectedId={moveTargetId}
               onSelect={setMoveTargetId}
               placeholder={t('history.records.bulkMoveTopics.placeholder')}
+              listboxLabel={t('history.records.bulkMoveTopics.target')}
               emptyText={t('history.records.bulkMoveTopics.empty')}
               triggerClassName="h-8 rounded-md border-border-subtle bg-card text-xs shadow-none"
               renderSelected={(target) => <HistoryBulkMoveTargetLabel target={target} />}

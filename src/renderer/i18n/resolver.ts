@@ -95,7 +95,8 @@ const doInit = async (): Promise<void> => {
 
   await i18n
     .use(
-      resourcesToBackend((language: string) => {
+      resourcesToBackend((language: string, namespace: string) => {
+        if (namespace !== 'translation') return Promise.resolve({})
         const loader = localeLoaders[language as LanguageVarious]
         return loader ? loader() : Promise.reject(new Error(`No locale pack for "${language}"`))
       })

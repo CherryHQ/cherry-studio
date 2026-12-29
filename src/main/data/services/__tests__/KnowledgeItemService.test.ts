@@ -353,8 +353,10 @@ describe('KnowledgeItemService', () => {
       )
     })
 
-    it('handles a selection larger than half the SQLite bound-variable limit', async () => {
-      const selectedIds = Array.from({ length: 17_000 }, (_, index) => `bulk-note-${index}`)
+    it('returns all 32,767 selected roots in input order', async () => {
+      const selectedIds = Array.from({ length: 32_767 }, (_, index) =>
+        itemId((32_767 - index).toString(16).padStart(4, '0'))
+      )
       for (let start = 0; start < selectedIds.length; start += 500) {
         await dbh.db.insert(knowledgeItemTable).values(
           selectedIds.slice(start, start + 500).map((id) => ({
@@ -816,6 +818,17 @@ describe('KnowledgeItemService', () => {
   })
 
   describe('getSubtreeItems', () => {
+    it('deduplicates overlapping subtrees and excludes both supplied roots among 32,767 IDs', async () => {
+      await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
+      await seedItem({ id: DIR_CHILD_ID, groupId: DIR_ROOT_ID, type: 'directory', data: { source: '/root/child' } })
+      await seedItem({ id: NOTE_GRANDCHILD_ID, groupId: DIR_CHILD_ID })
+      const roots = [DIR_ROOT_ID, ...Array.from({ length: 32_765 }, (_, index) => `missing-${index}`), DIR_CHILD_ID]
+
+      const all = service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots, { includeRoots: true })
+      expect(all.map((item) => item.id).sort()).toEqual([DIR_ROOT_ID, DIR_CHILD_ID, NOTE_GRANDCHILD_ID].sort())
+      expect(service.getSubtreeItems(KNOWLEDGE_BASE_ID, roots).map((item) => item.id)).toEqual([NOTE_GRANDCHILD_ID])
+    })
+
     it('returns only leaf knowledge items in the requested subtrees when leafOnly is true', async () => {
       await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/root' } })
       await seedItem({
@@ -1259,6 +1272,20 @@ describe('KnowledgeItemService', () => {
 
       const remaining = await dbh.db.select().from(knowledgeItemTable).orderBy(knowledgeItemTable.id)
       expect(remaining.map((r) => r.id)).toEqual([OTHER_ITEM_ID])
+    })
+
+    it('deletes only matching items in the requested base among 32,766 IDs', async () => {
+      const base = dbh.db.select().from(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, KNOWLEDGE_BASE_ID)).get()!
+      await dbh.db.insert(knowledgeBaseTable).values({ ...base, id: 'kb-2', orderKey: 'a1', name: 'KB 2' })
+      await seedItem({ id: OTHER_ITEM_ID, baseId: 'kb-2' })
+      await seedItem({ id: NOTE_1_ID })
+      await seedItem({ id: NOTE_ROOT_ID })
+      const ids = [OTHER_ITEM_ID, ...Array.from({ length: 32_764 }, (_, index) => `missing-${index}`), NOTE_ROOT_ID]
+
+      service.deleteItemsByIds(KNOWLEDGE_BASE_ID, ids)
+
+      const remaining = await dbh.db.select({ id: knowledgeItemTable.id }).from(knowledgeItemTable)
+      expect(remaining.map((row) => row.id).sort()).toEqual([NOTE_1_ID, OTHER_ITEM_ID].sort())
     })
 
     it('deletes descendants while keeping the requested root items', async () => {
@@ -1837,6 +1864,64 @@ describe('KnowledgeItemService', () => {
       // rolled back together with the INSERT.
       expect(service.getItemsByBaseId(KNOWLEDGE_BASE_ID)).toHaveLength(before)
       await expect(getItemRow(DIR_ROOT_ID)).resolves.toMatchObject({ status: 'completed', error: null })
+    })
+  })
+
+  describe('malformed JSON data resilience', () => {
+    function corruptItemData(id: string, rawData: string) {
+      dbh.sqlite.prepare('UPDATE knowledge_item SET data = ? WHERE id = ?').run(rawData, id)
+    }
+
+    it('list skips rows with malformed JSON data and returns healthy items with accurate total', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'healthy', content: 'ok' } })
+      await seedItem({ id: ITEM_2_ID, data: { source: 'broken', content: 'bad' } })
+      corruptItemData(ITEM_2_ID, '{truncated')
+
+      const result = service.list(KNOWLEDGE_BASE_ID, { limit: 1 })
+
+      expect(result.items.map((item) => item.id)).toEqual([ITEM_1_ID])
+      expect(result.total).toBe(1)
+      expect(result.nextCursor).toBeUndefined()
+    })
+
+    it('list sorted by name tolerates malformed JSON in knowledge_item_name', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'beta', content: 'b' } })
+      await seedItem({ id: NOTE_1_ID, data: { source: 'alpha', content: 'a' } })
+      await seedItem({ id: ITEM_2_ID, data: { source: 'broken', content: 'x' } })
+      corruptItemData(ITEM_2_ID, '')
+
+      const result = service.list(KNOWLEDGE_BASE_ID, { limit: 1, sortBy: 'name', sortOrder: 'asc' })
+
+      expect(result.items.map((item) => item.id)).toEqual([NOTE_1_ID])
+      expect(result.total).toBe(2)
+      expect(result.nextCursor).toBeDefined()
+    })
+
+    it.each(['', '{truncated', 'null'])(
+      'complete-membership reads throw instead of omitting an unreadable row (data = %j)',
+      async (rawData) => {
+        await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/docs' }, status: 'completed' })
+        await seedItem({ id: CHILD_A_ID, groupId: DIR_ROOT_ID, data: { source: 'ok', content: 'ok' } })
+        await seedItem({ id: CHILD_B_ID, groupId: DIR_ROOT_ID, data: { source: 'bad', content: 'bad' } })
+        await seedItem({ id: ITEM_1_ID, data: { source: 'root', content: 'root' } })
+        corruptItemData(CHILD_B_ID, rawData)
+        corruptItemData(ITEM_1_ID, rawData)
+
+        expect(() => service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })).toThrow()
+        expect(() => service.getItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+        expect(() => service.getRootItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+      }
+    )
+
+    it('delete physically removes a row with malformed JSON data', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'broken', content: 'bad' } })
+      corruptItemData(ITEM_1_ID, '')
+
+      expect(() => service.delete(ITEM_1_ID)).not.toThrow()
+      const row = dbh.sqlite.prepare('SELECT count(*) AS count FROM knowledge_item WHERE id = ?').get(ITEM_1_ID) as {
+        count: number
+      }
+      expect(row.count).toBe(0)
     })
   })
 })

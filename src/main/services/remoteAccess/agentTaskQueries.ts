@@ -110,8 +110,7 @@ export function listTasks(params: AgentParams<'agent.tasks.list'>): AgentResult<
   }, params.limit)
 }
 
-export function getTask(taskId: string): TaskDetail {
-  const task = taskById(taskId)
+function toTaskDetail(task: ScheduledTaskEntity): TaskDetail {
   return {
     ...toTaskSummary(task),
     prompt: contentOf(promptId(task), revisionOf(task.updatedAt), task.prompt),
@@ -121,6 +120,10 @@ export function getTask(taskId: string): TaskDetail {
   }
 }
 
+export function getTask(taskId: string): TaskDetail {
+  return toTaskDetail(taskById(taskId))
+}
+
 function toTaskRun(run: TaskRunRecord): TaskRun {
   const common = {
     runId: run.id,
@@ -128,31 +131,30 @@ function toTaskRun(run: TaskRunRecord): TaskRun {
     createdAt: run.createdAt,
     scheduledAt: run.scheduledAt,
     summary:
-      run.summary
+      (run.summary ?? (run.status === 'skipped' || run.status === 'coalesced' ? run.reason : null))
         ?.slice(0, 200)
         .replace(/[\uD800-\uDBFF]$/, '')
         .toWellFormed() ?? null,
     resultLocation: toResultLocation(run.resultLocation)
   }
   const terminal = { ...common, startedAt: run.startedAt, finishedAt: run.finishedAt }
+  // The published schema predates the audit statuses; map each onto the nearest published one.
   switch (run.status) {
-    case 'pending':
-    case 'delayed':
+    case 'queued':
       return { ...common, status: 'queued', startedAt: null, cancelRequested: run.cancelRequested }
     case 'running':
       return { ...common, status: 'running', startedAt: run.startedAt, cancelRequested: run.cancelRequested }
     case 'completed':
-      return { ...terminal, status: 'completed', outcome: run.outcome }
+      return { ...terminal, status: 'completed', outcome: 'executed' }
+    case 'skipped':
+    case 'coalesced':
+      return { ...terminal, status: 'completed', outcome: 'skipped' }
     case 'failed':
+    case 'interrupted':
       return {
         ...terminal,
         status: 'failed',
-        failure: toExecutionFailure({
-          name: null,
-          stack: null,
-          message: run.error?.message ?? null,
-          isRetryable: run.error?.retryable ?? false
-        })
+        failure: toExecutionFailure({ name: null, stack: null, message: run.reason, isRetryable: run.retryable })
       }
     case 'cancelled':
       return { ...terminal, status: 'cancelled' }

@@ -1,15 +1,22 @@
 import { net } from 'electron'
 import { valid as semverValid } from 'semver'
 
+import { CHINA_NPM_REGISTRY, OFFICIAL_NPM_REGISTRY } from '@main/utils/packageRegistry'
+
 const PACKAGE_NAME = '@anthropic-ai/claude-code-win32-arm64'
 
-export function claudeNpmRegistries(registry = 'https://registry.npmjs.org'): string[] {
+export function claudeNpmRegistries(registry = OFFICIAL_NPM_REGISTRY): string[] {
   const base = registry.replace(/\/+$/, '')
-  if (base === 'https://registry.npmmirror.com') return [base, 'https://registry.npmjs.org']
-  if (base === 'https://registry.npmjs.org') return [base, 'https://registry.npmmirror.com']
+  if (base === CHINA_NPM_REGISTRY) return [base, OFFICIAL_NPM_REGISTRY]
+  if (base === OFFICIAL_NPM_REGISTRY) return [base, CHINA_NPM_REGISTRY]
   return [base]
 }
 
+/**
+ * @quirk mise-windows-arm64-claude-archive: Resolve @anthropic-ai/claude-code-win32-arm64 tarball URL+SHA-512 for mise HTTP backend on Windows ARM64
+ * @why Bundled mise 2026.7.14 omits the Windows ARM64 override and its npm installer generates a shim that runs Node on claude.exe (ERR_UNKNOWN_FILE_EXTENSION)
+ * @revisit Remove once bundled mise ships native win32-arm64 Claude binary resolution without broken npm Node shims
+ */
 export async function resolveClaudeNpmPackage(
   registry: string,
   requested: string

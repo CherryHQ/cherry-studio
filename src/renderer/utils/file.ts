@@ -2,6 +2,8 @@ import mime from 'mime'
 
 import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
+import { isWin } from '@renderer/utils/platform'
+import { uuid } from '@renderer/utils/uuid'
 import { AbsoluteFilePathSchema, FILE_TYPE, type FileType } from '@shared/types/file'
 import { audioExts, createFilePathHandle, documentExts, imageExts, textExts, videoExts } from '@shared/utils/file'
 
@@ -45,17 +47,31 @@ export function removeFileExtension(filePath: string): string {
 }
 
 export function formatFileSize(bytes: number | null | undefined): string {
+  return formatBinarySize(bytes, ['KB', 'MB', 'GB', 'TB'])
+}
+
+export function formatAttachmentFileSize(bytes: number | null | undefined, locale = 'en-US'): string {
+  const label = formatBinarySize(bytes, ['KiB', 'MiB', 'GiB', 'TiB'], locale)
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 1024) return label
+
+  return `${label} (${bytes.toLocaleString(locale)} B)`
+}
+
+function formatBinarySize(bytes: number | null | undefined, units: string[], locale?: string): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—'
   if (bytes < 1024) return `${bytes} B`
 
-  const units = ['KB', 'MB', 'GB', 'TB'] as const
   let value = bytes / 1024
   let unitIndex = 0
   while (Math.round(value) >= 1024 && unitIndex < units.length - 1) {
     value /= 1024
     unitIndex += 1
   }
-  return `${value >= 10 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`
+  const digits = value >= 10 ? 0 : 1
+  const amount = locale
+    ? value.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })
+    : value.toFixed(digits)
+  return `${amount} ${units[unitIndex]}`
 }
 
 /**
@@ -120,6 +136,38 @@ export async function isSupportedFile(filePath: string, supportExts: Set<string>
   } catch (error) {
     return false
   }
+}
+
+/**
+ * Describe the file at `filePath` in the legacy `FileMetadata` shape under a fresh id.
+ * Resolves `null` when the path is not absolute or nothing readable is there.
+ */
+export async function getFileMetadataByPath(filePath: string): Promise<FileMetadata | null> {
+  const absolutePath = AbsoluteFilePathSchema.safeParse(filePath)
+  if (!absolutePath.success) return null
+  const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(absolutePath.data))
+  if (!metadata) return null
+
+  // A backslash is an ordinary file name character outside Windows.
+  const separatorIndex = Math.max(filePath.lastIndexOf('/'), isWin ? filePath.lastIndexOf('\\') : -1)
+  const name = filePath.slice(separatorIndex + 1)
+  const dotIndex = name.lastIndexOf('.')
+  return {
+    id: uuid(),
+    origin_name: name,
+    name,
+    path: filePath,
+    created_at: new Date(metadata.createdAt).toISOString(),
+    size: metadata.size,
+    ext: dotIndex > 0 ? name.slice(dotIndex) : '',
+    type: metadata.kind === 'file' ? metadata.type : FILE_TYPE.OTHER,
+    count: 1
+  }
+}
+
+/** Read a file as text. `detectEncoding` decodes files that are not UTF-8 (GBK, UTF-16, …). */
+export async function readTextFile(filePath: string, options?: { detectEncoding?: boolean }): Promise<string> {
+  return ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath), ...options })
 }
 
 export async function isTextFile(filePath: string): Promise<boolean> {

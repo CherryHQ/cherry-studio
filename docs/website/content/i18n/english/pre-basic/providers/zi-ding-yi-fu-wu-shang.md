@@ -86,6 +86,62 @@ vLLM is a fast and easy-to-use LLM inference library similar to Ollama. Here are
     *   **Model Management:** Add the name of the model you loaded in vLLM. In the example of running `python -m vllm.entrypoints.openai.api_server --model gpt2` above, you should enter `gpt2` here.
 5.  **Start Conversation:** Now, you can select the vLLM provider and the `gpt2` model in Cherry Studio to start a conversation with your vLLM-powered LLM!
 
+## Using FreeAITokens as a Custom AI Service Provider
+
+[FreeAITokens](https://github.com/timchosen/freeaitokens) is an open-source (MIT) local gateway that serves the free tiers of many AI providers from one address, using your own keys plus some providers that need no key. It picks a free model for each request and moves to another when one runs out.
+
+1.  **Start FreeAITokens:** Add free provider keys (some providers need none), then start the gateway. Keep it running while you use Cherry Studio. The startup message prints a local token.
+
+    ```sh
+    npx freeaitokens add
+    npx freeaitokens
+    ```
+2.  **Add FreeAITokens Provider in Cherry Studio:**
+    *   Follow the steps described above to add a new custom AI service provider.
+    *   **Provider Name:** `FreeAITokens`
+    *   **API Key:** the local token from the startup message.
+    *   **Endpoint settings → OpenAI:** `http://127.0.0.1:4949/`
+3.  **Add the Model:** Click **Sync models**, or **+**, and add `free`. With this model ID the gateway chooses the model for each request.
+
+{% hint style="warning" %}
+Providers that need no key can be used even after you add keys. Some free tiers may train on prompts and answers (Kilo Gateway, which needs no key, is one), so check the providers' terms before sending anything sensitive.
+{% endhint %}
+
+## Using Inference.net as a Custom AI Service Provider
+
+[Inference.net](https://inference.net/) provides hosted OpenAI-compatible and Anthropic-compatible inference endpoints with automatic prompt caching (cache-read discounts vary by model; see [live pricing](https://inference.net/models/)) and default Zero Data Retention (ZDR) on eligible models.
+
+1.  **Get an API Key:** Create an API key in the [Inference.net dashboard](https://inference.net/).
+2.  **Add Inference.net in Cherry Studio:**
+    *   **Provider Name:** `Inference.net`
+    *   **API Key:** Paste your Inference.net API key.
+    *   **Endpoint settings → OpenAI:** `https://api.inference.net/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.inference.net/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `moonshotai/kimi-k3.1-pro`, `kimi-k3.1-pro-cyber`, `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1017-cyber`, or `glm-5.3`. See the live catalog at [https://inference.net/models.json](https://inference.net/models.json).
+
+## Using Wafer as a Custom AI Service Provider
+
+[Wafer](https://wafer.ai/) provides hosted OpenAI-compatible and Anthropic-compatible inference endpoints for open-weight models.
+
+1.  **Get an API Key:** Sign in at [app.wafer.ai](https://app.wafer.ai/), add credits, and create an API key.
+2.  **Add Wafer in Cherry Studio:**
+    *   **Provider Name:** `Wafer`
+    *   **API Key:** Paste your Wafer API key.
+    *   **Endpoint settings → OpenAI:** `https://pass.wafer.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://pass.wafer.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `GLM-5.3`, `Kimi-K3.1-Pro`, or `DeepSeek-V4.1-Flash`. See the live model list at [https://pass.wafer.ai/v1/models](https://pass.wafer.ai/v1/models) and the [Wafer model documentation](https://docs.wafer.ai/serverless/models).
+
+## Using Router.dog as a Custom AI Service Provider
+
+[Router.dog](https://router.dog/) is a third-party gateway that serves models from several makers through an OpenAI-compatible API.
+
+1.  **Get an API Key:** Sign in at [Router.dog](https://router.dog/) and create a key on the API Keys page.
+2.  **Add Router.dog in Cherry Studio:**
+    *   **Provider Name:** `Router.dog`
+    *   **API Key:** Paste your Router.dog API key.
+    *   **Endpoint settings → OpenAI:** `https://api.router.dog/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gpt-6.2-sol`, `claude-sonnet-5.6`, or `deepseek-v4.1-flash`. See the full model list and prices at [https://router.dog/pricing](https://router.dog/pricing).
+
 ## Using ModelPop AI as a Custom AI Service Provider
 
 [ModelPop AI](https://modelpop.dev/) is a unified multimodal AI API gateway providing OpenAI-compatible (`/v1/chat/completions`, `/v1/images/generations`, `/v1/videos`) and native Anthropic (`/v1/messages`) endpoints under a single pay-as-you-go USD API key, with no gateway media archiving or model training (optional Enterprise ZDR routing & DPA via [ModelPop Enterprise](https://modelpop.dev/enterprise)) and automatic `$0` refunds on failed media tasks (see [live pricing](https://modelpop.dev/pricing)).

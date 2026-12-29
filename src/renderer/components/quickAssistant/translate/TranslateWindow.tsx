@@ -1,13 +1,13 @@
-import { isEmpty } from 'es-toolkit/compat'
 import { ArrowLeftRight } from 'lucide-react'
 import type { FC } from 'react'
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useState, useRef } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
 
 import { ScrollArea } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import LanguageSelect from '@renderer/components/LanguageSelect'
+import { translation, StreamFollow, StreamText, StreamWait } from '@renderer/components/StreamText'
 import { useTranslate } from '@renderer/hooks/translate'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
@@ -18,6 +18,7 @@ interface Props {
 }
 
 const Translate: FC<Props> = ({ text }) => {
+  const viewport = useRef<HTMLDivElement>(null)
   const [result, setResult] = useState('')
   const [targetLanguage, setTargetLanguage] = usePreference('feature.translate.mini_window.target_lang')
   const { translateModel } = useDefaultModel()
@@ -30,9 +31,14 @@ const Translate: FC<Props> = ({ text }) => {
     loggerContext: 'TranslateWindow',
     onResponse: (text, isComplete) => updateSmoothStream(text, isComplete)
   })
-  const { reset: resetSmoothStream, update: updateSmoothStream } = useSmoothStream({
+  const {
+    reset: resetSmoothStream,
+    update: updateSmoothStream,
+    pending
+  } = useSmoothStream({
     onUpdate: setResult,
-    streamDone: !isTranslating
+    streamDone: !isTranslating,
+    unit: 'phrase'
   })
 
   const translateCurrentText = useEffectEvent(() => {
@@ -49,6 +55,7 @@ const Translate: FC<Props> = ({ text }) => {
   }, [text, targetLanguage, translateModel?.id])
 
   useHotkeys('c', () => {
+    if (isTranslating || pending) return
     void navigator.clipboard.writeText(result)
     toast.success(t('message.copy.success'))
   })
@@ -70,13 +77,25 @@ const Translate: FC<Props> = ({ text }) => {
           }}
         />
       </div>
-      <div className="flex w-full flex-1 overflow-hidden">
-        {isEmpty(result) ? (
-          <div className="text-foreground-tertiary italic">{t('translate.output.placeholder')}...</div>
+      <div className="relative flex w-full flex-1 overflow-hidden">
+        {!result.trimStart() ? (
+          isTranslating || pending ? (
+            <StreamWait />
+          ) : (
+            <div className="text-foreground-tertiary italic">{t('translate.output.placeholder')}...</div>
+          )
         ) : (
-          <ScrollArea contentProps={{ className: 'flex flex-col gap-2.5' }} className="flex-1">
-            <div className="w-full whitespace-pre-wrap break-words">{result}</div>
-          </ScrollArea>
+          <>
+            <ScrollArea
+              viewportProps={{ ref: viewport }}
+              contentProps={{ className: 'flex flex-col gap-2.5' }}
+              className="flex-1">
+              <div className="w-full whitespace-pre-wrap break-words">
+                <StreamText source={result} live={isTranslating || pending} settings={translation} paced />
+              </div>
+            </ScrollArea>
+            <StreamFollow viewport={viewport} />
+          </>
         )}
       </div>
     </div>

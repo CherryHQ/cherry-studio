@@ -9,7 +9,7 @@ import type {
   FileProcessingProcessorRegistry
 } from '../types'
 
-const validRegistry = {
+export const validRegistry = {
   tesseract: {
     runtime: 'local',
     isSupported: () => true,
@@ -78,6 +78,11 @@ const validRegistry = {
       }
     }
   },
+  minicpm: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {}
+  },
   mistral: {
     runtime: 'remote',
     isSupported: () => true,
@@ -88,6 +93,7 @@ const validRegistry = {
     isSupported: () => true,
     capabilities: {}
   },
+  jina: { runtime: 'remote', isSupported: () => true, capabilities: {} },
   'open-mineru': {
     runtime: 'remote',
     isSupported: () => true,
@@ -95,12 +101,12 @@ const validRegistry = {
   }
 } satisfies FileProcessingProcessorRegistry
 
-const validImageToTextOutput: FileProcessingHandlerOutput<'image_to_text'> = {
+export const validImageToTextOutput: FileProcessingHandlerOutput<'image_to_text'> = {
   kind: 'text',
   text: 'recognized text'
 }
 
-const validDocumentToMarkdownOutput: FileProcessingHandlerOutput<'document_to_markdown'> = {
+export const validDocumentToMarkdownOutput: FileProcessingHandlerOutput<'document_to_markdown'> = {
   kind: 'markdown',
   markdownContent: '# done'
 }
@@ -136,7 +142,7 @@ const validTypedRemoteContextHandler: FileProcessingCapabilityHandler<'document_
   })
 }
 
-const validTypedRemoteContextRegistry = {
+export const validTypedRemoteContextRegistry = {
   ...validRegistry,
   doc2x: {
     runtime: 'remote',
@@ -153,7 +159,7 @@ const wrongMarkdownOutput = {
 }
 
 // @ts-expect-error - image_to_text handlers must return text output.
-const invalidImageToTextOutput: FileProcessingHandlerOutput<'image_to_text'> = wrongMarkdownOutput
+export const invalidImageToTextOutput: FileProcessingHandlerOutput<'image_to_text'> = wrongMarkdownOutput
 
 const wrongTextOutput = {
   kind: 'text' as const,
@@ -161,11 +167,4 @@ const wrongTextOutput = {
 }
 
 // @ts-expect-error - document_to_markdown handlers must return markdown/file output.
-const invalidDocumentToMarkdownOutput: FileProcessingHandlerOutput<'document_to_markdown'> = wrongTextOutput
-
-void validRegistry
-void validTypedRemoteContextRegistry
-void validImageToTextOutput
-void validDocumentToMarkdownOutput
-void invalidImageToTextOutput
-void invalidDocumentToMarkdownOutput
+export const invalidDocumentToMarkdownOutput: FileProcessingHandlerOutput<'document_to_markdown'> = wrongTextOutput

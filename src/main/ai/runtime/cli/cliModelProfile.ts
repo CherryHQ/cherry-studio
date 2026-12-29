@@ -5,7 +5,7 @@ import { isCollection, parseDocument } from 'yaml'
 import type { AcpJsonModelProfile, AcpYamlModelProfile } from '@cherrystudio/agent-runtime-acp/profile'
 import type { TomlModelProfile } from '@cherrystudio/agent-runtime/cli'
 import { t } from '@main/i18n'
-import type { CliConfigTarget } from '@shared/utils/cliConfig'
+import type { CliConfigTarget } from '@shared/cliConfig'
 
 export type CliModelProfile =
   | AcpJsonModelProfile<CliConfigTarget>

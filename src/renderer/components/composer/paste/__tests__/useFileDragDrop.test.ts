@@ -3,8 +3,8 @@ import type { TFunction } from 'i18next'
 import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
-import { type FileMetadata } from '@renderer/types/file'
 import { anyFileExt } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { FILE_TYPE } from '@shared/types/file'
@@ -22,24 +22,19 @@ const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
 
 const fileApi = {
-  get: vi.fn(),
   getPathForFile: vi.fn()
 }
 const t = ((key: string) => key) as TFunction
 
-function createFileMetadata(path: string): FileMetadata {
-  return {
-    id: 'file-1',
-    name: path.split('/').pop() ?? 'note.md',
-    origin_name: path.split('/').pop() ?? 'note.md',
-    path,
-    size: 12,
-    ext: '.md',
-    type: FILE_TYPE.TEXT,
-    created_at: '',
-    count: 1
-  }
+const fileMetadata = {
+  kind: 'file',
+  type: FILE_TYPE.TEXT,
+  size: 12,
+  createdAt: 0,
+  modifiedAt: 0,
+  mime: 'text/markdown'
 }
+const directoryMetadata = { kind: 'directory', size: 0, createdAt: 0, modifiedAt: 0 }
 
 function createDropEvent(text: string, files: File[] = []) {
   return {
@@ -55,7 +50,6 @@ function createDropEvent(text: string, files: File[] = []) {
 
 describe('useFileDragDrop', () => {
   beforeEach(() => {
-    fileApi.get.mockReset()
     fileApi.getPathForFile.mockReset()
     mocks.request.mockReset()
     vi.mocked(toast.info).mockReset()
@@ -68,6 +62,26 @@ describe('useFileDragDrop', () => {
     })
   })
 
+  it.each([
+    [1, '1 file is not supported'],
+    [2, '2 files are not supported']
+  ])('rejects dropped videos with the correct message for count %i', async (count, message) => {
+    const setFiles = vi.fn()
+    const videos = Array.from({ length: count }, (_, i) => new File([], `clip-${i}.mp4`, { type: 'video/mp4' }))
+    fileApi.getPathForFile.mockImplementation((file: File) => `/tmp/${file.name}`)
+    mocks.request.mockResolvedValue({ ...fileMetadata, type: FILE_TYPE.VIDEO, mime: 'video/mp4' })
+    const { result } = renderHook(() =>
+      useFileDragDrop({ supportedExts: ['.md'], setFiles, enabled: true, t: i18n.getFixedT('en-US') })
+    )
+
+    await act(async () => {
+      await result.current.handleDrop?.(createDropEvent('', videos))
+    })
+
+    expect(setFiles).not.toHaveBeenCalled()
+    expect(toast.info).toHaveBeenCalledWith(message)
+  })
+
   it('extracts a single local path from dropped text', () => {
     expect(getSingleDroppedPathFromText('  /Users/jd/Notes/a.md  ')).toBe('/Users/jd/Notes/a.md')
     expect(getSingleDroppedPathFromText('"file:///Users/jd/Notes/a.md"')).toBe('/Users/jd/Notes/a.md')
@@ -77,15 +91,13 @@ describe('useFileDragDrop', () => {
 
   it('turns a dropped file path text into a composer attachment', async () => {
     const path = '/Users/jd/Notes/a.md'
-    const file = createFileMetadata(path)
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
       files = updater(files)
     })
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
-    mocks.request.mockResolvedValue({ kind: 'file' })
-    fileApi.get.mockResolvedValue(file)
+    mocks.request.mockResolvedValue(fileMetadata)
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -103,7 +115,6 @@ describe('useFileDragDrop', () => {
     })
 
     expect(mocks.request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path })
-    expect(fileApi.get).toHaveBeenCalledWith(path)
     expect(setFiles).toHaveBeenCalledTimes(1)
     expect(files).toEqual([expect.objectContaining({ path, origin_name: 'a.md' })])
     expect(onTextDropped).not.toHaveBeenCalled()
@@ -112,7 +123,6 @@ describe('useFileDragDrop', () => {
 
   it('prefers DataTransfer files over a text path', async () => {
     const path = '/Users/jd/Finder/finder.md'
-    const file = createFileMetadata(path)
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
       files = updater(files)
@@ -121,8 +131,7 @@ describe('useFileDragDrop', () => {
     const onFolderPathDropped = vi.fn()
     const nativeFile = { name: 'finder.md' } as File
     fileApi.getPathForFile.mockReturnValue(path)
-    fileApi.get.mockResolvedValue(file)
-    mocks.request.mockResolvedValue({ kind: 'file' })
+    mocks.request.mockResolvedValue(fileMetadata)
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -148,14 +157,12 @@ describe('useFileDragDrop', () => {
 
   it('turns a DataTransfer directory into a folder token callback', async () => {
     const path = '/Users/jd/Notes/Project Notes'
-    const directory = createFileMetadata(path)
     const setFiles = vi.fn()
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
     const nativeFile = { name: 'Project Notes' } as File
     fileApi.getPathForFile.mockReturnValue(path)
-    fileApi.get.mockResolvedValue(directory)
-    mocks.request.mockResolvedValue({ kind: 'directory' })
+    mocks.request.mockResolvedValue(directoryMetadata)
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -183,8 +190,6 @@ describe('useFileDragDrop', () => {
   it('handles mixed DataTransfer files and directories', async () => {
     const filePath = '/Users/jd/Finder/finder.md'
     const directoryPath = '/Users/jd/Notes/Project Notes'
-    const file = createFileMetadata(filePath)
-    const directory = createFileMetadata(directoryPath)
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
       files = updater(files)
@@ -194,9 +199,8 @@ describe('useFileDragDrop', () => {
     const nativeFile = { name: 'finder.md' } as File
     const nativeDirectory = { name: 'Project Notes' } as File
     fileApi.getPathForFile.mockImplementation((item: File) => (item === nativeFile ? filePath : directoryPath))
-    fileApi.get.mockImplementation((path: string) => Promise.resolve(path === filePath ? file : directory))
     mocks.request.mockImplementation((_route: string, handle: { path: string }) =>
-      Promise.resolve({ kind: handle.path === directoryPath ? 'directory' : 'file' })
+      Promise.resolve(handle.path === directoryPath ? directoryMetadata : fileMetadata)
     )
 
     const { result } = renderHook(() =>
@@ -227,7 +231,7 @@ describe('useFileDragDrop', () => {
     const setFiles = vi.fn()
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
-    mocks.request.mockResolvedValue({ kind: 'directory' })
+    mocks.request.mockResolvedValue(directoryMetadata)
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -281,8 +285,7 @@ describe('useFileDragDrop', () => {
     const setFiles = vi.fn()
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
-    mocks.request.mockResolvedValue({ kind: 'file' })
-    fileApi.get.mockResolvedValue(null)
+    mocks.request.mockResolvedValue(null)
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -300,7 +303,6 @@ describe('useFileDragDrop', () => {
     })
 
     expect(mocks.request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path })
-    expect(fileApi.get).toHaveBeenCalledWith(path)
     expect(onTextDropped).toHaveBeenCalledWith(path)
     expect(onFolderPathDropped).not.toHaveBeenCalled()
     expect(setFiles).not.toHaveBeenCalled()
@@ -313,8 +315,7 @@ describe('useFileDragDrop', () => {
     const setFiles = vi.fn()
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
-    mocks.request.mockResolvedValue({ kind: 'file' })
-    fileApi.get.mockResolvedValue({ ...createFileMetadata(path), ext: '.bin' })
+    mocks.request.mockResolvedValue({ ...fileMetadata, type: FILE_TYPE.OTHER })
 
     const { result } = renderHook(() =>
       useFileDragDrop({
@@ -332,7 +333,6 @@ describe('useFileDragDrop', () => {
     })
 
     expect(mocks.request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path })
-    expect(fileApi.get).toHaveBeenCalledWith(path)
     expect(toast.info).toHaveBeenCalledWith('chat.input.file_not_supported')
     expect(toast.error).not.toHaveBeenCalled()
     expect(onTextDropped).not.toHaveBeenCalled()
@@ -344,15 +344,13 @@ describe('useFileDragDrop', () => {
     // The agent composer's shape: it only ever hands the path to the agent, so a
     // format no modality catalog lists must still attach instead of being refused.
     const path = '/Users/jd/Models/weights.onnx'
-    const file = { ...createFileMetadata(path), ext: '.onnx' }
     let files: ComposerAttachment[] = []
     const setFiles = vi.fn((updater: (prevFiles: ComposerAttachment[]) => ComposerAttachment[]) => {
       files = updater(files)
     })
     const onTextDropped = vi.fn()
     const onFolderPathDropped = vi.fn()
-    mocks.request.mockResolvedValue({ kind: 'file', type: FILE_TYPE.OTHER })
-    fileApi.get.mockResolvedValue(file)
+    mocks.request.mockResolvedValue({ ...fileMetadata, type: FILE_TYPE.OTHER })
 
     const { result } = renderHook(() =>
       useFileDragDrop({

@@ -1,7 +1,15 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { clampImageForModel, cropPng, transcodeToEntityWebp } from '../image'
+import {
+  clampImageForModel,
+  compactHistoricalImage,
+  cropPng,
+  fitImageToWireBudget,
+  reencodeAsJpeg,
+  reencodeImageSameDimensions,
+  transcodeToEntityWebp
+} from '../image'
 
 /** A valid 1×1 PNG. */
 const PNG_1X1 = Buffer.from(
@@ -78,5 +86,100 @@ describe('cropPng', () => {
     // Pins the contract so nobody adds a silent clamp here: callers compute the
     // region from a scaled selection, and a clamp would hide their coordinate bug.
     await expect(cropPng(await makeTwoTonePng(), { x: 30, y: 0, width: 20, height: 20 })).rejects.toThrow()
+  })
+})
+
+describe('reencodeAsJpeg', () => {
+  it('keeps the pixel dimensions and flattens transparency onto white', async () => {
+    const transparent = await sharp({
+      create: { width: 30, height: 12, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+    })
+      .png()
+      .toBuffer()
+
+    const out = await reencodeAsJpeg(transparent)
+
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height, info.channels]).toEqual([30, 12, 3])
+    expect(Math.min(...data)).toBeGreaterThan(250)
+  })
+
+  it('applies EXIF orientation to the pixels so the photo is not shown rotated', async () => {
+    // 40×20 two-tone PNG stored with orientation 6: viewers show it 20×40, red on top.
+    const rotated = await sharp(await makeTwoTonePng())
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer()
+
+    const out = await reencodeAsJpeg(rotated)
+
+    const meta = await sharp(out).metadata()
+    expect([meta.width, meta.height, meta.orientation]).toEqual([20, 40, undefined])
+    const { data } = await sharp(out)
+      .extract({ left: 10, top: 5, width: 1, height: 1 })
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    expect(data[0]).toBeGreaterThan(200)
+    expect(data[2]).toBeLessThan(60)
+  })
+
+  it('throws on undecodable input', async () => {
+    await expect(reencodeAsJpeg(new Uint8Array([1, 2, 3]))).rejects.toThrow()
+  })
+})
+
+describe('animated image guards (Finding #11)', () => {
+  it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
+    const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
+      .png()
+      .toBuffer()
+    const frame2 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#0000ffff' } })
+      .png()
+      .toBuffer()
+    const animated = await sharp([frame1, frame2], { join: { animated: true } })
+      .webp()
+      .toBuffer()
+    const meta = await sharp(animated, { pages: -1 }).metadata()
+    expect(meta.pages).toBe(2)
+
+    await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
+    await expect(compactHistoricalImage(animated)).resolves.toBeNull()
+    await expect(fitImageToWireBudget(animated, 64 * 1024)).resolves.toBeNull()
+  })
+})
+
+describe('fitImageToWireBudget', () => {
+  it('skips duplicate effective maxEdge/quality rungs when the source image is smaller than upper ladder edges', async () => {
+    const width = 900
+    const height = 600
+    const raw = Buffer.alloc(width * height * 3)
+    let seed = 98765
+    for (let i = 0; i < raw.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      raw[i] = seed & 0xff
+    }
+    const denseSmallPng = await sharp(raw, { raw: { width, height, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+
+    let resizeCalls = 0
+    const origResize = sharp.prototype.resize
+    sharp.prototype.resize = function (...args: Parameters<typeof origResize>) {
+      resizeCalls++
+      return origResize.apply(this, args)
+    }
+    try {
+      // Impossible 1-byte target forces traversal of every unique ladder rung.
+      // For a 900x600 image, the 8-rung ladder collapses to 5 unique `(min(maxEdge, 900), quality)` pairs:
+      // (900,75), (900,60), (900,50), (768,50), (512,45).
+      const fitted = await fitImageToWireBudget(denseSmallPng, 1)
+      expect(fitted).not.toBeNull()
+      expect(fitted?.mimeType).toBe('image/jpeg')
+      expect(resizeCalls).toBe(5)
+      const meta = await sharp(fitted!.data).metadata()
+      expect(meta.width).toBe(512)
+    } finally {
+      sharp.prototype.resize = origResize
+    }
   })
 })

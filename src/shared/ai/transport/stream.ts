@@ -8,6 +8,8 @@ import type { AbsoluteFilePath, FileType } from '../../types/file'
 import type { ExecutionId } from '../executionIdentity'
 
 export const aiStreamAdmissionReasons = {
+  AGENT_MODEL_DISABLED: 'AGENT_MODEL_DISABLED',
+  AGENT_PROVIDER_DISABLED: 'AGENT_PROVIDER_DISABLED',
   SINGLE_MODEL_REQUIRED: 'SINGLE_MODEL_REQUIRED',
   TARGET_NOT_IN_LIVE_GROUP: 'TARGET_NOT_IN_LIVE_GROUP',
   MODEL_ALREADY_IN_LIVE_GROUP: 'MODEL_ALREADY_IN_LIVE_GROUP',
@@ -35,6 +37,8 @@ export interface AiChatRequestBody extends AssistantTurnOptions {
   files?: Array<{ id: string; name: string; type: string; size: number; url: string }>
   /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
   followUp?: boolean
+  /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+  oneShot?: boolean
 }
 
 // ── Push payloads (Main → Renderer) ─────────────────────────────────
@@ -107,6 +111,8 @@ export interface ComposerQueuedAttachment {
   size: number
   type: FileType
   composerFileKind?: 'pasted-text'
+  /** Pre-published internal file part (e.g. from remote upload intake); reused verbatim at dispatch. */
+  prePublishedPart?: Extract<CherryMessagePart, { type: 'file' }>
 }
 
 export interface ComposerQueuedMessagePayload {
@@ -116,8 +122,10 @@ export interface ComposerQueuedMessagePayload {
   attachments?: ComposerQueuedAttachment[]
   /** Models selected by the composer model selector for this queued draft. */
   mentionedModels?: UniqueModelId[]
-  /** Canonical reasoning selection captured with this queued draft. */
+  /** Effective reasoning effort captured for this queued request. */
   reasoningEffort?: ReasoningEffortOption
+  /** Original composer choice, retained separately so edit-restore does not persist a resolved default. */
+  reasoningEffortSelection?: ReasoningEffortOption
   /** Canonical provider request tier captured with this queued draft. */
   serviceTier?: ServiceTierSelection
   /** Whether this queued draft requests Fast processing. */
@@ -231,6 +239,8 @@ export type AiStreamOpenRequest = {
       fastMode?: boolean
       /** Agent sessions: a busy session answers this input after its current work instead of steering it. */
       followUp?: boolean
+      /** Temporary chats: the window shows this reply but cannot send another message, so inline UI is not offered. */
+      oneShot?: boolean
       /** Agent sessions: replace this paused user input when the new attempt is saved. */
       resendUnsentMessageId?: string
     }

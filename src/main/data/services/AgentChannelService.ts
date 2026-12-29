@@ -115,10 +115,13 @@ export class AgentChannelService {
     return this.rowToEntity(row)
   }
 
-  getChannel(id: string): AgentChannelEntity | null {
-    const database = application.get('DbService').getDb()
-    const result = database.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
+  getChannelTx(tx: DbOrTx, id: string): AgentChannelEntity | null {
+    const result = tx.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
     return result[0] ? this.rowToEntity(result[0]) : null
+  }
+
+  getChannel(id: string): AgentChannelEntity | null {
+    return this.getChannelTx(application.get('DbService').getDb(), id)
   }
 
   findBySessionId(sessionId: string): AgentChannelEntity | null {
@@ -127,10 +130,21 @@ export class AgentChannelService {
       .select({ channel: channelsTable })
       .from(channelSessionsTable)
       .innerJoin(channelsTable, eq(channelSessionsTable.channelId, channelsTable.id))
-      .where(eq(channelSessionsTable.sessionId, sessionId))
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
       .limit(1)
       .all()
     return result[0] ? this.rowToEntity(result[0].channel) : null
+  }
+
+  /** Deactivate active channel session bindings for a reassigned session and return affected channel IDs. */
+  deactivateSessionTx(tx: DbOrTx, sessionId: string): string[] {
+    const rows = tx
+      .update(channelSessionsTable)
+      .set({ isActive: false })
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
+      .returning({ channelId: channelSessionsTable.channelId })
+      .all()
+    return [...new Set(rows.map((row) => row.channelId))]
   }
 
   getActiveSessionId(channelId: string, conversationId: string): string | null {
@@ -295,6 +309,7 @@ export class AgentChannelService {
     const result = database.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
     if (result.length > 0) {
       logger.info('Channel deleted', { channelId: id })
+      notifyDataApiDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
       this.notifyReadModelChange(id, 'membership')
     }
     return result.length > 0
@@ -358,6 +373,32 @@ export class AgentChannelService {
     const database = application.get('DbService').getDb()
     database.delete(channelTaskSubscriptionsTable).where(eq(channelTaskSubscriptionsTable.channelId, channelId)).run()
     logger.info('Channel task subscriptions cleared', { channelId })
+  }
+
+  getSubscribedChannelIdsByTaskIdsTx(tx: DbOrTx, taskIds: readonly string[]): Map<string, string[]> {
+    const result = new Map<string, string[]>()
+    const uniqueIds = [...new Set(taskIds)]
+    if (uniqueIds.length === 0) return result
+    for (let i = 0; i < uniqueIds.length; i += 500) {
+      const rows = tx
+        .select({
+          taskId: channelTaskSubscriptionsTable.taskId,
+          channelId: channelTaskSubscriptionsTable.channelId
+        })
+        .from(channelTaskSubscriptionsTable)
+        .where(inArray(channelTaskSubscriptionsTable.taskId, uniqueIds.slice(i, i + 500)))
+        .all()
+      for (const row of rows) {
+        const list = result.get(row.taskId)
+        if (list) list.push(row.channelId)
+        else result.set(row.taskId, [row.channelId])
+      }
+    }
+    return result
+  }
+
+  getSubscribedChannelIdsByTaskIds(taskIds: readonly string[]): Map<string, string[]> {
+    return this.getSubscribedChannelIdsByTaskIdsTx(application.get('DbService').getDb(), taskIds)
   }
 
   getSubscribedChannels(taskId: string): AgentChannelEntity[] {

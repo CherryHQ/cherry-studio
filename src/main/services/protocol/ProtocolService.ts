@@ -14,7 +14,7 @@ import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
-import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -41,8 +41,11 @@ export class ProtocolService extends BaseService {
 
   private readonly handleActivation = () => {
     const panel = application.startupPanel
-    if (panel) focusNativeWindow(panel)
-    else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
+    if (panel) {
+      focusNativeWindow(panel)
+      // Record pre-ready activation so a tray launch opens Main after dismissing the panel.
+      if (!this.areServicesReady) this.pendingActivation = true
+    } else if (this.areServicesReady) application.get('MainWindowService').showMainWindow()
     else this.pendingActivation = true
   }
 
@@ -253,7 +256,7 @@ export class ProtocolService extends BaseService {
     const requestId = randomUUID()
     this.pendingMcpInstallRequests.push({ requestId, servers })
     logger.debug('Prepared MCP protocol install preview', { count: servers.length })
-    openSettingsInMainWindow(`/settings/mcp/servers?protocolInstallRequestId=${requestId}`)
+    openRouteInMainWindow(`/app/marketplace/mcp?protocolInstallRequestId=${requestId}`)
   }
 
   private handleArgvForUrl(args: string[]) {

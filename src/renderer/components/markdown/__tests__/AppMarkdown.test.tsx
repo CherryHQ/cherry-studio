@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Components } from '@cherrystudio/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
+import { StreamStartContext, StreamText } from '@renderer/components/StreamText'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -20,6 +21,54 @@ const components: Partial<Components> = {
 }
 
 describe('AppMarkdown', () => {
+  it('keeps the chat wait through an empty Markdown heading until the first word renders', async () => {
+    const started = vi.fn()
+    const answer = (source: string) => (
+      <StreamStartContext value={started}>
+        <StreamText live markdown source={source}>
+          {(shown, busy) => <AppMarkdown isStreaming={busy}>{shown}</AppMarkdown>}
+        </StreamText>
+      </StreamStartContext>
+    )
+    const view = render(answer('# Hello'), { wrapper: CodeStyleProvider })
+    expect(await screen.findByRole('heading')).toBeEmptyDOMElement()
+    expect(started).not.toHaveBeenCalled()
+    view.rerender(answer('# Hello '))
+    expect(await screen.findByRole('heading', { name: 'Hello' })).toBeInTheDocument()
+    await waitFor(() => expect(started).toHaveBeenCalledOnce())
+  })
+
+  it('preserves literal emphasis markers after a fence-like line inside streamed code', () => {
+    render(
+      <AppMarkdown isStreaming components={components}>
+        {'~~~txt\n~~~example\nvalue **'}
+      </AppMarkdown>
+    )
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Code draft' }).value).toBe(
+      '~~~example\nvalue **\n'
+    )
+  })
+
+  it('shows a complete pipe header before the separator arrives', () => {
+    render(<AppMarkdown isStreaming>{'| City | Name |\n'}</AppMarkdown>)
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['City', 'Name'])
+  })
+
+  it.each([
+    ['**bold', '[data-streamdown="strong"], strong'],
+    ['*italic', 'em'],
+    ['`code', 'code']
+  ])('previews an unfinished %s run', (source, tag) => {
+    const { container } = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+    expect(container.querySelector(tag)).toHaveTextContent(source.replace(/^[*`]+/, ''))
+  })
+  it('hides a partial emphasis marker without changing the final text', () => {
+    const view = render(<AppMarkdown isStreaming>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent?.trim()).toBe('A word')
+    view.rerender(<AppMarkdown>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent).toContain('A word **')
+  })
+
   it('preserves a code draft when streaming finishes and resets it for another document', async () => {
     const user = userEvent.setup()
     const source = '```text\noriginal\n```'
@@ -109,7 +158,7 @@ After`}</AppMarkdown>
     expect(screen.queryByRole('link')).toBeNull()
   })
 
-  it('renders a bare image URL as an image during animated streaming', () => {
+  it('renders a bare image URL as an image during streaming', () => {
     const { container } = render(<AppMarkdown isStreaming>{'https://example.com/图片.png'}</AppMarkdown>)
     expect(container.querySelector('img')).toHaveAttribute('src', 'https://example.com/%E5%9B%BE%E7%89%87.png')
     expect(screen.queryByRole('link')).toBeNull()
@@ -194,4 +243,82 @@ it.each([false, true])('keeps knowledge hrefs through AppMarkdown (streaming: %s
   hrefs.forEach((href, index) =>
     expect(screen.getByRole('link', { name: `Note ${index}` })).toHaveAttribute('href', href)
   )
+})
+
+describe('growing Markdown blocks', () => {
+  it('keeps the valid part of a display formula visible and reports invalid final input', () => {
+    const source = '$$\nx + \\frac{1}{'
+    const view = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+    expect(view.container.querySelector('annotation')?.textContent?.trim()).toBe('x +')
+    expect(view.container.querySelector('.katex-error')).toBeNull()
+    view.rerender(<AppMarkdown isStreaming>{source + '2}\n$$'}</AppMarkdown>)
+    expect(view.container.querySelector('annotation')).toHaveTextContent('x + \\frac{1}{2}')
+    view.rerender(<AppMarkdown>{source + '\n$$'}</AppMarkdown>)
+    expect(view.container.querySelector('.katex-error')).not.toBeNull()
+  })
+
+  it('does not rerender a completed inline link for each plain suffix, and accepts corrections', () => {
+    const link = vi.fn(() => <a href="#result">result</a>)
+    const prefix = '请参考 [result](#result)。'.repeat(30)
+    const answer = (text: string) => (
+      <AppMarkdown isStreaming components={{ a: link }}>
+        {text}
+      </AppMarkdown>
+    )
+    const view = render(answer(prefix + '正在'))
+    const first = view.container.querySelector('a')
+    link.mockClear()
+    view.rerender(answer(prefix + '正在生成'))
+    expect(view.container.textContent).toMatch(/正在生成$/)
+    expect(view.container.querySelector('a')).toBe(first)
+    expect(link).not.toHaveBeenCalled()
+    view.rerender(answer(prefix + '更正为 **成功**'))
+    expect(view.container.querySelector('[data-streamdown="strong"], strong')).toHaveTextContent('成功')
+  })
+})
+
+it('keeps plain Unicode text intact when a later update turns it into Markdown', () => {
+  const text = '𠮷野家'.repeat(110)
+  const view = render(<AppMarkdown isStreaming>{text}</AppMarkdown>)
+  expect(view.container.querySelector('p')?.textContent).toBe(text)
+  view.rerender(<AppMarkdown isStreaming>{text + '\n---\n'}</AppMarkdown>)
+  expect(screen.getByRole('heading')).toHaveTextContent(text)
+})
+
+it('renders unordered, ordered, task, and nested lists consistently from streaming to completion (issue #29189)', () => {
+  const source = [
+    'Summary paragraph.',
+    '',
+    '- First **bold** item with `code`',
+    '- Second item with [link](https://example.com/page)',
+    '  - Nested item',
+    '',
+    '1. Ordered first',
+    '2. Ordered second',
+    '',
+    '- [ ] Pending task',
+    '- [x] Completed task'
+  ].join('\n')
+
+  const assertListStructure = (container: HTMLElement) => {
+    expect(screen.getByText('Summary paragraph.')).toBeVisible()
+    expect(container.querySelectorAll('ul').length).toBeGreaterThanOrEqual(2)
+    expect(container.querySelectorAll('ol')).toHaveLength(1)
+    expect(container.querySelectorAll('li')).toHaveLength(7)
+    expect(container.querySelector('strong, [data-streamdown="strong"]')).toHaveTextContent('bold')
+    expect(container.querySelector('code')).toHaveTextContent('code')
+    expect(screen.getByRole('link', { name: 'link' })).toHaveAttribute('href', 'https://example.com/page')
+
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).not.toBeChecked()
+    expect(checkboxes[1]).toBeChecked()
+    expect(container.querySelector('[data-cherry-position]')).toBeNull()
+  }
+
+  const view = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+  assertListStructure(view.container)
+
+  view.rerender(<AppMarkdown>{source}</AppMarkdown>)
+  assertListStructure(view.container)
 })

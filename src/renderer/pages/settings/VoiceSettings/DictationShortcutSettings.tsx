@@ -1,12 +1,11 @@
-import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, HelpTooltip, Switch, Tooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { useCommandContextSnapshot, useCommandShortcutPreferences } from '@renderer/hooks/command'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsControlClasses, settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import {
   dictationShortcutsConflict,
   formatDictationShortcut,
@@ -64,9 +63,9 @@ function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: bo
   const display = (binding: string) =>
     formatDictationShortcut(binding, isMac, t('settings.voice.shortcuts.left'), t('settings.voice.shortcuts.right'))
   return (
-    <SettingRow id={`setting-voice-dictation-${mode}`} className="scroll-mt-6 flex-wrap gap-3">
+    <SettingRow id={`setting-voice-dictation-${mode}`} className="scroll-mt-6">
       <div className="flex flex-col gap-1">
-        <SettingRowTitle className="gap-1.5">
+        <SettingRowTitle className={cn('gap-1.5', disabled && 'text-muted-foreground')}>
           <span>{label}</span>
           <HelpTooltip
             ariaLabel={description}
@@ -91,12 +90,12 @@ function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: bo
           </span>
         )}
       </div>
-      <div className={cn('flex items-center gap-1.5', settingsControlClasses.model)}>
+      <div className={cn('ml-auto flex items-center gap-1.5', settingsControlClasses.model)}>
         <Button
           disabled={disabled}
           variant="outline"
-          size="lg"
-          className="min-w-0 flex-1 justify-start px-3"
+          size="sm"
+          className="h-8 min-w-0 flex-1 justify-start px-3"
           aria-label={label}
           aria-pressed={recording}
           onClick={() => {
@@ -153,22 +152,21 @@ function ShortcutRow({ mode, disabled }: { mode: 'hold' | 'toggle'; disabled: bo
             void setValue(candidate).catch(() => setError('save_failed'))
             setRecording(false)
           }}>
-          {recording
-            ? display(pending) || t('settings.voice.shortcuts.record')
-            : display(value) || t('settings.voice.shortcuts.unset')}
+          <span className="truncate">
+            {recording
+              ? display(pending) || t('settings.voice.shortcuts.record')
+              : display(value) || t('settings.voice.shortcuts.unset')}
+          </span>
         </Button>
-        {value && (
-          <Tooltip content={t('settings.voice.shortcuts.clear', { name: label })}>
-            <Button
-              disabled={disabled}
-              variant="ghost"
-              size="icon"
-              aria-label={t('settings.voice.shortcuts.clear', { name: label })}
-              onClick={() => void setValue('').catch(() => setError('save_failed'))}>
-              <X className="size-4" />
-            </Button>
-          </Tooltip>
-        )}
+        <Button
+          disabled={disabled || !value}
+          variant="outline"
+          size="sm"
+          className="h-8"
+          aria-label={t('settings.voice.shortcuts.clear', { name: label })}
+          onClick={() => void setValue('').catch(() => setError('save_failed'))}>
+          {t('common.clear')}
+        </Button>
       </div>
     </SettingRow>
   )
@@ -180,9 +178,9 @@ export function DictationShortcutSettings({ disabled = false }: { disabled?: boo
   const [saveFailed, setSaveFailed] = useState(false)
   return (
     <>
-      <SettingRow id="setting-voice-dictation-mouse-hold" className="scroll-mt-6 flex-wrap gap-3">
+      <SettingRow id="setting-voice-dictation-mouse-hold" className="scroll-mt-6">
         <div>
-          <SettingRowTitle className="gap-1">
+          <SettingRowTitle className={cn('gap-1', disabled && 'text-muted-foreground')}>
             <span>{t('settings.voice.mouse_hold.label')}</span>
             <HelpTooltip content={t('settings.voice.mouse_hold.description')} placement="right" />
           </SettingRowTitle>
@@ -202,9 +200,9 @@ export function DictationShortcutSettings({ disabled = false }: { disabled?: boo
           }}
         />
       </SettingRow>
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
       <ShortcutRow mode="hold" disabled={disabled} />
-      <SettingDivider />
+      <SettingDivider className={settingsFlatDividerClassName} />
       <ShortcutRow mode="toggle" disabled={disabled} />
     </>
   )

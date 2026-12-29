@@ -13,6 +13,7 @@ import {
   Input
 } from '@cherrystudio/ui'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 
 export interface CreateGroupDialogProps {
   open: boolean
@@ -88,7 +89,7 @@ export function CreateGroupDialog({
           <div>
             <Input
               autoFocus
-              maxLength={64}
+              maxLength={GROUP_NAME_MAX_LENGTH}
               value={name}
               aria-label={t('common.name')}
               aria-invalid={hasAttemptedSubmit && !name.trim()}

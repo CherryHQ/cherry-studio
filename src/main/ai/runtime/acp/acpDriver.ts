@@ -5,8 +5,8 @@ import {
   readNegotiatedAcpUsage,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
-import { withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
-import type { CliAuthCommandSpec } from '@main/services/codeCli'
+import { spawnLocalAgentStdio, withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
+import type { CliAuthCommandSpec } from '@main/services/localRuntime'
 import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalPermissionChoice,
@@ -16,17 +16,26 @@ import {
   type LocalAgentRuntime
 } from '@shared/ai/localAgent'
 
-import { spawnLocalAgentStdio } from '../stdioProcess'
+import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import type { LocalRuntimeConnectInput } from '../types'
+import {
+  hasCachedAcpLaunchBypassOnly,
+  invalidateAcpCapabilities,
+  invalidateAcpCapabilitiesByPreset,
+  invalidateAcpCapabilitiesIfVersionChanged,
+  recordAcpModelCatalog
+} from './AcpCapabilityCache'
 import { resolveAcpLaunch } from './acpLaunch'
 import { AcpManagement, authenticateLocalAcp } from './AcpManagement'
-import { ACP_LAUNCH_BYPASS_VALUE } from './acpPermissionPolicy'
+import { ACP_LAUNCH_BYPASS_VALUE, getAcpLaunchBypassArgs } from './acpPermissionPolicy'
 import { acpPreset } from './acpPresets'
+import { acpCoordinatorScopeKey, acpRuntimeCoordinator } from './AcpRuntimeCoordinator'
 
 export const commands = async () => (await import('@cherrystudio/agent-runtime-acp/v1')).acpCommandCatalog
 
 export async function connect(input: LocalRuntimeConnectInput, config: LocalAgentRuntime, cwd: string) {
   const { AcpConnection } = await import('./AcpConnection')
+  const scopeKey = acpCoordinatorScopeKey(config)
   const start = (bypass = false) => {
     const live = new AcpConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless)
     return withStartupSignal(
@@ -34,30 +43,105 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
       () =>
         live.start(cwd, input.resumeToken, bypass, input.localPermissionMode, {
           systemPrompt: input.systemPrompt,
-          additionalDirectories: input.additionalDirectories
+          additionalDirectories: input.additionalDirectories,
+          onConnectionStage: input.onConnectionStage
         }),
-      () => live.close()
+      async () => {
+        await live.close()
+        input.onStartupReleased?.()
+      }
     )
   }
-  const live = await start()
-  if (
-    input.localPermissionMode !== 'bypassPermissions' ||
-    getLocalPermissionChoice(live.localSessionInfo.launchPermission, 'bypassPermissions')?.value !==
-      ACP_LAUNCH_BYPASS_VALUE
-  )
-    return live
-  await live.close()
-  return start(true)
+  return acpRuntimeCoordinator.withForegroundStartup(scopeKey, async () => {
+    // Skip the probe-and-restart round-trip when cached capabilities already confirm launch-only bypass.
+    const startWithBypass =
+      !input.headless &&
+      input.localPermissionMode === 'bypassPermissions' &&
+      Boolean(getAcpLaunchBypassArgs(config)) &&
+      hasCachedAcpLaunchBypassOnly(config)
+    const live = await start(startWithBypass)
+    if (
+      startWithBypass ||
+      input.localPermissionMode !== 'bypassPermissions' ||
+      getLocalPermissionChoice(live.localSessionInfo.launchPermission, 'bypassPermissions')?.value !==
+        ACP_LAUNCH_BYPASS_VALUE
+    )
+      return live
+    await live.close()
+    return start(true)
+  })
+}
+
+export async function prewarm(
+  input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
+  config: LocalAgentRuntime,
+  cwd: string
+) {
+  const { prewarmAcpConnection } = await import('./AcpConnection')
+  const startWithBypass =
+    input.localPermissionMode === 'bypassPermissions' &&
+    Boolean(getAcpLaunchBypassArgs(config)) &&
+    hasCachedAcpLaunchBypassOnly(config)
+  await prewarmAcpConnection({
+    sessionId: input.sessionId,
+    agentId: input.agentId,
+    config,
+    cwd,
+    launchBypass: startWithBypass,
+    willResume: input.localTarget.kind === 'resume',
+    permissionMode: input.localPermissionMode,
+    sessionModelOverride: input.localTarget.sessionModelOverride
+  })
+}
+
+export async function invalidateWarmAgent(agentId: string) {
+  const { invalidateAcpWarmResources } = await import('./AcpConnection')
+  await invalidateAcpWarmResources(agentId)
+}
+
+export async function closeWarmSession(sessionId: string, cwd?: string) {
+  const { closeAcpWarmSession } = await import('./AcpConnection')
+  await closeAcpWarmSession(sessionId, cwd)
+}
+
+export async function retryWarmWorkspaceCleanup(usageId: string): Promise<boolean> {
+  const { retryAcpWarmWorkspaceCleanup } = await import('./AcpConnection')
+  return retryAcpWarmWorkspaceCleanup(usageId)
+}
+
+export function invalidateAgentCapabilities(config: LocalAgentConfiguration) {
+  invalidateAcpCapabilities(config)
+}
+
+export function invalidatePresetCapabilities(presetId: string) {
+  invalidateAcpCapabilitiesByPreset(presetId)
+}
+
+export async function closeWarmPools() {
+  const { closeAllAcpWarmResources } = await import('./AcpConnection')
+  await closeAllAcpWarmResources()
 }
 
 export function listModels(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
-  return withManagement({ ...config, nativeModel: undefined }, (access) => access.listModels(cwd))
+  const scopeKey = acpCoordinatorScopeKey(config)
+  return acpRuntimeCoordinator.runBackgroundProbe(scopeKey, async (signal) => {
+    const rawCatalog = await withManagement(
+      { ...config, nativeModel: undefined },
+      (access) => access.listModels(cwd),
+      AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    )
+    const catalog = { ...rawCatalog, models: enrichLocalAgentModels(rawCatalog.models, config.presetId) }
+    recordAcpModelCatalog(config, catalog)
+    return catalog
+  })
 }
 
-export function check(config: LocalAgentConfiguration) {
+export async function check(config: LocalAgentConfiguration) {
   const cwd = application.getPath('cherry.bin')
-  return withManagement(config, (access) => access.check(cwd))
+  const info = await withManagement(config, (access) => access.check(cwd))
+  invalidateAcpCapabilitiesIfVersionChanged(config, info.agent?.version)
+  return info
 }
 
 export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId: string) {
@@ -68,7 +152,10 @@ export function resolveAcpTerminalAuth(config: LocalAgentConfiguration, methodId
 export async function logoutLocalAcp(config: LocalAgentConfiguration, signal = AbortSignal.timeout(30_000)) {
   const cwd = application.getPath('cherry.bin')
   const result = await withManagement(config, (access) => access.logout(cwd), signal)
-  if (result.status === 'confirmed') return
+  if (result.status === 'confirmed') {
+    invalidateAcpCapabilities(config)
+    return
+  }
   if (result.status === 'unsupported') throw new Error('Sign-out is not supported by this agent')
   throw new Error(result.error.message)
 }
@@ -137,26 +224,24 @@ async function readAcpSubscriptionUsage(
   reader: AcpSubscriptionUsageReader,
   signal: AbortSignal
 ) {
-  const access = new AcpManagement(config)
+  const scopeKey = acpCoordinatorScopeKey(config)
   try {
-    return await withStartupSignal(
-      signal,
-      () => access.readSubscriptionUsage(cwd, reader),
-      () => access.close()
+    return await acpRuntimeCoordinator.runBackgroundProbe(
+      scopeKey,
+      (probeSignal) => withManagement(config, (access) => access.readSubscriptionUsage(cwd, reader), probeSignal),
+      signal
     )
   } catch (error) {
     signal.throwIfAborted()
     return acpSubscriptionUsageFailure(error)
-  } finally {
-    await access.close()
   }
 }
 
 export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAccess {
   const cwd = application.getPath('cherry.bin')
-  const preset = acpPreset(config.presetId)
-  const usePreset = usesPresetAcpLaunch(config)
-  const account = usePreset ? preset?.account : undefined
+  const target = usesPresetAcpLaunch(config) ? acpPreset(config.presetId) : undefined
+  const usage = target?.subscriptionUsage
+  const account = target?.account
   return {
     ...(account && {
       async readAccount(signal) {
@@ -167,9 +252,7 @@ export function bindAccount(config: LocalAgentConfiguration): RuntimeAccountAcce
       }
     }),
     async readSubscriptionUsage(signal) {
-      const presetUsage = preset?.subscriptionUsage
-      if (config.sourceModelViaGateway || presetUsage === 'unsupported') return { status: 'unsupported' }
-      const usage = usePreset ? presetUsage : undefined
+      if (config.sourceModelViaGateway) return { status: 'unsupported' }
       if (!usage || usage.transport === 'acp') {
         return readAcpSubscriptionUsage(config, cwd, usage?.read ?? readNegotiatedAcpUsage, signal)
       }

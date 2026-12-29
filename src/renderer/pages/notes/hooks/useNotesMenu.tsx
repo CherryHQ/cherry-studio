@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next'
 
 import { useMultiplePreferences } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
+import { useReadNoteForExport } from '@renderer/hooks/useNote'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -38,6 +39,7 @@ export const useNotesMenu = ({
   activeNode
 }: UseNotesMenuProps) => {
   const { t } = useTranslation()
+  const readNote = useReadNoteForExport()
   const [exportMenuOptions] = useMultiplePreferences({
     docx: 'data.export.menus.docx',
     image: 'data.export.menus.image',
@@ -99,13 +101,16 @@ export const useNotesMenu = ({
     [t]
   )
 
-  const handleObsidianExport = useCallback(async (node: NotesTreeNode) => {
-    const [content, { default: ObsidianExportPopup }] = await Promise.all([
-      window.api.file.readExternal(node.externalPath),
-      import('@renderer/components/ObsidianExportPopup')
-    ])
-    await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })
-  }, [])
+  const handleObsidianExport = useCallback(
+    async (node: NotesTreeNode) => {
+      const [content, { default: ObsidianExportPopup }] = await Promise.all([
+        readNote(node.externalPath),
+        import('@renderer/components/ObsidianExportPopup')
+      ])
+      await ObsidianExportPopup.show({ title: node.name, processingMethod: '1', rawContent: content })
+    },
+    [readNote]
+  )
 
   const handleDeleteNodeWrapper = useCallback(
     async (node: NotesTreeNode) => {
@@ -128,36 +133,36 @@ export const useNotesMenu = ({
   )
 
   const getMenuItems = useCallback(
-    (node: NotesTreeNode): CommandContextMenuExtraItem[] => {
+    (node: NotesTreeNode): MenuAction[] => {
       const isFolder = node.type === 'folder'
-      const items: CommandContextMenuExtraItem[] = []
+      const items: MenuAction[] = []
 
       if (!isFolder) {
         items.push({
-          type: 'item',
+          type: 'command',
           id: 'notes.auto-rename',
           label: t('notes.auto_rename.label'),
           icon: <Sparkles size={14} />,
           enabled: !renamingNodeIds.has(node.id),
-          onSelect: () => handleAutoRename(node)
+          run: () => handleAutoRename(node)
         })
       }
 
       if (isFolder) {
         items.push(
           {
-            type: 'item',
+            type: 'command',
             id: 'notes.new-note',
             label: t('notes.new_note'),
             icon: <FilePlus size={14} />,
-            onSelect: () => onCreateNote(t('notes.untitled_note'), node.id)
+            run: () => onCreateNote(t('notes.untitled_note'), node.id)
           },
           {
-            type: 'item',
+            type: 'command',
             id: 'notes.new-folder',
             label: t('notes.new_folder'),
             icon: <Folder size={14} />,
-            onSelect: () => onCreateFolder(t('notes.untitled_folder'), node.id)
+            run: () => onCreateFolder(t('notes.untitled_folder'), node.id)
           },
           { type: 'separator' }
         )
@@ -165,70 +170,70 @@ export const useNotesMenu = ({
 
       items.push(
         {
-          type: 'item',
+          type: 'command',
           id: 'notes.rename',
           label: t('notes.rename'),
           icon: <Edit3 size={14} />,
-          onSelect: () => {
+          run: () => {
             window.requestAnimationFrame(() => handleStartEdit(node))
           }
         },
         {
-          type: 'item',
+          type: 'command',
           id: 'notes.open-outside',
           label: t('notes.open_outside'),
           icon: <FolderOpen size={14} />,
-          onSelect: () => void ipcApi.request('system.shell.open_path', node.externalPath)
+          run: () => void ipcApi.request('system.shell.open_path', node.externalPath)
         }
       )
 
       if (!isFolder) {
         items.push(
           {
-            type: 'item',
+            type: 'command',
             id: 'notes.toggle-star',
             label: node.isStarred ? t('notes.unstar') : t('notes.star'),
             icon: node.isStarred ? <StarOff size={14} /> : <Star size={14} />,
-            onSelect: () => onToggleStar(node.id)
+            run: () => onToggleStar(node.id)
           },
           {
-            type: 'item',
+            type: 'command',
             id: 'notes.export-knowledge',
             label: t('notes.export_knowledge'),
             icon: <FileSearch size={14} />,
-            onSelect: () => void handleExportKnowledge(node)
+            run: () => void handleExportKnowledge(node)
           }
         )
 
-        const exportChildren: CommandContextMenuExtraItem[] = []
+        const exportChildren: MenuAction[] = []
         const addExport = (
           id: string,
           label: string,
           platform: 'markdown' | 'docx' | 'notion' | 'yuque' | 'joplin' | 'siyuan'
         ) =>
           exportChildren.push({
-            type: 'item',
+            type: 'command',
             id,
             label,
-            onSelect: () =>
+            run: () =>
               void runExport(async () => {
                 const { exportNote } = await import('@renderer/services/ExportService')
-                return exportNote({ node, platform })
+                return exportNote({ node, platform, content: await readNote(node.externalPath) })
               })
           })
         if (exportMenuOptions.image) {
           exportChildren.push(
             {
-              type: 'item',
+              type: 'command',
               id: 'notes.export.copy-image',
               label: t('chat.topics.copy.image'),
-              onSelect: () => handleImageAction(node, 'copyImage')
+              run: () => handleImageAction(node, 'copyImage')
             },
             {
-              type: 'item',
+              type: 'command',
               id: 'notes.export.image',
               label: t('chat.topics.export.image'),
-              onSelect: () => handleImageAction(node, 'exportImage')
+              run: () => handleImageAction(node, 'exportImage')
             }
           )
         }
@@ -238,10 +243,10 @@ export const useNotesMenu = ({
         if (exportMenuOptions.yuque) addExport('notes.export.yuque', t('chat.topics.export.yuque'), 'yuque')
         if (exportMenuOptions.obsidian) {
           exportChildren.push({
-            type: 'item',
+            type: 'command',
             id: 'notes.export.obsidian',
             label: t('chat.topics.export.obsidian'),
-            onSelect: () => void runExport(() => handleObsidianExport(node))
+            run: () => void runExport(() => handleObsidianExport(node))
           })
         }
         if (exportMenuOptions.joplin) addExport('notes.export.joplin', t('chat.topics.export.joplin'), 'joplin')
@@ -261,12 +266,12 @@ export const useNotesMenu = ({
       items.push(
         { type: 'separator' },
         {
-          type: 'item',
+          type: 'command',
           id: 'notes.delete',
           label: t('notes.delete'),
           destructive: true,
           icon: <DeleteIcon size={14} className="lucide-custom" />,
-          onSelect: () => handleDeleteNodeWrapper(node)
+          run: () => handleDeleteNodeWrapper(node)
         }
       )
 
@@ -285,6 +290,7 @@ export const useNotesMenu = ({
       exportMenuOptions,
       onCreateNote,
       onCreateFolder,
+      readNote,
       runExport
     ]
   )
