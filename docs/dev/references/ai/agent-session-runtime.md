@@ -199,12 +199,12 @@ to Main and is not a renderer-controlled visibility flag.
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
 bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
-reply with a fork checkpoint. The fork is a background session of the task that
-references the bound conversation's workspace and environment instead of copying
-them. When the runtime has no desktop fork, the conversation has no forkable reply,
-or fork preparation fails, the run starts from empty context in the same workspace.
-Its audit row records `contextSource: 'fresh'` with the reason; a forked run
-records `fork`, and other runs record no context source. A lost bound
+reply, preferring a native checkpoint and otherwise rebuilding from product history.
+The fork is a background session of the task that references the bound conversation's
+workspace and environment instead of copying them. When the conversation has no
+forkable reply or fork preparation fails, the run starts from empty context in the
+same workspace. Its audit row records `contextSource: 'fresh'` with the reason; a
+forked run records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form
@@ -497,6 +497,11 @@ before the next provider request. The later boundary transfers the captured attr
 unknown receipt retains the binding without resending. A successor with native lookup checks the
 original context and input ID. Connection generations fence stale callbacks.
 
+A paused user message records a withdrawn input. Delete can release its context binding
+in the same transaction if the message has no native receipt, placement, local handling,
+delivery or reply. A paused assistant reply alone never unlocks an input. An unknown
+submission outcome keeps its binding until the runtime resolves it.
+
 Standalone compaction holds the connected thread idle for the duration of the native operation.
 Matching completion refreshes the context reading. No new chat input or reply is created.
 Agent compaction uses a `data-compaction-anchor` part. In-turn compaction owns a position in its reply;
@@ -523,6 +528,9 @@ A canonical command name takes precedence over an alias that shares its spelling
 The Agent composer sends recognized slash commands through `ai.agent.session.run_slash_command`
 before ordinary conversation admission. The draft retains the command's identity when its
 catalog entry disappears. Main revalidates the current branch and catalog before accepting it.
+A recognized `/compact` that disappears from the live catalog returns an unavailable
+notice and keeps the draft. Manual compaction request and rejection logs identify the
+session and rejection category without copying command arguments.
 For slash-shaped text missing from the Composer cache, Main checks the current catalog.
 The Composer sends it as chat when Main reports that the invocation is unrecognized or
 that the active runtime's catalog marks the entry for ordinary message admission.
@@ -1608,9 +1616,12 @@ Operation snapshots, latest-operation pointers and per-source publication receip
 records. The importer ID and archive digest identify retries, which reuse the original Agent.
 Agent creation and the pending-creation marker commit atomically; preview, cancellation
 before creation and source validation failure create no Agent. Different archives get
-separate Agents, and a deleted destination is not silently recreated. A synchronous product
-transaction publishes each session, its messages, file references and receipt. Cancellation
-preserves completed sessions. Agent lifecycle pause/drain includes preparation and import.
+separate Agents, and a deleted destination is not silently recreated. When the original
+Agent is available, selecting the same archive again lets the user confirm a new import
+of permanently deleted conversations. Existing sessions, including those in the
+Recycle Bin, are skipped. A synchronous transaction publishes each session, its messages,
+file references and receipt. Cancellation preserves completed sessions. Agent lifecycle
+pause/drain includes preparation and import.
 The original ZIP is read directly without copying, modifying or deleting it. Operations
 retain its path and digest and verify the digest before import. Hashing and parsing share
 one opened file descriptor, retaining the original bytes when the path is replaced. Entry

@@ -1376,7 +1376,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
       try {
-        const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
+        const nextInput = {
+          ...this.input,
+          ...input,
+          headless: input.headless === true,
+          permissionModeOverride: input.permissionModeOverride
+        }
         const next = await this.desktop!.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
           await this.handle!.durable.permissionModeChanged()
@@ -1390,6 +1395,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
+        // Recovery treats an absent headless flag as unattended, so persist an explicit false too.
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless

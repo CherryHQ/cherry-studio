@@ -185,7 +185,7 @@ patchedDependencies:
   undici@7.30.5: patches/undici@7.30.5.patch
   # Expose VirtualizerHandle.cancelScroll() so reading-mode transitions can stop an in-flight 150ms scrollToIndex retry loop without starting a new one.
   # Remove when upstream virtua exposes a scroll cancellation API.
-  virtua@0.54.2: patches/virtua@0.54.2.patch
+  virtua@0.56.1: patches/virtua@0.56.1.patch
   # Drop task validators after terminal reads, pushed completion or abandoned waits.
   # Remove when the SDK handles those paths without releaseTaskOutputCheck.
   "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch

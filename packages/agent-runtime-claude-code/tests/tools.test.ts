@@ -102,4 +102,40 @@ describe('@cherrystudio/agent-runtime-claude-code/tools', () => {
     })
     expect((stringOutputFallback as { oldStartLine?: number }).oldStartLine).toBeUndefined()
   })
+
+  it('preserves explicit recommended flags on AskUserQuestion options', () => {
+    expect(
+      projectClaudeToolCall('AskUserQuestion', {
+        questions: [
+          {
+            question: 'Which option?',
+            header: 'Option',
+            multiSelect: false,
+            options: [
+              { label: 'Option A', description: 'First', recommended: true },
+              { label: 'Option B', description: 'Second', isRecommended: true },
+              { label: 'Option C', description: 'Third', is_recommended: true },
+              { label: 'Option D', description: 'Fourth' }
+            ]
+          }
+        ]
+      })
+    ).toEqual({
+      kind: 'ask_user_question',
+      rawName: 'AskUserQuestion',
+      questions: [
+        {
+          question: 'Which option?',
+          header: 'Option',
+          multiSelect: false,
+          options: [
+            { label: 'Option A', description: 'First', recommended: true },
+            { label: 'Option B', description: 'Second', recommended: true },
+            { label: 'Option C', description: 'Third', recommended: true },
+            { label: 'Option D', description: 'Fourth' }
+          ]
+        }
+      ]
+    })
+  })
 })

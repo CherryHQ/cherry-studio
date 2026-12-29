@@ -3678,6 +3678,16 @@
       }
     },
     {
+      "capabilities": ["rerank"],
+      "contextWindow": 32768,
+      "family": "qwen",
+      "id": "qwen3-vl-reranker-8b",
+      "inputModalities": ["text", "image", "video"],
+      "metadata": {},
+      "name": "Qwen3 VL Reranker 8B",
+      "ownedBy": "alibaba"
+    },
+    {
       "capabilities": [
         "function-call",
         "reasoning",
@@ -27177,5 +27187,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "d41f39cf43fb799c"
+  "version": "27ea0a46e1f0a9a1"
 }

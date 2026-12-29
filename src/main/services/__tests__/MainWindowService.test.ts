@@ -112,6 +112,7 @@ const {
           }
         }
       }
+      if (name === 'PluginPageService') return { isReady: false }
       if (name === 'TrayService') {
         return trayServiceMock
       }
@@ -214,7 +215,7 @@ vi.mock('@main/core/lifecycle', async () => {
 
 import { app, dialog, session } from 'electron'
 import { shell } from 'electron'
-import { screen } from 'electron'
+import { type Display, screen } from 'electron'
 
 import { type OpenWindowArgs, WindowType, type WindowOptions } from '@main/core/window/types'
 import { mergeWindowOptions } from '@main/core/window/windowRegistry'
@@ -392,9 +393,9 @@ describe('MainWindowService', () => {
         setMinimumSize: (width: number, height: number) => {
           minimum = [width, height]
         },
-        setBounds: (next: typeof bounds) => {
+        setBounds: vi.fn((next: typeof bounds) => {
           bounds = next
-        }
+        })
       })
       ;(svc as any).mainWindow = nativeWindow
       vi.mocked(screen.getDisplayMatching).mockReturnValue({
@@ -402,10 +403,34 @@ describe('MainWindowService', () => {
       } as any)
     })
 
-    it('fits both dimensions to a small work area when resetting the minimum', () => {
+    it('clamps the minimum size to a small work area without shrinking a larger restored window', () => {
+      svc.resetMainWindowMinimumSize()
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 100, y: 100, width: 1440, height: 900 })
+      expect(minimum).toEqual([800, 540])
+    })
+
+    it('expands a compact window up to a small work area minimum when resetting', () => {
+      bounds = { x: 100, y: 100, width: 520, height: 400 }
       svc.resetMainWindowMinimumSize()
       expect(bounds).toEqual({ x: 0, y: 25, width: 800, height: 540 })
       expect(minimum).toEqual([800, 540])
+    })
+
+    it('preserves a restored window larger than the display work area when resetting or lowering the minimum', () => {
+      bounds = { x: 0, y: 0, width: 1100, height: 800 }
+      vi.mocked(screen.getDisplayMatching).mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1024, height: 768 }
+      } as Display)
+      svc.resetMainWindowMinimumSize()
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 0, y: 0, width: 1100, height: 800 })
+      expect(minimum).toEqual([960, 600])
+
+      svc.setMainWindowMinimumSize(520, 600)
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 0, y: 0, width: 1100, height: 800 })
+      expect(minimum).toEqual([520, 600])
     })
 
     it('grows compact geometry to the normal floor without placing it off-screen', () => {
@@ -817,6 +842,15 @@ describe('MainWindowService', () => {
       expect(event.preventDefault).toHaveBeenCalledTimes(1)
     })
 
+    it('rejects late plugin attachments while the page service is stopped', () => {
+      ;(svc as any).setupWebviewSecurityProfiles(win)
+      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
+      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const event = { preventDefault: vi.fn() }
+      listener(event, {}, { partition: 'plugin-page:0', src: 'https://expired.plugin.invalid/' })
+      expect(event.preventDefault).toHaveBeenCalledOnce()
+    })
+
     it('rejects WebViews that do not declare a known security profile', () => {
       ;(svc as any).setupWebviewSecurityProfiles(win)
       const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
@@ -1126,11 +1160,10 @@ describe('MainWindowService', () => {
 
       expect(applicationMock.quit).not.toHaveBeenCalled()
       expect(event.preventDefault).toHaveBeenCalledTimes(1)
-      expect(win.setOpacity).toHaveBeenCalledWith(0)
+      expect(win.setOpacity).not.toHaveBeenCalled()
       expect(win.setSkipTaskbar).toHaveBeenCalledWith(true)
       expect(win.minimize).toHaveBeenCalledTimes(1)
       expect(win.hide).toHaveBeenCalledTimes(1)
-      expect(win.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(win.setSkipTaskbar.mock.invocationCallOrder[0])
       expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.minimize.mock.invocationCallOrder[0])
       expect(win.minimize.mock.invocationCallOrder[0]).toBeLessThan(win.hide.mock.invocationCallOrder[0])
       expect(win.show).not.toHaveBeenCalled()
@@ -1208,11 +1241,10 @@ describe('MainWindowService', () => {
 
       expect(applicationMock.quit).not.toHaveBeenCalled()
       expect(firstEvent.preventDefault).toHaveBeenCalledTimes(1)
-      expect(win.setOpacity).toHaveBeenCalledWith(0)
+      expect(win.setOpacity).not.toHaveBeenCalled()
       expect(win.setSkipTaskbar).toHaveBeenCalledWith(true)
       expect(win.minimize).toHaveBeenCalledTimes(1)
       expect(win.hide).toHaveBeenCalledTimes(1)
-      expect(win.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(win.setSkipTaskbar.mock.invocationCallOrder[0])
       expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.minimize.mock.invocationCallOrder[0])
       expect(win.minimize.mock.invocationCallOrder[0]).toBeLessThan(win.hide.mock.invocationCallOrder[0])
       expect(win.show).not.toHaveBeenCalled()
@@ -1384,11 +1416,10 @@ describe('MainWindowService', () => {
       svc.toggleMainWindow()
 
       expect(applicationMock.quit).not.toHaveBeenCalled()
-      expect(win.setOpacity).toHaveBeenCalledWith(0)
+      expect(win.setOpacity).not.toHaveBeenCalled()
       expect(win.setSkipTaskbar).toHaveBeenCalledWith(true)
       expect(win.minimize).toHaveBeenCalledTimes(1)
       expect(win.hide).toHaveBeenCalledTimes(1)
-      expect(win.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(win.setSkipTaskbar.mock.invocationCallOrder[0])
       expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.minimize.mock.invocationCallOrder[0])
       expect(win.minimize.mock.invocationCallOrder[0]).toBeLessThan(win.hide.mock.invocationCallOrder[0])
       expect(win.show).not.toHaveBeenCalled()
@@ -1419,21 +1450,21 @@ describe('MainWindowService', () => {
     })
   })
 
-  describe('Windows tray appearance recovery', () => {
-    it.each(['restore', 'show'])('repairs appearance on %s events bypassing the service', (event) => {
+  describe('Windows taskbar recovery', () => {
+    it.each(['restore', 'show'])('restores the taskbar entry on %s events without changing opacity', (event) => {
       platformState.isWin = true
       ;(svc as any).setupWindowEvents(win)
 
       win.emit(event)
 
-      expect(win.setOpacity).toHaveBeenCalledExactlyOnceWith(1)
+      expect(win.setOpacity).not.toHaveBeenCalled()
       expect(win.setSkipTaskbar).toHaveBeenCalledExactlyOnceWith(false)
       expect(win.show).not.toHaveBeenCalled()
       expect(win.restore).not.toHaveBeenCalled()
       expect(win.focus).not.toHaveBeenCalled()
     })
 
-    it.each(['restore', 'show'])('skips appearance repair on %s events from a destroyed window', (event) => {
+    it.each(['restore', 'show'])('skips taskbar recovery on %s events from a destroyed window', (event) => {
       platformState.isWin = true
       ;(svc as any).setupWindowEvents(win)
       win.isDestroyed.mockReturnValue(true)
@@ -1447,7 +1478,7 @@ describe('MainWindowService', () => {
       expect(win.focus).not.toHaveBeenCalled()
     })
 
-    it('does not touch opacity off Windows', () => {
+    it('does not apply Windows taskbar recovery on other platforms', () => {
       ;(svc as any).setupWindowEvents(win)
 
       win.emit('restore')
@@ -1463,7 +1494,7 @@ describe('MainWindowService', () => {
       ['hidden + minimized', false, true],
       ['hidden + non-minimized', false, false],
       ['visible + minimized', true, true]
-    ] as const)('repairs appearance and exposes a %s window before focus', (_state, visible, minimized) => {
+    ] as const)('restores the taskbar entry and exposes a %s window before focus', (_state, visible, minimized) => {
       platformState.isWin = true
       ;(svc as any).mainWindow = win
       win.isVisible.mockReturnValue(visible)
@@ -1472,7 +1503,7 @@ describe('MainWindowService', () => {
 
       svc[action]()
 
-      expect(win.setOpacity).toHaveBeenCalledExactlyOnceWith(1)
+      expect(win.setOpacity).not.toHaveBeenCalled()
       expect(win.setSkipTaskbar).toHaveBeenCalledExactlyOnceWith(false)
       expect(win.show).toHaveBeenCalledTimes(1)
       expect(win.focus).toHaveBeenCalledTimes(1)
@@ -1480,12 +1511,10 @@ describe('MainWindowService', () => {
       expect(win.hide).not.toHaveBeenCalled()
       if (minimized) {
         expect(win.restore).toHaveBeenCalledTimes(1)
-        expect(win.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(win.restore.mock.invocationCallOrder[0])
         expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.restore.mock.invocationCallOrder[0])
         expect(win.restore.mock.invocationCallOrder[0]).toBeLessThan(win.show.mock.invocationCallOrder[0])
       } else {
         expect(win.restore).not.toHaveBeenCalled()
-        expect(win.setOpacity.mock.invocationCallOrder[0]).toBeLessThan(win.show.mock.invocationCallOrder[0])
         expect(win.setSkipTaskbar.mock.invocationCallOrder[0]).toBeLessThan(win.show.mock.invocationCallOrder[0])
       }
       expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(win.focus.mock.invocationCallOrder[0])
@@ -1508,7 +1537,6 @@ describe('MainWindowService', () => {
 
     win.emit('close', makeCloseEvent())
     expect(win.setMinimumSize).not.toHaveBeenCalled()
-    win.setOpacity.mockClear()
     win.isVisible.mockReturnValue(false)
     win.isMinimized.mockReturnValue(true)
     win.restore.mockImplementation(() => win.isMinimized.mockReturnValue(false))
@@ -1521,7 +1549,8 @@ describe('MainWindowService', () => {
       [width, height]
     ])
     const [clearMinimum, restoreMinimum] = win.setMinimumSize.mock.invocationCallOrder
-    expect(clearMinimum).toBeLessThan(win.setOpacity.mock.invocationCallOrder[0])
+    expect(win.setOpacity).not.toHaveBeenCalled()
+    expect(clearMinimum).toBeLessThan(win.restore.mock.invocationCallOrder[0])
     expect(win.show.mock.invocationCallOrder[0]).toBeLessThan(restoreMinimum)
     expect(restoreMinimum).toBeLessThan(win.focus.mock.invocationCallOrder[0])
     expect(win.setBounds).not.toHaveBeenCalled()

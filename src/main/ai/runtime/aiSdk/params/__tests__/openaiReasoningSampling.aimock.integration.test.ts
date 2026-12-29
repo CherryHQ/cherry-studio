@@ -39,7 +39,7 @@ vi.mock('@application', async () => {
 function isActiveEffort(value: unknown): boolean {
   if (typeof value !== 'string') return false
   const normalized = value.trim().toLowerCase()
-  return normalized !== '' && normalized !== 'none' && normalized !== 'disabled'
+  return normalized !== '' && normalized !== 'none' && normalized !== 'off' && normalized !== 'disabled'
 }
 
 function hasActiveReasoningWithSampling(body: Record<string, unknown>): boolean {
@@ -134,20 +134,20 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
       .run()
   }
 
-  function seedCherryInChatModel() {
+  function seedChatModel(providerId: 'cherryin' | 'commandcode') {
     dbh.db
       .insert(userProviderTable)
       .values({
-        providerId: 'cherryin',
-        presetProviderId: 'cherryin',
-        name: 'CherryIN',
+        providerId,
+        presetProviderId: providerId,
+        name: providerId,
         isEnabled: true,
         orderKey: 'a0',
         apiKeys: [{ id: 'k1', key: 'aimock-key', isEnabled: true }],
         endpointConfigs: {
           [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
             baseUrl: ai.baseUrl,
-            adapterFamily: 'cherryin'
+            adapterFamily: providerId === 'commandcode' ? 'openai-compatible' : 'cherryin'
           }
         },
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
@@ -157,8 +157,8 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
     dbh.db
       .insert(userModelTable)
       .values({
-        id: 'cherryin::openai/gpt-5.5',
-        providerId: 'cherryin',
+        id: `${providerId}::openai/gpt-5.5`,
+        providerId,
         modelId: 'openai/gpt-5.5',
         name: 'GPT-5.5',
         capabilities: [MODEL_CAPABILITY.REASONING],
@@ -376,8 +376,25 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
     expect(ai.wireRequests[0].body).not.toHaveProperty('temperature')
   })
 
+  it('sends off for Command Code Chat Completions and preserves sampling', async () => {
+    seedChatModel('commandcode')
+    ai.on({ model: 'openai/gpt-5.5' }, { content: 'Ready' })
+
+    const result = await mocks.ai!.generateText({
+      uniqueModelId: 'commandcode::openai/gpt-5.5',
+      conversation: { id: 'commandcode-off' },
+      prompt: 'Hi',
+      reasoningEffort: 'none',
+      callOverrides: { temperature: 0.7, topP: 0.9 }
+    })
+
+    expect(result.text).toBe('Ready')
+    expect(ai.wireRequests).toHaveLength(1)
+    expect(ai.wireRequests[0].body).toMatchObject({ reasoning_effort: 'off', temperature: 0.7, top_p: 0.9 })
+  })
+
   it('strips blank reasoningEffort and omits conflicting temperature on compatible Chat Completions end-to-end', async () => {
-    seedCherryInChatModel()
+    seedChatModel('cherryin')
     ai.on({ model: 'openai/gpt-5.5' }, { content: 'Compatible chat reasoning OK' })
 
     const result = await mocks.ai!.generateText({

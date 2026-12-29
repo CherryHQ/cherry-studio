@@ -77,7 +77,7 @@ export function ToolStatusBadge({ phase, errorText, showLabel = false, size = 13
       data-phase={phase}
       data-testid={`tool-status-badge-${phase}`}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 text-[11px] font-medium leading-none',
+        'inline-flex shrink-0 items-center gap-1 text-[11px] leading-none font-medium',
         visual.toneClass,
         className
       )}>
@@ -89,10 +89,10 @@ export function ToolStatusBadge({ phase, errorText, showLabel = false, size = 13
   if (phase === 'error' && errorText) {
     return (
       <Tooltip
-        content={<div className="max-w-96 whitespace-pre-wrap break-words">{errorText}</div>}
+        content={<div className="max-w-96 break-words whitespace-pre-wrap">{errorText}</div>}
         delay={300}
-        classNames={{ placeholder: 'inline-flex' }}>
-        <span>{badge}</span>
+        classNames={{ placeholder: 'inline-flex shrink-0 items-center' }}>
+        {badge}
       </Tooltip>
     )
   }

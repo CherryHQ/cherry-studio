@@ -111,14 +111,13 @@ function workflowGroupRank(summary: ChecksSummary, skippedOnly: boolean): number
 
 /** Groups checks by workflow name, sorting failing and running groups/jobs first and skipped workflows last. */
 export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): readonly WorkflowCheckGroup[] {
-  const buckets = new Map<string, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
+  const buckets = new Map<string | null, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
   for (const check of checks) {
     const workflowName = check.workflowName?.trim() || null
-    const bucketKey = workflowName ?? '__other__'
-    let bucket = buckets.get(bucketKey)
+    let bucket = buckets.get(workflowName)
     if (!bucket) {
       bucket = { workflowName, items: [] }
-      buckets.set(bucketKey, bucket)
+      buckets.set(workflowName, bucket)
     }
     bucket.items.push(check)
   }

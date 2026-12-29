@@ -142,6 +142,34 @@ describe('ProviderService.delete — preset protection boundary', () => {
     expect(rows).toHaveLength(0)
   })
 
+  it.each(['chat.default_model_id', 'feature.quick_assistant.model_id', 'feature.translate.model_id'] as const)(
+    'blocks deletion while the provider owns the default model for %s',
+    async (key) => {
+      const id = createUniqueModelId('office', 'gpt-4o')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'office', name: 'Office', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id,
+        providerId: 'office',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const preferences = application.get('PreferenceService')
+      const previous = preferences.get(key)
+      try {
+        await preferences.set(key, id)
+        expect(() => providerService.delete('office')).toThrow(/default model/)
+        expect(dbh.db.select().from(userModelTable).where(eq(userModelTable.id, id)).get()).toBeDefined()
+        await preferences.set(key, createUniqueModelId('personal', 'gpt-4o'))
+        expect(() => providerService.delete('office')).not.toThrow()
+      } finally {
+        await preferences.set(key, previous)
+      }
+    }
+  )
+
   it('should bulk purge pins for models owned by the deleted provider', async () => {
     const [openaiWorkOrderKey, anthropicWorkOrderKey, gpt4oOrderKey, o3OrderKey, claudeOrderKey] =
       generateOrderKeySequence(5)

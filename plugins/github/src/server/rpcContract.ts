@@ -117,6 +117,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   targetBranch: z.string().nullable().optional(),
   isDefaultBranch: z.boolean(),
   hasUpstream: z.boolean(),
+  publishedBranch: z.boolean().optional(),
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
   dirtyCount: z.number().int().nonnegative(),
@@ -529,7 +530,8 @@ export const githubRpcContract = {
           workspacePath: z.string().min(1),
           number: z.number().int().positive().optional(),
           sessionId: z.string().optional(),
-          expectedRepo: ExpectedGitHubRepoSchema.optional()
+          expectedRepo: ExpectedGitHubRepoSchema.optional(),
+          force: z.boolean().optional()
         })
       )
       .output(PullRequestDetailSchema.nullable()),
