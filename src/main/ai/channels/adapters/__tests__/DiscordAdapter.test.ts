@@ -149,6 +149,30 @@ describe('DiscordAdapter gateway handshake', () => {
     expect(unexpectedFetches).toEqual([])
   })
 
+  it('keeps inbound order while a slash command acknowledgement is pending', async () => {
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const socket = sockets[0]
+      socket.open()
+      ready(socket)
+      const order: string[] = []
+      adapter.on('command', ({ command }) => order.push(command))
+      adapter.on('message', ({ text }) => order.push(text))
+      const ack = Promise.withResolvers<Response>()
+      mockNetFetch.mockReturnValueOnce(ack.promise)
+      const user = { id: 'alice' }
+      socket.receive({ op: 0, t: 'INTERACTION_CREATE', d: { type: 2, channel_id: 'a', user, data: { name: 'new' } } })
+      socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: { channel_id: 'a', author: user, content: 'follow-up' } })
+      ack.resolve(new Response())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(order).toEqual(['new', 'follow-up'])
+    } finally {
+      await adapter.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
   it('explicitly requests online presence on a cold IDENTIFY with the existing intents and properties', async () => {
     const adapter = createAdapter()
     try {
