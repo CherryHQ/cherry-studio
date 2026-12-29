@@ -17,7 +17,7 @@ import { cn } from '@renderer/utils/style'
 import { SettingsSubmenu, SettingsSubmenuItem } from '../SettingsSubmenu'
 import BasicDataSettings from './BasicDataSettings'
 import { JoplinIcon, NotionIcon, NutstoreIcon, ObsidianIcon, SiyuanIcon } from './DataIntegrationIcons'
-import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL } from './dataPanels'
+import { DATA_PANEL_KEYS, type DataPanelKey, DEFAULT_DATA_PANEL, LOCAL_STORAGE_SUBVIEWS } from './dataPanels'
 
 const dataRouteApi = getRouteApi('/settings/data')
 
@@ -50,6 +50,8 @@ const DataSettings: FC = () => {
   const rawPanel = typeof search.panel === 'string' ? search.panel : undefined
   const panelParam = rawPanel && (DATA_PANEL_KEYS as readonly string[]).includes(rawPanel) ? rawPanel : undefined
   const menu = panelParam ?? DEFAULT_DATA_PANEL
+  const rawView = typeof search.view === 'string' ? search.view : undefined
+  const localStorageView = LOCAL_STORAGE_SUBVIEWS.find((view) => view === rawView)
 
   const menuItems: DataMenuItem[] = [
     { key: 'divider_data_management', isDivider: true, text: t('settings.data.divider.data_management') },
@@ -117,7 +119,18 @@ const DataSettings: FC = () => {
             {menu === 'export_menu' && <ExportMenuOptions />}
             {menu === 'markdown_export' && <MarkdownExportSettings />}
             {menu === 'local_backup' && <LocalBackupSettings />}
-            {menu === 'local_storage' && <LocalStorageSettings />}
+            {menu === 'local_storage' && (
+              <LocalStorageSettings
+                view={localStorageView}
+                onViewChange={(nextView) =>
+                  void navigate({
+                    to: '/settings/data',
+                    search: nextView ? { panel: 'local_storage', view: nextView } : { panel: 'local_storage' },
+                    replace: !nextView
+                  })
+                }
+              />
+            )}
             {menu === 'notion' && <NotionSettings />}
             {menu === 'yuque' && <YuqueSettings />}
             {menu === 'joplin' && <JoplinSettings />}

@@ -20,6 +20,11 @@ export interface SettingsSearchEntry {
    */
   panel?: string
   /**
+   * Optional secondary view key within a panel (e.g. Data Local Storage subviews),
+   * carried as ?view= on the jump so the subview mounts before the anchor lookup.
+   */
+  view?: string
+  /**
    * Provider id for provider-page entries that must select a specific provider
    * on arrival: carried as ?id= (the page consumes it, selects the provider and
    * strips the param).
@@ -46,6 +51,8 @@ export interface SettingsSearchResult {
   route: string
   /** In-page panel key (?panel=) for state-switched sections like Data */
   panel?: string
+  /** Secondary view key (?view=) within a state-switched panel */
+  view?: string
   /** Provider id (?id=) for provider-page entries that select a provider */
   providerId?: string
   /** DOM id to scroll to and flash; undefined when the result is the section itself */

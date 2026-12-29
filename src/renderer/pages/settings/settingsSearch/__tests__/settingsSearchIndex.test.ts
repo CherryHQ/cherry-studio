@@ -161,6 +161,21 @@ describe('settings search index', () => {
   })
 
   it.each([
+    ['cloned repos', 'repos'],
+    ['git worktree', 'worktrees']
+  ])('opens the inventory matching %s', (query, view) => {
+    const t = (key: string) => String(lookup(enUS, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({
+        route: '/settings/data',
+        panel: 'local_storage',
+        view,
+        focusId: 'setting-data-local-storage-' + view
+      })
+    )
+  })
+
+  it.each([
     { locale: enUS, query: 'Default HTML artifact view' },
     { locale: zhCN, query: 'HTML 作品默认视图' }
   ])('finds the HTML default view by "$query"', ({ locale, query }) => {

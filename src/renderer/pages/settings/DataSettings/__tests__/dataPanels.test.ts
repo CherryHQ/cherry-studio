@@ -18,4 +18,19 @@ describe('dataPanelSearchSchema', () => {
   it('treats a missing panel as optional', () => {
     expect(dataPanelSearchSchema.parse({})).toEqual({})
   })
+
+  it('supports direct links to the repository and environment inventories and ignores stale views', () => {
+    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'repos' })).toEqual({
+      panel: 'local_storage',
+      view: 'repos'
+    })
+    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'worktrees' })).toEqual({
+      panel: 'local_storage',
+      view: 'worktrees'
+    })
+    expect(dataPanelSearchSchema.parse({ panel: 'local_storage', view: 'invalid' })).toEqual({
+      panel: 'local_storage',
+      view: undefined
+    })
+  })
 })

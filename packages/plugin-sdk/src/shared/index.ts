@@ -11,6 +11,7 @@ export interface SettingsFieldSchema {
   readonly descriptionKey?: string
   readonly placeholderKey?: string
   readonly sectionKey?: string
+  readonly placement?: 'local-storage'
   readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
   readonly defaultValue: unknown
   readonly options?: readonly { readonly value: string; readonly labelKey: string }[]

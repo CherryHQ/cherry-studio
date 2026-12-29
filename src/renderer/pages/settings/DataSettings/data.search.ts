@@ -54,8 +54,17 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['local storage', 'disk usage', 'storage', '存储空间', '本机存储', '磁盘空间']
   },
   {
+    anchorId: 'local-storage-worktrees',
+    titleKey: 'settings.data.local_storage.worktrees.title',
+    panel: 'local_storage',
+    view: 'worktrees',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['worktree', 'git worktree', 'isolated environment', '托管环境', '工作树']
+  },
+  {
     anchorId: 'local-storage-repos',
     titleKey: 'settings.data.local_storage.repos.title',
+    view: 'repos',
     panel: 'local_storage',
     groupKey: 'settings.data.local_storage.title',
     aliases: ['cloned repos', 'git repos', '克隆仓库']
