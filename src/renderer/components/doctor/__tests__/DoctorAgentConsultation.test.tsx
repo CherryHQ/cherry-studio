@@ -92,7 +92,11 @@ vi.mock('@renderer/components/DefaultModelSelector', () => ({
 vi.mock('@renderer/components/markdown', () => ({
   AppMarkdown: ({ children }: { children: string }) => <div data-testid="markdown">{children}</div>
 }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, values?: { provider?: string }) => (values?.provider ? `${key}:${values.provider}` : key)
+  })
+}))
 
 import { DoctorAgentConsultation } from '../DoctorAgentConsultation'
 
@@ -199,6 +203,23 @@ describe('DoctorAgentConsultation', () => {
     const configure = screen.getByRole('button', { name: 'common.go_to_settings' })
     await user.click(configure)
     expect(mocks.openSettings).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
+  it('names the provider that needs a new sign-in', async () => {
+    const user = userEvent.setup()
+    mocks.checkDoctorAgentModel.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', {
+        name: 'OAuthAuthenticationRequiredError',
+        message: 'Authentication required for provider "openai". Sign in again in provider settings.',
+        stack: null,
+        i18nKey: 'chat.provider_sign_in_required',
+        providerId: 'openai'
+      })
+    )
+    render(<DoctorAgentConsultation subject={{ kind: 'global' }} open onOpenChange={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: 'settings.doctor.agent.actions.start' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('error.chat.provider_sign_in_required:OpenAI')
   })
 
   it('retries a failed check and starts immediately after it passes', async () => {

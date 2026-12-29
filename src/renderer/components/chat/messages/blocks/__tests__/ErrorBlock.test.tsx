@@ -1395,6 +1395,23 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
+  it('explains a rejected OAuth sign-in without mentioning an API key', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = {
+      name: 'AI_APICallError',
+      message: 'issuer not trusted',
+      stack: null,
+      statusCode: 401,
+      providerId: 'openai-oidc'
+    } as SerializedError
+
+    const { container } = render(<ErrorBlock partId="part-1" error={error} message={message} />)
+
+    expect(screen.getByText(enUS['error.diagnosis.auth_sign_in'])).toBeVisible()
+    expect(container).toHaveTextContent('issuer not trusted')
+    expect(container).not.toHaveTextContent(/API key/i)
+  })
+
   it('keeps the auth heading, exit description and provider settings recovery for a recognised Claude Code exit', async () => {
     const user = userEvent.setup()
     const diagnoseMessageError = vi.fn()

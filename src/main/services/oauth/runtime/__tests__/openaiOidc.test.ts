@@ -10,6 +10,8 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: { getByProviderId: () => ({ settings: { oidc: oidcSettings.current } }) }
 }))
 
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
+
 import { openAiOidcOAuthProvider } from '../providers/openaiOidc'
 
 const ISSUER = 'https://auth.example.com/realms/homelab'
@@ -94,6 +96,26 @@ describe('OpenAI (OIDC) OAuth provider', () => {
 
     mockDiscovery({ token_endpoint: 'http://auth.example.com/token' })
     await expect(openAiOidcOAuthProvider.createClient()).rejects.toThrow(/https/)
+  })
+
+  it.each(['http://auth.example.com', 'not a url'])('reports %s as an insecure issuer', async (issuer) => {
+    oidcSettings.current = { issuer, clientId: 'app' }
+    await expect(openAiOidcOAuthProvider.createClient()).rejects.toMatchObject({
+      code: oauthErrorCodes.OIDC_ISSUER_INSECURE
+    })
+  })
+
+  it.each([
+    ['the server is unreachable', () => Promise.reject(new TypeError('net::ERR_CONNECTION_REFUSED'))],
+    ['the realm does not exist', () => Promise.resolve(new Response('', { status: 404 }))],
+    ['the page is not JSON', () => Promise.resolve(new Response('<html>'))],
+    ['the document has no endpoints', () => Promise.resolve(Response.json({ issuer: ISSUER }))],
+    ['the document names another issuer', () => Promise.resolve(Response.json({ issuer: 'https://evil.example' }))]
+  ])('reports a discovery failure when %s', async (_name, respond) => {
+    vi.mocked(net.fetch).mockImplementationOnce(respond)
+    await expect(openAiOidcOAuthProvider.createClient()).rejects.toMatchObject({
+      code: oauthErrorCodes.OIDC_DISCOVERY_FAILED
+    })
   })
 
   it('names the account from the access token and tolerates opaque tokens', () => {

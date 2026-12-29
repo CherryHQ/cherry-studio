@@ -488,6 +488,17 @@ describe('classifyError', () => {
     })
   })
 
+  it.each(['openai-oidc', 'openai-codex', 'grok-cli'])(
+    'does not blame an API key when %s, which has none, rejects the sign-in',
+    (providerId) => {
+      expect(classifyError(makeError({ statusCode: 401, message: 'token rejected' }), providerId)).toEqual({
+        category: 'auth',
+        i18nKey: 'error.diagnosis.auth_sign_in',
+        navTarget: `/settings/provider?id=${providerId}`
+      })
+    }
+  )
+
   it('keeps the reporting provider key failure before a quoted Pi OAuth error', () => {
     const error = makeError({
       statusCode: 400,

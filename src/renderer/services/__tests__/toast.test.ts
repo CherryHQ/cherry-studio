@@ -188,6 +188,17 @@ describe('provider sign-in toasts', () => {
     expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')
   })
 
+  it.each([
+    [{ id: 'openai-oidc', name: 'My gateway' }, 'My gateway'],
+    [undefined, enUS['provider.openai-oidc']]
+  ])('names the provider to sign in to (context: %o)', (provider, name) => {
+    const key = toast.errorFromException(signInRefusal('openai-oidc'), { provider })
+
+    expect(toast.getToastQueue().toasts.find((item) => item.key === key)?.title).toBe(
+      `Sign in to ${name} again in Model Providers, then retry.`
+    )
+  })
+
   it('keeps another provider sign-in refusal on its provider settings page', async () => {
     const key = toast.errorFromException(signInRefusal('openai'), { provider: { id: 'openai', name: 'OpenAI' } })
 

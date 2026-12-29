@@ -1,6 +1,9 @@
 import { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
 import { LoopbackCallbackTransport } from '../LoopbackCallbackTransport'
 
@@ -150,6 +153,36 @@ describe('LoopbackCallbackTransport', () => {
     const res = await fetch(`http://127.0.0.1:${port2}/callback?code=c2&state=s2`)
     expect(res.status).toBe(200)
     expect(await second).toBe('c2')
+  })
+
+  it('reports a declined authorization apart from other provider errors', async () => {
+    for (const [error, code] of [
+      ['access_denied', oauthErrorCodes.SIGN_IN_DENIED],
+      ['invalid_scope', undefined]
+    ]) {
+      const denied = new LoopbackCallbackTransport({ ...CONFIG })
+      const promise = denied.waitForAuthorizationCode('expected', AbortSignal.timeout(5000))
+      const settled = promise.catch((caught: unknown) => caught)
+      await denied.ready
+      const port = await activePort(denied)
+      await fetch(`http://127.0.0.1:${port}/callback?error=${error}&state=expected`)
+      expect(await settled).toHaveProperty('code', code)
+    }
+  })
+
+  it('names the callback port when another program holds it', async () => {
+    const blocker = new Server()
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve))
+    const { port } = blocker.address() as AddressInfo
+    try {
+      const blocked = new LoopbackCallbackTransport({ ...CONFIG, port })
+      await expect(blocked.waitForAuthorizationCode('expected', AbortSignal.timeout(5000))).rejects.toMatchObject({
+        code: oauthErrorCodes.CALLBACK_PORT_IN_USE,
+        data: { port }
+      })
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve))
+    }
   })
 
   it.each(['EADDRNOTAVAIL', 'EAFNOSUPPORT'])('signs in over IPv4 when binding ::1 fails with %s', async (code) => {

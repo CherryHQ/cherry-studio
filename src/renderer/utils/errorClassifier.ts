@@ -9,6 +9,8 @@ import {
 } from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
+import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
+import { OPENAI_OIDC_PROVIDER_ID } from '@shared/data/presets/openaiOidc'
 import {
   classifyErrorCategory,
   type ErrorCategory,
@@ -43,6 +45,17 @@ const PROVIDER_SETTINGS_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCa
   'rate_limit',
   'deprecated'
 ])
+
+/** Providers whose only credential is an OAuth sign-in, so an auth failure is never about an API key. */
+const OAUTH_ONLY_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  OPENAI_CODEX_PROVIDER_ID,
+  GROK_CLI_PROVIDER_ID,
+  OPENAI_OIDC_PROVIDER_ID
+])
+
+export function isOAuthOnlyProviderId(providerId: string | undefined): boolean {
+  return providerId !== undefined && OAUTH_ONLY_PROVIDER_IDS.has(providerId)
+}
 
 function navTargetFor(category: ErrorCategory, providerId?: string): string | null {
   if (PROVIDER_SETTINGS_CATEGORIES.has(category)) {
@@ -318,7 +331,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       getErrorHttpStatus(error) === undefined &&
       getToolArgumentParseDiagnostic(error.message ?? '')
         ? 'error.diagnosis.tool_arguments'
-        : `error.diagnosis.${category}`,
+        : category === 'auth' && isOAuthOnlyProviderId(providerId)
+          ? 'error.diagnosis.auth_sign_in'
+          : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerId)
   })
 

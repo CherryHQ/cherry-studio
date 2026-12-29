@@ -138,3 +138,8 @@ requires the discovered issuer to match and every endpoint to use HTTPS, except 
 loopback. Register `http://localhost:29874/oauth/callback` as the redirect URI of a
 public client with PKCE. The host is `localhost` because the Entra ID portal rejects
 `http://127.0.0.1`. Sign-out clears the local tokens only.
+
+Throw `OAuthSignInError` with a code from `oauthErrorCodes` for a sign-in failure the user can
+act on. The code crosses IPC and `LoginOauthPanel` maps it to its own message; any other failure
+shows the provider's generic one. The settings page locks the connection from the start of
+sign-in until logout, so a token cannot reach a server other than the one it was issued for.

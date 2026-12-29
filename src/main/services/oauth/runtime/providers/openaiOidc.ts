@@ -7,8 +7,9 @@ import {
   OPENAI_OIDC_DEFAULT_SCOPE,
   OPENAI_OIDC_PROVIDER_ID
 } from '@shared/data/presets/openaiOidc'
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
-import { OAuthServiceError } from '../../errors'
+import { OAuthServiceError, OAuthSignInError } from '../../errors'
 import { PkceOAuthClient } from '../PkceOAuthClient'
 import type { OAuthRuntimeProviderContext, OAuthRuntimeProviderDefinition } from '../types'
 
@@ -37,32 +38,44 @@ function readSettings() {
 }
 
 /** Codes and refresh tokens travel to these URLs, so plain HTTP is allowed only for an IdP on this machine. */
-function assertSecureUrl(url: string): string {
+function isSecureUrl(url: string): boolean {
   const parsed = URL.parse(url)
-  const isLoopback = parsed?.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)
-  if (parsed?.protocol !== 'https:' && !isLoopback) {
-    throw new OAuthServiceError(`OIDC URL must use https (http is allowed for localhost only): ${url}`)
+  return parsed?.protocol === 'https:' || (parsed?.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname))
+}
+
+function discoveryError(message: string, cause?: unknown) {
+  return new OAuthSignInError(oauthErrorCodes.OIDC_DISCOVERY_FAILED, message, { cause })
+}
+
+async function fetchDiscoveryDocument(issuer: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(DISCOVERY_HTTP_TIMEOUT_MS)
+  try {
+    const response = await net.fetch(`${issuer}/.well-known/openid-configuration`, {
+      headers: { Accept: 'application/json' },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    })
+    if (!response.ok) throw discoveryError(`OIDC discovery failed: ${response.status}`)
+    return DiscoverySchema.parse(await response.json())
+  } catch (error) {
+    if (error instanceof OAuthSignInError) throw error
+    throw discoveryError(`OIDC discovery failed: ${error instanceof Error ? error.message : String(error)}`, error)
   }
-  return url
 }
 
 async function discover(issuer: string, signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(DISCOVERY_HTTP_TIMEOUT_MS)
-  const response = await net.fetch(`${assertSecureUrl(issuer)}/.well-known/openid-configuration`, {
-    headers: { Accept: 'application/json' },
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
-  })
-  if (!response.ok) {
-    throw new OAuthServiceError(`OIDC discovery failed: ${response.status}`)
+  if (!isSecureUrl(issuer)) {
+    throw new OAuthSignInError(
+      oauthErrorCodes.OIDC_ISSUER_INSECURE,
+      `OIDC URL must use https (http is allowed for localhost only): ${issuer}`
+    )
   }
-  const document = DiscoverySchema.parse(await response.json())
+  const document = await fetchDiscoveryDocument(issuer, signal)
   if (document.issuer.replace(/\/+$/, '') !== issuer) {
-    throw new OAuthServiceError(`OIDC discovery returned a different issuer: ${document.issuer}`)
+    throw discoveryError(`OIDC discovery returned a different issuer: ${document.issuer}`)
   }
-  return {
-    authorizeUrl: assertSecureUrl(document.authorization_endpoint),
-    tokenUrl: assertSecureUrl(document.token_endpoint)
-  }
+  const insecure = [document.authorization_endpoint, document.token_endpoint].find((url) => !isSecureUrl(url))
+  if (insecure !== undefined) throw discoveryError(`OIDC discovery returned an endpoint without https: ${insecure}`)
+  return { authorizeUrl: document.authorization_endpoint, tokenUrl: document.token_endpoint }
 }
 
 /** Display name only; the gateway is what validates the token. Opaque tokens have none. */

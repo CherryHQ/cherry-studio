@@ -20,6 +20,7 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
+  isOAuthOnlyProviderId,
   isUnattributedClaudeCodeExit
 } from '@renderer/utils/errorClassifier'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
@@ -154,6 +155,7 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
+    !(errorStatus === 401 && isOAuthOnlyProviderId(providerId)) &&
     !(errorStatus === 429 && category === 'quota') &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
   ) {

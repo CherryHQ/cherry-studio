@@ -200,7 +200,7 @@ function ModelPicker({
       const detail = healthCheckErrorToDisplayString(serializedError)
       const message =
         classification.category !== 'unknown'
-          ? t(classification.i18nKey)
+          ? t(classification.i18nKey, { provider: provider?.name })
           : !detail || GENERIC_MODEL_CHECK_ERRORS.has(detail)
             ? t('settings.doctor.agent.model_picker.check_failed')
             : detail

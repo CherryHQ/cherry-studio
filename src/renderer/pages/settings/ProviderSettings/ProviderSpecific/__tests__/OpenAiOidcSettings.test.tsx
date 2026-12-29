@@ -1,13 +1,22 @@
-import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseInvalidateCache, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { toast } from '@renderer/services/toast'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
 import OpenAiOidcSettings from '../OpenAiOidcSettings'
 
 const { requestMock, patchMock, tMock, calls } = vi.hoisted(() => {
   const calls: string[] = []
-  return { requestMock: vi.fn(), patchMock: vi.fn(), tMock: (key: string) => key, calls }
+  return {
+    requestMock: vi.fn(),
+    patchMock: vi.fn(),
+    tMock: (key: string, values?: { port?: number }) => (values?.port ? `${key}:${values.port}` : key),
+    calls
+  }
 })
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: tMock }) }))
@@ -41,6 +50,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   calls.length = 0
   MockUseDataApiUtils.resetMocks()
+  // The real hook is memoized; an unstable one makes the panel re-read its status on every render.
+  mockUseInvalidateCache.mockReturnValue(vi.fn().mockResolvedValue(undefined))
   patchMock.mockImplementation(async () => void calls.push('patch'))
   MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/providers/:providerId', patchMock)
 })
@@ -87,6 +98,56 @@ describe('OpenAiOidcSettings', () => {
 
     await waitFor(() => expect(patchMock.mock.calls.length).toBeGreaterThan(1))
     expect(calls).not.toContain('oauth.sign_in')
+  })
+
+  it('locks the connection while the browser sign-in is pending and unlocks it after a failure', async () => {
+    mockProvider(false)
+    let failSignIn: (error: unknown) => void = () => {}
+    const answer = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((channel: string) =>
+      channel === 'oauth.sign_in' ? new Promise((_resolve, reject) => (failSignIn = reject)) : answer(channel)
+    )
+    const user = userEvent.setup()
+    render(<OpenAiOidcSettings providerId="openai-oidc" />)
+    await screen.findByRole('button', { name: 'settings.provider.oidc.sign_in_button' })
+    await user.type(screen.getByLabelText('settings.provider.api_host'), 'https://gateway.example.com')
+    await user.type(screen.getByLabelText('settings.provider.oidc.issuer'), 'https://auth.example.com')
+    await user.type(screen.getByLabelText('settings.provider.oidc.client_id'), 'cherry-studio')
+    await user.click(screen.getByRole('button', { name: 'settings.provider.oidc.sign_in_button' }))
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('oauth.sign_in', expect.anything()))
+    await waitFor(() => {
+      for (const field of screen.getAllByRole('textbox')) expect(field).toBeDisabled()
+    })
+
+    failSignIn(new IpcError(oauthErrorCodes.SIGN_IN_CANCELLED))
+    await waitFor(() => expect(screen.getByLabelText('settings.provider.api_host')).toBeEnabled())
+  })
+
+  it.each([
+    [new IpcError(oauthErrorCodes.OIDC_ISSUER_INSECURE), 'settings.provider.oidc.issuer_insecure'],
+    [new IpcError(oauthErrorCodes.OIDC_DISCOVERY_FAILED), 'settings.provider.oidc.discovery_failed'],
+    [new IpcError(oauthErrorCodes.SIGN_IN_DENIED), 'settings.provider.oauth.sign_in_denied'],
+    [
+      new IpcError(oauthErrorCodes.CALLBACK_PORT_IN_USE, 'taken', { port: 29874 }),
+      'settings.provider.oauth.callback_port_in_use:29874'
+    ],
+    [new Error('invalid_client'), 'settings.provider.oidc.sign_in_failed']
+  ])('explains why sign-in failed: %s', async (failure, message) => {
+    mockProvider(false)
+    const answer = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((channel: string) =>
+      channel === 'oauth.sign_in' ? Promise.reject(failure) : answer(channel)
+    )
+    const user = userEvent.setup()
+    render(<OpenAiOidcSettings providerId="openai-oidc" />)
+    await screen.findByRole('button', { name: 'settings.provider.oidc.sign_in_button' })
+    await user.type(screen.getByLabelText('settings.provider.api_host'), 'https://g.example')
+    await user.type(screen.getByLabelText('settings.provider.oidc.issuer'), 'https://a.example')
+    await user.type(screen.getByLabelText('settings.provider.oidc.client_id'), 'c')
+    await user.click(screen.getByRole('button', { name: 'settings.provider.oidc.sign_in_button' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message))
   })
 
   it('locks the connection while signed in, so tokens cannot be sent to another server', async () => {

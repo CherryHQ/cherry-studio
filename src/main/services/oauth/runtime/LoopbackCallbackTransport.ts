@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 
-import { OAuthServiceError } from '../errors'
+import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
+
+import { OAuthServiceError, OAuthSignInError } from '../errors'
 import type { LoopbackCallbackConfig } from './types'
 
 export class LoopbackCallbackTransport {
@@ -81,7 +83,12 @@ export class LoopbackCallbackTransport {
         }
         if (error) {
           respond('Sign-in failed')
-          settleReject(new OAuthServiceError(`OAuth provider returned error: ${error}`))
+          const message = `OAuth provider returned error: ${error}`
+          settleReject(
+            error === 'access_denied'
+              ? new OAuthSignInError(oauthErrorCodes.SIGN_IN_DENIED, message)
+              : new OAuthServiceError(message)
+          )
           return
         }
         if (!code) {
@@ -111,11 +118,12 @@ export class LoopbackCallbackTransport {
               server.close()
               return
             }
+            const { port } = this.config
+            const message = `Failed to start OAuth callback server on ${host}:${port}: ${err.message}`
             rejectListen(
-              new OAuthServiceError(
-                `Failed to start OAuth callback server on ${host}:${this.config.port}: ${err.message}`,
-                err
-              )
+              err.code === 'EADDRINUSE'
+                ? new OAuthSignInError(oauthErrorCodes.CALLBACK_PORT_IN_USE, message, { cause: err, data: { port } })
+                : new OAuthServiceError(message, err)
             )
             server.close()
           })

@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { CheckCircle2, CircleAlert, LogIn, RefreshCw } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -47,6 +48,22 @@ const loginKeys = {
   }
 }
 
+function describeSignInFailure(error: unknown, t: TFunction, fallback: string): string {
+  if (!(error instanceof IpcError)) return fallback
+  switch (error.code) {
+    case oauthErrorCodes.SIGN_IN_DENIED:
+      return t('settings.provider.oauth.sign_in_denied')
+    case oauthErrorCodes.CALLBACK_PORT_IN_USE:
+      return t('settings.provider.oauth.callback_port_in_use', error.data as { port: number })
+    case oauthErrorCodes.OIDC_ISSUER_INSECURE:
+      return t('settings.provider.oidc.issuer_insecure')
+    case oauthErrorCodes.OIDC_DISCOVERY_FAILED:
+      return t('settings.provider.oidc.discovery_failed')
+    default:
+      return fallback
+  }
+}
+
 interface LoginOauthPanelProps {
   providerId: string
   /** i18n namespace under `settings.provider.*` (e.g. 'codex', 'grok_cli'). */
@@ -56,6 +73,8 @@ interface LoginOauthPanelProps {
   signInDisabled?: boolean
   /** Runs before the sign-in request, e.g. to save settings it depends on. A rejection aborts sign-in. */
   onBeforeSignIn?: () => Promise<void>
+  /** Reports a pending sign-in, including one another window started. */
+  onSigningInChange?: (signingIn: boolean) => void
 }
 
 /**
@@ -70,7 +89,8 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
   i18nNs,
   showAccountId = false,
   signInDisabled = false,
-  onBeforeSignIn
+  onBeforeSignIn,
+  onSigningInChange
 }) => {
   const { t } = useTranslation()
   const invalidateCache = useInvalidateCache()
@@ -126,7 +146,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
         if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
         if (!mountedRef.current) return
         logger.error(`${providerId} sign-in failed`, error as Error)
-        toast.error(t(keys.sign_in_failed))
+        toast.error(describeSignInFailure(error, t, t(keys.sign_in_failed)))
       } finally {
         if (signInRequestRef.current === request) {
           signInRequestRef.current = null
@@ -164,7 +184,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
       if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
       if (!mountedRef.current) return
       logger.error(`${providerId} attached sign-in failed`, error as Error)
-      toast.error(t(keys.sign_in_failed))
+      toast.error(describeSignInFailure(error, t, t(keys.sign_in_failed)))
     } finally {
       if (signInRequestIdRef.current === requestId) {
         signInRequestIdRef.current = null
@@ -194,6 +214,10 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
   useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
+
+  useEffect(() => {
+    onSigningInChange?.(signingIn)
+  }, [onSigningInChange, signingIn])
 
   const handleCancelSignIn = useCallback(async () => {
     const requestId = signInRequestIdRef.current

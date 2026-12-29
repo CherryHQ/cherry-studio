@@ -35,9 +35,11 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
   const { provider, updateProvider } = useProvider(providerId)
   const { data: authConfig } = useProviderAuthConfig(providerId)
   const [edits, setEdits] = useState<Partial<Draft>>({})
+  const [signingIn, setSigningIn] = useState(false)
 
-  // Changing the issuer or host under a live session would send its tokens to the new address.
-  const locked = authConfig?.type === 'oauth'
+  // Changing the issuer or host under a live or pending session would send its tokens to the new address.
+  const signedIn = authConfig?.type === 'oauth'
+  const locked = signedIn || signingIn
   const draft: Draft = { ...readSaved(provider), ...edits }
 
   const save = useCallback(async () => {
@@ -96,7 +98,7 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
         </div>
       ))}
       <ProviderHelpText>
-        {locked
+        {signedIn
           ? t('settings.provider.oidc.locked')
           : t('settings.provider.oidc.redirect_uri', { redirectUri: OPENAI_OIDC_CALLBACK.redirectUri })}
       </ProviderHelpText>
@@ -106,6 +108,7 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
         showAccountId
         signInDisabled={!draft.apiHost.trim() || !draft.issuer.trim() || !draft.clientId.trim()}
         onBeforeSignIn={save}
+        onSigningInChange={setSigningIn}
       />
     </div>
   )
