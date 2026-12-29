@@ -280,14 +280,20 @@ export function useProviderEndpointActions({
 
         const raw = explicitNext !== undefined ? explicitNext : apiHost
         const trimmedApiHost = trim(raw)
+        // Revert to the claimed host, not the provider prop: a valid host a
+        // debounced autosave already claimed may still be in flight (or
+        // queued) while the prop carries the previous host. Reverting to
+        // the prop would make the autosave effect treat the revert as a new
+        // edit and patch the stale host back over the claimed save.
+        const claimedApiHost = lastPersistedApiHostRef.current
         if (!validateApiHost(trimmedApiHost)) {
-          setApiHost(providerApiHost)
+          setApiHost(claimedApiHost)
           toast.error(t('settings.provider.api_host_no_valid'))
           return false
         }
 
         if (!isVertexProvider(provider) && !trimmedApiHost) {
-          setApiHost(providerApiHost)
+          setApiHost(claimedApiHost)
           return false
         }
 
@@ -321,16 +327,7 @@ export function useProviderEndpointActions({
         return false
       }
     },
-    [
-      adoptPendingHostPersist,
-      apiHost,
-      debouncedPersistApiHost,
-      enqueueHostPersist,
-      provider,
-      providerApiHost,
-      setApiHost,
-      t
-    ]
+    [adoptPendingHostPersist, apiHost, debouncedPersistApiHost, enqueueHostPersist, provider, setApiHost, t]
   )
 
   const persistedAnthropicApiHost =

@@ -197,6 +197,117 @@ describe('useProviderEndpointActions', () => {
     }
   )
 
+  it('preserves a claimed autosave host when an invalid blur reverts the field', async () => {
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+    getProviderMock.mockResolvedValue({
+      ...provider,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://b.example.com' }
+      }
+    })
+
+    const { result } = renderHook(() => useDraftEndpointActions(provider))
+
+    act(() => {
+      result.current.setApiHost('https://b.example.com')
+    })
+    await act(async () => {
+      // The debounced autosave starts and claims host B while its PATCH is
+      // still in flight; the provider prop still carries the old host A.
+      await vi.advanceTimersByTimeAsync(150)
+      await flushEndpointAction()
+    })
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.setApiHost('not-a-url')
+    })
+    await act(async () => {
+      await expect(result.current.commitApiHost()).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    // The invalid edit is discarded in favour of the claimed host B, not the
+    // stale prop host A: reverting to A would make the autosave effect treat
+    // the revert as a new edit and PATCH A back over the claimed B save.
+    expect(result.current.apiHost).toBe('https://b.example.com')
+    expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+
+    await act(async () => {
+      resolveFirst()
+      await vi.advanceTimersByTimeAsync(300)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(result.current.apiHost).toBe('https://b.example.com')
+  })
+
+  it('preserves a queued autosave host when an invalid blur reverts the field', async () => {
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+    getProviderMock.mockResolvedValue({
+      ...provider,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://x.example.com' }
+      }
+    })
+
+    const { result } = renderHook(() => useDraftEndpointActions(provider))
+
+    act(() => {
+      result.current.setApiHost('https://x.example.com')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+      await flushEndpointAction()
+    })
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.setApiHost('https://b.example.com')
+    })
+    await act(async () => {
+      // B's autosave queues behind the in-flight X save and claims host B.
+      await vi.advanceTimersByTimeAsync(150)
+      await flushEndpointAction()
+    })
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      result.current.setApiHost('not-a-url')
+    })
+    await act(async () => {
+      await expect(result.current.commitApiHost()).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    expect(result.current.apiHost).toBe('https://b.example.com')
+
+    await act(async () => {
+      resolveFirst()
+      await vi.advanceTimersByTimeAsync(300)
+      await flushEndpointAction()
+    })
+
+    // X lands, then the queued B save; no revert patch for the stale prop
+    // host is issued behind it.
+    expect(patchProviderMock).toHaveBeenCalledTimes(2)
+    expect(patchProviderMock).toHaveBeenNthCalledWith(2, {
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://b.example.com' }
+      }
+    })
+    expect(result.current.apiHost).toBe('https://b.example.com')
+  })
+
   it('collapses overlapping commits with the same host into one mutation (#27843/2)', async () => {
     let resolveFirst!: () => void
     const firstGate = new Promise<void>((resolve) => {
