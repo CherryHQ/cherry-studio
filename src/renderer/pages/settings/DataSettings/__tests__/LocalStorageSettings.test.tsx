@@ -1,6 +1,8 @@
 import '@testing-library/jest-dom/vitest'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUiModule from '@cherrystudio/ui'
 import { popup } from '@renderer/services/popup'
@@ -276,8 +278,11 @@ function emitUseIpcEvent(event: string, payload: unknown) {
 }
 
 describe('LocalStorageSettings', () => {
+  const retentionKey = 'data.local_storage.worktree_auto_release_days'
+  const setPreference = vi.fn()
   beforeEach(() => {
     vi.clearAllMocks()
+    MockUsePreferenceUtils.mockPreferenceReturn(retentionKey, 0, setPreference)
     useIpcOnListeners.clear()
     getExtensionsMock.mockReturnValue([])
     vi.stubGlobal('indexedDB', { databases: vi.fn().mockResolvedValue([]) })
@@ -991,5 +996,72 @@ describe('LocalStorageSettings', () => {
       warning.mockRestore()
       success.mockRestore()
     }
+  })
+
+  describe('retention settings', () => {
+    const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    beforeAll(() => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+    })
+    afterAll(() => {
+      if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    })
+
+    async function chooseDays(days: number) {
+      const user = userEvent.setup()
+      const select = await screen.findByRole('combobox', { name: 'settings.data.local_storage.auto_release.label' })
+      select.focus()
+      await user.keyboard('{Enter}')
+      const name = days
+        ? translateMock('settings.data.local_storage.auto_release.days', { days })
+        : 'settings.data.local_storage.auto_release.off'
+      await user.click(await screen.findByRole('option', { name }))
+      await waitFor(() => expect(select).toBeEnabled())
+      return select
+    }
+
+    it.each([0, 30, 15])('requires approval for an immediate sweep when changing from %s days', async (oldDays) => {
+      MockUsePreferenceUtils.mockPreferenceReturn(retentionKey, oldDays, setPreference)
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      try {
+        render(<SettingsRoute view="worktrees" />)
+        await chooseDays(7)
+        expect(confirm).toHaveBeenCalledOnce()
+        expect(setPreference).not.toHaveBeenCalled()
+        await chooseDays(7)
+        expect(setPreference).toHaveBeenCalledWith(7)
+      } finally {
+        confirm.mockRestore()
+      }
+    })
+
+    it('allows disabling retention without approval', async () => {
+      MockUsePreferenceUtils.mockPreferenceReturn(retentionKey, 14, setPreference)
+      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+      try {
+        render(<SettingsRoute view="worktrees" />)
+        await chooseDays(0)
+        expect(setPreference).toHaveBeenCalledWith(0)
+        expect(confirm).not.toHaveBeenCalled()
+      } finally {
+        confirm.mockRestore()
+      }
+    })
+
+    it('reports rejected retention writes and keeps the last saved value', async () => {
+      setPreference.mockRejectedValueOnce(new Error('write failed'))
+      const approval = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+      const failure = vi.spyOn(toast, 'error').mockImplementation(() => '')
+      try {
+        render(<SettingsRoute view="worktrees" />)
+        const select = await chooseDays(14)
+        expect(failure).toHaveBeenCalledWith('settings.data.local_storage.toast.action_failed')
+        expect(select).toHaveTextContent('settings.data.local_storage.auto_release.off')
+      } finally {
+        approval.mockRestore()
+        failure.mockRestore()
+      }
+    })
   })
 })

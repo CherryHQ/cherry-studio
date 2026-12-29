@@ -62,6 +62,14 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['worktree', 'git worktree', 'isolated environment', '托管环境', '工作树']
   },
   {
+    anchorId: 'local-storage-auto-release',
+    titleKey: 'settings.data.local_storage.auto_release.label',
+    panel: 'local_storage',
+    view: 'worktrees',
+    groupKey: 'settings.data.local_storage.title',
+    aliases: ['auto release', 'worktree retention', 'worktree cleanup', '自动释放', '定期清理', '分支树']
+  },
+  {
     anchorId: 'local-storage-repos',
     titleKey: 'settings.data.local_storage.repos.title',
     view: 'repos',
