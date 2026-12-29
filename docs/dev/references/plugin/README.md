@@ -4,7 +4,8 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - plugins/github/vite.config.ts
-  - plugins/github/buildLive.mjs
+  - plugins/github/build.mjs
+  - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
@@ -74,7 +75,7 @@ Detail pages load local HTML from `com.cherryai.studio/apps/` in isolated WebVie
 
 ### Interactive plugin slots
 
-For local filtering, return the server document and matching `viewProps.summary` or `viewProps.header` together. Write React TSX in a separate [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) entry. The [GitHub build](../../../../plugins/github/buildLive.mjs) bundles React, its matching `react-reconciler` and the adapter. Cherry renders controls. Local `onClick` affects one mount. Business buttons must match the slot document’s ID, label and `actionRef`. Cherry renders their content from that document.
+For local filtering, return the server document and matching `viewProps.summary` or `viewProps.header` together. Write React TSX in a separate [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) entry. The [GitHub build](../../../../plugins/github/build.mjs) bundles React, its matching `react-reconciler` and the adapter. Cherry renders controls. Local `onClick` affects one mount. Business buttons must match the slot document’s ID, label and `actionRef`. Cherry renders their content from that document.
 
 Run `pnpm plugin:schemas <directory>` for one official schema covering static and interactive slots. Every official plugin declares `native.server`. To add a Worker, request `ui.worker` in `hostAccess` and set `workers.protocol` to `1`. Declare each slot’s contribution ID and standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
@@ -94,7 +95,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects bundled Git or GitHub implementations. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) installs GitHub first, verifies remote reads with Git absent, then installs Git. For each plugin, it cancels a download preview, confirms installation and separately enables the disabled package. It uses a local repository, fixture `gh` and a loopback model. The approved command writes one fixture record across crash recovery and restart.
 
-The `build:live` replay enables PR status, then checks mouse and keyboard filtering, focus and unchanged read and selection counts. Compare the static package with `bash scripts/official-plugins/trial.sh --static`.
+The trial and release both run `build` with the [checked-in manifest](../../../../plugins/github/plugin.json). The server supplies the summary document and the props for the bundled Worker from the same PRs. The replay checks mouse and keyboard filtering, focus and unchanged read and selection counts. Run `bash scripts/official-plugins/trial.sh --static` to withhold Worker approval for the same package and try the fallback.
 
 The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 

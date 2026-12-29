@@ -112,7 +112,7 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 `pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 
-[隔离试跑](../../../../scripts/official-plugins/trial.sh)使用临时密钥签署审批。正式版从签名目录旁读取 `approvals.json`。审批到期或撤销会停止运行中的 Worker。后续收到匹配的审批时，无需重启插件即可恢复交互。
+[GitHub 构建脚本](../../../../plugins/github/build.mjs)始终打包 [plugin.json](../../../../plugins/github/plugin.json) 中声明的摘要 Worker。[隔离试跑](../../../../scripts/official-plugins/trial.sh)使用临时密钥签署审批，`--static` 对同一归档暂不签发 Worker 审批。正式版从签名目录旁读取 `approvals.json`。审批到期或撤销会停止运行中的 Worker。后续收到匹配的审批时，无需重启插件即可恢复交互。
 
 ## 后果
 
@@ -127,4 +127,4 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 - AC3 — 用 PR 17 替换 42 后筛选条件保留。旧点击无效，新点击只触发一次选择并打开 17。`PluginSurfaceWorker.test.tsx` 和 `SurfacePublication.test.ts` 分别验证边界两端。
 - AC4 — 点击超时、异常和非法消息均恢复到可用的降级控件。读取失败后控件变为禁用。恢复时没有重放选择或命令。
 - AC5 — 切换会话、重新登录、关闭窗口和停用插件都终止了对应的 Worker。另一窗口仍可操作。试跑确认页面关闭后已接纳的智能体回合正常完成。
-- AC6 — `--static` 包和批准摘要不匹配的交互包都能在不启动 Worker 的情况下打开 PR 42 详情页。归档测试确认 SDK 1.0 接受已声明的 Worker，并拒绝缺少权限或协议不受支持的包。
+- AC6 — 未获审批（`--static`）或审批摘要不匹配时，概览都能在不启动 Worker 的情况下打开 PR 42 详情页。归档测试确认 SDK 1.0 接受已声明的 Worker，并拒绝缺少权限或协议不受支持的包。

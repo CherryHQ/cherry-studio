@@ -8,7 +8,6 @@ import { FlattenedSign } from 'jose'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parse } from 'yaml'
 
-import manifest from '../../plugins/github/plugin.json'
 import { packFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
 import type { Catalog } from '../../src/main/features/plugins/package/official/contracts'
 import {
@@ -20,6 +19,7 @@ import {
   verifyCatalog,
   verifyOfficialRelease
 } from '../../src/main/features/plugins/package/official/trust'
+import manifest from './github.example.json'
 import { npmMetadata } from './package'
 
 it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
@@ -67,7 +67,7 @@ function fixture(source = 'throw new Error("never import"); export default {}') 
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const archive = packFixture(
     new Map([
-      ['plugin.json', readFileSync('plugins/github/plugin.json')],
+      ['plugin.json', Buffer.from(JSON.stringify(manifest))],
       ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
     npmMetadata({ pluginId: manifest.name, version: manifest.version }, sha)

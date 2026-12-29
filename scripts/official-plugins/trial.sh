@@ -86,9 +86,7 @@ app.setAppLogsPath(path.join(home, 'logs'))
 console.log('Packaged trial', app.getVersion(), home)
 require('./out/main/main.js')
 JS
-build=build:live
-if [[ ${1:-} == --static ]]; then build=build; fi
-(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run "$build") > "$run/build.log"
+(cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run build) > "$run/build.log"
 cp "$run/build/plugin.json" "$resources/trial/plugin.json"
 (cd plugins/vcs && CHERRY_PLUGIN_OUT_DIR="$run/git" node --run build) >> "$run/build.log"
 mkdir "$resources/trial/git"

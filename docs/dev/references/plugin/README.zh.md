@@ -4,7 +4,8 @@ sources:
   - plugins/vcs/package.json
   - plugins/github/package.json
   - plugins/github/vite.config.ts
-  - plugins/github/buildLive.mjs
+  - plugins/github/build.mjs
+  - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
@@ -74,7 +75,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需
 
 ### 可交互的插件插槽
 
-如需本地筛选，服务端应同时返回静态文档和对应的 `viewProps.summary` 或 `viewProps.header`。在独立入口用 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 和 React TSX 编写交互。[GitHub 构建脚本](../../../../plugins/github/buildLive.mjs)把 React、匹配的 `react-reconciler` 和适配器打包在一起。宿主负责绘制控件，局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与当前插槽文档一致，宿主按该文档绘制按钮内容。
+如需本地筛选，服务端应同时返回静态文档和对应的 `viewProps.summary` 或 `viewProps.header`。在独立入口用 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 和 React TSX 编写交互。[GitHub 构建脚本](../../../../plugins/github/build.mjs)把 React、匹配的 `react-reconciler` 和适配器打包在一起。宿主负责绘制控件，局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与当前插槽文档一致，宿主按该文档绘制按钮内容。
 
 运行 `pnpm plugin:schemas <directory>`，为静态和交互插槽生成同一份官方 schema。每个官方插件都要声明 `native.server`。如需 Worker，还要在 `hostAccess` 中请求 `ui.worker`，并将 `workers.protocol` 设为 `1`。每个插槽都要声明贡献 ID 和独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
@@ -94,7 +95,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 [试跑构建](../../../../scripts/official-plugins/trial.config.ts)检查宿主产物中是否误打包 Git 或 GitHub 的实现。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)先安装 GitHub，在未安装 Git 时验证远程读取，再安装 Git。两个包都要经过取消下载预览、确认安装、从停用状态单独启用的流程。脚本使用本地仓库、模拟的 `gh` 与本地模型服务。崩溃恢复和重启后，已批准的命令总共只写入一条测试记录。
 
-`build:live` 回放开启 PR 状态后，用鼠标和键盘切换筛选，确认焦点保留，读取和选择次数不变。运行 `bash scripts/official-plugins/trial.sh --static` 可对照静态包。
+试跑和正式发布都使用[仓库中的清单](../../../../plugins/github/plugin.json)执行 `build`。服务端用同一组 PR 生成摘要文档和随包 Worker 的展示属性。回放用鼠标和键盘切换筛选，检查焦点是否保留、读取和选择次数是否不变。运行 `bash scripts/official-plugins/trial.sh --static` 可对同一个包暂不签发 Worker 审批，验证静态回退。
 
 脚本检查超长 Git 日志、并行取消和登录变更，等待一次后台刷新，再验证设置、启动台、徽标、摘要、代码引用、智能体回合、创建 PR、离线重启和停用。重启后检查分支切换和差异，确认清除数据和卸载后工作树仍保留。截图位于输出的试跑目录下的 `captures/`。省略 `--verify` 可用输出的 `start` 命令手动启动。关闭后可删除 `.context/official-plugins/` 下对应的试跑目录。
 

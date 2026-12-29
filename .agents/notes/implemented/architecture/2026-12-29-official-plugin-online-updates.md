@@ -114,7 +114,7 @@ Switch live only when both releases have approval, the host can track all resour
 
 ## Compatibility and migration
 
-This host accepts compatible plugins independently of the desktop release cycle. Existing signed bytes, installation rows, pending descriptors and immutable schema tags remain valid under the same eligibility rules. The new generated contract uses `schema-v1.1.0`. Git and GitHub keep their original manifests and SDK range. Older clients retain their previous limits. A development build number alone cannot establish installer availability.
+This host accepts compatible plugins independently of the desktop release cycle. Existing signed bytes, installation rows, pending descriptors and immutable schema tags remain valid under the same eligibility rules. The new generated contract uses `schema-v1.1.0`. Git and GitHub keep their SDK ranges. GitHub requests `ui.worker` for its summary. A user updating from a server-only package must approve the added permission. Older clients retain their previous limits. A development build number alone cannot establish installer availability.
 
 The [distribution decision](2026-12-18-official-plugin-distribution-and-server.md) still owns signing, offline recovery and revocation.
 
