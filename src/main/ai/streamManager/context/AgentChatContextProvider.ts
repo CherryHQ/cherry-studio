@@ -36,7 +36,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { getKnowledgeBaseIdsFromParts, stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { validateEditedInput } from '../../agentSession/editInput'
@@ -553,8 +553,32 @@ export class AgentChatContextProvider implements ChatContextProvider {
         }
       }
       if (req.requireNativeSteer) {
-        const canSteer = (runtime as { canSteerFollowups?: (sessionId: string) => boolean }).canSteerFollowups
-        if (typeof canSteer === 'function' && !canSteer.call(runtime, validated.sessionId)) {
+        const steerRuntime = runtime as {
+          canAcceptNativeSteer?: (
+            sessionId: string,
+            candidate: {
+              reasoningEffort?: ReasoningEffortOption
+              serviceTier?: ServiceTierSelection
+              fastMode?: boolean
+              knowledgeBaseIds?: readonly string[]
+              headless?: boolean
+            }
+          ) => boolean
+          canSteerFollowups?: (sessionId: string) => boolean
+        }
+        const allowed =
+          typeof steerRuntime.canAcceptNativeSteer === 'function'
+            ? steerRuntime.canAcceptNativeSteer(validated.sessionId, {
+                reasoningEffort: validated.reasoningEffort,
+                serviceTier: validated.serviceTier,
+                fastMode: validated.fastMode === true,
+                knowledgeBaseIds: getKnowledgeBaseIdsFromParts(validated.userMessageParts) ?? [],
+                headless: validated.headless
+              })
+            : typeof steerRuntime.canSteerFollowups === 'function'
+              ? steerRuntime.canSteerFollowups(validated.sessionId)
+              : true
+        if (!allowed) {
           throw DataApiErrorFactory.conflict('Active execution does not support steering')
         }
       }

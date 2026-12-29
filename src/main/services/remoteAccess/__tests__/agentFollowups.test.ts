@@ -1524,4 +1524,126 @@ describe('Remote Access follow-up queue and steering RPCs (#30657)', () => {
       nowSpy.mockRestore()
     }
   })
+
+  it('preserves non-file Desktop draft tokens, disambiguates duplicate attachment IDs, polls idle journals, and forwards active turn steer config', async () => {
+    const topicId = buildAgentSessionTopicId(composerSessionId)
+
+    // 1. Pre-create an idle journal, then start a local Desktop stream; hub.activeExecutionId must poll immediately.
+    const idleJournal = hub.journal(composerSessionId)
+    expect(idleJournal.activeExecutionId).toBeUndefined()
+    fake.streams.set(topicId, true)
+    const originalAddListener = fake.manager.addListener
+    fake.manager.addListener = () => true
+    try {
+      const discoveredExecId = hub.activeExecutionId(composerSessionId)
+      expect(discoveredExecId).toBeDefined()
+      expect(idleJournal.activeExecutionId).toBe(discoveredExecId)
+    } finally {
+      fake.manager.addListener = originalAddListener
+    }
+
+    const activeExecId = hub.activeExecutionId(composerSessionId)!
+    fake.steerableSessions.set(composerSessionId, true)
+    fake.activeTurns.set(composerSessionId, 'turn-cfg-1')
+
+    // 2. Direct steer forwards active turn reasoningEffort/serviceTier/fastMode from runtime config.
+    const runtimeWithConfig = fake.runtime as typeof fake.runtime & {
+      getActiveSteerableTurnConfig?: (id: string) => {
+        turnId: string
+        reasoningEffort: 'high'
+        serviceTier: 'flex'
+        fastMode: boolean
+      }
+    }
+    runtimeWithConfig.getActiveSteerableTurnConfig = () => ({
+      turnId: 'turn-cfg-1',
+      reasoningEffort: 'high',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+    try {
+      const steerReceipt = await call('agent.followups.enqueue', {
+        commandId: randomUUID(),
+        sessionId: composerSessionId,
+        text: 'Steer with active turn settings',
+        mode: 'steer',
+        expectedExecutionId: activeExecId
+      })
+      expect(steerReceipt.status).toBe('applied')
+      const lastDispatch = fake.manager.dispatch.mock.calls.at(-1)?.[1]
+      expect(lastDispatch).toMatchObject({
+        requireNativeSteer: true,
+        expectedTurnId: 'turn-cfg-1',
+        reasoningEffort: 'high',
+        serviceTier: 'flex',
+        fastMode: true
+      })
+    } finally {
+      delete runtimeWithConfig.getActiveSteerableTurnConfig
+    }
+
+    // 3. Desktop-enqueued item with non-file skill token + duplicate fileEntryId attachments across sources.
+    const uploadedDup = await uploadTextFile('dup.txt', 'hello')
+    const grantId = apiGatewayPairedDeviceService.getRemoteAuthorization(deviceId, channel.remoteIdentity)!.grants[0]
+      .grantId
+    const uploadedPart = await hub.uploads.withFiles(
+      {
+        deviceId,
+        grantId,
+        peerIdentity: channel.remoteIdentity
+      },
+      [{ uploadId: uploadedDup.uploadId }],
+      async (parts) => parts[0] as Extract<CherryMessagePart, { type: 'file' }>
+    )
+    const dupEntryId = (uploadedPart.providerMetadata as { cherry: { fileEntryId: string } }).cherry.fileEntryId
+    const desktopItem = composerQueue.enqueue({
+      topicId,
+      draft: {
+        text: 'Run skill on duplicates',
+        tokens: [
+          { id: 'skill:commit', kind: 'skill', label: 'commit', index: 0, textOffset: 20 },
+          { id: 'file:src-dup', kind: 'file', label: 'dup.txt', index: 1, textOffset: 23 }
+        ]
+      },
+      payload: {
+        text: 'Run skill on duplicates',
+        userMessageParts: [{ type: 'text', text: 'Run skill on duplicates' }, uploadedPart],
+        attachments: [
+          {
+            fileTokenSourceId: 'src-dup',
+            previewUrl: uploadedPart.url,
+            name: 'dup.txt',
+            origin_name: 'dup.txt',
+            ext: '.txt',
+            size: 5,
+            type: 'document',
+            prePublishedPart: uploadedPart
+          }
+        ]
+      }
+    })
+
+    const listed = await call('agent.followups.list', { sessionId: composerSessionId })
+    const itemView = listed.items.find((entry) => entry.followupId === desktopItem.id)!
+    expect(itemView.attachments.map((att) => att.attachmentId)).toEqual([`file:${dupEntryId}`, `file:${dupEntryId}#2`])
+
+    // Edit text and keep only the second duplicate; non-file skill token survives with clamped textOffset.
+    const edited = await call('agent.followups.edit', {
+      commandId: randomUUID(),
+      sessionId: composerSessionId,
+      followupId: desktopItem.id,
+      expectedRevision: '0',
+      text: 'Short',
+      retainAttachmentIds: [`file:${dupEntryId}#2`]
+    })
+    expect(edited).toMatchObject({ status: 'applied', result: { followupId: desktopItem.id, revision: '1' } })
+
+    const updatedItem = composerQueue.getSnapshot(topicId).items.find((entry) => entry.id === desktopItem.id)!
+    expect(updatedItem.draft.tokens).toEqual([
+      { id: 'skill:commit', kind: 'skill', label: 'commit', index: 0, textOffset: 5 },
+      expect.objectContaining({ id: 'file:src-dup', kind: 'file', index: 1, textOffset: 5 })
+    ])
+    expect(updatedItem.payload.attachments).toHaveLength(1)
+    expect(updatedItem.payload.userMessageParts).toEqual([{ type: 'text', text: 'Short' }])
+  })
 })

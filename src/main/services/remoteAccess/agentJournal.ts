@@ -1411,7 +1411,10 @@ export class RemoteAgentHub {
 
   activeExecutionId(sessionId: string): string | undefined {
     const journal = this.journals.get(sessionId)
-    if (journal) return journal.activeExecutionId
+    if (journal) {
+      if (!journal.activeExecutionId) journal.poll()
+      return journal.activeExecutionId
+    }
     const busy =
       application.get('AiStreamManager').hasLiveStream(buildAgentSessionTopicId(sessionId)) ||
       application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy

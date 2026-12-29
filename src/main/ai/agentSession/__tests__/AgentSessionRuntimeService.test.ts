@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => ({
   findStoredToolOwners: vi.fn(),
   hasSessionMessages: vi.fn<(_sessionId: string) => boolean>(),
   hasSessionMessage: vi.fn<(_sessionId: string, _messageId: string) => boolean>(() => true),
+  stagedFollowups: vi.fn<(_sessionId: string) => Array<{ messageId: string; contextId: string | null }>>(() => []),
   applyToolApprovalDecision: vi.fn(),
   applyPendingToolApprovalDecision: vi.fn(),
   retireAbandonedApproval: vi.fn(),
@@ -176,6 +177,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       findStoredToolOwners: mocks.findStoredToolOwners,
       hasSessionMessages: mocks.hasSessionMessages,
       hasSessionMessage: mocks.hasSessionMessage,
+      stagedFollowups: mocks.stagedFollowups,
       hasContextModelInput: agentSessionMessageService.hasContextModelInput.bind(agentSessionMessageService),
       applyToolApprovalDecision: mocks.applyToolApprovalDecision,
       applyPendingToolApprovalDecision: mocks.applyPendingToolApprovalDecision,
@@ -1493,6 +1495,121 @@ describe('AgentSessionRuntimeService', () => {
         // Once the turn ends, steering is no longer available.
         service.markTurnTerminal('session-1', 'success')
         expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('blocks archive readiness when cold durable staged follow-ups exist without a live cache entry', () => {
+      const service = new AgentSessionRuntimeService()
+      mocks.stagedFollowups.mockReturnValueOnce([{ messageId: 'staged-1', contextId: 'ctx-1' }])
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
+      // An explicit empty live cache snapshot overrides cold fallback without querying SQLite.
+      mocks.stagedFollowups.mockClear()
+      mocks.cacheGetShared.mockReturnValueOnce({ items: [], paused: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(mocks.stagedFollowups).not.toHaveBeenCalled()
+    })
+
+    it('validates steer config compatibility, mid-turn model drift, and durable steer execution fencing', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({
+        ...baseTurnInput,
+        reasoningEffort: 'high',
+        serviceTier: 'flex',
+        fastMode: true,
+        userMessage: userMessage('user-1')
+      })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      const changeFollowups = vi.fn(async () => true)
+      entry.connection = {
+        close: vi.fn(),
+        contextId: 'ctx-1',
+        events: [],
+        changeFollowups,
+        threadInput: { steer: { whenIdle: 'reject', submit: vi.fn() } }
+      }
+      entry.connectionGeneration = 'gen-1'
+      try {
+        expect(service.getActiveSteerableTurnConfig('session-1')).toEqual({
+          turnId: handle.turnId,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: true
+        })
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(true)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'default',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: false
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            knowledgeBaseIds: ['kb-extra']
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            headless: true
+          })
+        ).toBe(false)
+
+        // Durable steer respects expectedTurnId and verifyExecution fences inside changeFollowups.
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: 'wrong-turn',
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(false)
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => false
+          })
+        ).resolves.toBe(false)
+        expect(changeFollowups).not.toHaveBeenCalled()
+
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(true)
+        expect(changeFollowups).toHaveBeenCalledTimes(1)
+
+        // Mid-turn model override change invalidates native steer eligibility.
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
         expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
       } finally {
         await service.closeSession('session-1')

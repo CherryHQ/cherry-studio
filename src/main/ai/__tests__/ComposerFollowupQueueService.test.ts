@@ -984,4 +984,99 @@ describe('ComposerFollowupQueueService', () => {
     expect(dispatch.mock.calls[1]?.[1].userMessageParts).toEqual([{ type: 'text', text: 'remote file' }, prePart])
     expect(disposed.get('pre-1')).toBe(1)
   })
+
+  it('rejects untrusted or tampered prePublishedPart attachments over renderer IPC while allowing untampered round-trips', () => {
+    const retainTemporaryEntry = vi.fn((_id: string) => ({ dispose: vi.fn() }))
+    MockApplicationUtils.setService('FileManager', {
+      createInternalEntry,
+      getPhysicalPath: vi.fn(() => '/internal/pre-1.txt'),
+      getMetadata: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 })),
+      retainTemporaryEntry
+    })
+
+    const trustedPart = {
+      type: 'file' as const,
+      url: 'file:///internal/pre-1.txt',
+      mediaType: 'text/plain',
+      filename: 'pre.txt',
+      providerMetadata: { cherry: { fileEntryId: 'pre-1' } }
+    }
+    const forgedPart = {
+      type: 'file' as const,
+      url: 'file:///etc/passwd',
+      mediaType: 'text/plain',
+      filename: 'passwd'
+    }
+    const remoteAttachment = {
+      fileTokenSourceId: 'remote-pre-1',
+      previewUrl: trustedPart.url,
+      name: 'pre.txt',
+      origin_name: 'pre.txt',
+      ext: '.txt',
+      size: 4,
+      type: 'document' as const,
+      prePublishedPart: trustedPart
+    }
+
+    // 1. Fresh renderer enqueue cannot inject any prePublishedPart.
+    expect(() =>
+      service.enqueue(
+        {
+          topicId,
+          draft: { text: 'forged', tokens: [] },
+          payload: payload({ text: 'forged', attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }] })
+        },
+        'window-1'
+      )
+    ).toThrow('Untrusted prePublishedPart')
+
+    // 2. Main-enqueued item with trustedPart can be round-tripped untouched during a Desktop edit,
+    //    but tampering with its prePublishedPart is rejected on both enqueue(consumeEditId) and beginEdit(outgoing).
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'remote', tokens: [] },
+      payload: payload({ text: 'remote', attachments: [remoteAttachment] })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second' })
+    })
+    expect(service.beginEdit(topicId, first.id, 'window-1')).not.toBeNull()
+
+    expect(() =>
+      service.enqueue(
+        {
+          topicId,
+          consumeEditId: first.id,
+          draft: { text: 'tampered', tokens: [] },
+          payload: payload({ text: 'tampered', attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }] })
+        },
+        'window-1'
+      )
+    ).toThrow('Untrusted prePublishedPart')
+
+    expect(
+      service.beginEdit(topicId, second.id, 'window-1', {
+        id: first.id,
+        draft: { text: 'tampered outgoing', tokens: [] },
+        payload: payload({
+          text: 'tampered outgoing',
+          attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }]
+        })
+      })
+    ).toBeNull()
+
+    // Untampered round-trip succeeds.
+    const edited = service.enqueue(
+      {
+        topicId,
+        consumeEditId: first.id,
+        draft: { text: 'edited cleanly', tokens: [] },
+        payload: payload({ text: 'edited cleanly', attachments: [remoteAttachment] })
+      },
+      'window-1'
+    )
+    expect(edited.payload.attachments?.[0]?.prePublishedPart).toEqual(trustedPart)
+  })
 })

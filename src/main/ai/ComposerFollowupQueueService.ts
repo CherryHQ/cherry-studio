@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -105,6 +106,31 @@ function cloneItem(item: ComposerFollowupQueueItemWithRevision): ComposerFollowu
       ...(item.payload.attachments ? { attachments: [...item.payload.attachments] } : {})
     }
   }
+}
+
+function collectTrustedPrePublishedParts(item: ComposerFollowupQueueItemWithRevision | undefined): FileUIPart[] {
+  if (!item) return []
+  const parts: FileUIPart[] = []
+  for (const part of item.payload.userMessageParts) {
+    if (part.type === 'file') parts.push(part)
+  }
+  for (const attachment of item.payload.attachments ?? []) {
+    if (attachment.prePublishedPart) parts.push(attachment.prePublishedPart)
+  }
+  return parts
+}
+
+function hasTrustedRendererPrePublishedParts(
+  payload: ComposerQueuedMessagePayload,
+  trustedSource: ComposerFollowupQueueItemWithRevision | undefined
+): boolean {
+  const incoming = (payload.attachments ?? [])
+    .map((attachment) => attachment.prePublishedPart)
+    .filter((part): part is FileUIPart => part !== undefined)
+  if (!incoming.length) return true
+  const trusted = collectTrustedPrePublishedParts(trustedSource)
+  if (!trusted.length) return false
+  return incoming.every((candidate) => trusted.some((known) => isDeepStrictEqual(candidate, known)))
 }
 
 function collectPrePublishedFileEntryIds(payload: ComposerQueuedMessagePayload): Set<string> {
@@ -372,12 +398,16 @@ export class ComposerFollowupQueueService extends BaseService {
       if (!edit || edit.windowId !== windowId)
         throw new Error('Cannot consume a follow-up edit owned by another window')
     }
+    const consumedItem = input.consumeEditId
+      ? existingRecord?.items.find((candidate) => candidate.id === input.consumeEditId)
+      : undefined
+    // Renderer IPC may only round-trip prePublishedParts already owned by the edited main-process item.
+    if (windowId !== undefined && !hasTrustedRendererPrePublishedParts(input.payload, consumedItem)) {
+      throw new Error('Untrusted prePublishedPart attachment in renderer enqueue')
+    }
     // Acquire file retentions before creating or mutating any queue state so failures stay atomic.
     const retentions = this.acquireFileRetentions(collectPrePublishedFileEntryIds(input.payload))
     const record = existingRecord ?? this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
-    const consumedItem = input.consumeEditId
-      ? record.items.find((candidate) => candidate.id === input.consumeEditId)
-      : undefined
     const userMessageId = input.userMessageId ?? consumedItem?.userMessageId
     const item: ComposerFollowupQueueItemWithRevision = {
       id: randomUUID(),
@@ -483,6 +513,7 @@ export class ComposerFollowupQueueService extends BaseService {
       if (!outgoingEdit || outgoingEdit.windowId !== windowId) return null
       const outgoingIndex = record.items.findIndex((candidate) => candidate.id === outgoing.id)
       if (outgoingIndex === -1) return null
+      if (!hasTrustedRendererPrePublishedParts(outgoing.payload, record.items[outgoingIndex])) return null
       const previousRetentions = record.retentions.get(outgoing.id)
       const nextRetentions = this.acquireFileRetentions(
         collectPrePublishedFileEntryIds(outgoing.payload),

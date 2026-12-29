@@ -62,7 +62,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -71,6 +71,7 @@ import {
   UniqueModelIdSchema
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 import {
   ContextHandoffAgentSchema,
   ContextHandoffFromAgentSchema,
@@ -282,13 +283,33 @@ const composerFollowupDraftSchema = z.strictObject({
   )
 })
 const composerFileMessagePartSchema = z.custom<FileUIPart>(
-  (value) =>
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { type?: unknown }).type === 'file' &&
-    typeof (value as { url?: unknown }).url === 'string' &&
-    typeof (value as { mediaType?: unknown }).mediaType === 'string',
-  { message: 'Expected a file message part object' }
+  (value) => {
+    if (typeof value !== 'object' || value === null) return false
+    const candidate = value as { type?: unknown; url?: unknown; mediaType?: unknown; filename?: unknown }
+    if (candidate.type !== 'file') return false
+    if (
+      typeof candidate.url !== 'string' ||
+      !candidate.url.startsWith('file://') ||
+      candidate.url.length <= 'file://'.length
+    ) {
+      return false
+    }
+    if (
+      typeof candidate.mediaType !== 'string' ||
+      candidate.mediaType.trim().length === 0 ||
+      candidate.mediaType.length > 128
+    ) {
+      return false
+    }
+    if (candidate.filename !== undefined && typeof candidate.filename !== 'string') return false
+    const meta = readCherryMeta(value as FileUIPart)
+    if (meta?.fileEntryId !== undefined && !FileEntryIdSchema.safeParse(meta.fileEntryId).success) return false
+    if (meta?.workingFileEntryId !== undefined && !FileEntryIdSchema.safeParse(meta.workingFileEntryId).success) {
+      return false
+    }
+    return true
+  },
+  { message: 'Expected a local file message part object' }
 )
 const composerQueuedAttachmentSchema = z.strictObject({
   fileTokenSourceId: z.string().min(1),

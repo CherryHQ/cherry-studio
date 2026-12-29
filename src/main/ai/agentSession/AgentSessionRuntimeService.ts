@@ -1719,7 +1719,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return this.followupQueueRevisions.get(sessionId) ?? 0
   }
 
-  getActiveSteerableTurnId(sessionId: string): string | undefined {
+  private getSteerableTurnContext(sessionId: string) {
     const entry = this.entries.get(sessionId)
     if (!entry || entry.closing || entry.stopping) return undefined
     const execution = entry.runtimeState.execution
@@ -1730,11 +1730,65 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!connection?.threadInput?.steer?.submit || !connection.contextId || !entry.connectionGeneration) {
       return undefined
     }
-    return turn.turnId
+    const agent = agentService.getAgent(entry.agentId)
+    const latestEffectiveModel =
+      this.getAgentExecutionId(agent, this.readSessionModelOverride(sessionId)) ?? entry.modelId
+    if (turn.modelId !== latestEffectiveModel) return undefined
+    return { entry, turn, agent }
+  }
+
+  getActiveSteerableTurnId(sessionId: string): string | undefined {
+    return this.getSteerableTurnContext(sessionId)?.turn.turnId
+  }
+
+  getActiveSteerableTurnConfig(sessionId: string):
+    | {
+        turnId: string
+        reasoningEffort: ReasoningEffortOption
+        serviceTier: ServiceTierSelection
+        fastMode: boolean
+      }
+    | undefined {
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return undefined
+    return {
+      turnId: ctx.turn.turnId,
+      reasoningEffort: ctx.turn.reasoningEffort,
+      serviceTier: ctx.turn.serviceTier,
+      fastMode: ctx.turn.fastMode
+    }
   }
 
   canSteerFollowups(sessionId: string): boolean {
     return this.getActiveSteerableTurnId(sessionId) !== undefined
+  }
+
+  canAcceptNativeSteer(
+    sessionId: string,
+    candidate: {
+      reasoningEffort?: ReasoningEffortOption
+      serviceTier?: ServiceTierSelection
+      fastMode?: boolean
+      knowledgeBaseIds?: readonly string[]
+      headless?: boolean
+    } = {}
+  ): boolean {
+    if (candidate.headless === true) return false
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return false
+    const reasoningEffort = candidate.reasoningEffort ?? 'default'
+    const serviceTier = candidate.serviceTier ?? 'standard'
+    const fastMode = candidate.fastMode === true
+    const configuredKnowledgeBaseIds = ctx.agent?.knowledgeBaseIds
+    return (
+      ctx.turn.reasoningEffort === reasoningEffort &&
+      ctx.turn.serviceTier === serviceTier &&
+      ctx.turn.fastMode === fastMode &&
+      knowledgeScopeEquals(
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, ctx.turn.knowledgeBaseIds),
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, candidate.knowledgeBaseIds ?? [])
+      )
+    )
   }
 
   private bumpFollowupQueueRevision(sessionId: string): number {
@@ -1807,7 +1861,8 @@ export class AgentSessionRuntimeService extends BaseService {
   async changeFollowups(
     topicId: string,
     change: AgentSessionFollowupChange,
-    editor?: FollowupEditOwner
+    editor?: FollowupEditOwner,
+    fence?: { expectedTurnId?: string; verifyExecution?: () => boolean }
   ): Promise<boolean> {
     if (!isAgentSessionTopic(topicId) || this.isWriteQuiesced || this.isShuttingDown) return false
     const sessionId = extractAgentSessionId(topicId)
@@ -1819,9 +1874,11 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       const connection = this.currentConnection(entry)
       if (change.type === 'steer') {
+        if (fence?.verifyExecution && !fence.verifyExecution()) return false
         const execution = entry.runtimeState.execution
         if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
         const turn = execution.reply.turn
+        if (fence?.expectedTurnId !== undefined && turn.turnId !== fence.expectedTurnId) return false
         const inputId = turn.taskIds[0]
         if (!inputId || turn.headless || !this.isTurnLive(entry, turn)) return false
         return (await connection?.changeFollowups?.(change, { inputId, replyId: turn.runId })) ?? false
@@ -2739,10 +2796,14 @@ export class AgentSessionRuntimeService extends BaseService {
         if (reason) return { busy: true, reason }
       }
       const topicId = buildAgentSessionTopicId(sessionId)
-      if (
-        application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(topicId) ||
-        (application.get('CacheService').getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))?.items.length ?? 0) > 0
-      ) {
+      const cachedDurableFollowups = application
+        .get('CacheService')
+        .getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))
+      const hasDurableFollowups = cachedDurableFollowups
+        ? cachedDurableFollowups.items.length > 0
+        : typeof agentSessionMessageService.stagedFollowups === 'function' &&
+          agentSessionMessageService.stagedFollowups(sessionId).length > 0
+      if (application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(topicId) || hasDurableFollowups) {
         return { busy: true, reason: 'queued_followups' }
       }
       return { busy: false }

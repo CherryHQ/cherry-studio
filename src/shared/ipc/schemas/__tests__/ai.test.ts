@@ -393,5 +393,45 @@ describe('composer follow-up queue IPC schemas', () => {
       }
     }
     expect(enqueue.safeParse(withBadPrePublished).success).toBe(false)
+
+    // Reject non-file:// URLs, empty media types, and malformed fileEntryId metadata.
+    const withHttpUrl = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'https://evil.example/payload.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt'
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withHttpUrl).success).toBe(false)
+
+    const withBadFileEntryId = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'file:///internal/remote-1.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt',
+              providerMetadata: { cherry: { fileEntryId: '../escape' } }
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withBadFileEntryId).success).toBe(false)
   })
 })

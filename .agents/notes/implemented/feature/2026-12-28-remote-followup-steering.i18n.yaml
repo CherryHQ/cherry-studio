@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-28-remote-followup-steering.md
-2026-12-28-remote-followup-steering.md: ba4595c5b46c4c64859683028825df7a1d523a2d
-2026-12-28-remote-followup-steering.zh.md: ea7ac44649cd2f765128d97e955df1bd0e74d1f6
+2026-12-28-remote-followup-steering.md: 8a6773aa527b2bad96e8ca02f0f66e86657d47e3
+2026-12-28-remote-followup-steering.zh.md: 7f8ccf4838f783b5541e7184f7c435477234cbed

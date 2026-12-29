@@ -17,7 +17,9 @@ import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import type { ServiceTierSelection } from '@shared/data/types/model'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { FILE_TYPE } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
@@ -239,17 +241,27 @@ function buildQueuedAttachmentFromFilePart(part: FileUIPart, index: number): Com
   }
 }
 
+function assignUniqueAttachmentIds<T>(entries: readonly { baseId: string; item: T }[]): Array<{ id: string; item: T }> {
+  const counts = new Map<string, number>()
+  return entries.map(({ baseId, item }) => {
+    const seen = (counts.get(baseId) ?? 0) + 1
+    counts.set(baseId, seen)
+    return { id: seen === 1 ? baseId : `${baseId}#${seen}`, item }
+  })
+}
+
 function buildFileDraftTokens(
   text: string,
-  attachments: readonly ComposerQueuedAttachment[]
+  attachments: readonly ComposerQueuedAttachment[],
+  startIndex = 0
 ): ComposerFollowupDraft['tokens'] {
-  return attachments.map((attachment, index) => {
+  return attachments.map((attachment, offset) => {
     const { data: _data, prePublishedPart: _part, ...displayAttachment } = attachment
     return {
       id: `file:${attachment.fileTokenSourceId}`,
       kind: 'file',
       label: attachment.origin_name || attachment.name,
-      index,
+      index: startIndex + offset,
       textOffset: text.length,
       payload: displayAttachment
     }
@@ -265,13 +277,14 @@ function extractTextFromParts(parts: readonly CherryMessagePart[]): string {
 }
 
 function extractAttachmentsFromParts(parts: readonly CherryMessagePart[]): AgentFollowupAttachmentView[] {
-  const attachments: AgentFollowupAttachmentView[] = []
+  const entries: Array<{ baseId: string; item: AgentFollowupAttachmentView }> = []
   let index = 0
   for (const part of parts) {
     if (part.type !== 'file') continue
-    attachments.push(projectFilePart(part, index++))
+    const view = projectFilePart(part, index++)
+    entries.push({ baseId: view.attachmentId, item: view })
   }
-  return attachments
+  return assignUniqueAttachmentIds(entries).map(({ id, item }) => ({ ...item, attachmentId: id }))
 }
 
 function mapDispatchError(error: unknown): never {
@@ -385,6 +398,29 @@ export class AgentFollowupService {
     }
     return typeof runtime.getActiveSteerableTurnId === 'function'
       ? runtime.getActiveSteerableTurnId(sessionId)
+      : undefined
+  }
+
+  private activeSteerableTurnConfig(sessionId: string):
+    | {
+        turnId: string
+        reasoningEffort: ReasoningEffortOption
+        serviceTier: ServiceTierSelection
+        fastMode: boolean
+      }
+    | undefined {
+    const runtime = application.get('AgentSessionRuntimeService') as {
+      getActiveSteerableTurnConfig?: (id: string) =>
+        | {
+            turnId: string
+            reasoningEffort: ReasoningEffortOption
+            serviceTier: ServiceTierSelection
+            fastMode: boolean
+          }
+        | undefined
+    }
+    return typeof runtime.getActiveSteerableTurnConfig === 'function'
+      ? runtime.getActiveSteerableTurnConfig(sessionId)
       : undefined
   }
 
@@ -521,8 +557,19 @@ export class AgentFollowupService {
       canPause: true,
       canSteer: this.canSteer(sessionId, options.hasActiveExecution),
       items: snapshot.items.map((item) => {
-        const partAttachments = extractAttachmentsFromParts(item.payload.userMessageParts)
-        const queuedAttachments = (item.payload.attachments ?? []).map(projectQueuedAttachment)
+        const partAttachments = item.payload.userMessageParts
+          .filter((part): part is FileUIPart => part.type === 'file')
+          .map((part, index) => {
+            const view = projectFilePart(part, index)
+            return { baseId: view.attachmentId, item: view }
+          })
+        const queuedAttachments = (item.payload.attachments ?? []).map((attachment, index) => {
+          const view = projectQueuedAttachment(attachment, index)
+          return { baseId: view.attachmentId, item: view }
+        })
+        const attachments = assignUniqueAttachmentIds([...partAttachments, ...queuedAttachments]).map(
+          ({ id, item: view }) => ({ ...view, attachmentId: id })
+        )
         const text = item.draft.text
           ? clampUnicode(item.draft.text, MAX_WIRE_TEXT_LENGTH)
           : extractTextFromParts(item.payload.userMessageParts)
@@ -530,7 +577,7 @@ export class AgentFollowupService {
           followupId: item.id,
           revision: item.revision ?? 0,
           text,
-          attachments: [...partAttachments, ...queuedAttachments],
+          attachments,
           state: item.sending ? 'sending' : item.editing ? 'editing' : 'queued'
         }
       })
@@ -580,7 +627,9 @@ export class AgentFollowupService {
 
     if (mode === 'steer' || persistence === 'durable') {
       const followupId = uuidv7()
-      const expectedTurnId = mode === 'steer' ? this.activeSteerableTurnId(sessionId) : undefined
+      const steerConfig = mode === 'steer' ? this.activeSteerableTurnConfig(sessionId) : undefined
+      const expectedTurnId =
+        mode === 'steer' ? (steerConfig?.turnId ?? this.activeSteerableTurnId(sessionId)) : undefined
       const request: MainDispatchRequest = {
         trigger: 'submit-message',
         topicId,
@@ -588,6 +637,13 @@ export class AgentFollowupService {
         userMessageId: followupId,
         requireBusy: true,
         ...(mode === 'steer' ? { requireNativeSteer: true } : { followUp: true }),
+        ...(steerConfig
+          ? {
+              reasoningEffort: steerConfig.reasoningEffort,
+              serviceTier: steerConfig.serviceTier,
+              ...(steerConfig.fastMode ? { fastMode: true } : {})
+            }
+          : {}),
         ...(expectedTurnId !== undefined ? { expectedTurnId } : {}),
         ...(input.verifyExecution ? { verifyExecution: input.verifyExecution } : {})
       }
@@ -672,9 +728,13 @@ export class AgentFollowupService {
         throw new AgentFollowupError('CONFLICT', 'Execution is no longer active')
       }
 
+      const expectedTurnId = this.activeSteerableTurnId(sessionId)
       const applied = await application
         .get('AgentSessionRuntimeService')
-        .changeFollowups(topicId, { type: 'steer', inputId: input.followupId })
+        .changeFollowups(topicId, { type: 'steer', inputId: input.followupId }, undefined, {
+          ...(expectedTurnId !== undefined ? { expectedTurnId } : {}),
+          ...(input.verifyExecution ? { verifyExecution: input.verifyExecution } : {})
+        })
       if (!applied) throw new AgentFollowupError('CONFLICT', 'Follow-up could not be steered into the active execution')
       return { followupId: input.followupId, executionId: input.expectedExecutionId }
     }
@@ -733,9 +793,11 @@ export class AgentFollowupService {
       if (item.revision !== expectedRevision) throw new AgentFollowupError('CONFLICT', 'Follow-up revision changed')
 
       const preservedNonTextNonFile = item.parts.filter((part) => part.type !== 'text' && part.type !== 'file')
-      const existingFileParts = item.parts
-        .filter((part): part is FileUIPart => part.type === 'file')
-        .map((part, index) => ({ id: filePartAttachmentId(part, index), part }))
+      const existingFileParts = assignUniqueAttachmentIds(
+        item.parts
+          .filter((part): part is FileUIPart => part.type === 'file')
+          .map((part, index) => ({ baseId: filePartAttachmentId(part, index), item: part }))
+      ).map(({ id, item: part }) => ({ id, part }))
       const retainedFiles = selectRetained(existingFileParts, input.retainAttachmentIds).map((entry) => entry.part)
 
       const totalFileCount = retainedFiles.length + addedFileParts.length
@@ -790,51 +852,68 @@ export class AgentFollowupService {
     const preservedNonTextNonFile = item.payload.userMessageParts.filter(
       (part) => part.type !== 'text' && part.type !== 'file'
     )
-    const existingFileParts = item.payload.userMessageParts
+    type MemoryAttachmentEntry =
+      | { kind: 'part'; value: FileUIPart }
+      | { kind: 'queued'; value: ComposerQueuedAttachment }
+    const existingFileParts: Array<{ baseId: string; item: MemoryAttachmentEntry }> = item.payload.userMessageParts
       .filter((part): part is FileUIPart => part.type === 'file')
-      .map((part, index) => ({ id: filePartAttachmentId(part, index), kind: 'part' as const, value: part }))
-    const existingQueued = (item.payload.attachments ?? []).map((attachment, index) => ({
-      id: queuedAttachmentId(attachment, index),
-      kind: 'queued' as const,
-      value: attachment
-    }))
-    const retainedAll = selectRetained([...existingFileParts, ...existingQueued], input.retainAttachmentIds)
-    const retainedFileParts = retainedAll
-      .filter((entry): entry is { id: string; kind: 'part'; value: FileUIPart } => entry.kind === 'part')
-      .map((entry) => entry.value)
-    const retainedQueued = retainedAll
-      .filter(
-        (entry): entry is { id: string; kind: 'queued'; value: ComposerQueuedAttachment } => entry.kind === 'queued'
-      )
-      .map((entry) => entry.value)
+      .map((part, index) => ({
+        baseId: filePartAttachmentId(part, index),
+        item: { kind: 'part' as const, value: part }
+      }))
+    const existingQueued: Array<{ baseId: string; item: MemoryAttachmentEntry }> = (item.payload.attachments ?? []).map(
+      (attachment, index) => ({
+        baseId: queuedAttachmentId(attachment, index),
+        item: { kind: 'queued' as const, value: attachment }
+      })
+    )
+    const existingAll = assignUniqueAttachmentIds<MemoryAttachmentEntry>([...existingFileParts, ...existingQueued]).map(
+      ({ id, item: entry }) => ({
+        id,
+        ...entry
+      })
+    )
+    const retainedAll = selectRetained(existingAll, input.retainAttachmentIds)
 
-    const totalFileCount = retainedFileParts.length + retainedQueued.length + addedFileParts.length
+    const totalFileCount = retainedAll.length + addedFileParts.length
     const totalFileBytes =
-      retainedFileParts.reduce((sum, part) => sum + measureFilePartBytes(part), 0) +
-      retainedQueued.reduce((sum, attachment) => sum + measureQueuedAttachmentBytes(attachment), 0) +
-      addedFileParts.reduce((sum, part) => sum + measureFilePartBytes(part), 0)
+      retainedAll.reduce(
+        (sum, entry) =>
+          sum + (entry.kind === 'part' ? measureFilePartBytes(entry.value) : measureQueuedAttachmentBytes(entry.value)),
+        0
+      ) + addedFileParts.reduce((sum, part) => sum + measureFilePartBytes(part), 0)
     assertAttachmentBudget(totalFileCount, totalFileBytes, input.attachmentBudget)
 
-    if (!input.text.trim() && retainedFileParts.length === 0 && retainedQueued.length === 0 && added.length === 0) {
+    if (!input.text.trim() && retainedAll.length === 0 && added.length === 0) {
       throw new AgentFollowupError('CONFLICT', 'Edited follow-up must include text or attachments')
     }
 
-    const convertedRetainedParts = retainedFileParts.map((part, index) =>
-      buildQueuedAttachmentFromFilePart(part, index)
+    const retainedQueuedInOrder = retainedAll.map((entry, index) =>
+      entry.kind === 'part' ? buildQueuedAttachmentFromFilePart(entry.value, index) : entry.value
     )
     const addedQueued = addedFileParts.map((part, index) =>
-      buildQueuedAttachmentFromFilePart(part, retainedQueued.length + convertedRetainedParts.length + index)
+      buildQueuedAttachmentFromFilePart(part, retainedQueuedInOrder.length + index)
     )
-    const nextQueued = [...convertedRetainedParts, ...retainedQueued, ...addedQueued]
+    const nextQueued = [...retainedQueuedInOrder, ...addedQueued]
 
     const nextUserMessageParts: CherryMessagePart[] = [
       ...(input.text.trim() ? [{ type: 'text' as const, text: input.text }] : []),
       ...preservedNonTextNonFile,
       ...addedNonFileParts
     ]
+    const preservedNonFileTokens = item.draft.tokens
+      .filter((token) => token.kind !== 'file')
+      .map((token, index) => ({
+        ...token,
+        index,
+        textOffset: Math.min(Math.max(0, token.textOffset), input.text.length)
+      }))
     const nextDraft: ComposerFollowupDraft = {
       text: input.text,
-      tokens: buildFileDraftTokens(input.text, nextQueued)
+      tokens: [
+        ...preservedNonFileTokens,
+        ...buildFileDraftTokens(input.text, nextQueued, preservedNonFileTokens.length)
+      ]
     }
     const nextPayload: ComposerQueuedMessagePayload = {
       ...item.payload,
