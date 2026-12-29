@@ -1,5 +1,4 @@
-import '@data/services/AgentGlobalSkillService'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -12,6 +11,7 @@ import { agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -458,7 +458,6 @@ describe('local agents on migrated SQLite', () => {
   })
 
   it('merges per-agent env_vars into config, injects SOUL.md memory snapshot, and appends reply language', async () => {
-    const { mkdir, writeFile } = await import('node:fs/promises')
     const agent = await createAgent({
       type: 'local',
       name: 'ACP Full Parity Test',
@@ -524,6 +523,49 @@ describe('local agents on migrated SQLite', () => {
     expect(capturedPrompt).toContain('<agent_identity>')
     expect(capturedPrompt).toContain('Always speak concisely.')
     expect(capturedPrompt).toContain('By default, respond in English.')
+  })
+
+  it('refreshes the current Cherry skill list on reconnect even after the last skill is detached', async () => {
+    const base = await createAgent(request())
+    const agent = await createAgent({
+      ...request(),
+      name: 'Dispatch',
+      localRuntime: { ...config, providerId: base.localRuntime!.providerId },
+      configuration: { local_profile: true }
+    })
+    const skill = agentGlobalSkillService.insert({
+      name: 'Dispatch handbook',
+      folderName: 'dispatch-guide',
+      contentHash: 'dispatch-v1',
+      source: 'local'
+    })
+    const skillDirectory = path.join(directory, skill.folderName)
+    await mkdir(skillDirectory)
+    await writeFile(path.join(skillDirectory, 'SKILL.md'), 'Use gate 17 for dispatch.')
+    const session = agentSessionService.create({ name: 'Handover', agentId: agent.id, workspace: { type: 'system' } })
+    agentSessionMessageService.saveMessage({
+      sessionId: session.id,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Use the dispatch guide.' }] } }
+    })
+
+    const codex = await import('@main/ai/runtime/codex/codexDriver')
+    const shell = await import('@main/utils/shellEnv')
+    using env = vi.spyOn(shell, 'getRawShellEnv')
+    env.mockResolvedValue({})
+    using connect = vi.spyOn(codex, 'connect').mockResolvedValue({} as never)
+    const driver = new LocalRuntimeDriver()
+    const reconnect = async (isEnabled: boolean) => {
+      agentService.updateAgent(agent.id, { skillUpdates: [{ skillId: skill.id, isEnabled }] })
+      await driver.connect({ sessionId: session.id, agentId: agent.id, modelId: `runtime:${agent.id}` })
+      return connect.mock.lastCall?.[0].systemPrompt
+    }
+
+    const attached = await reconnect(true)
+    expect(attached).toContain('dispatch-guide')
+    expect(attached).not.toContain('gate 17')
+    const detached = await reconnect(false)
+    expect(detached).toContain('[]')
+    expect(detached).not.toContain('dispatch-guide')
   })
 
   it('invalidates computeLocalAgentProfileSignature when local profile fields change', async () => {

@@ -21,6 +21,7 @@ import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
   getLocalAgentProtocol,
+  isCustomLocalAgent,
   type LocalAgentCheckResult,
   type LocalAgentConfiguration,
   type LocalAgentModelCatalog,
@@ -51,6 +52,7 @@ import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
 import {
   buildLocalAgentSkillPromptAppendix,
+  getLocalAgentSkillMountSpec,
   listCustomLocalAgentSkillCommands,
   prepareLocalAgentSkillMount,
   resolveCustomLocalAgentSkills
@@ -355,6 +357,20 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     if (useSkillBridge) {
       const appendix = buildLocalAgentSkillPromptAppendix(attachedSkills)
       instructions = instructions ? `${instructions}\n\n${appendix}` : appendix
+    } else if (
+      launch.hasVisibleHistory &&
+      isCustomLocalAgent(agent) &&
+      localSkillMount?.mode !== 'fallback' &&
+      getLocalAgentSkillMountSpec(config.presetId)
+    ) {
+      // Native resumes and handoffs can retain paths to skills that the user detached.
+      const folders = attachedSkills.map((skill) => skill.folderName)
+      const currentSkills = [
+        `The complete list of current Cherry Studio skill folders is ${JSON.stringify(folders)}.`,
+        'This replaces all previous Cherry skill attachments. Never use a removed skill or read its files via paths in conversation history.',
+        'Native user and project skills remain available through the current CLI catalog.'
+      ].join(' ')
+      instructions = instructions ? `${instructions}\n\n${currentSkills}` : currentSkills
     }
     const replyLanguage =
       agent && application.getExisting('PreferenceService') ? getEffectiveAgentLanguage(agent) : null
