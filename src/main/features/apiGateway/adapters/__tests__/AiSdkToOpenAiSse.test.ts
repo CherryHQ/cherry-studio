@@ -441,6 +441,46 @@ describe('raw malformed tool-input-error forwarding', () => {
       { function: { arguments: raw } }
     ])
   })
+
+  it('forwards streamed truncated edit arguments without double-encoding (#26543)', async () => {
+    const raw =
+      '{"path": "src/app.py", "edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+    const adapter = new AiSdkToOpenAiSse({ model: 'test-model' })
+    const events = await collectEvents(
+      adapter.transform(
+        createMockStream([
+          { type: 'tool-input-start', toolCallId: 'call-edit', toolName: 'edit' },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call-edit',
+            inputTextDelta: '{"path": "src/app.py", "edits": ['
+          },
+          {
+            type: 'tool-input-delta',
+            toolCallId: 'call-edit',
+            inputTextDelta:
+              '{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind'
+          },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'call-edit',
+            toolName: 'edit',
+            input: raw,
+            errorText: `Invalid input for tool edit: JSON parsing failed: Text: ${raw}`
+          },
+          { type: 'finish', finishReason: 'tool-calls' }
+        ])
+      )
+    )
+    const deltas = events.flatMap(
+      (event) => event.choices[0]?.delta.tool_calls?.map((tc) => tc.function?.arguments ?? '') ?? []
+    )
+    expect(deltas.join('')).toBe(raw)
+    expect(events.at(-1)?.choices[0].finish_reason).toBe('tool_calls')
+    expect(adapter.buildNonStreamingResponse().choices[0].message.tool_calls).toMatchObject([
+      { function: { arguments: raw } }
+    ])
+  })
 })
 
 it('completes an other finish reason successfully', async () => {

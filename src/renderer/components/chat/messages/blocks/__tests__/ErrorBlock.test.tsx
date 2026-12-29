@@ -476,6 +476,48 @@ describe('ErrorBlock', () => {
     }
   })
 
+  it('offers AI diagnosis for a truncated edit tool call and sends malformed-JSON context, not network context (#26543)', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', defaultModelId)
+    const error = {
+      name: 'StreamError',
+      message:
+        '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "        nums.append(ORDER.index(k)+1)\\n    return \\"[\\"", "oldText": "        nums.append(ORDER.ind")',
+      stack: null,
+      streamStage: 'response-stream'
+    }
+    const data = {
+      [`/models/${CHERRYAI_DEFAULT_UNIQUE_MODEL_ID}`]: { id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID },
+      [`/models/${defaultModelId}`]: { id: defaultModelId, providerId: 'custom-provider', isEnabled: true },
+      '/providers/custom-provider': { isEnabled: true }
+    }
+    const get = vi.spyOn(dataApiService, 'get').mockImplementation(async (path) => data[path as keyof typeof data])
+    mocks.request.mockResolvedValue({ text: 'The model emitted malformed tool-call JSON, not a network interruption' })
+    mocks.translations.set('error.diagnosis.tool_arguments', enUS['error.diagnosis.tool_arguments'])
+    const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))
+    mocks.actions = { diagnoseMessageError: result.current.diagnoseMessageError }
+
+    try {
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+      await act(() => vi.dynamicImportSettled())
+
+      expect(screen.getByText(enUS['error.diagnosis.tool_arguments'])).toBeInTheDocument()
+      expect(mocks.request).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))
+      await act(() => vi.dynamicImportSettled())
+
+      expect(await screen.findByText(/malformed tool-call JSON/)).toBeInTheDocument()
+      const callArgs = mocks.request.mock.calls[0]?.[1]
+      expect(callArgs.system).toContain('malformed tool-call JSON')
+      expect(callArgs.system).toContain('This is not a network interruption')
+      expect(callArgs.system).not.toContain('Network or proxy error')
+      expect(callArgs.prompt).toBe(`Error: StreamError: ${error.message}`)
+    } finally {
+      get.mockRestore()
+    }
+  })
+
   it('shows default-model recovery guidance after clicking AI diagnosis without a default model', async () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', null)
     const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => undefined }))

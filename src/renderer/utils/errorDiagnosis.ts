@@ -164,6 +164,15 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     return `## Context\nModel "${model}" was not found. The model may be deprecated, the ID may be wrong, or the user's API plan may not include this model.\n`
   }
 
+  // Truncated or malformed tool-call arguments (#26543): the model emitted tool JSON that failed
+  // client-side validation (e.g. an `edit` call whose `edits` array stops mid-string), so the
+  // turn failed before any tool executed. This is not a network interruption even when wrapped
+  // in a stream banner or retry wrapper. Keep before the network/proxy branch, mirroring
+  // `classifyErrorCategory`, which also classifies this as `parse`.
+  if (msg.includes('invalid input for tool') && msg.includes('json parsing failed')) {
+    return `## Context\nThe model emitted malformed tool-call JSON that failed client-side validation, so the tool was not executed. This is not a network interruption. Suggest retrying the request, simplifying a long multi-line tool payload, or switching models if it repeats. DO NOT suggest checking network stability, proxy settings, the API key, or billing.\n`
+  }
+
   if (
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
@@ -375,5 +384,24 @@ export async function classifyErrorByAI(error: SerializedError, language: string
   const prompt = `You are an error diagnosis assistant for Cherry Studio. Summarize this error in one sentence (max 30 words) in ${language}. Return ONLY the summary text, no JSON, no markdown, no quotes.`
   const content = `Error: ${error.name}: ${error.message}`
 
-  return generateDiagnosis(prompt, content)
+  // The inline AI-summary button is the production caller for this path, so route it through the
+  // same context hints as `diagnoseError` instead of sending the bare message. The hint is a
+  // static string selected locally from the error fields; the sent content stays name + message.
+  const errorBag = error as Record<string, unknown>
+  const errorInfo: Record<string, unknown> = { name: error.name, message: error.message }
+  const status = errorBag.statusCode ?? errorBag.status
+  if (status) errorInfo.status = status
+  if (typeof errorBag.finishReason === 'string') errorInfo.finishReason = errorBag.finishReason
+  if (typeof errorBag.responseBody === 'string') errorInfo.responseBody = errorBag.responseBody.slice(0, 800)
+  if (errorBag.data !== undefined && errorBag.data !== null) {
+    try {
+      const dataString = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
+      if (dataString) errorInfo.data = dataString.slice(0, 400)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const contextHint = buildContextHint(errorInfo)
+
+  return generateDiagnosis(`${prompt}\n\n${contextHint}`, content)
 }

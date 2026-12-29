@@ -302,7 +302,10 @@ const MessageErrorInfo: React.FC<{
     dataCollectionEnabled &&
     claudeCodeExitCategory === undefined &&
     !hasAppOwnedI18nKey &&
-    classification.category === 'unknown' &&
+    // Malformed tool arguments (#26543) classify as `parse`, not `unknown`, so without this the
+    // explicit AI-diagnosis action (and its malformed-JSON context hint) could never be offered
+    // for them even though the banner may read as a network interruption.
+    (classification.category === 'unknown' || classification.i18nKey === 'error.diagnosis.tool_arguments') &&
     !!errorMessage &&
     !!diagnoseMessageError
 
