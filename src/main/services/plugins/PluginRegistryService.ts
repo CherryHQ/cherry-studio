@@ -101,7 +101,6 @@ interface PluginRecord {
   access?: RegistrationAccess
   staged: boolean
   pages?: ReadonlyMap<string, string>
-  workers?: SurfaceWorkers
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -251,7 +250,6 @@ export class PluginRegistryService extends BaseService {
     record.staged = true
     record.access = access
     record.pages = pages
-    record.workers = workers
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -284,6 +282,20 @@ export class PluginRegistryService extends BaseService {
       // The package can release its router while the manager commits the installation.
       assertReady()
       return {
+        switchState: (): 'busy' | 'restart' | 'live' => {
+          const session = record.activeSession
+          if (!session || record.runtimeState !== 'active' || this.plugins.get(id) !== record) return 'restart'
+          // Host domains can retain a raw provider outside a tracked operation.
+          for (const bucket of this.providers.values())
+            for (const entry of bucket.values()) if (entry.pluginId === id) return 'restart'
+          return session.inFlightOperations.size || session.surfaces?.hasPages ? 'busy' : 'live'
+        },
+        setWorkerApproval: (expiresAt: number) => {
+          const publication = record.activeSession?.surfaces
+          return (
+            !!workers && !!publication && publication.setWorkers(workers, access?.allows('ui.worker') ? expiresAt : 0)
+          )
+        },
         publish: () => {
           signal.throwIfAborted()
           assertReady()
@@ -595,7 +607,12 @@ export class PluginRegistryService extends BaseService {
     }
     const record = this.plugins.get(req.pluginId)
     const session = record?.activeSession
-    if (!session || record.runtimeState !== 'active') {
+    if (
+      !session ||
+      record.runtimeState !== 'active' ||
+      (req.generation !== undefined && req.generation !== session.generation) ||
+      (caller && record.access && req.generation === undefined)
+    ) {
       return {
         ok: false,
         error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${req.pluginId}" is not active`, {
@@ -638,8 +655,9 @@ export class PluginRegistryService extends BaseService {
     }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
+      const end = record.access && beginOperation(session)
       const result = await Promise.race([
-        invokePluginRpc(session.rpc.router, req.path, req.input, context),
+        invokePluginRpc(session.rpc.router, req.path, req.input, context).finally(end),
         cancelled.promise
       ])
       if (result && !signal.aborted && record.activeSession === session) return result
@@ -960,14 +978,12 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(
-          provider,
-          record.pages,
-          () => {
-            application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
-          },
-          record.workers
-        )
+        const surfaces = new SurfacePublication(provider, record.pages, (documentsOnly?: boolean) => {
+          if (!record.staged)
+            application
+              .get('IpcApiService')
+              .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+        })
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))

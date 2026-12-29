@@ -13,7 +13,7 @@ import type { WindowId } from '@shared/ipc/types'
 import { deniedAccess } from './access'
 import type { Release } from './contracts'
 import { readOfficialDisplay, readPayload, writePayload } from './installed'
-import { readPending, writePending } from './OfficialActivation'
+import { type OfficialActivation, readPending, writePending } from './OfficialActivation'
 import type { DownloadOptions, OfficialPluginClient } from './OfficialPluginClient'
 
 export async function officialOffers(releases: Release[], builtins: Set<string>) {
@@ -72,7 +72,8 @@ export class OfficialInstaller {
 
   constructor(
     private readonly client: OfficialPluginClient,
-    private readonly ttl: number
+    private readonly ttl: number,
+    private readonly activation: OfficialActivation
   ) {}
 
   discard(match: (preview: Preview) => boolean) {
@@ -112,7 +113,7 @@ export class OfficialInstaller {
       base,
       added: hostAccess.filter((key) => !previous.includes(key)),
       removed: previous.filter((key) => !hostAccess.includes(key)),
-      timing: row?.installState === 'installed-disabled' ? 'disabled' : 'restart'
+      timing: this.activation.timing(row!, version, archive.digest)
     }
     this.previews.set(previewId, {
       release,

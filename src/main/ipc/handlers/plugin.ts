@@ -151,6 +151,14 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
         .previewOfficialInstall(pluginId, version, sender, { signal, base })
       return { pluginId, version, previewId, capabilityDigest, hostAccess, denied, update }
     }),
+  'plugin.official.set_access': (input, ctx) =>
+    withSendingWindow(ctx.senderId, (_sender, signal) =>
+      application.get('PluginManagerService').setOfficialAccess(input, signal)
+    ),
+  'plugin.official.retry_update': ({ pluginId, version, base }, ctx) =>
+    withSendingWindow(ctx.senderId, (_sender, signal) =>
+      application.get('PluginManagerService').retryOfficialUpdate(pluginId, version, base, signal)
+    ),
   'plugin.official.confirm_update': async ({ previewId, capabilityDigest, acceptAdditionalAccess }, ctx) =>
     withSendingWindow(ctx.senderId, (sender, signal) =>
       application

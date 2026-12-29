@@ -55,6 +55,7 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
+import { deniedAccess } from './package/official/access'
 import { readOfficialDisplay } from './package/official/installed'
 import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
 import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
@@ -89,6 +90,7 @@ const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
 
 interface ResolvedPackageMetadata {
+  readonly hostAccess?: readonly string[]
   readonly artwork?: Readonly<Record<string, string>>
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
@@ -597,8 +599,11 @@ export class PluginManagerService extends BaseService {
     this.assertAcceptingChanges()
     if (this.official) throw new Error('Official client already configured')
     this.official = client
-    this.activation = new OfficialActivation(client, prepare)
-    this.installer = new OfficialInstaller(client, PREVIEW_TTL_MS)
+    this.activation = new OfficialActivation(client, prepare, (id) => {
+      const row = pluginInstallationService.getById(id)
+      if (row) this.broadcastStateChanged({ ...this.installedSummary(row), runtimeState: 'draining' })
+    })
+    this.installer = new OfficialInstaller(client, PREVIEW_TTL_MS, this.activation)
   }
 
   private officialClient() {
@@ -634,9 +639,10 @@ export class PluginManagerService extends BaseService {
           const current = pluginInstallationService.getById(row.id)
           if (current?.source !== 'official' || this.activation?.state(row.id).runtimeState !== 'active') return
           try {
-            await this.activation.revalidate(current)
-          } finally {
-            if (this.activation.state(row.id).runtimeState !== 'active') this.broadcastOfficial(row.id)
+            if (await this.activation.revalidate(current)) this.broadcastOfficial(row.id)
+          } catch (error) {
+            this.broadcastOfficial(row.id)
+            throw error
           }
         })
       )
@@ -654,6 +660,73 @@ export class PluginManagerService extends BaseService {
       if (row?.source !== 'official') return null
       const change = await readPending(row)
       return change?.base === row.digest && change.phase === 'approved' ? change.version : null
+    })
+  }
+
+  async setOfficialAccess(
+    {
+      pluginId,
+      version,
+      digest,
+      key,
+      allowed
+    }: OfficialUpdateBase & { pluginId: string; key: string; allowed: boolean },
+    signal: AbortSignal
+  ) {
+    this.assertAcceptingChanges()
+    return this.getPluginLock(pluginId).runExclusive(async () => {
+      const row = pluginInstallationService.getById(pluginId)
+      if (
+        row?.source !== 'official' ||
+        row.version !== version ||
+        row.digest !== digest ||
+        !(await this.officialMetadata(row)).hostAccess?.includes(key)
+      )
+        throw new Error('Access is not declared by this installation')
+      signal.throwIfAborted()
+      const preferences = application.get('PreferenceService')
+      const denied = new Set(deniedAccess(pluginId))
+      if (allowed) denied.delete(key)
+      else denied.add(key)
+      const grants = { ...preferences.get('plugin.official.denied_access') }
+      if (denied.size) grants[pluginId] = [...denied]
+      else delete grants[pluginId]
+      await preferences.set('plugin.official.denied_access', grants)
+      this.installer?.discard((p) => p.release.pluginId === pluginId)
+      try {
+        if (key === 'ui.worker') await this.activation?.revalidate(row)
+      } finally {
+        this.broadcastOfficial(pluginId)
+      }
+    })
+  }
+
+  private async applyOfficialUpdate(row: InstalledPlugin) {
+    if (!this.activation) throw new Error('Official plugin trust is unavailable')
+    try {
+      const current = await this.activation.applyUpdate(row)
+      return this.broadcastStateChanged(this.installedSummary(current))
+    } catch (error) {
+      this.broadcastOfficial(row.id)
+      throw error
+    }
+  }
+
+  async retryOfficialUpdate(id: string, version: string, base: OfficialUpdateBase, signal: AbortSignal) {
+    this.assertAcceptingChanges()
+    await this.refreshOfficialCatalog()
+    return this.getPluginLock(id).runExclusive(async () => {
+      const row = pluginInstallationService.getById(id)
+      if (
+        row?.source !== 'official' ||
+        row.version !== base.version ||
+        row.digest !== base.digest ||
+        row.installState !== 'installed-enabled' ||
+        (await readPending(row))?.version !== version
+      )
+        throw new Error('Stale official update')
+      signal.throwIfAborted()
+      return this.applyOfficialUpdate(row)
     })
   }
 
@@ -694,6 +767,7 @@ export class PluginManagerService extends BaseService {
         )
           throw new Error('Plugin identity already occupied')
         const saved = await installer.commit(previewId, preview, signal)
+        if (preview.base) return await this.applyOfficialUpdate(saved)
         return this.broadcastStateChanged(this.installedSummary(saved))
       } finally {
         installer.cancel(previewId, sender)
@@ -1458,7 +1532,6 @@ export class PluginManagerService extends BaseService {
       .removePluginServers(pluginId, () =>
         skillService.removePluginSkills(pluginId, (skills) => this.commitUninstall(pluginId, skills))
       )
-    if (existing.source === 'official') this.activation?.forgetUninstalled(pluginId)
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 
@@ -1755,11 +1828,30 @@ export class PluginManagerService extends BaseService {
     row: InstalledPlugin,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
-    if (row.source === 'official')
+    if (row.source === 'official') {
+      const metadata = await this.officialMetadata(row)
+      const pending = await readPending(row).catch(() => null)
+      const hostAccess = [...(metadata.hostAccess ?? [])]
+      const denied = deniedAccess(row.id).filter((key) => hostAccess.includes(key))
       return {
-        ...buildCatalogItem(row, await this.officialMetadata(row)),
-        ...this.installedSummary(row)
+        ...buildCatalogItem(row, metadata),
+        ...this.installedSummary(row),
+        official: {
+          digest: row.digest,
+          hostAccess,
+          denied,
+          pending:
+            pending?.phase === 'approved' && pending.base === row.digest
+              ? {
+                  version: pending.version,
+                  timing: (await this.official?.needsCatalogRefresh().catch(() => true))
+                    ? 'expired'
+                    : (this.activation?.timing(row, pending.version, pending.candidate) ?? 'restart')
+                }
+              : undefined
+        }
       }
+    }
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
       return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
