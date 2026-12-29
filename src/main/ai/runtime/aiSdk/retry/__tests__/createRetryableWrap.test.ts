@@ -1,3 +1,4 @@
+import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
@@ -396,6 +397,17 @@ describe('createRetryableWrap', () => {
     ['max_completion_tokens', 'max_completion_tokens is limited to 4096', 4096],
     ['max_output_tokens', "Field 'max_output_tokens' must be at most 4096", 4096],
     [
+      'max_tokens',
+      'request exceeds the context window: prompt (4096 tokens) + max tokens (8192) exceeds the context (8192); requests are never truncated. Send a smaller max_tokens (at most 4096 here), or start the server with --fit-max-tokens',
+      4096
+    ],
+    [
+      'max_tokens',
+      'prompt (4096 tokens) + max_tokens (8192) exceeds the context (8192); Send a smaller max_tokens (at most 4096 tokens)',
+      4096
+    ],
+    ['max_tokens', 'Send a smaller max_tokens (at most 4096)', 4096],
+    [
       'gemini',
       'Unable to submit request because it has a maxOutputTokens value of 8192 but the supported range is from 1 (inclusive) to 4096 (exclusive).',
       4095
@@ -543,7 +555,15 @@ describe('createRetryableWrap', () => {
     ['Invalid max_tokens value, the valid range of max_tokens is [1, 8192]', { max_tokens: 8192 }],
     ['Conversation exceeds the context window', { max_tokens: 8192 }],
     ['max_tokens must be at most 4096', { max_tokens: 16384 }],
-    ['max_tokens must be at most 4096', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }]
+    ['max_tokens must be at most 4096', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }],
+    [
+      'request exceeds the context window: prompt (82980 tokens) + max tokens (8192) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 0 here)',
+      { max_tokens: 8192 }
+    ],
+    ['Send a smaller max_tokens (at most 8192 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most 4096.5 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most -10 here)', { max_tokens: 8192 }],
+    ['Send a smaller max_tokens (at most 4096 here)', { max_tokens: 13192, thinking: { budget_tokens: 5000 } }]
   ])('preserves a rejection that cannot be recovered by lowering the SDK budget: %s', async (message, body) => {
     const failure = budgetError(message, body)
     const generate = vi.fn().mockRejectedValue(failure)
@@ -556,6 +576,512 @@ describe('createRetryableWrap', () => {
     // The reasoning case reports a lower ceiling than its thinking allocation.
     await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 8192 })).rejects.toBe(failure)
     expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('deducts thinking budget from a parenthesized 422 ceiling when responseBody is empty', async () => {
+    const budgets: (number | undefined)[] = []
+    const model = makeFakeLanguageModel(
+      'primary',
+      vi.fn(async ({ maxOutputTokens }: LanguageModelV3CallOptions) => {
+        budgets.push(maxOutputTokens)
+        if (budgets.length === 1) {
+          throw budgetError(
+            'Send a smaller max_tokens (at most 185145 here)',
+            { max_tokens: 196592, thinking: { budget_tokens: 1000 } },
+            422,
+            ''
+          )
+        }
+        return okResult
+      })
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ enabled: false }),
+      requestRepairRetries: 3
+    })!
+    await expect(wrap(model).doGenerate({ prompt: [], maxOutputTokens: 195592 })).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'ok' }]
+    })
+    expect(budgets).toEqual([195592, 184145])
+  })
+
+  it('recovers a streaming parenthesized ceiling through providerErrorBoundary and stops when unrecoverable', async () => {
+    const makeStrataModel = (requests: number[], messageFor: (maxTokens: number) => string | undefined) => {
+      const provider = createOpenAICompatible({
+        name: 'strata',
+        baseURL: 'https://strata.test/v1',
+        fetch: async (_url, init) => {
+          const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+          requests.push(maxTokens)
+          const errorMessage = messageFor(maxTokens)
+          if (errorMessage) {
+            return Response.json({ error: { message: errorMessage } }, { status: 400 })
+          }
+          const chunk = {
+            id: 'completion',
+            created: 0,
+            model: 'strata-model',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          }
+          return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+            headers: { 'Content-Type': 'text/event-stream' }
+          })
+        }
+      })
+      return wrapLanguageModel({
+        model: provider.chatModel('strata-model'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+    }
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy(),
+      requestRepairRetries: 3
+    })!
+
+    // Scenario A: recoverable Strata ceiling replays once at 185145 and succeeds.
+    const recoverableRequests: number[] = []
+    const recoverableModel = makeStrataModel(recoverableRequests, (maxTokens) =>
+      maxTokens > 185145
+        ? 'request exceeds the context window: prompt (11455 tokens) + max tokens (196592) exceeds the context (196608); requests are never truncated. Send a smaller max_tokens (at most 185145 here), or start the server with --fit-max-tokens'
+        : undefined
+    )
+    const recovered = await wrap(recoverableModel).doStream({ prompt: [], maxOutputTokens: 196592 })
+    expect(await collectStream(recovered.stream)).toContainEqual(
+      expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+    )
+    expect(recoverableRequests).toEqual([196592, 185145])
+
+    // Scenario B: prompt alone exceeds context window (at most 0 here) stops after 1 attempt.
+    mockMainLoggerService.error.mockClear()
+    const zeroCeilingRequests: number[] = []
+    const zeroCeilingModel = makeStrataModel(
+      zeroCeilingRequests,
+      () =>
+        'request exceeds the context window: prompt (82980 tokens) + max tokens (32768) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 0 here), or start the server with --fit-max-tokens'
+    )
+    await expect(wrap(zeroCeilingModel).doStream({ prompt: [], maxOutputTokens: 32768 })).rejects.toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length',
+      isRetryable: false,
+      message: expect.stringContaining('at most 0 here')
+    })
+    expect(zeroCeilingRequests).toEqual([32768])
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'model call failed after retries',
+      expect.anything(),
+      expect.objectContaining({ attempts: 1 })
+    )
+
+    // Scenario C: context overflow without a parseable ceiling preserves message and stops after 1 attempt.
+    mockMainLoggerService.error.mockClear()
+    const noCeilingRequests: number[] = []
+    const noCeilingModel = makeStrataModel(
+      noCeilingRequests,
+      () =>
+        'request exceeds the context window: prompt (11455 tokens) + max tokens (196592) exceeds the context (196608)'
+    )
+    await expect(wrap(noCeilingModel).doStream({ prompt: [], maxOutputTokens: 196592 })).rejects.toMatchObject({
+      statusCode: 400,
+      providerErrorCategory: 'context_length',
+      isRetryable: false,
+      message: expect.stringContaining('exceeds the context (196608)')
+    })
+    expect(noCeilingRequests).toEqual([196592])
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'model call failed after retries',
+      expect.anything(),
+      expect.objectContaining({ attempts: 1 })
+    )
+  })
+
+  describe('long error message truncation boundaries', () => {
+    const ceilingPrefix = ' max_tokens must be at most '
+    const envelopePrefixLen = '{"error":{"message":"'.length
+    const splitOffset = 16383
+
+    function makeBoundedResponseModel(requests: number[], responseFor: (maxTokens: number) => Response | undefined) {
+      const provider = createOpenAICompatible({
+        name: 'bounded-ceiling',
+        baseURL: 'https://bounded.test/v1',
+        fetch: async (_url, init) => {
+          const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+          requests.push(maxTokens)
+          const errorResponse = responseFor(maxTokens)
+          if (errorResponse) return errorResponse
+          const chunk = {
+            id: 'completion',
+            created: 0,
+            model: 'bounded-model',
+            choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
+          }
+          return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+            headers: { 'Content-Type': 'text/event-stream' }
+          })
+        }
+      })
+      return wrapLanguageModel({
+        model: provider.chatModel('bounded-model'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+    }
+
+    function makeBoundedCeilingModel(requests: number[], messageFor: (maxTokens: number) => string | undefined) {
+      return makeBoundedResponseModel(requests, (maxTokens) => {
+        const errorMessage = messageFor(maxTokens)
+        return errorMessage ? Response.json({ error: { message: errorMessage } }, { status: 400 }) : undefined
+      })
+    }
+
+    it('recovers the full ceiling when error.message splits 4096 at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}4096`
+      expect(errorMessage[splitOffset]).toBe('4')
+      expect(errorMessage).toHaveLength(16387)
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers the full ceiling when responseBody splits 4096 at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - envelopePrefixLen - ceilingPrefix.length)}${ceilingPrefix}4096`
+      expect(JSON.stringify({ error: { message: errorMessage } })[splitOffset]).toBe('4')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('stops without replaying when a 40 KiB message splits 4096 outside both windows', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}4096 ${'b'.repeat(24 * 1024)}`
+      expect(errorMessage[splitOffset]).toBe('4')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, (maxTokens) => (maxTokens > 4096 ? errorMessage : undefined))
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an unrecoverable 16384 ceiling is split at offset 16383', async () => {
+      const errorMessage = `${'a'.repeat(splitOffset - ceilingPrefix.length)}${ceilingPrefix}16384`
+      expect(errorMessage[splitOffset]).toBe('1')
+
+      const requests: number[] = []
+      const model = makeBoundedCeilingModel(requests, () => errorMessage)
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON response echoes a ceiling in an unrelated tail diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            error: { message: 'Invalid tool schema' },
+            diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 4096`
+          },
+          { status: 400 }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'Invalid tool schema'
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON response echoes a ceiling in an unrelated head diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            error: { message: 'Invalid tool schema' },
+            diagnostic: 'max_tokens must be at most 4096',
+            padding: 'x'.repeat(17000)
+          },
+          { status: 400 }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'Invalid tool schema'
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized non-standard JSON response echoes a ceiling in an unrelated field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(
+          {
+            detail: 'Invalid tool schema',
+            diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 4096`
+          },
+          { status: 400, statusText: 'Bad Request' }
+        )
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('uses parsed error.param halving instead of an unrelated ceiling in an oversized JSON diagnostic field', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? Response.json(
+              {
+                error: { message: 'Param Incorrect', param: 'max_completion_tokens is too large' },
+                diagnostic: `${'x'.repeat(17000)} max_tokens must be at most 1024`
+              },
+              { status: 400 }
+            )
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers a complete plain-text ceiling followed by a sentence period at offset 16384', async () => {
+      const plainText = `${'a'.repeat(16384 - ceilingPrefix.length - '4096'.length)}${ceilingPrefix}4096. ${'b'.repeat(20 * 1024)}`
+      expect(plainText[16383]).toBe('6')
+      expect(plainText[16384]).toBe('.')
+
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? new Response(plainText, {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'text/plain' }
+            })
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('stops without replaying when a plain-text decimal ceiling splits before .5 at offset 16384', async () => {
+      const decimalText = `${'a'.repeat(16384 - ceilingPrefix.length - '4096'.length)}${ceilingPrefix}4096.5 ${'b'.repeat(20 * 1024)}`
+      expect(decimalText[16383]).toBe('6')
+      expect(decimalText.slice(16384, 16386)).toBe('.5')
+
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(
+        requests,
+        () =>
+          new Response(decimalText, {
+            status: 400,
+            statusText: 'Bad Request',
+            headers: { 'Content-Type': 'text/plain' }
+          })
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON string array echoes a ceiling', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json(['Invalid tool schema', `${'x'.repeat(17000)} max_tokens must be at most 4096`], {
+          status: 400,
+          statusText: 'Bad Request'
+        })
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('stops without replaying when an oversized JSON primitive array echoes a ceiling', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, () =>
+        Response.json([400, `${'x'.repeat(17000)} max_tokens must be at most 4096`], {
+          status: 400,
+          statusText: 'Bad Request'
+        })
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      await expect(wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 400
+      })
+      expect(requests).toEqual([8192])
+    })
+
+    it('recovers an oversized plain-text ceiling prefixed with a bracketed log tag', async () => {
+      const requests: number[] = []
+      const model = makeBoundedResponseModel(requests, (maxTokens) =>
+        maxTokens > 4096
+          ? new Response(`[400] max_tokens must be at most 4096 ${'x'.repeat(17000)}`, {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'text/plain' }
+            })
+          : undefined
+      )
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const recovered = await wrap(model).doStream({ prompt: [], maxOutputTokens: 8192 })
+      expect(await collectStream(recovered.stream)).toContainEqual(
+        expect.objectContaining({ type: 'text-delta', delta: 'ok' })
+      )
+      expect(requests).toEqual([8192, 4096])
+    })
+
+    it('recovers Anthropic 422 error.param halving when SDK strips param while ignoring diagnostic fields', async () => {
+      const makeAnthropicModel = (requests: number[], responseFor: (maxTokens: number) => Response | undefined) => {
+        const provider = createAnthropic({
+          apiKey: 'fixture',
+          baseURL: 'https://anthropic.test/v1',
+          fetch: async (_url, init) => {
+            const { max_tokens: maxTokens } = JSON.parse(String(init?.body)) as { max_tokens: number }
+            requests.push(maxTokens)
+            const errorResponse = responseFor(maxTokens)
+            if (errorResponse) return errorResponse
+            return Response.json({
+              id: 'msg_test',
+              type: 'message',
+              role: 'assistant',
+              model: 'claude-sonnet-4-5',
+              content: [{ type: 'text', text: 'ok' }],
+              stop_reason: 'end_turn',
+              stop_sequence: null,
+              usage: { input_tokens: 1, output_tokens: 1 }
+            })
+          }
+        })
+        return wrapLanguageModel({
+          model: provider('claude-sonnet-4-5'),
+          middleware: providerErrorBoundaryMiddleware
+        })
+      }
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        retryPolicy: policy(),
+        requestRepairRetries: 3
+      })!
+      const prompt: LanguageModelV3CallOptions['prompt'] = [
+        { role: 'user', content: [{ type: 'text', text: 'Hello' }] }
+      ]
+
+      const paramRequests: number[] = []
+      const paramModel = makeAnthropicModel(paramRequests, (maxTokens) =>
+        maxTokens > 4096
+          ? Response.json(
+              {
+                type: 'error',
+                error: { type: 'invalid_request_error', message: 'Param Incorrect', param: 'max_tokens is too large' }
+              },
+              { status: 422 }
+            )
+          : undefined
+      )
+      await expect(wrap(paramModel).doGenerate({ prompt, maxOutputTokens: 8192 })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'ok' }]
+      })
+      expect(paramRequests).toEqual([8192, 4096])
+
+      const diagnosticRequests: number[] = []
+      const diagnosticModel = makeAnthropicModel(diagnosticRequests, () =>
+        Response.json(
+          {
+            type: 'error',
+            error: { type: 'invalid_request_error', message: 'Invalid tool schema' },
+            diagnostic: 'max_tokens must be at most 4096'
+          },
+          { status: 422 }
+        )
+      )
+      await expect(wrap(diagnosticModel).doGenerate({ prompt, maxOutputTokens: 8192 })).rejects.toMatchObject({
+        statusCode: 422
+      })
+      expect(diagnosticRequests).toEqual([8192])
+    })
   })
 
   it('keeps the lowered budget across a subsequent transient failure', async () => {
@@ -1371,11 +1897,14 @@ describe('createRetryableWrap', () => {
     }
   })
 
-  it('recovers across multiple retries when backoff_enabled is true', async () => {
+  it('recovers across multiple retries when backoff_enabled is true and emits retry timing before waiting', async () => {
     vi.useFakeTimers()
     try {
+      vi.setSystemTime(10_000)
+      const onRetryEvent = vi.fn()
       const wrap = createRetryableWrap({
         fallbacks: [],
+        onRetryEvent,
         retryPolicy: policy({ maxAttempts: 3, backoffEnabled: true })
       })
 
@@ -1389,25 +1918,89 @@ describe('createRetryableWrap', () => {
       const pending = wrapped.doGenerate({ prompt: [] })
       await vi.advanceTimersByTimeAsync(0)
 
+      // First retry event is emitted before the 2s sleep so UI can render a live countdown.
+      expect(onRetryEvent).toHaveBeenCalledTimes(1)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(1, {
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 2,
+        reason: 'http 429: http 429',
+        retryFrom: 10_000,
+        retryAt: 12_000
+      })
+
       await vi.advanceTimersByTimeAsync(1_999)
       expect(primaryGenerate).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1)
 
+      // After the 2s sleep, attempt 2 fails and schedules the 4s backoff without duplicating attempt 2's event.
+      expect(onRetryEvent).toHaveBeenCalledTimes(2)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(2, {
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 3,
+        reason: 'http 429: http 429',
+        retryFrom: 12_000,
+        retryAt: 16_000
+      })
+
       await vi.advanceTimersByTimeAsync(3_999)
+      expect(primaryGenerate).toHaveBeenCalledTimes(2)
 
       await vi.advanceTimersByTimeAsync(1)
       const result = await pending
 
       expect(primaryGenerate).toHaveBeenCalledTimes(3)
       expect(result.content).toEqual(okResult.content)
+      expect(onRetryEvent).toHaveBeenCalledTimes(3)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(3, { state: 'settled' })
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('retries the primary before falling back and reports the fallback model', async () => {
+  it('settles a scheduled retry event when aborted during backoff sleep', async () => {
     vi.useFakeTimers()
     try {
+      vi.setSystemTime(20_000)
+      const onRetryEvent = vi.fn()
+      const controller = new AbortController()
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        onRetryEvent,
+        retryPolicy: policy({ maxAttempts: 2, backoffEnabled: true })
+      })
+      const primaryGenerate = vi.fn().mockRejectedValueOnce(makeApiError(503))
+      const wrapped = wrap!(makeFakeLanguageModel('gpt-4', primaryGenerate))
+
+      const pending = wrapped.doGenerate({ prompt: [], abortSignal: controller.signal })
+      const rejected = expect(pending).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(onRetryEvent).toHaveBeenCalledWith({
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 2,
+        reason: 'http 503: http 503',
+        retryFrom: 20_000,
+        retryAt: 22_000
+      })
+
+      controller.abort()
+      await rejected
+
+      expect(onRetryEvent).toHaveBeenCalledTimes(2)
+      expect(onRetryEvent).toHaveBeenLastCalledWith({ state: 'settled' })
+      expect(primaryGenerate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries the primary before falling back and reports the fallback model without a stale countdown', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(30_000)
       const onRetryEvent = vi.fn()
       const fallbackGenerate = vi.fn().mockResolvedValue(okResult)
       const wrap = createRetryableWrap({
@@ -1418,12 +2011,27 @@ describe('createRetryableWrap', () => {
       const primaryGenerate = vi.fn().mockRejectedValue(makeApiError(429))
 
       const pending = wrap!(makeFakeLanguageModel('primary', primaryGenerate)).doGenerate({ prompt: [] })
-      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.advanceTimersByTimeAsync(1_000)
       await pending
 
       expect(primaryGenerate).toHaveBeenCalledTimes(2)
       expect(fallbackGenerate).toHaveBeenCalledTimes(1)
-      expect(onRetryEvent).toHaveBeenCalledWith(expect.objectContaining({ state: 'retrying', modelId: 'fallback-1' }))
+      expect(onRetryEvent).toHaveBeenCalledTimes(3)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(1, {
+        state: 'retrying',
+        modelId: 'primary',
+        attempt: 2,
+        reason: 'http 429: http 429',
+        retryFrom: 30_000,
+        retryAt: 31_000
+      })
+      expect(onRetryEvent).toHaveBeenNthCalledWith(2, {
+        state: 'retrying',
+        modelId: 'fallback-1',
+        attempt: 3,
+        reason: 'http 429: http 429'
+      })
+      expect(onRetryEvent).toHaveBeenNthCalledWith(3, { state: 'settled' })
     } finally {
       vi.useRealTimers()
     }

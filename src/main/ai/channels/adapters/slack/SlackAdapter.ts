@@ -11,7 +11,7 @@ import {
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
-import { getSlashCommandName, isSlashCommand } from '../../constants'
+import { getSlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
@@ -467,6 +467,7 @@ class SlackAdapter extends ChannelAdapter {
       this.recordSeen(this.seenMessageKeys, messageKey)
     }
 
+    using delivery = this.reserveInbound(chatId)
     // Add 👀 reaction to acknowledge receipt
     await this.addReaction(chatId, event.ts)
 
@@ -495,13 +496,16 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      const cmd = getSlashCommandName(text)
-      if (!cmd) return
+    // Slack also accepts /new@cherrybot and /whoami? in message text.
+    const token = text.split(/\s/, 1)[0]
+    const cmd = getSlashCommandName(token.replace(/(?:@\w+|\?)$/, ''))
+    if (cmd) {
       if (cmd === 'whoami') {
         await this.sendWhoami(chatId)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', { chatId, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
@@ -522,6 +526,8 @@ class SlackAdapter extends ChannelAdapter {
       }
 
       if (!text && !images && !files) return
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('message', { chatId, userId, userName, text, images, files })
     }
   }
@@ -541,6 +547,9 @@ class SlackAdapter extends ChannelAdapter {
     }
 
     if (['new', 'compact', 'help'].includes(command)) {
+      using delivery = this.reserveInbound(chatId)
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', {
         chatId,
         userId,

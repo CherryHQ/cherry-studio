@@ -10,6 +10,8 @@ import { type Git, GitCommandError } from './git'
 
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
 const EMPTY_TREE_OID = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+// The review panel parses unified diffs even when the user's Git config forces terminal colors.
+const PATCH_ARGS = ['--patch', '--no-color'] as const
 const MAX_PATCH_BYTES = 512 * 1024
 const MAX_FULL_PATCH_BYTES = 8 * 1024 * 1024
 const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024
@@ -79,7 +81,7 @@ function buildArgs(
   pathFilter?: string | readonly string[]
 ): string[] {
   const args = ['--literal-pathspecs', revision.subcommand, '--find-renames']
-  if (mode === 'patch') args.push('--patch')
+  if (mode === 'patch') args.push(...PATCH_ARGS)
   else if (mode === 'raw-numstat') args.push('--raw', '--numstat', '-z')
   else args.push(`--${mode}`, '-z')
   args.push(...revision.args)
@@ -412,7 +414,7 @@ async function readUntrackedPaths(git: Git, root: string, signal?: AbortSignal):
 /** `git diff --no-index` exits 1 whenever the two paths differ, which is the expected outcome here. */
 async function readNoIndexPatch(git: Git, root: string, filePath: string, signal?: AbortSignal): Promise<string> {
   try {
-    return await git.run(['--literal-pathspecs', 'diff', '--no-index', '--patch', '--', NULL_DEVICE, filePath], {
+    return await git.run(['--literal-pathspecs', 'diff', '--no-index', ...PATCH_ARGS, '--', NULL_DEVICE, filePath], {
       cwd: root,
       signal
     })
@@ -798,7 +800,7 @@ export async function readFileDiff(
             truncated: true
           }
         }
-        const patch = await git.run(['--literal-pathspecs', 'diff', '--patch', '--', filePath], {
+        const patch = await git.run(['--literal-pathspecs', 'diff', ...PATCH_ARGS, '--', filePath], {
           cwd: root,
           signal,
           env: indexEnv

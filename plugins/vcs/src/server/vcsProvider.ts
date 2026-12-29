@@ -784,8 +784,8 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (remote) assertSafeRef(remote, 'remote')
       if (remote && branch) {
         if (input?.setUpstream) args.push('-u')
-        const refspec =
-          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
+        const source = `refs/heads/${branch}`
+        const refspec = remoteBranch && remoteBranch !== branch ? `${source}:refs/heads/${remoteBranch}` : source
         args.push(remote, refspec)
       }
       await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })

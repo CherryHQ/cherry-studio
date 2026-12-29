@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
   openDurableStorage: vi.fn(),
   probeDurableStoreFile: vi.fn(() => 'present'),
+  isDurableStoreDefect: vi.fn(() => false),
   durableStore: vi.fn(),
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
@@ -58,7 +59,8 @@ vi.mock('@data/services/AgentSessionContextService', () => ({
 }))
 vi.mock('@main/ai/agentSession/durableNativeContext', () => ({
   openDurableStorage: mocks.openDurableStorage,
-  probeDurableStoreFile: mocks.probeDurableStoreFile
+  probeDurableStoreFile: mocks.probeDurableStoreFile,
+  isDurableStoreDefect: mocks.isDurableStoreDefect
 }))
 vi.mock('../agentSessionWorkspace', () => ({ prepareAgentSessionWorkspaceDirectory: mocks.workspace }))
 vi.mock('./DurableBackend', () => ({ DurableBackend: { readWork: mocks.readWork } }))
@@ -375,6 +377,35 @@ describe('Pi Durable compaction publication', () => {
     expect(readdirSync(directory)).toEqual(['orphan.sqlite'])
     expect(await driver.reclaimOrphanDurableFiles({ freshnessGateMs: 1000, now })).toEqual([path('orphan.sqlite')])
     expect(readdirSync(directory)).toEqual([])
+  })
+
+  it('normalizes missing or corrupt Pi Durable stores for rebuild fallback', async () => {
+    mocks.roots.mockReturnValue([{ sessionId: 'source', nativeThreadId: '1' }])
+    const input = {
+      sourceBackendId: store.id,
+      sourceSessionId: 'source',
+      targetSessionId: uuid(),
+      targetCwd: directory,
+      artifactDirectory: directory,
+      signal: new AbortController().signal,
+      checkpoints: [],
+      checkpoint: { runtime: 'pi-durable' as const, backendId: store.id, conversationId: '1', entryId: '2' }
+    }
+    mocks.probeDurableStoreFile.mockReturnValueOnce('missing')
+    await expect(driver.fork(input)).rejects.toMatchObject({ name: 'AgentSessionForkError', reason: 'history_missing' })
+    expect(mocks.openDurableStorage).not.toHaveBeenCalled()
+
+    mocks.probeDurableStoreFile.mockReturnValueOnce('present')
+    mocks.openDurableStorage.mockRejectedValueOnce(
+      Object.assign(new Error('corrupt'), { i18nKey: 'durable_database_failed' })
+    )
+    mocks.isDurableStoreDefect.mockReturnValueOnce(true)
+    await expect(driver.fork(input)).rejects.toMatchObject({ name: 'AgentSessionForkError', reason: 'history_corrupt' })
+
+    mocks.probeDurableStoreFile.mockReturnValueOnce('present')
+    const operational = Object.assign(new Error('disk busy'), { i18nKey: 'durable_storage_failed' })
+    mocks.openDurableStorage.mockRejectedValueOnce(operational)
+    await expect(driver.fork(input)).rejects.toBe(operational)
   })
 
   it.each([true, false])('preserves the preexisting cold fork recovery flag (%s)', async (needsRecoveryCheck) => {

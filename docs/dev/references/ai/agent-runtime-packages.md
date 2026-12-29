@@ -200,7 +200,7 @@ const reopened = await runtime.open(savedThread, {
 await runtime.shutdown()
 ```
 
-Use `startPiRpc(options)` only when you need direct access to full Pi 1.7.0 native RPC commands (`switch_session`, `fork`, `clone`, `get_tree`, `bash`, etc.) outside the common `AgentRuntime` surface.
+Use `startPiRpc(options)` only when you need direct access to full Pi 1.12.0 native RPC commands (`switch_session`, `fork`, `clone`, `get_tree`, `bash`, etc.) outside the common `AgentRuntime` surface.
 
 ### Resource placement and pooling
 

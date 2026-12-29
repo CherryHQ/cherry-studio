@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
+import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import AgentSessionMessages from '../components/AgentSessionMessages'
 
@@ -110,6 +111,38 @@ describe('AgentSessionMessages pending handoff divider', () => {
     expect(divider).toHaveAttribute('data-from', 'Agent A')
     expect(divider).toHaveAttribute('data-to', 'Agent B')
     expect(divider).toHaveAttribute('data-delta', '3')
+  })
+
+  it('removes only the matching preview when the running turn receives its handoff marker', async () => {
+    const fromAgent = { id: 'agent-a', name: 'Agent A' }
+    const toAgent = { id: 'agent-b', name: 'Agent B' }
+    requestSpy.mockResolvedValue({ kind: 'native_reuse', fromAgent, toAgent })
+    const messages = [
+      { id: 'input', role: 'user' as const, parts: [] },
+      { id: 'reply', role: 'assistant' as const, parts: [], metadata: { status: 'pending' as const } }
+    ]
+    const view = (source = fromAgent, target = toAgent) => (
+      <AgentSessionMessages
+        agentId="agent-b"
+        sessionId="session-1"
+        messages={messages}
+        partsByMessageId={{
+          input: [createContextHandoffPart({ mode: 'native_reuse', fromAgent: source, toAgent: target })]
+        }}
+        isLoading={false}
+      />
+    )
+
+    const other = { id: 'agent-c', name: 'Agent C' }
+    const { rerender } = render(view(fromAgent, other))
+    expect(await screen.findByTestId('pending-handoff-divider')).toHaveAttribute('data-to', 'Agent B')
+
+    rerender(view(other, toAgent))
+    expect(screen.getByTestId('pending-handoff-divider')).toHaveAttribute('data-from', 'Agent A')
+
+    rerender(view())
+    expect(screen.queryByTestId('pending-handoff-divider')).not.toBeInTheDocument()
+    expect(requestSpy).toHaveBeenCalledTimes(1)
   })
 
   it('does not mount the pending divider when transition preview returns kind none', async () => {

@@ -246,21 +246,24 @@ describe('SlackAdapter', () => {
 
   // ─── Incoming Messages ────────────────────────────────────
 
-  it('emits message event for incoming text messages', async () => {
+  it.each(['Hello agent', '/new-project demo', '/whoami-info'])('forwards %s as a message', async (text) => {
     const adapter = await connectAdapter()
     const messageSpy = vi.fn()
+    const commandSpy = vi.fn()
     adapter.on('message', messageSpy)
+    adapter.on('command', commandSpy)
 
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello agent' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text })
 
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
 
+    expect(commandSpy).not.toHaveBeenCalled()
     expect(messageSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         chatId: 'C0ALLOWED',
         userId: USER1_ID,
         userName: 'Test User',
-        text: 'Hello agent'
+        text
       })
     )
   })
@@ -473,6 +476,24 @@ describe('SlackAdapter', () => {
   })
 
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
+
+  it('keeps inbound order while acknowledging slash commands immediately', async () => {
+    const adapter = await connectAdapter()
+    const order: string[] = []
+    adapter.on('message', () => order.push('message'))
+    adapter.on('command', () => order.push('new'))
+    const reaction = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(reaction.promise)
+
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'first' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: '' }, 'env-skipped')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    simulateSlashCommand({ command: '/new', channel_id: 'C0ALLOWED', user_id: USER1_ID })
+    expect(mockWsInstance!.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-cmd-1' }))
+    reaction.resolve(mockJsonResponse({ ok: true }))
+    await vi.waitFor(() => expect(order).toHaveLength(2))
+    expect(order).toEqual(['message', 'new'])
+  })
 
   it('emits command event for slash_commands envelope', async () => {
     const adapter = await connectAdapter()

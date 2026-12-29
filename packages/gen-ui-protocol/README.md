@@ -16,7 +16,8 @@ enter through the package exports.
   ID with defaults filled in, and the form fields. An Image carries its source kind (URL, file, or absent when
   no reader may load it), a Metric carries the tone of its change, and an Image or Chart says whether it
   waits for the rest of its props. Every other node keeps the props the model wrote; a reader converts them
-  further only for its own renderer.
+  further only for its own renderer. Overly deep history falls back to at most 65,536 characters of display text
+  without controls. A rich table with unreadable column positions falls back to its cell contents.
 - Pass `{ complete: false }` while input streams. It is then read as far as it has arrived: a Metric, Progress,
   Badge, Button or Icon appears only once it is complete, an Image or Chart written last is listed with its
   size so a placeholder can hold its space, each Grid counts in `waiting` the children with nothing to show yet,
@@ -24,14 +25,17 @@ enter through the package exports.
 - `resolveGenUiForm(document, values)` turns the values a user entered into each field's shown value and each
   Button's state: the message a click sends, or none while a required field the message references is empty
   or the filled message is blank. A message that references a field the form lacks can never send.
-- `genUiToMarkdown(document)` writes the UI as Markdown for wherever it cannot be drawn. Display values
-  become text, tables and quotes; fields, Buttons, Icons and Dividers are left out.
-- `collectGenUiIssues(input, { localImages })` takes an input the strict schema has accepted and returns, as
+- `genUiToMarkdown(document)` writes the UI as Markdown for wherever it cannot be drawn. It escapes rich cell text once
+  at the table boundary. Pass `{ includeImages: false }` to keep image descriptions without embedding remote images.
+  `genUiToPlainText(document)` provides display text for the clipboard. Both omit fields, Buttons, Icons and Dividers.
+- `collectGenUiIssues(input, { localImages, actionRefs })` takes an input the strict schema has accepted and returns, as
   ordered `GenUiIssue` records, what the schema cannot express: duplicate element IDs or field names, missing
   children, an element listed as a child twice or nested inside itself, misplaced Tabs and Tab elements, Button
   placeholders that name no field, field defaults outside their options, Chart series without exactly one value
   per category, pie Charts with more than one series or a negative value, and Images whose source no reader
-  loads. Pass `{ localImages: false }` to also report image files a conversation cannot show.
+  loads. A filter control must live outside the table it filters. Pass `{ actionRefs: false }` in chat, where
+  Buttons must send a message. Plugin hosts can bind action references.
+  Pass `{ localImages: false }` to also report image files a conversation cannot show.
   `formatGenUiIssue` turns each record into an English sentence for the model; a renderer localizes the records
   itself.
 - `genUiCatalog` defines every component: its group, whether it holds children, its description and its props.
@@ -45,6 +49,34 @@ enter through the package exports.
 - `isGenUiToolName` recognizes the tool by its wire name in Assistant topics and Agent sessions.
 
 Icons are decorative: readers hide them from screen readers, and the model says in text anything an icon means.
+
+## Composing collections
+
+The [tasks fixture](fixtures/tasks.json) pairs a local status filter with sortable rich rows.
+Keep scalar tables in `props.rows` and string lists in `props.items`. For richer content, supply
+`children` instead. Each List child is one item. Each Table child is a `TableRow`, whose children
+occupy the columns in order. Wrap several controls in a Stack to share one cell. Stable element IDs
+keep a row or tab associated with the same content when it moves.
+
+Add `sort` to a column to opt into text or numeric ordering. A Table filter names a Select or RadioGroup
+field and a column key. The optional `all` value clears the filter. Supply those keys in each rich
+row's `props.data` or directly on each scalar row. Use null for a missing value.
+`genUiTableOrder(table, document.nodes, values, sort)` returns source indices for one view.
+It leaves the snapshot intact for export and replay.
+
+The [button fixture](fixtures/button-content.json) shows how to compose a compact action. A Button
+can contain inline Text, Icon and Badge children. Keep the full accessible name in `label` so it
+also works on readers that only display the label. Use `truncate` on the flexible text and keep a
+base Icon `name` when specifying a newer `symbol`. A plain List places actions on separate lines.
+Its optional `preview` sets the visible count and the labels for expanding and collapsing the list.
+Expanding a list changes only the current view.
+
+A Button has exactly one effect. Chat authors use `message`. A live host can supply an opaque
+`actionRef` instead and must verify its binding on every click. A saved document carries no authority.
+Readers keep an unbound or ambiguous button disabled.
+
+Writers check the schema and then call `collectGenUiIssues`. Documents support up to 1,024 elements
+and 48 levels. Readers preserve available text when a history entry exceeds the traversal budget.
 
 ## Compatibility
 

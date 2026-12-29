@@ -55,7 +55,7 @@ const git = createGit({
 })
 const call = (signal = new AbortController().signal): CallContext => ({
   signal,
-  pluginId: 'builtin.vcs',
+  pluginId: 'cherry.git',
   generation: 1,
   requestId: 'r'
 })

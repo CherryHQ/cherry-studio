@@ -13,7 +13,10 @@ import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsCo
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
-import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
+import {
+  readPluginUiPersistCacheValue,
+  setPluginUiPersistCacheValue
+} from '@renderer/services/plugins/pluginUiPersistCache'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
@@ -57,8 +60,8 @@ vi.mock('@renderer/components/VirtualList', () => ({
 }))
 
 vi.mock('@tanstack/react-router', () => ({
-  Outlet: () => <PluginSettingsDetail pluginId="builtin.github" />,
-  useLocation: () => ({ pathname: '/app/marketplace/plugins/builtin.github' }),
+  Outlet: () => <PluginSettingsDetail pluginId="cherry.github" />,
+  useLocation: () => ({ pathname: '/app/marketplace/plugins/cherry.github' }),
   useSearch: () => ({}),
   useNavigate: () => navigateMock
 }))
@@ -132,10 +135,6 @@ vi.mock('@renderer/ipc', () => ({
   }
 }))
 
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
-
 function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
   return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)
 }
@@ -155,40 +154,40 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await i18n.changeLanguage('en-US')
   })
 
-  it('dispatches the CLI docs link through the extensions host while GitHub is disabled', async () => {
-    const { getBuiltinUiPlugins } = await vi.importActual<typeof BuiltinUiPlugins>(
-      '@renderer/services/plugins/registerBuiltinUiPlugins'
-    )
+  it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {
     const user = userEvent.setup()
+    const item = {
+      id: 'cherry.github',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      generation: 0,
+      source: 'remote',
+      display: { displayName: 'GitHub' },
+      skills: [],
+      mcpServers: []
+    }
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.list' || route === 'plugin.catalog') {
-        return [
-          {
-            id: 'builtin.github',
-            version: '1.0.0',
-            builtin: true,
-            installState: 'installed-disabled',
-            runtimeState: 'dormant',
-            generation: 1,
-            source: 'builtin',
-            display: { displayName: 'GitHub' },
-            skills: [],
-            mcpServers: []
-          }
-        ]
-      }
+      if (route === 'plugin.list' || route === 'plugin.catalog') return [item]
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.set_enabled')
+        return { ...item, installState: 'installed-enabled', runtimeState: 'active', generation: 1 }
       if (route === 'plugin.settings.get') return { generation: 1, values: {} }
       return undefined
     }) as typeof ipcApi.request)
 
     renderWithSWR(
-      <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
+      <CherryPluginUiHostProvider>
         <ExtensionsLayout />
       </CherryPluginUiHostProvider>
     )
-    expect(await screen.findByRole('button', { name: 'Recheck' })).toBeDisabled()
-    await user.click(await screen.findByLabelText('gh CLI Docs'))
-    expect(ipcApi.request).toHaveBeenCalledWith('system.shell.open_external_website', 'https://cli.github.com/')
+    const toggle = await screen.findByRole('switch', { name: 'GitHub' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByLabelText('gh CLI Docs')).toBeNull()
+    expect(ipcApi.request).not.toHaveBeenCalledWith('plugin.ui_manifest', expect.anything())
+    await user.click(toggle)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.set_enabled', { pluginId: 'cherry.github', enabled: true })
   })
 
   it('purges only target plugin bucket from nested plugin.ui_persist_cache without colliding with adjacent IDs', () => {
@@ -418,6 +417,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       'fixture.other': { draft: 'keep' }
     })
 
+    const pendingClear = Promise.withResolvers<{ readonly bootId: string; readonly cacheEpoch: number }>()
     vi.mocked(ipcApi.request).mockImplementation(async (route: any) => {
       if (route === 'plugin.list' || route === 'plugin.catalog') {
         return [
@@ -435,12 +435,19 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
           }
         ]
       }
+      if (route === 'plugin.clear_cache') {
+        return pendingClear.promise
+      }
       return undefined
     })
 
     try {
       const user = userEvent.setup()
-      const { unmount } = render(<PluginSettingsDetail pluginId="fixture.meta" registry={registry} />)
+      const { unmount } = render(
+        <CherryPluginUiHostProvider registry={registry} getBuiltins={() => []}>
+          <PluginSettingsDetail pluginId="fixture.meta" registry={registry} />
+        </CherryPluginUiHostProvider>
+      )
 
       expect(await screen.findByText('Clear cache only plugin')).toBeInTheDocument()
       expect(screen.queryByText('Plugin not found.')).not.toBeInTheDocument()
@@ -451,9 +458,35 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       await user.click(clearItem)
 
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.clear_cache', { pluginId: 'fixture.meta' })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(0)
+
+      // 1. Deliver token-bearing broadcast FIRST while Settings request is still pending -> MUST apply clear.
+      act(() => {
+        for (const listener of listeners.get('plugin.storage_cleared') ?? []) {
+          listener({
+            pluginId: 'fixture.meta',
+            scope: 'cache',
+            bootId: 'boot-settings-e2e',
+            cacheEpoch: 1
+          })
+        }
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
       expect(cacheService.getPersist('plugin.ui_persist_cache')).toEqual({
         'fixture.other': { draft: 'keep' }
       })
+
+      // 2. Write a fresh value between broadcast delivery and Settings IPC resolution.
+      setPluginUiPersistCacheValue('fixture.meta', 'postClearKey', 'keep-fresh')
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
+
+      // 3. Resolve Settings IPC with the SAME (bootId, cacheEpoch) -> MUST deduplicate (barrier stays 1, fresh write survives).
+      await act(async () => {
+        pendingClear.resolve({ bootId: 'boot-settings-e2e', cacheEpoch: 1 })
+        await Promise.resolve()
+      })
+      expect(registry.getBarrier('fixture.meta').cacheEpoch).toBe(1)
+      expect(readPluginUiPersistCacheValue('fixture.meta', 'postClearKey')).toBe('keep-fresh')
 
       unmount()
 
@@ -888,7 +921,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
       expect(screen.getByRole('textbox')).toHaveValue('keep me')
       act(() => {
         emitIpcEvent('plugin.storage_cleared', { pluginId: 'fixture.other', scope: 'data', generation: 2 })
-        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache' })
+        emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'cache', cacheEpoch: 1 })
         emitIpcEvent('plugin.storage_cleared', { pluginId, scope: 'data', generation: 1 })
       })
       expect(screen.getByRole('textbox')).toHaveValue('keep me')

@@ -3001,4 +3001,49 @@ required service tier.`
     expect(renderCompactionRecoveryActions).not.toHaveBeenCalled()
     expect(screen.queryByTestId('recovery-actions')).not.toBeInTheDocument()
   })
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'serialized with providerErrorCategory',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal',
+        providerErrorCategory: 'content'
+      }
+    },
+    {
+      label: 'serialized with finishReason only',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal'
+      }
+    }
+  ])(
+    'renders a non-Anthropic Claude refusal as content without AUP link, settings link, or AI diagnosis ($label)',
+    ({ error }) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+      const navigateErrorTarget = vi.fn()
+      const diagnoseMessageError = vi.fn()
+      mocks.actions = { navigateErrorTarget, diagnoseMessageError }
+
+      render(<ErrorBlock partId="refusal-part" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.content'])).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.auth'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.permission'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+      expect(screen.getByText(/CherryIN \/ google\/gemini-3\.6-flash/)).toBeInTheDocument()
+      expect(screen.getByText(/switch to another model/i)).toBeInTheDocument()
+      expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
+    }
+  )
 })

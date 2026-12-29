@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { oc } from '@cherrystudio/plugin-sdk/server'
 
-import { REF_LIST_LIMIT } from '../shared/refList'
+import { REF_LIST_LIMIT } from '../contract/refList'
 
 export const GitRefItemSchema = z.object({
   ref: z.string(),

@@ -108,8 +108,10 @@ export function convertLatexMathToDollars(markdown: string): string {
   return result + markdown.slice(cursor)
 }
 
+const codeParser = unified().use(remarkParse).freeze()
+
 /**
- * 将 Markdown 字符串转换为纯文本。
+ * 将 Markdown 字符串转换为纯文本。代码块和行内代码只去掉定界符，内容保持原样。
  * @param markdown Markdown 字符串。
  * @returns 纯文本字符串。
  */
@@ -117,6 +119,39 @@ export const markdownToPlainText = (markdown: string): string => {
   if (!markdown) {
     return ''
   }
-  // 直接用 remove-markdown 库，使用默认的 removeMarkdown 参数
-  return removeMarkdown(markdown)
+  if (!/`|~~~/.test(markdown)) return removeMarkdown(markdown)
+
+  // remove-markdown strips `<T>`, `[i][j]`, `__x__` and `# comments` inside code too, so hide code from it.
+  let sentinel = '\uE000'
+  while (markdown.includes(sentinel)) sentinel += '\uE000'
+  const inlineCodes: string[] = []
+  const stripProse = (prose: string) =>
+    removeMarkdown(prose).replace(
+      new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'),
+      (_, index) => inlineCodes[Number(index)]
+    )
+
+  let cursor = 0
+  let prose = ''
+  let result = ''
+  visit(codeParser.parse(markdown), (node) => {
+    if (node.type !== 'code' && node.type !== 'inlineCode') return
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (start === undefined || end === undefined) return
+
+    prose += markdown.slice(cursor, start)
+    cursor = end
+    if (node.type === 'code') {
+      // Prose around a block is stripped separately: an unclosed `<` before it must not swallow the block.
+      // The parser has already removed the list indentation that precedes the opening fence.
+      result += stripProse(prose.replace(/(^|\n)[ \t]+$/, '$1')) + node.value
+      prose = ''
+    } else {
+      prose += `${sentinel}${inlineCodes.length}${sentinel}`
+      inlineCodes.push(node.value)
+    }
+  })
+
+  return result + stripProse(prose + markdown.slice(cursor))
 }

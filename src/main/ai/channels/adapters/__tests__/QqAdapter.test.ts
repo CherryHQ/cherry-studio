@@ -627,6 +627,27 @@ describe('QqAdapter.downloadAttachments', () => {
     expect(mockNetFetch).toHaveBeenCalled()
   })
 
+  it.each([
+    { kind: 'images', first: PNG_BYTES, second: Buffer.concat([PNG_BYTES, Buffer.from('second')]) },
+    { kind: 'files', first: Buffer.from('first report'), second: Buffer.from('second report') }
+  ])('preserves the order of $kind when the second download finishes first', async ({ kind, first, second }) => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    mockNetFetch
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        return mockBinaryResponse(first)
+      })
+      .mockResolvedValueOnce(mockBinaryResponse(second))
+
+    const result = await adapter.downloadAttachments([
+      { url: 'https://gchat.qpic.cn/first', filename: 'report' },
+      { url: 'https://gchat.qpic.cn/second', filename: 'report' }
+    ])
+
+    expect(result[kind]).toMatchObject([{ data: first.toString('base64') }, { data: second.toString('base64') }])
+  })
+
   it('routes a ZIP declared as image/png to files under its sniffed type', async () => {
     const adapter = createAdapter()
     vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
@@ -754,6 +775,23 @@ describe('QqAdapter discarded attachment notices', () => {
 
     expect(incoming).toEqual([expect.objectContaining({ text: 'keep this text', messageId: 'mixed-2' })])
     expect(mockNetFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('keeps inbound order across group messages without blocking another group', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const download = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(download.promise)
+    const order: string[] = []
+    adapter.on('message', ({ messageId }: { messageId: string }) => order.push(messageId))
+    adapter.on('command', ({ command }: { command: string }) => order.push(command))
+
+    const first = adapter.handleGroupMessage({ ...groupMessage('file'), attachments: [fileAttachment] })
+    const next = adapter.handleGroupMessage(groupMessage('command', 'g1', '/compact'))
+    await adapter.handleGroupMessage(groupMessage('other', 'g2'))
+    download.resolve(mockBinaryResponse(Buffer.from('report'), 'text/plain'))
+    await Promise.all([first, next])
+    expect(order).toEqual(['other', 'file', 'compact'])
   })
 
   it('delivers an attachment recovered by the existing unauthenticated retry without warning', async () => {

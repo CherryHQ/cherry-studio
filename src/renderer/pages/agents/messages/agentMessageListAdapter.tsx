@@ -1,3 +1,4 @@
+import { isToolUIPart } from 'ai'
 import { type ReactNode, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +11,7 @@ import {
   pickMessageLeafActions,
   pickMessageLeafState
 } from '@renderer/components/chat/messages/messageListProviderBuilder'
+import { isAskUserQuestionToolName } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { hasPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import {
   DEFAULT_MESSAGE_LIST_CONFIG,
@@ -97,9 +99,8 @@ class AgentMessagePermissions {
 
   getSnapshot = (message: MessageListItem) => {
     if (message.topicId !== this.topicId) return undefined
-    if (message.role === 'user') return !message.delivery && !this.busy && this.get(message.id)?.edit === null
-    if (message.role !== 'assistant' || message.isRunBoundary === false || message.status !== 'success')
-      return undefined
+    if (message.role === 'user') return !this.busy && this.get(message.id)?.edit === null
+    if (message.role !== 'assistant' || message.isRunBoundary === false) return undefined
     return this.get(message.sourceMessageId ?? message.id)?.fork
   }
 
@@ -164,6 +165,25 @@ function isVisibleFallbackPart(part: CherryMessagePart): boolean {
   if (isHiddenPart(part)) return false
   if (part.type === 'text' || part.type === 'reasoning') return part.text.trim().length > 0
   return true
+}
+
+function isLegacyApprovedApprovalCard(part: CherryMessagePart): boolean {
+  if (!isToolUIPart(part)) return false
+  const candidate = part as {
+    type?: string
+    state?: string
+    output?: unknown
+    approval?: { id?: unknown; approved?: unknown }
+  }
+  const type = candidate.type
+  if (type?.startsWith('tool-') !== true || isAskUserQuestionToolName(type.slice(5))) return false
+  return (
+    candidate.state === 'approval-responded' &&
+    typeof candidate.approval?.id === 'string' &&
+    candidate.approval.id.length > 0 &&
+    candidate.approval.approved === true &&
+    candidate.output === undefined
+  )
 }
 
 function withTerminalErrorFallback(
@@ -444,7 +464,7 @@ export function useAgentMessageListProviderValue({
           parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
         )
           return false
-        return parts.some((part) => !hasPartParentToolCallId(part))
+        return parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyApprovedApprovalCard(part))
       }),
     [timeline.rows]
   )

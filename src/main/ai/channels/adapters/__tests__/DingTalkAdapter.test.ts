@@ -319,6 +319,25 @@ describe('DingTalk channel contract', () => {
     expect(vi.mocked(fetchRemoteBytes).mock.calls[0][1]?.headers).toBeUndefined()
   })
 
+  it('keeps inbound order without spending download slots on waiting messages', async () => {
+    const { instance, client } = await adapter()
+    const order: string[] = []
+    instance.on('message', ({ messageId }) => order.push(messageId!))
+    instance.on('command', ({ command }) => order.push(command))
+    const download = Promise.withResolvers<Awaited<ReturnType<typeof fetchRemoteBytes>>>()
+    vi.mocked(fetchRemoteBytes).mockReturnValueOnce(download.promise)
+
+    client.callback(frame('file', { msgtype: 'file', content: { downloadCode: 'code', fileName: 'report.txt' } }))
+    client.callback(frame('reset', { text: { content: '/new' } }))
+    client.callback(frame('question'))
+    client.callback(frame('detail'))
+    client.callback(frame('other', { senderStaffId: 'bob' }))
+    await tick()
+    download.resolve({ body: Buffer.from('report'), headers: {} })
+    await tick()
+    expect(order).toEqual(['other', 'file', 'new', 'question', 'detail'])
+  })
+
   it('preserves inbound file bytes and names and routes commands without invoking the Agent', async () => {
     const { instance, client } = await adapter()
     const messages: any[] = []

@@ -462,6 +462,8 @@ export type SharedCacheSchema = {
   'file_processing.task.${taskId}': FileProcessingTask | null
   // Per-session Agent Workbench tab layout synced across windows and mirrored into MainPersistCache.
   'agent.workbench.tab_groups.${sessionId}': CacheValueTypes.AgentWorkbenchSessionTabGroups | null
+  // Per-key disposable cross-window memory cache partitioned by hex-encoded pluginId and entryKey.
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': unknown
 }
 
 export const DefaultSharedCache: SharedCacheSchema = {
@@ -533,7 +535,8 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'knowledge.item.reindex_blocked.${itemId}': null,
   'knowledge.item.file_processing_progress.${itemId}': null,
   'file_processing.task.${taskId}': null,
-  'agent.workbench.tab_groups.${sessionId}': null
+  'agent.workbench.tab_groups.${sessionId}': null,
+  'plugin.ui_shared_cache.${pluginId}.${entryKey}': undefined
 }
 
 /**
@@ -744,6 +747,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
  * with, or readable by the renderer.
  */
 export type MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': Record<string, { fingerprint: string; checkedAt: number }>
   'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
   // ZIP-derived contents only; installed state still comes from the skill library.
   'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
@@ -751,6 +755,8 @@ export type MainPersistCacheSchema = {
   // Last completed automatic-backup attempt (or manual backup) per backend.
   // AutoBackupService owns this restart-safe scheduling baseline.
   'backup.auto_sync.last_attempt_times': Record<AutoBackupType, number | null>
+  // Plain interval schedules need a starting point even before the first attempt.
+  'backup.auto_sync.first_interval_starts': Partial<Record<AutoBackupType, number>>
   // Last processed Cherry Cloud notification position per account id; losing one only rebuilds that baseline.
   'cherry_cloud.notification_cursors': Record<string, string>
   'cherryin.models.last_attempt_at': number | null
@@ -765,27 +771,29 @@ export type MainPersistCacheSchema = {
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
+  // Persistent ACP capability snapshots keyed by non-secret launch fingerprint digest.
+  'local_agent.acp_capabilities': Record<string, CacheValueTypes.CachedAcpCapabilities>
   // Positive-only startup prewarm list: Agent IDs previously observed returning `available` subscription quota.
   'local_agent.subscription_usage.prewarm_agents': Record<string, number>
-  // Disposable main-process plugin persist cache partitioned by pluginId.
-  'plugin.persist_cache': Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   // Authoritative restorable Agent Workbench tab-group layouts keyed by sessionId.
   'agent.workbench.tab_groups': Record<string, CacheValueTypes.AgentWorkbenchSessionTabGroups>
 }
 
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
+  'mcp.stdio.legacy_hints': {},
   'skill.subscription.catalogs': {},
   'skill.marketplace.members': {},
   'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },
+  'backup.auto_sync.first_interval_starts': {},
   'cherry_cloud.notification_cursors': {},
   'cherryin.models.last_attempt_at': null,
   'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
   'local_agent.session_overrides': {},
+  'local_agent.acp_capabilities': {},
   'local_agent.subscription_usage.prewarm_agents': {},
-  'plugin.persist_cache': {},
   'agent.workbench.tab_groups': {}
 }
 

@@ -1,4 +1,4 @@
-import { createHash, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, type KeyObject } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { Ajv2020 } from 'ajv/dist/2020'
@@ -7,11 +7,19 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
-import { type Catalog, catalogSchema, type Release } from './contracts'
+import { type Catalog, catalogSchema, distributionRepo, type Release } from './contracts'
 import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
+// Changing this pin requires a reviewed host release.
+export function pinnedCatalogKey() {
+  return createPublicKey({
+    key: Buffer.from('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=', 'base64'),
+    format: 'der',
+    type: 'spki'
+  })
+}
+
 export const maxCatalogBytes = 2 * 1024 * 1024
-export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
 export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
 export const catalogHeader = { alg: 'Ed25519', typ: 'cherry-catalog-v1' } as const
@@ -30,7 +38,11 @@ export function capabilityDigest({ manifest: { extension } }: Archive) {
   const access = {
     hostAccess: [...extension.hostAccess].sort(),
     native: Object.keys(extension.native).sort(),
-    hosted: Object.keys(extension.contributes?.mcpServers ?? {}).sort()
+    workers: extension.workers && {
+      protocol: extension.workers.protocol,
+      summary: extension.workers.summary?.id,
+      header: extension.workers.header?.id
+    }
   }
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')
 }
@@ -102,10 +114,14 @@ function checkProgress(current: Catalog, previous: Catalog) {
   }
 }
 
+export function isCatalogExpired(catalog: Catalog) {
+  return catalog.expiresAt <= Date.now() / 1000
+}
+
 export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, key)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
-  if (current.expiresAt <= Date.now() / 1000) throw new Error('Expired catalog')
+  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 
@@ -116,16 +132,24 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the key and prior checkpoint. */
-export async function verifyOfficialRelease(input: {
-  key: KeyObject
-  catalog: Uint8Array
-  previous?: Uint8Array
-  request: ReleaseRequest
-  bytes: Uint8Array
-}) {
+export type ReleaseUse = 'admission' | 'resume'
+
+/** Only the committed, enabled installation may resume from its authenticated local checkpoint. */
+export async function verifyOfficialRelease(
+  input: {
+    key: KeyObject
+    catalog: Uint8Array
+    previous?: Uint8Array
+    request: ReleaseRequest
+    bytes: Uint8Array
+  },
+  use: ReleaseUse = 'admission'
+) {
   const { key, request, bytes } = input
-  const current = await verifyCatalog(input.catalog, key, input.previous)
+  const current =
+    use === 'resume' && !input.previous
+      ? await readCatalogCheckpoint(input.catalog, key)
+      : await verifyCatalog(input.catalog, key, input.previous)
   const release = selectRelease(current, request)
   if (bytes.byteLength !== release.tarballLength) throw new Error('Release length mismatch')
   const archive = readOfficialArchive(bytes, { integrity: release.integrity, target: request })
@@ -141,16 +165,17 @@ export async function verifyOfficialRelease(input: {
   return { ...archive, release }
 }
 
+export function releaseAvailable(current: Catalog, release: Release, host: Omit<ReleaseRequest, keyof Target>) {
+  return (
+    release.channel === host.channel &&
+    (release.platform === 'universal' || release.platform === host.platform) &&
+    !revoked(current, release) &&
+    semver.gte(release.version, current.minimumSafeVersions[release.pluginId])
+  )
+}
+
 export function selectRelease(current: Catalog, request: ReleaseRequest) {
   const release = current.releases.find((r) => r.pluginId === request.pluginId && r.version === request.version)
-  if (
-    !release ||
-    release.channel !== request.channel ||
-    (release.platform !== 'universal' && release.platform !== request.platform) ||
-    revoked(current, release) ||
-    semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
-  ) {
-    throw new Error('Release unavailable')
-  }
+  if (!release || !releaseAvailable(current, release, request)) throw new Error('Release unavailable')
   return release
 }
