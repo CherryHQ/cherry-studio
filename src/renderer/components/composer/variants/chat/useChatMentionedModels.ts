@@ -5,6 +5,7 @@ import type { Model } from '@shared/data/types/model'
 interface UseMentionedModelSelectorParams {
   /** Whether the mentioned-model selector UI is in use (chat home / placement). */
   enabled: boolean | undefined
+  hasDraftInput: boolean
   runtimeModel: Model | undefined
   runtimeModelPending: boolean
   /** Model last used in this topic; seeds the selector when the topic is opened. */
@@ -20,6 +21,8 @@ interface UseMentionedModelSelectorParams {
 }
 
 interface UseMentionedModelSelectorResult {
+  draftModels: Model[]
+  resolveDraftModels: (nextHasDraftInput: boolean) => Model[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
   mentionedModelMultiSelectModeRef: RefObject<boolean>
@@ -37,6 +40,7 @@ interface UseMentionedModelSelectorResult {
  */
 export function useChatMentionedModels({
   enabled,
+  hasDraftInput,
   runtimeModel,
   runtimeModelPending,
   topicLastModel,
@@ -153,20 +157,18 @@ export function useChatMentionedModels({
       setMentionedModelMultiSelectMode(nextEnabled)
 
       if (nextEnabled) {
-        if (mentionedModelsRef.current.length === 0 && mentionedModelSelectorValueRef.current.length > 0) {
-          setMentionedModels(mentionedModelSelectorValueRef.current)
-        }
+        const nextModels = mentionedModelSelectorValueRef.current
+        mentionedModelsRef.current = nextModels
+        setMentionedModels(nextModels)
         return
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
-      if (collapsedModels.length > 0) {
-        setMentionedModelSelectorValue(collapsedModels)
-        setMentionedModels(collapsedModels)
-      } else {
-        setMentionedModelSelectorValue(runtimeModel ? [runtimeModel] : [])
-        setMentionedModels([])
-      }
+      const nextSelectorModels = collapsedModels.length > 0 ? collapsedModels : runtimeModel ? [runtimeModel] : []
+      mentionedModelSelectorValueRef.current = nextSelectorModels
+      mentionedModelsRef.current = collapsedModels
+      setMentionedModelSelectorValue(nextSelectorModels)
+      setMentionedModels(collapsedModels)
     },
     [runtimeModel, setMentionedModels, topicId, selectedAssistantId]
   )
@@ -193,12 +195,40 @@ export function useChatMentionedModels({
   const restoreMentionedModelDraft = useCallback(
     (models: Model[], multiSelectMode: boolean) => {
       explicitSelectionScopeRef.current = `${topicId}:${selectedAssistantId ?? 'no-assistant'}`
-      restoreMentionedModelSelection(models, models, multiSelectMode)
+      // Single-select drafts stay out of transient mentions so clearing input drops draft state.
+      const restoredMentionedModels = multiSelectMode || preserveExplicitSelectionOnRuntimeChange ? models : []
+      restoreMentionedModelSelection(models, restoredMentionedModels, multiSelectMode)
     },
-    [restoreMentionedModelSelection, topicId, selectedAssistantId]
+    [preserveExplicitSelectionOnRuntimeChange, restoreMentionedModelSelection, topicId, selectedAssistantId]
   )
 
+  // Syncing the assistant clears temporary mentions. A non-empty draft still
+  // needs the selected provider when reopening would restore a different reply model.
+  const reopenSeedModel = topicLastModelPending ? undefined : (topicLastModel ?? runtimeModel)
+  const resolveDraftModels = useCallback(
+    (nextHasDraftInput: boolean) => {
+      const keepDraftSelection =
+        nextHasDraftInput &&
+        !mentionedModelMultiSelectModeRef.current &&
+        mentionedModelsRef.current.length === 0 &&
+        mentionedModelSelectorValueRef.current.length === 1 &&
+        (topicLastModelPending ||
+          (reopenSeedModel !== undefined && mentionedModelSelectorValueRef.current[0].id !== reopenSeedModel.id))
+      return keepDraftSelection ? mentionedModelSelectorValueRef.current : mentionedModelsRef.current
+    },
+    [reopenSeedModel, topicLastModelPending]
+  )
+  const keepDraftSelection =
+    hasDraftInput &&
+    !mentionedModelMultiSelectMode &&
+    mentionedModels.length === 0 &&
+    mentionedModelSelectorValue.length === 1 &&
+    (topicLastModelPending ||
+      (reopenSeedModel !== undefined && mentionedModelSelectorValue[0].id !== reopenSeedModel.id))
+
   return {
+    draftModels: keepDraftSelection ? mentionedModelSelectorValue : mentionedModels,
+    resolveDraftModels,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
     mentionedModelMultiSelectModeRef,

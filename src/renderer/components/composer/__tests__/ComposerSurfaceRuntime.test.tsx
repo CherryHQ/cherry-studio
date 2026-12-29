@@ -8,9 +8,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
-import ComposerSurface from '../ComposerSurfaceRuntime'
+import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
 import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
+import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
@@ -524,4 +525,265 @@ it('releases active composition state when unmounting mid-composition', () => {
 
   unmount()
   expect(onCompositionChange).toHaveBeenLastCalledWith(false)
+})
+
+it('removes trailing separator spaces when deleting managed file tokens via button or prop sync', async () => {
+  const fileOne: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'a.txt' }
+  const fileTwo: ComposerDraftToken = { id: 'file:2', kind: 'file', label: 'b.txt' }
+  let actions: ComposerSurfaceActions | undefined
+  let latestText = ''
+  function Harness({ initialTokens }: { initialTokens: readonly ComposerDraftToken[] }) {
+    const [text, setText] = useState('')
+    const [tokens, setTokens] = useState<readonly ComposerDraftToken[]>(initialTokens)
+    latestText = text
+    return (
+      <QuickPanelProvider>
+        <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+          <ComposerSurface
+            text={text}
+            onTextChange={setText}
+            tokens={tokens}
+            managedTokenKinds={['file']}
+            onTokensChange={(next) =>
+              setTokens((prev) => prev.filter((token) => next.some((item) => item.id === token.id)))
+            }
+            onActionsChange={(next) => (actions = next)}
+            placeholder="Message"
+            sendDisabled
+            isLoading={false}
+            onSendDraft={() => undefined}
+            onPause={() => undefined}
+            supportedExts={[]}
+            setFiles={() => undefined}
+            filesCount={tokens.length}
+            isExpanded={false}
+            onExpandedChange={() => undefined}
+            quickPanelEnabled={false}
+            enableDragDrop={false}
+            enableSpellCheck={false}
+            fontSize={14}
+            narrowMode={false}
+          />
+          <button type="button" onClick={() => setTokens([])}>
+            clear-tokens
+          </button>
+        </ComposerToolRuntimeProvider>
+      </QuickPanelProvider>
+    )
+  }
+
+  const single = render(<Harness initialTokens={[fileOne]} />)
+  await waitFor(() => expect(single.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  fireEvent.click(single.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
+  single.unmount()
+
+  const pair = render(<Harness initialTokens={[fileOne, fileTwo]} />)
+  await waitFor(() => expect(pair.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2))
+  fireEvent.click(pair.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(pair.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(1))
+  fireEvent.click(pair.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
+  pair.unmount()
+
+  const synced = render(<Harness initialTokens={[fileOne]} />)
+  await waitFor(() => expect(synced.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'clear-tokens' }))
+  await waitFor(() => expect(actions?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(latestText).toBe('')
+})
+
+it('preserves word boundaries on single and batch removal of managed file tokens beside a filled prompt variable', async () => {
+  const user = userEvent.setup({ delay: 20 })
+  const fileOne: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'a.txt' }
+  const fileTwo: ComposerDraftToken = { id: 'file:2', kind: 'file', label: 'b.txt' }
+
+  const renderHarness = (initialText: string, initialTokens: readonly ComposerDraftToken[] = []) => {
+    let actions: ComposerSurfaceActions | undefined
+    let latestText = ''
+    let setManagedTokens: ((next: readonly ComposerDraftToken[]) => void) | undefined
+
+    function Harness() {
+      const [text, setText] = useState(initialText)
+      const [tokens, setTokens] = useState<readonly ComposerDraftToken[]>(initialTokens)
+      latestText = text
+      setManagedTokens = setTokens
+      return (
+        <QuickPanelProvider>
+          <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+            <ComposerSurface
+              text={text}
+              onTextChange={setText}
+              tokens={tokens}
+              managedTokenKinds={['file']}
+              onTokensChange={(next) =>
+                setTokens((prev) => prev.filter((token) => next.some((item) => item.id === token.id)))
+              }
+              onActionsChange={(next) => (actions = next)}
+              placeholder="Message"
+              sendDisabled
+              isLoading={false}
+              onSendDraft={() => undefined}
+              onPause={() => undefined}
+              supportedExts={[]}
+              setFiles={() => undefined}
+              filesCount={tokens.length}
+              isExpanded={false}
+              onExpandedChange={() => undefined}
+              quickPanelEnabled={false}
+              enableDragDrop={false}
+              enableSpellCheck={false}
+              fontSize={14}
+              narrowMode={false}
+            />
+            <button type="button" onClick={() => setTokens([])}>
+              clear-tokens
+            </button>
+          </ComposerToolRuntimeProvider>
+        </QuickPanelProvider>
+      )
+    }
+
+    const view = render(<Harness />)
+    return {
+      view,
+      getActions: () => actions,
+      getLatestText: () => latestText,
+      setManagedTokens: (next: readonly ComposerDraftToken[]) => setManagedTokens?.(next)
+    }
+  }
+
+  const fillCity = async () => {
+    fireEvent.mouseDown(screen.getByText('city'))
+    const input = await screen.findByLabelText<HTMLTextAreaElement>('${city}')
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    fireEvent.change(input, { target: { value: 'Paris' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+
+  const single = renderHarness('${city}')
+  await waitFor(() => expect(screen.getByText('city')).toBeInTheDocument())
+  await fillCity()
+  await waitFor(() => expect(single.getActions()?.getDraft().text).toBe('Paris'))
+  act(() => {
+    single.setManagedTokens([fileOne])
+  })
+  await waitFor(() => expect(single.view.container.querySelector('[data-composer-token-remove]')).toBeInTheDocument())
+  act(() => {
+    single.getActions()?.focus('end')
+  })
+  await waitForEditorFocus()
+  await user.keyboard('weather')
+  await waitFor(() => expect(single.getActions()?.getDraft().text).toBe('Paris weather'))
+
+  fireEvent.click(single.view.container.querySelector('[data-composer-token-remove]') as HTMLButtonElement)
+  await waitFor(() =>
+    expect(
+      single
+        .getActions()
+        ?.getDraft()
+        .tokens.some((token) => token.id === fileOne.id)
+    ).toBe(false)
+  )
+  expect(single.getActions()?.getDraft().text).toBe('Paris weather')
+  expect(single.getLatestText()).toBe('Paris weather')
+  expect(
+    single
+      .getActions()
+      ?.getDraft()
+      .tokens.map((token) => token.kind)
+  ).toEqual(['promptVariable'])
+  single.view.unmount()
+
+  const batchWithWord = renderHarness('${city}')
+  await waitFor(() => expect(screen.getByText('city')).toBeInTheDocument())
+  await fillCity()
+  await waitFor(() => expect(batchWithWord.getActions()?.getDraft().text).toBe('Paris'))
+  act(() => {
+    batchWithWord.setManagedTokens([fileOne, fileTwo])
+  })
+  await waitFor(() =>
+    expect(batchWithWord.view.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2)
+  )
+  act(() => {
+    batchWithWord.getActions()?.focus('end')
+  })
+  await waitForEditorFocus()
+  await user.keyboard('weather')
+  await waitFor(() => expect(batchWithWord.getActions()?.getDraft().text).toBe('Paris  weather'))
+
+  fireEvent.click(screen.getByRole('button', { name: 'clear-tokens' }))
+  await waitFor(() =>
+    expect(
+      batchWithWord
+        .getActions()
+        ?.getDraft()
+        .tokens.some((token) => token.kind === 'file')
+    ).toBe(false)
+  )
+  expect(batchWithWord.getActions()?.getDraft().text).toBe('Paris weather')
+  expect(batchWithWord.getLatestText()).toBe('Paris weather')
+  expect(
+    batchWithWord
+      .getActions()
+      ?.getDraft()
+      .tokens.map((token) => token.kind)
+  ).toEqual(['promptVariable'])
+  batchWithWord.view.unmount()
+
+  const batchFilesOnly = renderHarness('', [fileOne, fileTwo])
+  await waitFor(() =>
+    expect(batchFilesOnly.view.container.querySelectorAll('[data-composer-token-remove]')).toHaveLength(2)
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'clear-tokens' }))
+  await waitFor(() => expect(batchFilesOnly.getActions()?.getDraft()).toEqual({ text: '', tokens: [] }))
+  expect(batchFilesOnly.getLatestText()).toBe('')
+  batchFilesOnly.view.unmount()
+})
+
+it('constrains the composer editor grid tracks so long tokens wrap or truncate within the input width', async () => {
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerSurface
+          text=""
+          onTextChange={vi.fn()}
+          tokens={[]}
+          managedTokenKinds={[]}
+          onTokensChange={vi.fn()}
+          placeholder="Ask"
+          sendDisabled={false}
+          isLoading={false}
+          onSendDraft={vi.fn()}
+          onPause={vi.fn()}
+          supportedExts={[]}
+          setFiles={vi.fn()}
+          filesCount={0}
+          isExpanded={false}
+          onExpandedChange={vi.fn()}
+          quickPanelEnabled={false}
+          enableDragDrop={false}
+          enableSpellCheck={false}
+          fontSize={14}
+          narrowMode={false}
+        />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+
+  const editor = await waitFor(() => {
+    const el = container.querySelector('.composer-tiptap')
+    expect(el).toBeInTheDocument()
+    return el as HTMLElement
+  })
+
+  // Regression: grid wrappers without `grid-cols-[minmax(0,1fr)]` and `min-w-0` let wide inline
+  // tokens expand `.composer-tiptap` past the ScrollArea viewport instead of wrapping/truncating.
+  const editorWrapper = editor.parentElement as HTMLElement
+  const scrollContent = editorWrapper.parentElement as HTMLElement
+  expect(editor).toHaveClass('min-w-0')
+  expect(editorWrapper).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
+  expect(scrollContent).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
 })

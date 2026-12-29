@@ -14,6 +14,7 @@ import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell
 import { useMarkConversationRead } from '@renderer/components/ConversationNotificationRuntime'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
 import { TASKS_PAGE_LIMIT, useAllTasks, useCreateTask, useTask } from '@renderer/hooks/agent/useTasks'
 import { useCommandHandler } from '@renderer/hooks/command'
@@ -41,6 +42,7 @@ export default function ScheduledTasksPage() {
   const { t } = useTranslation()
   const { taskId, runId } = routeApi.useSearch<AppRouter>()
   const navigate = useNavigate()
+  const navigateToWork = useNavigateToWork()
   const mode = taskId ? 'task' : 'recent'
   const active = useAllTasks('active')
   const paused = useAllTasks(['paused', 'missed'])
@@ -399,7 +401,7 @@ export default function ScheduledTasksPage() {
                     <Button
                       onClick={() => {
                         changeCreateOpen(false)
-                        void navigate({ to: '/app/agents' })
+                        void navigateToWork()
                       }}>
                       {t('title.work')}
                     </Button>

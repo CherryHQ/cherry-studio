@@ -78,6 +78,198 @@ describe('conversation browser pages', () => {
     expect(runtime.getPages('one')).toHaveLength(3)
   })
 
+  it('reuses a redirected tab when clicking the original link again', () => {
+    const redirected = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, redirected)
+    const other = runtime.openPage('one', 'https://other.example/')!
+    expect(runtime.get('one')?.pageId).toBe(other)
+
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')).toBe(redirected)
+    expect(runtime.get('one')?.pageId).toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    runtime.activate('one', other)
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/en-US/docs/Web/JavaScript')).toBe(redirected)
+    expect(runtime.get('one')?.pageId).toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    runtime.navigate('one', redirected, 'https://example.com/manual')
+    runtime.update('one', { url: 'https://example.com/manual' }, redirected)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(redirected)
+    expect(runtime.getPages('one')).toHaveLength(3)
+  })
+
+  it('does not reuse a tab that navigated to another page inside the webview after loading', () => {
+    const tab = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, tab)
+
+    // User follows a hyperlink inside the loaded webview to another page.
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.get('one', tab)?.url).toBe('https://developer.mozilla.org/en-US/docs/Web/HTML')
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('preserves entryUrl across a redirect after navigate() on a ready tab and clears it on later in-webview navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/start')!
+    runtime.update('one', { url: 'https://example.com/start', ready: true }, tab)
+
+    // Explicit navigation on an already-ready tab that redirects to a final URL.
+    runtime.navigate('one', tab, 'https://developer.mozilla.org/docs/Web/JavaScript')
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript' }, tab)
+
+    expect(runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')).toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(1)
+
+    // Subsequent in-webview navigation clears entryUrl so reopening the original URL opens a new tab.
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('does not leave pending entry navigation stuck on no-op navigate(sourceUrl) or clear it on late ready:true', () => {
+    const tab = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')!
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript', ready: true }, tab)
+
+    // Calling navigate() with the same sourceUrl and securityProfile is a no-op in update();
+    // it must not leave pendingEntryNavigations set and block clearing entryUrl on the next in-webview navigation.
+    runtime.navigate('one', tab, 'https://developer.mozilla.org/docs/Web/JavaScript')
+    runtime.update('one', { url: 'https://developer.mozilla.org/en-US/docs/Web/HTML' }, tab)
+    const reopened = runtime.openPage('one', 'https://developer.mozilla.org/docs/Web/JavaScript')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    // On an already-ready tab, a late ready:true before did-navigate must not clear pendingEntryNavigations.
+    runtime.navigate('one', tab, 'https://example.com/short')
+    runtime.update('one', { title: 'Previous Page', ready: true }, tab)
+    runtime.update('one', { url: 'https://example.com/final' }, tab)
+    expect(runtime.openPage('one', 'https://example.com/short')).toBe(tab)
+  })
+
+  it('does not restore stale entryUrl on a no-op navigate(sourceUrl) after in-webview navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // In-webview navigation to B clears entryUrl while sourceUrl remains A.
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+
+    // Re-entering A in the address bar is a no-op in WebviewHost because sourceUrl is still A;
+    // it must not restore entryUrl = A while the tab is still displaying B.
+    runtime.navigate('one', tab, 'https://example.com/a')
+    const reopened = runtime.openPage('one', 'https://example.com/a')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.get('one', tab)?.url).toBe('https://example.com/b')
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('clears pending entryUrl when a navigation stops loading without committing (e.g. download or HTTP 204)', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Address-bar navigation to a download/204 URL starts and stops loading without did-navigate.
+    runtime.navigate('one', tab, 'https://example.com/download.zip')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    // Immediately reopening the download URL must not reuse the existing tab.
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/download.zip')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('preserves entryUrl when a navigate() target redirects back to the current URL', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Address-bar navigation to a short URL that redirects back to the already-displayed URL A.
+    runtime.navigate('one', tab, 'https://example.com/short')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { url: 'https://example.com/a' }, tab)
+    runtime.update('one', { title: 'Page A' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.openPage('one', 'https://example.com/short')).toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(1)
+
+    // Subsequent in-webview navigation to B still clears entryUrl.
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    const reopened = runtime.openPage('one', 'https://example.com/short')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('does not let a same-document history update commit an unrelated pending navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // Enter a download URL while page A runs history.replaceState(state, '', location.href).
+    runtime.navigate('one', tab, 'https://example.com/download.zip')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { url: 'https://example.com/a' }, tab, { inPage: true })
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/download.zip')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+
+    // Explicit same-document navigation to the requested hash target still commits the pending entry.
+    runtime.navigate('one', tab, 'https://example.com/a#section')
+    runtime.update('one', { url: 'https://example.com/a#section' }, tab, { inPage: true })
+    runtime.update('one', { loading: false }, tab)
+    expect(runtime.get('one', tab)?.entryUrl).toBe('https://example.com/a#section')
+    expect(runtime.openPage('one', 'https://example.com/a#section')).toBe(tab)
+  })
+
+  it('clears pending entryUrl when a user-initiated navigation supersedes a pending navigation', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // User enters slow URL D in the address bar; before D commits, user clicks link B on page A.
+    runtime.navigate('one', tab, 'https://example.com/slow-d')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/slow-d'
+    })
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/b'
+    })
+    runtime.update('one', { url: 'https://example.com/b' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/slow-d')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
+  it('clears pending entry when re-entering the displayed URL before a pending navigation commits', () => {
+    const tab = runtime.openPage('one', 'https://example.com/a')!
+    runtime.update('one', { url: 'https://example.com/a', ready: true, loading: false }, tab)
+
+    // User enters slow URL D, then re-enters displayed URL A before D commits.
+    runtime.navigate('one', tab, 'https://example.com/slow-d')
+    runtime.update('one', { loading: true, failed: false }, tab)
+    runtime.update('one', { title: '', favicon: undefined }, tab, {
+      startedNavigationUrl: 'https://example.com/slow-d'
+    })
+    runtime.navigate('one', tab, 'https://example.com/a')
+
+    // D finishes and commits.
+    runtime.update('one', { url: 'https://example.com/slow-d' }, tab)
+    runtime.update('one', { loading: false }, tab)
+
+    expect(runtime.get('one', tab)?.entryUrl).toBeUndefined()
+    const reopened = runtime.openPage('one', 'https://example.com/a')
+    expect(reopened).not.toBe(tab)
+    expect(runtime.getPages('one')).toHaveLength(2)
+  })
+
   it('updates an identified preview without replacing or selecting the document', () => {
     const document = runtime.openPage('one', 'https://example.com/docs')
     const preview = runtime.openPage('one', 'http://localhost:5173/', WebviewSecurityProfile.AgentDevPreview, {

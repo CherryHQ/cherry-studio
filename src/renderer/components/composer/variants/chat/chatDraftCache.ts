@@ -19,6 +19,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export function normalizeChatDraftCache(draft: ChatComposerDraftCache): ChatComposerDraftCache {
+  if (
+    draft.text.length > 0 &&
+    draft.tokens.length === 0 &&
+    draft.files.length === 0 &&
+    draft.text.trim().length === 0
+  ) {
+    return { ...draft, text: '' }
+  }
+  return draft
+}
+
 export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
   return restoreChatDraft(composerDraftService.read(getChatDraftCacheKey(topicId)))
 }
@@ -26,7 +38,7 @@ export function readChatDraftCache(topicId: string): ChatComposerDraftCache {
 export function restoreChatDraft(cached: ChatComposerDraftCache | undefined): ChatComposerDraftCache {
   if (!isRecord(cached)) return EMPTY_DRAFT_CACHE
 
-  return {
+  return normalizeChatDraftCache({
     text: typeof cached.text === 'string' ? cached.text : '',
     tokens: Array.isArray(cached.tokens) ? cached.tokens : [],
     files: Array.isArray(cached.files) ? cached.files : [],
@@ -35,12 +47,12 @@ export function restoreChatDraft(cached: ChatComposerDraftCache | undefined): Ch
       : [],
     mentionedModelIds: Array.isArray(cached.mentionedModelIds) ? cached.mentionedModelIds.filter(isUniqueModelId) : [],
     modelMultiSelectMode: cached.modelMultiSelectMode === true
-  }
+  })
 }
 
 export function hasChatDraftContent(draft: ChatComposerDraftCache): boolean {
   return (
-    draft.text.length > 0 ||
+    draft.text.trim().length > 0 ||
     draft.tokens.length > 0 ||
     draft.files.length > 0 ||
     draft.knowledgeBaseIds.length > 0 ||
@@ -56,5 +68,5 @@ export function subscribeChatDraftCache(topicId: string, listener: () => void): 
 }
 
 export function writeChatDraftCache(topicId: string, draft: ChatComposerDraftCache) {
-  return composerDraftService.write(getChatDraftCacheKey(topicId), draft)
+  return composerDraftService.write(getChatDraftCacheKey(topicId), normalizeChatDraftCache(draft))
 }

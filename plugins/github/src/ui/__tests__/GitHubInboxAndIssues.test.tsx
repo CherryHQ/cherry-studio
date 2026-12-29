@@ -13,6 +13,7 @@ import {
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { githubEvents } from '../../events'
 import type {
   AccountIssueDetail,
   AccountIssueList,
@@ -22,12 +23,13 @@ import type {
   GhAuthStatus,
   MergePullRequestOutput
 } from '../../server/rpcContract'
-import { clearAllGitHubUiCaches, prDetailCache, prDetailCacheKey } from '../githubDataCache'
+import { clearAllGitHubUiCaches, invalidatePrCaches, prDetailCache, prDetailCacheKey } from '../githubDataCache'
 import { GitHubIssuesPage } from '../GitHubIssuesPage'
 import { GitHubPrReviewPopover } from '../GitHubPrComposer'
 import { GitHubPrInboxPage } from '../GitHubPrInboxPage'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import { findMarkdownTaskCheckboxOffset } from '../prReviewLogic'
+import { emitMockPluginEvent, useMockPluginEvent } from './mockPluginQuery'
 
 const OID_1 = '1'.repeat(40)
 const OID_2 = '2'.repeat(40)
@@ -58,7 +60,7 @@ const mockIssuesDetail = vi.fn<(input: Record<string, unknown>) => Promise<Accou
 const mockIssuesComment = vi.fn<(input: Record<string, unknown>) => Promise<{ ok: boolean }>>()
 
 const mockRpcClient = {
-  pr: { artifacts: vi.fn() },
+  pr: { artifacts: vi.fn(), artifactCredential: vi.fn().mockResolvedValue('mock-credential') },
   auth: {
     status: (input?: { force?: boolean }) => mockAuthStatus(input)
   },
@@ -100,6 +102,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useAgent: () => null,
   usePluginApi: () => null,
+  usePluginEvent: (...args: Parameters<typeof useMockPluginEvent>) => useMockPluginEvent(...args),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [val, setVal] = useState<T>(() => (persistStore.has(key) ? (persistStore.get(key) as T) : initialValue))
@@ -977,25 +980,35 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     const html = '<p>Demo</p><script>throw 1</script>'
     mockRpcClient.pr.artifacts
       .mockRejectedValueOnce(new Error('Forbidden'))
-      .mockResolvedValueOnce([
-        {
-          number: 1,
-          name: 'verification',
-          type: 'generic',
-          body: '# Results',
-          commitOid: 'a'.repeat(40),
-          author: 'alice'
-        },
-        { number: 2, name: 'demo', type: 'embedded_html', body: html, commitOid: null, author: null }
-      ])
-      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce({
+        reports: [
+          {
+            number: 1,
+            name: 'verification',
+            type: 'generic',
+            body: '# Results',
+            commitOid: 'a'.repeat(40),
+            author: 'alice'
+          },
+          { number: 2, name: 'demo', type: 'embedded_html', body: html, commitOid: null, author: null }
+        ]
+      })
+      .mockResolvedValueOnce({ reports: [] })
     render(<GitHubPrInboxPage />)
     const tab = await screen.findByText('pr.tabs.artifacts')
     expect(mockRpcClient.pr.artifacts).not.toHaveBeenCalled()
     await user.click(tab)
     expect(await screen.findByText('pr.artifacts.error')).toBeTruthy()
+    const artifacts = within(screen.getByRole('region', { name: 'pr.tabs.artifacts' }))
+    await user.click(artifacts.getByRole('button', { name: 'pr.open_in_browser' }))
+    expect(mockOpenExternalUrl).toHaveBeenCalledWith('https://github.com/CherryHQ/cherry-studio/pull/8/artifacts')
     await user.click(screen.getByText('common.retry'))
     expect(await screen.findByText('# Results')).toBeTruthy()
+    expect(artifacts.queryByText('Markdown')).toBeNull()
+    await user.click(artifacts.getByText('pr.artifacts.source'))
+    expect(artifacts.getByText('Markdown')).toBeTruthy()
+    await user.click(artifacts.getByText('pr.artifacts.preview'))
+    expect(artifacts.queryByText('Markdown')).toBeNull()
     expect(mockRpcClient.pr.artifacts.mock.lastCall?.[0]).toMatchObject({ number: 8, headRefOid: 'a'.repeat(40) })
     expect(screen.getByText('aaaaaaa')).toBeTruthy()
     await user.click(screen.getByText('demo'))
@@ -1005,11 +1018,19 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     expect(preview?.getAttribute('srcdoc')).toContain("default-src 'none'")
     await user.click(screen.getByText('pr.artifacts.source'))
     expect(screen.getByText(html)).toBeTruthy()
-    await user.click(screen.getByLabelText('pr.open_in_browser'))
+    expect(artifacts.getByText('HTML')).toBeTruthy()
+    expect(artifacts.queryByRole('button', { name: 'pr.open_in_browser' })).toBeNull()
+    await user.click(artifacts.getByRole('button', { name: /pr.artifacts.open.*demo/ }))
     expect(mockOpenExternalUrl).toHaveBeenCalledWith('https://github.com/CherryHQ/cherry-studio/pull/8/artifacts/2')
-    await user.click(within(screen.getByRole('region', { name: 'pr.tabs.artifacts' })).getByText('common.refresh'))
+    await user.click(artifacts.getByRole('button', { name: 'pr.artifacts.refresh' }))
     expect(await screen.findByText('pr.artifacts.empty')).toBeTruthy()
     expect(screen.queryByText(html)).toBeNull()
+    await user.click(screen.getByText('pr.tabs.overview'))
+    // Reactions and comments invalidate the PR detail without changing its revision.
+    invalidatePrCaches(prDetailCacheKey('github.com::alice', 'CherryHQ', 'cherry-studio', 8))
+    await user.click(screen.getByText('pr.tabs.artifacts'))
+    expect(screen.getByText('pr.artifacts.empty')).toBeTruthy()
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(3)
   })
 
   it('keeps a late artifact response from replacing the next PR’s report', async () => {
@@ -1023,17 +1044,20 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
     })
     mockInboxDetail.mockImplementation(async ({ number }) => makePrDetail(Number(number), { host: 'github.com' }))
-    const first = Promise.withResolvers<unknown[]>()
+    const first = Promise.withResolvers<{ reports: unknown[] }>()
     const report = { number: 1, type: 'generic', name: 'verification', author: null, commitOid: null }
     mockRpcClient.pr.artifacts.mockImplementation(({ number }) =>
-      number === 1 ? first.promise : Promise.resolve([{ ...report, body: 'Second report' }])
+      number === 1 ? first.promise : Promise.resolve({ reports: [{ ...report, body: 'Second report' }] })
     )
     render(<GitHubPrInboxPage />)
     fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
     await screen.findByText('common.loading')
+    fireEvent.click(screen.getByText('pr.tabs.overview'))
+    fireEvent.click(screen.getByText('pr.tabs.artifacts'))
+    expect(mockRpcClient.pr.artifacts).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText('Pull Request 2'))
     await screen.findByText('Second report')
-    await act(async () => first.resolve([{ ...report, body: 'First report' }]))
+    await act(async () => first.resolve({ reports: [{ ...report, body: 'First report' }] }))
     expect(screen.getByText('Second report')).toBeTruthy()
     expect(screen.queryByText('First report')).toBeNull()
   })
@@ -1467,5 +1491,260 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
         'Draft on issue 101'
       )
     )
+  })
+
+  it('revalidates multi-page inbox and refreshes mounted PR detail when github.pr.updated fires', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    let page1Version = 1
+    let detailVersion = 1
+
+    mockInboxList.mockImplementation(async (input: Record<string, unknown>) => {
+      if (!input.cursor) {
+        return {
+          ...viewer,
+          items: [
+            makePrItem(201, {
+              title: `Page 1 PR v${page1Version}`,
+              author: 'alice'
+            })
+          ],
+          hasNextPage: true,
+          endCursor: 'cursor-page-2',
+          partialFailures: [],
+          counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+        }
+      }
+      return {
+        ...viewer,
+        items: [
+          makePrItem(202, {
+            title: 'Page 2 PR',
+            author: 'bob'
+          })
+        ],
+        hasNextPage: false,
+        endCursor: null,
+        partialFailures: [],
+        counts: { authored: 2, review_requested: 0, assigned: 0, mentioned: 0 }
+      }
+    })
+
+    mockInboxDetail.mockImplementation(async (input: Record<string, unknown>) =>
+      makePrDetail(Number(input.number), {
+        title: `Page 1 PR v${detailVersion}`,
+        body: `Detail body v${detailVersion}`
+      })
+    )
+
+    render(<GitHubPrInboxPage />)
+
+    await waitFor(() => expect(screen.getByText('Detail body v1')).toBeTruthy())
+
+    // Load page 2 so two pages are currently displayed.
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.load_more' }))
+    await waitFor(() => expect(screen.getByText('Page 2 PR')).toBeTruthy())
+
+    // Cross-slot semantic PR event fires -> MUST preserve both pages AND refresh mounted detail.
+    page1Version = 2
+    detailVersion = 2
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 201
+      })
+    })
+
+    await waitFor(() => expect(screen.getByText('Detail body v2')).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Page 1 PR v2/ })).toBeTruthy())
+    expect(screen.getByRole('button', { name: /Page 2 PR/ })).toBeTruthy()
+    expect(mockInboxDetail).toHaveBeenCalledWith(expect.objectContaining({ number: 201, force: true }))
+  })
+
+  it('fences out-of-order overlapping semantic PR detail responses and coalesces paired merged+updated events', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValue({
+      ...viewer,
+      items: [makePrItem(301, { title: 'Race PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+
+    const detailA = Promise.withResolvers<AccountPullRequestDetail>()
+    const detailB = Promise.withResolvers<AccountPullRequestDetail>()
+    let detailCall = 0
+    mockInboxDetail.mockImplementation(async () => {
+      detailCall += 1
+      if (detailCall === 1) return makePrDetail(301, { title: 'Race PR', body: 'Initial body' })
+      if (detailCall === 2) return detailA.promise
+      return detailB.promise
+    })
+
+    render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(screen.getByText('Initial body')).toBeTruthy())
+
+    // Paired merged + updated emitted synchronously in the same tick coalesce into ONE forced detail read (detailA).
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.merged'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+    })
+    await waitFor(() => expect(detailCall).toBe(2))
+
+    // Second semantic mutation starts overlapping forced detail read B before A settles.
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 301
+      })
+    })
+    await waitFor(() => expect(detailCall).toBe(3))
+
+    // B resolves first, then older A resolves last -> mounted state MUST keep B and never revert to A.
+    await act(async () => {
+      detailB.resolve(makePrDetail(301, { title: 'Race PR', body: 'Fresh body B' }))
+    })
+    await waitFor(() => expect(screen.getByText('Fresh body B')).toBeTruthy())
+
+    await act(async () => {
+      detailA.resolve(makePrDetail(301, { title: 'Race PR', body: 'Stale body A' }))
+    })
+    expect(screen.getByText('Fresh body B')).toBeTruthy()
+    expect(screen.queryByText('Stale body A')).toBeNull()
+  })
+
+  it('verifies new account via loadInbox on github.auth.changed without racing a forced detail read under the old tab', async () => {
+    const aliceViewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValueOnce({
+      ...aliceViewer,
+      items: [makePrItem(401, { title: 'Alice PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(401, { title: 'Alice PR', body: 'Alice body' }))
+
+    const view = render(<GitHubPrInboxPage />)
+    await waitFor(() => expect(screen.getByText('Alice body')).toBeTruthy())
+    mockInboxDetail.mockClear()
+
+    // Account switches to Bob: hold auth.status pending for ALL calls so concurrent github.pr.updated cannot slip past.
+    const pendingBobAuth = Promise.withResolvers<GhAuthStatus>()
+    mockAuthStatus.mockReturnValue(pendingBobAuth.promise)
+    mockInboxList.mockResolvedValueOnce({
+      viewerLogin: 'bob',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(402, { title: 'Bob PR', author: 'bob' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(402, { title: 'Bob PR', body: 'Bob body' }))
+
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'github.com',
+        authenticated: true,
+        username: 'bob'
+      })
+      // Even if a concurrent github.pr.updated arrives from another window while Bob's auth.status is pending,
+      // Alice's superseded tab (401) MUST already be fenced and MUST NOT be force-fetched!
+      emitMockPluginEvent(githubEvents.tokens['github.pr.updated'], {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 401
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockInboxDetail).not.toHaveBeenCalled()
+    expect(screen.queryByText('Alice PR')).toBeNull()
+
+    // Simulate switching away from the inbox tab and back while Bob's auth.status is STILL pending:
+    // Alice's cached preview and identity MUST NOT resurrect on re-entry!
+    view.unmount()
+    render(<GitHubPrInboxPage />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice PR')).toBeNull()
+    expect(mockInboxDetail).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pendingBobAuth.resolve({
+        installed: true,
+        authenticated: true,
+        binaryPath: '/opt/homebrew/bin/gh',
+        version: '2.65.0',
+        host: 'github.com',
+        username: 'bob'
+      })
+    })
+    await waitFor(() => expect(screen.getByText('Bob body')).toBeTruthy())
+    expect(mockInboxDetail).not.toHaveBeenCalledWith(expect.objectContaining({ number: 401 }))
+  })
+
+  it('keeps the previous account fenced across KeepAlive Activity tab re-entry without any intervening PR event', async () => {
+    const aliceViewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValueOnce({
+      ...aliceViewer,
+      items: [makePrItem(501, { title: 'Alice KeepAlive PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockInboxDetail.mockResolvedValueOnce(makePrDetail(501, { title: 'Alice KeepAlive PR', body: 'Alice KA body' }))
+
+    function KeepAliveInbox({ visible }: { readonly visible: boolean }) {
+      return (
+        <Activity mode={visible ? 'visible' : 'hidden'}>
+          <GitHubPrInboxPage />
+        </Activity>
+      )
+    }
+
+    const view = render(<KeepAliveInbox visible />)
+    await waitFor(() => expect(screen.getByText('Alice KA body')).toBeTruthy())
+    mockInboxDetail.mockClear()
+
+    // Switch to Bob with NO intervening github.pr.updated (so prInboxCache is ONLY cleared by auth-change fencing).
+    const pendingBobAuth = Promise.withResolvers<GhAuthStatus>()
+    mockAuthStatus.mockReturnValue(pendingBobAuth.promise)
+    act(() => {
+      emitMockPluginEvent(githubEvents.tokens['github.auth.changed'], {
+        host: 'github.com',
+        authenticated: true,
+        username: 'bob'
+      })
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice KeepAlive PR')).toBeNull()
+
+    // Hide and re-show the Activity tab (retaining component state just like TabRouter/KeepAliveActivity):
+    // Alice's cached preview and identity MUST NOT resurrect while Bob's auth.status is still pending.
+    view.rerender(<KeepAliveInbox visible={false} />)
+    view.rerender(<KeepAliveInbox visible />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Alice KeepAlive PR')).toBeNull()
+    expect(mockInboxDetail).not.toHaveBeenCalled()
   })
 })

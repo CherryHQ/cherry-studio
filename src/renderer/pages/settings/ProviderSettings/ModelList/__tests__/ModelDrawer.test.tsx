@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ENDPOINT_TYPE, MODALITY, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import AddModelDrawer from '../ModelDrawer/AddModelDrawer'
 import EditModelDrawer from '../ModelDrawer/EditModelDrawer'
@@ -289,7 +289,14 @@ describe('Model drawers', () => {
     )
   })
 
-  it('atomically maps a custom model to image editing from the purpose surface', async () => {
+  it.each([
+    [/settings\.models\.add\.purpose\.image_edit\.label/, [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]],
+    [
+      /settings\.models\.add\.purpose\.image_generation_and_edit\.label/,
+      [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+    ]
+  ] as const)('saves the selected image endpoints for a custom model (%s)', async (name, endpointTypes) => {
+    const user = userEvent.setup()
     useProviderMock.mockReturnValue({
       provider: {
         id: 'custom-provider',
@@ -303,20 +310,15 @@ describe('Model drawers', () => {
 
     render(<AddModelDrawer providerId="custom-provider" open prefill={null} onClose={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('radio', { name: /settings\.models\.add\.purpose\.image_edit\.label/ }))
-    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
-      target: { value: 'image-editor' }
-    })
-
-    await act(async () => {
-      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
-    })
+    await user.click(screen.getByRole('radio', { name }))
+    await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'image-editor')
+    await user.click(screen.getByRole('button', { name: /settings\.models\.add\.add_model/i }))
 
     expect(createModelMock).toHaveBeenCalledWith(
       expect.objectContaining({
         providerId: 'custom-provider',
         modelId: 'image-editor',
-        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        endpointTypes,
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
         inputModalities: [MODALITY.IMAGE],
         outputModalities: [MODALITY.IMAGE]
@@ -562,6 +564,132 @@ describe('Model drawers', () => {
         endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
         capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION],
         outputModalities: [MODALITY.IMAGE]
+      })
+    )
+  })
+
+  it.each([
+    ['image_edit', true],
+    ['image_edit', false],
+    ['image_generation_and_edit', true],
+    ['image_generation_and_edit', false]
+  ] as const)('restores the chat Vision setting after reopening %s (Vision: %s)', async (purpose, vision) => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    const chat: Model = {
+      id: 'custom-provider::chat-model',
+      providerId: 'custom-provider',
+      name: 'Chat Model',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+      inputModalities: vision ? [MODALITY.IMAGE] : [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    }
+    const props = { providerId: 'custom-provider', open: true, onClose: vi.fn() }
+    const view = render(<EditModelDrawer {...props} model={chat} />)
+    await user.click(screen.getByRole('radio', { name: new RegExp(`purpose\\.${purpose}\\.label`) }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    const edited = { ...chat, ...updateModelMock.mock.lastCall?.[2] }
+    expect(edited.inputModalities).toContain(MODALITY.IMAGE)
+    view.unmount()
+    updateModelMock.mockClear()
+
+    render(<EditModelDrawer {...props} model={edited} />)
+    await user.click(screen.getByRole('radio', { name: /purpose\.chat\.label/ }))
+    await waitFor(() => expect(updateModelMock).toHaveBeenCalled())
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toEqual(chat.inputModalities)
+    expect(screen.getByRole('button', { name: 'models.type.vision' })).toHaveAttribute('aria-pressed', String(vision))
+  })
+
+  it('saves explicit Vision when adding an image editor and honors the latest choice when switching purposes', async () => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    const props = { providerId: 'custom-provider', open: true, onClose: vi.fn() }
+    const view = render(<AddModelDrawer {...props} prefill={null} />)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_edit\.label/ }))
+    await user.type(screen.getByLabelText('settings.models.add.model_id.label'), 'editor')
+    await user.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    const vision = () => screen.getByRole('button', { name: 'models.type.vision' })
+    await user.click(vision())
+    await user.click(screen.getByRole('button', { name: /settings\.models\.add\.add_model/i }))
+    await waitFor(() => expect(createModelMock).toHaveBeenCalled())
+    const saved = createModelMock.mock.lastCall?.[0]
+    expect(saved.capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    view.unmount()
+
+    render(<EditModelDrawer {...props} model={{ ...saved, id: 'custom-provider::editor' }} />)
+    expect(vision()).toHaveAttribute('aria-pressed', 'true')
+    await user.click(vision())
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toContain(MODALITY.IMAGE)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation_and_edit\.label/ }))
+    await user.click(screen.getByRole('radio', { name: /purpose\.chat\.label/ }))
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).not.toContain(MODALITY.IMAGE)
+    expect(vision()).toHaveAttribute('aria-pressed', 'false')
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_edit\.label/ }))
+    await user.click(vision())
+    expect(updateModelMock.mock.lastCall?.[2].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation\.label/ }))
+    expect(updateModelMock.mock.lastCall?.[2].inputModalities).toContain(MODALITY.IMAGE)
+  })
+
+  it.each([false, true])('drops edit-only image input on autosave (recognition enabled: %s)', async (recognition) => {
+    const user = userEvent.setup()
+    useProviderMock.mockReturnValue({
+      provider: {
+        id: 'custom-provider',
+        name: 'Custom Provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com' } }
+      }
+    })
+    render(
+      <EditModelDrawer
+        providerId="custom-provider"
+        open
+        onClose={vi.fn()}
+        model={{
+          id: 'custom-provider::image-model',
+          providerId: 'custom-provider',
+          name: 'Image Model',
+          capabilities: [
+            MODEL_CAPABILITY.IMAGE_GENERATION,
+            ...(recognition ? [MODEL_CAPABILITY.IMAGE_RECOGNITION] : [])
+          ],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+          inputModalities: [MODALITY.IMAGE, MODALITY.AUDIO],
+          outputModalities: [MODALITY.IMAGE],
+          supportsStreaming: false,
+          isEnabled: true,
+          isHidden: false
+        }}
+      />
+    )
+
+    expect(screen.getByRole('radio', { name: /purpose\.image_generation_and_edit\.label/ })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: /purpose\.image_generation\.label/ }))
+    expect(updateModelMock).toHaveBeenLastCalledWith(
+      'custom-provider',
+      'image-model',
+      expect.objectContaining({
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        inputModalities: recognition ? [MODALITY.IMAGE, MODALITY.AUDIO] : [MODALITY.AUDIO]
       })
     )
   })

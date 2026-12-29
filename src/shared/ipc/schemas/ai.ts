@@ -625,7 +625,7 @@ export const aiRequestSchemas = {
     output: z.custom<LocalAgentSessionView>()
   }),
   'ai.local_agents.set_session_interactive': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
+    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean(), prewarmOnly: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),
@@ -842,7 +842,18 @@ export const aiRequestSchemas = {
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
-    output: z.strictObject({ messageId: z.uuid(), version: z.string(), parts: z.array(z.custom<CherryMessagePart>()) })
+    output: z.strictObject({
+      messageId: z.uuid(),
+      version: z.string(),
+      parts: z.array(z.custom<CherryMessagePart>()),
+      replacementScope: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('none') }),
+          z.strictObject({ kind: z.literal('failed_reply'), messageId: z.string().min(1) }),
+          z.strictObject({ kind: z.literal('other') })
+        ])
+        .optional()
+    })
   }),
   'ai.agent.session.change_followups': defineRoute({
     input: z.strictObject({

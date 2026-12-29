@@ -11,18 +11,22 @@ import {
   fauxToolCall,
   type FauxResponseStep
 } from '@earendil-works/pi-ai'
+import { CodemodeSandbox } from '@earendil-works/pi-codemode'
 import {
   configure,
   createRegistry,
   defineExtension,
   defineTool,
+  Harness,
   MemoryStorage,
   StorageRequestError,
-  type ConversationId
+  type ConversationId,
+  type RegistryReader
 } from '@earendil-works/pi-durable'
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
 import { obj, str } from '@earendil-works/pi-schema'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   isLivePartInput,
@@ -158,8 +162,8 @@ describe('Pi Durable runtime contract', () => {
     const { runtime, faux, options } = await setup(() => openNodeSqliteStorage(join(dir, 'session.sqlite')))
     const handle = confirmed(await runtime.create(sessionOptions))
     expect(handle.input.followUp?.persistence).toBe('durable')
-    await handle.durable.initializeContext('Remember reference mango')
-    await handle.durable.initializeContext('Remember reference mango')
+    expect(await handle.durable.seedReference('seed-mango', 'Remember reference mango')).toBe('written')
+    expect(await handle.durable.seedReference('seed-mango', 'Remember reference mango')).toBe('already-present')
     expect(faux.state.callCount).toBe(0)
     expect(confirmed(await handle.archive()).messages).toEqual([])
     expect((await factsOf(runtime, handle)).history.filter((entry) => entry.kind === 'user')).toEqual([])
@@ -169,7 +173,7 @@ describe('Pi Durable runtime contract', () => {
       await recovered.shutdown()
     })
     const reopened = confirmed(await recovered.open(handle.thread))
-    await reopened.durable.initializeContext('Remember reference mango')
+    expect(await reopened.durable.seedReference('seed-mango', 'Remember reference mango')).toBe('already-present')
     const events = await observe(reopened)
     expect(current(events)?.messages).toEqual([])
     expect(faux.state.callCount).toBe(0)
@@ -193,9 +197,9 @@ describe('Pi Durable runtime contract', () => {
   it('delivers repeated hidden reference contexts with distinct requestIds while deduplicating identical requestIds', async () => {
     const { runtime, faux } = await setup()
     const handle = confirmed(await runtime.create(sessionOptions))
-    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
-    await handle.durable.initializeContext('First delta reference papaya', 'cherry.context-sync:msg-1')
-    await handle.durable.initializeContext('Second delta reference guava', 'cherry.context-sync:msg-2')
+    await handle.durable.syncDelta('cherry.context-sync:msg-1', 'First delta reference papaya')
+    await handle.durable.syncDelta('cherry.context-sync:msg-1', 'First delta reference papaya')
+    await handle.durable.syncDelta('cherry.context-sync:msg-2', 'Second delta reference guava')
     expect(faux.state.callCount).toBe(0)
     expect(confirmed(await handle.archive()).messages).toEqual([])
     faux.setResponses([
@@ -1450,3 +1454,184 @@ it('keeps native compaction summaries out of live observations and committed arc
   await runtime.settled()
   expect(texts(confirmed(await root.archive()).messages)).toContain('Post-compaction answer')
 })
+
+it('skips initial cherry.reference-context writes after native turns or compaction while still allowing delta sync (#30257)', async () => {
+  const { runtime, faux } = await setup()
+  let observedPostCompactionPrompt = ''
+  faux.setResponses([
+    fauxAssistantMessage('First answer.'),
+    fauxAssistantMessage('Second answer.'),
+    fauxAssistantMessage('Compacted summary'),
+    (context) => {
+      observedPostCompactionPrompt = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Follow-up answer')
+    }
+  ])
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 1 } }
+    })
+  )
+
+  expect((await root.input.submit!(draft('First turn'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect((await root.input.submit!(draft('Second turn'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(confirmed(await root.durable.compact())).toEqual({ compacted: true, summary: 'Compacted summary' })
+
+  // Initial reference-context seeding is refused once native history/compaction exists,
+  // regardless of the seed id (covers both runSlashCommand and post-goal submit paths).
+  expect(await root.durable.seedReference('seed-from-slash', 'Stale full history from slash command')).toBe(
+    'history-exists'
+  )
+  expect(await root.durable.seedReference('seed-from-submit', 'Stale full history from submit')).toBe('history-exists')
+
+  // Explicit cross-agent delta sync must still be accepted.
+  await root.durable.syncDelta('cherry.context-sync:delta-1', 'Delta update from another agent')
+
+  expect((await root.input.submit!(draft('Continue after compaction'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedPostCompactionPrompt).not.toContain('Stale full history from slash command')
+  expect(observedPostCompactionPrompt).not.toContain('Stale full history from submit')
+  expect(observedPostCompactionPrompt).toContain('Delta update from another agent')
+}, 20_000)
+
+it('accepts a seed only before native model input and refuses a second distinct seed', async () => {
+  const { runtime, faux } = await setup()
+  const root = confirmed(await runtime.create(sessionOptions))
+  expect(await root.durable.seedReference('seed-a', 'Bootstrap history A')).toBe('written')
+  expect(await root.durable.seedReference('seed-a', 'Bootstrap history A')).toBe('already-present')
+  expect(await root.durable.seedReference('seed-b', 'Duplicate bootstrap history B')).toBe('history-exists')
+
+  faux.setResponses([fauxAssistantMessage('First answer.'), fauxAssistantMessage('Second answer.')])
+  expect((await root.input.submit!(draft('First turn'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(await root.durable.seedReference('seed-c', 'Late bootstrap history C')).toBe('history-exists')
+}, 20_000)
+
+it('refuses a seed after native user input even before a model answer lands', async () => {
+  const { runtime, faux } = await setup()
+  const provider = gate()
+  onTestFinished(() => provider.resolve())
+  faux.setResponses([
+    async () => {
+      await provider.promise
+      return fauxAssistantMessage('Answer after gate.')
+    }
+  ])
+  const root = confirmed(await runtime.create(sessionOptions))
+  expect((await root.input.submit!(draft('First turn'))).status).toBe('acknowledged')
+  expect(await root.durable.seedReference('seed-late', 'Late bootstrap history')).toBe('history-exists')
+  provider.resolve()
+  await runtime.settled()
+}, 20_000)
+
+// Catches full uninstall/reinstall churn in syncRegistry when a pending MCP namespace resolves live.
+it('incrementally syncs an updated extension and wakes a parked pending-namespace codemode call', async () => {
+  const originalOpen = Harness.open.bind(Harness)
+  let harnessRegistry: RegistryReader | undefined
+  const openSpy = vi.spyOn(Harness, 'open').mockImplementationOnce((storage, opts, ctx) => {
+    harnessRegistry = opts.registry
+    return originalOpen(storage, opts, ctx)
+  })
+  onTestFinished(() => openSpy.mockRestore())
+
+  const { runtime, faux, registry } = await setup()
+  expect(harnessRegistry).toBeDefined()
+  expect(harnessRegistry).not.toBe(registry)
+  const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
+  const unrelated = defineExtension({
+    name: 'unrelated.ext',
+    tools: [
+      defineTool({
+        name: 'unrelated_ping',
+        description: 'stays installed',
+        parameters: obj({}),
+        execute: async () => ({ output: [{ type: 'text', text: 'ok' }] })
+      })
+    ]
+  })
+  registry.install(codemode)
+  registry.install(unrelated)
+  registry.install(
+    defineExtension({
+      name: 'mcp.ext',
+      namespaces: [{ name: 'mcp__slow', description: 'Slow server', pending: true }],
+      tools: []
+    })
+  )
+
+  const toolExecuted = gate()
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall('codemode', {
+        code: "return await tools.mcp__slow__fetch({ text: 'WOKE' })"
+      }),
+      { stopReason: 'toolUse' }
+    ),
+    fauxAssistantMessage('all done')
+  ])
+
+  const root = confirmed(await runtime.create(sessionOptions))
+  expect((await root.input.submit!(draft('call slow tool'))).status).toBe('acknowledged')
+
+  // Wait until the pending tool task is parked sleeping on the gate, then resolve the namespace live.
+  await expect
+    .poll(
+      async () =>
+        runtime.durable.commit(async (tx) => {
+          const tasks = await tx.scanTasks({ conversationId: conversationId(root.thread.id), status: 'sleeping' }, 16)
+          return tasks.items.some((task) => task.kind === 'pi.tool')
+        }, BACKGROUND_CONTEXT),
+      { timeout: 10_000 }
+    )
+    .toBe(true)
+
+  const nextMcp = defineExtension({
+    name: 'mcp.ext',
+    namespaces: [{ name: 'mcp__slow', description: 'Slow server' }],
+    tools: [
+      defineTool({
+        name: 'mcp__slow__fetch',
+        namespace: { name: 'mcp__slow', description: 'Slow server' },
+        description: 'Fetch after connect',
+        parameters: obj({ text: str() }),
+        callers: ['model', 'tools'],
+        deferred: true,
+        execute: async ({ text }) => {
+          toolExecuted.resolve()
+          return { output: [{ type: 'text', text }] }
+        }
+      })
+    ]
+  })
+  let publications = 0
+  let unrelatedDropped = false
+  const stopObserving = harnessRegistry!.subscribe(() => {
+    publications += 1
+    if (harnessRegistry!.snapshot().extension('unrelated.ext') !== unrelated) unrelatedDropped = true
+  })
+  onTestFinished(stopObserving)
+  registry.install(nextMcp)
+  stopObserving()
+
+  expect(publications).toBe(1)
+  expect(unrelatedDropped).toBe(false)
+
+  await toolExecuted.promise
+  await runtime.settled()
+
+  const entries = await runtime.durable.commit(
+    (tx) => tx.scanEntries({ conversationId: conversationId(root.thread.id) }, 100),
+    BACKGROUND_CONTEXT
+  )
+  const toolResult = entries.items
+    .flatMap((entry) => entry.model ?? [])
+    .find((message) => message.role === 'toolResult' && message.toolName === 'codemode')
+  expect(toolResult).toMatchObject({
+    isError: false,
+    content: expect.arrayContaining([{ type: 'text', text: 'WOKE' }])
+  })
+  expect(harnessRegistry!.snapshot().extension('unrelated.ext')).toBe(unrelated)
+}, 20_000)

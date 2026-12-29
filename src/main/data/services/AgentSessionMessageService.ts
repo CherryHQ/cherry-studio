@@ -110,6 +110,7 @@ import {
   type DeliveryMessagePart,
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
+import type { AgentSessionEditReplacementScope } from '@shared/ai/agentSessionEdit'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
@@ -299,7 +300,7 @@ function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
     !row.data.nativePlaced &&
     !row.data.locallyHandled &&
     !row.data.importedHistory &&
-    (row.inputContextId !== null || row.nativeInputId !== null)
+    (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null)
   )
 }
 
@@ -1073,8 +1074,11 @@ export class AgentSessionMessageService {
    * The reply Main opened for an input. An input saved before replies were linked falls back to its
    * latest direct reply that no other input claims.
    */
-  replyTo(sessionId: string, inputId: string): { id: string; status: string } | undefined {
-    const db = application.get('DbService').getDb()
+  replyTo(
+    sessionId: string,
+    inputId: string,
+    db: DbOrTx = application.get('DbService').getDb()
+  ): { id: string; status: string } | undefined {
     const reply = { id: sessionMessagesTable.id, status: sessionMessagesTable.status }
     const input = db
       .select({ replyId: sessionMessagesTable.replyId })
@@ -1925,12 +1929,56 @@ export class AgentSessionMessageService {
           anchor: prefixCheckpoints.checkpoints.get(previous.id) ?? snapshot.plan.resolution.boundary?.anchor
         }
       : snapshot.plan.resolution.boundary
+    // Compute the authoritative replacement scope inside the same tx as snapshot.version.
+    const excludedIds = new Set([messageId, ...snapshot.plan.prefixIds])
+    const replacedById = new Map<string, { id: string; role: string; status: string; parentId: string | null }>()
+    const descendants = tx
+      .select({
+        id: sessionMessagesTable.id,
+        role: sessionMessagesTable.role,
+        status: sessionMessagesTable.status,
+        parentId: sessionMessagesTable.parentId
+      })
+      .from(sessionMessagesTable)
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          inArray(sessionMessagesTable.id, agentSessionDescendantIds(sessionId, messageId))
+        )
+      )
+      .all()
+    for (const row of descendants) {
+      if (!excludedIds.has(row.id)) replacedById.set(row.id, row)
+    }
+    for (const row of snapshot.rows) {
+      if (!excludedIds.has(row.id) && !replacedById.has(row.id)) {
+        replacedById.set(row.id, {
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          parentId: row.parentId
+        })
+      }
+    }
+    const replacedLater = [...replacedById.values()]
+    const only = replacedLater.length === 1 ? replacedLater[0] : undefined
+    const replacementScope: AgentSessionEditReplacementScope =
+      replacedLater.length === 0
+        ? { kind: 'none' }
+        : only &&
+            only.role === 'assistant' &&
+            only.status === 'error' &&
+            only.parentId === messageId &&
+            (!snapshot.user.replyId || only.id === snapshot.user.replyId)
+          ? { kind: 'failed_reply', messageId: only.id }
+          : { kind: 'other' }
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
       environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
+      replacementScope,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
       prefix,
       checkpoints: prefixCheckpoints.checkpoints,
@@ -1952,8 +2000,7 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
-    if (resolution.kind !== 'ready')
-      throw new AgentSessionEditError(resolution.kind === 'invalid' ? 'invalid_target' : 'checkpoint_unsupported')
+    if (resolution.kind !== 'ready') throw new AgentSessionEditError('invalid_target')
     const rows = readAgentSessionPath(tx, sessionId)
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
@@ -3948,6 +3995,9 @@ export class AgentSessionMessageService {
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        status: sessionMessagesTable.status,
+        replyId: sessionMessagesTable.replyId,
+        nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
       })
@@ -3970,8 +4020,24 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
+    // A paused user row records withdrawal before receipt. Keep uncertain submissions
+    // and legacy parent-only replies locked even when there is no timeline position.
     if (existing?.inputContextId || ownsPendingReply) {
-      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      const withdrawn =
+        !ownsPendingReply &&
+        existing?.role === 'user' &&
+        existing.status === 'paused' &&
+        existing.deliveryStatus === null &&
+        existing.replyId === null &&
+        !existing.nativePlaced &&
+        !this.replyTo(sessionId, messageId, tx)
+      if (
+        !withdrawn ||
+        !existing.inputContextId ||
+        !this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)
+      ) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
     }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {

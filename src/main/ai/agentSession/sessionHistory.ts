@@ -5,6 +5,7 @@ import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { isReferenceHistoryRow } from '@data/services/agentSessionRunHistory'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
@@ -16,6 +17,11 @@ import type { HistoryDirective } from './sessionTransition'
 export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
 const CHARS_PER_TOKEN = 4
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
+const DELTA_HISTORY_HEADER =
+  'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
+const FULL_HISTORY_HEADER =
+  'Previous conversation history (reference only; historical tool calls are already completed):'
+const MODEL_HISTORY_EXCLUDED_PART_TYPES = new Set(['data-error', 'data-agent-session-fork'])
 
 export interface ReadSessionHistoryOptions {
   readonly afterMessageId?: string
@@ -130,23 +136,12 @@ export async function readSessionHistory(
     if (isDelta && boundary + 1 + index <= afterIndex) return false
     return !locallyHandled
   })
-  if (
-    !isDelta &&
-    prefix.some((row) => Boolean(row.contextId || row.inputContextId)) &&
-    !(contextRow?.handoffStatus === 'pending' || contextRow?.projectionState?.referenceHistory)
-  ) {
+  if (!isDelta && prefix.some((row) => Boolean(row.contextId || row.inputContextId)) && !hasPendingHandoff) {
     return
   }
 
   const entries: SerializedHistoryEntry[] = []
   for (const row of prefix) {
-    if (
-      row.status === 'pending' ||
-      row.status === 'streaming' ||
-      (row.deliveryStatus && row.deliveryStatus !== 'consumed')
-    ) {
-      continue
-    }
     if (row.role !== 'user' && row.role !== 'assistant') {
       if (row.role === 'system' && row.provenance) {
         const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
@@ -160,20 +155,23 @@ export async function readSessionHistory(
       }
       continue
     }
+    if (!isReferenceHistoryRow(row)) continue
     const rowFiles: CherryMessagePart[] = []
-    const parts = stripContextHandoffPart(row.data.parts ?? []).map((part) => {
-      if (part.type === 'file') rowFiles.push(part)
-      if (!isToolUIPart(part)) return part
-      return {
-        type: part.type,
-        toolCallId: part.toolCallId,
-        toolName: getToolName(part),
-        state: part.state,
-        input: part.input,
-        output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
-        errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
-      }
-    })
+    const parts = stripContextHandoffPart(row.data.parts ?? [])
+      .filter((part) => !MODEL_HISTORY_EXCLUDED_PART_TYPES.has(part.type))
+      .map((part) => {
+        if (part.type === 'file') rowFiles.push(part)
+        if (!isToolUIPart(part)) return part
+        return {
+          type: part.type,
+          toolCallId: part.toolCallId,
+          toolName: getToolName(part),
+          state: part.state,
+          input: part.input,
+          output: part.state === 'output-available' ? historyToolOutput(part.output) : undefined,
+          errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
+        }
+      })
     entries.push({
       role: row.role,
       line: JSON.stringify({ role: row.role, status: row.status, parts }),
@@ -182,9 +180,7 @@ export async function readSessionHistory(
   }
   if (!entries.length) return
 
-  const header = isDelta
-    ? 'Conversation updates handled by another agent since your last turn (reference only; historical tool calls are already completed):'
-    : 'Previous conversation history (reference only; historical tool calls are already completed):'
+  const header = isDelta ? DELTA_HISTORY_HEADER : FULL_HISTORY_HEADER
   const footer = isDelta
     ? 'End of conversation updates. Continue with the new user message below.'
     : 'End of previous conversation. Continue with the new user message below.'

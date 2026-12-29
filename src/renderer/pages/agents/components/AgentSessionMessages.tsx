@@ -13,6 +13,7 @@ import type {
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
@@ -30,6 +31,7 @@ import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/me
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
 import { type ContextHandoffAgent, getContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
@@ -67,7 +69,12 @@ type Props = {
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage?: MessageListActions['deleteMessage']
   startEditing?: (messageId: string) => Promise<void>
+  retryMessage?: (messageId: string, failedAssistantMessageId?: string) => Promise<boolean>
+  activeModel?: Model
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   editBusy?: boolean
+  isEditing?: boolean
   respondToolApproval?: MessageListActions['respondToolApproval']
   navigateToForkSource?: NavigateToForkSource
   onLocalRestoreChecked?: (unavailable: boolean) => void
@@ -103,7 +110,12 @@ const AgentSessionMessages = ({
   getMessageSiblings,
   setActiveBranch,
   startEditing,
+  retryMessage,
+  activeModel,
+  onModelSelect,
+  modelFilter,
   editBusy,
+  isEditing,
   respondToolApproval,
   navigateToForkSource,
   onLocalRestoreChecked
@@ -167,13 +179,24 @@ const AgentSessionMessages = ({
     lastMessage && getContextHandoffPart(messagePartsAt(partsByMessageId, lastMessage.id) ?? lastMessage.parts)
   )
   const previewRevisionKey = `${lastMessageId ?? ''}:${lastMessageStatus ?? ''}:${lastMessageHasHandoff ? 1 : 0}`
-  const { preview: transitionPreview } = useSessionTransitionPreview({
+  const { preview } = useSessionTransitionPreview({
     sessionId,
     agentId: sessionAssistantId,
     branchHeadId: lastMessageId,
     revisionKey: previewRevisionKey,
     enabled: Boolean(sessionId && sessionAssistantId && !session?.deletedAt && (messages.length > 0 || hasOlder))
   })
+  // The preview follows settled history. The triggering user row can already
+  // carry the committed handoff while the assistant reply is still pending.
+  const input =
+    preview && preview.kind !== 'none' && lastMessageStatus === 'pending'
+      ? messages.findLast((message) => message.role === 'user')
+      : undefined
+  const handoff = input && getContextHandoffPart(messagePartsAt(partsByMessageId, input.id) ?? input.parts)?.data
+  const transitionPreview =
+    handoff && handoff.toAgent.id === preview?.toAgent?.id && handoff.fromAgent.id === preview.fromAgent?.id
+      ? null
+      : preview
   const pendingHandoffToAgent = useMemo<ContextHandoffAgent | undefined>(
     () =>
       transitionPreview && transitionPreview.kind !== 'none'
@@ -260,7 +283,12 @@ const AgentSessionMessages = ({
     setActiveBranch,
     deleteMessage,
     startEditing,
+    retryMessage,
+    activeModel,
+    onModelSelect,
+    modelFilter,
     editBusy,
+    isEditing,
     respondToolApproval,
     navigateToForkSource,
     scrollToBottomOnSend,

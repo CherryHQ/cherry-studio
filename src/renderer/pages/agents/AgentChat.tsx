@@ -3,7 +3,6 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { formatWorkspaceEnvironmentName } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
@@ -45,6 +44,7 @@ import PermissionRequestComposer, {
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -436,6 +436,13 @@ const AgentChat = ({
     (nextModel?: Model) => handleAgentModelChange(nextModel, true),
     [handleAgentModelChange]
   )
+  const handleSessionModelSelect = useCallback(
+    (nextModel?: Model) => {
+      if (runtime.editing) return
+      return handleAgentModelChange(nextModel, false)
+    },
+    [handleAgentModelChange, runtime.editing]
+  )
   const handleSessionWorkspaceChange = useCallback(
     (workspaceId: string | null) => {
       if (environmentBusy) return
@@ -706,7 +713,6 @@ const AgentChat = ({
       shouldAutoSelectCreatedAgent: true,
       agentChanging: sessionAgentChanging,
       agentDisabled: isAgentSwitchDisabled,
-      agentDisabledTooltip: isAgentSwitchDisabled ? t('agent.session.agent_switch_disabled_busy') : undefined,
       canChangeModel: true,
       showModelControl: false,
       hideWorkspace: true,
@@ -782,6 +788,8 @@ const AgentChat = ({
         onAgentChange={handleSessionAgentChange}
         agentChanging={sessionAgentChanging}
         onModelSelect={handleAgentModelSelect}
+        onSessionModelSelect={activeAgent?.type !== 'local' ? handleSessionModelSelect : undefined}
+        modelFilter={agentModelFilter}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -866,6 +874,8 @@ interface AgentChatSessionCenterProps {
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
   onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  onSessionModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
   onCreateEmptySession?: () => void | Promise<unknown>
   onStartNewTaskConversation?: (agentId: string) => void
@@ -900,6 +910,8 @@ const AgentChatSessionCenter = ({
   onAgentChange,
   agentChanging,
   onModelSelect,
+  onSessionModelSelect,
+  modelFilter,
   onOpenCitationsPanel,
   onCreateEmptySession,
   onStartNewTaskConversation,
@@ -1018,7 +1030,7 @@ const AgentChatSessionCenter = ({
     if (!canActivateRuntime || !agentId || !workspacePath) return
     let active = true
     const activate = usesSessionLease
-      ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true })
+      ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true, prewarmOnly: true })
       : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
     void activate.catch((error) => {
       if (active) logger.warn('Failed to prepare active agent session', { sessionId, error })
@@ -1082,6 +1094,7 @@ const AgentChatSessionCenter = ({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                className="text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
                 aria-label={profileLabel}
                 aria-pressed={profile.active}
                 onClick={profile.toggle}>
@@ -1194,7 +1207,12 @@ const AgentChatSessionCenter = ({
       setActiveBranch={runtime.setActiveBranch}
       deleteMessage={runtime.deleteMessage}
       startEditing={runtime.startEditing}
+      retryMessage={runtime.retryMessage}
+      activeModel={activeModel}
+      onModelSelect={onSessionModelSelect}
+      modelFilter={modelFilter}
       editBusy={runtime.editBusy}
+      isEditing={Boolean(runtime.editing)}
       respondToolApproval={runtime.respondToolApproval}
       readOnly={checkingRestore || historyOnly}
       onLocalRestoreChecked={checkLocalRestore ? setLocalRestoreUnavailable : undefined}
@@ -1300,9 +1318,7 @@ function AgentChatLayout({
       workspaceId={sessionSnapshot?.workspaceId}
       workspacePath={sessionSnapshot ? getSessionWorkingDirectory(sessionSnapshot) : undefined}
       workspaceName={sessionSnapshot?.workspace?.name}
-      environmentName={
-        sessionSnapshot?.environment ? formatWorkspaceEnvironmentName(sessionSnapshot.environment.name) : undefined
-      }
+      environment={sessionSnapshot?.environment}
       workspaceType={sessionSnapshot?.workspace?.type}
       messages={messages}
       hasOlder={hasOlder}

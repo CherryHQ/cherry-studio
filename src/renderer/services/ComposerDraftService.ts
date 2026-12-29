@@ -70,7 +70,14 @@ class ComposerDraftService {
         const tokens = current.tokens
           .filter((token) => token.kind === 'file' && keep.has(token.id))
           .map((token, index) => ({ ...token, index, textOffset: 0 }))
-        this.write(key, { ...current, text: '', tokens, files })
+        const clearSingleModelDraft = !current.modelMultiSelectMode && tokens.length === 0 && files.length === 0
+        this.write(key, {
+          ...current,
+          text: '',
+          tokens,
+          files,
+          mentionedModelIds: clearSingleModelDraft ? [] : current.mentionedModelIds
+        })
       })
     }
   }

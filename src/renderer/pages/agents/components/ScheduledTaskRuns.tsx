@@ -31,11 +31,16 @@ import {
   useScheduledTaskFormat
 } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_TIMEOUT_REASON,
+  parseAgentTaskTimeoutMinutes
+} from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -87,20 +92,36 @@ function presentRun(
   return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
 }
 
-function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | null {
+function formatTaskTimeoutDetail(run: Pick<AgentTaskRunListItem, 'reasonCode' | 'error'>, t: TFunction): string | null {
+  if (run.reasonCode !== AGENT_TASK_RUN_TIMEOUT_REASON) return null
+  const minutes = parseAgentTaskTimeoutMinutes(run.error)
+  return minutes !== undefined
+    ? t('scheduledTasks.run.timeoutReason', { minutes })
+    : t('scheduledTasks.run.timeoutReasonGeneric')
+}
+
+/** The provider a failed run must sign in to again, when its error names one. */
+function runSignInProviderId(run: AgentTaskRunListItem): string | undefined {
+  if (run.result != null || !run.error) return undefined
+  return getProviderAuthenticationFailure({ name: null, message: run.error, stack: null })?.providerId
+}
+
+function presentRunDetail(run: AgentTaskRunListItem, t: TFunction, providerName: string): string | null {
   if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
     return t('scheduledTasks.run.coalescedReason')
   }
+  const timeoutDetail = formatTaskTimeoutDetail(run, t)
+  if (timeoutDetail) return timeoutDetail
   if (run.result != null || !run.error) return run.result ?? null
   // Raw provider bodies stay in the process dialog; the row names the cause in the UI language.
   const error = { name: null, message: run.error, stack: null }
   const classification = classifyError(error)
   if (classification.category === 'unknown') return run.error
-  const providerId = getProviderAuthenticationFailure(error)?.providerId
-  return t(
-    classification.i18nKey,
-    providerId ? { provider: t(getProviderLabelKey(providerId, providerId)) } : undefined
-  )
+  const providerId = runSignInProviderId(run)
+  if (!providerId) return t(classification.i18nKey)
+  // A custom provider id is not a translation key; fall back to it only when settings have no name.
+  const labelKey = getProviderLabelKey(providerId, '')
+  return t(classification.i18nKey, { provider: providerName || (labelKey ? t(labelKey) : providerId) })
 }
 
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
@@ -147,7 +168,8 @@ function TaskRunRow({
   useMinuteTick(running)
   const status = presentRun(run, t)
   const Icon = status.icon
-  const detail = presentRunDetail(run, t)
+  const providerName = useProviderDisplayName(runSignInProviderId(run))
+  const detail = presentRunDetail(run, t, providerName)
   const [truncated, setTruncated] = useState(false)
   const detailRef = useCallback(
     (node: HTMLSpanElement | null) => {

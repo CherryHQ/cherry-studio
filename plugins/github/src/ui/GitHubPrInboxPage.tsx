@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   useAgent,
   usePersistCache,
+  usePluginEvent,
   usePluginRpcClient,
   usePluginTranslation,
   useWindow
@@ -52,6 +53,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { githubEvents } from '../events'
 import type {
   AccountPrCategory,
   AccountPrFilter,
@@ -69,15 +71,17 @@ import type {
 import {
   authStatusCache,
   getGitHubIdentityKey,
+  getGitHubPrResetGeneration,
   getLastGitHubIdentityKey,
   invalidatePrCaches,
   prDetailCache,
   prDetailCacheKey,
   prDiffCache,
-  prDiffCacheKey,
   prInboxCache,
   prInboxCacheKey,
+  prRevisionCacheKey,
   subscribeGitHubCacheCleared,
+  subscribeGitHubPrCacheReset,
   syncGitHubIdentity,
   useIntentPrefetch,
   useLoadGitHubListOnEntry
@@ -360,7 +364,9 @@ export function GitHubPrInboxPage() {
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
   const [copiedCheckout, setCopiedCheckout] = useState(false)
 
+  const accountGeneration = useRef(getGitHubPrResetGeneration())
   const resetPerAccountState = useCallback(() => {
+    accountGeneration.current = getGitHubPrResetGeneration()
     activeCacheKeyRef.current = ''
     latestBodyByKeyRef.current = {}
     pendingBodyByKeyRef.current = {}
@@ -377,6 +383,8 @@ export function GitHubPrInboxPage() {
     setReplyDrafts({})
   }, [])
 
+  useEffect(() => subscribeGitHubPrCacheReset(resetPerAccountState), [resetPerAccountState])
+
   useEffect(() => {
     return subscribeGitHubCacheCleared(() => {
       listLoadSeqRef.current += 1
@@ -389,9 +397,8 @@ export function GitHubPrInboxPage() {
       setLoadingMore(false)
       setLoadingDetailKey(null)
       setLoadingDiffKey(null)
-      resetPerAccountState()
     })
-  }, [resetPerAccountState])
+  }, [])
 
   useEffect(() => {
     setEditingTitle(false)
@@ -441,7 +448,9 @@ export function GitHubPrInboxPage() {
 
       const getCacheKey = (identityKey: string, query = getListQuery(identityKey)) =>
         prInboxCacheKey({ ...query, identityKey })
-      const cachedIdentity = revalidate ? getLastGitHubIdentityKey() : null
+      // Don't reuse a preview after a reset while the inbox was hidden.
+      const cachedIdentity =
+        revalidate && accountGeneration.current === getGitHubPrResetGeneration() ? getLastGitHubIdentityKey() : null
       if (revalidate && activeIdentityRef.current !== null && activeIdentityRef.current !== cachedIdentity) {
         activeIdentityRef.current = null
         setAuth(null)
@@ -667,6 +676,74 @@ export function GitHubPrInboxPage() {
     [client, getListQuery, loadErrorMessage, loadPage, resetPerAccountState]
   )
 
+  const activeTabRef = useRef<PrTabRef | null>(null)
+  const loadDetailRef = useRef<(tab: PrTabRef, force?: boolean) => Promise<void>>(async () => {})
+  const detailLoadSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const semanticRefreshPendingRef = useRef(false)
+  const authRef = useRef(auth)
+  authRef.current = auth
+  const displayedInboxRef = useRef(displayedInbox)
+  displayedInboxRef.current = displayedInbox
+  const loadInboxRef = useRef(loadInbox)
+  loadInboxRef.current = loadInbox
+
+  const handleSemanticPrEvent = useCallback(() => {
+    invalidatePrCaches()
+    if (semanticRefreshPendingRef.current) return
+    semanticRefreshPendingRef.current = true
+    queueMicrotask(() => {
+      semanticRefreshPendingRef.current = false
+      // Revalidate in place so multi-page loaded inbox state refills all pages instead of collapsing to page 1.
+      void loadInboxRef.current(true, true, displayedInboxRef.current)
+      const currentTab = activeTabRef.current
+      if (currentTab) {
+        void loadDetailRef.current(currentTab, true)
+      }
+    })
+  }, [])
+
+  // Handle auth changes separately: fence a confirmed identity change immediately before verifying via loadInbox.
+  const handleAuthChangedEvent = useCallback(
+    (payload?: { readonly host?: string; readonly authenticated?: boolean; readonly username?: string | null }) => {
+      const currentHost = (authRef.current?.host ?? 'github.com').toLowerCase()
+      if (payload?.host && payload.host.toLowerCase() !== currentHost) {
+        return
+      }
+      const incomingIdentity =
+        payload && payload.authenticated && payload.username
+          ? getGitHubIdentityKey({
+              installed: true,
+              authenticated: true,
+              host: payload.host ?? currentHost,
+              username: payload.username
+            })
+          : null
+      const identityChanged =
+        payload !== undefined &&
+        activeIdentityRef.current !== null &&
+        (!payload.authenticated || incomingIdentity !== activeIdentityRef.current)
+      if (identityChanged) {
+        // Fence superseded account completely (identity, auth, tabs, and shared UI caches) so neither
+        // concurrent github.pr.updated nor inbox tab re-entry can resurrect the previous account before verification.
+        syncGitHubIdentity(null)
+        activeIdentityRef.current = null
+        activeTabRef.current = null
+        authRef.current = null
+        setAuth(null)
+        displayedInboxRef.current = null
+        setDisplayedInbox(null)
+        resetPerAccountState()
+      }
+      authStatusCache.delete('default')
+      void loadInboxRef.current(true, !identityChanged, identityChanged ? null : displayedInboxRef.current)
+    },
+    [resetPerAccountState]
+  )
+
+  usePluginEvent(githubEvents.tokens['github.pr.updated'], handleSemanticPrEvent)
+  usePluginEvent(githubEvents.tokens['github.pr.merged'], handleSemanticPrEvent)
+  usePluginEvent(githubEvents.tokens['github.auth.changed'], handleAuthChangedEvent)
+
   const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
   const currentQueryKey = accountKey ? prInboxCacheKey({ ...listQuery, identityKey: accountKey }) : null
   const paginationKey = displayedInbox?.key === currentQueryKey ? currentQueryKey : null
@@ -721,6 +798,7 @@ export function GitHubPrInboxPage() {
 
   const loadDetail = useCallback(
     async (tab: PrTabRef, force = false) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
       const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
@@ -732,10 +810,12 @@ export function GitHubPrInboxPage() {
       }
       const cached = force ? null : prDetailCache.get(tab.key)
       if (cached) {
-        if (activeIdentityRef.current !== tab.identityKey) return
         setDetailsByKey((prev) => (prev[tab.key] ? prev : mergePendingBody(prev, cached.value)))
         if (!cached.isStale) return
       }
+      // Allocate sequence only when issuing a network fetch so fresh cache hits never supersede a pending forced refresh.
+      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      detailLoadSeqByKeyRef.current.set(tab.key, seq)
       setLoadingDetailKey(tab.key)
       try {
         const detail = await prDetailCache.fetch(
@@ -753,9 +833,11 @@ export function GitHubPrInboxPage() {
           { force }
         )
         if (activeIdentityRef.current !== tab.identityKey) return
+        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
         setDetailsByKey((prev) => mergePendingBody(prev, detail))
       } catch (err) {
         if (activeIdentityRef.current !== tab.identityKey) return
+        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
         if (!cached) {
           notify({
             level: 'error',
@@ -764,11 +846,14 @@ export function GitHubPrInboxPage() {
           })
         }
       } finally {
-        setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        if (detailLoadSeqByKeyRef.current.get(tab.key) === seq) {
+          setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
+        }
       }
     },
     [client, notify, t]
   )
+  loadDetailRef.current = loadDetail
 
   const loadDiff = useCallback(
     async (
@@ -786,7 +871,7 @@ export function GitHubPrInboxPage() {
           : pinnedHead
             ? `head:${pinnedHead}`
             : 'all'
-      const diffKey = prDiffCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
+      const diffKey = prRevisionCacheKey(tab.identityKey, tab.owner, tab.repo, tab.number, diffRevision)
       const cached = force ? null : prDiffCache.get(diffKey)
       if (cached) {
         if (activeIdentityRef.current !== tab.identityKey) return
@@ -911,7 +996,7 @@ export function GitHubPrInboxPage() {
         ? `head:${activeHeadRefOid}`
         : 'all'
   const activeDiffKey = activeTab
-    ? prDiffCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
+    ? prRevisionCacheKey(activeTab.identityKey, activeTab.owner, activeTab.repo, activeTab.number, activeDiffRevision)
     : null
   const activeDiff = activeDiffKey ? (diffsByKey[activeDiffKey] ?? null) : null
 
@@ -919,6 +1004,8 @@ export function GitHubPrInboxPage() {
     if (!activeTab) return
     void loadDetail(activeTab)
   }, [activeTab, loadDetail])
+
+  activeTabRef.current = activeTab
 
   useEffect(() => {
     if (!activeTab || detailTab !== 'code') return

@@ -615,6 +615,13 @@ describe('classifyErrorCategory server failures', () => {
   it.each([
     ['Upstream model provider is temporarily unavailable. Please try again in a moment.', 'server'],
     ['The requested model is unavailable.', 'model'],
+    ['The model "example-35b" is not loaded; currently serving "small".', 'model'],
+    ["Model 'small' is not loaded.", 'model'],
+    [JSON.stringify({ error: { message: 'The model "example-35b" is not loaded.' } }), 'model'],
+    ['404 ' + JSON.stringify({ message: 'Model "example-35b" is not loaded.' }), 'model'],
+    [JSON.stringify({ error: { message: 'Unexpected state' }, input: 'Model "small" is not loaded.' }), 'unknown'],
+    ['HTTP 503 ' + JSON.stringify({ error: { message: 'Model "small" is not loaded.' } }), 'server'],
+    ['The model selection panel is not loaded.', 'unknown'],
     ['model_not_found: upstream model provider is temporarily unavailable', 'model']
   ])('classifies a provider message without an HTTP status: %s', (text, category) => {
     expect(classifyErrorCategory({ text })).toBe(category)
@@ -622,6 +629,13 @@ describe('classifyErrorCategory server failures', () => {
 
   it.each([500, 502, 503, 504, 522, 524, 529])('maps HTTP %i to server', (status) => {
     expect(classifyErrorCategory({ status })).toBe('server')
+  })
+
+  it.each([
+    '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.',
+    JSON.stringify({ code: 'server_busy', message: 'Please try again later.' })
+  ])('maps statusless busy-server wording to server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
   })
 
   it.each(['unauthorized', 'insufficient_balance', 'too many requests', 'model_not_found'])(
@@ -1368,5 +1382,11 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
         status: 400
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
   })
 })

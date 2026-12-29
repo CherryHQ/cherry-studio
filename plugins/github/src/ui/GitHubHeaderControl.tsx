@@ -19,13 +19,8 @@ import {
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
-import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh, useVcsTargetBranchChanged } from './events'
-import {
-  fetchWorkspaceStatusFresh,
-  markWorkspaceStatusStale,
-  workspaceStatusCache,
-  workspaceStatusCacheKey
-} from './githubDataCache'
+import { dispatchGitHubWorkspaceRefresh } from './events'
+import { useWorkspaceGitHubStatusQuery } from './githubQueries'
 
 function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
   const pr = status.pr
@@ -58,15 +53,16 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
-  const statusKey = workspacePath ? workspaceStatusCacheKey(workspacePath, scope.sessionId) : null
-  const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(() =>
-    statusKey ? (workspaceStatusCache.get(statusKey)?.value ?? null) : null
-  )
-  const [statusRefreshing, setStatusRefreshing] = useState(false)
+  const statusQuery = useWorkspaceGitHubStatusQuery(workspacePath, scope.sessionId, {
+    refreshOn: ['focus', 'visible']
+  })
+  const queryErrorCode = (statusQuery.error as { code?: string } | undefined)?.code
+  const status = queryErrorCode === PluginErrorCode.UNAVAILABLE ? null : (statusQuery.data ?? null)
+  const statusRefreshing = statusQuery.isFetching
   const [busy, setBusy] = useState(false)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
-  const refreshSeqRef = useRef(0)
-  const statusRefreshingRef = useRef(false)
+  const statusRefreshingRef = useRef(statusRefreshing)
+  statusRefreshingRef.current = statusRefreshing
   const baseBranchTouchedRef = useRef(false)
   const prDraftTouchedRef = useRef(false)
 
@@ -82,57 +78,19 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [guardOpen, setGuardOpen] = useState(false)
   const [guardBranch, setGuardBranch] = useState<string | null>(null)
 
+  const { refresh: refreshWorkspaceQuery } = statusQuery
   const refreshStatus = useCallback(
     async (force = false) => {
-      const targetWorkspace = workspacePath
-      const seq = ++refreshSeqRef.current
-      if (!targetWorkspace) {
-        statusRefreshingRef.current = false
-        setStatusRefreshing(false)
-        setStatus(null)
-        return
-      }
-      statusRefreshingRef.current = true
-      setStatusRefreshing(true)
-      try {
-        const key = workspaceStatusCacheKey(targetWorkspace, scope.sessionId)
-        const cached = workspaceStatusCache.get(key)
-        const shouldForce = force || Boolean(cached?.isStale)
-        const fetcher = () =>
-          client.workspace.status({ workspacePath: targetWorkspace, sessionId: scope.sessionId, force: shouldForce })
-        const next = shouldForce
-          ? await fetchWorkspaceStatusFresh(key, fetcher)
-          : await workspaceStatusCache.fetch(key, fetcher)
-        if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
-        setStatus(next)
-      } catch (err) {
-        if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
-        const code = (err as { code?: string })?.code
-        if (code === PluginErrorCode.UNAVAILABLE) {
-          setStatus(null)
-        }
-      } finally {
-        if (latestWorkspaceRef.current === targetWorkspace && refreshSeqRef.current === seq) {
-          statusRefreshingRef.current = false
-          setStatusRefreshing(false)
-        }
-      }
+      if (!workspacePath) return
+      await refreshWorkspaceQuery({ force })
     },
-    [client, scope.sessionId, workspacePath]
+    [refreshWorkspaceQuery, workspacePath]
   )
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
-    refreshSeqRef.current += 1
-    statusRefreshingRef.current = false
     baseBranchTouchedRef.current = false
     prDraftTouchedRef.current = false
-    setStatus(
-      workspacePath
-        ? (workspaceStatusCache.get(workspaceStatusCacheKey(workspacePath, scope.sessionId))?.value ?? null)
-        : null
-    )
-    setStatusRefreshing(false)
     setBusy(false)
     setActionDialogOpen(false)
     setDialogExpectedBranch(null)
@@ -170,34 +128,10 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   }, [actionDialogOpen, dialogExpectedBranch, guardBranch, guardOpen, notify, status, t])
 
   useEffect(() => {
-    void refreshStatus()
-  }, [refreshStatus])
-
-  useEffect(() => {
     return () => {
       latestWorkspaceRef.current = undefined
-      refreshSeqRef.current += 1
     }
   }, [])
-
-  useEffect(() => {
-    return subscribeGitHubWorkspaceRefresh(workspacePath, () => {
-      if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
-      void refreshStatus()
-    })
-  }, [refreshStatus, scope.sessionId, workspacePath])
-
-  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
-    if (workspacePath) markWorkspaceStatusStale(workspacePath, scope.sessionId)
-    void refreshStatus(true)
-  })
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || !workspacePath) return
-    const onFocus = () => void refreshStatus()
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [refreshStatus, workspacePath])
 
   const executeCreatePr = useCallback(
     async (input: {

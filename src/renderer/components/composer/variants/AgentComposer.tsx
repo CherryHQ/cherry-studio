@@ -717,7 +717,7 @@ function AgentComposerModelAccessory({
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const localView = useLocalAgentSessionInfo(sessionId, agent?.type === 'local' && (!currentTabId || isActiveTab))
-  const localEffort = localView?.info?.thoughtLevel
+  const localEffort = (localView?.info ?? localView?.cachedInfo)?.thoughtLevel
   const localThoughtControl = useMemo(
     () =>
       agent?.type === 'local' && !isEditing && localEffort && localEffort.options.length > 1
@@ -903,7 +903,7 @@ const AgentComposerInner = ({
     setCustomizeOpen: setCustomizeToolbarOpen,
     customizeFooterAction
   } = useComposerToolbarPinnedTools('agent.input.toolbar.pinned_tools')
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const knowledgeBaseRetrievalLabel = t('chat.input.knowledge_base_retrieval_label')
   const agentModelFilter = useAgentModelFilter(agent?.type)
   const isModelUnavailable = Boolean(agent) && agent?.type !== 'local' && !model && !modelPending
@@ -927,7 +927,7 @@ const AgentComposerInner = ({
     agent?.type === 'local' && (!currentTabId || isActiveTab),
     (view) => {
       if (!view) return undefined
-      const info = view.info ?? null
+      const info = view.info ?? view.cachedInfo ?? null
       const effortId = info?.thoughtLevel?.id
       return {
         providerId: view.providerId,
@@ -935,9 +935,11 @@ const AgentComposerInner = ({
         connecting: view.connecting,
         permissionUnavailable: view.permissionUnavailable,
         activeModelId: info?.activeModel?.id,
-        permissionCatalog: info
-          ? getLocalSessionPermission(info)
-          : (view.idleLaunchPermission ?? view.idleHostPermission ?? view.idleMode),
+        permissionCatalog:
+          (info ? getLocalSessionPermission(info) : undefined) ??
+          view.idleLaunchPermission ??
+          view.idleHostPermission ??
+          view.idleMode,
         extraOptions: info?.configOptions?.filter(
           (option) => option.category !== 'model_config' && option.category !== 'model' && option.id !== effortId
         )
@@ -1803,7 +1805,7 @@ const AgentComposerInner = ({
             presetId: localPresetId,
             connecting: localToolbarState?.connecting,
             unavailable: localToolbarState?.permissionUnavailable,
-            disabled: isStreaming || localToolbarState?.connecting === true
+            disabled: isStreaming
           }
         : undefined,
     [
@@ -1983,8 +1985,9 @@ const AgentComposerInner = ({
 
   const resolvedNewlineShortcut = resolveNewlineShortcut(newlineShortcut, sendMessageShortcut)
   const resolvedSteerShortcut = resolveSteerShortcut(steerShortcut, sendMessageShortcut, resolvedNewlineShortcut)
-  const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut)
-  const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
+  const hintLanguage = i18n.resolvedLanguage ?? i18n.language
+  const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut, hintLanguage)
+  const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut, hintLanguage)
 
   const placeholderText = minimalMode
     ? t('minimal.input.placeholder')

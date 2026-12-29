@@ -7,10 +7,10 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import type { ComposerSerializedToken } from '../../tokens'
 import {
   type ChatComposerDraftCache,
+  getChatDraftCacheKey,
   hasChatDraftContent,
   readChatDraftCache,
   readChatDraftPresence,
-  getChatDraftCacheKey,
   writeChatDraftCache
 } from '../chat/chatDraftCache'
 
@@ -116,11 +116,31 @@ describe('chatDraftCache', () => {
       modelMultiSelectMode: false
     }
     expect(hasChatDraftContent(emptyDraft)).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: ' ' })).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: '  \n\t ' })).toBe(false)
     expect(hasChatDraftContent({ ...emptyDraft, text: 'draft' })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, tokens: [quoteToken] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, files: [file] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, knowledgeBaseIds: ['base-1'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, mentionedModelIds: ['provider::model-a'] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, modelMultiSelectMode: true })).toBe(false)
+  })
+
+  it('normalizes whitespace-only drafts while preserving token/file separators and prose spacing', () => {
+    const emptyDraft = readChatDraftCache('topic-a')
+    writeChatDraftCache('topic-a', { ...emptyDraft, text: '   ' })
+    expect(readChatDraftCache('topic-a').text).toBe('')
+
+    cacheService.set('chat.composer_draft.topic-legacy', { ...emptyDraft, text: ' ' })
+    expect(readChatDraftCache('topic-legacy').text).toBe('')
+
+    writeChatDraftCache('topic-token', { ...emptyDraft, text: ' ', tokens: [fileToken] })
+    expect(readChatDraftCache('topic-token').text).toBe(' ')
+
+    writeChatDraftCache('topic-file', { ...emptyDraft, text: ' ', files: [file] })
+    expect(readChatDraftCache('topic-file').text).toBe(' ')
+
+    writeChatDraftCache('topic-prose', { ...emptyDraft, text: '  code  ' })
+    expect(readChatDraftCache('topic-prose').text).toBe('  code  ')
   })
 })

@@ -64,7 +64,7 @@ describe('plugin isolation import boundaries', () => {
     }
   })
 
-  it('allows concrete plugins in bootstrap entries without dropping existing main or renderer restrictions', () => {
+  it('limits renderer integration to the public version control contract and retains main restrictions', () => {
     const files: Record<string, string> = {
       'src/main/services/plugins/registerBuiltinPlugins.ts': [
         "import { demoServer } from '@cherrystudio/plugin-demo/server'",
@@ -72,8 +72,11 @@ describe('plugin isolation import boundaries', () => {
         "import { internalServer } from '@cherrystudio/plugin-sdk/src/server'",
         'export const probes = [demoServer, unlinkVerifiedStorage, internalServer]'
       ].join('\n'),
-      'src/renderer/services/plugins/registerBuiltinUiPlugins.ts': [
+      'src/renderer/components/plugins/versionControl/contract.ts': [
+        "export * from '@cherrystudio/plugin-vcs/controls'",
         "import { demoUi } from '@cherrystudio/plugin-demo/ui'",
+        "import '@cherrystudio/plugin-vcs/server'",
+        "import '@cherrystudio/plugin-vcs/controls/internal'",
         "import { agentSessionContextCheckpointTable } from '@data/db/schemas/agentSessionContextCheckpoint'",
         "import { schema } from '@shared/ipc/schemas'",
         "import { serverHelper } from '@cherrystudio/plugin-sdk/server'",
@@ -100,9 +103,10 @@ describe('plugin isolation import boundaries', () => {
     expect(restricted.filter((d) => d.filename === 'src/main/services/plugins/registerBuiltinPlugins.ts')).toHaveLength(
       2
     )
-    expect(
-      restricted.filter((d) => d.filename === 'src/renderer/services/plugins/registerBuiltinUiPlugins.ts')
-    ).toHaveLength(3)
+    const adapterImports = restricted.filter(
+      (d) => d.filename === 'src/renderer/components/plugins/versionControl/contract.ts'
+    )
+    expect(new Set(adapterImports.map((d) => d.labels[0].span.line))).toEqual(new Set([2, 3, 4, 5, 6, 7]))
     expect(restricted.filter((d) => d.filename === 'src/main/data/services/AgentSessionService.ts')).toHaveLength(3)
     expect(restricted.filter((d) => d.filename === 'src/renderer/pages/agents/PluginBoundaryProbe.tsx')).toHaveLength(4)
     expect(status).toBe(1)
