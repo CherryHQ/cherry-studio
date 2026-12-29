@@ -785,6 +785,9 @@ internal messages shown only in development. JSON responses and terminal SSE err
 frames exclude AI-SDK stack, URL, and request/response diagnostic extras.
 Anthropic status-only 413 errors use `request_too_large` in both JSON responses and
 terminal SSE error frames.
+An upstream 403 without a JSON body came from a gateway in front of the provider, so Anthropic
+responses use `permission_error` instead of `authentication_error`, and an HTML page is replaced
+by a fixed message. A provider's JSON 403 keeps its own type and message.
 
 For authenticated internal runtime requests, the prompt stream also passes its original
 provider exception to the gateway without putting it in persisted or renderer-facing error
