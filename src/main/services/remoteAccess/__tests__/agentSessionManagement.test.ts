@@ -23,6 +23,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelSessionTable, agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type { DbOrTx } from '@data/db/types'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -889,5 +890,216 @@ describe('remote agent session management (#30655)', () => {
     expect(intact.completedAt).toBeNull()
     expect(intact.workspaceId).toBe(workspaceId)
     expect(pinService.isPinned('session', sessionId)).toBe(false)
+  })
+
+  it('keeps historyRevision usable for agent.messages.list after setWorkspace, Desktop rename, and auto-rename while advancing on transcript delete', async () => {
+    const drainProjection = (current: AgentProjection): AgentProjection => {
+      let projection = current
+      const batches = notifications
+        .splice(0)
+        .filter((n: any) => n?.method === 'agent.events')
+        .map((n: any) => n.params as AgentEventBatch)
+      for (const batch of batches) {
+        const applied = applyAgentEvents(projection, batch, {}, integrity)
+        expect(applied.ok).toBe(true)
+        if (applied.ok) projection = applied.projection
+      }
+      return projection
+    }
+
+    // 1. Empty session: agent.sessions.setWorkspace advances idleRevision without invalidating historyRevision.
+    const emptySub = await subscribeAndActivate(sessionId)
+    const emptyInstalled = installAgentCheckpoint(emptySub.checkpoint, emptySub.pages, {}, integrity)
+    expect(emptyInstalled.ok).toBe(true)
+    if (!emptyInstalled.ok) throw new Error(emptyInstalled.reason)
+    let projection = emptyInstalled.projection
+    const emptyHistoryRevision = projection.session.historyRevision
+    const emptyIdleRevision = projection.session.idleRevision
+
+    notifications.length = 0
+    await tick()
+    const { session: switched } = await call('agent.sessions.setWorkspace', {
+      sessionId,
+      workspace: { kind: 'registered', id: secondWorkspaceId }
+    })
+    await tick()
+
+    projection = drainProjection(projection)
+    expect(switched.workspaceId).toBe(secondWorkspaceId)
+    expect(switched.historyRevision).toBe(emptyHistoryRevision)
+    expect(switched.idleRevision).not.toBe(emptyIdleRevision)
+    expect(projection.session.workspaceId).toBe(secondWorkspaceId)
+    expect(projection.session.historyRevision).toBe(emptyHistoryRevision)
+    expect(projection.session.idleRevision).toBe(switched.idleRevision)
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    ).resolves.toMatchObject({ items: [] })
+
+    // 2. Non-empty session: Desktop rename and auto-rename advance idleRevision while preserving historyRevision for paging.
+    await tick()
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: randomUUID(),
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'durable turn' }] }
+      }
+    })
+    await tick()
+    projection = drainProjection(projection)
+    const afterMessageHistoryRevision = projection.session.historyRevision
+    expect(Number(afterMessageHistoryRevision)).toBeGreaterThan(Number(emptyHistoryRevision))
+    expect(projection.session.idleRevision).toBe(afterMessageHistoryRevision)
+
+    await tick()
+    const desktopRenamed = agentSessionService.update(sessionId, { name: 'Desktop Manual Title' })
+    await tick()
+    projection = drainProjection(projection)
+    expect(projection.session.title).toBe('Desktop Manual Title')
+    expect(projection.session.idleRevision).toBe(String(Date.parse(desktopRenamed.updatedAt)))
+    expect(projection.session.idleRevision).not.toBe(afterMessageHistoryRevision)
+    expect(projection.session.historyRevision).toBe(afterMessageHistoryRevision)
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    ).resolves.toMatchObject({ items: [expect.objectContaining({ messageId: saved.id })] })
+    expect((await call('agent.sessions.get', { sessionId })).session.historyRevision).toBe(afterMessageHistoryRevision)
+
+    await tick()
+    agentSessionService.update(sessionId, { name: 'Auto Naming Title', isNameManuallyEdited: false })
+    await tick()
+    projection = drainProjection(projection)
+    expect(projection.session.title).toBe('Auto Naming Title')
+    expect(projection.session.historyRevision).toBe(afterMessageHistoryRevision)
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    ).resolves.toMatchObject({ items: [expect.objectContaining({ messageId: saved.id })] })
+
+    await tick()
+    expect(agentSessionService.updateGeneratedName(sessionId, 'Generated Summary Title')).toBe(true)
+    await tick()
+    projection = drainProjection(projection)
+    expect(projection.session.title).toBe('Generated Summary Title')
+    expect(projection.session.historyRevision).toBe(afterMessageHistoryRevision)
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: projection.session.historyRevision })
+    ).resolves.toMatchObject({ items: [expect.objectContaining({ messageId: saved.id })] })
+
+    // 3. Structural transcript mutation (message deletion) monotonically advances historyRevision and expires old cursor.
+    agentSessionMessageService.deleteSessionMessage(sessionId, saved.id)
+    const afterDelete = (await call('agent.sessions.get', { sessionId })).session
+    expect(Number(afterDelete.historyRevision)).toBeGreaterThan(Number(afterMessageHistoryRevision))
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: afterMessageHistoryRevision })
+    ).rejects.toMatchObject({ data: { reason: 'REVISION_EXPIRED' } })
+    await expect(
+      call('agent.messages.list', { sessionId, historyRevision: afterDelete.historyRevision })
+    ).resolves.toMatchObject({ items: [] })
+  })
+
+  it('escapes LIKE wildcards, surfaces trashed sessions with stale pins, evicts orphaned subscriptions, and guards restore against concurrent agent archive', async () => {
+    // 1. SQL LIKE wildcard escaping (%, _, \) matches literals only.
+    const literal = agentSessionService.create({
+      agentId: 'agent-1',
+      name: '100% pass_check \\ literal',
+      workspace: { type: 'user', workspaceId }
+    })
+    agentSessionService.create({
+      agentId: 'agent-1',
+      name: '100X passZcheck / other',
+      workspace: { type: 'user', workspaceId }
+    })
+    expect((await call('agent.sessions.list', { search: '100%' })).items.map((s: any) => s.sessionId)).toEqual([
+      literal.id
+    ])
+    expect((await call('agent.sessions.list', { search: 'pass_check' })).items.map((s: any) => s.sessionId)).toEqual([
+      literal.id
+    ])
+    expect((await call('agent.sessions.list', { search: '\\ literal' })).items.map((s: any) => s.sessionId)).toEqual([
+      literal.id
+    ])
+
+    // 2. Trashed session with a stale pin row still appears in inTrash: true and projects pinned: false.
+    const stalePinSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Stale Pin Trash',
+      workspace: { type: 'user', workspaceId }
+    })
+    agentSessionService.delete(stalePinSession.id)
+    pinService.pin({ entityType: 'session', entityId: stalePinSession.id })
+    const trashPage = await call('agent.sessions.list', { inTrash: true })
+    const foundTrash = trashPage.items.find((s: any) => s.sessionId === stalePinSession.id)
+    expect(foundTrash).toMatchObject({
+      sessionId: stalePinSession.id,
+      pinned: false,
+      deletedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/)
+    })
+
+    // 3. restoreConversation enforces live owning agent atomically inside the restore commit (no TOCTOU window).
+    const restoreRaceSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Restore Race',
+      workspace: { type: 'user', workspaceId }
+    })
+    agentSessionService.delete(restoreRaceSession.id)
+    const origRestoreWorkspaces = fake.workspaceStorage.restoreWorkspaces
+    fake.workspaceStorage.restoreWorkspaces = async <T>(_workspaces: unknown[], commit: () => T) => {
+      // Simulate owning agent being archived during the async workspace-restore window.
+      dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, 'agent-1')).run()
+      return commit()
+    }
+    try {
+      const raceReceipt = await call('agent.sessions.restore', {
+        commandId: randomUUID(),
+        sessionId: restoreRaceSession.id
+      })
+      expect(raceReceipt).toMatchObject({
+        status: 'rejected',
+        error: { reason: 'NOT_FOUND' }
+      })
+      expect(agentSessionService.getDeletedAt(restoreRaceSession.id)).toBeDefined()
+    } finally {
+      fake.workspaceStorage.restoreWorkspaces = origRestoreWorkspaces
+      dbh.db.update(agentTable).set({ deletedAt: null }).where(eq(agentTable.id, 'agent-1')).run()
+    }
+
+    // 4. Permanent agent deletion retaining conversations (orphaning them) evicts active remote subscriptions.
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-orphan-owner',
+        type: 'claude-code',
+        name: 'Temporary Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a1'
+      })
+      .run()
+    const orphanedSession = agentSessionService.create({
+      agentId: 'agent-orphan-owner',
+      name: 'Soon Orphaned',
+      workspace: { type: 'user', workspaceId }
+    })
+    const { subscriptionId } = await subscribeAndActivate(orphanedSession.id)
+    notifications.length = 0
+
+    const impact = dbh.db.transaction((tx) =>
+      agentService.deleteAgentStateTx(tx, 'agent-orphan-owner', {
+        deleteSessions: false,
+        permanent: true,
+        targetState: 'active'
+      })
+    )
+    agentService.notifyDeleted('agent-orphan-owner', impact)
+    await tick()
+
+    expect(notifications).toContainEqual({
+      jsonrpc: '2.0',
+      method: 'agent.subscriptions.resetRequired',
+      params: { subscriptionId, reason: 'RESET_REQUIRED' }
+    })
+    await expect(call('agent.sessions.subscribe', { sessionId: orphanedSession.id })).rejects.toMatchObject({
+      data: { reason: 'NOT_FOUND' }
+    })
   })
 })

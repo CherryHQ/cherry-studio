@@ -111,10 +111,14 @@ export class AgentSessionMessageBackend implements PersistenceBackend<'agents-db
       saved = save()
     }
     this.opts.onPersisted?.()
+    const historyRevisionMs = Math.max(
+      agentSessionMessageService.getHistoryRevisionTimestamp(this.opts.sessionId) ?? 0,
+      Date.parse(agentSessionService.getById(this.opts.sessionId).createdAt)
+    )
     return {
       messageId: saved.id,
       messageRevision: String(Date.parse(saved.updatedAt)),
-      historyRevision: String(Date.parse(agentSessionService.getById(this.opts.sessionId).updatedAt))
+      historyRevision: String(historyRevisionMs)
     }
   }
 

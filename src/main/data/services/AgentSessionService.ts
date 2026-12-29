@@ -69,7 +69,7 @@ import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared
 import { sanitizeConversationTitle } from '@shared/utils/conversationTitle'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
-import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
+import { ensureAgentSessionRootTx, touchAgentSessionHistoryRevisionTx } from './agentSessionMessageTree'
 import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
 import {
   deleteImportedHistoryTx,
@@ -156,6 +156,7 @@ export type AgentSessionDeletionOutcome = {
 
 export type AgentSessionBatchDeletionOutcome = AgentSessionDeletionOutcome & {
   purgedSystemWorkspacePaths: string[]
+  deletedAt?: number
 }
 
 /** What deleting sessions did to the system workspaces they referenced. */
@@ -266,6 +267,7 @@ export class AgentSessionService {
     const owner = tx.select().from(sessionsTable).where(eq(sessionsTable.id, ownerSessionId)).get()
     if (!owner || owner.deletedAt) throw new Error('Child archive owner is unavailable')
     const id = uuidv4()
+    const createdAt = Date.now()
     this.insertTx(tx, {
       id,
       ownerSessionId,
@@ -274,10 +276,10 @@ export class AgentSessionService {
       workspaceId: owner.workspaceId,
       environmentId: owner.environmentId,
       agentId: owner.agentId,
-      createdAt: Date.now(),
-      updatedAt: Date.now()
+      createdAt,
+      updatedAt: createdAt
     })
-    ensureAgentSessionRootTx(tx, id)
+    ensureAgentSessionRootTx(tx, id, createdAt)
     return id
   }
 
@@ -574,7 +576,7 @@ export class AgentSessionService {
       createdAt,
       updatedAt: createdAt
     })
-    ensureAgentSessionRootTx(tx, id)
+    ensureAgentSessionRootTx(tx, id, createdAt)
   }
 
   findImportedTx(tx: DbOrTx, source: string, originalSessionId: string) {
@@ -591,6 +593,7 @@ export class AgentSessionService {
       .set({ isNameManuallyEdited: true, updatedAt, lastActivityAt: updatedAt })
       .where(eq(sessionsTable.id, sessionId))
       .run()
+    touchAgentSessionHistoryRevisionTx(tx, sessionId, { timestampMs: updatedAt, minOnly: true })
   }
 
   /** Bump metadata modification time from a foreign service's transaction. */
@@ -1283,7 +1286,7 @@ export class AgentSessionService {
       requireAgentFilter,
       activeAgentFilter,
       inTrash ? isNotNull(sessionsTable.deletedAt) : isNull(sessionsTable.deletedAt),
-      notInArray(sessionsTable.id, pinnedSubquery)
+      !inTrash ? notInArray(sessionsTable.id, pinnedSubquery) : undefined
     )
     const compareNames =
       sortBy === 'name' ? createNameComparator(query.sortLocale ?? getAppLanguage(), direction) : undefined
@@ -1922,12 +1925,12 @@ export class AgentSessionService {
       return { deletedIds: [], taskScheduleIds: [], deliveryResults: [], purgedSystemWorkspacePaths: [] }
     }
 
-    const result = application.get('DbService').withWriteTx((tx) => {
+    const result: AgentSessionBatchDeletionOutcome = application.get('DbService').withWriteTx((tx) => {
       if (options.permanent !== true) {
-        const { trashedIds, taskScheduleIds, deliveryResults } = this.trashByIdsTx(tx, uniqueIds, {
+        const { trashedIds, taskScheduleIds, deliveryResults, deletedAt } = this.trashByIdsTx(tx, uniqueIds, {
           onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
         })
-        return { deletedIds: trashedIds, taskScheduleIds, deliveryResults, purgedSystemWorkspacePaths: [] }
+        return { deletedIds: trashedIds, taskScheduleIds, deliveryResults, purgedSystemWorkspacePaths: [], deletedAt }
       }
 
       const rows = chunk(uniqueIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
@@ -1997,7 +2000,12 @@ export class AgentSessionService {
       deletedAt?: number
       onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
-  ): { trashedIds: string[]; taskScheduleIds: string[]; deliveryResults: AgentSessionMessageEntity[] } {
+  ): {
+    trashedIds: string[]
+    taskScheduleIds: string[]
+    deliveryResults: AgentSessionMessageEntity[]
+    deletedAt?: number
+  } {
     const children = chunk(ids, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
         .select({ id: sessionsTable.id })
@@ -2060,7 +2068,7 @@ export class AgentSessionService {
         options.onArchivedSystemWorkspacesTx(tx, archivedSystemWorkspaceSessionIds)
       }
     }
-    return { trashedIds, taskScheduleIds, deliveryResults }
+    return { trashedIds, taskScheduleIds, deliveryResults, deletedAt }
   }
 
   trashByAgentIdTx(
@@ -2108,11 +2116,17 @@ export class AgentSessionService {
       .map((row) => row.id)
   }
 
-  restore(id: string): AgentSessionEntity {
+  restore(id: string, options?: { requireActiveAgent?: boolean }): AgentSessionEntity {
     const row = application.get('DbService').withWriteTx((tx) => {
-      const [target] = tx
-        .select({ id: sessionsTable.id, agentId: sessionsTable.agentId })
-        .from(sessionsTable)
+      const baseQuery = tx.select({ id: sessionsTable.id, agentId: sessionsTable.agentId }).from(sessionsTable)
+      const [target] = (
+        options?.requireActiveAgent
+          ? baseQuery.innerJoin(
+              agentsTable,
+              and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt))
+            )
+          : baseQuery
+      )
         .where(and(eq(sessionsTable.id, id), conversationFilter, isNotNull(sessionsTable.deletedAt)))
         .limit(1)
         .all()

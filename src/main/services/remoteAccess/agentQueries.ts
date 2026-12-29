@@ -348,13 +348,19 @@ function mapWorkspaceKind(type: AgentSessionEntity['workspace']['type']): NonNul
   }
 }
 
+export function historyRevisionOf(session: Pick<AgentSessionEntity, 'id' | 'createdAt'>): string {
+  const latest = agentSessionMessageService.getHistoryRevisionTimestamp(session.id)
+  return String(Math.max(latest ?? 0, Date.parse(session.createdAt)))
+}
+
 export function toSessionSummary(
   session: AgentSessionEntity,
   activeExecutionId?: string,
-  pinned = pinService.isPinned('session', session.id)
+  pinned = pinService.isPinned('session', session.id),
+  historyRevision = historyRevisionOf(session)
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
-  const historyRevision = revisionOf(session.updatedAt)
+  const idleRevision = revisionOf(session.updatedAt)
   const linkedSource = mapLinkedSource(session.linkedSource)
   return {
     sessionId: session.id,
@@ -364,8 +370,8 @@ export function toSessionSummary(
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
-    pinned,
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision }),
+    pinned: session.deletedAt != null ? false : pinned,
     completedAt: session.completedAt != null ? new Date(session.completedAt).toISOString() : null,
     ...(linkedSource ? { linkedSource } : {}),
     lastActivityAt: new Date(session.lastActivityAt).toISOString(),
@@ -378,13 +384,15 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
-  const pinnedIds = pinService.getPinnedEntityIds(
-    'session',
-    sessions.map((session) => session.id)
-  )
-  return sessions.flatMap(
-    (session) => toSessionSummary(session, resolveActiveExecutionId(session.id), pinnedIds.has(session.id)) ?? []
-  )
+  const sessionIds = sessions.map((session) => session.id)
+  const pinnedIds = pinService.getPinnedEntityIds('session', sessionIds)
+  const historyRevisions = agentSessionMessageService.getHistoryRevisionTimestamps(sessionIds)
+  return sessions.flatMap((session) => {
+    const historyRevision = String(Math.max(historyRevisions.get(session.id) ?? 0, Date.parse(session.createdAt)))
+    return (
+      toSessionSummary(session, resolveActiveExecutionId(session.id), pinnedIds.has(session.id), historyRevision) ?? []
+    )
+  })
 }
 
 export function getSession(sessionId: string): AgentSessionEntity {
@@ -741,7 +749,7 @@ export function listMessages(
   partsMode?: 'paged'
 ): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
-  if (revisionOf(session.updatedAt) !== historyRevision)
+  if (historyRevisionOf(session) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
   const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
   const page = queryPage<AgentMessageListItem>((attemptLimit) => {

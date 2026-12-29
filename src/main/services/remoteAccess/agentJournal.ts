@@ -44,6 +44,7 @@ import {
   projectMessagePart,
   type ProjectedPart,
   getSession,
+  historyRevisionOf,
   INLINE_TEXT_LIMIT,
   projectInteractionContent,
   revisionOf,
@@ -1032,11 +1033,11 @@ export class SessionJournal {
     })
   }
 
-  /** Durable rows changed since the last committed revision; the session's updatedAt is the history revision. */
+  /** Durable rows changed since the last committed revision; transcript timestamps own historyRevision. */
   private commitHistory(): Set<string> {
     const session = getSession(this.sessionId)
     const previous = Number(this.projection.session.historyRevision)
-    const historyRevision = revisionOf(session.updatedAt)
+    const historyRevision = historyRevisionOf(session)
     if (Number(historyRevision) <= previous) return new Set()
     const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
     this.append({

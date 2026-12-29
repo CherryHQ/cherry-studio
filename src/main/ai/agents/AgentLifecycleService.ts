@@ -299,7 +299,10 @@ export class AgentLifecycleService extends BaseService {
       if (!result.deletedIds.includes(sessionId)) {
         throw DataApiErrorFactory.notFound('Session', sessionId)
       }
-      const deletedAt = agentSessionService.getDeletedAt(sessionId) ?? new Date().toISOString()
+      const deletedAt =
+        result.deletedAt != null
+          ? new Date(result.deletedAt).toISOString()
+          : (agentSessionService.getDeletedAt(sessionId) ?? new Date().toISOString())
       return { deletedIds: result.deletedIds, deletedAt }
     })
   }
@@ -402,12 +405,12 @@ export class AgentLifecycleService extends BaseService {
     return this.runOperation('restore-conversation:' + sessionId, () =>
       this.sessionLocks.runExclusive(sessionId, () => {
         agentSessionService.assertRestorableConversation(sessionId)
-        return this.restoreSessionUnlocked(sessionId)
+        return this.restoreSessionUnlocked(sessionId, { requireActiveAgent: true })
       })
     )
   }
 
-  private async restoreSessionUnlocked(id: string) {
+  private async restoreSessionUnlocked(id: string, options?: { requireActiveAgent?: boolean }) {
     const workspaces = agentSessionService
       .listSystemWorkspaceSessions([id])
       .filter((workspace) => workspace.deletedAt !== null)
@@ -417,7 +420,11 @@ export class AgentLifecycleService extends BaseService {
       await application.get('TerminalService').prepareReopenConversation(terminalConversationId.parse(id))
       const restored = await application
         .get('AgentWorkspaceStorageService')
-        .restoreWorkspaces(workspaces, () => agentSessionService.restore(id), this.quiesceWorkspace)
+        .restoreWorkspaces(
+          workspaces,
+          () => (options ? agentSessionService.restore(id, options) : agentSessionService.restore(id)),
+          this.quiesceWorkspace
+        )
       // Cancel the queued packs only after activation committed: a rollback
       // leaves them replayable so the still-archived session packs later
       // (issue #21645).
@@ -682,7 +689,7 @@ export class AgentLifecycleService extends BaseService {
     targetState: 'active' | 'trashed' = 'trashed',
     abortRunning = false,
     releaseEnvironments = targetState === 'trashed'
-  ): Promise<{ deletedIds: string[] }> {
+  ): Promise<{ deletedIds: string[]; deletedAt?: number }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(ids)
@@ -715,7 +722,7 @@ export class AgentLifecycleService extends BaseService {
             if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
           }
         }
-        return { deletedIds: result.deletedIds }
+        return { deletedIds: result.deletedIds, ...(result.deletedAt != null ? { deletedAt: result.deletedAt } : {}) }
       } finally {
         archiveHold?.dispose()
       }
