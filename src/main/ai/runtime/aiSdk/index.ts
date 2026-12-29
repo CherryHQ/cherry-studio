@@ -15,7 +15,7 @@ export {
   resolveTaskTokenBudget
 } from './params/taskTokenBudget'
 export type { RequestFeature } from './params/feature'
-export type { NativeFileSupport } from './params/nativeFileSupport'
+export type { NativeFileSupport, RequiredNativeFileSupport } from './params/nativeFileSupport'
 export type { PromptProgressSink } from '../../utils/promptProgressFetch'
 export { buildApiKeyFallbackModels } from './retry/buildApiKeyFallbackModels'
 export { buildFallbackModels } from './retry/buildFallbackModels'

@@ -3,6 +3,8 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "resolveJsonModule": true,
     "lib": ["ES2022"],
     "types": ["node"],
     "strict": true,
@@ -14,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/shared/**/*.ts", "src/server/**/*.ts"]
+  "include": ["src/shared/**/*.ts", "src/server/**/*.ts", "tests/genUi.test.tsx"]
 }

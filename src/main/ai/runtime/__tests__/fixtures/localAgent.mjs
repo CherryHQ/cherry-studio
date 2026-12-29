@@ -1155,7 +1155,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         const responses = [
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
-          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/utf8.txt` })
         ]
         text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
         finish()

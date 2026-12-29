@@ -31,7 +31,6 @@ import {
   pluginUiSharedCacheEntryKey,
   pluginUiSharedCachePrefix
 } from '@renderer/services/plugins/pluginUiSharedCache'
-import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
 import {
   attachPluginI18nBridge,
@@ -197,10 +196,12 @@ function subscribePluginEvent<TPayload>(
   })
 }
 
+const loadSurfaces = () => import('./surfaceModule')
+
 export function CherryPluginUiHostProvider({
   children,
   registry = uiPluginRegistry,
-  getBuiltins = getBuiltinUiPlugins,
+  getBuiltins,
   windowOverrides
 }: {
   readonly children: ReactNode
@@ -259,7 +260,7 @@ export function CherryPluginUiHostProvider({
     try {
       registry.setWindowOverrides(resolvedWindowOverrides)
       store.add(attachPluginI18nBridge(registry))
-      for (const mod of getBuiltins()) {
+      for (const mod of getBuiltins?.() ?? []) {
         store.add(registry.registerPlugin(mod, { enabled: false }))
       }
     } catch (error) {
@@ -272,7 +273,7 @@ export function CherryPluginUiHostProvider({
       .request('plugin.list')
       .then((list) => {
         if (!active || !Array.isArray(list)) return
-        for (const item of list) void registry.sync(item, true)
+        for (const item of list) void registry.sync(item, true, loadSurfaces)
       })
       .catch(() => {})
     return () => {
@@ -283,7 +284,7 @@ export function CherryPluginUiHostProvider({
   }, [registry, getBuiltins, resolvedWindowOverrides])
 
   useIpcOn('plugin.state_changed', (summary) => {
-    void registry.sync(summary)
+    void registry.sync(summary, false, loadSurfaces)
   })
 
   useIpcOn('plugin.event', (envelope) => {

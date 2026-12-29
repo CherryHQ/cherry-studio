@@ -160,6 +160,7 @@ interface FileComposerTokenProps extends ComposerTokenProps {
 
 interface ActiveComposerTokenProps extends ComposerTokenProps {
   icon: ReactNode
+  inline?: boolean
   colorClassName?: string
   /** Set when a richer hover surface (NormalTooltip) wraps the chip, so the native title would double up. */
   hideNativeTitle?: boolean
@@ -256,6 +257,7 @@ function renderActiveComposerTokenElement({
   token,
   readOnly = false,
   selected = false,
+  inline = false,
   className,
   children,
   maxWidthClassName = 'max-w-[calc(100%_-_0.25rem)]',
@@ -276,8 +278,8 @@ function renderActiveComposerTokenElement({
   return (
     <Element
       className={cn(
-        'group/composer-token mx-0.5 inline-flex items-baseline gap-1 align-baseline leading-[inherit] select-none',
-        maxWidthClassName,
+        'group/composer-token mx-0.5 align-baseline leading-[inherit] select-none',
+        inline ? 'inline' : cn('inline-flex items-baseline gap-1', maxWidthClassName),
         colorClassName,
         readOnly && 'rounded-sm focus-visible:underline focus-visible:underline-offset-2',
         selected && 'text-primary underline decoration-primary/40 underline-offset-2',
@@ -287,7 +289,11 @@ function renderActiveComposerTokenElement({
       data-composer-token-kind={token.kind}
       onMouseDown={onMouseDown}
       {...interactionProps}>
-      <span className="inline-flex shrink-0 translate-y-[0.08em] items-baseline leading-[inherit] text-current">
+      <span
+        className={cn(
+          'inline-flex shrink-0 translate-y-[0.08em] items-baseline leading-[inherit] text-current',
+          inline && 'me-1'
+        )}>
         <InlineTokenIconSlot
           icon={token.icon ? (typeof token.icon === 'string' && namedTokenIcons[token.icon]) || token.icon : icon}
           removeLabel={removeLabel}
@@ -295,7 +301,9 @@ function renderActiveComposerTokenElement({
           removeButtonClassName="size-[1em] rounded-[4px]"
         />
       </span>
-      {children ?? <span className="min-w-0 truncate">{token.label}</span>}
+      {children ?? (
+        <span className={inline ? 'wrap-anywhere whitespace-normal' : 'min-w-0 truncate'}>{token.label}</span>
+      )}
     </Element>
   )
 }
@@ -1185,9 +1193,10 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.quote,
+    inline: true,
     className: cn(sourceMessageId && 'cursor-pointer hover:underline focus-visible:underline', props.className),
     children: quotePreview ? (
-      <span className="min-w-0 truncate" data-composer-token-preview="quote">
+      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="quote">
         {quotePreview}
       </span>
     ) : undefined,
@@ -1250,13 +1259,14 @@ export function ReplyComposerToken(props: ComposerTokenProps) {
   const tokenElement = renderActiveComposerTokenElement({
     ...props,
     icon: tokenIconByKind.reply,
+    inline: true,
     className: cn(
       (editable || Boolean(props.readOnly && sourceMessageId)) &&
         'cursor-pointer hover:underline focus-visible:underline',
       props.className
     ),
     children: replyPreview ? (
-      <span className="min-w-0 truncate" data-composer-token-preview="reply">
+      <span className="wrap-anywhere whitespace-normal" data-composer-token-preview="reply">
         {replyPreview}
       </span>
     ) : undefined,

@@ -25,6 +25,22 @@ function diagnoseProbes(tsconfig: string, probes: Record<string, string>): Recor
 }
 
 describe('plugin-github TypeScript module boundaries', () => {
+  it('allows React Worker components without window, Node or mixed button effects', () => {
+    const diagnostics = diagnoseProbes('tsconfig.worker.json', {
+      'src/worker/example.tsx': `import { mountView, ui } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+        mountView(() => <ui.Button id="filter" label="Filter" onClick={() => self.postMessage(1)} />)`,
+      'src/worker/mixed.tsx': `import { ui } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+        export const business = <ui.Button id="open" label="Open" actionRef="one" />
+        // @ts-expect-error A business action cannot also have a local callback.
+        export const mixed = <ui.Button id="open" label="Open" actionRef="one" onClick={() => {}} />`,
+      'src/worker/globals.ts': 'export const globals = [window, process]'
+    })
+    expect(diagnostics['src/worker/example.tsx']).toEqual([])
+    expect(diagnostics['src/worker/mixed.tsx']).toEqual([])
+    expect(diagnostics['src/worker/globals.ts'].join('\n')).toContain("Cannot find name 'window'")
+    expect(diagnostics['src/worker/globals.ts'].join('\n')).toContain("Cannot find name 'process'")
+  })
+
   it('enforces standalone server boundaries (no host aliases or DOM globals)', () => {
     const diagnostics = diagnoseProbes('tsconfig.server.json', {
       'src/server/__probe_main__.ts': "import { app } from '@main/core/application'\nexport const x = app\n",

@@ -88,6 +88,33 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     expect(extractPdfTextMock).toHaveBeenCalled()
   })
 
+  it('decodes HTML attachments using their declared charset', async () => {
+    const page = '<!doctype html><html><head><meta charset="windows-1251"></head><body>Склад Москва</body></html>'
+    getByIdMock.mockResolvedValueOnce({ ext: 'HTML' })
+    readMock.mockResolvedValueOnce({ content: iconv.encode(page, 'windows-1251') })
+    expect(await extractDocumentText('e1')).toBe(page)
+  })
+
+  it('decodes ISO-2022-JP HTML attachments containing JIS escape sequences', async () => {
+    const phrase = '操作手順を確認する'
+    const page = `<!doctype html><html><head><meta charset="ISO-2022-JP"></head><body>${phrase}</body></html>`
+    const content = Buffer.concat([
+      Buffer.from('<!doctype html><html><head><meta charset="ISO-2022-JP"></head><body>'),
+      Buffer.from('GyRCQWA6bjxqPWckcjNORyckOSRrGyhC', 'base64'),
+      Buffer.from('</body></html>')
+    ])
+    getByIdMock.mockResolvedValueOnce({ ext: 'html' })
+    readMock.mockResolvedValueOnce({ content })
+    expect(await extractDocumentText('e1')).toBe(page)
+  })
+
+  it('keeps a literal HTML charset example in a plain text attachment', async () => {
+    const text = '<meta charset=windows-1251> 这是一个没有扩展名的中文文本文件，用于验证自动编码检测。'
+    getByIdMock.mockResolvedValueOnce({ ext: 'txt' })
+    readMock.mockResolvedValueOnce({ content: iconv.encode(text, 'gbk') })
+    expect(await extractDocumentText('e1')).toBe(text)
+  })
+
   it('extracts .doc via word-extractor (buffer)', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'doc' })
     wordExtractMock.mockResolvedValueOnce({
