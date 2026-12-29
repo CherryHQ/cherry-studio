@@ -785,14 +785,15 @@ it('caps handoff budget by target model context window and delta native headroom
     })
   ).toBe(2_500)
 
-  // Delta mode with tight headroom triggers rollover-fresh budget (< MIN_USEFUL_DELTA_TOKENS delta headroom,
-  // while fresh headroom is larger, so evaluateHandoffBudget recommends rollover with freshBudget=5,000).
+  // Delta mode with tight headroom recommends rollover-fresh, but when a delta caller stays on the
+  // existing thread (isDelta=true), resolveHandoffTokenBudget returns existingThreadBudget (512 floor)
+  // rather than the larger freshBudget (5,000) so an unrolled-over thread is never overflowed.
   expect(
     resolveHandoffTokenBudget(true, {
       maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
       nativeUsage: { usedTokens: 14_500, contextWindow: 20_000 }
     })
-  ).toBe(5_000)
+  ).toBe(512)
 
   // Caller-provided resolvedBudgetTokens bypasses fallback budget computation verbatim.
   expect(

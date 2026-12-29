@@ -754,7 +754,11 @@ export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessio
     return Math.max(0, Math.floor(options.resolvedBudgetTokens))
   }
   if (options?.budgetDecision) {
-    return Math.max(0, Math.floor(options.budgetDecision.tokenBudget))
+    const budget =
+      isDelta && options.budgetDecision.mode === 'rollover-fresh'
+        ? options.budgetDecision.existingThreadBudget
+        : options.budgetDecision.tokenBudget
+    return Math.max(0, Math.floor(budget))
   }
   const modelContextWindow = options?.targetModel ? resolveAgentContextWindow(options.targetModel.model) : undefined
   const decision = evaluateHandoffBudget({
@@ -766,7 +770,7 @@ export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessio
     runtimeKind: options?.runtimeKind,
     currentTurnInputTokens: options?.currentTurnInputTokens
   })
-  return decision.tokenBudget
+  return isDelta && decision.mode === 'rollover-fresh' ? decision.existingThreadBudget : decision.tokenBudget
 }
 
 function hydrateAndSerializeCandidates(

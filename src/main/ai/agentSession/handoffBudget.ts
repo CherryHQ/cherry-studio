@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { closeSync, openSync, readSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import type { ThreadContextUsage } from '@cherrystudio/agent-runtime'
@@ -10,12 +10,13 @@ import type { RuntimeKind } from './threadOwnership'
 
 export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
 export const MIN_HANDOFF_TOKENS = 2_000
+export const MIN_DELTA_FLOOR_TOKENS = 512
 export const MIN_USEFUL_DELTA_TOKENS = 1_024
 export const DEFAULT_IMAGE_FALLBACK_TOKENS = 2_048
 export const DEFAULT_FILE_FALLBACK_TOKENS = 4_096
 const SYSTEM_REMINDER_OVERHEAD_TOKENS = 256
+const FILE_MANIFEST_ENTRY_OVERHEAD_TOKENS = 24
 const MAX_IMAGE_HEADER_BYTES = 65_536
-const MAX_TEXT_FILE_ESTIMATE_TOKENS = 16_000
 const MAX_OUTPUT_RESERVATION_TOKENS = 16_000
 const DEFAULT_OUTPUT_RESERVATION_TOKENS = 8_000
 const MIN_WORK_RESERVE_TOKENS = 4_000
@@ -71,7 +72,7 @@ interface HandoffBudgetBase {
 export type HandoffBudgetDecision =
   | (HandoffBudgetBase & { readonly mode: 'fresh' })
   | (HandoffBudgetBase & { readonly mode: 'fit-delta' })
-  | (HandoffBudgetBase & { readonly mode: 'rollover-fresh' })
+  | (HandoffBudgetBase & { readonly mode: 'rollover-fresh'; readonly existingThreadBudget: number })
 
 function isPositiveFinite(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -223,22 +224,15 @@ function readLocalFilePrefix(filePath: string, maxBytes: number): Uint8Array | u
   }
 }
 
-function isTextLikeMediaType(mediaType: string | undefined): boolean {
-  if (!mediaType) return false
-  const lower = mediaType.toLowerCase()
-  return (
-    lower.startsWith('text/') ||
-    lower === 'application/json' ||
-    lower === 'application/xml' ||
-    lower === 'application/javascript' ||
-    lower === 'application/typescript' ||
-    lower.endsWith('+json') ||
-    lower.endsWith('+xml')
-  )
-}
-
-/** Estimate token cost for a single file or image part using header inspection or bounded fallback. */
-export function estimateFilePartTokens(part: Pick<FileUIPart, 'url' | 'mediaType'>): number {
+/**
+ * Estimate token cost for a single file or image part.
+ * Images use header-parsed vision dimensions; non-image `file://` attachments are forwarded to
+ * filesystem agents as filename + path manifest lines rather than inline file bytes.
+ */
+export function estimateFilePartTokens(
+  part: Pick<FileUIPart, 'url' | 'mediaType' | 'filename'>,
+  countText: (text: string) => number = (text) => tokenxTokenizer.count(text)
+): number {
   const mediaType = part.mediaType?.toLowerCase() ?? ''
   const isImage = mediaType.startsWith('image/') || part.url.startsWith('data:image/')
   if (isImage) {
@@ -265,13 +259,15 @@ export function estimateFilePartTokens(part: Pick<FileUIPart, 'url' | 'mediaType
     return DEFAULT_IMAGE_FALLBACK_TOKENS
   }
 
-  if (part.url.startsWith('file://') && isTextLikeMediaType(mediaType)) {
+  if (part.url.startsWith('file://')) {
+    let resolvedPath = part.url
     try {
-      const size = statSync(fileURLToPath(part.url)).size
-      if (size > 0) return Math.min(MAX_TEXT_FILE_ESTIMATE_TOKENS, Math.max(128, Math.ceil(size / 3)))
+      resolvedPath = fileURLToPath(part.url)
     } catch {
-      return DEFAULT_FILE_FALLBACK_TOKENS
+      // Keep raw URL string when malformed so manifest estimation stays bounded.
     }
+    const manifestLine = part.filename ? `- ${JSON.stringify(part.filename)}: ${resolvedPath}` : `- ${resolvedPath}`
+    return countText(manifestLine) + FILE_MANIFEST_ENTRY_OVERHEAD_TOKENS
   }
   return DEFAULT_FILE_FALLBACK_TOKENS
 }
@@ -293,7 +289,7 @@ export function estimateCurrentTurnInputTokens(
     } else if (isScheduledRunReportPart(part) && part.data.report.length > 0) {
       textSegments.push(part.data.report)
     } else if (part.type === 'file') {
-      total += estimateFilePartTokens(part)
+      total += estimateFilePartTokens(part, countText)
     }
   }
   if (textSegments.length > 0) {
@@ -435,6 +431,7 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
   }
 
   // Delta mode: prefer live ThreadContextUsage.free, then ThreadContextUsage.used / legacy nativeUsage.usedTokens.
+  const deltaFloor = Math.min(maxCap, windowCap, MIN_DELTA_FLOOR_TOKENS)
   const freeTokens = input.contextUsage?.free?.tokens
   const usedTokens = input.contextUsage?.used?.tokens ?? input.nativeUsage?.usedTokens
 
@@ -442,7 +439,7 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
     const unknownDeltaHeadroom = Math.max(0, effectiveWindow - currentTurnInputTokens - freshWorkReserve)
     return {
       mode: 'fit-delta',
-      tokenBudget: Math.max(0, Math.min(maxCap, windowCap, unknownDeltaHeadroom)),
+      tokenBudget: Math.min(maxCap, windowCap, Math.max(deltaFloor, unknownDeltaHeadroom)),
       effectiveWindow,
       deltaHeadroom: unknownDeltaHeadroom,
       freshHeadroom,
@@ -469,10 +466,14 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
     deltaHeadroom = Math.max(0, effectiveWindow - usedTokens! - currentTurnInputTokens - deltaWorkReserve)
   }
 
+  // Keep a non-zero delta floor so conservative estimates never silently drop undelivered turns.
+  const existingThreadBudget = Math.min(maxCap, windowCap, Math.max(deltaFloor, Math.floor(deltaHeadroom * 0.5)))
+
   if (deltaHeadroom < MIN_USEFUL_DELTA_TOKENS && freshHeadroom > deltaHeadroom) {
     return {
       mode: 'rollover-fresh',
       tokenBudget: freshBudget,
+      existingThreadBudget,
       effectiveWindow,
       deltaHeadroom,
       freshHeadroom,
@@ -484,7 +485,7 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
 
   return {
     mode: 'fit-delta',
-    tokenBudget: Math.max(0, Math.min(maxCap, windowCap, Math.floor(deltaHeadroom * 0.5))),
+    tokenBudget: existingThreadBudget,
     effectiveWindow,
     deltaHeadroom,
     freshHeadroom,

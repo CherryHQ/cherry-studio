@@ -12,6 +12,7 @@ import {
   DEFAULT_FILE_FALLBACK_TOKENS,
   DEFAULT_HANDOFF_MAX_TOKENS,
   DEFAULT_IMAGE_FALLBACK_TOKENS,
+  MIN_DELTA_FLOOR_TOKENS,
   MIN_USEFUL_DELTA_TOKENS,
   estimateCurrentTurnInputTokens,
   estimateCurrentTurnInputTokensBpe,
@@ -105,13 +106,15 @@ describe('handoffBudget', () => {
     expect(estimateImageTokensFromBytes(new Uint8Array([0, 1, 2, 3]))).toBe(DEFAULT_IMAGE_FALLBACK_TOKENS)
   })
 
-  it('estimates current-turn text, image dimensions, and non-image file attachments', async () => {
+  it('estimates current-turn text, image dimensions, and path-manifest non-image file attachments', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'handoff-budget-'))
     tempDirs.push(dir)
     const pngPath = join(dir, 'diagram.png')
     writeFileSync(pngPath, makePngHeader(1000, 750))
     const logPath = join(dir, 'error.log')
-    writeFileSync(logPath, 'error line\n'.repeat(600))
+    writeFileSync(logPath, 'error line\n'.repeat(4_500))
+    const dumpPath = join(dir, 'trace.json')
+    writeFileSync(dumpPath, '{"entry":"value"}\n'.repeat(3_000))
 
     expect(estimateFilePartTokens({ url: pathToFileURL(pngPath).href, mediaType: 'image/png' })).toBe(1000)
     expect(
@@ -120,12 +123,28 @@ describe('handoffBudget', () => {
         mediaType: 'image/png'
       })
     ).toBe(410)
-    expect(estimateFilePartTokens({ url: pathToFileURL(logPath).href, mediaType: 'text/plain' })).toBe(
-      Math.ceil((11 * 600) / 3)
-    )
-    expect(estimateFilePartTokens({ url: 'file:///nonexistent/report.pdf', mediaType: 'application/pdf' })).toBe(
-      DEFAULT_FILE_FALLBACK_TOKENS
-    )
+
+    // Non-image file:// attachments are forwarded as filename + path manifests, never raw bytes.
+    const logTokens = estimateFilePartTokens({
+      url: pathToFileURL(logPath).href,
+      mediaType: 'text/plain',
+      filename: 'error.log'
+    })
+    expect(logTokens).toBeGreaterThan(24)
+    expect(logTokens).toBeLessThan(120)
+
+    // Inline data: non-image attachments fall back to DEFAULT_FILE_FALLBACK_TOKENS.
+    expect(
+      estimateFilePartTokens({ url: 'data:application/pdf;base64,JVBERi0xLjQ=', mediaType: 'application/pdf' })
+    ).toBe(DEFAULT_FILE_FALLBACK_TOKENS)
+
+    // Two 48KB+ workspace text files stay well under 250 tokens total instead of inflating to 32K.
+    const twoWorkspaceFilesTokens = estimateCurrentTurnInputTokens([
+      { type: 'text', text: 'Compare these two logs.' },
+      { type: 'file', url: pathToFileURL(logPath).href, mediaType: 'text/plain', filename: 'error.log' },
+      { type: 'file', url: pathToFileURL(dumpPath).href, mediaType: 'application/json', filename: 'trace.json' }
+    ])
+    expect(twoWorkspaceFilesTokens).toBeLessThan(250)
 
     const parts: CherryMessagePart[] = [
       { type: 'text', text: 'Explain the failure in this diagram and log.' },
@@ -254,9 +273,12 @@ describe('handoffBudget', () => {
     expect(decision.mode).toBe('rollover-fresh')
     expect(decision.freshHeadroom!).toBeGreaterThan(decision.deltaHeadroom!)
     expect(decision.tokenBudget).toBe(DEFAULT_HANDOFF_MAX_TOKENS)
+    if (decision.mode === 'rollover-fresh') {
+      expect(decision.existingThreadBudget).toBe(MIN_DELTA_FLOOR_TOKENS)
+    }
   })
 
-  it('does not signal rollover-fresh when the current turn prompt alone exceeds the window', () => {
+  it('keeps MIN_DELTA_FLOOR_TOKENS instead of dropping delta to zero when both delta and fresh headroom reach zero', () => {
     const decision = evaluateHandoffBudget({
       mode: 'delta',
       modelContextWindow: 32_000,
@@ -274,7 +296,7 @@ describe('handoffBudget', () => {
     expect(decision.deltaHeadroom).toBe(0)
     expect(decision.freshHeadroom).toBe(0)
     expect(decision.mode).toBe('fit-delta')
-    expect(decision.tokenBudget).toBe(0)
+    expect(decision.tokenBudget).toBe(MIN_DELTA_FLOOR_TOKENS)
   })
 
   it('shrinks fresh handoff budget proportionally when runtime static overhead and current-turn inputs are large', () => {
