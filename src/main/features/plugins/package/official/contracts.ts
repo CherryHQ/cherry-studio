@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { mapWorkerSlots, workerProtocol } from '../../../../../shared/utils/pluginWorkerSlots'
 import upstream from './agentPlugins.schema.json'
 import distribution from './distribution.json'
 
@@ -75,10 +76,7 @@ const communityExtension = z
     }
   })
 
-export const workerEntries = {
-  summary: `./${namespace}/workers/summary.mjs`,
-  header: `./${namespace}/workers/header.mjs`
-} as const
+export const workerEntries = mapWorkerSlots((slot) => `./${namespace}/workers/${slot}.mjs` as const)
 export const maxWorkerBytes = 512 * 1024
 const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 // The tag identifies the authoring schema. Only the local contract decides what can execute.
@@ -93,9 +91,10 @@ const extension = z
     hostAccess: z.array(z.enum([...hostCapability.options, 'ui.worker'])).meta({ uniqueItems: true }),
     workers: z
       .strictObject({
-        protocol: z.literal(1),
-        summary: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.summary) }).optional(),
-        header: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.header) }).optional()
+        protocol: z.literal(workerProtocol),
+        ...mapWorkerSlots((slot) =>
+          z.strictObject({ id: contributionId, entry: z.literal(workerEntries[slot]) }).optional()
+        )
       })
       .meta({ minProperties: 2 })
       .optional()

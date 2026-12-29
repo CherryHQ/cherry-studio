@@ -15,8 +15,7 @@
     }
   },
   "scripts": {
-    "build": "vite build --mode server",
-    "build:live": "node buildLive.mjs",
+    "build": "node build.mjs",
     "test": "pnpm --workspace-root test:plugins",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.worker.json"
   },

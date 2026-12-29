@@ -13,6 +13,7 @@ import {
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
+import { mapWorkerSlots, workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
 
@@ -151,13 +152,8 @@ export class SurfacePublication {
       await this.identify(signal)
       signal.throwIfAborted()
       const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
-      const props =
-        viewProps && this.workers
-          ? {
-              summary: this.workers.summary && viewProps.summary,
-              header: this.workers.header && viewProps.header
-            }
-          : undefined
+      const workers = this.workers
+      const props = viewProps && workers && mapWorkerSlots((slot) => workers[slot] && viewProps[slot])
       view.bindings = new Map(actions.map((action) => [action.ref, action]))
       view.revision = ++this.sequence
       return { ...reading, viewProps: props, revision: view.revision, refs: [...view.bindings.keys()] }
@@ -301,7 +297,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   )
     throw new Error('Undeclared contribution')
   const refs = new Set<string>()
-  for (const slot of ['header', 'summary'] as const) {
+  for (const slot of workerSlots) {
     const document = snapshot[slot]
     if (!document && snapshot.viewProps?.[slot]) throw new Error('Worker requires a fallback')
     if (!document) continue

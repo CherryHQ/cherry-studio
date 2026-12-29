@@ -25,7 +25,12 @@ import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
-import type { LocalAgentNotice, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type {
+  LocalAgentModelSelection,
+  LocalAgentNotice,
+  LocalAgentRuntime,
+  LocalAgentSessionInfo
+} from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -388,6 +393,7 @@ export interface AgentRuntimeConnection {
   readonly localRuntime?: LocalAgentRuntime
   readonly localSessionInfo?: LocalAgentSessionInfo
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
+  syncLocalModelTarget?(selection: LocalAgentModelSelection): void
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
