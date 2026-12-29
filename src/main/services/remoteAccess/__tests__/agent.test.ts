@@ -132,7 +132,7 @@ const fake = vi.hoisted(() => {
     },
     listLocalAgentModels: vi.fn(),
     replayBudget: undefined as number | undefined,
-    onStarted: undefined as undefined | ((listeners: StreamListener[]) => Promise<void>),
+    onStarted: undefined as undefined | (() => Promise<void>),
     manager: {
       withDispatchLock: vi.fn(async (_topic: string, run: () => Promise<unknown>) => run()),
       whenTerminalDispatchSettled: async () => {},
@@ -224,7 +224,7 @@ vi.mock('@main/ai/streamManager', () => ({
         input.onPersist?.(tx, { assistantMessageId: randomUUID(), userMessageId })
       })
       fake.streams.set(topicId, [...input.listeners])
-      await fake.onStarted?.(input.listeners)
+      await fake.onStarted?.()
       return { mode: 'started' }
     }
   )
@@ -314,6 +314,13 @@ describe('remote agent access', () => {
     for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? [])
       listener.onChunk(chunk, undefined, anchorMessageId)
   }
+  const takeTerminalListeners = () => {
+    const topicId = `agent-session:${sessionId}`
+    const listeners = fake.streams.get(topicId) ?? []
+    // Terminal callbacks can attach to a successor. The completed run must no longer appear live.
+    fake.streams.delete(topicId)
+    return listeners
+  }
   const finish = async (
     anchorMessageId: string,
     parts: CherryMessagePart[],
@@ -332,9 +339,7 @@ describe('remote agent access', () => {
         historyRevision: String(Date.parse(agentSessionService.getConversationById(sessionId).updatedAt))
       }
     }
-    const listeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
-    fake.streams.delete(`agent-session:${sessionId}`)
-    for (const listener of listeners) {
+    for (const listener of takeTerminalListeners()) {
       if (status === 'success') void listener.onDone({ status: 'success', isTopicDone: true, persistence })
       else void listener.onPaused({ status: 'paused', isTopicDone: true, persistence })
     }
@@ -1137,8 +1142,7 @@ describe('remote agent access', () => {
       })
       await tick()
       await persistence.onError(result)
-      for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? []) await listener.onError(result)
-      fake.streams.delete(`agent-session:${sessionId}`)
+      for (const listener of takeTerminalListeners()) await listener.onError(result)
       projection = await drain(projection)
       expect(projection.executions[receipt.executionId]).toMatchObject({
         status: 'failed',
@@ -1188,7 +1192,7 @@ describe('remote agent access', () => {
 
   it('does not replace a fast failed execution with running when send admission returns', async () => {
     const anchor = randomUUID()
-    fake.onStarted = async (listeners) => {
+    fake.onStarted = async () => {
       const result: StreamErrorResult = {
         status: 'error',
         anchorMessageId: anchor,
@@ -1201,8 +1205,7 @@ describe('remote agent access', () => {
         onPersistFailed: () => {}
       })
       await persistence.onError(result)
-      for (const listener of listeners) await listener.onError(result)
-      fake.streams.delete(`agent-session:${sessionId}`)
+      for (const listener of takeTerminalListeners()) await listener.onError(result)
     }
     const { session } = await call('agent.sessions.get', { sessionId })
     const receipt = await call('agent.messages.send', {
@@ -1246,7 +1249,7 @@ describe('remote agent access', () => {
       retryable: false,
       failure: { version: 1 as const, reasonCode: 'internal' as const, source: { layer: 'host' as const } }
     }
-    for (const listener of fake.streams.get(`agent-session:${sessionId}`) ?? [])
+    for (const listener of takeTerminalListeners())
       await listener.onDone({
         status: 'success',
         anchorMessageId: anchor,
@@ -1255,7 +1258,6 @@ describe('remote agent access', () => {
         runtimeTiming: { startedAt: 100, completedAt: 400, spans: [] },
         persistence: { status: 'failed', failure }
       })
-    fake.streams.delete(`agent-session:${sessionId}`)
     projection = await drain(projection)
     expect(projection.session.historyRevision).toBe(revision)
     expect(projection.executions[receipt.executionId]).toMatchObject({
@@ -3090,7 +3092,7 @@ describe('remote agent access', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     emit({ type: 'text-start', id: 'text' }, 'answer')
     emit({ type: 'text-delta', id: 'text', delta: 'Last words' }, 'answer')
-    const listener = fake.streams.get(`agent-session:${sessionId}`)![0]
+    const [listener] = takeTerminalListeners()
     if (status === 'success') await listener.onDone({ status, anchorMessageId: 'answer' })
     else if (status === 'paused') await listener.onPaused({ status, anchorMessageId: 'answer' })
     else
