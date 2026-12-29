@@ -167,6 +167,7 @@ export const OllamaTagsResponseSchema = z.object({
  * read first — `/api/tags` carries no context length at all.
  */
 export const OllamaShowResponseSchema = z.looseObject({
+  capabilities: z.array(z.string()).optional().catch(undefined),
   model_info: z.record(z.string(), z.unknown()).optional()
 })
 

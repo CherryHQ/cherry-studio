@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // @vitest-environment jsdom
-import { buildGenUiView } from '@cherrystudio/gen-ui-protocol'
+import { readGenUi } from '@cherrystudio/gen-ui-protocol'
 import comparison from '@cherrystudio/gen-ui-protocol/fixtures/comparison.json'
 import dashboard from '@cherrystudio/gen-ui-protocol/fixtures/dashboard.json'
 import form from '@cherrystudio/gen-ui-protocol/fixtures/form.json'
@@ -13,7 +13,10 @@ import { toRenderSpec } from '../registry'
 
 // ECharts needs a canvas jsdom lacks; the chart's own tests cover drawing.
 vi.mock('../../chart', () => ({
-  Chart: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />
+  Chart: ({ ariaLabel, className }: { ariaLabel: string; className?: string }) => {
+    if (ariaLabel === 'Broken chart') throw new Error('Chart failed to draw')
+    return <div role="img" aria-label={ariaLabel} className={className} />
+  }
 }))
 
 afterEach(cleanup)
@@ -191,7 +194,12 @@ describe('GenUiRenderer', () => {
     'shows a missing-field hint only after input completes (interactive=false, streaming=$streaming)',
     ({ streaming, showHint }) => {
       renderUi(
-        { elements: [{ id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } }] },
+        {
+          elements: [
+            { id: 'visit', type: 'Button', props: { label: 'Visit', message: 'Visit {city}' } },
+            { id: 'end', type: 'Divider', props: {} }
+          ]
+        },
         { interactive: false, streaming }
       )
 
@@ -207,7 +215,7 @@ describe('GenUiRenderer', () => {
   ])(
     'allows horizontal actions to wrap without overriding layout choices ($sibling, wrap=$wrap)',
     ({ wrap, sibling, expected }) => {
-      const view = buildGenUiView({
+      const ui = readGenUi({
         elements: [
           { id: 'row', type: 'Stack', props: { direction: 'horizontal', wrap }, children: ['reserve', 'other'] },
           { id: 'reserve', type: 'Button', props: { label: 'Reservieren', message: 'Reserve {city}' } },
@@ -216,7 +224,7 @@ describe('GenUiRenderer', () => {
             : { id: 'other', type: 'Text', props: { text: 'Details' } }
         ]
       })!
-      expect(toRenderSpec(view).elements.row.props.wrap).toBe(expected)
+      expect(toRenderSpec(ui).elements.row.props.wrap).toBe(expected)
     }
   )
 
@@ -449,6 +457,105 @@ describe('GenUiRenderer', () => {
     })
   })
 
+  describe('while the input streams', () => {
+    const cell = (id: string) => ({ id, type: 'Text', props: { text: id } })
+    const grid = { id: 'grid', type: 'Grid', props: { columns: 3 }, children: ['a', 'b', 'c', 'd', 'e'] }
+    const placeholders = () => document.querySelectorAll('[data-slot="skeleton"]').length
+
+    it.each([
+      { arrived: [], expected: 3 },
+      { arrived: ['a'], expected: 2 },
+      { arrived: ['a', 'b', 'c'], expected: 0 },
+      { arrived: ['a', 'b', 'c', 'd'], expected: 1 }
+    ])('fills the row being written, and no later one, after $arrived.length of 5 cells', ({ arrived, expected }) => {
+      renderUi({ elements: [grid, ...arrived.map(cell)] }, { interactive: false, streaming: true })
+      expect(placeholders()).toBe(expected)
+    })
+
+    it('leaves no placeholder behind when the finished UI lacks a child', () => {
+      renderUi({ elements: [grid, cell('a')] })
+      expect(placeholders()).toBe(0)
+    })
+
+    it('reserves the titled Chart height before categories and values arrive', () => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{
+            elements: [{ id: 'c', type: 'Chart', props: { type: 'bar', height: 'lg', title: 'Revenue', ...data } }]
+          }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+          fallback="Loading"
+        />
+      )
+      const categories = ['Q1']
+      const complete = { categories, series: [{ name: 'Sales', values: [42] }] }
+      const { container, rerender } = render(draw({}))
+      const checkHeight = () => {
+        expect(screen.queryByText('Loading')).toBeNull()
+        expect(container.querySelector('figcaption')?.textContent).toBe('Revenue')
+        expect(container.querySelector('[data-slot="skeleton"]')?.classList).toContain('h-80')
+      }
+      checkHeight()
+      rerender(draw({ categories }))
+      checkHeight()
+      rerender(draw(complete))
+      checkHeight()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Revenue' }).classList).toContain('h-80')
+      expect(placeholders()).toBe(0)
+    })
+
+    it.each([
+      ['thumbnail', 'square', 'size-16'],
+      ['full', 'landscape', 'aspect-[4/3]']
+    ])('holds the %s Image shape before requesting its source', (size, aspect, shape) => {
+      const draw = (data: object, streaming = true) => (
+        <GenUiRenderer
+          input={{ elements: [{ id: 'p', type: 'Image', props: { aspect, size, ...data } }] }}
+          interactive={false}
+          streaming={streaming}
+          onSend={vi.fn()}
+        />
+      )
+      const src = 'https://example.org/map.png'
+      const complete = { src, alt: 'Map' }
+      const { container, rerender } = render(draw({}))
+      const checkShape = () => {
+        expect(container.querySelector('[data-slot="skeleton"]')?.className.split(' ') ?? []).toContain(shape)
+        expect(container.querySelector('img')).toBeNull()
+      }
+      checkShape()
+      rerender(draw({ src }))
+      checkShape()
+      rerender(draw(complete))
+      checkShape()
+      rerender(draw(complete, false))
+      expect(screen.getByRole('img', { name: 'Map' }).classList).toContain(shape)
+      expect(placeholders()).toBe(0)
+    })
+
+    // Catches a chart that replays its entrance for every value that arrives.
+    it('draws a Chart once, when it is complete', () => {
+      const chart = (values: number[]) => ({
+        id: 'chart',
+        type: 'Chart',
+        props: { type: 'line', title: 'Weight', categories: ['1', '2'], series: [{ name: 'kg', values }] }
+      })
+      const draw = (elements: unknown[], streaming: boolean) => (
+        <GenUiRenderer input={{ elements }} interactive={false} streaming={streaming} onSend={vi.fn()} />
+      )
+      const { rerender } = render(draw([chart([7])], true))
+      expect(screen.getByText('Weight')).toBeTruthy()
+      expect(screen.queryByRole('img', { name: 'Weight' })).toBeNull()
+
+      rerender(draw([chart([78, 75]), {}], true))
+      expect(screen.getByRole('img', { name: 'Weight' })).toBeTruthy()
+      expect(placeholders()).toBe(0)
+    })
+  })
+
   it('draws an Icon in its tone and hides it from assistive technology', () => {
     renderUi({ elements: [{ id: 'pin', type: 'Icon', props: { name: 'location', tone: 'success' } }] })
     expect(screen.queryByRole('img')).toBeNull()
@@ -645,36 +752,11 @@ describe('GenUiRenderer', () => {
       ''
     ])
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(spec.elements.table.props.cells).toEqual([
       ['Sparse', null, null, null, null, null],
       ['Own', null, 'Custom', 'own()', null, null]
     ])
-
-    const directSpec = toRenderSpec({
-      root: 'table',
-      fields: new Map(),
-      elements: {
-        table: {
-          id: 'table',
-          type: 'Table',
-          children: [],
-          props: {
-            columns: [
-              { key: 'name', label: 'Name' },
-              { key: '__proto__', label: '__proto__' }
-            ],
-            rows: [
-              Object.fromEntries([
-                ['name', 'Own'],
-                ['__proto__', 'null']
-              ])
-            ]
-          }
-        }
-      }
-    })
-    expect(directSpec.elements.table.props.cells).toEqual([['Own', 'null']])
   })
 
   it('preserves an element with id "__proto__" as an own spec entry', () => {
@@ -682,8 +764,55 @@ describe('GenUiRenderer', () => {
     renderUi(input)
     expect(screen.getByText('Prototype key')).toBeTruthy()
 
-    const spec = toRenderSpec(buildGenUiView(input)!)
+    const spec = toRenderSpec(readGenUi(input)!)
     expect(Object.hasOwn(spec.elements, '__proto__')).toBe(true)
     expect(Object.getPrototypeOf(spec.elements)).toBe(Object.prototype)
+  })
+
+  // Catches one component that throws taking the whole UI, or the message around it, down.
+  it('blanks only an element that throws while rendering', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderUi({
+      elements: [
+        { id: 'title', type: 'Text', props: { text: 'Before the chart' } },
+        { id: 'chart', type: 'Chart', props: { type: 'bar', categories: ['A'], series: [{ name: 'S', values: [1] }] } },
+        {
+          id: 'broken',
+          type: 'Chart',
+          props: { type: 'bar', title: 'Broken chart', categories: ['A'], series: [{ name: 'S', values: [1] }] }
+        },
+        { id: 'after', type: 'Text', props: { text: 'After the chart' } }
+      ]
+    })
+    expect(screen.getByText('Before the chart')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'bar' })).toBeTruthy()
+    expect(screen.queryByText('Broken chart')).toBeNull()
+    expect(screen.getByText('After the chart')).toBeTruthy()
+  })
+
+  it('reads streaming tool arguments as far as they have arrived', () => {
+    const text = JSON.stringify({ elements: [{ id: 't', type: 'Text', props: { text: 'From a stream' } }] })
+    const { rerender } = render(
+      <GenUiRenderer input={text.slice(0, text.indexOf('stream') + 3)} interactive={false} streaming onSend={vi.fn()} />
+    )
+    expect(screen.getByText('From a str')).toBeTruthy()
+    rerender(<GenUiRenderer input={text} interactive={false} onSend={vi.fn()} />)
+    expect(screen.getByText('From a stream')).toBeTruthy()
+  })
+
+  // Catches a Skip button that stays disabled until the user answers the question it skips.
+  it('enables a Button that references no required field while one is empty', async () => {
+    const user = userEvent.setup()
+    const onSend = renderUi({
+      elements: [
+        { id: 'card', type: 'Card', props: {}, children: ['city', 'go', 'skip'] },
+        { id: 'city', type: 'Input', props: { name: 'city', label: 'City', required: true } },
+        { id: 'go', type: 'Button', props: { label: 'Go', message: 'Go to {city}' } },
+        { id: 'skip', type: 'Button', props: { label: 'Skip', message: 'Skip this, pick for me.' } }
+      ]
+    })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Go' }).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Skip' }))
+    expect(onSend).toHaveBeenCalledWith('Skip this, pick for me.')
   })
 })

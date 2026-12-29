@@ -7,9 +7,11 @@ import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvata
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
+import { resolveSkillGlobalToggleDisabledReason } from '@renderer/utils/skillGlobalToggle'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
@@ -46,11 +48,19 @@ function hasOverflowActions(resource: ResourceItem) {
   return resource.type === 'assistant' || resource.type === 'agent' || resource.type === 'skill'
 }
 
-function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { type: 'skill' }> }) {
+function SkillGlobalToggle({
+  resource,
+  disabledReason
+}: {
+  resource: Extract<ResourceItem, { type: 'skill' }>
+  disabledReason?: string
+}) {
   const { t } = useTranslation()
   const { updateGlobalEnabled, isUpdating } = useSkillMutationsById(resource.id)
+  const isDisabled = isUpdating || disabledReason !== undefined
 
   const handleCheckedChange = async (checked: boolean) => {
+    if (isDisabled) return
     try {
       await updateGlobalEnabled(checked)
     } catch {
@@ -59,12 +69,13 @@ function SkillGlobalToggle({ resource }: { resource: Extract<ResourceItem, { typ
   }
 
   return (
-    <Tooltip title={t('settings.skills.globalEnabled')} asChild>
+    <Tooltip title={disabledReason ?? t('settings.skills.globalEnabled')} asChild>
       <span className="inline-flex shrink-0">
         <Switch
           size="sm"
           checked={resource.raw.isGlobalEnabled}
-          disabled={isUpdating}
+          disabled={isDisabled}
+          aria-description={disabledReason}
           aria-label={t('settings.skills.globalToggle', { name: resource.name })}
           onCheckedChange={handleCheckedChange}
         />
@@ -89,14 +100,16 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
-  const isPluginSkill =
-    r.type === 'skill' &&
-    isPluginManagedSkill(
-      r.raw,
-      extensionsCtx ? { standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds } : undefined
-    )
-  const effectiveSkillSource =
-    r.type === 'skill' ? resolveEffectiveSkillSource(r.raw, extensionsCtx?.localStandaloneSkillWrapperIds) : undefined
+  const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(r.description ?? '')
+  const ownershipContext = extensionsCtx
+    ? {
+        truePluginIds: extensionsCtx.truePluginIds,
+        standaloneWrapperIds: extensionsCtx.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: extensionsCtx.localStandaloneSkillWrapperIds
+      }
+    : undefined
+  const isPluginSkill = r.type === 'skill' && isPluginManagedSkill(r.raw, ownershipContext)
+  const effectiveSkillSource = r.type === 'skill' ? resolveEffectiveSkillSource(r.raw, ownershipContext) : undefined
   const showTypeIcon = r.type === 'skill'
   const TypeIcon = cfg.icon
   const showOverflowMenu = hasOverflowActions(r)
@@ -168,13 +181,19 @@ export function ResourceCard({
               ) : null}
             </div>
             {(!isSkillSettings || r.description) && (
-              <Tooltip title={r.description} delay={1000} isDisabled={!isSkillSettings} asChild>
+              <Tooltip
+                title={r.description}
+                delay={1000}
+                isDisabled={!isSkillSettings}
+                isOpen={descriptionOverflows ? undefined : false}
+                asChild>
                 <p
+                  ref={isSkillSettings ? descriptionRef : undefined}
                   className={cn(
                     'text-muted-foreground mt-0.5 text-xs leading-4',
                     isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
                   )}
-                  tabIndex={isSkillSettings ? 0 : undefined}>
+                  tabIndex={isSkillSettings && descriptionOverflows ? 0 : undefined}>
                   {r.description}
                 </p>
               </Tooltip>
@@ -202,7 +221,10 @@ export function ResourceCard({
                     {t('settings.skills.tryNow')}
                   </Button>
                 ) : null}
-                <SkillGlobalToggle resource={r} />
+                <SkillGlobalToggle
+                  resource={r}
+                  disabledReason={resolveSkillGlobalToggleDisabledReason(r.raw, extensionsCtx, t)}
+                />
                 <ResourceCardMenu
                   resource={r}
                   onDuplicate={onDuplicate}

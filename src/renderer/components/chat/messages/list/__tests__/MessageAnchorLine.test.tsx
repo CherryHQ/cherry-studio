@@ -26,11 +26,7 @@ vi.mock('../../blocks/MessagePartsContext', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, unknown>) =>
-      options && 'number' in options
-        ? `${key} ${options.number}`
-        : options && 'task' in options
-          ? `${key}:${options.task}`
-          : key
+      options && 'number' in options ? `${key} ${options.number}` : key
   })
 }))
 
@@ -458,7 +454,7 @@ describe('MessageAnchorLine', () => {
       fireEvent.mouseMove(container.firstElementChild as HTMLElement, { clientY: tickCenterOf5(1) })
       animationFrame.flushNext()
 
-      expect(getByText('agent.session_delivery.scheduled_run.label:Digest')).toBeInTheDocument()
+      expect(getByText('agent.session_delivery.scheduled_run.label Digest')).toBeInTheDocument()
       expect(getByText('Relayed summary')).toBeInTheDocument()
       expect(queryByText('Raw report for the Agent')).not.toBeInTheDocument()
     })

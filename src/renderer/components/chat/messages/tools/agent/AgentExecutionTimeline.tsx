@@ -1,10 +1,11 @@
 import { use, useDeferredValue, useMemo } from 'react'
 
-import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import { TO_MARKDOWN_TOOL_NAME, WEB_FETCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
   CHERRY_CUSTOM_TOOL_TYPE,
   CHERRY_MCP_SERVER,
-  normalizeCherryMcpServerId,
+  LEGACY_CHERRY_MCP_SERVER,
+  matchesCherryServer,
   stripCherryBuiltinPrefixes
 } from '@shared/ai/tools/cherryToolIdentity'
 import { isPlainRecord } from '@shared/utils/type'
@@ -13,33 +14,50 @@ import { SubagentStatusContext } from '../../blocks/SubagentStatusContext'
 import { parsePartialToolInput } from '../model/textBudget'
 import { getToolCallErrorText, getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { NavigateToolInline } from '../NavigateTool'
-import { isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
+import { AgentToolsType, isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
 import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { isSubagentToolCall } from '../toolResponse'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
+import { shouldPreviewDeferredReadImage } from './readToolImages'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
 export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallView }) {
   const { wireName, displayName } = originalView.identity
+  const webFetch = displayName === WEB_FETCH_TOOL_NAME || wireName === 'builtin_web_fetch'
   const shouldPreview =
+    webFetch ||
     isAskUserQuestionToolName(wireName) ||
     isAskUserQuestionToolName(displayName) ||
     isSubagentToolCall(originalView) ||
     displayName === 'WebFetch' ||
     displayName === 'ToolSearch' ||
+    wireName === 'mcp__app__navigate' ||
+    displayName === 'mcp__app__navigate' ||
     wireName === 'mcp__assistant__navigate' ||
     displayName === 'mcp__assistant__navigate' ||
-    isCherrySessionToolResponse(originalView)
+    isCherrySessionToolResponse(originalView) ||
+    shouldPreviewDeferredReadImage(originalView)
 
-  const { view } = useToolCallPreview(originalView, shouldPreview)
+  const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
-  const rawOutput = getToolCallRawOutput(view)
+  const preview = getToolCallRawOutput(view)
+  // The bounded text preview may drop entire pages. The citation skeleton retains their identities.
+  const skeleton = deferredOutput?.skeleton
+  const rawOutput =
+    webFetch && Array.isArray(skeleton) && (!Array.isArray(preview) || skeleton.length > preview.length)
+      ? skeleton
+      : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
-  const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined
+  const lookupTaskStatus = use(SubagentStatusContext)
+  const isShellTool =
+    canonical?.kind === 'shell' ||
+    identity.displayName === AgentToolsType.Bash ||
+    identity.displayName === AgentToolsType.BashOutput
+  const taskStatus = isSubagentTool || isShellTool ? lookupTaskStatus(identity.toolCallId, legacyStatus) : undefined
 
   const partialInput = execution.phase === 'streaming-input' ? execution.partialInput : undefined
   const deferredPartialInput = useDeferredValue(partialInput)
@@ -48,10 +66,15 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     return isPlainRecord(parsed) ? parsed : undefined
   }, [deferredPartialInput])
 
-  if (identity.wireName === 'mcp__assistant__navigate' || identity.displayName === 'mcp__assistant__navigate') {
+  if (
+    identity.wireName === 'mcp__app__navigate' ||
+    identity.displayName === 'mcp__app__navigate' ||
+    identity.wireName === 'mcp__assistant__navigate' ||
+    identity.displayName === 'mcp__assistant__navigate'
+  ) {
     const effectiveNavInput =
       input !== undefined && input !== null ? (input as Record<string, unknown>) : parsedPartialArgs
-    return <NavigateToolInline input={effectiveNavInput} output={rawOutput} />
+    return <NavigateToolInline variant="card" input={effectiveNavInput} output={rawOutput} />
   }
 
   if (isAskUserQuestionToolName(identity.wireName) || isAskUserQuestionToolName(identity.displayName)) {
@@ -94,8 +117,8 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
   const isCherryToMarkdownTool =
     (canonical?.kind === 'custom' && canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN) ||
     ((!identity.mcp ||
-      normalizeCherryMcpServerId(identity.mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
-      normalizeCherryMcpServerId(identity.mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS) &&
+      matchesCherryServer(identity.mcp.serverId, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS]) ||
+      matchesCherryServer(identity.mcp.serverName, CHERRY_MCP_SERVER.FILES, [LEGACY_CHERRY_MCP_SERVER.CHERRY_TOOLS])) &&
       stripCherryBuiltinPrefixes(identity.wireName) === TO_MARKDOWN_TOOL_NAME)
 
   return (
@@ -103,7 +126,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
       <AgentToolCallCard
         toolCallId={identity.toolCallId}
         toolTaskId={wireName === 'bash' || wireName === 'powershell' ? identity.toolTaskId : undefined}
-        toolName={identity.displayName}
+        toolName={webFetch ? AgentToolsType.WebFetch : identity.displayName}
         input={effectiveInput}
         output={rawOutput as ToolOutput | undefined}
         canonicalTool={canonical}

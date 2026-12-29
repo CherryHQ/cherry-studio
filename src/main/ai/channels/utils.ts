@@ -1,4 +1,142 @@
+import { REDACTED, redactSecretTokens } from '@shared/utils/redaction'
 import { clampSurrogateBoundary } from '@shared/utils/text'
+
+const MAX_ERROR_CAUSE_DEPTH = 4
+const TELEGRAM_BOT_TOKEN_URL_RE = /\/bot\d+:[A-Za-z0-9_-]+/g
+const URL_USERINFO_RE = /(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#@]+@/gi
+
+export interface ChannelErrorCause {
+  name?: string
+  message: string
+  code?: string
+  errno?: number | string
+  syscall?: string
+  statusCode?: number
+  cause?: ChannelErrorCause
+}
+
+export interface ChannelErrorDetails {
+  error: string
+  errorName?: string
+  errorCode?: string
+  errno?: number | string
+  syscall?: string
+  statusCode?: number
+  cause?: ChannelErrorCause
+}
+
+/** Redact Telegram bot URL tokens, URL userinfo credentials, and known secret shapes from error text. */
+export function redactChannelErrorText(text: string): string {
+  return redactSecretTokens(
+    text.replace(TELEGRAM_BOT_TOKEN_URL_RE, `/bot${REDACTED}`).replace(URL_USERINFO_RE, `$1${REDACTED}@`),
+    REDACTED
+  )
+}
+
+function readStatusCode(record: Record<string, unknown>): number | undefined {
+  for (const key of ['statusCode', 'status', 'error_code'] as const) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+function readCode(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.length > 0) return redactChannelErrorText(value)
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return undefined
+}
+
+function readErrno(value: unknown): number | string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.length > 0) return redactChannelErrorText(value)
+  return undefined
+}
+
+function extractErrorCause(value: unknown, depth: number, seen: WeakSet<object>): ChannelErrorCause {
+  if (depth >= MAX_ERROR_CAUSE_DEPTH) {
+    return { message: '[Truncated]' }
+  }
+  if (typeof value !== 'object' || value === null) {
+    return { message: redactChannelErrorText(String(value)) }
+  }
+  if (seen.has(value)) {
+    return { message: '[Circular]' }
+  }
+  seen.add(value)
+
+  const record = value as Record<string, unknown>
+  const name =
+    typeof record.name === 'string' && record.name.length > 0 ? redactChannelErrorText(record.name) : undefined
+  const rawMessage =
+    value instanceof Error ? value.message : typeof record.message === 'string' ? record.message : String(value)
+  const code = readCode(record.code)
+  const errno = readErrno(record.errno)
+  const syscall =
+    typeof record.syscall === 'string' && record.syscall.length > 0 ? redactChannelErrorText(record.syscall) : undefined
+  const statusCode = readStatusCode(record)
+  const aggregateChild = Array.isArray(record.errors)
+    ? record.errors.find((item) => item !== undefined && item !== null)
+    : undefined
+  const next = record.cause ?? record.error ?? aggregateChild
+
+  const entry: ChannelErrorCause = {
+    ...(name ? { name } : {}),
+    message: redactChannelErrorText(rawMessage),
+    ...(code !== undefined ? { code } : {}),
+    ...(errno !== undefined ? { errno } : {}),
+    ...(syscall !== undefined ? { syscall } : {}),
+    ...(statusCode !== undefined ? { statusCode } : {})
+  }
+  if (next !== undefined && next !== null) {
+    entry.cause = extractErrorCause(next, depth + 1, seen)
+  }
+  return entry
+}
+
+/**
+ * Unwrap nested `cause` and grammY `.error` wrappers into bounded, token-redacted
+ * structured fields and a single summary string for file and UI channel logs.
+ */
+export function formatChannelError(error: unknown): ChannelErrorDetails {
+  const root = extractErrorCause(error, 0, new WeakSet())
+
+  let errorCode = root.code
+  let errno = root.errno
+  let syscall = root.syscall
+  let statusCode = root.statusCode
+  let leafMessage: string | undefined
+
+  let cursor = root.cause
+  while (cursor) {
+    if (errorCode === undefined && cursor.code !== undefined) errorCode = cursor.code
+    if (errno === undefined && cursor.errno !== undefined) errno = cursor.errno
+    if (syscall === undefined && cursor.syscall !== undefined) syscall = cursor.syscall
+    if (statusCode === undefined && cursor.statusCode !== undefined) statusCode = cursor.statusCode
+    if (!cursor.cause) leafMessage = cursor.name ? `${cursor.name}: ${cursor.message}` : cursor.message
+    cursor = cursor.cause
+  }
+
+  const tags: string[] = []
+  if (errorCode !== undefined) tags.push(`code=${errorCode}`)
+  if (errno !== undefined) tags.push(`errno=${errno}`)
+  if (syscall !== undefined) tags.push(`syscall=${syscall}`)
+  if (statusCode !== undefined) tags.push(`status=${statusCode}`)
+  const summaryParts: string[] = []
+  if (leafMessage) summaryParts.push(`cause: ${leafMessage}`)
+  if (tags.length > 0) summaryParts.push(tags.join(', '))
+  const summary = summaryParts.length > 0 ? `${root.message} (${summaryParts.join('; ')})` : root.message
+
+  return {
+    error: summary,
+    ...(root.name ? { errorName: root.name } : {}),
+    ...(errorCode !== undefined ? { errorCode } : {}),
+    ...(errno !== undefined ? { errno } : {}),
+    ...(syscall !== undefined ? { syscall } : {}),
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(root.cause ? { cause: root.cause } : {})
+  }
+}
 
 /** Split outbound text at paragraph, line or word boundaries while preserving indentation. */
 export function splitMessage(text: string, maxLength: number): string[] {
@@ -146,8 +284,7 @@ export function splitMarkdownMessage(text: string, maxLength: number): string[] 
   return chunks
 }
 
-/** Common MIME type lookup by file extension. */
-export const FILE_EXTENSION_MIME_MAP: Record<string, string> = {
+const FILE_EXTENSION_MIME_TYPES: Record<string, string> = {
   pdf: 'application/pdf',
   doc: 'application/msword',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -171,3 +308,10 @@ export const FILE_EXTENSION_MIME_MAP: Record<string, string> = {
   mkv: 'video/x-matroska',
   webm: 'video/webm'
 }
+
+/** Common MIME type lookup by file extension. */
+export const FILE_EXTENSION_MIME_MAP: Record<string, string> = Object.assign(
+  // Callers index this map with file-controlled extensions; inherited keys like `constructor` must not match.
+  Object.create(null) as Record<string, string>,
+  FILE_EXTENSION_MIME_TYPES
+)

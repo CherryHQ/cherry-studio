@@ -24,6 +24,7 @@ function executionApi(onOutput: (text: string) => void) {
     get callId() {
       return unused()
     },
+    caller: 'model',
     get registry() {
       return unused()
     },

@@ -231,4 +231,13 @@ describe('note naming boundary', () => {
     generateTextMock.mockRejectedValue(new Error('offline'))
     expect(await fetchNoteSummary({ content: 'note' })).toBeNull()
   })
+
+  // Callers classify and localize the failure, which a flattened English message cannot support.
+  it('returns the thrown conversation-naming failure itself', async () => {
+    const failure = Object.assign(new Error('Cherry Cloud model is unavailable'), { name: 'ModelUnavailableError' })
+    generateTextMock.mockRejectedValue(failure)
+    const result = await fetchMessagesSummary({ messages: [] })
+    expect(result.text).toBeNull()
+    expect(result.error).toBe(failure)
+  })
 })

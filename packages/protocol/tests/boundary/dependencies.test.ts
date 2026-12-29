@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { API, ModuleKind, ScriptTarget } from '@typescript/native/sync'
+import { afterAll, describe, expect, it } from 'vitest'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const manifest = JSON.parse(read('../../package.json')) as {
@@ -34,18 +34,15 @@ function importerDependencies(importer: string): string[] {
   return names
 }
 
-function transpile(entryRelativePath: string): string {
-  const fileUrl = new URL(entryRelativePath, import.meta.url)
-  return ts.transpileModule(readFileSync(fileUrl, 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      verbatimModuleSyntax: true
-    }
-  }).outputText
-}
-
 describe('@cherrystudio/protocol package boundary', () => {
+  const api = new API()
+  afterAll(() => api.close())
+
+  const transpile = (entryRelativePath: string) =>
+    api.transpileModule(read(entryRelativePath), {
+      compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext, verbatimModuleSyntax: true }
+    }).outputText
+
   it('declares zero runtime, peer, or optional dependencies and matches pnpm-lock.yaml', () => {
     expect(manifest.dependencies).toBeUndefined()
     expect(manifest.peerDependencies).toBeUndefined()
@@ -57,6 +54,8 @@ describe('@cherrystudio/protocol package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       './domain/agent-session',
       './domain/entity',
+      './domain/plugin-event',
+      './domain/plugin-slots',
       './ui/diff',
       './ui/right-panel',
       './domain/command-target',
@@ -69,6 +68,8 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/agentSession.ts',
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
+      '../../src/domain/pluginEvent.ts',
+      '../../src/domain/pluginSlots.ts',
       '../../src/ui/diff.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
@@ -87,6 +88,8 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/agentSession.ts',
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
+      '../../src/domain/pluginEvent.ts',
+      '../../src/domain/pluginSlots.ts',
       '../../src/ui/diff.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'

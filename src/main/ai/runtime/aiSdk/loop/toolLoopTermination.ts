@@ -1,4 +1,4 @@
-import { stepCountIs, type StepResult, type StopCondition, type ToolSet } from 'ai'
+import { type FinishReason, stepCountIs, type StepResult, type StopCondition, type ToolSet } from 'ai'
 
 import { getTrustedLocalToolTerminalFailure, type TerminalToolFailure } from './localToolTerminalOutcome'
 
@@ -130,4 +130,24 @@ export function resolveContentFilterTerminalError(
   if (lastStep?.finishReason !== 'content-filter') return undefined
   if (lastStep.text.trim() || lastStep.toolCalls.length > 0) return undefined
   return new ContentFilterTerminalError()
+}
+
+export class OutputTokenLimitTerminalError extends Error {
+  readonly finishReason = 'length'
+  readonly i18nKey = 'output_token_limit_reached'
+
+  constructor() {
+    super('The response stopped at the output token limit before finishing. Reasoning also counts toward this limit.')
+    this.name = 'OutputTokenLimitTerminalError'
+  }
+}
+
+export function resolveOutputTokenLimitTerminalError(
+  steps: Array<StepResult<ToolSet>>,
+  finishReason?: FinishReason,
+  stopWhen?: ToolLoopStopWhen
+): OutputTokenLimitTerminalError | undefined {
+  if ((steps.at(-1)?.finishReason ?? finishReason) !== 'length') return undefined
+  if (wasStopReasonTriggered(stopWhen, 'steer-yield', steps)) return undefined
+  return new OutputTokenLimitTerminalError()
 }

@@ -71,7 +71,7 @@ function makeSettled(overrides: Partial<JobSettledEvent<AgentTaskInput>>): JobSe
     status: 'failed',
     input: {
       agentId: 'a1',
-      prompt: '__heartbeat__',
+      prompt: 'run my report',
       timeoutMinutes: 30,
       workspace: WORKSPACE_SOURCE,
       reuseRevision: 0
@@ -89,14 +89,17 @@ describe('AgentTaskJobHandler', () => {
   const updateTxSpy = vi.fn((tx, id, patch) => jobScheduleService.updateTx(tx, id, patch))
   const syncTimerSpy = vi.fn()
   const releaseRunSession = vi.fn()
+  let testLocale = 'en-US'
 
   beforeEach(() => {
+    testLocale = 'en-US'
     vi.mocked(application.get).mockImplementation((name: string) => {
       if (name === 'NotificationService') return mockNotificationService as never
       if (name === 'JobManager')
         return { updateJobScheduleTx: updateTxSpy, syncJobScheduleTimerById: syncTimerSpy } as never
       if (name === 'DbService') return MockMainDbServiceExport.dbService as never
       if (name === 'AgentJobsService') return { releaseRunSession } as never
+      if (name === 'PreferenceService') return { get: () => testLocale } as never
       throw new Error(`Unexpected application.get('${name}')`)
     })
     updateTxSpy.mockClear()
@@ -107,7 +110,7 @@ describe('AgentTaskJobHandler', () => {
       .values({
         id: 's1',
         type: 'agent.task',
-        name: 'heartbeat',
+        name: 'daily-summary',
         trigger: { kind: 'interval', ms: 60_000 },
         jobInputTemplate: {},
         catchUpPolicy: { kind: 'skip-missed' }
@@ -188,6 +191,67 @@ describe('AgentTaskJobHandler', () => {
       )
     })
 
+    it.each([
+      {
+        locale: 'en-US',
+        message: 'Task timed out after 1 minute(s)',
+        expectedSummary: 'Reached the 1-minute maximum execution time'
+      },
+      {
+        locale: 'zh-CN',
+        message: 'Task timed out after 1.5 minute(s)',
+        expectedSummary: '已达到最长执行时间（1.5 分钟）'
+      }
+    ])(
+      'publishes a localized maximum-execution-time summary for timed-out runs in $locale (#29901)',
+      async ({ locale, message, expectedSummary }) => {
+        testLocale = locale
+        agentTaskJobHandler.onEnqueued?.(pending('j-timeout'))
+        vi.mocked(jobService.getById).mockReturnValue({
+          ...makeTerminal('failed', 'j-timeout'),
+          input: { agentId: 'a1' },
+          metadata: { taskFailureReason: 'timeout' },
+          error: { code: 'HANDLER_THREW', message, retryable: false }
+        })
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+        await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-timeout', status: 'failed' }))
+
+        expect(audit()).toMatchObject([{ jobId: 'j-timeout', status: 'failed', reasonCode: 'timeout' }])
+        expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resultId: 'j-timeout',
+            status: 'failed',
+            errorSummary: expectedSummary,
+            target: { kind: 'scheduled-task', taskId: 's1', runId: 'j-timeout' }
+          })
+        )
+      }
+    )
+
+    it('does not treat matching provider wording without timeout reasonCode as a local execution-limit timeout', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j-provider-text'))
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('failed', 'j-provider-text'),
+        input: { agentId: 'a1' },
+        metadata: {},
+        error: { code: 'HANDLER_THREW', message: 'Task timed out after 1 minute(s)', retryable: false }
+      })
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-provider-text', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j-provider-text', status: 'failed', reasonCode: 'HANDLER_THREW' }])
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultId: 'j-provider-text',
+          status: 'failed',
+          errorSummary: 'Task timed out after 1 minute(s)',
+          target: { kind: 'scheduled-task', taskId: 's1', runId: 'j-provider-text' }
+        })
+      )
+    })
+
     // Catches a skipped run notifying, or a run whose record was never written notifying from a stale source.
     it('notifies only runs whose record settled with a notified status', async () => {
       vi.mocked(jobService.getById).mockReturnValue({
@@ -217,17 +281,6 @@ describe('AgentTaskJobHandler', () => {
       expect(missed).toMatchObject({ taskId: 's1', agentId: 'a1', status: 'missed', missedCount: 7, jobId: null })
       expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', missed.id, 'membership']])
       expect(runAgentTask).not.toHaveBeenCalled()
-    })
-
-    it('records no missed row for a heartbeat', async () => {
-      dbh.db
-        .update(jobScheduleTable)
-        .set({ jobInputTemplate: { agentId: 'a1', prompt: '__heartbeat__' } })
-        .run()
-
-      await agentTaskJobHandler.onMissed?.({ scheduleId: 's1', type: 'agent.task', missedCount: 7, lastFireAt: 1000 })
-
-      expect(audit()).toEqual([])
     })
   })
 
@@ -375,12 +428,16 @@ describe('AgentTaskJobHandler', () => {
       expect(jobScheduleService.getById('s1')?.enabled).toBe(true)
     })
 
-    it.each(['completed', 'failed', 'cancelled'] as const)('publishes one run-state change on %s', async (status) => {
-      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
-      await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
+    // Catches a settle published as a projection, which leaves a filtered run list without the run.
+    it.each(['completed', 'failed', 'cancelled'] as const)(
+      'publishes one run membership change on %s',
+      async (status) => {
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+        await agentTaskJobHandler.onSettled?.(makeSettled({ status }))
 
-      expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'projection']])
-    })
+        expect(vi.mocked(agentTaskService.notifyRunChange).mock.calls).toEqual([['s1', 'job-1', 'membership']])
+      }
+    )
 
     // Catches a completed run's session waiting for the sweep, or a failed run's session lost before its 7 days.
     it.each([

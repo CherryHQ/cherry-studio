@@ -20,6 +20,13 @@ parts calculate their own length. Producers read `part.append` offsets through t
 not inherit the streaming snapshot's cache. Older snapshots remain independently usable
 for atomic recovery; their weakly held cache entries disappear with those objects.
 
+## Protocol evolution and connection.hello flags
+
+- Do not add per-feature flat `connection.hello.*Version` or boolean capability flags for purely additive RPC methods, optional response fields, or opt-in subscriptions.
+- Clients render additive response metadata from field presence and degrade missing new methods via JSON-RPC `METHOD_NOT_FOUND`.
+- Reserve `connection.hello` version flags strictly for wire-level framing or existing-channel semantic changes that must be known before the first domain call (such as binary upload framing or server-pushed interaction payloads).
+- If broad upfront capability discovery is ever needed, introduce one consolidated mechanism rather than more per-slice `*Version` keys.
+
 ## Connection addresses
 
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
@@ -146,8 +153,8 @@ hello capability or stored task state is introduced. A host without these method
 returns method-not-found; clients must show unsupported access instead of an empty list.
 
 Task lists accept an optional Agent and a nonempty `statuses` filter (`active`,
-`paused`, `completed`, `missed`). Heartbeats and tasks with archived or missing
-Agents are excluded before paging. Omission selects all statuses. Unknown Agent
+`paused`, `completed`, `missed`). Tasks with archived or missing Agents are
+excluded before paging. Omission selects all statuses. Unknown Agent
 filters return an empty page; hidden or missing task/run identities return `NOT_FOUND`.
 Task status describes scheduling; a completed one-shot task does not imply successful execution.
 Both list and detail include the configured `trigger` and the business task's

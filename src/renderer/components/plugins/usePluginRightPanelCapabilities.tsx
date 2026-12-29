@@ -2,11 +2,10 @@ import DOMPurify from 'dompurify'
 import { Puzzle } from 'lucide-react'
 import { type RefObject, useMemo, useRef } from 'react'
 
-import { type PluginIconComponent, PluginScopeProvider, useHostActions } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import type { PluginIconComponent } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
-  AgentSessionPluginProvider,
-  useAgentSessionActions,
   type AgentRightPanelSlotContribution,
   type AgentSessionScope
 } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -22,26 +21,10 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { createPluginIconComponent } from './PluginIcon'
-import { PluginPanelSessionContext } from './PluginSessionHost'
 
 function PluginPanelTitle({ pluginId, titleKey }: { readonly pluginId: string; readonly titleKey: string }) {
   const { t } = usePluginNamespaceTranslation(pluginId)
   return <>{t(titleKey)}</>
-}
-
-function PanelActions({ scope, children }: { scope: AgentSessionScope; children: React.ReactNode }) {
-  const actions = useAgentSessionActions()
-  const host = useHostActions()
-  return (
-    <AgentSessionPluginProvider
-      scope={scope}
-      actions={{
-        ...actions,
-        sendAgentPrompt: (text, options) => host.sendMessage({ text, sessionId: options?.sessionId ?? scope.sessionId })
-      }}>
-      {children}
-    </AgentSessionPluginProvider>
-  )
 }
 
 const logger = loggerService.withContext('PluginRightPanel')
@@ -112,11 +95,7 @@ function createPluginRightPanelCapability<TScope>(
       <ErrorBoundary>
         <PluginScopeProvider pluginId={entry.pluginId}>
           {view.mode === 'component' ? (
-            <PluginPanelSessionContext value={active ? sessionScope.sessionId : null}>
-              <PanelActions scope={sessionScope}>
-                <view.component active={active} panelId={panelId} scope={sessionScope} />
-              </PanelActions>
-            </PluginPanelSessionContext>
+            <view.component active={active} panelId={panelId} scope={sessionScope} />
           ) : view.mode === 'declarative' ? (
             <div className="p-3 whitespace-pre-wrap">{view.entry}</div>
           ) : (
@@ -201,7 +180,7 @@ export function usePluginRightPanelCapabilities<TScope>(
     []
   )
   return useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return registry.getExtensions(agentRightPanelSlot).map((entry) => {
       const current = adapters.get(entry)
       if (current) return current

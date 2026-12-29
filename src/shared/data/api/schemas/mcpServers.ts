@@ -7,8 +7,27 @@
 
 import * as z from 'zod'
 
-import { type McpServer, McpServerSchema, McpServerTypeSchema } from '../../types/mcpServer'
+import {
+  type BuiltinComponentOverrides,
+  type ComponentChange,
+  ComponentChangeSchema,
+  type McpComponentAccess,
+  type McpServer,
+  McpServerSchema,
+  McpServerTypeSchema,
+  type McpToolChange,
+  McpToolChangeSchema
+} from '../../types/mcpServer'
 import type { OffsetPaginationResponse } from '../types'
+
+export {
+  type BuiltinComponentOverrides,
+  type ComponentChange,
+  ComponentChangeSchema,
+  type McpComponentAccess,
+  type McpToolChange,
+  McpToolChangeSchema
+}
 
 /**
  * Mutable MCP server fields — explicit whitelist of everything a client may write.
@@ -37,8 +56,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   reference: true,
   searchKey: true,
   configSample: true,
-  disabledTools: true,
-  disabledAutoApproveTools: true,
+  toolSettings: true,
   skillPermissions: true,
   shouldConfig: true,
   sortOrder: true,
@@ -105,6 +123,10 @@ export type ReorderMcpServersBody = z.infer<typeof ReorderMcpServersSchema>
  * MCP Server API Schema definitions
  */
 export type McpServerSchemas = {
+  '/mcp-servers/:id/tool-access': {
+    PATCH: { params: { id: string }; body: McpToolChange; response: McpServer }
+  }
+
   /**
    * MCP servers collection endpoint
    * @example GET /mcp-servers?isActive=true

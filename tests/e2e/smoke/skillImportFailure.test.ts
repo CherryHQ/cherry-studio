@@ -3,8 +3,8 @@ import path from 'node:path'
 
 import JSZip from 'jszip'
 
+import { builtinAssistantAgent } from '../regression/helpers/agents'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 
 const test = base.extend<{ isolatedProfile: string }>({
   // oxlint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture arguments.
@@ -100,18 +100,15 @@ test('local skill import reports complete Chinese failures and installs valid ZI
   const originalDialog = await electronApp.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '导入技能', exact: true }) })
   const results = dialog.getByTestId('skill-import-results')
-  const settings = page.locator('[data-ui="settings.view"]')
+  const skills = page.getByRole('dialog', { name: '技能', exact: true })
   const screenshot = async (name: string) => {
     const file = testInfo.outputPath(`${name}.png`)
     await page.screenshot({ path: file, timeout: 15_000 })
     await testInfo.attach(name, { path: file, contentType: 'image/png' })
   }
   const openImport = async () => {
-    await settings
-      .getByRole('button', { name: /^(添加|添加技能)$/ })
-      .first()
-      .click({ timeout: 15_000 })
-    await page.getByRole('menuitem', { name: '本地导入', exact: true }).first().click({ timeout: 15_000 })
+    await skills.getByRole('button', { name: '添加技能', exact: true }).click({ timeout: 15_000 })
+    await skills.getByRole('menuitem', { name: '本地导入', exact: true }).click({ timeout: 15_000 })
     await expect(dialog).toBeVisible({ timeout: 15_000 })
     await expect(results).toHaveCount(0, { timeout: 15_000 })
   }
@@ -157,7 +154,7 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await expect(toast).toHaveText(message, { timeout: 15_000 })
     await screenshot(evidenceName)
     await expect(dialog).toBeHidden({ timeout: 15_000 })
-    await expect(settings.getByRole('heading', { name, exact: true })).toBeVisible()
+    await expect(skills.getByRole('switch', { name, exact: true })).toBeVisible()
   }
 
   try {
@@ -180,14 +177,25 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await expect(onboarding).toBeHidden({ timeout: 60_000 })
     await expect(shell).toBeVisible({ timeout: 60_000 })
 
-    await openSettings(page)
-    await expect(settings).toBeVisible({ timeout: 30_000 })
-    await settings
-      .locator('[data-ui="settings.navigation"] [data-slot="menu-item"]')
-      .filter({ hasText: /^技能$/ })
-      .first()
+    const assistant = await builtinAssistantAgent(page)
+    await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/agents' }))
+    const work = page.locator('[data-ui~="agent.view"]:visible')
+    await expect(work).toBeVisible({ timeout: 30_000 })
+    const listOptions = work.getByRole('button', { name: '列表选项', exact: true })
+    const showSidebar = work.getByRole('button', { name: '显示侧边栏', exact: true })
+    await expect(listOptions.or(showSidebar).first()).toBeVisible()
+    if (!(await listOptions.isVisible())) await showSidebar.click()
+    await listOptions.click({ timeout: 15_000 })
+    await page.getByRole('menuitem', { name: '管理智能体', exact: true }).click({ timeout: 15_000 })
+    await work
+      .locator('[data-chat-app-shell-center]:visible')
+      .getByRole('button', { name: assistant.name, exact: true })
       .click({ timeout: 15_000 })
-    await expect(settings.getByRole('button', { name: /^(添加|添加技能)$/ }).first()).toBeVisible({
+    await page
+      .getByRole('dialog', { name: '编辑智能体', exact: true })
+      .getByRole('button', { name: /^技能(?::|$)/ })
+      .click({ timeout: 15_000 })
+    await expect(skills.getByRole('button', { name: '添加技能', exact: true })).toBeVisible({
       timeout: 15_000
     })
 

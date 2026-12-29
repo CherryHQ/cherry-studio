@@ -4,7 +4,10 @@ import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
+import type { ServerPluginApi } from '../api'
 import {
+  defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -12,12 +15,59 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
+  type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
+import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { SurfaceProvider } from './surfaces'
 
-export { defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, ProviderToken }
+export {
+  createPluginCache,
+  call,
+  defineEvent,
+  defineEvents,
+  defineProvider,
+  eventIterator,
+  implement,
+  oc,
+  ORPCError,
+  os
+}
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
+export type {
+  PluginCacheFactory,
+  PluginCacheFlightContext,
+  PluginCacheHandle,
+  PluginCacheHandles,
+  PluginCacheNamespace,
+  PluginCacheNamespaceOptions,
+  PluginCacheReadOptions,
+  PluginCacheReadResult
+} from './cache'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageAction,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -73,13 +123,6 @@ export interface ServerPluginLogger {
   info(msg: string, meta?: Record<string, unknown>): void
   warn(msg: string, meta?: Record<string, unknown>): void
   error(msg: string, err?: unknown, meta?: Record<string, unknown>): void
-}
-
-export interface PluginCacheHandle {
-  get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
-  delete(key: string): void
-  clear(): void
 }
 
 /**
@@ -175,11 +218,13 @@ export interface PluginEntityWriteIntent {
 }
 
 export interface ServerPluginContext {
+  readonly api: ServerPluginApi
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
   readonly memoryCache: PluginCacheHandle
   readonly persistCache: PluginCacheHandle
+  readonly cache: PluginCacheFactory
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -189,8 +234,10 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
-    /** User-facing application home directory (e.g. ~/.cherrystudio) for shared user-visible directories. */
-    readonly home?: string
+    /** Shared checkout root when the host has assigned this provider responsibility for repository clones. */
+    readonly repositories?: string
+    /** Earlier worktree root for managing existing environments only. */
+    readonly legacyWorktrees?: string
   }
   readonly system: {
     /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
@@ -199,7 +246,18 @@ export interface ServerPluginContext {
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
+    emit<TPayload>(
+      event: PluginEventToken<TPayload>,
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
+    emit<TPayload = unknown>(
+      event: string,
+      payload: TPayload,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
@@ -207,6 +265,7 @@ export interface ServerPluginContext {
       handler: HookHandler<TInput, TOutput>
     ): Disposable
   }
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]
@@ -233,7 +292,7 @@ export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule 
   return approved
 }
 
-function resolveRouterProcedure(router: AnyRouter, path: readonly string[]): unknown {
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -299,7 +358,7 @@ export async function invokePluginRpc(
     }
   }
   try {
-    const data = await call(procedure as Parameters<typeof call>[0], input, {
+    const data = await call(procedure, input, {
       context,
       signal: context.signal
     })

@@ -148,7 +148,7 @@ export const ComposerToolbarShortcuts = ({
     [toolbarManifests]
   )
   const toolbarLaunchers = useMemo(() => {
-    void toolLaunchersVersion
+    toolLaunchersVersion
     return getLaunchers('popover')
   }, [getLaunchers, toolLaunchersVersion])
   // Thinking and permission-mode icons convey live state. Keep the last resolved

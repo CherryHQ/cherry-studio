@@ -44,7 +44,6 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 vi.mock('@cherrystudio/ui', () => ({
   Button: ({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string }) => {
     const { type = 'button', variant, ...buttonProps } = props
-    void variant
     return (
       <button type={type} {...buttonProps}>
         {children}

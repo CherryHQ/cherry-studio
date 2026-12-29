@@ -9,10 +9,11 @@ export interface HtmlArtifactPopupSession {
   onSave?: (html: string) => void
   editable: boolean
   kind: HtmlArtifactKind
+  initialViewMode: 'preview' | 'code'
   zoom: number
 }
 
-type HtmlArtifactPopupUpdate = Omit<HtmlArtifactPopupSession, 'zoom'>
+type HtmlArtifactPopupUpdate = Omit<HtmlArtifactPopupSession, 'zoom' | 'initialViewMode'>
 
 export interface HtmlArtifactPopupContextValue {
   approvedInteractiveHtmlById: Readonly<Record<string, string>>
