@@ -31,8 +31,8 @@ const pendingPath = (id: string) => AbsoluteFilePathSchema.parse(join(officialRo
 
 export interface PreparedOfficialPlugin {
   /** Synchronously expose a healthy private registration after the installation commit. */
-  publish(serverIds?: ReadonlyMap<string, string>): void
-  readonly mcpKeys?: readonly string[]
+  publish(serverIds: ReadonlyMap<string, string>): void
+  readonly mcpKeys: readonly string[]
   /** An unknown resource owner cannot participate in a live replacement. */
   switchState?(): 'live' | 'busy' | 'restart'
   setWorkerApproval?(expiresAt: number): boolean
@@ -232,7 +232,7 @@ export class OfficialActivation {
       this.executed.set(id, { digest: verified.archive.digest, tracked: false })
       prepared = await this.prepare(verified, this.client.signal, generation)
       this.client.signal.throwIfAborted()
-      const projections = (prepared.mcpKeys ?? []).map((key) => ({
+      const projections = prepared.mcpKeys.map((key) => ({
         key,
         name: `${id} / ${key}`,
         type: 'inMemory' as const

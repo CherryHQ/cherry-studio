@@ -250,6 +250,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   async function officialInstall(
     prepare: PrepareOfficialPlugin = async () => ({
+      mcpKeys: [],
       publish: vi.fn(),
       dispose: vi.fn(async () => {})
     })
@@ -279,7 +280,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
     const { id, client, fetch, releases, publish } = await officialFixture({ server: 'throw new Error("not enabled")' })
-    const prepare = vi.fn(async () => ({ publish() {}, async dispose() {} }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
     manager.configureOfficialPlugins(client(), prepare)
     const sender = { senderId: 'first' } as never
     const other = { senderId: 'second' } as never
@@ -322,7 +323,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     })
     releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
     await publish(2)
-    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     manager.configureOfficialPlugins(client(), prepare)
     await manager.refreshOfficialCatalog()
     const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
@@ -401,7 +402,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   })
 
   it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
-    const prepare = vi.fn(async () => ({ publish() {}, async dispose() {} }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
     await confirm()
     const later = Date.now() + 2 * 3600_000
@@ -1041,7 +1042,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const publish = vi.fn()
     const { id, confirm } = await officialInstall(async (_, signal) => {
       signal.throwIfAborted()
-      return { publish, dispose: async () => {} }
+      return { mcpKeys: [], publish, dispose: async () => {} }
     })
     await manager._doInit()
     await confirm()
@@ -1262,7 +1263,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it('closes dispatch on failed live cleanup, preserving the approval for a clean process', async () => {
     const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('cleanup failed'))
-    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose, switchState: () => 'live' as const }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose, switchState: () => 'live' as const }))
     const { id, preview, confirm } = await liveUpdate(prepare)
     await expect(confirm(await preview())).rejects.toThrow('cleanup failed')
     expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
@@ -1303,6 +1304,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('never publishes a candidate that failed the installation commit or retries it in the same process', async () => {
     const publish = vi.fn()
     const { id, preview, confirm } = await liveUpdate(async (pkg) => ({
+      mcpKeys: [],
       publish: () => publish(pkg.release.version),
       dispose: async () => {},
       switchState: () => 'live'
@@ -1325,6 +1327,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       return slow.promise
     })
     const { id, preview, confirm } = await liveUpdate(async () => ({
+      mcpKeys: [],
       publish: vi.fn(),
       dispose,
       switchState: () => 'live'
@@ -1353,7 +1356,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     const dispose = vi.fn(async () => {})
     await restart(async (pkg) => {
       events.push('prepare ' + pkg.release.version + ' over ' + pluginInstallationService.getById(id)?.version)
-      return { publish: () => events.push('publish ' + pluginInstallationService.getById(id)?.version), dispose }
+      return {
+        mcpKeys: [],
+        publish: () => events.push('publish ' + pluginInstallationService.getById(id)?.version),
+        dispose
+      }
     })
     try {
       expect(events).toEqual(['prepare 1.1.0 over 1.0.0', 'publish 1.1.0'])
@@ -1397,7 +1404,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const versions: string[] = []
     await restart(async (pkg) => {
       versions.push(pkg.release.version)
-      return { publish: vi.fn(), dispose: async () => {} }
+      return { mcpKeys: [], publish: vi.fn(), dispose: async () => {} }
     })
     try {
       vi.spyOn(pluginInstallationService, 'deleteByIdTx').mockImplementationOnce(() => {
@@ -1419,7 +1426,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const versions: string[] = []
     const prepare: PrepareOfficialPlugin = async (pkg) => {
       versions.push(pkg.release.version)
-      return { publish: vi.fn(), dispose: vi.fn(async () => {}) }
+      return { mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }
     }
     await restart(prepare)
     try {
@@ -1450,7 +1457,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('reports a checkpoint preflight failure without consuming the approved update', async () => {
     const { id, restart } = await approvedUpdate()
     fs.writeFileSync(application.getPath('feature.plugins.packages', '.official-catalog.json'), 'invalid')
-    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     await restart(prepare)
     try {
       expect(prepare).not.toHaveBeenCalled()
@@ -1467,6 +1474,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const draining = createDeferred<void>()
     const started = createDeferred<void>()
     manager.configureOfficialPlugins(client(), async (pkg) => ({
+      mcpKeys: [],
       publish: vi.fn(),
       dispose: async () => {
         if (pkg.release.pluginId === id) throw new Error('busy')
@@ -1492,7 +1500,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const { id, restart, fetch } = await approvedUpdate(false)
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
-    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     await restart(prepare)
     try {
       await expect(manager.setEnabled(id, true)).rejects.toThrow('offline')
@@ -1528,7 +1536,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
       fetch.mockRejectedValueOnce(new Error('offline'))
-      const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+      const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
       await restart(prepare)
       try {
         expect(prepare).not.toHaveBeenCalled()
@@ -1547,6 +1555,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     fetch.mockRejectedValueOnce(new Error('offline'))
     const published: string[] = []
     await restart(async (pkg) => ({
+      mcpKeys: [],
       publish: () => {
         published.push(pkg.release.version)
       },
@@ -1565,6 +1574,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))
     const dispose = vi.fn(async () => {})
     await restart(async () => ({
+      mcpKeys: [],
       publish: () => {
         throw new Error('publish failed')
       },
@@ -1576,6 +1586,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       fs.writeFileSync(file, JSON.stringify({ ...descriptor, phase: 'trial' }))
       const published: string[] = []
       await restart(async (pkg) => ({
+        mcpKeys: [],
         publish: () => {
           published.push(pkg.release.version)
         },
@@ -1594,7 +1605,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const dispose = vi.fn(async () => {})
     await restart(async () => {
       fs.appendFileSync(path.join(root, `${update.digest}.tgz`), 'changed')
-      return { publish, dispose }
+      return { mcpKeys: [], publish, dispose }
     })
     try {
       expect(publish).not.toHaveBeenCalled()
@@ -1619,7 +1630,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   it('commits disable before teardown and refuses a second live registration until cleanup succeeds', async () => {
     const { restart, id } = await approvedUpdate()
     const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('busy'))
-    await restart(async () => ({ publish: vi.fn(), dispose }))
+    await restart(async () => ({ mcpKeys: [], publish: vi.fn(), dispose }))
     try {
       await expect(manager.setEnabled(id, false)).rejects.toThrow('busy')
       expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')

@@ -181,7 +181,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       hook: () => 'allowed',
       allows: (operation) => granted.has(operation)
     })
-    prepared.publish()
+    prepared.publish(new Map())
     const ipc = createIpcClient('win-1', id)
     const path = makeTempDir('restricted-')
     const list = () => ipc.call(['workspace', 'list'], undefined)

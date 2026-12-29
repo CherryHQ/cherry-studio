@@ -300,11 +300,11 @@ export class PluginRegistryService extends BaseService {
             !!workers && !!publication && publication.setWorkers(workers, access?.allows('ui.worker') ? expiresAt : 0)
           )
         },
-        publish: (ids?: ReadonlyMap<string, string>) => {
+        publish: (ids: ReadonlyMap<string, string>) => {
           signal.throwIfAborted()
           const session = assertReady()
           for (const [key, entry] of session.mcp) {
-            const serverId = ids?.get(key)
+            const serverId = ids.get(key)
             if (!serverId) throw new Error('Missing hosted MCP component')
             entry.publish(serverId)
           }
