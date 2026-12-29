@@ -49,6 +49,7 @@ import {
 } from './agentQueries'
 import { createSessionManagementHandlers } from './agentSessionManagementHandlers'
 import type { AgentSubscriptions } from './agentSubscriptions'
+import { createTaskMutationHandlers } from './agentTaskMutations'
 import { getTask, getTaskRun, listTasks, listTaskRuns, readTaskContent } from './agentTaskQueries'
 import {
   computeInteractionDigest,
@@ -78,7 +79,8 @@ export function registerAgentMethods(
     'agent.tasks.get': ({ taskId }) => ({ task: getTask(taskId) }),
     'agent.tasks.runs.list': listTaskRuns,
     'agent.tasks.runs.get': ({ taskId, runId }) => ({ run: getTaskRun(taskId, runId) }),
-    'agent.tasks.content.read': readTaskContent
+    'agent.tasks.content.read': readTaskContent,
+    ...createTaskMutationHandlers(ctx)
   }
 
   const allHandlers = {
