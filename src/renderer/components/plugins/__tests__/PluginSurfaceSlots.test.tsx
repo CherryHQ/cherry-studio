@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
+import { appLaunchpadPageSlot, localStorageSettingsSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentWorkspaceSourceSlot,
   agentSessionSidebarBadgeSlot,
@@ -628,4 +628,19 @@ it('rechecks account setup before listing choices and clears the selected icon o
   expect(change.mock.lastCall?.[0]).toMatchObject({ canSubmit: false })
   expect(change.mock.lastCall?.[0].suggestedIcon).toBeUndefined()
   host.releaseInstallations()
+})
+
+it('places only explicitly declared fields in Local storage regardless of plugin or key prefix', async () => {
+  const host = new UiPluginRegistry()
+  const field = declaration.settings.schema[0]
+  const local = { ...field, key: 'disk.auto', placement: 'local-storage' }
+  const ordinary = { ...field, key: 'worktree.draft' }
+  request.mockResolvedValueOnce({
+    ...publication,
+    declaration: { ...declaration, settings: { ...declaration.settings, schema: [ordinary, local] } }
+  })
+  await host.sync(active, false, loadSurfaces)
+  expect(host.getExtensions(localStorageSettingsSlot)[0]?.contribution.schema).toEqual([local])
+  expect(host.getSettingsPage(active.id)?.contribution.schema).toEqual([ordinary])
+  await host.sync({ ...active, runtimeState: 'inactive' }, false, loadSurfaces)
 })

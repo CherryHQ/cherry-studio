@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUiModule from '@cherrystudio/ui'
@@ -14,8 +14,7 @@ const {
   useIpcOnListeners,
   navigateMock,
   getExtensionsMock,
-  usePreferenceMock,
-  setPreferenceMock,
+  clearPersistMock,
   inspectLegacyBrowserMock,
   translateMock
 } = vi.hoisted(() => ({
@@ -24,8 +23,6 @@ const {
   useIpcOnListeners: new Map<string, Set<(payload: unknown) => void>>(),
   navigateMock: vi.fn(),
   getExtensionsMock: vi.fn(() => []),
-  usePreferenceMock: vi.fn(),
-  setPreferenceMock: vi.fn(),
   clearPersistMock: vi.fn(),
   inspectLegacyBrowserMock: vi.fn(),
   translateMock: (key: string, params?: Record<string, string | number>) =>
@@ -68,12 +65,19 @@ vi.mock('@renderer/ipc', async () => {
   }
 })
 
-vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: usePreferenceMock
-}))
-
 vi.mock('@renderer/hooks/useTheme', () => ({
   useTheme: () => ({ theme: 'light' })
+}))
+
+vi.mock('@renderer/services/plugins/uiPluginRegistry', () => ({
+  clearPluginUiCaches: clearPersistMock,
+  uiPluginRegistry: {
+    getExtensions: getExtensionsMock
+  },
+  useUiPluginRegistrySnapshot: () => ({ version: 1 }),
+  usePluginNamespaceTranslation: () => ({
+    t: (key: string, params?: Record<string, string | number>) => (params ? `${key}:${JSON.stringify(params)}` : key)
+  })
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -113,7 +117,7 @@ vi.mock('@renderer/components/SettingsPrimitives', () => ({
       {children}
     </div>
   ),
-  SettingRowTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingRowTitle: (props: React.ComponentProps<'div'>) => <div {...props} />,
   SettingsPageHeader: ({ title }: { title: React.ReactNode }) => <h1>{title}</h1>,
   SettingTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }))
@@ -127,7 +131,20 @@ vi.mock('../legacyV1BrowserData', async (importOriginal) => {
   }
 })
 
+import { useState } from 'react'
+
+import { dataPanelSearchSchema, type LocalStorageSubview } from '../dataPanels'
 import LocalStorageSettings from '../LocalStorageSettings/LocalStorageSettings'
+
+function SettingsRoute({ view }: { view?: LocalStorageSubview }) {
+  const [search, setSearch] = useState(() => dataPanelSearchSchema.parse({ panel: 'local_storage', view }))
+  return (
+    <LocalStorageSettings
+      view={search.view}
+      onViewChange={(next) => setSearch(dataPanelSearchSchema.parse({ panel: 'local_storage', view: next }))}
+    />
+  )
+}
 
 const mockOverview = {
   disk: { freeBytes: 1024 * 1024 * 1024 },
@@ -143,19 +160,21 @@ const mockOverview = {
   completeness: 'complete' as const,
   paths: {
     appDataPath: '/Users/dev/appData',
-    worktreesRoot: '/Users/dev/.cherrystudio/worktrees',
-    reposRoot: '/Users/dev/.cherrystudio/repos',
+    environmentRoots: ['/Users/dev/.cherrystudio/worktrees'],
+    repositoryRoots: ['/Users/dev/.cherrystudio/repos'],
     homePath: '/Users/dev'
   },
   clonedRepos: [
     {
       pluginId: 'cherry.vcs',
+      providerId: 'git-repositories',
       name: 'unused-repo',
       displayPath: 'github.com/org/unused-repo',
       path: '/Users/dev/.cherrystudio/repos/github.com/org/unused-repo',
       sizeBytes: 4096,
       sizeCompleteness: 'complete' as const,
       inUse: false,
+      hasLocalWork: true,
       hasActiveCloneLock: false
     }
   ],
@@ -183,12 +202,82 @@ const mockOverview = {
   ]
 }
 
+const mockSnapshot = {
+  completeness: 'complete',
+  environmentRoots: ['/Users/dev/.cherrystudio/worktrees'],
+  environments: [
+    {
+      id: 'env-active',
+      name: 'repo (feat/live)',
+      label: 'feat/live',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/live',
+      pluginId: 'cherry.vcs',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      pathStatus: 'exists' as const,
+      sizeBytes: 1024,
+      sizeCompleteness: 'complete' as const,
+      claimedByWorkspace: false,
+      boundSessions: [{ id: 's-1', name: 'Live session', trashed: false }],
+      status: 'in_use' as const,
+      risks: []
+    },
+    {
+      id: 'env-safe',
+      name: 'repo (feat/safe)',
+      label: 'feat/safe',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/safe',
+      pluginId: 'cherry.vcs',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      pathStatus: 'exists' as const,
+      sizeBytes: 512,
+      sizeCompleteness: 'complete' as const,
+      claimedByWorkspace: false,
+      boundSessions: [],
+      status: 'safe' as const,
+      risks: []
+    },
+    {
+      id: 'env-risky',
+      name: 'repo (feat/risky)',
+      label: 'feat/risky',
+      path: '/Users/dev/.cherrystudio/worktrees/repo/risky',
+      pluginId: 'cherry.vcs',
+      workspaceName: 'cherry-studio',
+      workspacePath: '/repo',
+      pathStatus: 'exists' as const,
+      sizeBytes: 512,
+      sizeCompleteness: 'complete' as const,
+      claimedByWorkspace: false,
+      boundSessions: [],
+      status: 'risky' as const,
+      risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }]
+    }
+  ],
+  orphanDirectories: [
+    {
+      pluginId: 'cherry.vcs',
+      providerId: 'git-storage',
+      name: 'orphan-dir',
+      path: '/Users/dev/.cherrystudio/worktrees/orphan-dir',
+      sizeBytes: 256,
+      sizeCompleteness: 'complete' as const
+    }
+  ]
+}
+
+function emitUseIpcEvent(event: string, payload: unknown) {
+  for (const listener of useIpcOnListeners.get(event) ?? []) {
+    listener(payload)
+  }
+}
+
 describe('LocalStorageSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useIpcOnListeners.clear()
     getExtensionsMock.mockReturnValue([])
-    usePreferenceMock.mockReturnValue([0, setPreferenceMock])
     vi.stubGlobal('indexedDB', { databases: vi.fn().mockResolvedValue([]) })
     localStorage.clear()
     inspectLegacyBrowserMock.mockResolvedValue({
@@ -197,12 +286,105 @@ describe('LocalStorageSettings', () => {
       completeness: 'complete'
     })
     requestMock.mockImplementation((route: string) => {
+      if (route === 'app.local_storage.list_repos')
+        return Promise.resolve({ completeness: 'complete', repos: mockOverview.clonedRepos })
       if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
+      if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
       return Promise.resolve(undefined)
     })
   })
+
+  it('renders single-source overview without app.cache_cleanup.inspect, navigates to worktrees, filters with real ToggleGroup, and focuses active bound sessions via IPC', async () => {
+    render(<SettingsRoute />)
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.overview.worktrees')).toBeInTheDocument())
+    await waitFor(() => {
+      const normalRow = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(normalRow).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
+    })
+    expect(requestMock).not.toHaveBeenCalledWith('app.local_storage.list_environments')
+    expect(requestMock).not.toHaveBeenCalledWith('app.local_storage.list_repos')
+    const repoSection = document.getElementById('setting-data-local-storage-repos')!
+    fireEvent.click(within(repoSection).getByText('settings.data.local_storage.action.manage'))
+    await screen.findByText('github.com/org/unused-repo')
+    expect(screen.getByText('settings.data.local_storage.repos.local_work')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    expect(requestMock).not.toHaveBeenCalledWith('app.local_storage.list_environments')
+    // Single-source overview.cacheGroups eliminates the 5x duplicate app.cache_cleanup.inspect requests.
+    expect(requestMock).not.toHaveBeenCalledWith('app.cache_cleanup.inspect', expect.anything())
+
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
+    await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
+
+    // Clicking an active bound session chip delegates to navigation.focus_or_open_conversation instead of hijacking Settings router.
+    fireEvent.click(screen.getByRole('button', { name: 'Live session' }))
+    expect(requestMock).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+      target: { conversationType: 'agent', conversationId: 's-1' },
+      title: 'Live session'
+    })
+    expect(navigateMock).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/app/agents' }))
+
+    const activeRow = screen.getByTestId('local-storage-env-env-active')
+    expect(within(activeRow).queryByRole('button', { name: 'settings.data.local_storage.action.release' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('radio', { name: /settings\.data\.local_storage\.filter\.orphan/ }))
+    expect(screen.queryByText('feat/live')).not.toBeInTheDocument()
+    expect(screen.getByText('orphan-dir')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    await waitFor(() =>
+      expect(screen.getByText('settings.data.clear_cache.options.normal_cache.title')).toBeInTheDocument()
+    )
+  })
+
+  it('renders plugin settings contributed through localStorageSettingsSlot and refreshes on real useIpcOn plugin.storage_cleared', async () => {
+    getExtensionsMock.mockReturnValue([
+      {
+        pluginId: 'cherry.vcs',
+        contribution: {
+          id: 'worktree-settings',
+          titleKey: 'settings.section.worktree',
+          schema: [
+            {
+              key: 'worktree.rootDir',
+              type: 'string',
+              inputKind: 'directory',
+              labelKey: 'settings.worktree.root_dir.label',
+              defaultValue: ''
+            }
+          ]
+        }
+      }
+    ] as never)
+    requestMock.mockImplementation((route: string) => {
+      if (route === 'app.local_storage.list_repos')
+        return Promise.resolve({ completeness: 'complete', repos: mockOverview.clonedRepos })
+      if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
+      if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
+      if (route === 'plugin.settings.get') return Promise.resolve({ generation: 1, values: {} })
+      return Promise.resolve(undefined)
+    })
+
+    render(<SettingsRoute view="worktrees" />)
+    await waitFor(() => expect(screen.getByText('settings.section.worktree')).toBeInTheDocument())
+    expect(screen.getByText('settings.worktree.root_dir.label')).toBeInTheDocument()
+
+    const overviewCallsBefore = requestMock.mock.calls.filter(
+      ([r]) => r === 'app.local_storage.inspect_overview'
+    ).length
+
+    act(() => {
+      emitUseIpcEvent('plugin.storage_cleared', { pluginId: 'cherry.vcs', scope: 'data', generation: 2 })
+    })
+
+    await waitFor(() => {
+      expect(requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.inspect_overview').length).toBeGreaterThan(
+        overviewCallsBefore
+      )
+    })
+  })
+
   it('leaves the cleared size unavailable if the refresh rejects', async () => {
-    render(<LocalStorageSettings />)
+    render(<SettingsRoute />)
     const row = await screen.findByTestId('local-storage-cache-normal_cache')
     await waitFor(() => expect(row.textContent).toContain('1.0 KB'))
     requestMock
@@ -218,7 +400,7 @@ describe('LocalStorageSettings', () => {
     const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(true)
 
     try {
-      render(<LocalStorageSettings />)
+      render(<SettingsRoute />)
       const normalRow = await waitFor(() => {
         const el = screen.getByTestId('local-storage-cache-normal_cache')
         expect(within(el).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
@@ -293,6 +475,42 @@ describe('LocalStorageSettings', () => {
     }
   })
 
+  it('re-enables cache Clear buttons when cleanup resolves after switching to worktrees subview and back', async () => {
+    let finishCleanup!: (value: { results: Array<{ group: string; status: string }> }) => void
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: { groups?: string[] }) => {
+      if (route === 'app.cache_cleanup.run') {
+        return new Promise((resolve) => {
+          finishCleanup = resolve
+        })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<SettingsRoute />)
+    const normalRow = await waitFor(() => {
+      const el = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(el).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+      return el
+    })
+
+    fireEvent.click(within(normalRow).getByRole('button', { name: 'common.clear' }))
+    await waitFor(() => expect(within(normalRow).getByRole('button', { name: 'common.clear' })).toBeDisabled())
+
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
+    await waitFor(() => expect(screen.getByText('feat/live')).toBeInTheDocument())
+
+    finishCleanup({ results: [{ group: 'normal_cache', status: 'cleared' }] })
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.inspect_overview'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    await waitFor(() => {
+      const row = screen.getByTestId('local-storage-cache-normal_cache')
+      expect(within(row).getByRole('button', { name: 'common.clear' })).toBeEnabled()
+    })
+  })
+
   it('keeps legacy_v1 in loading state with fallback total until browser scan finishes, merges bytes, and preserves partial status on browser scan failure', async () => {
     const legacyValue = 'legacy'
     localStorage.setItem('persist:cherry-studio', legacyValue)
@@ -310,7 +528,7 @@ describe('LocalStorageSettings', () => {
         })
     )
 
-    render(<LocalStorageSettings />)
+    render(<SettingsRoute />)
     await waitFor(() => {
       const normalRow = screen.getByTestId('local-storage-cache-normal_cache')
       expect(within(normalRow).queryByText('settings.data.clear_cache.calculating')).not.toBeInTheDocument()
@@ -344,4 +562,36 @@ describe('LocalStorageSettings', () => {
       expect(legacyRow.textContent).toContain('settings.data.clear_cache.total_partial')
     })
   })
+
+  it('opens the repository link directly and uses the current route when navigating back', async () => {
+    const onViewChange = vi.fn()
+    const { rerender } = render(<LocalStorageSettings view="repos" onViewChange={onViewChange} />)
+    await screen.findByText('github.com/org/unused-repo')
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    expect(onViewChange).toHaveBeenCalledWith(undefined)
+    expect(screen.getByText('github.com/org/unused-repo')).toBeInTheDocument()
+    rerender(<LocalStorageSettings view={undefined} onViewChange={onViewChange} />)
+    expect(await screen.findByText('settings.data.local_storage.overview.worktrees')).toBeInTheDocument()
+    expect(screen.queryByText('github.com/org/unused-repo')).not.toBeInTheDocument()
+  })
+
+  it.each(['repos', 'worktrees'] as const)(
+    'shows readable %s after a provider failure and recovers on retry',
+    async (view) => {
+      const route = view === 'repos' ? 'app.local_storage.list_repos' : 'app.local_storage.list_environments'
+      const ready = view === 'repos' ? { repos: mockOverview.clonedRepos } : mockSnapshot
+      let failed = true
+      requestMock.mockImplementation(async (name: string) => {
+        if (name === route) return { ...ready, completeness: failed ? 'partial' : 'complete' }
+        if (name === 'app.local_storage.inspect_overview') return mockOverview
+        return undefined
+      })
+      render(<SettingsRoute view={view} />)
+      expect(await screen.findByRole('alert')).toHaveTextContent('settings.data.local_storage.inventory_incomplete')
+      expect(screen.getByText(view === 'repos' ? 'github.com/org/unused-repo' : 'feat/live')).toBeInTheDocument()
+      failed = false
+      fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    }
+  )
 })

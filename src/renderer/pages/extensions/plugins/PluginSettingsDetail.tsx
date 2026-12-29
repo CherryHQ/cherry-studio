@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, localStorageSettingsSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -32,6 +32,7 @@ import { usePluginSchemaSettings } from '@renderer/hooks/plugins/usePluginSchema
 import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import {
   clearPluginUiCaches,
   uiPluginRegistry,
@@ -97,6 +98,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [settingsRevision, setSettingsRevision] = useState(0)
 
   const entry = registry.getSettingsPage(pluginId)
+  const localStorageEntries = registry
+    .getExtensions(localStorageSettingsSlot)
+    .filter((ext) => ext.pluginId === pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
@@ -657,6 +661,30 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
           )}
 
           <PluginSchemaSettingsSection form={form} className={detailGroupClassName} />
+
+          {localStorageEntries.length > 0 && (
+            <SettingGroup variant="plain" className={detailGroupClassName}>
+              <SettingTitle>
+                {localStorageEntries[0].contribution.titleKey
+                  ? tPlugin(localStorageEntries[0].contribution.titleKey)
+                  : t('settings.data.local_storage.title')}
+              </SettingTitle>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow>
+                <SettingRowTitle>{t('settings.data.local_storage.title')}</SettingRowTitle>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1"
+                  onClick={() => openRoute('/settings/data', { panel: 'local_storage', view: 'worktrees' })}>
+                  <span>{t('settings.data.local_storage.action.manage')}</span>
+                  <ChevronRight className="size-3.5" />
+                </Button>
+              </SettingRow>
+              <SettingDivider className={settingsFlatDividerClassName} />
+            </SettingGroup>
+          )}
 
           {componentPlacement === 'bottom' && customCard}
         </div>

@@ -139,8 +139,8 @@ export async function inspectOverview(): Promise<LocalStorageOverview> {
     completeness,
     paths: {
       appDataPath: appUserData,
-      worktreesRoot: activeRoots.length === 1 ? activeRoots[0] : '',
-      reposRoot: repositoryRoots.length === 1 ? repositoryRoots[0] : '',
+      environmentRoots: activeRoots,
+      repositoryRoots,
       homePath
     },
     cacheGroups: cacheInspection.results
