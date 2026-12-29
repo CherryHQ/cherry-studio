@@ -884,14 +884,18 @@ export function useAgentMessageListProviderValue({
     ]
   )
 
+  const deleteContextWarning = t('agent.session.message.delete_context_warning')
+  const getDeleteMessageConfirmationDescription = useCallback(
+    (message: MessageListItem) => (message.role === 'assistant' ? deleteContextWarning : undefined),
+    [deleteContextWarning]
+  )
   const actions = useMemo<MessageListActions>(
     () => ({
       ...historyCommands,
       loadOlder,
       bindRuntime,
       deleteMessage: deleteTimelineMessage,
-      getDeleteMessageConfirmationDescription: (message) =>
-        message.role === 'assistant' ? t('agent.session.message.delete_context_warning') : undefined,
+      getDeleteMessageConfirmationDescription,
       ...exportActions,
       ...errorActions,
       renderLocalAgentUpgrade:
@@ -965,6 +969,7 @@ export function useAgentMessageListProviderValue({
       bindMessageGroupRuntime,
       bindMessageRuntime,
       deleteTimelineMessage,
+      getDeleteMessageConfirmationDescription,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,
@@ -1001,7 +1006,6 @@ export function useAgentMessageListProviderValue({
       respondToolApproval,
       resolvePath,
       selectionController.actions,
-      t,
       updateRenderConfig
     ]
   )
