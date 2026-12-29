@@ -808,7 +808,9 @@ describe('main web search API providers', () => {
     })
 
     fetchMock.mockResolvedValueOnce(
-      new Response('- Title: Page\n\nBody', { headers: { 'content-type': 'text/markdown' } })
+      new Response('- Title: Page\n\nBody', {
+        headers: { 'content-type': 'text/markdown', 'Scrape.do-Output': 'markdown' }
+      })
     )
     const fetchResult = await provider.fetchUrls('https://example.com/article', runtimeConfig)
     expect(fetchMock.mock.lastCall?.[0]).toBe(

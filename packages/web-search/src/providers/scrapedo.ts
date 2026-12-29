@@ -80,7 +80,11 @@ export const scrapedo: WebSearchProviderModule = {
     if (contentType && !TEXT_CONTENT_TYPE.test(contentType)) {
       throw invalidResponse(context, 'unsupported_content_type', 'Scrape.do returned a file that is not text')
     }
-    const { title, content } = splitHeaderBlock(response.bodyText)
+    // Only converted HTML has a header block. Scrape.do marks it with this response header.
+    const converted = response.headers['scrape.do-output'] === 'markdown'
+    const { title, content } = converted
+      ? splitHeaderBlock(response.bodyText)
+      : { title: '', content: response.bodyText.trim() }
     if (!content) throw invalidResponse(context, 'empty_content', 'Scrape.do returned empty content')
     return [{ title: title || call.input, content, url: call.input, sourceInput: call.input }]
   }

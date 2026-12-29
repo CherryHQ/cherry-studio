@@ -41,7 +41,10 @@ export function invalidResponse(context: ProtocolContext, code: string, message:
 function safeText(context: ProtocolContext, value: unknown, limit: number): string {
   let text = typeof value === 'string' || typeof value === 'number' ? String(value) : ''
   for (const secret of [context.call.credentials?.apiKey, context.call.credentials?.basicAuth?.password]) {
-    if (secret) text = text.split(secret).join('[redacted]')
+    if (!secret) continue
+    // An error can echo the request URL, where the secret is percent-encoded.
+    const formEncoded = new URLSearchParams({ '': secret }).toString().slice(1)
+    for (const form of [formEncoded, encodeURIComponent(secret), secret]) text = text.split(form).join('[redacted]')
   }
   return text
     .trim()

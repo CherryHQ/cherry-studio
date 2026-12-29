@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs'
+import { inspect } from 'node:util'
 
 import { describe, expect, it } from 'vitest'
 
 import { createWebSearchClient } from '../createWebSearchClient'
 import { scrapedo } from '../providers/scrapedo'
 import type { WebSearchFetchUrlsCall, WebSearchHttpRequest, WebSearchKeywordsCall } from '../types'
-import { type WebSearchError, WebSearchTransportError } from '../WebSearchError'
+import { WebSearchError, WebSearchTransportError } from '../WebSearchError'
 
-const API_KEY = 'scrapedo-test-key'
+const API_KEY = 'scrapedo-test-key &+/=%'
+const KEY_FORMS = [API_KEY, encodeURIComponent(API_KEY), new URLSearchParams({ '': API_KEY }).toString().slice(1)]
 const PAGE_URL = 'https://example.com/article?a=1&b=2'
 
 const searchCall: WebSearchKeywordsCall = {
@@ -29,15 +31,18 @@ function fixture(name: string): string {
   return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
 }
 
-function setup(respond: (request: WebSearchHttpRequest) => { body: string; status?: number; contentType?: string }) {
+type FakeResponse = { body: string; status?: number; contentType?: string; converted?: boolean }
+
+function setup(respond: (request: WebSearchHttpRequest) => FakeResponse) {
   const requests: WebSearchHttpRequest[] = []
   const client = createWebSearchClient({
     providers: [{ provider: scrapedo, capabilities: ['searchKeywords', 'fetchUrls'] }],
     transport: {
       async request(request) {
         requests.push(request)
-        const { body, status = 200, contentType } = respond(request)
+        const { body, status = 200, contentType, converted } = respond(request)
         const headers: Record<string, string> = contentType ? { 'content-type': contentType } : {}
+        if (converted) headers['scrape.do-output'] = 'markdown'
         return { status, headers, bodyText: body }
       }
     }
@@ -45,13 +50,15 @@ function setup(respond: (request: WebSearchHttpRequest) => { body: string; statu
   return { client, requests }
 }
 
-async function fetchPage(body: string, contentType = 'text/markdown') {
-  const { results } = await setup(() => ({ body, contentType })).client.execute(fetchCall)
+async function fetchPage(body: string, contentType = 'text/markdown', converted = contentType === 'text/markdown') {
+  const { results } = await setup(() => ({ body, contentType, converted })).client.execute(fetchCall)
   return results[0]
 }
 
-function exposedText(error: WebSearchError): string {
-  return [String(error), error.stack, JSON.stringify(error), JSON.stringify(Object.entries(error))].join('\n')
+function expectNoKey(error: unknown) {
+  expect(error).toBeInstanceOf(WebSearchError)
+  const exposed = [String(error), JSON.stringify(error), inspect(error, { depth: null, showHidden: true })].join('\n')
+  for (const form of KEY_FORMS) expect(exposed).not.toContain(form)
 }
 
 describe('Scrape.do search', () => {
@@ -110,7 +117,8 @@ describe('Scrape.do page fetch', () => {
   it('requests Markdown for the encoded page URL and lifts the title out of the header block', async () => {
     const { client, requests } = setup(() => ({
       body: fixture('scrapedo-fetch-response.md'),
-      contentType: 'text/markdown'
+      contentType: 'text/markdown',
+      converted: true
     }))
     const { results } = await client.execute(fetchCall)
     const url = new URL(requests[0].url)
@@ -196,6 +204,18 @@ describe('Scrape.do page fetch', () => {
       expect((await fetchPage('{"a":1}', contentType)).content).toBe('{"a":1}')
     }
   )
+
+  it.each([
+    [
+      'entries that look like a header block',
+      '- Title: Engineer\n- Meta: salary: USD 100k\n- Apply now\n\nDeadline tomorrow'
+    ],
+    ['a single title line', '- Title: Engineer']
+  ])('keeps the whole text of a file that was not converted from HTML with %s', async (_name, body) => {
+    for (const contentType of ['text/plain; charset=utf-8', 'text/markdown']) {
+      expect(await fetchPage(body, contentType, false)).toMatchObject({ title: PAGE_URL, content: body })
+    }
+  })
 })
 
 describe.each([
@@ -207,12 +227,11 @@ describe.each([
     async (status) => {
       const { client } = setup((request) => ({
         status,
-        body: JSON.stringify({ message: `Rejected ${request.url}`, code: API_KEY })
+        body: JSON.stringify({ message: `Rejected ${request.url} ${KEY_FORMS.join(' ')}`, code: API_KEY })
       }))
-      const error = await client.execute(call).catch((caught: unknown) => caught as WebSearchError)
-      expect(error).toMatchObject({ kind: 'http', status })
-      expect((error as WebSearchError).message).toContain('[redacted]')
-      expect(exposedText(error as WebSearchError)).not.toContain(API_KEY)
+      const error = await client.execute(call).catch((caught: unknown) => caught)
+      expect(error).toMatchObject({ kind: 'http', status, message: expect.stringContaining('token=[redacted]') })
+      expectNoKey(error)
     }
   )
 
@@ -235,12 +254,20 @@ describe.each([
           }
         }
       })
-      const error = await client.execute(call).catch((caught: unknown) => caught as WebSearchError)
-      expect(sentUrl).toContain(API_KEY)
+      const error = await client.execute(call).catch((caught: unknown) => caught)
+      expect(sentUrl).toContain(KEY_FORMS[2])
       expect(error).toMatchObject({ kind })
-      expect(exposedText(error as WebSearchError)).not.toContain(API_KEY)
+      expectNoKey(error)
     }
   )
+
+  it('does not attach a cancellation reason that holds the key', async () => {
+    const { client } = setup(() => ({ body: '{}' }))
+    const signal = AbortSignal.abort(new Error(KEY_FORMS.join(' ')))
+    const error = await client.execute({ ...call, signal }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ kind: 'cancelled' })
+    expectNoKey(error)
+  })
 
   it('requires a key before sending a request', async () => {
     const { client, requests } = setup(() => ({ body: '{}' }))
