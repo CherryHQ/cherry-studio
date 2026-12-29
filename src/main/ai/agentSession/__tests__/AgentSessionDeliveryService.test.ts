@@ -381,6 +381,18 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.claim).toHaveBeenCalledTimes(1)
   })
 
+  it('lets a pending shell wake run ahead of an accepted delivery', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.listAccepted.mockReturnValue([accepted])
+    const dispatch = vi.fn(async () => 'started' as const)
+    service.registerIdleWork({ pendingSessions: () => ['target'], dispatch })
+    await service.drainSessionQueues(['target'])
+
+    expect(dispatch).toHaveBeenCalledWith('target')
+    expect(mocks.validateDispatch).not.toHaveBeenCalled()
+  })
+
   it('waits for the previous terminal dispatch to settle before checking liveness', async () => {
     const service = new AgentSessionDeliveryService()
     await service._doInit()

@@ -278,6 +278,17 @@ export class AgentSessionDeliveryService extends BaseService {
         if (idleOutcome === 'continue') continue
         return
       }
+      // A pending shell-task wake goes ahead of accepted deliveries, just as it does ahead of
+      // composer follow-ups. Dispatch its idle work first: the delivery below would report
+      // blocked (a wake-parked queued turn, or runnable composer items yielding to the wake)
+      // and, as idle work only runs once no accepted delivery is waiting, the wake would
+      // never be reached and neither would the delivery.
+      const idleWork = this.idleWork
+      if (idleWork?.pendingSessions().includes(sessionId)) {
+        const wakeOutcome = await idleWork.dispatch(sessionId)
+        if (wakeOutcome === 'continue') continue
+        if (wakeOutcome === 'started' || wakeOutcome === 'blocked') return
+      }
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
