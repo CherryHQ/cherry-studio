@@ -194,6 +194,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.quicksilverpro.io/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`gpt-6.2-sol` 等模型 ID。列表中还包含图像和语音模型，用于聊天时请添加文本模型。全部模型与价格可查看 [https://quicksilverpro.io/zh/pricing/](https://quicksilverpro.io/zh/pricing/)。
 
+## 使用 GetAPI 作为自定义 AI 服务商
+
+[GetAPI](https://getapi.pro/) 是统一美元按量计费的多模型 API 网关，提供原生 OpenAI 兼容端点（`/v1/chat/completions`、`/v1/responses`）与原生 Anthropic Messages 端点（`/v1/messages`，完整保留 Prompt Caching 与 Extended Thinking），并支持通过 `/v1/generation` 核对单笔调用美元回执。
+
+1. **获取 API 密钥：** 登录 [GetAPI](https://getapi.pro/) 控制台创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `GetAPI`
+   * **API 密钥：** 填入您的 GetAPI API Key。
+   * **OpenAI 端点地址：** `https://api.getapi.pro/v1`
+   * **Anthropic 端点地址：** `https://api.getapi.pro/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`。）
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `anthropic/claude-opus-5.6`、`openai/gpt-6.3-astra`、`deepseek/deepseek-v4-pro-0813` 等模型 ID。详细步骤见 [Cherry Studio 接入教程](https://getapi.pro/docs/cherry-studio)，实时美元单价见 [https://getapi.pro/pricing](https://getapi.pro/pricing)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
