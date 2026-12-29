@@ -514,7 +514,7 @@ describe('AgentChatContextProvider', () => {
     })
     mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), type: 'pi-durable', model: 'ollama::gemma3:27b' })
     mocks.getSession.mockReturnValue({ ...mocks.getSession(), model: 'anthropic::claude-opus' })
-    mocks.getProvider.mockReturnValueOnce({ isEnabled: headless })
+    mocks.getProvider.mockReturnValueOnce({ name: 'Test Provider', isEnabled: headless })
     if (headless) mocks.getModel.mockReturnValueOnce({ isEnabled: false })
 
     await expect(provider.prepareDispatch(makeSubscriber(), openReq({ headless }))).rejects.toMatchObject({
