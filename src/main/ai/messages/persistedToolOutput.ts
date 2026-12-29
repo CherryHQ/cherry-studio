@@ -10,6 +10,7 @@ import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef, PersistedToolOutput, PersistedToolOutputBlobRef } from '@shared/ai/transport'
 import { blobRefsOf, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 const logger = loggerService.withContext('ai:persistedToolOutput')
 
@@ -25,6 +26,45 @@ export function resolveToolResultRead({ topicId, messageId, toolCallId, partId }
   if (child) return { live: child, messageId }
   const owner = agentSessionMessageService.resolveToolResultMessageId(sessionId, partId, toolCallId)
   return owner ? { live, messageId: owner } : undefined
+}
+
+/** Resolve the full unprojected tool part from active streams, child threads, or persisted storage. */
+export function resolveToolPartRead({
+  topicId,
+  messageId,
+  toolCallId,
+  partId
+}: DeferredToolResultRef): { found: true; part: CherryMessagePart } | { found: false } {
+  try {
+    const manager = application.get('AiStreamManager')
+    const live = partId
+      ? manager.getDeferredToolPart?.(topicId, toolCallId, messageId, partId)
+      : manager.getDeferredToolPart?.(topicId, toolCallId, messageId)
+    if (live?.found) return live
+
+    if (isAgentSessionTopic(topicId)) {
+      const sessionId = extractAgentSessionId(topicId)
+      if (partId) {
+        const child = childTimelines.toolPart(sessionId, partId, toolCallId)
+        if (child?.found) return child
+        const owner = agentSessionMessageService.resolveToolResultMessageId(sessionId, partId, toolCallId)
+        if (!owner) return { found: false }
+        return agentSessionMessageService.getSessionToolPart(sessionId, owner, toolCallId, partId)
+      }
+      return agentSessionMessageService.getSessionToolPart(sessionId, messageId, toolCallId)
+    }
+
+    const message = messageService.getById(messageId)
+    if ('topicId' in message && message.topicId !== topicId) return { found: false }
+    for (const part of message.data.parts ?? []) {
+      if (isToolUIPart(part) && part.toolCallId === toolCallId) {
+        return { found: true, part }
+      }
+    }
+  } catch (error) {
+    logger.warn('persisted tool part lookup failed', { topicId, messageId, toolCallId, error })
+  }
+  return { found: false }
 }
 
 export async function findPersistedToolOutput(

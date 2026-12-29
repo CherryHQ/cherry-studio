@@ -4,11 +4,13 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ProjectionSubscriptions } from '@main/ai/messages/ProjectionSubscriptions'
 import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProjection'
 import type { ProjectionNotification } from '@shared/ai/messageProjection'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 interface ChildWriter {
   snapshot(): AgentChildView
   subscribe(listener: (update: AgentChildUpdate) => void): () => void
   getToolResult(partId: string, callId: string): { found: true; output: unknown } | undefined
+  getToolPart?(partId: string, callId: string): { found: true; part: CherryMessagePart } | undefined
 }
 
 class ChildTimelines {
@@ -28,6 +30,10 @@ class ChildTimelines {
 
   toolResult(sessionId: string, partId: string, callId: string) {
     return this.writers.get(sessionId)?.getToolResult(partId, callId)
+  }
+
+  toolPart(sessionId: string, partId: string, callId: string) {
+    return this.writers.get(sessionId)?.getToolPart?.(partId, callId)
   }
 
   source(owner: string, call: string) {

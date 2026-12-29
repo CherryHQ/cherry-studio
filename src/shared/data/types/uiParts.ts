@@ -38,6 +38,7 @@ import { AgentSessionScheduledRunSchema } from '@shared/ai/agentSessionDelivery'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
 import type { MessagePhase } from '@shared/ai/messagePhase'
+import type { DeferredCanonicalEdit } from '@shared/ai/transport'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
@@ -265,6 +266,8 @@ export interface CherryToolMeta {
   commandPolicy?: CommandApprovalDetails
   /** Canonical runtime-neutral tool representation projected by owning runtime/builtin package. */
   canonicalTool?: CanonicalToolCall
+  /** Deferred reference and precomputed stats when heavy canonical edit/write text is stripped for renderer transport. */
+  deferredEdit?: DeferredCanonicalEdit
   /** Decoupled approval options/prompt carried outside `part.input`. */
   approval?: ToolApprovalPrompt
   /** Approval bridge transport. */
@@ -424,8 +427,28 @@ export const CherryReasoningMetaSchema: z.ZodType<CherryReasoningMeta> = z.objec
   parentToolCallId: z.string().optional()
 })
 
+const DeferredCanonicalEditSchema: z.ZodType<DeferredCanonicalEdit> = z.object({
+  $deferredToolResult: z.object({
+    topicId: z.string().min(1),
+    messageId: z.string().min(1),
+    toolCallId: z.string().min(1),
+    partId: z.string().min(1).optional()
+  }),
+  stats: z
+    .object({
+      additions: z.number().int().nonnegative(),
+      deletions: z.number().int().nonnegative()
+    })
+    .nullable(),
+  filePath: z.string().optional(),
+  changeKind: z.enum(['added', 'modified', 'deleted']).optional(),
+  partial: z.boolean().optional(),
+  byteLength: z.number().int().nonnegative().optional()
+})
+
 export const CherryToolMetaSchema: z.ZodType<CherryToolMeta> = z.object({
   canonicalTool: CanonicalToolCallSchema.optional(),
+  deferredEdit: DeferredCanonicalEditSchema.optional(),
   approval: ToolApprovalPromptSchema.optional(),
   parentToolCallId: z.string().optional(),
   transport: z.string().optional(),

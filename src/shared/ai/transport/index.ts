@@ -1,8 +1,16 @@
 export { applyApprovalDecisions } from './applyApprovalDecisions'
 export {
+  type DeferredCanonicalEdit,
+  type DeferredCanonicalEditHunk,
+  type DeferredCanonicalEditPayload,
+  type DeferredToolInput,
   type DeferredToolOutput,
+  type DeferredToolPayloadSection,
   type DeferredToolResultRef,
+  isDeferredCanonicalEdit,
+  isDeferredToolInput,
   isDeferredToolOutput,
+  isDeferredToolResultRef,
   toolResultValue
 } from './deferredToolResult'
 export {

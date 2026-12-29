@@ -4103,6 +4103,24 @@ export class AgentSessionMessageService {
     return isDeferredToolOutput(output) ? { found: false } : { found: true, output }
   }
 
+  getSessionToolPart(
+    sessionId: string,
+    messageId: string,
+    toolCallId: string,
+    partId?: string
+  ): { found: true; part: CherryMessagePart } | { found: false } {
+    const database = application.get('DbService').getDb()
+    this.assertActiveSession(database, sessionId)
+    const message = this.findExistingMessageRow(database, sessionId, messageId, Boolean(partId))
+    const parts = message?.data.parts
+    const matchesTool = (candidate: CherryMessagePart) => isToolUIPart(candidate) && candidate.toolCallId === toolCallId
+    const part = partId
+      ? (parts?.find((candidate, index) => message?.partIds?.[index] === partId && matchesTool(candidate)) ??
+        parts?.find(matchesTool))
+      : parts?.find(matchesTool)
+    return part ? { found: true, part } : { found: false }
+  }
+
   getSessionCost(sessionId: string): AgentSessionCostSnapshot | null {
     const db = application.get('DbService').getDb()
     this.assertActiveSession(db, sessionId)

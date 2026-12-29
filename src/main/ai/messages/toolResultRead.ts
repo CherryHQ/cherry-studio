@@ -3,6 +3,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { fileEntryService } from '@data/services/FileEntryService'
 import { hydrateToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { isToolOutputBlobEntry } from '@main/ai/contextBuild/toolOutputStore'
+import { extractCanonicalEditPayload } from '@main/utils/messageOutputProjection'
 import { projectToolResultMediaForRenderer } from '@main/utils/toolResultMediaProjection'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { hasPersistedToolMediaRef } from '@shared/ai/toolMediaRef'
@@ -10,11 +11,17 @@ import {
   type AiToolResultRequest,
   type AiToolResultResponse,
   blobRefsOf,
+  isDeferredToolInput,
   isPersistedToolOutput,
   type PersistedToolOutput
 } from '@shared/ai/transport'
 
-import { findPersistedToolOutput, resolvePersistedToolOutput, resolveToolResultRead } from './persistedToolOutput'
+import {
+  findPersistedToolOutput,
+  resolvePersistedToolOutput,
+  resolveToolPartRead,
+  resolveToolResultRead
+} from './persistedToolOutput'
 
 export const TOOL_RESULT_PREVIEW_BYTES = 32 * 1024
 export const TOOL_RESULT_RANGE_BYTES = 256 * 1024
@@ -112,7 +119,36 @@ async function readPersistedRange(output: PersistedToolOutput, cursor: number): 
   return toolResultTextRange(bytes, cursor, cursor + bytes.length < total)
 }
 
+function serveResolvedPayload(request: AiToolResultRequest, payload: unknown): AiToolResultResponse {
+  if (request.purpose === 'full') {
+    return { status: 'ready', purpose: 'full', output: payload }
+  }
+  if (request.purpose === 'preview') {
+    return toolResultPreview(payload)
+  }
+  const serialized = Buffer.from(JSON.stringify(payload) ?? 'null')
+  const cursor = request.cursor ?? 0
+  if (cursor > serialized.length || (cursor < serialized.length && (serialized[cursor] & 0xc0) === 0x80)) {
+    return { status: 'unavailable' }
+  }
+  return toolResultTextRange(serialized.subarray(cursor), cursor)
+}
+
 export async function readToolResult(request: AiToolResultRequest): Promise<AiToolResultResponse> {
+  const section = request.section ?? 'output'
+  if (section === 'input' || section === 'canonicalEdit') {
+    const resolvedPart = resolveToolPartRead(request)
+    if (!resolvedPart.found) return { status: 'unavailable' }
+    if (section === 'input') {
+      const input = 'input' in resolvedPart.part ? resolvedPart.part.input : undefined
+      if (input === undefined || isDeferredToolInput(input)) return { status: 'unavailable' }
+      return serveResolvedPayload(request, input)
+    }
+    const editPayload = extractCanonicalEditPayload(resolvedPart.part)
+    if (!editPayload) return { status: 'unavailable' }
+    return serveResolvedPayload(request, editPayload)
+  }
+
   const { topicId, toolCallId } = request
   const resolved = resolveToolResultRead(request)
   if (!resolved) return { status: 'unavailable' }

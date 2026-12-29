@@ -2,6 +2,9 @@ import type { ProviderMetadata } from 'ai'
 
 /** Cross-process wire contract for tool results resolved on demand through `ai.tool.get_result`. */
 
+/** Which section of a tool part to retrieve via `ai.tool.get_result`. Defaults to `'output'`. */
+export type DeferredToolPayloadSection = 'output' | 'input' | 'canonicalEdit'
+
 /** Where a deferred tool result can be fetched from. */
 export interface DeferredToolResultRef {
   topicId: string
@@ -9,6 +12,41 @@ export interface DeferredToolResultRef {
   toolCallId: string
   /** Stable timeline identity when the live Agent owns this part. */
   partId?: string
+}
+
+/** Replaces an oversized `part.input` when crossing into the renderer. */
+export interface DeferredToolInput {
+  $deferredToolInput: DeferredToolResultRef
+  /** Bounded structural summary fields kept inline for titles/paths (e.g. file_path, command, replace_all). */
+  summary?: Record<string, unknown>
+  byteLength?: number
+}
+
+export interface DeferredCanonicalEditHunk {
+  oldString?: string
+  newString?: string
+  oldStartLine?: number
+  newStartLine?: number
+  replaceAll?: boolean
+}
+
+/** Payload returned by `ai.tool.get_result` when `section === 'canonicalEdit'`. */
+export interface DeferredCanonicalEditPayload {
+  filePath?: string
+  changeKind?: 'added' | 'modified' | 'deleted'
+  hunks: DeferredCanonicalEditHunk[]
+  fullContent?: string
+  partial?: boolean
+}
+
+/** Attached to `callProviderMetadata.cherry.deferredEdit` when heavy canonical edit/write text is deferred. */
+export interface DeferredCanonicalEdit {
+  $deferredToolResult: DeferredToolResultRef
+  stats: { additions: number; deletions: number } | null
+  filePath?: string
+  changeKind?: 'added' | 'modified' | 'deleted'
+  partial?: boolean
+  byteLength?: number
 }
 
 /** Head/tail preview carried alongside a deferred reference so the renderer
@@ -35,19 +73,32 @@ export interface DeferredToolOutput {
   archivedProviderMetadata?: true
 }
 
+export function isDeferredToolResultRef(ref: unknown): ref is DeferredToolResultRef {
+  if (typeof ref !== 'object' || ref === null) return false
+  const candidate = ref as DeferredToolResultRef
+  return (
+    typeof candidate.topicId === 'string' &&
+    !!candidate.topicId &&
+    typeof candidate.messageId === 'string' &&
+    !!candidate.messageId &&
+    typeof candidate.toolCallId === 'string' &&
+    !!candidate.toolCallId
+  )
+}
+
 export function isDeferredToolOutput(value: unknown): value is DeferredToolOutput {
   if (typeof value !== 'object' || value === null) return false
-  const ref = (value as DeferredToolOutput).$deferredToolResult
-  return (
-    typeof ref === 'object' &&
-    ref !== null &&
-    typeof ref.topicId === 'string' &&
-    !!ref.topicId &&
-    typeof ref.messageId === 'string' &&
-    !!ref.messageId &&
-    typeof ref.toolCallId === 'string' &&
-    !!ref.toolCallId
-  )
+  return isDeferredToolResultRef((value as DeferredToolOutput).$deferredToolResult)
+}
+
+export function isDeferredToolInput(value: unknown): value is DeferredToolInput {
+  if (typeof value !== 'object' || value === null) return false
+  return isDeferredToolResultRef((value as DeferredToolInput).$deferredToolInput)
+}
+
+export function isDeferredCanonicalEdit(value: unknown): value is DeferredCanonicalEdit {
+  if (typeof value !== 'object' || value === null) return false
+  return isDeferredToolResultRef((value as DeferredCanonicalEdit).$deferredToolResult)
 }
 
 /** The value served under the same archive key before and after a tool completes. */
