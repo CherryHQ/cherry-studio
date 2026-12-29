@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Échec de l'enregistrement des paramètres du projet",
   "agent.session.workdir.rename.title": "Paramètres du projet",
   "agent.session.workdir.rename.trigger": "Paramètres du projet",
+  "agent.session.workspace_open.prepare_failed": "Impossible de préparer le dossier d'espace de travail de la tâche. Vérifiez les autorisations du dossier ou sélectionnez un projet.",
   "agent.session.workspace_selector.create_failed": "Échec de l'ajout du projet.",
   "agent.session.workspace_selector.create_new": "Ajouter un nouveau projet",
   "agent.session.workspace_selector.empty_text": "Aucun projet",

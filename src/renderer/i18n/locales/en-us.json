@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Failed to save project settings",
   "agent.session.workdir.rename.title": "Project settings",
   "agent.session.workdir.rename.trigger": "Project settings",
+  "agent.session.workspace_open.prepare_failed": "Unable to prepare the task workspace folder. Check folder permissions or select a project.",
   "agent.session.workspace_selector.create_failed": "Failed to add project.",
   "agent.session.workspace_selector.create_new": "Add new project",
   "agent.session.workspace_selector.empty_text": "No projects",

@@ -183,6 +183,44 @@ describe('OpenTargetButton', () => {
 
     expect(toast.error).toHaveBeenCalledWith(`Failed to open ${workspacePath}: ${reason}`)
   })
+
+  it('awaits beforeOpen before opening the selected target', async () => {
+    const user = userEvent.setup()
+    const order: string[] = []
+    let resolveBeforeOpen!: (value: boolean) => void
+    const beforeOpen = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          order.push('beforeOpen:start')
+          resolveBeforeOpen = resolve
+        })
+    )
+    mocks.openTarget.mockImplementation(async () => {
+      order.push('openTarget')
+    })
+
+    render(<OpenTargetButton targetPath="/tmp/system-ws" pathKind="directory" beforeOpen={beforeOpen} />)
+    await user.click(screen.getByRole('button', { name: 'Open in Visual Studio Code' }))
+
+    expect(beforeOpen).toHaveBeenCalledTimes(1)
+    expect(mocks.openTarget).not.toHaveBeenCalled()
+
+    resolveBeforeOpen(true)
+    await waitFor(() => expect(mocks.openTarget).toHaveBeenCalledExactlyOnceWith(selectedTarget))
+    expect(order).toEqual(['beforeOpen:start', 'openTarget'])
+  })
+
+  it('aborts opening without an error toast when beforeOpen returns false', async () => {
+    const user = userEvent.setup()
+    const beforeOpen = vi.fn().mockResolvedValue(false)
+
+    render(<OpenTargetButton targetPath="/tmp/system-ws" pathKind="directory" beforeOpen={beforeOpen} />)
+    await user.click(screen.getByRole('button', { name: 'Open in Visual Studio Code' }))
+
+    await waitFor(() => expect(beforeOpen).toHaveBeenCalledTimes(1))
+    expect(mocks.openTarget).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
 })
 
 // Selection is a preference change; only the separate primary action launches the selected app.

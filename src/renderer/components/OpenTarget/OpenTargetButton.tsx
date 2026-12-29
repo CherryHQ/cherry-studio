@@ -31,6 +31,7 @@ const SPLIT_BUTTON_CLASS = 'h-full rounded-none p-0'
 export interface OpenTargetButtonProps {
   targetPath: string
   pathKind: ExternalOpenTargetPathKind
+  beforeOpen?: () => Promise<boolean | void> | boolean | void
   primaryContent?: ReactNode
   primaryShortcut?: ReactNode
   primaryClassName?: string
@@ -44,6 +45,7 @@ export interface OpenTargetButtonProps {
 export function OpenTargetButton({
   targetPath,
   pathKind,
+  beforeOpen,
   primaryContent,
   primaryShortcut,
   primaryClassName,
@@ -60,6 +62,7 @@ export function OpenTargetButton({
   const handleOpen = useCallback(
     async (target = selectedTarget) => {
       if (!target) return
+      if ((await beforeOpen?.()) === false) return
       try {
         await openTarget(target)
       } catch (error) {
@@ -67,7 +70,7 @@ export function OpenTargetButton({
         toast.error(formatErrorMessageWithPrefix(error, prefix, { preservePrefix: true }))
       }
     },
-    [openTarget, selectedTarget, t, targetPath]
+    [beforeOpen, openTarget, selectedTarget, t, targetPath]
   )
 
   const primaryLabel = selectedTarget

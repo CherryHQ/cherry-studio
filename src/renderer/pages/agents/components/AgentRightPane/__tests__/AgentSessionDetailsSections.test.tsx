@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ComputerUseAppIcons } from '@renderer/components/chat/messages/tools/automation/ComputerUseAppIcons'
 import enUsCatalog from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 
 import type { AgentRightPaneStatus, AgentRunTask } from '../agentRightPaneProjection'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
@@ -352,4 +353,106 @@ it('shows finished shell commands newest-first without raw taskType noise and ex
 
   fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all (5)' }))
   expect(screen.getByText('Command 1')).toBeInTheDocument()
+})
+
+describe('workspace open button', () => {
+  const fileManagerTarget = { id: 'file_manager', kind: 'file_manager' as const }
+
+  it('ensures a system workspace directory before opening it', async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    const workspacePath = '/data/Agents/system/2026-12-29/session-1'
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'external_app.target.list') {
+        return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
+      }
+      calls.push(route)
+      return undefined
+    })
+    const toastError = vi.spyOn(toast, 'error').mockClear()
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentSessionDetailsSections
+          sessionId="session-1"
+          workspaceType="system"
+          workspacePath={workspacePath}
+          status={status([])}
+        />
+      </SWRConfig>
+    )
+
+    const button = await screen.findByRole('button', { name: /common\.open_in/ })
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+
+    await waitFor(() => expect(calls).toEqual(['ai.agent.session.workspace.ensure', 'external_app.target.open']))
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.session.workspace.ensure', { sessionId: 'session-1' })
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it('shows a localized error without raw path and skips opening when ensuring a system workspace fails', async () => {
+    const user = userEvent.setup()
+    const workspacePath = '/data/Agents/system/2026-12-29/session-2'
+    const calls: string[] = []
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'external_app.target.list') {
+        return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
+      }
+      calls.push(route)
+      if (route === 'ai.agent.session.workspace.ensure') {
+        throw new Error(`EACCES: ${workspacePath}`)
+      }
+      return undefined
+    })
+    const toastError = vi.spyOn(toast, 'error').mockClear()
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentSessionDetailsSections
+          sessionId="session-2"
+          workspaceType="system"
+          workspacePath={workspacePath}
+          status={status([])}
+        />
+      </SWRConfig>
+    )
+
+    const button = await screen.findByRole('button', { name: /common\.open_in/ })
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('agent.session.workspace_open.prepare_failed'))
+    expect(calls).toEqual(['ai.agent.session.workspace.ensure'])
+  })
+
+  it('does not call workspace.ensure for a user workspace', async () => {
+    const user = userEvent.setup()
+    const calls: string[] = []
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'external_app.target.list') {
+        return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
+      }
+      calls.push(route)
+      return undefined
+    })
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <AgentSessionDetailsSections
+          sessionId="session-3"
+          workspaceType="user"
+          workspaceName="My Project"
+          workspacePath="/home/alice/project"
+          status={status([])}
+        />
+      </SWRConfig>
+    )
+
+    const button = await screen.findByRole('button', { name: /common\.open_in/ })
+    await waitFor(() => expect(button).toBeEnabled())
+    await user.click(button)
+
+    await waitFor(() => expect(calls).toEqual(['external_app.target.open']))
+  })
 })

@@ -554,6 +554,7 @@
   "agent.session.workdir.rename.error.failed": "Nie udało się zapisać ustawień projektu",
   "agent.session.workdir.rename.title": "Ustawienia projektu",
   "agent.session.workdir.rename.trigger": "Ustawienia projektu",
+  "agent.session.workspace_open.prepare_failed": "Nie udało się przygotować folderu przestrzeni roboczej zadania. Sprawdź uprawnienia folderu lub wybierz projekt.",
   "agent.session.workspace_selector.create_failed": "Nie udało się dodać projektu.",
   "agent.session.workspace_selector.create_new": "Dodaj nowy projekt",
   "agent.session.workspace_selector.empty_text": "Brak projektów",

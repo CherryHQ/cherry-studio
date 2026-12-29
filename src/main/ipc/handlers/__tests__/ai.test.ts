@@ -6,6 +6,8 @@ import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkServ
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import type * as AgentSessionWorkspace from '@main/ai/runtime/agentSessionWorkspace'
+import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
@@ -25,7 +27,8 @@ const {
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  ensureSessionSystemWorkspaceDirectory
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
@@ -46,7 +49,8 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  ensureSessionSystemWorkspaceDirectory: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService }))
@@ -55,6 +59,10 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
+vi.mock('@main/ai/runtime/agentSessionWorkspace', async (importOriginal) => {
+  const actual = await importOriginal<typeof AgentSessionWorkspace>()
+  return { ...actual, ensureSessionSystemWorkspaceDirectory }
+})
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
@@ -1010,6 +1018,35 @@ describe('aiHandlers — agent sessions & tasks', () => {
 
     expect(openRequestPath).toHaveBeenCalledExactlyOnceWith('/opt/out.png', undefined, {
       channel: 'ai.agent.session.open_path'
+    })
+  })
+
+  it('workspace.ensure resolves the session from the database and ensures its system directory', async () => {
+    const session = { id: 's1', workspace: { type: 'system', path: '/data/Agents/system/2026-12-29/s1' } }
+    agentSessionService.getById.mockReturnValue(session)
+    ensureSessionSystemWorkspaceDirectory.mockResolvedValue(undefined)
+
+    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 's1' }, ctx)).resolves.toBeUndefined()
+    expect(agentSessionService.getById).toHaveBeenCalledExactlyOnceWith('s1')
+    expect(ensureSessionSystemWorkspaceDirectory).toHaveBeenCalledExactlyOnceWith(session)
+  })
+
+  it('workspace.ensure maps missing sessions and unavailable workspaces to domain IPC error codes', async () => {
+    agentSessionService.getById.mockImplementationOnce(() => {
+      throw DataApiErrorFactory.notFound('Session', 'missing')
+    })
+    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 'missing' }, ctx)).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND
+    })
+
+    const session = { id: 's2', workspace: { type: 'system', path: '/data/Agents/system/2026-12-29/s2' } }
+    agentSessionService.getById.mockReturnValueOnce(session)
+    ensureSessionSystemWorkspaceDirectory.mockRejectedValueOnce(
+      new AgentSessionWorkspaceError('workspace inaccessible')
+    )
+    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 's2' }, ctx)).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE,
+      message: 'workspace inaccessible'
     })
   })
 

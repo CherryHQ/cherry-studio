@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Proje ayarları kaydedilemedi",
   "agent.session.workdir.rename.title": "Proje ayarları",
   "agent.session.workdir.rename.trigger": "Proje ayarları",
+  "agent.session.workspace_open.prepare_failed": "Görev çalışma alanı klasörü hazırlanamadı. Klasör izinlerini kontrol edin veya bir proje seçin.",
   "agent.session.workspace_selector.create_failed": "Proje eklenemedi.",
   "agent.session.workspace_selector.create_new": "Yeni proje ekle",
   "agent.session.workspace_selector.empty_text": "Proje yok",

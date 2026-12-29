@@ -20,6 +20,10 @@ import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSuppor
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
+import {
+  ensureSessionSystemWorkspaceDirectory,
+  isAgentSessionWorkspaceError
+} from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import {
   checkLocalAgent,
@@ -528,6 +532,20 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)
       )
         throw new IpcError(error.code, error.message)
+      throw error
+    }
+  },
+  'ai.agent.session.workspace.ensure': async ({ sessionId }) => {
+    try {
+      const session = agentSessionService.getById(sessionId)
+      await ensureSessionSystemWorkspaceDirectory(session)
+    } catch (error) {
+      if (isDataApiResourceNotFoundError(error, 'Session')) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+      }
+      if (isAgentSessionWorkspaceError(error)) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE, error.message)
+      }
       throw error
     }
   },

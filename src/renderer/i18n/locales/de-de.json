@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Fehler beim Speichern der Projekteinstellungen",
   "agent.session.workdir.rename.title": "Projekteinstellungen",
   "agent.session.workdir.rename.trigger": "Projekteinstellungen",
+  "agent.session.workspace_open.prepare_failed": "Der Aufgaben-Arbeitsbereichsordner konnte nicht vorbereitet werden. Prüfen Sie die Ordnerberechtigungen oder wählen Sie ein Projekt aus.",
   "agent.session.workspace_selector.create_failed": "Fehler beim Hinzufügen des Projekts.",
   "agent.session.workspace_selector.create_new": "Neues Projekt hinzufügen",
   "agent.session.workspace_selector.empty_text": "Keine Projekte",

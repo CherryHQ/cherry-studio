@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Không thể lưu cài đặt dự án",
   "agent.session.workdir.rename.title": "Cài đặt dự án",
   "agent.session.workdir.rename.trigger": "Cài đặt dự án",
+  "agent.session.workspace_open.prepare_failed": "Không thể chuẩn bị thư mục không gian làm việc của tác vụ. Hãy kiểm tra quyền truy cập thư mục hoặc chọn một dự án.",
   "agent.session.workspace_selector.create_failed": "Không thể thêm dự án.",
   "agent.session.workspace_selector.create_new": "Thêm dự án mới",
   "agent.session.workspace_selector.empty_text": "Không có dự án",

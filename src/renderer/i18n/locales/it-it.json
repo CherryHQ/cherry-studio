@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "Impossibile salvare le impostazioni del progetto",
   "agent.session.workdir.rename.title": "Impostazioni del progetto",
   "agent.session.workdir.rename.trigger": "Impostazioni del progetto",
+  "agent.session.workspace_open.prepare_failed": "Impossibile preparare la cartella dell'area di lavoro dell'attività. Controlla le autorizzazioni della cartella o seleziona un progetto.",
   "agent.session.workspace_selector.create_failed": "Impossibile aggiungere il progetto.",
   "agent.session.workspace_selector.create_new": "Aggiungi nuovo progetto",
   "agent.session.workspace_selector.empty_text": "Nessun progetto",

@@ -530,6 +530,7 @@
   "agent.session.workdir.rename.error.failed": "프로젝트 설정을 저장하지 못했습니다",
   "agent.session.workdir.rename.title": "프로젝트 설정",
   "agent.session.workdir.rename.trigger": "프로젝트 설정",
+  "agent.session.workspace_open.prepare_failed": "작업 워크스페이스 폴더를 준비할 수 없습니다. 폴더 권한을 확인하거나 프로젝트를 선택해 주세요.",
   "agent.session.workspace_selector.create_failed": "프로젝트를 추가하지 못했습니다.",
   "agent.session.workspace_selector.create_new": "새 프로젝트 추가",
   "agent.session.workspace_selector.empty_text": "프로젝트 없음",

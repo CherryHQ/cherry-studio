@@ -240,6 +240,13 @@ it('requires a valid workspace source and session for workspace switching', () =
   expect(schema.safeParse({ sessionId: '', workspace: { type: 'system' } }).success).toBe(false)
 })
 
+it('accepts only sessionId when ensuring a system workspace directory', () => {
+  const schema = aiRequestSchemas['ai.agent.session.workspace.ensure'].input
+  expect(schema.safeParse({ sessionId: 'session-1' }).success).toBe(true)
+  expect(schema.safeParse({ sessionId: '' }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: 'session-1', path: '/tmp/arbitrary' }).success).toBe(false)
+})
+
 describe('ai.agent.session.restore IPC schema', () => {
   const restoreSession = aiRequestSchemas['ai.agent.session.restore'].input
 
