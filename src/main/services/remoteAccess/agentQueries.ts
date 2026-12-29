@@ -33,6 +33,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
+import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
@@ -368,24 +369,60 @@ export function sliceContent(
   }
 }
 
+export function mapLinkedSource(linkedSource: AgentSessionEntity['linkedSource']): AgentSession['linkedSource'] {
+  if (linkedSource === undefined) return undefined
+  switch (linkedSource) {
+    case 'scheduled':
+      return 'scheduled'
+    case 'channel':
+      return 'channel'
+    default:
+      return linkedSource satisfies never
+  }
+}
+
+function mapWorkspaceKind(type: AgentSessionEntity['workspace']['type']): NonNullable<AgentSession['workspaceKind']> {
+  switch (type) {
+    case 'system':
+      return 'system'
+    case 'user':
+      return 'registered'
+    default:
+      return type satisfies never
+  }
+}
+
+export function historyRevisionOf(session: Pick<AgentSessionEntity, 'id' | 'createdAt'>): string {
+  const latest = agentSessionMessageService.getHistoryRevisionTimestamp(session.id)
+  return String(Math.max(latest ?? 0, Date.parse(session.createdAt)))
+}
+
 export function toSessionSummary(
   session: AgentSessionEntity,
   activeExecutionId?: string,
-  options?: { includeControls?: boolean }
+  options?: { includeControls?: boolean; pinned?: boolean; historyRevision?: string }
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
-  const historyRevision = revisionOf(session.updatedAt)
+  const historyRevision = options?.historyRevision ?? historyRevisionOf(session)
+  const idleRevision = revisionOf(session.updatedAt)
+  const pinned = options?.pinned ?? pinService.isPinned('session', session.id)
+  const linkedSource = mapLinkedSource(session.linkedSource)
   const controls = options?.includeControls ? projectSessionControls(session) : undefined
   return {
     sessionId: session.id,
     agentId: session.agentId,
     workspaceId: session.workspaceId,
-    workspaceKind: session.workspace.type === 'system' ? 'system' : 'registered',
+    workspaceKind: mapWorkspaceKind(session.workspace.type),
     title: session.name,
     updatedAt: new Date(session.updatedAt).toISOString(),
     historyRevision,
-    ...(activeExecutionId ? { activeExecutionId } : { idleRevision: historyRevision }),
-    ...(controls ? { controls } : {})
+    ...(activeExecutionId ? { activeExecutionId } : { idleRevision }),
+    ...(controls ? { controls } : {}),
+    pinned: session.deletedAt != null ? false : pinned,
+    completedAt: session.completedAt != null ? new Date(session.completedAt).toISOString() : null,
+    ...(linkedSource ? { linkedSource } : {}),
+    lastActivityAt: new Date(session.lastActivityAt).toISOString(),
+    ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {})
   }
 }
 
@@ -394,7 +431,18 @@ export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
-  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+  const sessionIds = sessions.map((session) => session.id)
+  const pinnedIds = pinService.getPinnedEntityIds('session', sessionIds)
+  const historyRevisions = agentSessionMessageService.getHistoryRevisionTimestamps(sessionIds)
+  return sessions.flatMap((session) => {
+    const historyRevision = String(Math.max(historyRevisions.get(session.id) ?? 0, Date.parse(session.createdAt)))
+    return (
+      toSessionSummary(session, resolveActiveExecutionId(session.id), {
+        pinned: pinnedIds.has(session.id),
+        historyRevision
+      }) ?? []
+    )
+  })
 }
 
 export function getSession(sessionId: string): AgentSessionEntity {
@@ -751,7 +799,7 @@ export function listMessages(
   partsMode?: 'paged'
 ): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
-  if (revisionOf(session.updatedAt) !== historyRevision)
+  if (historyRevisionOf(session) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
   const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
   const page = queryPage<AgentMessageListItem>((attemptLimit) => {
@@ -1432,9 +1480,15 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
   items: AgentSessionEntity[]
   nextCursor: string | null
 } {
+  if (query.inTrash && query.taskId) {
+    return { items: [], nextCursor: null }
+  }
   const options = {
     agentId: query.agentId,
     workspaceId: query.workspaceId,
+    q: query.search,
+    inTrash: query.inTrash,
+    requireAgent: true,
     cursor: query.cursor,
     limit: query.limit ?? DEFAULT_PAGE
   }

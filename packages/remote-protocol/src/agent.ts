@@ -103,6 +103,8 @@ export type {
 } from './agent/controls'
 export { agentAvatarSchema, agentMethods } from './agent/methods'
 export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
+export { sessionManagementMethods } from './agent/sessionManagement'
+export type { SessionManagementMethod } from './agent/sessionManagement'
 export {
   taskMethods,
   taskStatusSchema,

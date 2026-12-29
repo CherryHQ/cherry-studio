@@ -2746,6 +2746,159 @@ describe('AgentSessionService', () => {
     expect(reused.session.id).not.toBe(emptyCompleted.id)
     expect(agentSessionService.getById(emptyCompleted.id).completedAt).toBeTypeOf('string')
   })
+
+  it('filters listByCursor by search query and requireAgent while preserving pinned ordering', async () => {
+    const pinnedMatch = await createSession('Alpha 100% pinned')
+    const descWorkspace = await createWorkspace('desc-search-ws')
+    const unpinnedDesc = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Other',
+      description: 'contains alpha_note',
+      workspace: { type: 'user', workspaceId: descWorkspace.id }
+    })
+    const nonMatch = await createSession('Unrelated')
+    pinService.pin({ entityType: 'session', entityId: pinnedMatch.id })
+
+    const orphanWorkspace = await createWorkspace('orphan-list-ws')
+    const orphanId = 'session-orphan-filtered'
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, order_key, last_activity_at, created_at, updated_at)
+        VALUES (?, 'Alpha orphan', NULL, ?, 'a0', 100, 100, 100)`
+      )
+      .run(orphanId, orphanWorkspace.id)
+
+    expect(agentSessionService.listByCursor({ q: 'alpha', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id,
+      unpinnedDesc.id
+    ])
+    expect(agentSessionService.listByCursor({ q: '100%', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id
+    ])
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).not.toContain(orphanId)
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).toContain(nonMatch.id)
+  })
+
+  it('includes linkedSource on readById matching listByCursor', async () => {
+    const scheduled = await createSession('Scheduled session')
+    const task = createTaskSchedule()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, scheduled.id))
+
+    const fromList = agentSessionService.listByCursor({ ids: [scheduled.id] }).items[0]
+    const fromGet = agentSessionService.getConversationById(scheduled.id)
+    expect(fromList.linkedSource).toBe('scheduled')
+    expect(fromGet.linkedSource).toBe('scheduled')
+  })
+
+  it('updates conversation metadata atomically, preserves updatedAt across metadata edits, keeps completedAt idempotent on retry, and validates conversation scope', async () => {
+    const session = await createSession('Initial Title')
+    const initialUpdatedAt = session.updatedAt
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const pinEvents: Array<{ entityType: string; entityId: string; pinned: boolean }> = []
+    const subSession = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    const subPin = pinService.onPinChanged((e) => pinEvents.push(e))
+
+    try {
+      const pinned = agentSessionService.updateMetadata(session.id, { pinned: true, completed: true })
+      expect(pinned.updatedAt).toBe(initialUpdatedAt)
+      expect(pinned.completedAt).toBeTruthy()
+      expect(pinService.isPinned('session', session.id)).toBe(true)
+      expect(pinEvents).toEqual([{ entityType: 'session', entityId: session.id, pinned: true }])
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id, messagesChanged: false })
+
+      // Retrying completed: true after time advances must preserve the original completedAt and updatedAt.
+      const firstCompletedAt = pinned.completedAt
+      const eventsBeforeRetry = updatedEvents.length
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const retried = agentSessionService.updateMetadata(session.id, { completed: true })
+      expect(retried.completedAt).toBe(firstCompletedAt)
+      expect(retried.updatedAt).toBe(initialUpdatedAt)
+      expect(updatedEvents.length).toBe(eventsBeforeRetry)
+
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const renamed = agentSessionService.updateMetadata(session.id, {
+        name: 'Manual Title',
+        pinned: false,
+        completed: false
+      })
+      expect(renamed.name).toBe('Manual Title')
+      expect(renamed.isNameManuallyEdited).toBe(true)
+      expect(renamed.completedAt).toBeNull()
+      expect(renamed.updatedAt).toBe(initialUpdatedAt)
+      expect(pinService.isPinned('session', session.id)).toBe(false)
+
+      const bgWorkspace = await createWorkspace('bg-meta-ws')
+      const bg = agentSessionService.create(
+        { agentId: 'agent-session-test', name: 'Background', workspace: { type: 'user', workspaceId: bgWorkspace.id } },
+        'background'
+      )
+      expect(captureError(() => agentSessionService.updateMetadata(bg.id, { pinned: true }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+    } finally {
+      subSession.dispose()
+      subPin.dispose()
+    }
+  })
+
+  it('emits onSessionsDeleted post-commit across trash, permanent delete, cascade, and purge paths', async () => {
+    const events: Array<{ sessionIds: readonly string[]; permanent: boolean }> = []
+    const sub = agentSessionService.onSessionsDeleted((e) => events.push(e))
+    try {
+      const s1 = await createSession('Soft & hard')
+      agentSessionService.deleteWithImpact(s1.id, { permanent: false })
+      agentSessionService.deleteWithImpact(s1.id, { permanent: true })
+
+      const s2 = await createSession('Batch')
+      agentSessionService.deleteByIdsWithImpact([s2.id], { permanent: false })
+
+      const ws = await createWorkspace('cascade-delete-event-ws')
+      const s3 = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'Cascade',
+        workspace: { type: 'user', workspaceId: ws.id }
+      })
+      agentSessionService.deleteWorkspaceCascadeWithImpact(ws.id)
+
+      agentSessionService.notifyPurged(['purged-id'])
+
+      expect(events).toEqual([
+        { sessionIds: [s1.id], permanent: false },
+        { sessionIds: [s1.id], permanent: true },
+        { sessionIds: [s2.id], permanent: false },
+        { sessionIds: [s3.id], permanent: true },
+        { sessionIds: ['purged-id'], permanent: true }
+      ])
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('rejects restoring background sessions and validates live agent ownership for assertRestorableConversation', async () => {
+    const ws = await createWorkspace('restore-validation-ws')
+    const bg = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'BG', workspace: { type: 'user', workspaceId: ws.id } },
+      'background'
+    )
+    agentSessionService.delete(bg.id)
+    expect(captureError(() => agentSessionService.restore(bg.id))).toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(captureError(() => agentSessionService.assertRestorableConversation(bg.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+
+    const conv = await createSession('Active conv')
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    agentSessionService.delete(conv.id)
+    expect(() => agentSessionService.assertRestorableConversation(conv.id)).not.toThrow()
+
+    await dbh.db.update(agentTable).set({ deletedAt: 500 }).where(eq(agentTable.id, 'agent-session-test'))
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+  })
 })
 
 describe('task session ownership migration', () => {
