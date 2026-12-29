@@ -158,6 +158,13 @@ export const ScheduledRunReportPartDataSchema = AgentSessionScheduledRunSchema.e
 })
 export type ScheduledRunReportPartData = z.infer<typeof ScheduledRunReportPartDataSchema>
 
+/** Hidden subagent reply or tool-approval review envelope persisted for parent relay without polluting FTS or forks. */
+export const SubagentDeliveryPartDataSchema = z.strictObject({
+  kind: z.enum(['reply', 'approval-review']),
+  content: z.string().min(1)
+})
+export type SubagentDeliveryPartData = z.infer<typeof SubagentDeliveryPartDataSchema>
+
 /**
  * Model retry/fallback status. Transient: emitted live while a chat model call
  * is being retried or failed over to a fallback model, and stripped before the
@@ -216,6 +223,7 @@ export type CherryDataPartTypes = {
   'knowledge-scope': KnowledgeScopePartData
   handoff: ContextHandoffPartData
   'scheduled-run-report': ScheduledRunReportPartData
+  'subagent-delivery': SubagentDeliveryPartData
   clear: ClearPartData
   code: CodePartData
   retry: RetryPartData
@@ -492,6 +500,7 @@ const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
 const CONTEXT_HANDOFF_PART_TYPE = 'data-handoff'
 export const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
 export const SCHEDULED_RUN_REPORT_PART_TYPE = 'data-scheduled-run-report' as const
+export const SUBAGENT_DELIVERY_PART_TYPE = 'data-subagent-delivery' as const
 
 export type ContextHandoffPart = Extract<CherryMessagePart, { type: typeof CONTEXT_HANDOFF_PART_TYPE }>
 
@@ -527,6 +536,29 @@ export function stripEditDraftMetadata<T extends { type: string }>(parts: readon
 
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
 export type ScheduledRunReportPart = Extract<CherryMessagePart, { type: typeof SCHEDULED_RUN_REPORT_PART_TYPE }>
+export type SubagentDeliveryPart = Extract<CherryMessagePart, { type: typeof SUBAGENT_DELIVERY_PART_TYPE }>
+
+/** Create the hidden DataUIPart that carries a subagent completion reply or approval review prompt. */
+export function createSubagentDeliveryPart(data: SubagentDeliveryPartData): SubagentDeliveryPart {
+  return {
+    type: SUBAGENT_DELIVERY_PART_TYPE,
+    data: SubagentDeliveryPartDataSchema.parse(data)
+  }
+}
+
+/** Type guard for a hidden subagent delivery part. */
+export function isSubagentDeliveryPart(part: CherryMessagePart): part is SubagentDeliveryPart {
+  return (
+    part.type === SUBAGENT_DELIVERY_PART_TYPE &&
+    'data' in part &&
+    SubagentDeliveryPartDataSchema.safeParse(part.data).success
+  )
+}
+
+/** True when a message's parts carry a hidden subagent reply or approval-review payload. */
+export function hasSubagentDeliveryPart(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return Boolean(parts?.some((part) => isSubagentDeliveryPart(part)))
+}
 
 /** Create the hidden DataUIPart that carries a scheduled task run's report and snapshot. */
 export function createScheduledRunReportPart(data: ScheduledRunReportPartData): ScheduledRunReportPart {
@@ -578,6 +610,7 @@ const STATIC_PART_HIDDEN = {
   'data-agent-session-fork': false,
   'data-knowledge-scope': true,
   'data-scheduled-run-report': true,
+  'data-subagent-delivery': true,
   'data-handoff': true,
   'data-clear': true,
   'data-code': false,

@@ -9,5 +9,3 @@ export function sanitizeUrl(value: string): string {
   if (url.hash) url.hash = url.hash.replace(doubleEncodedEscape, '%')
   return url.href
 }
-
-export { isHttpUrl } from './httpUrl'

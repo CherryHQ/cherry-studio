@@ -10,7 +10,7 @@ import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { isSubagentDeliveryPart, stripContextHandoffPart } from '@shared/data/types/uiParts'
 
 import type { HistoryDirective } from './sessionTransition'
 
@@ -159,6 +159,14 @@ export async function readSessionHistory(
     const rowFiles: CherryMessagePart[] = []
     const parts = stripContextHandoffPart(row.data.parts ?? [])
       .filter((part) => !MODEL_HISTORY_EXCLUDED_PART_TYPES.has(part.type))
+      .flatMap((part): CherryMessagePart[] => {
+        if (isSubagentDeliveryPart(part)) {
+          return part.data.kind === 'reply'
+            ? [{ type: 'text', text: `[Delegated subagent reply]\n${part.data.content}` }]
+            : []
+        }
+        return [part]
+      })
       .map((part) => {
         if (part.type === 'file') rowFiles.push(part)
         if (!isToolUIPart(part)) return part
@@ -172,6 +180,7 @@ export async function readSessionHistory(
           errorText: part.state === 'output-error' ? part.errorText.slice(0, 256) : undefined
         }
       })
+    if (row.role === 'user' && parts.length === 0) continue
     entries.push({
       role: row.role,
       line: JSON.stringify({ role: row.role, status: row.status, parts }),

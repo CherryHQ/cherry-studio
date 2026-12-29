@@ -6,7 +6,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 import type { knowledgeRequestSchemas } from '@shared/ipc/schemas/knowledge'
 import type { IpcHandlersFor } from '@shared/ipc/types'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 /**
  * Thin adapters for the knowledge request routes: each one translates a parsed route

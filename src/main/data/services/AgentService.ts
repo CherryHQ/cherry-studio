@@ -719,6 +719,7 @@ export class AgentService {
         and(
           eq(agentSessionTable.agentId, id),
           eq(agentSessionTable.type, 'conversation'),
+          eq(agentSessionTable.isDelegatedSubagent, false),
           isNull(agentSessionTable.deletedAt)
         )
       )
@@ -1191,10 +1192,12 @@ export class AgentService {
           deleteSessions,
           onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
         })
+        const scrubbedSessionIds = agentSessionService.clearSubagentDelegationMemberTx(tx, id)
         return {
           ...this.deleteAgentTx(tx, id),
           sessionImpact: {
             ...sessionImpact,
+            sessionIds: [...new Set([...sessionImpact.sessionIds, ...scrubbedSessionIds])],
             deletedSessionIds: deleteSessions ? sessionImpact.sessionIds : []
           }
         }

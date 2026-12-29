@@ -1,4 +1,4 @@
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 export interface KnowledgeUrlEntry {
   value: string

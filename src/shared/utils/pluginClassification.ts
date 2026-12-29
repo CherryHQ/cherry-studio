@@ -1,6 +1,6 @@
 import type { InstalledSkill } from '@shared/data/types/agent'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 // Deterministic IDs emitted by deriveDeterministicPluginId() for standalone skill installs.
 const STANDALONE_SKILL_WRAPPER_ID_RE = /^(?:cherryin|sub|skill(?:-(?:zip|local|system))?)(?:-[a-z0-9-]+)?-[a-f0-9]{8}$/

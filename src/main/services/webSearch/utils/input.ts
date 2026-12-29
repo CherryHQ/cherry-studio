@@ -1,4 +1,4 @@
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 export const MAX_WEB_SEARCH_INPUTS = 20
 

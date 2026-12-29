@@ -1,6 +1,6 @@
 import path from 'path'
 
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, or } from 'drizzle-orm'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -331,7 +331,12 @@ export class AgentWorkspaceEnvironmentService {
             db
               .select({ id: sessionsTable.id })
               .from(sessionsTable)
-              .where(eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
+              .where(
+                and(
+                  eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id),
+                  or(eq(sessionsTable.isDelegatedSubagent, false), isNotNull(sessionsTable.delegatedBySessionId))
+                )
+              )
           ),
           notExists(
             db
@@ -358,19 +363,33 @@ export class AgentWorkspaceEnvironmentService {
       .map(rowToAgentWorkspaceEnvironment)
   }
 
-  listSessionUsage(environmentId: string): Array<{ id: string; ownerSessionId: string | null; trashed: boolean }> {
+  listSessionUsage(environmentId: string): Array<{
+    id: string
+    ownerSessionId: string | null
+    isDelegatedSubagent: boolean
+    delegatedBySessionId: string | null
+    trashed: boolean
+  }> {
     return application
       .get('DbService')
       .getDb()
       .select({
         id: sessionsTable.id,
         ownerSessionId: sessionsTable.ownerSessionId,
+        isDelegatedSubagent: sessionsTable.isDelegatedSubagent,
+        delegatedBySessionId: sessionsTable.delegatedBySessionId,
         deletedAt: sessionsTable.deletedAt
       })
       .from(sessionsTable)
       .where(eq(sessionsTable.environmentId, environmentId))
       .all()
-      .map((row) => ({ id: row.id, ownerSessionId: row.ownerSessionId, trashed: row.deletedAt !== null }))
+      .map((row) => ({
+        id: row.id,
+        ownerSessionId: row.ownerSessionId,
+        isDelegatedSubagent: row.isDelegatedSubagent,
+        delegatedBySessionId: row.delegatedBySessionId,
+        trashed: row.deletedAt !== null
+      }))
   }
 
   markReleasedTx(tx: DbOrTx, id: string, releasedAt = Date.now()): boolean {

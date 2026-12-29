@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { isHttpUrl, sanitizeUrl } from '../url'
+import { isHttpUrl } from '../httpUrl'
+import { sanitizeUrl } from '../url'
 
 describe('sanitizeUrl', () => {
   it('preserves the target of Unicode and escaped paths and fragments', () => {

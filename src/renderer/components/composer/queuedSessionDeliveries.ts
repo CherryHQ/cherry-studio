@@ -1,5 +1,7 @@
 import { extractMessagePreview } from '@renderer/utils/message/messagePreview'
+import { isHiddenSubagentDelivery } from '@shared/ai/agentSessionDelivery'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { hasSubagentDeliveryPart } from '@shared/data/types/uiParts'
 
 export interface QueuedSessionDeliveryItem {
   id: string
@@ -17,7 +19,14 @@ export function getQueuedSessionDeliveries(
   const queued: QueuedSessionDeliveryItem[] = []
   for (const message of messages) {
     const delivery = message.metadata?.delivery
-    if (message.role !== 'user' || delivery?.status !== 'accepted') continue
+    if (
+      message.role !== 'user' ||
+      delivery?.status !== 'accepted' ||
+      isHiddenSubagentDelivery(delivery) ||
+      hasSubagentDeliveryPart(message.parts)
+    ) {
+      continue
+    }
     const textPart = message.parts.find(
       (part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text'
     )

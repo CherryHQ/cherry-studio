@@ -17,7 +17,7 @@ import ImageViewer from '@renderer/components/ImageViewer'
 import { toComposerAttachments } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import { toSafeFileUrl } from '@shared/utils/file'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 import { downloadImages } from '../utils/downloadImages'
 

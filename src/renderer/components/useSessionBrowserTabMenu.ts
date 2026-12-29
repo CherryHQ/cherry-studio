@@ -9,7 +9,7 @@ import type { AgentBrowserRuntimeService } from '@renderer/services/AgentBrowser
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 const logger = loggerService.withContext('SessionBrowserTabMenu')
 

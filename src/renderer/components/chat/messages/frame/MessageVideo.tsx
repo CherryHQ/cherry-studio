@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import ReactPlayer from 'react-player'
 
 import { loggerService } from '@renderer/services/LoggerService'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 const logger = loggerService.withContext('MessageVideo')
 

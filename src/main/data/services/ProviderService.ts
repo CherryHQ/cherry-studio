@@ -20,6 +20,7 @@ import { getDataService, registerDataService } from '@data/services/dataServiceR
 import {
   clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
+  clearSessionsUsingSubagentDelegationModelsTx,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -1028,7 +1029,8 @@ class ProviderService {
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
-        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds),
+        ...clearSessionsUsingSubagentDelegationModelsTx(tx, providerModelIds)
       ]
       clearedCompressModelPreference = clearDeletedCompressionModelPreferenceTx(tx, providerModelIds)
 
