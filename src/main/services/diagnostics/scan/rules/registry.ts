@@ -22,7 +22,7 @@ export function assertValidRules(rules: readonly ScanRule[]): readonly ScanRule[
     if (rule.anchors.length === 0) throw new Error(`Scan rule has no anchors: ${rule.id}`)
     for (const pattern of [...rule.anchors, ...(rule.exclude ?? [])]) {
       // stateful regexes (g/y) keep lastIndex across .test() calls and silently miss matches
-      if (pattern.global || pattern.sticky) {
+      if (pattern instanceof RegExp && (pattern.global || pattern.sticky)) {
         throw new Error(`Scan rule uses a stateful regex flag: ${rule.id}`)
       }
     }

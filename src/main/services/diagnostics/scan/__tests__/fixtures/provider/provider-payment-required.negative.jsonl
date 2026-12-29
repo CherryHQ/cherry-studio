@@ -1,3 +1,4 @@
 {"level":"warn","message":"Payment settings page opened from provider list","module":"Settings","process":"renderer","window":"mainWindow","timestamp":"2026-08-20 11:00:00"}
 {"level":"warn","message":"Slow render detected at TranslatePane.tsx:402:11","module":"Perf","process":"renderer","window":"mainWindow","timestamp":"2026-08-20 15:00:00"}
 {"level":"error","message":"APICallError: This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, but can only afford 64571.","module":"AiStreamManager","process":"main","timestamp":"2026-08-20 11:00:00"}
+{"level":"error","message":"AI stream error 额度不足是另一种错误；本次仅为请求频率过高","module":"AiStreamManager","process":"main","timestamp":"2026-12-21 10:10:42"}

@@ -27,4 +27,9 @@ describe('assertValidRules', () => {
   ])('rejects %s', (_label, rules, message) => {
     expect(() => assertValidRules(rules)).toThrow(message)
   })
+
+  it('accepts predicate anchors and an empty predicate list is still rejected', () => {
+    expect(() => assertValidRules([rule({ anchors: [(text) => text.length > 0] })])).not.toThrow()
+    expect(() => assertValidRules([rule({ anchors: [] })])).toThrow(/no anchors/)
+  })
 })

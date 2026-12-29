@@ -74,6 +74,6 @@ Negative fixtures are the regression net. When a false positive turns up in the 
 - the id is kebab-case and prefixed with its domain
 - ids are unique across all domains
 - the rule has a non-empty `devMessage` and at least one anchor
-- no anchor or exclude carries a `g` or `y` flag, whose `lastIndex` persists across `.test()` calls and silently misses matches
+- no regex anchor or exclude carries a `g` or `y` flag, whose `lastIndex` persists across `.test()` calls and silently misses matches
 
 The domain set in `../types.ts` is closed. A rule fitting none of the six is a reason to discuss the domain, not to stretch an existing one.

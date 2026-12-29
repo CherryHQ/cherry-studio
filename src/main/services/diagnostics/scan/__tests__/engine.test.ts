@@ -54,6 +54,13 @@ describe('diagnose', () => {
     expect(diagnose([record({ message: 'boom for real' })], { rules })).toHaveLength(1)
   })
 
+  it('supports predicate anchors that delegate wording to a shared classifier', () => {
+    const rules = [rule({ id: 'chat-predicate', anchors: [(text) => text.includes('owned')] })]
+
+    expect(diagnose([record({ message: 'owned wording' })], { rules })).toHaveLength(1)
+    expect(diagnose([record({ message: 'other wording' })], { rules })).toHaveLength(0)
+  })
+
   it('matches warn and error by default but honors an explicit levels gate', () => {
     expect(diagnose([record({ level: 'warn' })], { rules: [rule({ id: 'chat-any-level' })] })).toHaveLength(1)
 

@@ -28,7 +28,7 @@ function matches(rule: ScanRule, record: LogRecord, text: string): boolean {
   if (rule.levels && !rule.levels.includes(record.level)) return false
   // records without module predate the logger fix — degrade to anchors instead of going blind
   if (rule.modules && record.module !== undefined && !moduleMatches(record.module, rule.modules)) return false
-  if (!rule.anchors.every((anchor) => anchor.test(text))) return false
+  if (!rule.anchors.every((anchor) => (typeof anchor === 'function' ? anchor(text) : anchor.test(text)))) return false
   if (rule.exclude?.some((pattern) => pattern.test(text))) return false
   return true
 }

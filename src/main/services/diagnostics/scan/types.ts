@@ -6,8 +6,9 @@
  *  2. `modules` gate — applied only when the record carries a `module` field: it must equal
  *     an entry or start with `<entry>:`. Records without `module` (pre-fix log format) skip
  *     this gate and fall through to the anchors, so rules degrade instead of going blind.
- *  3. `anchors` — every regex must match the haystack (`message\nstack\ndetail`). Express OR
- *     inside a single regex with `|`.
+ *  3. `anchors` — every anchor must match the haystack (`message\nstack\ndetail`). An anchor is
+ *     a regex (express OR inside it with `|`) or a predicate when the wording is owned by a
+ *     shared classifier that the rule must not duplicate.
  *  4. `exclude` — any match vetoes the rule.
  * Multiple rules may match the same record; each aggregates independently.
  */
@@ -46,6 +47,9 @@ export interface ErrorLogScan {
   readonly truncated: boolean
 }
 
+/** Declarative matcher for rule anchors: a regex, or a predicate delegating to a shared classifier. */
+export type ScanAnchor = RegExp | ((text: string) => boolean)
+
 export interface ScanRule {
   /** Stable kebab-case id prefixed with its domain, e.g. `provider-rate-limited`. */
   readonly id: string
@@ -55,7 +59,7 @@ export interface ScanRule {
   readonly devMessage: string
   readonly levels?: readonly ScanLevel[]
   readonly modules?: readonly string[]
-  readonly anchors: readonly RegExp[]
+  readonly anchors: readonly ScanAnchor[]
   readonly exclude?: readonly RegExp[]
 }
 

@@ -1,1 +1,2 @@
 {"level":"error","message":"HTTP 402 Payment Required: {\"code\":30001,\"message\":\"Sorry, your account balance is insufficient\"}","module":"AiStreamManager","process":"main","timestamp":"2026-08-20 11:00:00"}
+{"level":"error","message":"AI stream error 用户额度不足, 剩余额度: ＄0.000000 (request id: 0000000000000000000000000000000000000000)","module":"AiStreamManager","process":"main","timestamp":"2026-12-21 10:10:41"}

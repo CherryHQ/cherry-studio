@@ -1,4 +1,9 @@
+import { isQuotaExhaustionMessage } from '@shared/utils/errorCategory'
+
 import type { ScanRule } from '../types'
+
+/** A provider that answers with an explicit 402/payment banner regardless of wording. */
+const PAYMENT_REQUIRED_STATUS = /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required/i
 
 /** Model-provider API failures: credentials, quota, throttling, endpoints, request shape. */
 export const providerRules: readonly ScanRule[] = [
@@ -18,10 +23,11 @@ export const providerRules: readonly ScanRule[] = [
     id: 'provider-payment-required',
     domain: 'provider',
     attribution: 'user-fixable',
-    devMessage: 'A provider rejected the request over billing (402): the account is out of balance, quota, or credits.',
-    anchors: [
-      /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required|insufficient (?:balance|quota|credits?)|requires more credits|fewer max_tokens|fewer max tokens|can only afford|余额不足/i
-    ],
+    devMessage:
+      'A provider rejected the request over billing or quota (402/403): the account is out of balance, quota, or credits.',
+    // Quota wording (including Chinese "额度不足" and its rate-limit precedence) is owned by the shared
+    // classifier; duplicating the phrase list here left Doctor blind to the log lines the app classifies (#30757).
+    anchors: [(text) => PAYMENT_REQUIRED_STATUS.test(text) || isQuotaExhaustionMessage(text)],
     // A numbered reservation carries its own rule below; keep it out so Doctor counts one occurrence.
     exclude: [/you requested up to\s+\d+[\s\S]{0,120}?can only afford\s+\d+/i]
   },
