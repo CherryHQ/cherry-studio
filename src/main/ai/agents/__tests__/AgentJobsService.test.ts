@@ -1997,31 +1997,186 @@ describe('AgentJobsService', () => {
       expect(await service.pauseTask(doctorId, raw.id)).toBeNull()
       expect(service.resumeTask(doctorId, raw.id)).toBeNull()
       expect(await service.deleteTask(doctorId, raw.id)).toBe(false)
-      expect(() => application.get('DbService').withWriteTx((tx) => service.runTaskTx(tx, doctorId, raw.id))).toThrow(
-        AgentTaskDomainError
-      )
+      await expect(service.runTaskNow(raw.id, { agentId: doctorId })).rejects.toMatchObject({
+        code: 'TASK_NOT_FOUND'
+      })
       await expect(service.cancelTaskRun(doctorId, raw.id, 'any-run')).rejects.toMatchObject({
         code: 'TASK_NOT_FOUND'
       })
     })
 
-    it('runTaskTx records the queued agent_task_run row in the same transaction before any microtask runs', () => {
+    it('runTaskNow records the queued agent_task_run row transactionally and emits enqueue membership once', async () => {
       const hold = jobManager.pause('inspect immediate queued run')
+      const notifySpy = vi.spyOn(agentTaskService, 'notifyRunChange')
       try {
         const task = service.createTask(AGENT_ID, form)
-        const { runId } = application
-          .get('DbService')
-          .withWriteTx((tx) => service.runTaskTx(tx, AGENT_ID, task.id, { idempotencyKey: 'manual-key-1' }))
+        const { runId } = await service.runTaskNow(task.id, {
+          agentId: AGENT_ID,
+          idempotencyKey: 'manual-key-1',
+          runInTx: (enqueueTx) =>
+            application.get('DbService').withWriteTx((tx) => {
+              const result = enqueueTx(tx)
+              // Readable inside the same commit before JobManager.enqueueTx's post-commit microtask fires.
+              const row = tx.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, result.runId)).get()
+              expect(row).toMatchObject({ id: result.runId, taskId: task.id, status: 'queued', trigger: 'manual' })
+              return result
+            })
+        })
 
-        // Synchronously readable immediately after commit, before JobManager.enqueueTx microtask fires.
         const record = agentTaskService.getTaskRun(task.id, runId)
         expect(record).toMatchObject({ id: runId, taskId: task.id, status: 'queued' })
-        const row = dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.id, runId)).get()
-        expect(row?.trigger).toBe('manual')
-        service.afterTaskRunEnqueued(task.id, runId)
+
+        // Let JobManager.enqueueTx's post-commit microtask run and verify membership is published once.
+        await Promise.resolve()
+        await Promise.resolve()
+        const enqueueCalls = notifySpy.mock.calls.filter(
+          ([tId, rId, kind]) => tId === task.id && rId === runId && kind === 'membership'
+        )
+        expect(enqueueCalls).toHaveLength(1)
+      } finally {
+        notifySpy.mockRestore()
+        hold.dispose()
+      }
+    })
+
+    it('serializes runTaskNow with deleteTask so a concurrent run cannot enqueue during async deletion cleanup', async () => {
+      const hold = jobManager.pause('inspect jobs during delete/run race')
+      try {
+        const task = service.createTask(AGENT_ID, form)
+        let enteredDeleteCleanup!: () => void
+        let releaseDeleteCleanup!: () => void
+        const cleanupEntered = new Promise<void>((resolve) => {
+          enteredDeleteCleanup = resolve
+        })
+        const cleanupGate = new Promise<void>((resolve) => {
+          releaseDeleteCleanup = resolve
+        })
+
+        const lifecycle = application.get('AgentLifecycleService')
+        const origDelete = lifecycle.deleteTaskWithSessions.bind(lifecycle)
+        const deleteSpy = vi.spyOn(lifecycle, 'deleteTaskWithSessions').mockImplementationOnce(async (id, opts) => {
+          return origDelete(id, {
+            ...opts,
+            onAdmitted: async () => {
+              await opts?.onAdmitted?.()
+              enteredDeleteCleanup()
+              await cleanupGate
+            }
+          })
+        })
+
+        try {
+          const deletePromise = service.deleteTask(AGENT_ID, task.id)
+          await cleanupEntered
+
+          let runSettled = false
+          const runPromise = service.runTaskNow(task.id, { agentId: AGENT_ID }).finally(() => {
+            runSettled = true
+          })
+
+          // Yield microtasks: runTaskNow must remain blocked behind taskLocks while deletion is in flight.
+          await Promise.resolve()
+          await Promise.resolve()
+          expect(runSettled).toBe(false)
+          expect(jobService.list({ type: 'agent.task' })).toHaveLength(0)
+
+          releaseDeleteCleanup()
+          expect(await deletePromise).toBe(true)
+          await expect(runPromise).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' })
+          expect(jobService.list({ type: 'agent.task' })).toHaveLength(0)
+        } finally {
+          deleteSpy.mockRestore()
+        }
       } finally {
         hold.dispose()
       }
+    })
+
+    it('allows editing and pausing paused tasks of a disabled local agent while blocking create, resume, and run', async () => {
+      const localId = 'local-disabled-edit'
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: localId,
+          type: 'local',
+          name: 'Local Disabled Edit',
+          instructions: '',
+          orderKey: localId
+        })
+        .run()
+      application.get('DbService').withWriteTx((tx) =>
+        agentProviderService.setBindingTx(tx, localId, {
+          executableOverride: '/custom/acp',
+          enabled: true
+        })
+      )
+      const task = service.createTask(localId, { ...form, name: 'Local paused edit' })
+      agentService.updateAgent(localId, { localRuntime: { enabled: false } })
+      expect(agentTaskService.getTask(localId, task.id)?.status).toBe('paused')
+
+      const updated = service.updateTask(localId, task.id, {
+        name: 'Renamed while disabled',
+        prompt: 'Updated prompt',
+        trigger: { kind: 'interval', ms: 120_000 }
+      })
+      expect(updated).toMatchObject({
+        id: task.id,
+        name: 'Renamed while disabled',
+        prompt: 'Updated prompt',
+        status: 'paused'
+      })
+      expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
+
+      const paused = await service.pauseTask(localId, task.id, { strictState: true })
+      expect(paused?.status).toBe('paused')
+
+      expect(() => service.createTask(localId, { ...form, name: 'Blocked create' })).toThrowError(AgentTaskDomainError)
+      try {
+        service.resumeTask(localId, task.id, { strictState: true })
+        expect.unreachable('should reject resume on disabled local agent')
+      } catch (error) {
+        expect((error as AgentTaskDomainError).code).toBe('AGENT_DISABLED')
+      }
+      await expect(service.runTaskNow(task.id, { agentId: localId })).rejects.toMatchObject({
+        code: 'AGENT_DISABLED'
+      })
+    })
+
+    it('advances job_schedule.updatedAt on conversation unbind so stale expectedUpdatedAt rejects rebinding', () => {
+      const conversation = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Bound sticky convo',
+        workspace: { type: 'system' }
+      })
+      const task = service.createTask(AGENT_ID, {
+        ...form,
+        name: 'Sticky task',
+        reuseSession: true,
+        reuseSessionId: conversation.id
+      })
+      const preArchiveUpdatedAt = task.updatedAt
+
+      application.get('DbService').withWriteTx((tx) => {
+        agentSessionService.trashByIdsTx(tx, [conversation.id])
+      })
+      const afterUnbind = agentTaskService.getTask(AGENT_ID, task.id)!
+      expect(afterUnbind.reuseSessionId).toBeNull()
+      expect(afterUnbind.updatedAt).not.toBe(preArchiveUpdatedAt)
+
+      // Restore conversation (does not restore the binding); stale patch must still fail with STALE_REVISION.
+      dbh.db.update(agentSessionTable).set({ deletedAt: null }).where(eq(agentSessionTable.id, conversation.id)).run()
+      try {
+        service.updateTask(
+          AGENT_ID,
+          task.id,
+          { reuseSession: true, reuseSessionId: conversation.id },
+          { expectedUpdatedAt: preArchiveUpdatedAt }
+        )
+        expect.unreachable('stale expectedUpdatedAt should reject after conversation unbind')
+      } catch (error) {
+        expect((error as AgentTaskDomainError).code).toBe('STALE_REVISION')
+      }
+      expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBeNull()
     })
 
     it('cancelTaskRun cancels an active run and rejects missed, foreign, non-task, and terminal runs', async () => {
@@ -2030,7 +2185,7 @@ describe('AgentJobsService', () => {
         const task = service.createTask(AGENT_ID, form)
         const otherTask = service.createTask(AGENT_ID, { ...form, name: 'other-task' })
 
-        const { runId } = application.get('DbService').withWriteTx((tx) => service.runTaskTx(tx, AGENT_ID, task.id))
+        const { runId } = await service.runTaskNow(task.id, { agentId: AGENT_ID })
         const cancelled = await service.cancelTaskRun(AGENT_ID, task.id, runId, 'user stop')
         expect(cancelled).toEqual({ outcome: 'cancelled' })
         expect(agentTaskService.getTaskRun(task.id, runId).status).toBe('cancelled')
@@ -2041,7 +2196,7 @@ describe('AgentJobsService', () => {
         })
 
         // Foreign task's run -> RUN_NOT_FOUND
-        const otherRun = application.get('DbService').withWriteTx((tx) => service.runTaskTx(tx, AGENT_ID, otherTask.id))
+        const otherRun = await service.runTaskNow(otherTask.id, { agentId: AGENT_ID })
         await expect(service.cancelTaskRun(AGENT_ID, task.id, otherRun.runId)).rejects.toMatchObject({
           code: 'RUN_NOT_FOUND'
         })
@@ -2109,7 +2264,7 @@ describe('AgentJobsService', () => {
       )
       expect(renamed?.name).toBe('fresh-rename')
 
-      // Completed one-shot task rejects strict pause, strict resume, and runTaskTx with TASK_STATE_CONFLICT
+      // Completed one-shot task rejects strict pause, strict resume, and runTaskNow with TASK_STATE_CONFLICT
       const onceAt = Date.now() - 10_000
       const completed = service.createTask(AGENT_ID, {
         ...form,
@@ -2128,12 +2283,9 @@ describe('AgentJobsService', () => {
       } catch (error) {
         expect((error as AgentTaskDomainError).code).toBe('TASK_STATE_CONFLICT')
       }
-      try {
-        application.get('DbService').withWriteTx((tx) => service.runTaskTx(tx, AGENT_ID, completed.id))
-        expect.unreachable('should reject runTaskTx on completed task')
-      } catch (error) {
-        expect((error as AgentTaskDomainError).code).toBe('TASK_STATE_CONFLICT')
-      }
+      await expect(service.runTaskNow(completed.id, { agentId: AGENT_ID })).rejects.toMatchObject({
+        code: 'TASK_STATE_CONFLICT'
+      })
 
       // Missed task rejects strict pause and strict resume with TASK_STATE_CONFLICT
       const missed = service.createTask(AGENT_ID, {

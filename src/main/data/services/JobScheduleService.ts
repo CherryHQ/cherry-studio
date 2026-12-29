@@ -1,4 +1,5 @@
-import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -20,6 +21,7 @@ import {
 } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('JobScheduleService')
+const SQLITE_INARRAY_CHUNK = 500
 
 export interface JobScheduleListFilter {
   type?: string
@@ -297,6 +299,23 @@ export class JobScheduleService {
 
   setLastRun(id: string, lastRun: number): void {
     this.setLastRunTx(application.get('DbService').getDb(), id, lastRun)
+  }
+
+  /**
+   * Monotonically advance `updatedAt` (at least +1 ms) when an out-of-row relation projected
+   * onto a schedule changes (such as binding or unbinding a sticky conversation) so optimistic
+   * concurrency tokens detect the change even within the same millisecond.
+   */
+  touchUpdatedAtTx(tx: DbOrTx, ids: readonly string[], now = Date.now()): void {
+    const uniqueIds = [...new Set(ids)]
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      tx.update(jobScheduleTable)
+        .set({
+          updatedAt: sql`CASE WHEN ${jobScheduleTable.updatedAt} >= ${now} THEN ${jobScheduleTable.updatedAt} + 1 ELSE ${now} END`
+        })
+        .where(inArray(jobScheduleTable.id, idChunk))
+        .run()
+    }
   }
 
   // ---------------- Row → Entity ----------------

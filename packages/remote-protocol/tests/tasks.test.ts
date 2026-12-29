@@ -142,29 +142,51 @@ describe('Task public contract', () => {
     expect(create.safeParse({ ...baseCreate, channelIds: ['ch-1'] }).success).toBe(false)
     expect(create.safeParse({ ...baseCreate, extra: true }).success).toBe(false)
 
-    // Update requires at least one mutable field and rejects agentId/channelIds
-    const update = agentMethods['agent.tasks.update'].params
-    expect(update.safeParse({ taskId: 'task-1' }).success).toBe(false)
-    expect(update.safeParse({ taskId: 'task-1', expectedUpdatedAt: time }).success).toBe(false)
-    expect(update.safeParse({ taskId: 'task-1', expectedUpdatedAt: time, name: 'Renamed' }).success).toBe(true)
-    expect(update.safeParse({ taskId: 'task-1', timeoutMinutes: 0 }).success).toBe(true)
-    expect(update.safeParse({ taskId: 'task-1', name: 'Renamed', agentId: 'agent-1' }).success).toBe(false)
-    expect(update.safeParse({ taskId: 'task-1', name: 'Renamed', channelIds: [] }).success).toBe(false)
+    // All seven task mutations are command methods requiring commandId
+    for (const m of [
+      'agent.tasks.pause',
+      'agent.tasks.resume',
+      'agent.tasks.run',
+      'agent.tasks.runs.cancel',
+      'agent.tasks.create',
+      'agent.tasks.update',
+      'agent.tasks.delete'
+    ] as const) {
+      expect(agentMethods[m].kind).toBe('command')
+    }
 
-    // By-taskId execution controls reject client-supplied agentId
+    // Update requires commandId + at least one mutable field and rejects agentId/channelIds
+    const update = agentMethods['agent.tasks.update'].params
+    expect(update.safeParse({ taskId: 'task-1', name: 'Missing commandId' }).success).toBe(false)
+    expect(update.safeParse({ commandId: 'cmd-1', taskId: 'task-1' }).success).toBe(false)
+    expect(update.safeParse({ commandId: 'cmd-1', taskId: 'task-1', expectedUpdatedAt: time }).success).toBe(false)
+    expect(
+      update.safeParse({ commandId: 'cmd-1', taskId: 'task-1', expectedUpdatedAt: time, name: 'Renamed' }).success
+    ).toBe(true)
+    expect(update.safeParse({ commandId: 'cmd-1', taskId: 'task-1', timeoutMinutes: 0 }).success).toBe(true)
+    expect(
+      update.safeParse({ commandId: 'cmd-1', taskId: 'task-1', name: 'Renamed', agentId: 'agent-1' }).success
+    ).toBe(false)
+    expect(update.safeParse({ commandId: 'cmd-1', taskId: 'task-1', name: 'Renamed', channelIds: [] }).success).toBe(
+      false
+    )
+
+    // By-taskId execution controls require commandId and reject client-supplied agentId
     for (const [m, body] of [
-      ['agent.tasks.pause', { taskId: 'task-1' }],
-      ['agent.tasks.resume', { taskId: 'task-1' }],
+      ['agent.tasks.pause', { commandId: 'cmd-1', taskId: 'task-1' }],
+      ['agent.tasks.resume', { commandId: 'cmd-1', taskId: 'task-1' }],
       ['agent.tasks.run', { commandId: 'cmd-1', taskId: 'task-1' }],
       ['agent.tasks.runs.cancel', { commandId: 'cmd-1', taskId: 'task-1', runId: 'run-1' }],
       ['agent.tasks.delete', { commandId: 'cmd-1', taskId: 'task-1', deleteConversations: true }]
     ] as const) {
       expect(agentMethods[m].params.safeParse(body).success).toBe(true)
+      const { commandId: _, ...withoutCommandId } = body
+      expect(agentMethods[m].params.safeParse(withoutCommandId).success).toBe(false)
       expect(agentMethods[m].params.safeParse({ ...body, agentId: 'agent-1' }).success).toBe(false)
     }
   })
 
-  it('encodes canonical command identities for task command mutations independent of commandId', () => {
+  it('encodes canonical command identities for all task mutations independent of commandId', () => {
     const createA = encodeAgentCommand('agent.tasks.create', {
       commandId: 'cmd-a',
       agentId: 'agent-1',
@@ -194,6 +216,48 @@ describe('Task public contract', () => {
     })
     expect(Buffer.from(createA).equals(Buffer.from(createB))).toBe(true)
     expect(Buffer.from(createA).equals(Buffer.from(createC))).toBe(false)
+
+    // pause & resume canonical identities depend on taskId and ignore commandId
+    expect(
+      Buffer.from(encodeAgentCommand('agent.tasks.pause', { commandId: 'c1', taskId: 't1' })).equals(
+        Buffer.from(encodeAgentCommand('agent.tasks.pause', { commandId: 'c2', taskId: 't1' }))
+      )
+    ).toBe(true)
+    expect(
+      Buffer.from(encodeAgentCommand('agent.tasks.pause', { commandId: 'c1', taskId: 't1' })).equals(
+        Buffer.from(encodeAgentCommand('agent.tasks.pause', { commandId: 'c1', taskId: 't2' }))
+      )
+    ).toBe(false)
+    expect(
+      Buffer.from(encodeAgentCommand('agent.tasks.resume', { commandId: 'c1', taskId: 't1' })).equals(
+        Buffer.from(encodeAgentCommand('agent.tasks.resume', { commandId: 'c2', taskId: 't1' }))
+      )
+    ).toBe(true)
+
+    // update canonical identity includes expectedUpdatedAt and patch fields, independent of commandId & key order
+    const updateA = encodeAgentCommand('agent.tasks.update', {
+      commandId: 'c1',
+      taskId: 't1',
+      expectedUpdatedAt: time,
+      name: 'Renamed',
+      timeoutMinutes: 0
+    })
+    const updateB = encodeAgentCommand('agent.tasks.update', {
+      timeoutMinutes: 0,
+      name: 'Renamed',
+      expectedUpdatedAt: time,
+      taskId: 't1',
+      commandId: 'c2'
+    })
+    const updateDifferentPrecondition = encodeAgentCommand('agent.tasks.update', {
+      commandId: 'c1',
+      taskId: 't1',
+      expectedUpdatedAt: '2026-11-12T00:00:01.000Z',
+      name: 'Renamed',
+      timeoutMinutes: 0
+    })
+    expect(Buffer.from(updateA).equals(Buffer.from(updateB))).toBe(true)
+    expect(Buffer.from(updateA).equals(Buffer.from(updateDifferentPrecondition))).toBe(false)
 
     expect(
       Buffer.from(encodeAgentCommand('agent.tasks.run', { commandId: 'c1', taskId: 't1' })).equals(

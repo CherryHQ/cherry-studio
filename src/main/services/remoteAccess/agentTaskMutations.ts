@@ -160,49 +160,52 @@ function requireVisibleTask(taskId: string) {
 
 export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandlerMap<TaskMutationMethod> {
   return {
-    'agent.tasks.pause': async ({ taskId }) => {
-      const existing = requireVisibleTask(taskId)
-      try {
-        const paused = await application
-          .get('AgentJobsService')
-          .pauseTask(existing.agentId, taskId, { strictState: true })
-        ctx.access.requireAgent()
-        if (!paused) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-        return { task: getTask(paused.id) }
-      } catch (error) {
-        mapTaskMutationError(error)
-      }
-    },
-
-    'agent.tasks.resume': ({ taskId }) => {
-      const existing = requireVisibleTask(taskId)
-      try {
-        const resumed = application.get('AgentJobsService').resumeTask(existing.agentId, taskId, { strictState: true })
-        if (!resumed) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-        return { task: getTask(resumed.id) }
-      } catch (error) {
-        mapTaskMutationError(error)
-      }
-    },
-
-    'agent.tasks.run': async (params, auth) => {
-      let enqueued: { taskId: string; runId: string } | undefined
-      const { receipt, applied } = await ctx.applyCommand(auth, 'agent.tasks.run', params, undefined, (tx) => {
+    'agent.tasks.pause': async (params, auth) => {
+      const receipt = await ctx.command(auth, 'agent.tasks.pause', params, undefined, async () => {
         try {
-          const owner = agentTaskService.getTaskOwnerByIdTx(tx, params.taskId)
-          if (!owner) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-          const result = application.get('AgentJobsService').runTaskTx(tx, owner.agentId, params.taskId, {
-            idempotencyKey: `remote-task-run:${auth.deviceId}:${auth.grantId}:${params.commandId}`
-          })
-          enqueued = result
-          return { status: 'applied', result }
+          const existing = requireVisibleTask(params.taskId)
+          const paused = await application
+            .get('AgentJobsService')
+            .pauseTask(existing.agentId, params.taskId, { strictState: true })
+          if (!paused) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+          return { status: 'applied', result: { task: getTask(paused.id) } }
         } catch (error) {
           mapTaskMutationError(error)
         }
       })
-      if (applied && enqueued) {
-        application.get('AgentJobsService').afterTaskRunEnqueued(enqueued.taskId, enqueued.runId)
-      }
+      ctx.access.requireAgent()
+      return receipt
+    },
+
+    'agent.tasks.resume': async (params, auth) => {
+      const receipt = await ctx.command(auth, 'agent.tasks.resume', params, undefined, async () => {
+        try {
+          const existing = requireVisibleTask(params.taskId)
+          const resumed = application
+            .get('AgentJobsService')
+            .resumeTask(existing.agentId, params.taskId, { strictState: true })
+          if (!resumed) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+          return { status: 'applied', result: { task: getTask(resumed.id) } }
+        } catch (error) {
+          mapTaskMutationError(error)
+        }
+      })
+      ctx.access.requireAgent()
+      return receipt
+    },
+
+    'agent.tasks.run': async (params, auth) => {
+      const { receipt } = await application.get('AgentJobsService').runTaskNow(params.taskId, {
+        idempotencyKey: `remote-task-run:${auth.deviceId}:${auth.grantId}:${params.commandId}`,
+        runInTx: (enqueueTx) =>
+          ctx.applyCommand(auth, 'agent.tasks.run', params, undefined, (tx) => {
+            try {
+              return { status: 'applied', result: enqueueTx(tx) }
+            } catch (error) {
+              mapTaskMutationError(error)
+            }
+          })
+      })
       ctx.access.requireAgent()
       return receipt
     },
@@ -255,26 +258,30 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
       return receipt
     },
 
-    'agent.tasks.update': (params) => {
-      const existing = requireVisibleTask(params.taskId)
-      try {
-        const patch: AgentTaskPatch = {
-          ...(params.name !== undefined ? { name: params.name } : {}),
-          ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
-          ...(params.trigger !== undefined ? { trigger: toTimeTrigger(params.trigger) } : {}),
-          ...(params.workspace !== undefined ? { workspace: toWorkspaceSource(params.workspace) } : {}),
-          ...(params.timeoutMinutes !== undefined ? { timeoutMinutes: toTimeoutMinutes(params.timeoutMinutes) } : {}),
-          ...toUpdateReuse(params.reuse),
-          channelIds: undefined
+    'agent.tasks.update': async (params, auth) => {
+      const receipt = await ctx.command(auth, 'agent.tasks.update', params, undefined, async () => {
+        try {
+          const existing = requireVisibleTask(params.taskId)
+          const patch: AgentTaskPatch = {
+            ...(params.name !== undefined ? { name: params.name } : {}),
+            ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
+            ...(params.trigger !== undefined ? { trigger: toTimeTrigger(params.trigger) } : {}),
+            ...(params.workspace !== undefined ? { workspace: toWorkspaceSource(params.workspace) } : {}),
+            ...(params.timeoutMinutes !== undefined ? { timeoutMinutes: toTimeoutMinutes(params.timeoutMinutes) } : {}),
+            ...toUpdateReuse(params.reuse),
+            channelIds: undefined
+          }
+          const updated = application.get('AgentJobsService').updateTask(existing.agentId, params.taskId, patch, {
+            expectedUpdatedAt: params.expectedUpdatedAt
+          })
+          if (!updated) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
+          return { status: 'applied', result: { task: getTask(updated.id) } }
+        } catch (error) {
+          mapTaskMutationError(error)
         }
-        const updated = application.get('AgentJobsService').updateTask(existing.agentId, params.taskId, patch, {
-          expectedUpdatedAt: params.expectedUpdatedAt
-        })
-        if (!updated) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-        return { task: getTask(updated.id) }
-      } catch (error) {
-        mapTaskMutationError(error)
-      }
+      })
+      ctx.access.requireAgent()
+      return receipt
     },
 
     'agent.tasks.delete': async (params, auth) => {

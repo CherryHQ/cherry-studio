@@ -198,53 +198,60 @@ the filter and present unrelated sessions.
 
 ### Task mutations and execution controls
 
-Seven task mutation and execution-control methods are exposed under the existing
-Agent grant without adding a new `connection.hello` capability flag (matching
-read-only Task queries): `agent.tasks.pause`, `agent.tasks.resume`,
-`agent.tasks.run`, `agent.tasks.runs.cancel`, `agent.tasks.create`,
-`agent.tasks.update`, and `agent.tasks.delete`. All request schemas are strict
-(`z.strictObject`) and reject Desktop-private fields such as `channelIds` and
+Seven task mutation and execution-control methods are exposed as durable
+`commandId`-backed commands (`CommandReceipt`) under the existing Agent grant
+without adding a new `connection.hello` capability flag (matching read-only Task
+queries): `agent.tasks.pause`, `agent.tasks.resume`, `agent.tasks.run`,
+`agent.tasks.runs.cancel`, `agent.tasks.create`, `agent.tasks.update`, and
+`agent.tasks.delete`. All request schemas are strict (`z.strictObject`), require
+`commandId`, and reject Desktop-private fields such as `channelIds` and
 client-supplied `agentId` on by-`taskId` operations.
 
-- `agent.tasks.pause` and `agent.tasks.resume` accept `{ taskId }` and return
-  `{ task: TaskDetail }`. Both enforce strict scheduling state transitions
-  (`completed` and `missed` tasks fail with `CONFLICT`) and resolve task ownership
-  on Desktop.
-- `agent.tasks.run` is a durable `commandId`-backed command accepting
-  `{ commandId, taskId }`. Desktop atomically enqueues the manual run and records
-  its queued audit row in one transaction, returning the authoritative
-  `{ taskId, runId }` in the command receipt so an immediate `agent.tasks.runs.get`
-  read succeeds without racing.
-- `agent.tasks.runs.cancel` is a durable `commandId`-backed command accepting
-  `{ commandId, taskId, runId }`. Desktop verifies task visibility, run ownership,
-  and active job state before cancelling, returning `{ taskId, runId, disposition }`
-  (`cancelled` or `timed_out`) or `CONFLICT` when the run is no longer active.
-- `agent.tasks.create` is a durable `commandId`-backed command accepting
+- `agent.tasks.pause` and `agent.tasks.resume` accept `{ commandId, taskId }` and
+  settle receipts carrying `{ task: TaskDetail }`. Both enforce strict scheduling
+  state transitions (`completed` and `missed` tasks reject with `CONFLICT`) and
+  resolve task ownership on Desktop. Resuming requires an enabled local Agent
+  (`TARGET_UNAVAILABLE` when disabled); pausing remains allowed on disabled local
+  Agents.
+- `agent.tasks.run` accepts `{ commandId, taskId }`. Desktop enters the per-task
+  execution critical section shared with deletion and cancellation, atomically
+  enqueues the manual run and records its queued audit row in one transaction, and
+  returns the authoritative `{ taskId, runId }` in the command receipt so an
+  immediate `agent.tasks.runs.get` read succeeds without racing.
+- `agent.tasks.runs.cancel` accepts `{ commandId, taskId, runId }`. Desktop
+  verifies task visibility, run ownership, and active job state before cancelling,
+  returning `{ taskId, runId, disposition }` (`cancelled` or `timed_out`) or
+  `CONFLICT` when the run is no longer active.
+- `agent.tasks.create` accepts
   `{ commandId, agentId, name, prompt, trigger, workspace, timeoutMinutes?, reuse? }`
-  and returning `{ taskId }`. Inputs are bounded by `taskNameInputSchema` (trimmed,
+  and returns `{ taskId }`. Inputs are bounded by `taskNameInputSchema` (trimmed,
   1–200 UTF-16 units, no control characters or `__` prefix), `taskPromptInputSchema`
   (non-whitespace, 1–32,768 UTF-16 units), `taskTriggerInputSchema` (`cron`,
   `interval` with `1 <= ms <= 2_147_483_647`, or `once`), `workspaceSelectionSchema`,
   `taskTimeoutMinutesInputSchema`, and `taskReuseInputSchema` (`fresh` or `reuse`
   with optional nullable `sessionId`).
-- `agent.tasks.update` accepts `{ taskId, expectedUpdatedAt?, name?, prompt?, trigger?, workspace?, timeoutMinutes?, reuse? }`
-  with at least one mutable field and returns `{ task: TaskDetail }`. When
-  `expectedUpdatedAt` is supplied, Desktop rejects stale edits with `CONFLICT`.
-  Existing Desktop `channelIds` subscriptions are preserved untouched.
-- `agent.tasks.delete` is a durable `commandId`-backed command accepting
-  `{ commandId, taskId, deleteConversations? }` and returning
-  `{ taskId, deleted: true }`. Active runs are cancelled; setting
+- `agent.tasks.update` accepts
+  `{ commandId, taskId, expectedUpdatedAt?, name?, prompt?, trigger?, workspace?, timeoutMinutes?, reuse? }`
+  with at least one mutable field and settles receipts carrying
+  `{ task: TaskDetail }`. When `expectedUpdatedAt` is supplied, Desktop rejects
+  stale edits (including after a bound conversation is archived and unbound) with
+  `CONFLICT`. Existing Desktop `channelIds` subscriptions are preserved untouched,
+  and paused tasks owned by disabled local Agents remain editable without arming
+  execution.
+- `agent.tasks.delete` accepts `{ commandId, taskId, deleteConversations? }` and
+  returns `{ taskId, deleted: true }`. Active runs are cancelled; setting
   `deleteConversations: true` removes associated conversations or rejects with
   `CONFLICT` if a linked conversation is busy.
 
 `timeoutMinutes` accepts `0` (meaning no timeout) or `[1..10080]` minutes (capped at
 7 days); omission on `create` applies the host default and omission on `update`
-preserves the existing value. Command methods encode canonical payload identity
-independent of `commandId`, so retrying a `commandId` with altered parameters
-produces an idempotency conflict. No new `connection.hello` capability flag is
-added, matching read-only Task queries: older hosts return JSON-RPC
-`METHOD_NOT_FOUND` for unsupported methods while older v1 clients remain
-compatible without changes.
+preserves the existing value. All seven command methods encode canonical payload
+identity (including `expectedUpdatedAt` on `agent.tasks.update`) independent of
+`commandId`, so retrying a `commandId` with altered parameters produces an
+idempotency conflict while exact retries and `agent.commands.get` return the
+recorded durable receipt. No new `connection.hello` capability flag is added,
+matching read-only Task queries: older hosts return JSON-RPC `METHOD_NOT_FOUND`
+for unsupported methods while older v1 clients remain compatible without changes.
 
 ## Paged message summaries
 

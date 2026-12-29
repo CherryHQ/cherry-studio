@@ -299,7 +299,7 @@ export class AgentJobsService extends BaseService {
     patch: AgentTaskPatch,
     options?: { expectedUpdatedAt?: string }
   ): ScheduledTaskEntity | null {
-    const existing = this.getActiveTask(agentId, taskId, { requireEnabledLocalAgent: true })
+    const existing = this.getActiveTask(agentId, taskId)
     if (!existing) return null
     this.assertPromptNotReserved(patch.prompt)
     if (patch.channelIds !== undefined) {
@@ -405,9 +405,7 @@ export class AgentJobsService extends BaseService {
     taskId: string,
     options?: { strictState?: boolean }
   ): Promise<ScheduledTaskEntity | null> {
-    const existing = this.getActiveTask(agentId, taskId, {
-      requireEnabledLocalAgent: options?.strictState === true
-    })
+    const existing = this.getActiveTask(agentId, taskId)
     if (!existing) return null
     if (options?.strictState && (existing.status === 'completed' || existing.status === 'missed')) {
       throw new AgentTaskDomainError('TASK_STATE_CONFLICT', `Task in "${existing.status}" state cannot be paused`)
@@ -488,10 +486,38 @@ export class AgentJobsService extends BaseService {
   }
 
   /**
-   * Atomically enqueue a manual task run and insert its queued audit row in one transaction so an
-   * immediate `agent.tasks.runs.get` read never races `JobManager.enqueueTx`'s post-commit microtask.
+   * Serialized manual run-now contract sharing `taskLocks` with `deleteTask`, `runTask`, and
+   * `cancelTaskRun`. Enqueues the job and records its queued audit row in one transaction so an
+   * immediate `agent.tasks.runs.get` read never races `JobManager.enqueueTx`'s post-commit
+   * microtask, while leaving enqueue membership publication solely to `JobManager`'s observer.
+   *
+   * Callers composing durable command receipts pass `runInTx`, which receives the transactional
+   * enqueue callback and executes inside the per-task critical section.
    */
-  runTaskTx(
+  async runTaskNow<R = { runId: string; taskId: string }>(
+    taskId: string,
+    options: {
+      agentId?: string
+      idempotencyKey?: string
+      runInTx?: (enqueueTx: (tx: DbOrTx) => { runId: string; taskId: string }) => Promise<R> | R
+    } = {}
+  ): Promise<R> {
+    return this.taskLocks.runExclusive(taskId, async () => {
+      const enqueueTx = (tx: DbOrTx): { runId: string; taskId: string } => {
+        const resolvedAgentId = options.agentId ?? agentTaskService.getTaskOwnerByIdTx(tx, taskId)?.agentId
+        if (!resolvedAgentId) {
+          throw new AgentTaskDomainError('TASK_NOT_FOUND', `Task not found: ${taskId}`)
+        }
+        return this.runTaskTx(tx, resolvedAgentId, taskId, { idempotencyKey: options.idempotencyKey })
+      }
+      if (options.runInTx) {
+        return await options.runInTx(enqueueTx)
+      }
+      return application.get('DbService').withWriteTx(enqueueTx) as R
+    })
+  }
+
+  private runTaskTx(
     tx: DbOrTx,
     agentId: string,
     taskId: string,
@@ -551,10 +577,6 @@ export class AgentJobsService extends BaseService {
     const facts = agentTaskRunFactsFromJob(handle.snapshot, 'manual')
     if (facts) agentTaskRunService.recordQueuedTx(tx, facts)
     return { runId: handle.id, taskId }
-  }
-
-  afterTaskRunEnqueued(taskId: string, runId: string): void {
-    agentTaskService.notifyRunChange(taskId, runId, 'membership')
   }
 
   /** Run a scheduled agent task now (`ai.agent.task.run`). @returns whether the trigger fired (`false` = not found / not owned). */

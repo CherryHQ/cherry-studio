@@ -151,8 +151,8 @@ export const taskMethods = {
       sha256: digest
     })
   ),
-  'agent.tasks.pause': method(z.strictObject({ taskId: opaqueId }), z.looseObject({ task: taskDetailSchema })),
-  'agent.tasks.resume': method(z.strictObject({ taskId: opaqueId }), z.looseObject({ task: taskDetailSchema })),
+  'agent.tasks.pause': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId })),
+  'agent.tasks.resume': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId })),
   'agent.tasks.run': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId })),
   'agent.tasks.runs.cancel': commandMethod(z.strictObject({ ...commandBase, taskId: opaqueId, runId: opaqueId })),
   'agent.tasks.create': commandMethod(
@@ -167,9 +167,10 @@ export const taskMethods = {
       reuse: taskReuseInputSchema.optional()
     })
   ),
-  'agent.tasks.update': method(
+  'agent.tasks.update': commandMethod(
     z
       .strictObject({
+        ...commandBase,
         taskId: opaqueId,
         expectedUpdatedAt: timestamp.optional(),
         name: taskNameInputSchema.optional(),
@@ -188,8 +189,7 @@ export const taskMethods = {
           input.timeoutMinutes !== undefined ||
           input.reuse !== undefined,
         'At least one mutable task field must be provided'
-      ),
-    z.looseObject({ task: taskDetailSchema })
+      )
   ),
   'agent.tasks.delete': commandMethod(
     z.strictObject({

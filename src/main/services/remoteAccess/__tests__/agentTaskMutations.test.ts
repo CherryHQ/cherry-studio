@@ -349,7 +349,7 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     expect(missingWs).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
   })
 
-  it('updates tasks while preserving Desktop channel subscriptions and enforcing expectedUpdatedAt', async () => {
+  it('updates tasks with durable receipts, replay, IDEMPOTENCY_CONFLICT, channelIds preservation, and expectedUpdatedAt', async () => {
     dbh.db
       .insert(agentChannelTable)
       .values({
@@ -371,34 +371,105 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       channelIds: ['desktop-ch-1']
     })
 
-    // Stale expectedUpdatedAt is rejected with CONFLICT
-    const staleErr = await rpcError('agent.tasks.update', {
+    // Stale expectedUpdatedAt settles as a durable rejected receipt with CONFLICT
+    const staleCmdId = randomUUID()
+    const staleReceipt = await rpc('agent.tasks.update', {
+      commandId: staleCmdId,
       taskId: created.id,
       expectedUpdatedAt: '1970-01-01T00:00:00.000Z',
       name: 'Should fail'
     })
-    expect(staleErr.data).toMatchObject({ reason: 'CONFLICT' })
+    expect(staleReceipt).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+    expect(await rpc('agent.commands.get', { commandId: staleCmdId })).toEqual(staleReceipt)
 
-    // Valid update succeeds, preserves channelIds, and converts timeoutMinutes: 0 -> unlimited
-    const { task: updated } = await rpc('agent.tasks.update', {
+    // Valid update succeeds with durable receipt, preserves channelIds, and converts timeoutMinutes: 0 -> unlimited
+    const updateCmdId = randomUUID()
+    const updateParams = {
+      commandId: updateCmdId,
       taskId: created.id,
       expectedUpdatedAt: created.updatedAt,
       name: 'Updated remotely',
       prompt: 'New prompt',
       timeoutMinutes: 0,
-      reuse: { kind: 'reuse' }
-    })
-    expect(updated).toMatchObject({
+      reuse: { kind: 'reuse' as const }
+    }
+    const updateReceipt = await rpc('agent.tasks.update', updateParams)
+    expect(updateReceipt.status).toBe('applied')
+    expect((updateReceipt.result as { task: Record<string, unknown> }).task).toMatchObject({
       taskId: created.id,
       name: 'Updated remotely',
       timeoutMinutes: 0,
       reuse: { kind: 'reuse', sessionId: null }
     })
+
+    // Exact replay (even though expectedUpdatedAt is now behind the updated row) returns the original applied receipt
+    expect(await rpc('agent.tasks.update', updateParams)).toEqual(updateReceipt)
+    expect(await rpc('agent.commands.get', { commandId: updateCmdId })).toEqual(updateReceipt)
+
+    // Same commandId with altered expectedUpdatedAt or patch body throws IDEMPOTENCY_CONFLICT
+    expect(
+      (await rpcError('agent.tasks.update', { ...updateParams, expectedUpdatedAt: '2099-01-01T00:00:00.000Z' })).data
+    ).toMatchObject({ reason: 'IDEMPOTENCY_CONFLICT' })
+    expect((await rpcError('agent.tasks.update', { ...updateParams, name: 'Altered' })).data).toMatchObject({
+      reason: 'IDEMPOTENCY_CONFLICT'
+    })
+
     const subs = dbh.db.select().from(agentChannelTaskTable).where(eq(agentChannelTaskTable.taskId, created.id)).all()
     expect(subs).toEqual([{ channelId: 'desktop-ch-1', taskId: created.id }])
   })
 
-  it('pauses and resumes tasks and rejects completed or missed tasks with CONFLICT', async () => {
+  it('detects bound conversation unbinding via expectedUpdatedAt after archive and restore', async () => {
+    const convo = agentSessionService.create({
+      agentId: AGENT_ID,
+      name: 'Bound conversation',
+      workspace: { type: 'system' }
+    })
+    const task = agentJobs.createTask(AGENT_ID, {
+      name: 'Sticky remote task',
+      prompt: 'Reuse me',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { type: 'system' },
+      timeoutMinutes: 5,
+      reuseSession: true,
+      reuseSessionId: convo.id
+    })
+
+    const before = (await rpc('agent.tasks.get', { taskId: task.id })).task
+    expect(before.reuse).toEqual({ kind: 'reuse', sessionId: convo.id })
+
+    // Archiving unbinds the conversation and advances job_schedule.updatedAt
+    await lifecycle.archiveSessions([convo.id])
+    // Restoring the conversation leaves the task unbound
+    dbh.db.update(agentSessionTable).set({ deletedAt: null }).where(eq(agentSessionTable.id, convo.id)).run()
+
+    // Stale patch carrying pre-archive expectedUpdatedAt must reject instead of rebinding convo
+    const staleRebind = await rpc('agent.tasks.update', {
+      commandId: randomUUID(),
+      taskId: task.id,
+      expectedUpdatedAt: before.updatedAt,
+      reuse: { kind: 'reuse', sessionId: convo.id }
+    })
+    expect(staleRebind).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+    const after = (await rpc('agent.tasks.get', { taskId: task.id })).task
+    expect(after.reuse).toEqual({ kind: 'reuse', sessionId: null })
+    expect(after.updatedAt).not.toBe(before.updatedAt)
+
+    // Re-reading fresh updatedAt allows explicit rebind
+    const freshRebind = await rpc('agent.tasks.update', {
+      commandId: randomUUID(),
+      taskId: task.id,
+      expectedUpdatedAt: after.updatedAt,
+      reuse: { kind: 'reuse', sessionId: convo.id }
+    })
+    expect(freshRebind.status).toBe('applied')
+    expect((freshRebind.result as { task: { reuse: unknown } }).task.reuse).toEqual({
+      kind: 'reuse',
+      sessionId: convo.id
+    })
+  })
+
+  it('pauses and resumes tasks with durable receipts, replay, IDEMPOTENCY_CONFLICT, and strict state checks', async () => {
     const task = agentJobs.createTask(AGENT_ID, {
       name: 'Toggleable',
       prompt: 'Ping',
@@ -406,19 +477,46 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       workspace: { type: 'system' },
       timeoutMinutes: 5
     })
+    const otherTask = agentJobs.createTask(AGENT_ID, {
+      name: 'Other toggleable',
+      prompt: 'Pong',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { type: 'system' },
+      timeoutMinutes: 5
+    })
 
-    const paused = await rpc('agent.tasks.pause', { taskId: task.id })
-    expect(paused.task.status).toBe('paused')
+    const pauseCmdId = randomUUID()
+    const pauseReceipt = await rpc('agent.tasks.pause', { commandId: pauseCmdId, taskId: task.id })
+    expect(pauseReceipt.status).toBe('applied')
+    expect((pauseReceipt.result as { task: { status: string } }).task.status).toBe('paused')
     expect(scheduler.has(`schedule:${task.id}`)).toBe(false)
 
-    // Idempotent pause
-    expect((await rpc('agent.tasks.pause', { taskId: task.id })).task.status).toBe('paused')
+    // Exact replay + agent.commands.get reconciliation + IDEMPOTENCY_CONFLICT on different taskId
+    expect(await rpc('agent.tasks.pause', { commandId: pauseCmdId, taskId: task.id })).toEqual(pauseReceipt)
+    expect(await rpc('agent.commands.get', { commandId: pauseCmdId })).toEqual(pauseReceipt)
+    expect((await rpcError('agent.tasks.pause', { commandId: pauseCmdId, taskId: otherTask.id })).data).toMatchObject({
+      reason: 'IDEMPOTENCY_CONFLICT'
+    })
 
-    const resumed = await rpc('agent.tasks.resume', { taskId: task.id })
-    expect(resumed.task.status).toBe('active')
+    // Idempotent pause with a new commandId
+    const secondPause = await rpc('agent.tasks.pause', { commandId: randomUUID(), taskId: task.id })
+    expect(secondPause.status).toBe('applied')
+    expect((secondPause.result as { task: { status: string } }).task.status).toBe('paused')
+
+    const resumeCmdId = randomUUID()
+    const resumeReceipt = await rpc('agent.tasks.resume', { commandId: resumeCmdId, taskId: task.id })
+    expect(resumeReceipt.status).toBe('applied')
+    expect((resumeReceipt.result as { task: { status: string } }).task.status).toBe('active')
     expect(scheduler.has(`schedule:${task.id}`)).toBe(true)
 
-    // Completed one-shot rejects pause and resume with CONFLICT
+    // Exact replay + agent.commands.get + IDEMPOTENCY_CONFLICT on resume
+    expect(await rpc('agent.tasks.resume', { commandId: resumeCmdId, taskId: task.id })).toEqual(resumeReceipt)
+    expect(await rpc('agent.commands.get', { commandId: resumeCmdId })).toEqual(resumeReceipt)
+    expect((await rpcError('agent.tasks.resume', { commandId: resumeCmdId, taskId: otherTask.id })).data).toMatchObject(
+      { reason: 'IDEMPOTENCY_CONFLICT' }
+    )
+
+    // Completed one-shot rejects pause and resume with durable CONFLICT receipts
     const onceAt = Date.now() - 5000
     const completed = agentJobs.createTask(AGENT_ID, {
       name: 'Spent',
@@ -428,12 +526,19 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       timeoutMinutes: 5
     })
     jobScheduleService.markFired(completed.id, onceAt + 1000, null)
-    expect((await rpcError('agent.tasks.pause', { taskId: completed.id })).data).toMatchObject({ reason: 'CONFLICT' })
-    expect((await rpcError('agent.tasks.resume', { taskId: completed.id })).data).toMatchObject({ reason: 'CONFLICT' })
+    expect(await rpc('agent.tasks.pause', { commandId: randomUUID(), taskId: completed.id })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT' }
+    })
+    expect(await rpc('agent.tasks.resume', { commandId: randomUUID(), taskId: completed.id })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT' }
+    })
   })
 
-  it('runs a task atomically so immediate runs.get succeeds, and cancels active runs with ownership guards', async () => {
+  it('runs a task atomically with single enqueue notification, serializes against deletion, and cancels active runs', async () => {
     const hold = jobManager.pause('keep manual run queued')
+    const notifySpy = vi.spyOn(agentTaskService, 'notifyRunChange')
     try {
       const task = agentJobs.createTask(AGENT_ID, {
         name: 'Runnable',
@@ -458,6 +563,13 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       // Immediate runs.get succeeds with zero race
       const { run } = await rpc('agent.tasks.runs.get', { taskId: task.id, runId })
       expect(run).toMatchObject({ runId, taskId: task.id, status: 'queued' })
+
+      // Flush post-commit microtask and confirm enqueue membership was published once (not duplicated)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(
+        notifySpy.mock.calls.filter(([tId, rId, kind]) => tId === task.id && rId === runId && kind === 'membership')
+      ).toHaveLength(1)
 
       // Replay returns same receipt without enqueueing a second job
       expect(await rpc('agent.tasks.run', { commandId: runCmdId, taskId: task.id })).toEqual(runReceipt)
@@ -521,7 +633,55 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
         runId
       })
       expect(terminalCancel).toMatchObject({ status: 'rejected', error: { reason: 'CONFLICT' } })
+
+      // Remote agent.tasks.run issued during desktop deleteTask async cleanup must serialize and never leak a job
+      const raceTask = agentJobs.createTask(AGENT_ID, {
+        name: 'Delete-run race task',
+        prompt: 'Do not leak',
+        trigger: { kind: 'interval', ms: 60_000 },
+        workspace: { type: 'system' },
+        timeoutMinutes: 5
+      })
+      const linkedSession = agentSessionService.create({
+        agentId: AGENT_ID,
+        name: 'Race conversation',
+        workspace: { type: 'system' }
+      })
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, raceTask.id, linkedSession.id))
+
+      let enteredClose!: () => void
+      let releaseClose!: () => void
+      const closeEntered = new Promise<void>((resolve) => {
+        enteredClose = resolve
+      })
+      const closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve
+      })
+      const runtimeSvc = application.get('AgentSessionRuntimeService')
+      const closeSpy = vi.spyOn(runtimeSvc, 'closeSessionForArchive').mockImplementationOnce(async () => {
+        enteredClose()
+        await closeGate
+      })
+      try {
+        const deletePromise = agentJobs.deleteTask(AGENT_ID, raceTask.id, { deleteConversations: true })
+        await closeEntered
+
+        const remoteRunPromise = rpc('agent.tasks.run', { commandId: randomUUID(), taskId: raceTask.id })
+        // Give the WS frame time to reach agentTaskMutations and queue behind taskLocks
+        await new Promise((resolve) => setTimeout(resolve, 25))
+        expect(jobService.list({ scheduleId: raceTask.id })).toHaveLength(0)
+
+        releaseClose()
+        expect(await deletePromise).toBe(true)
+        expect(await remoteRunPromise).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
+        expect(jobService.list({ scheduleId: raceTask.id })).toHaveLength(0)
+        // Confirm no orphaned unattributed pending agent.task job escaped schedule deletion
+        expect(jobService.list({ type: 'agent.task', status: ['pending', 'delayed', 'running'] })).toHaveLength(0)
+      } finally {
+        closeSpy.mockRestore()
+      }
     } finally {
+      notifySpy.mockRestore()
       hold.dispose()
     }
   })
@@ -579,7 +739,7 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     ).toEqual(deletedReceipt)
   })
 
-  it('rejects hidden doctor agents, disabled local agents, and revoked grants', async () => {
+  it('rejects hidden doctor agents, scopes disabled local-agent guards to execution, and enforces revoked grants', async () => {
     const doctorId = 'doctor-hidden'
     seedAgent(doctorId, { configuration: { builtin_role: BUILTIN_AGENT_ROLE.DOCTOR } })
     const doctorTask = jobScheduleService.create({
@@ -599,16 +759,19 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       workspace: { kind: 'system' }
     })
     expect(createDoctor).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
-    expect((await rpcError('agent.tasks.pause', { taskId: doctorTask.id })).data).toMatchObject({ reason: 'NOT_FOUND' })
-    expect((await rpcError('agent.tasks.update', { taskId: doctorTask.id, name: 'x' })).data).toMatchObject({
-      reason: 'NOT_FOUND'
+    expect(await rpc('agent.tasks.pause', { commandId: randomUUID(), taskId: doctorTask.id })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'NOT_FOUND' }
     })
+    expect(
+      await rpc('agent.tasks.update', { commandId: randomUUID(), taskId: doctorTask.id, name: 'x' })
+    ).toMatchObject({ status: 'rejected', error: { reason: 'NOT_FOUND' } })
     expect(await rpc('agent.tasks.run', { commandId: randomUUID(), taskId: doctorTask.id })).toMatchObject({
       status: 'rejected',
       error: { reason: 'NOT_FOUND' }
     })
 
-    // Disabled local agent -> TARGET_UNAVAILABLE across create, update, pause, resume, run
+    // Disabled local agent allows editing & pausing existing paused tasks, while blocking create, resume, and run
     const localId = 'local-disabled'
     seedLocalAgent(localId, true)
     const localTask = agentJobs.createTask(localId, {
@@ -620,6 +783,24 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     })
     agentService.updateAgent(localId, { localRuntime: { enabled: false } })
 
+    const disabledEdit = await rpc('agent.tasks.update', {
+      commandId: randomUUID(),
+      taskId: localTask.id,
+      name: 'Edited while disabled',
+      prompt: 'Updated prompt'
+    })
+    expect(disabledEdit.status).toBe('applied')
+    expect((disabledEdit.result as { task: Record<string, unknown> }).task).toMatchObject({
+      taskId: localTask.id,
+      name: 'Edited while disabled',
+      status: 'paused'
+    })
+    expect(scheduler.has(`schedule:${localTask.id}`)).toBe(false)
+
+    const disabledPause = await rpc('agent.tasks.pause', { commandId: randomUUID(), taskId: localTask.id })
+    expect(disabledPause.status).toBe('applied')
+    expect((disabledPause.result as { task: { status: string } }).task.status).toBe('paused')
+
     expect(
       await rpc('agent.tasks.create', {
         commandId: randomUUID(),
@@ -630,14 +811,9 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
         workspace: { kind: 'system' }
       })
     ).toMatchObject({ status: 'rejected', error: { reason: 'TARGET_UNAVAILABLE' } })
-    expect((await rpcError('agent.tasks.update', { taskId: localTask.id, name: 'Edited' })).data).toMatchObject({
-      reason: 'TARGET_UNAVAILABLE'
-    })
-    expect((await rpcError('agent.tasks.pause', { taskId: localTask.id })).data).toMatchObject({
-      reason: 'TARGET_UNAVAILABLE'
-    })
-    expect((await rpcError('agent.tasks.resume', { taskId: localTask.id })).data).toMatchObject({
-      reason: 'TARGET_UNAVAILABLE'
+    expect(await rpc('agent.tasks.resume', { commandId: randomUUID(), taskId: localTask.id })).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'TARGET_UNAVAILABLE' }
     })
     expect(await rpc('agent.tasks.run', { commandId: randomUUID(), taskId: localTask.id })).toMatchObject({
       status: 'rejected',
@@ -659,7 +835,9 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       return result
     })
     try {
-      expect((await rpcError('agent.tasks.pause', { taskId: midFlightTask.id })).data).toMatchObject({
+      expect(
+        (await rpcError('agent.tasks.pause', { commandId: randomUUID(), taskId: midFlightTask.id })).data
+      ).toMatchObject({
         reason: 'GRANT_REVOKED'
       })
     } finally {
@@ -667,7 +845,9 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     }
 
     // Revoked grant rejects subsequent mutations with GRANT_REVOKED
-    expect((await rpcError('agent.tasks.pause', { taskId: midFlightTask.id })).data).toMatchObject({
+    expect(
+      (await rpcError('agent.tasks.pause', { commandId: randomUUID(), taskId: midFlightTask.id })).data
+    ).toMatchObject({
       reason: 'GRANT_REVOKED'
     })
     expect(
