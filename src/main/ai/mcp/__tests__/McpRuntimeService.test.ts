@@ -520,7 +520,7 @@ describe('McpRuntimeService connection ownership', () => {
     getByIdMock.mockReturnValue({ ...server, type: 'stdio', dxtPath: '/packages/second' })
     response.resolve([])
     await expect(pending).rejects.toThrow('MCP skill request was invalidated')
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     await service.stopServer(server.id)
   })
 
@@ -1582,7 +1582,7 @@ describe('McpRuntimeService connect retry gate', () => {
     const create = vi.spyOn(service as any, 'createConnection').mockRejectedValueOnce(rejected)
 
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
     expect(create).toHaveBeenCalledTimes(1)
 
@@ -1629,7 +1629,7 @@ describe('McpRuntimeService connect retry gate', () => {
 
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     // `restartServer` clears connectFailures and tries once more, still non-interactively.
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
@@ -1895,11 +1895,11 @@ describe('McpRuntimeService connect retry gate', () => {
       close: async () => {}
     })
 
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     expect(create).not.toHaveBeenCalled()
 
     await service.listTools(server.id)
-    await expect(service.getServerVersion(server.id, false)).resolves.toBe('2.0.0')
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBe('2.0.0')
     expect(create).toHaveBeenCalledTimes(1)
   })
 

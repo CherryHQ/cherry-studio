@@ -139,6 +139,14 @@ re-export chains, imported class maps, unknown function results, or runtime muta
 It cannot decide whether an ancestor's inset is intentional. It reports without an automatic fix:
 class movement can affect nested layouts, virtual lists, and scroll anchoring.
 
+The `no-viewport-overflow-hide` rule prevents desynchronizing Radix custom scrollbars from
+viewport scrollability. It rejects hiding overflow (`overflow-hidden`, `overflow-clip`,
+`overflow-y-hidden`, `overflow-x-hidden`, or equivalent inline styles) on an active scroll axis of
+`ScrollArea`, `SettingsContentColumn`, or virtual list wrappers, and rejects CSS slot overrides
+that hide `[data-slot="scroll-area-scrollbar"]` or hide overflow on `[data-slot="scroll-area-viewport"]`.
+Pass `orientation="none"` (or narrow `orientation` to the active scroll axis) so Radix unmounts
+inactive scrollbars and sets viewport overflow atomically.
+
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
@@ -223,3 +231,22 @@ Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SD
 - `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
 
 Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.
+
+## MCP catalog warming boundary
+
+`mcp-warm-boundary.mjs` prevents AI runtime and tool-resolution paths from awaiting `McpCatalogService.warmToolsCache()` directly (upstream MCP connect timeout floor is 180 s):
+
+- `mcp-warm/no-direct-warm-tools-cache` rejects `.warmToolsCache(...)` calls across production `src/main/ai/**` modules outside `McpCatalogService.ts` and the audited bounded warmers (`agentMcpServers.ts`, `claudeCode/mcpCatalog.ts`, `resolveAssistantMcpTools.ts`). Use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-warm-boundary.test.ts` to verify the rule fixtures.
+
+## MCP runtime and catalog contract boundaries
+
+`mcp-contract-boundary.mjs` enforces four MCP safety invariants across Main and Pi runtime adapters:
+
+- `mcp-contract/no-connecting-mcp-in-hot-path` rejects connecting MCP queries (`getServerCapabilities`, `getServerVersion`, and `application.get('McpRuntimeService').listTools`) in `src/main/ai/runtime/**`, `src/main/ai/toolApproval/**`, and `src/main/ai/tools/**`; use cache-only `McpCatalogService.listTools` or `getConnectedServerCapabilities` instead.
+- `mcp-contract/no-raw-mcp-tools-cache` rejects direct `CacheService` access to `mcp.tools.*` keys outside `McpCatalogService.ts` so `audience` and `includeDisabled` filtering cannot be bypassed.
+- `mcp-contract/require-call-tool-timeout` requires MCP SDK `client.callTool(...)` forwarding calls in `src/main/ai/**` and `packages/agent-runtime-pi/src/**` to pass an explicit `timeout` option (e.g. `MCP_FORWARDING_TIMEOUT_MS`) instead of relying on the SDK's silent 60 s default.
+- `mcp-contract/no-discarded-mcp-subscription` rejects discarded return values from `onToolsCacheUpdated`, `onCatalogChanged`, and `onResourceUpdated` across production Main modules so listener `Disposable` handles are stored or registered for teardown.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-contract-boundary.test.ts` to verify the rule fixtures.

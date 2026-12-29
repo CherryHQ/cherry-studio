@@ -45,6 +45,7 @@
   "changes.scope.branch": "Изменения",
   "changes.scope.commit": "Коммит",
   "changes.scope.commits": "Коммиты",
+  "changes.scope.compare_branch": "Сравнить ветку",
   "changes.scope.latest_turn": "Последний шаг",
   "changes.scope.no_commits": "Коммиты не найдены",
   "changes.scope.no_turns": "Снимков шагов пока нет",

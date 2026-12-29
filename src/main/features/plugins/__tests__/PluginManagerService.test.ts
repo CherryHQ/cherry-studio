@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 
 import { application } from '@application'
 import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
@@ -34,7 +35,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { prepareOfficialServer } from '../package/official/runtime'
-import { catalogUrl } from '../package/official/trust'
+import { approvalsUrl, catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -127,6 +128,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
   let sharedCache: Map<string, unknown>
+  let deniedAccess: Record<string, string[]>
   let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
@@ -136,6 +138,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
     persistStore = {}
     sharedCache = new Map()
+    deniedAccess = {}
     volatileCache = new Map()
     catalogServiceOverride = null
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
@@ -195,11 +198,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
+            if (key === 'plugin.official.denied_access') return deniedAccess
             if (key === 'agent.skills.external_export.enabled') return false
 
             return undefined
           },
-          set: vi.fn()
+          set: (key: string, value: Record<string, string[]>) => {
+            if (key === 'plugin.official.denied_access') deniedAccess = value
+          }
         }
       }
       return container.get(name)
@@ -281,11 +287,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
     const target = { pluginId: id, version: '1.1.0' }
     expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
     expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview
     const consent = { previewId, capabilityDigest }
@@ -307,6 +313,91 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
   })
 
+  it('offers only the newest compatible update and binds the consent to a still-installed base and unchanged grants', async () => {
+    const { id, client, fetch, publish, releases } = await officialFixture({
+      server: 'throw new Error("preview cannot execute code")',
+      access: (version) => (version === '1.0.0' ? ['agent.context.provide'] : ['agent.sessions.create'])
+    })
+    releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
+    await publish(2)
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    const sender = { senderId: 'first' } as const
+    const other = { senderId: 'second' } as const
+    const list = () => pluginHandlers['plugin.official.list'](undefined, sender)
+    const target = { pluginId: id, version: '1.1.0' }
+    const base = { version: '1.0.0', digest: first.digest }
+    fetch.mockClear()
+    expect(await list()).toEqual([{ ...target, base, tarballLength: releases[1].tarballLength }])
+    await expect(pluginHandlers['plugin.official.preview'](target, sender)).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.official.preview_update'](
+        { ...target, base: { ...base, digest: 'a'.repeat(128) } },
+        sender
+      )
+    ).rejects.toThrow()
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    const preview = (window = sender as { senderId: string }) =>
+      pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
+    const confirm = (
+      { previewId, capabilityDigest }: { previewId: string; capabilityDigest: string },
+      accept = true,
+      window = sender as { senderId: string }
+    ) =>
+      pluginHandlers['plugin.official.confirm_update'](
+        { previewId, capabilityDigest, acceptAdditionalAccess: accept },
+        window
+      )
+    const cancelled = await preview()
+    expect(cancelled.update).toEqual({
+      base,
+      added: ['agent.sessions.create'],
+      removed: ['agent.context.provide'],
+      timing: 'disabled'
+    })
+    await expect(
+      pluginHandlers['plugin.official.confirm'](
+        { previewId: cancelled.previewId, capabilityDigest: cancelled.capabilityDigest },
+        sender
+      )
+    ).rejects.toThrow()
+    await expect(confirm(cancelled, true, other)).rejects.toThrow()
+    await pluginHandlers['plugin.official.cancel']({ previewId: cancelled.previewId }, sender)
+    await expect(confirm(cancelled)).rejects.toThrow()
+    const declined = await preview()
+    await expect(confirm(declined, false)).rejects.toThrow()
+    await expect(confirm(declined)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    const stale = await preview()
+    deniedAccess[id] = ['agent.context.provide']
+    await expect(confirm(stale)).rejects.toThrow('access')
+    expect(pluginInstallationService.getById(id)?.digest).toBe(first.digest)
+    deniedAccess[id] = []
+    const [one, two] = await Promise.all([preview(), preview(other)])
+    const results = await Promise.allSettled([confirm(one), confirm(two, true, other)])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await list()).toEqual([])
+    expect(prepare).not.toHaveBeenCalled()
+    await manager.uninstall(id)
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('invalidates outstanding update consent on uninstall even if the same release is reinstalled', async () => {
+    const { id, preview, confirm } = await officialInstall()
+    await confirm()
+    const base = { version: preview.version, digest: preview.digest }
+    const old = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.uninstall(id)
+    const fresh = await manager.previewOfficialInstall(id, base.version, 'first')
+    await manager.confirmOfficialInstall(fresh.previewId, 'first', fresh.capabilityDigest)
+    await expect(manager.confirmOfficialInstall(old.previewId, 'first', old.capabilityDigest, true)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
   it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
     const prepare = vi.fn(async () => ({ publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
@@ -316,7 +407,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     fetch.mockClear()
     await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
     await manager.setEnabled(id, false)
 
     clock.mockReturnValue(later + 2 * 3600_000)
@@ -326,9 +417,45 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
   })
 
+  it.each([true, false])(
+    'checks the protected hook against the manifest (declared: %s) and current grants on every call',
+    async (declared) => {
+      const { id, client } = await officialFixture({
+        access: () => (declared ? [agentContextProviderHook.id] : []),
+        server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+        export default defineServerPlugin({id:'cherry.github',version:'1.0.0',hooks:[{id:agentContextProviderHook.id,onError:'pass'}],
+          setup(ctx) {
+            ctx.hooks.tap(agentContextProviderHook, async ({workspacePath})=>({id:'rep',content:workspacePath}))
+          }
+        })
+      `
+      })
+      manager.configureOfficialPlugins(client(), prepareOfficialServer)
+      await manager.refreshOfficialCatalog()
+      const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+      await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+      const collect = () => registry.collect(agentContextProviderHook, { workspacePath: tempRoot })
+      if (!declared) {
+        await expect(manager.setEnabled(id, true)).rejects.toThrow('declare')
+        expect(await collect()).toEqual([])
+        return
+      }
+      deniedAccess[id] = [agentContextProviderHook.id]
+      await manager.setEnabled(id, true)
+      expect(await collect()).toEqual([])
+      deniedAccess[id] = []
+      expect(await collect()).toEqual([{ id: 'rep', content: tempRoot }])
+      deniedAccess[id] = [agentContextProviderHook.id]
+      expect(await collect()).toEqual([])
+      await manager.setEnabled(id, false)
+    }
+  )
+
   it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id } = await officialFixture({
+    const { client, id, approve, releases } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -342,10 +469,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         } })
       `
     })
-    let approval: { pluginId: string; digest: string } | undefined
-    manager.configureOfficialPlugins(client(), (pkg, signal, generation) =>
-      prepareOfficialServer(pkg, signal, generation, approval)
-    )
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     expect(preview.hostAccess).toContain('ui.worker')
@@ -360,13 +484,21 @@ describe('PluginManagerService (SQLite integration)', () => {
         logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
       }
     })
-    const grant = { pluginId: id, digest: preview.digest }
-    for (approval of [
+    const grant = {
+      pluginId: id,
+      version: preview.version,
+      integrity: releases[0].integrity,
+      worker: true,
+      live: false
+    }
+    for (const approval of [
       undefined,
-      { ...grant, digest: 'b'.repeat(128) },
+      { ...grant, integrity: releases[1].integrity },
       { ...grant, pluginId: 'cherry.other' },
       grant
     ]) {
+      await approve(1, approval ? [approval] : [])
+      await manager.refreshOfficialCatalog()
       const { generation } = await manager.setEnabled(id, true)
       const manifest = await manager.readUiManifest(id)
       expect(manifest).toMatchObject({
@@ -393,9 +525,35 @@ describe('PluginManagerService (SQLite integration)', () => {
           workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
         })
         expect(reading.viewProps?.summary).toEqual({ items: [42] })
+        const setAccess = (allowed: boolean, key = 'ui.worker') =>
+          pluginHandlers['plugin.official.set_access'](
+            { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
+            { senderId: 'first' }
+          )
+        await expect(setAccess(true, 'workspace.register')).rejects.toThrow('declared')
+        await setAccess(false)
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
+        expect(broadcastSpy).toHaveBeenCalledWith('plugin.surface.reset', {
+          pluginId: id,
+          generation,
+          documentsOnly: true
+        })
+        await setAccess(true)
+        expect(await manager.readUiManifest(id)).toHaveProperty('workers.summary')
+        await approve(1, [])
+        await manager.refreshOfficialCatalog()
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
       } else {
         expect(manifest).not.toHaveProperty('workers.summary')
         expect(reading.viewProps).toBeUndefined()
+        if (!approval) {
+          await approve(1, [grant])
+          await manager.refreshOfficialCatalog()
+          expect(await manager.readUiManifest(id)).toMatchObject({
+            generation,
+            workers: { summary: { id: 'list', source: worker } }
+          })
+        }
       }
       await manager.setEnabled(id, false)
       expect(await manager.readUiManifest(id)).toBeNull()
@@ -825,8 +983,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     const { id } = fixture
     await fixture.confirm()
     if (enabled) await manager.setEnabled(id, true)
-    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first')
-    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest)
+    const base = { version: fixture.preview.version, digest: fixture.preview.digest }
+    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest, false)
     const root = application.getPath('feature.plugins.packages', id)
     const file = path.join(root, 'pending.json')
     const restart = async (prepare: PrepareOfficialPlugin) => {
@@ -838,6 +997,185 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
     return { ...fixture, root, file, update, restart }
   }
+
+  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer) {
+    const fixture = await officialFixture({
+      server: (version) => `
+        import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'${version}', setup(ctx) {
+          ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
+        } })
+      `
+    })
+    const { client, id, approve, releases } = fixture
+    const entries = releases.map(({ pluginId, version, integrity }) => ({
+      pluginId,
+      version,
+      integrity,
+      worker: false,
+      live: true
+    }))
+    await approve(1, entries)
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    await manager.setEnabled(id, true)
+    const base = { version: first.version, digest: first.digest }
+    const preview = (version = '1.1.0', expected = base) =>
+      manager.previewOfficialInstall(id, version, 'first', { base: expected })
+    const confirm = (item: Awaited<ReturnType<typeof preview>>) =>
+      manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
+    const retry = () =>
+      pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
+    return { ...fixture, entries, preview, confirm, retry }
+  }
+
+  it('waits for a managed operation, rechecks on retry and retires each previous generation before publication', async () => {
+    const { id, preview, confirm, retry } = await liveUpdate()
+    const call = (generation: number) =>
+      pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, generation, path: ['release'], input: undefined },
+        { senderId: 'first' }
+      )
+    expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    const update = await preview()
+    expect(update.update?.timing).toBe('live')
+    const running = Promise.withResolvers<void>()
+    const task = registry.runPluginOperation(id, async ({ signal }) => {
+      await running.promise
+      signal.throwIfAborted()
+    })
+    try {
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
+      expect((await manager.getCatalogItem(id))?.official?.pending).toMatchObject({ version: '1.1.0', timing: 'busy' })
+      expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    } finally {
+      running.resolve()
+      await task
+    }
+    expect(await retry()).toMatchObject({ version: '1.1.0', runtimeState: 'active', generation: 2 })
+    expect(await call(1)).toMatchObject({ ok: false, error: { outcome: 'not-dispatched' } })
+    expect(await call(2)).toEqual({ ok: true, data: '1.1.0' })
+    await expect(retry()).rejects.toThrow()
+    const third = await preview('1.2.0', { version: update.version, digest: update.digest })
+    expect(await confirm(third)).toMatchObject({ version: '1.2.0', runtimeState: 'active', generation: 3 })
+    expect(await call(2)).toMatchObject({ ok: false })
+    expect(await call(3)).toEqual({ ok: true, data: '1.2.0' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it.each([0, 1])(
+    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
+    async (index) => {
+      const { id, approve, entries, preview, confirm } = await liveUpdate()
+      const update = await preview()
+      await approve(
+        1,
+        entries.filter((_, i) => i !== index)
+      )
+      await manager.refreshOfficialCatalog()
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
+      await manager.setEnabled(id, false)
+      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await manager.setEnabled(id, false)
+    }
+  )
+
+  it('admits an approved disabled update on its first explicit enable in the same process', async () => {
+    const { id, update } = await approvedUpdate(false)
+    expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it('closes dispatch on failed live cleanup, preserving the approval for a clean process', async () => {
+    const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('cleanup failed'))
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose, switchState: () => 'live' as const }))
+    const { id, preview, confirm } = await liveUpdate(prepare)
+    await expect(confirm(await preview())).rejects.toThrow('cleanup failed')
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    await manager.setEnabled(id, false)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
+    const { id, approve, preview, confirm, client } = await liveUpdate()
+    await approve(1, [])
+    await manager.refreshOfficialCatalog()
+    const before = await preview()
+    expect(before.update?.timing).toBe('restart')
+    await confirm(before)
+    const read = async () => {
+      const { generation } = registry.getRuntime(id)
+      return pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, path: ['release'], generation, input: undefined },
+        { senderId: 'first' }
+      )
+    }
+    expect(await read()).toMatchObject({ ok: true, data: '1.0.0' })
+    await manager._doStop()
+    BaseService.resetInstances()
+    manager = new PluginManagerService()
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager._doInit()
+    try {
+      expect(await read()).toMatchObject({ ok: true, data: '1.1.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('never publishes a candidate that failed the installation commit or retries it in the same process', async () => {
+    const publish = vi.fn()
+    const { id, preview, confirm } = await liveUpdate(async (pkg) => ({
+      publish: () => publish(pkg.release.version),
+      dispose: async () => {},
+      switchState: () => 'live'
+    }))
+    const candidate = await preview()
+    vi.spyOn(pluginInstallationService, 'upsertTx').mockImplementationOnce(() => {
+      throw new Error('database full')
+    })
+    await expect(confirm(candidate)).rejects.toThrow('database full')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    expect(publish.mock.calls).toEqual([['1.0.0']])
+  })
+
+  it('fences a slow live drain, leaving the committed version and one pending approval', async () => {
+    const slow = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const dispose = vi.fn(() => {
+      started.resolve()
+      return slow.promise
+    })
+    const { id, preview, confirm } = await liveUpdate(async () => ({
+      publish: vi.fn(),
+      dispose,
+      switchState: () => 'live'
+    }))
+    const update = await preview()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(confirm(update)).rejects.toThrow(/timed out/)
+      await started.promise
+      await vi.advanceTimersByTimeAsync(10_001)
+      await failed
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+      expect(dispose).toHaveBeenCalledOnce()
+    } finally {
+      slow.resolve()
+      vi.useRealTimers()
+    }
+  })
 
   it('prepares one candidate on restart and publishes only after the row switches, then drains on revocation', async () => {
     const { restart, id, root, preview, update, publish, releases } = await approvedUpdate()
@@ -922,7 +1260,11 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
       expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
       expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await expect(manager.previewOfficialInstall(id, '1.2.0', 'first')).rejects.toThrow('Expired catalog')
+      await expect(
+        manager.previewOfficialInstall(id, '1.2.0', 'first', {
+          base: { version: preview.version, digest: preview.digest }
+        })
+      ).rejects.toThrow('already pending')
       await publish(2)
       await manager.refreshOfficialCatalog()
       await manager.setEnabled(id, false)
@@ -1096,12 +1438,10 @@ describe('PluginManagerService (SQLite integration)', () => {
   })
 
   it('keeps one approved candidate, rejects downgrade and removes pending files on uninstall', async () => {
-    const { id, root } = await approvedUpdate()
-    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first')).rejects.toThrow('newer')
-    const replacement = await manager.previewOfficialInstall(id, '1.2.0', 'second')
-    await expect(
-      manager.confirmOfficialInstall(replacement.previewId, 'second', replacement.capabilityDigest)
-    ).rejects.toThrow('already pending')
+    const { id, root, preview } = await approvedUpdate()
+    const base = { version: preview.version, digest: preview.digest }
+    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first', { base })).rejects.toThrow('newer')
+    await expect(manager.previewOfficialInstall(id, '1.2.0', 'second', { base })).rejects.toThrow('already pending')
     expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
     await manager.uninstall(id)
     expect(fs.existsSync(root)).toBe(false)
@@ -1164,7 +1504,8 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(fs.existsSync(path.join(tempRoot, 'packages', 'acme-tools', 'plugin.json'))).toBe(true)
       expect(cleanupRemovedServerSpy).not.toHaveBeenCalled()
       await vi.waitFor(() => {
-        for (const server of servers) expect(catalog.listTools(server.id)).toHaveLength(1)
+        for (const server of servers)
+          expect(catalog.listTools(server.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
       })
       await manager.uninstall('acme-tools')
       expect(mcpServerService.listBySourcePluginId('acme-tools')).toHaveLength(0)
@@ -1276,7 +1617,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     await catalog.refreshTools(remote.id)
     await manager.clearData(pluginId)
-    expect(catalog.listTools(remote.id)).toHaveLength(1)
+    expect(catalog.listTools(remote.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     expect(fs.existsSync(pending)).toBe(false)
   })
 
@@ -3220,7 +3561,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     catalogServiceOverride = catalog
     listToolsSpy.mockResolvedValue([{ name: 'search', inputSchema: { type: 'object' } }])
     await catalog.refreshTools(first.id)
-    expect(catalog.listTools(first.id)).toHaveLength(1)
+    expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: false })).toHaveLength(1)
     const gate = createDeferred<void>()
     const started = createDeferred<void>()
     closeConnectionsSpy.mockImplementationOnce(() => {
@@ -3236,7 +3577,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         expect.objectContaining({ id: 'acme-tools', installState: 'installed-disabled' })
       )
       expect(mcpServerService.listBySourcePluginId('acme-tools').map((s) => s.isActive)).toEqual([false, false])
-      expect(catalog.listTools(first.id, { includeDisabled: true })).toEqual([])
+      expect(catalog.listTools(first.id, { audience: 'all', includeDisabled: true })).toEqual([])
       expect(closeConnectionsSpy).toHaveBeenCalledTimes(2)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(first.id)
       expect(closeConnectionsSpy).toHaveBeenCalledWith(second.id)

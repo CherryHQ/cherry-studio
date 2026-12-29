@@ -1,5 +1,13 @@
 # @cherrystudio/agent-runtime-pi-acp
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [[`571af00`](https://github.com/CherryHQ/cherry-studio/commit/571af0084335b496e16b2c60a3b496508af24fb2), [`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime-acp@0.3.2
+  - @cherrystudio/agent-runtime@0.3.1
+
 ## 0.1.5
 
 ### Patch Changes

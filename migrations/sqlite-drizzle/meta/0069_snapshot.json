@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "47f8d83a-c60a-424f-b9b7-62bf4d6ce151",
+  "id": "403210ad-95ac-442c-9aab-35d132745dd0",
   "prevId": "124fc53a-1203-4f56-bcf7-fbf186de0cf2",
   "tables": {
     "agent": {
@@ -931,6 +931,13 @@
         },
         "local_model": {
           "name": "local_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "context_usage": {
+          "name": "context_usage",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -2028,6 +2035,14 @@
           "name": "agent_session_message_local_turn_usage_idx",
           "columns": [
             "\"data\" ->> '$.localTurnUsage.reportedAt'"
+          ],
+          "isUnique": false,
+          "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
+        },
+        "agent_session_message_session_local_turn_usage_idx": {
+          "name": "agent_session_message_session_local_turn_usage_idx",
+          "columns": [
+            "session_id"
           ],
           "isUnique": false,
           "where": "json_valid(\"agent_session_message\".\"data\") AND json_type(\"agent_session_message\".\"data\", '$.localTurnUsage') = 'object'"
@@ -9330,155 +9345,6 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "vault_key_slot": {
-      "name": "vault_key_slot",
-      "columns": {
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "wrapped_vmk": {
-          "name": "wrapped_vmk",
-          "type": "blob",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "backend_hint": {
-          "name": "backend_hint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "vault_secret": {
-      "name": "vault_secret",
-      "columns": {
-        "partition": {
-          "name": "partition",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "secret_key": {
-          "name": "secret_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "schema_type": {
-          "name": "schema_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "wrapped_dek": {
-          "name": "wrapped_dek",
-          "type": "blob",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cipher_alg": {
-          "name": "cipher_alg",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'aes-256-gcm'"
-        },
-        "ciphertext": {
-          "name": "ciphertext",
-          "type": "blob",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cipher_iv": {
-          "name": "cipher_iv",
-          "type": "blob",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cipher_tag": {
-          "name": "cipher_tag",
-          "type": "blob",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "masked_hint": {
-          "name": "masked_hint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "vault_secret_partition_secret_key_pk": {
-          "columns": [
-            "partition",
-            "secret_key"
-          ],
-          "name": "vault_secret_partition_secret_key_pk"
-        }
-      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     }

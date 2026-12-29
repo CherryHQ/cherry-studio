@@ -9,8 +9,9 @@ import { application } from '@application'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import type { Release } from './contracts'
+import type { Release, ExecutionApprovals } from './contracts'
 import {
+  approvalsUrl,
   catalogUrl,
   isCatalogExpired,
   readCatalogCheckpoint,
@@ -19,6 +20,7 @@ import {
   type ReleaseUse,
   releaseAvailable,
   selectRelease,
+  verifyApprovals,
   verifyCatalog,
   verifyOfficialRelease
 } from './trust'
@@ -102,6 +104,7 @@ async function download(
 
 export interface VerifiedPackage extends OfficialPayload {
   release: Release
+  approval?: ExecutionApprovals['entries'][number]
   archive: Awaited<ReturnType<typeof verifyOfficialRelease>>
 }
 
@@ -109,7 +112,13 @@ export interface VerifiedPackage extends OfficialPayload {
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
-  private session: { stop: AbortController; refreshing?: Promise<Release[]> } = { stop: new AbortController() }
+  private session: {
+    stop: AbortController
+    refreshing?: Promise<Release[]>
+    approvals?: ExecutionApprovals & { expiresAt: number }
+  } = {
+    stop: new AbortController()
+  }
   constructor(
     private readonly key: KeyObject,
     private readonly host: OfficialHost,
@@ -118,6 +127,15 @@ export class OfficialPluginClient {
 
   get signal() {
     return this.session.stop.signal
+  }
+
+  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
+    const { approvals } = this.session
+    if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
+    const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
+    return approvals.entries.some(
+      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
+    )
   }
 
   close() {
@@ -142,20 +160,34 @@ export class OfficialPluginClient {
   }
 
   private async refreshOnce() {
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(30000)])
+    const lifetime = this.signal
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(30000)])
     // A previous session may still be finishing an atomic checkpoint write.
     const previous = await this.policy.runExclusive(readCheckpoint)
     const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const raw = result?.raw ?? previous?.raw
+    if (!raw) throw new Error('Missing catalog')
+    const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
+    signal.throwIfAborted()
+    // A missing or lagging sidecar must never hold back a revocation or authorize execution.
+    const approvals = await download(
+      this.request,
+      approvalsUrl,
+      maxCatalogBytes,
+      AbortSignal.any([signal, AbortSignal.timeout(3000)])
+    )
+      .then((file) => file && verifyApprovals(file.raw, this.key, catalog))
+      .catch(() => undefined)
     return this.policy.runExclusive(async () => {
-      const raw = result?.raw ?? previous?.raw
-      if (!raw) throw new Error('Missing catalog')
-      const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
-      signal.throwIfAborted()
+      lifetime.throwIfAborted()
+      if (isCatalogExpired(catalog)) throw new Error('Expired catalog')
       if (result) {
         const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })
         await mkdir(application.getPath('feature.plugins.packages'), { recursive: true })
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
+      lifetime.throwIfAborted()
+      this.session.approvals = approvals ? { ...approvals, expiresAt: catalog.expiresAt } : undefined
       return catalog.releases.filter(
         (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
       )
@@ -207,7 +239,14 @@ export class OfficialPluginClient {
       const request = { ...this.host, pluginId, version }
       const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
       signal.throwIfAborted()
-      return commit({ ...payload, archive, release: archive.release })
+      const { approvals } = this.session
+      const approval =
+        approvals?.sequence === archive.sequence && archive.expiresAt > Date.now() / 1000
+          ? approvals.entries.find(
+              (a) => a.pluginId === pluginId && a.version === version && a.integrity === archive.integrity
+            )
+          : undefined
+      return commit({ ...payload, archive, release: archive.release, approval })
     })
   }
 }

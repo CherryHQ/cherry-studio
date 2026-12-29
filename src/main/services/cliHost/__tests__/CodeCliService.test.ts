@@ -1822,6 +1822,41 @@ describe('CodeCliService', () => {
         expect(writtenToml).toContain('api_key = "sk-toml-other"')
         expect(writtenToml).toContain('api_key = "sk-toml-new"')
         expect(writtenToml).not.toContain('sk-toml-old')
+
+        realFs.mkdirSync(path.join(dir, '.factory'), { recursive: true })
+        realFs.writeFileSync(
+          path.join(dir, '.factory', 'settings.json'),
+          JSON.stringify({
+            customModels: [
+              { model: 'gpt-5', displayName: '[Cherry Studio] Old', apiKey: 'sk-cherry-old' },
+              { model: 'user-model', displayName: 'User Model', apiKey: 'sk-factory-user' },
+              { model: 'shared-model', displayName: 'Endpoint A', apiKey: 'sk-shared-a' },
+              { model: 'shared-model', displayName: 'Endpoint B', apiKey: 'sk-shared-b' }
+            ]
+          })
+        )
+        await codeCliService.writeConfigFiles({
+          cliTool: 'factory-droid',
+          files: [
+            {
+              target: 'factory-settings',
+              content: JSON.stringify({
+                customModels: [
+                  { model: 'shared-model', displayName: 'Endpoint B', apiKey: '••••••••' },
+                  { model: 'user-model', displayName: 'User Model', apiKey: '••••••••' },
+                  { model: 'gpt-5', displayName: '[Cherry Studio] New', apiKey: 'sk-cherry-new' }
+                ]
+              })
+            }
+          ]
+        })
+        expect(JSON.parse(realFs.readFileSync(path.join(dir, '.factory', 'settings.json'), 'utf8'))).toEqual({
+          customModels: [
+            { model: 'shared-model', displayName: 'Endpoint B', apiKey: 'sk-shared-b' },
+            { model: 'user-model', displayName: 'User Model', apiKey: 'sk-factory-user' },
+            { model: 'gpt-5', displayName: '[Cherry Studio] New', apiKey: 'sk-cherry-new' }
+          ]
+        })
       } finally {
         if (origImpl) vi.mocked(application.getPath).mockImplementation(origImpl)
         realFs.rmSync(dir, { recursive: true, force: true })

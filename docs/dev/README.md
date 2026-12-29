@@ -258,7 +258,7 @@
 | Document | Description |
 |----------|-------------|
 | [Plugin dependencies](./references/plugin/README.md) | How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools |
-| [Publish an official plugin](./references/plugin/publishing.md) | Release immutable schemas, an npm archive and a signed catalog from protected main, and verify retries |
+| [Publish an official plugin](./references/plugin/publishing.md) | Publish signed releases and execution approvals, then verify installation and updates |
 
 ### Process Manager
 

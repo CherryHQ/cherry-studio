@@ -460,6 +460,22 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'data.trash.retention_days': number
     // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.auto_collapse_reviewed': boolean
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.diff_style': PreferenceTypes.AgentDiffPaneStyle
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.hide_generated': boolean
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.hide_ignored': boolean
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.hide_reviewed': boolean
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.hide_tests': boolean
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.tree_position': PreferenceTypes.AgentFilePaneTreePosition
+    // target-key-definitions/complex/complex
+    'feature.agent.diff_pane.word_wrap': boolean
+    // target-key-definitions/complex/complex
     'feature.agent.file_pane.auto_save': boolean
     // target-key-definitions/complex/complex
     'feature.agent.file_pane.indent_guides': boolean
@@ -661,6 +677,8 @@ export interface PreferenceSchemas {
     'image.retry.max_attempts': number
     // target-key-definitions/complex/complex
     'menu.presentation_mode': PreferenceTypes.MenuPresentationMode
+    // target-key-definitions/complex/complex
+    'plugin.official.denied_access': Record<string, string[]>
     // target-key-definitions/complex/complex
     'shortcut.agent.workbench.new_tab': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
@@ -1033,6 +1051,14 @@ export const DefaultPreferences: PreferenceSchemas = {
     'data.integration.yuque.token': '',
     'data.integration.yuque.url': '',
     'data.trash.retention_days': 30,
+    'feature.agent.diff_pane.auto_collapse_reviewed': true,
+    'feature.agent.diff_pane.diff_style': 'unified',
+    'feature.agent.diff_pane.hide_generated': false,
+    'feature.agent.diff_pane.hide_ignored': true,
+    'feature.agent.diff_pane.hide_reviewed': false,
+    'feature.agent.diff_pane.hide_tests': false,
+    'feature.agent.diff_pane.tree_position': 'left',
+    'feature.agent.diff_pane.word_wrap': true,
     'feature.agent.file_pane.auto_save': true,
     'feature.agent.file_pane.indent_guides': true,
     'feature.agent.file_pane.scroll_past_end': false,
@@ -1134,6 +1160,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.voice.speech.voice_id': '',
     'image.retry.max_attempts': 2,
     'menu.presentation_mode': 'cherry',
+    'plugin.official.denied_access': {  },
     'shortcut.agent.workbench.new_tab': { binding: [], enabled: false },
     'shortcut.agent.workbench.open_browser': { binding: [], enabled: false },
     'shortcut.agent.workbench.open_changes': { binding: [], enabled: false },
@@ -1237,7 +1264,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 390
+ * - 总配置项: 399
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

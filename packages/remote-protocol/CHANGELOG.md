@@ -6,6 +6,12 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.14.2
+
+### Patch Changes
+
+- [#30706](https://github.com/CherryHQ/cherry-studio/pull/30706) [`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9) Thanks [@DeJeune](https://github.com/DeJeune)! - Modularize Agent RPC primitives and derive `AgentMutation` automatically from command method descriptors while preserving all existing wire schemas and exports.
+
 ## 0.14.1
 
 ### Patch Changes

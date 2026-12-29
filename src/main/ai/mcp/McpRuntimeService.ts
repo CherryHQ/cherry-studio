@@ -1787,10 +1787,15 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public async getServerVersion(serverId: string, connect = true): Promise<string | null> {
+  public async getServerVersion(
+    serverId: string,
+    options: { mode: 'connected-only' | 'connect' }
+  ): Promise<string | null> {
     try {
       const server = this.getServerById(serverId)
-      if (!connect) return this.connections.get(this.getServerKey(server))?.serverVersion ?? null
+      if (options.mode === 'connected-only') {
+        return this.connections.get(this.getServerKey(server))?.serverVersion ?? null
+      }
       return (await this.getOrCreateConnection(server, null)).serverVersion
     } catch (error) {
       logger.warn('Failed to read MCP server version', { serverId, error })

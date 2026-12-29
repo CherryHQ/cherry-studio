@@ -1067,13 +1067,40 @@ function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
   })
 }
 
-function uniqueItemIdentities<T>(items: readonly T[], readKey: (item: T) => string | undefined): (string | null)[] {
-  const keys = items.map(readKey)
+const ARRAY_ITEM_ID_FIELDS = ['id', 'name', 'model', 'displayName'] as const
+
+function uniqueItemCandidateKeys<T>(
+  items: readonly T[],
+  readField: (item: T, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]) => string | undefined
+): string[][] {
+  const candidatesPerItem = items.map((item) => {
+    const keys: string[] = []
+    for (const field of ARRAY_ITEM_ID_FIELDS) {
+      const value = readField(item, field)
+      if (value) keys.push(`${field}:${value}`)
+    }
+    const model = readField(item, 'model')
+    const displayName = readField(item, 'displayName')
+    if (model && displayName) keys.push(`model:${model}|displayName:${displayName}`)
+    return keys
+  })
   const counts = new Map<string, number>()
-  for (const key of keys) {
-    if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+  for (const keys of candidatesPerItem) {
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
   }
-  return keys.map((key) => (key && counts.get(key) === 1 ? key : null))
+  return candidatesPerItem.map((keys) => keys.filter((key) => counts.get(key) === 1))
+}
+
+function resolveUniqueOriginal(originals: Map<string, string | null>, paths: readonly string[]): string | undefined {
+  let matched: string | undefined
+  for (const key of paths) {
+    if (!originals.has(key)) continue
+    const candidate = originals.get(key)
+    if (candidate === null) return undefined
+    if (matched !== undefined && matched !== candidate) return undefined
+    matched = candidate
+  }
+  return matched
 }
 
 function setUniqueOriginal(originals: Map<string, string | null>, key: string, value: string): void {
@@ -1092,48 +1119,63 @@ function restoreJsonMaskedContent(diskContent: string, draftContent: string): st
   const draftRoot = parseTree(draftContent, draftErrors)
   if (!diskRoot || !draftRoot || diskErrors.length || draftErrors.length) return draftContent
 
-  const jsonItemId = (node: JsonNode): string | undefined => {
+  const readJsonField = (node: JsonNode, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
     if (node.type !== 'object' || !node.children) return undefined
-    for (const field of ['id', 'name'] as const) {
-      const prop = node.children.find((child) => child.children?.[0]?.value === field)
-      const val = prop?.children?.[1]
-      if (val?.type === 'string' && typeof val.value === 'string' && val.value.trim()) return `${field}:${val.value}`
-    }
-    return undefined
+    const prop = node.children.find((child) => child.children?.[0]?.value === field)
+    const val = prop?.children?.[1]
+    return val?.type === 'string' && typeof val.value === 'string' && val.value.trim() ? val.value : undefined
   }
 
-  const walk = (node: JsonNode, path: string[], onString: (p: string[], value: string, leaf: JsonNode) => void) => {
+  const walk = (
+    node: JsonNode,
+    paths: string[][],
+    onString: (ps: string[][], value: string, leaf: JsonNode) => void
+  ) => {
     if (node.type === 'object' && node.children) {
       for (const prop of node.children) {
         const keyNode = prop.children?.[0]
         const valNode = prop.children?.[1]
         if (keyNode?.type === 'string' && typeof keyNode.value === 'string' && valNode) {
-          walk(valNode, [...path, keyNode.value], onString)
+          walk(
+            valNode,
+            paths.map((p) => [...p, keyNode.value as string]),
+            onString
+          )
         }
       }
     } else if (node.type === 'array' && node.children) {
-      const ids = uniqueItemIdentities(node.children, jsonItemId)
+      const keySets = uniqueItemCandidateKeys(node.children, readJsonField)
       node.children.forEach((child, index) => {
-        const id = ids[index]
-        if (id) walk(child, [...path, `#${id}`], onString)
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onString
+          )
+        }
       })
     } else if (node.type === 'string' && typeof node.value === 'string') {
-      onString(path, node.value, node)
+      onString(paths, node.value, node)
     }
   }
 
   const originals = new Map<string, string | null>()
-  walk(diskRoot, [], (path, value) => {
-    if (value && !value.includes(MASKED_VAULT_SECRET) && isCredentialPath(path)) {
-      setUniqueOriginal(originals, JSON.stringify(path), value)
+  walk(diskRoot, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
     }
   })
 
   const edits: { offset: number; length: number; content: string }[] = []
-  walk(draftRoot, [], (path, value, leaf) => {
+  walk(draftRoot, [[]], (paths, value, leaf) => {
     if (value !== MASKED_VAULT_SECRET) return
-    const original = originals.get(JSON.stringify(path))
-    if (typeof original === 'string') {
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
       edits.push({ offset: leaf.offset, length: leaf.length, content: JSON.stringify(original) })
     }
   })
@@ -1145,49 +1187,61 @@ function restoreYamlMaskedContent(diskContent: string, draftContent: string): st
   const draftDoc = parseYamlDocument(draftContent)
   if (diskDoc.errors.length || draftDoc.errors.length) return draftContent
 
-  const yamlItemId = (node: unknown): string | undefined => {
+  const readYamlField = (node: unknown, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
     if (!isMap(node)) return undefined
-    for (const field of ['id', 'name'] as const) {
-      const val = node.get(field)
-      if (typeof val === 'string' && val.trim()) return `${field}:${val}`
-    }
-    return undefined
+    const val = node.get(field)
+    return typeof val === 'string' && val.trim() ? val : undefined
   }
 
   const walk = (
     node: unknown,
-    path: string[],
-    onScalar: (p: string[], value: string, leaf: { value: unknown }) => void
+    paths: string[][],
+    onScalar: (ps: string[][], value: string, leaf: { value: unknown }) => void
   ) => {
     if (isMap(node)) {
       for (const pair of node.items) {
         if (isScalar(pair.key) && typeof pair.key.value === 'string') {
-          walk(pair.value, [...path, pair.key.value], onScalar)
+          const key = pair.key.value
+          walk(
+            pair.value,
+            paths.map((p) => [...p, key]),
+            onScalar
+          )
         }
       }
     } else if (isSeq(node)) {
-      const ids = uniqueItemIdentities(node.items, yamlItemId)
+      const keySets = uniqueItemCandidateKeys(node.items, readYamlField)
       node.items.forEach((child, index) => {
-        const id = ids[index]
-        if (id) walk(child, [...path, `#${id}`], onScalar)
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onScalar
+          )
+        }
       })
     } else if (isScalar(node) && typeof node.value === 'string') {
-      onScalar(path, node.value, node)
+      onScalar(paths, node.value, node)
     }
   }
 
   const originals = new Map<string, string | null>()
-  walk(diskDoc.contents, [], (path, value) => {
-    if (value && !value.includes(MASKED_VAULT_SECRET) && isCredentialPath(path)) {
-      setUniqueOriginal(originals, JSON.stringify(path), value)
+  walk(diskDoc.contents, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
     }
   })
 
   let changed = false
-  walk(draftDoc.contents, [], (path, value, leaf) => {
+  walk(draftDoc.contents, [[]], (paths, value, leaf) => {
     if (value !== MASKED_VAULT_SECRET) return
-    const original = originals.get(JSON.stringify(path))
-    if (typeof original === 'string') {
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
       leaf.value = original
       changed = true
     }
@@ -1205,53 +1259,60 @@ function restoreTomlMaskedContent(diskContent: string, draftContent: string): st
     return draftContent
   }
 
-  const objItemId = (item: unknown): string | undefined => {
+  const readObjField = (item: unknown, field: (typeof ARRAY_ITEM_ID_FIELDS)[number]): string | undefined => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined
-    const record = item as Record<string, unknown>
-    for (const field of ['id', 'name'] as const) {
-      const val = record[field]
-      if (typeof val === 'string' && val.trim()) return `${field}:${val}`
-    }
-    return undefined
+    const val = (item as Record<string, unknown>)[field]
+    return typeof val === 'string' && val.trim() ? val : undefined
   }
 
   const walk = (
     node: unknown,
-    path: string[],
-    onString: (p: string[], value: string, assign: (next: string) => void) => void
+    paths: string[][],
+    onString: (ps: string[][], value: string, assign: (next: string) => void) => void
   ) => {
     if (Array.isArray(node)) {
-      const ids = uniqueItemIdentities(node, objItemId)
+      const keySets = uniqueItemCandidateKeys(node, readObjField)
       node.forEach((child, index) => {
-        const id = ids[index]
-        if (id) walk(child, [...path, `#${id}`], onString)
+        const keys = keySets[index]
+        if (keys.length) {
+          walk(
+            child,
+            paths.flatMap((p) => keys.map((k) => [...p, `#${k}`])),
+            onString
+          )
+        }
       })
     } else if (node && typeof node === 'object') {
       const record = node as Record<string, unknown>
       for (const [key, val] of Object.entries(record)) {
+        const nextPaths = paths.map((p) => [...p, key])
         if (typeof val === 'string') {
-          onString([...path, key], val, (next) => {
+          onString(nextPaths, val, (next) => {
             record[key] = next
           })
         } else {
-          walk(val, [...path, key], onString)
+          walk(val, nextPaths, onString)
         }
       }
     }
   }
 
   const originals = new Map<string, string | null>()
-  walk(diskObj, [], (path, value) => {
-    if (value && !value.includes(MASKED_VAULT_SECRET) && isCredentialPath(path)) {
-      setUniqueOriginal(originals, JSON.stringify(path), value)
+  walk(diskObj, [[]], (paths, value) => {
+    if (!value || value.includes(MASKED_VAULT_SECRET)) return
+    for (const path of paths) {
+      if (isCredentialPath(path)) setUniqueOriginal(originals, JSON.stringify(path), value)
     }
   })
 
   let changed = false
-  walk(draftObj, [], (path, value, assign) => {
+  walk(draftObj, [[]], (paths, value, assign) => {
     if (value !== MASKED_VAULT_SECRET) return
-    const original = originals.get(JSON.stringify(path))
-    if (typeof original === 'string') {
+    const original = resolveUniqueOriginal(
+      originals,
+      paths.map((path) => JSON.stringify(path))
+    )
+    if (original !== undefined) {
       assign(original)
       changed = true
     }

@@ -190,45 +190,99 @@ it('keeps every seeded built-in associated with a preset after public projection
   }
 })
 
-it.each([
-  ['the preset', undefined, 'https://ai-gateway.vercel.sh/v3/ai'],
-  ['the former preset', 'https://ai-gateway.vercel.sh/v1/ai', 'https://ai-gateway.vercel.sh/v3/ai'],
-  ['a custom proxy', 'https://gateway.test/v1/ai', 'https://gateway.test/v1/ai']
-])('checks a Vercel Gateway configured with %s', async (_scenario, baseUrl, expectedBaseUrl) => {
-  const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-  const modelId = 'openai/gpt-6-luna'
-  const uniqueModelId = `gateway::${modelId}` as const
-  new PresetProviderSeeder().run(dbh.db)
-  if (baseUrl) {
-    providerService.update('gateway', { endpointConfigs: { [endpoint]: { baseUrl } } })
-    expect(providerService.getByProviderId('gateway').endpointConfigs?.[endpoint]?.baseUrl).toBe(baseUrl)
+it.each<{
+  scenario: string
+  baseUrl?: string
+  extraHeaders?: Record<string, string>
+  expectedBaseUrl: string
+  expectedAuthorization?: string
+}>([
+  { scenario: 'the preset', expectedBaseUrl: 'https://ai-gateway.vercel.sh/v3/ai' },
+  {
+    scenario: 'the former preset',
+    baseUrl: 'https://ai-gateway.vercel.sh/v1/ai',
+    expectedBaseUrl: 'https://ai-gateway.vercel.sh/v3/ai'
+  },
+  {
+    scenario: 'the former preset with a trailing slash',
+    baseUrl: 'https://ai-gateway.vercel.sh/v1/ai/',
+    expectedBaseUrl: 'https://ai-gateway.vercel.sh/v3/ai'
+  },
+  {
+    scenario: 'the former preset with an explicit default HTTPS port',
+    baseUrl: 'https://ai-gateway.vercel.sh:443/v1/ai',
+    expectedBaseUrl: 'https://ai-gateway.vercel.sh/v3/ai'
+  },
+  {
+    scenario: 'the former preset with an explicit default HTTPS port and trailing slash',
+    baseUrl: 'https://ai-gateway.vercel.sh:443/v1/ai/',
+    expectedBaseUrl: 'https://ai-gateway.vercel.sh/v3/ai'
+  },
+  {
+    scenario: 'a non-default port on the official host',
+    baseUrl: 'https://ai-gateway.vercel.sh:8443/v1/ai',
+    expectedBaseUrl: 'https://ai-gateway.vercel.sh:8443/v1/ai'
+  },
+  {
+    scenario: 'a custom proxy',
+    baseUrl: 'https://gateway.test/v1/ai',
+    expectedBaseUrl: 'https://gateway.test/v1/ai'
+  },
+  {
+    scenario: 'a custom proxy with an explicit default HTTPS port',
+    baseUrl: 'https://gateway.test:443/v1/ai',
+    expectedBaseUrl: 'https://gateway.test:443/v1/ai'
+  },
+  {
+    scenario: 'a custom proxy with a custom Authorization header',
+    baseUrl: 'https://gateway.test/v1/ai',
+    extraHeaders: { Authorization: 'Bearer custom-proxy-token' },
+    expectedBaseUrl: 'https://gateway.test/v1/ai',
+    expectedAuthorization: 'Bearer custom-proxy-token'
   }
-  dbh.db
-    .insert(userModelTable)
-    .values({
-      id: uniqueModelId,
-      providerId: 'gateway',
-      modelId,
-      name: 'GPT-6 Luna',
-      orderKey: 'a0',
-      capabilities: [],
-      supportsStreaming: false
-    })
-    .run()
+])(
+  'checks a Vercel Gateway configured with $scenario',
+  async ({ baseUrl, extraHeaders, expectedBaseUrl, expectedAuthorization }) => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const modelId = 'openai/gpt-6-luna'
+    const uniqueModelId = `gateway::${modelId}` as const
+    new PresetProviderSeeder().run(dbh.db)
+    if (baseUrl || extraHeaders) {
+      providerService.update('gateway', {
+        ...(baseUrl ? { endpointConfigs: { [endpoint]: { baseUrl } } } : {}),
+        ...(extraHeaders ? { providerSettings: { extraHeaders } } : {})
+      })
+      if (baseUrl) {
+        expect(providerService.getByProviderId('gateway').endpointConfigs?.[endpoint]?.baseUrl).toBe(baseUrl)
+      }
+    }
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: uniqueModelId,
+        providerId: 'gateway',
+        modelId,
+        name: 'GPT-6 Luna',
+        orderKey: 'a0',
+        capabilities: [],
+        supportsStreaming: false
+      })
+      .run()
 
-  const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(
-    Response.json({
-      content: [{ type: 'text', text: 'ok' }],
-      finishReason: { unified: 'stop', raw: 'stop' },
-      usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }
+    const fetch = vi.spyOn(net, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        content: [{ type: 'text', text: 'ok' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } }
+      })
+    )
+    const service = new (AiService as any)() as AiService
+    await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'fixture' })).resolves.toEqual({
+      latency: expect.any(Number)
     })
-  )
-  const service = new (AiService as any)() as AiService
-  await expect(service.checkModel({ uniqueModelId, apiKeyOverride: 'fixture' })).resolves.toEqual({
-    latency: expect.any(Number)
-  })
-  const [url, init] = fetch.mock.lastCall ?? []
-  expect(url).toBe(`${expectedBaseUrl}/language-model`)
-  const headers = new Headers(init?.headers)
-  expect(headers.get('authorization')).toBe('Bearer fixture')
-})
+    const [url, init] = fetch.mock.lastCall ?? []
+    expect(url).toBe(`${expectedBaseUrl}/language-model`)
+    const headers = new Headers(init?.headers)
+    expect(headers.get('authorization')).toBe(expectedAuthorization ?? 'Bearer fixture')
+  }
+)

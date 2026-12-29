@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { getExtensionByLanguage, getLanguageByExtension, getLanguageByFilePath } from '../codeLanguage'
+import {
+  getExtensionByLanguage,
+  getLanguageByExtension,
+  getLanguageByFilePath,
+  isTerminalRunnableLanguage,
+  resolveTerminalShellForLanguage
+} from '../codeLanguage'
 
 describe('codeLanguage', () => {
   describe('getLanguageByExtension', () => {
@@ -122,6 +128,41 @@ describe('codeLanguage', () => {
     it('should handle empty string input', () => {
       testLanguageExtensions({
         '': '.'
+      })
+    })
+  })
+
+  describe('terminal runnable languages', () => {
+    it.each(['bash', 'BASH', 'sh', 'shell', 'zsh', 'powershell', 'PowerShell', 'pwsh', 'cmd', 'bat', ' bash '])(
+      'recognizes %s as runnable in terminal',
+      (language) => {
+        expect(isTerminalRunnableLanguage(language)).toBe(true)
+      }
+    )
+
+    it.each(['', 'text', 'python', 'javascript', 'typescript', 'json', 'yaml', 'dockerfile'])(
+      'rejects non-terminal language %s',
+      (language) => {
+        expect(isTerminalRunnableLanguage(language)).toBe(false)
+      }
+    )
+
+    it('resolves createShell and compatible shells per language family', () => {
+      expect(resolveTerminalShellForLanguage('bash')).toEqual({
+        createShell: 'posix',
+        compatibleShells: ['bash', 'zsh']
+      })
+      expect(resolveTerminalShellForLanguage('ZSH')).toEqual({
+        createShell: 'posix',
+        compatibleShells: ['bash', 'zsh']
+      })
+      expect(resolveTerminalShellForLanguage('pwsh')).toEqual({
+        createShell: 'powershell',
+        compatibleShells: ['powershell']
+      })
+      expect(resolveTerminalShellForLanguage('cmd')).toEqual({
+        createShell: 'default',
+        compatibleShells: ['powershell', 'bash', 'zsh']
       })
     })
   })

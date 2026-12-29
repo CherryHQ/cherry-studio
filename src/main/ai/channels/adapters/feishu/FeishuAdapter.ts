@@ -267,7 +267,8 @@ class FeishuAdapter extends ChannelAdapter {
       const unsubscribe = channel.on({
         message: (message) => {
           if (!isCurrent()) return
-          void this.handleMessage(message, isCurrent).catch((error) => {
+          // The SDK waits for this handler before delivering the next message in the same chat.
+          return this.handleMessage(message, isCurrent).catch((error) => {
             this.log.error('Failed to handle Feishu message', {
               chatId: message.chatId,
               messageId: message.messageId,
@@ -369,7 +370,8 @@ class FeishuAdapter extends ChannelAdapter {
       }
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
-        if (this.reconnectAbort?.signal === signal) {
+        // Keep the retry signal live so disconnect can cancel downloads while the SDK drains its queue.
+        if (!this.channel && this.reconnectAbort?.signal === signal) {
           this.reconnectAbort = null
         }
       }
