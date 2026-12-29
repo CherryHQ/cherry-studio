@@ -989,7 +989,7 @@ export class SessionJournal {
   }
 
   private emptyProjection(): AgentProjection {
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
+    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId, { includeControls: true })
     if (!session) throw new RemoteRpcError('NOT_FOUND', 'Session has no agent')
     return {
       cursor: { sessionId: this.sessionId, streamEpoch: this.epoch, seq: '0' },
@@ -1022,7 +1022,7 @@ export class SessionJournal {
     if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
-    const session = toSessionSummary(entity, this.execution?.executionId)
+    const session = toSessionSummary(entity, this.execution?.executionId, { includeControls: true })
     if (!session) return
     const next = { ...session, historyRevision: this.projection.session.historyRevision }
     if (isDeepStrictEqual(next, this.projection.session)) return
@@ -1381,6 +1381,10 @@ export class RemoteAgentHub {
 
   forEachOpenSession(fn: (sessionId: string) => void): void {
     for (const sessionId of this.journals.keys()) fn(sessionId)
+  }
+
+  sessionAgentId(sessionId: string): string | undefined {
+    return this.journals.get(sessionId)?.projection.session.agentId
   }
 
   evictSession(sessionId: string): void {
