@@ -39,6 +39,7 @@ describe('Host API runtime, transports, and domain parity', () => {
   let tempDirs: string[]
   let destroyed: Emitter<{ id: string }>
   let pooled: Emitter<{ id: string }>
+  let reset: Emitter<{ id: string }>
   let dispatchCommand: ReturnType<typeof vi.fn>
   let abortAndDrain: ReturnType<typeof vi.fn>
   let sharedCache: Map<string, unknown>
@@ -50,6 +51,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     tempDirs = []
     destroyed = new Emitter<{ id: string }>()
     pooled = new Emitter<{ id: string }>()
+    reset = new Emitter<{ id: string }>()
     sharedCache = new Map()
     sentProgress = []
     progressListeners = new Set()
@@ -71,6 +73,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: (id: string) => ({ id, isDestroyed: () => false }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event,
       broadcast: vi.fn()
     })
@@ -384,6 +387,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: () => undefined,
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
     await expect(
@@ -405,6 +409,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: () => ({ isDestroyed: () => true }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
     await expect(
@@ -417,6 +422,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('WindowManager', {
       getWindow: (id: string) => ({ id, isDestroyed: () => false }),
       onWindowDestroyed: destroyed.event,
+      onWindowRendererReset: reset.event,
       onWindowReleasedToPool: pooled.event
     })
 
@@ -448,7 +454,7 @@ describe('Host API runtime, transports, and domain parity', () => {
     ).resolves.toMatchObject({ ok: false, error: { code: PluginErrorCode.PERMISSION_DENIED } })
   })
 
-  it.each(['cancel', 'destroyed', 'pooled', 'deactivate'] as const)(
+  it.each(['cancel', 'destroyed', 'reset', 'pooled', 'deactivate'] as const)(
     'aborts pending environment provisioning on %s, rolls back resources, isolates progress per call, and cleans listeners',
     async (trigger) => {
       const repoDir = makeTempDir('host-api-prov-repo-')
@@ -525,6 +531,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       // Trigger cancellation from the chosen source
       if (trigger === 'cancel') userAbort.abort()
       else if (trigger === 'destroyed') destroyed.fire({ id: 'win-a' })
+      else if (trigger === 'reset') reset.fire({ id: 'win-a' })
       else if (trigger === 'pooled') pooled.fire({ id: 'win-a' })
       else await registry.deactivatePlugin('fixture.caller')
 
@@ -537,6 +544,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       expect(seenA).toEqual(['starting'])
       expect(destroyed.listenerCount).toBe(0)
       expect(pooled.listenerCount).toBe(0)
+      expect(reset.listenerCount).toBe(0)
       progressListeners.delete(unrelatedListener)
     }
   )

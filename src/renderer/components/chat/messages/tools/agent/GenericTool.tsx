@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next'
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
-import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -386,13 +387,14 @@ function GenericToolHeader({
 }) {
   const { t } = useTranslation()
   const parsed = parseFunctionCallToolName(tool.name)
-  const name =
-    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const isExternalMcp = Boolean(parsed && !isKnownCherryMcpServer(parsed.serverPart))
+  const name = parsed && !isExternalMcp ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
   const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const builtinKey = !isExternalMcp && name ? getBuiltinToolLabelKey(name) : undefined
   const title = labelKey
     ? t(labelKey)
-    : name && (tool.title === name || tool.title === tool.name)
-      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+    : builtinKey && (tool.title === name || tool.title === tool.name)
+      ? t(builtinKey, { defaultValue: labelText })
       : labelText
   const category = (name && PI_TOOL_CATEGORIES.get(name)) || tool.category
   const Icon = genericCategoryIcon(category)

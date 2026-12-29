@@ -34,7 +34,9 @@ function formatEmbeddedTextResource(resource: Record<string, unknown>): string |
   if (text === undefined) return undefined
   const uri = nonEmptyString(resource.uri)
   if (!uri) return text
-  return `\`${uri}\`\n\n\`\`\`\n${text}\n\`\`\``
+  const longestBacktickRun = Math.max(0, ...Array.from(text.matchAll(/`+/g), (match) => match[0].length))
+  const fence = '`'.repeat(Math.max(3, longestBacktickRun + 1))
+  return `\`${uri}\`\n\n${fence}\n${text}\n${fence}`
 }
 
 /** Merge consecutive text content blocks into a single block before rendering or emission. */

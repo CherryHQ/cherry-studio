@@ -39,6 +39,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
+      - name: Verify public schemas and catalog state before publishing to npm
+        env:
+          ACTION: ${{ inputs.operation }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          bash scripts/official-plugins/publish.sh verify-schemas
+          bash scripts/official-plugins/publish.sh prepare
       - name: Build from the dispatched commit and compare independent archives
         run: node --import tsx scripts/official-plugins/reproduce.ts "$PLUGIN_ID" "$RUNNER_TEMP/unsigned"
       - uses: actions/upload-artifact@v7
@@ -69,6 +77,8 @@ jobs:
         with:
           name: unsigned-plugin
           path: ${{ runner.temp }}/package
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Publish the verified archive through npm trusted publishing
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
 
@@ -94,6 +104,8 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8

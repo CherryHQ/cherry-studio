@@ -172,7 +172,9 @@ export function createMcpRoutes(sessions: McpSessionStore) {
             name: server.name,
             type: server.type,
             description: server.description,
-            tools: application.get('McpCatalogService').listTools(server.id)
+            tools: application
+              .get('McpCatalogService')
+              .listTools(server.id, { audience: 'all', includeDisabled: false })
           }
         },
         {
@@ -441,7 +443,7 @@ async function handleOneShot(server: McpServer, request: Request, body?: unknown
   })
   // No stream to push on, so the bridge must not advertise `tools.listChanged`; see
   // `McpBridgeOptions`. Clients re-list instead of waiting for a notification.
-  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false })
+  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false, audience: 'all' })
   await bridge.connect(transport)
 
   try {

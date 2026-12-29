@@ -1,8 +1,9 @@
 import { agentService } from '@data/services/AgentService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
+import { isTaskRunForkReply } from '@data/services/agentSessionRunHistory'
 import { agentSessionService } from '@data/services/AgentSessionService'
 
-import { getEditFailure, inspectForkAvailability } from './historyActions'
+import { resolveEditAvailability, resolveForkAvailability } from '../historyModel'
 
 export function readHistoryActions(
   sessionId: string,
@@ -17,11 +18,11 @@ export function readHistoryActions(
       row.id,
       {
         fork: agent
-          ? inspectForkAvailability(row).reason
+          ? resolveForkAvailability(row).reason
           : row.role === 'user'
             ? 'not_turn_boundary'
             : 'unsupported_checkpoint',
-        edit: getEditFailure(row.edit)
+        edit: resolveEditAvailability(row.edit)
       }
     ])
   )
@@ -29,9 +30,6 @@ export function readHistoryActions(
 
 /** The newest successful assistant reply on the active branch that a task run may fork. */
 export function findTaskRunForkPoint(sessionId: string): { messageId: string } | { reason: 'no-forkable-reply' } {
-  const reply = agentSessionForkService.findLatestHistoryBoundary(
-    sessionId,
-    (row) => row.role === 'assistant' && row.status === 'success'
-  )
+  const reply = agentSessionForkService.findLatestHistoryBoundary(sessionId, (row) => isTaskRunForkReply(row))
   return reply ? { messageId: reply.id } : { reason: 'no-forkable-reply' }
 }

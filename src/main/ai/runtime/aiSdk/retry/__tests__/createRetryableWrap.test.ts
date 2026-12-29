@@ -1897,11 +1897,14 @@ describe('createRetryableWrap', () => {
     }
   })
 
-  it('recovers across multiple retries when backoff_enabled is true', async () => {
+  it('recovers across multiple retries when backoff_enabled is true and emits retry timing before waiting', async () => {
     vi.useFakeTimers()
     try {
+      vi.setSystemTime(10_000)
+      const onRetryEvent = vi.fn()
       const wrap = createRetryableWrap({
         fallbacks: [],
+        onRetryEvent,
         retryPolicy: policy({ maxAttempts: 3, backoffEnabled: true })
       })
 
@@ -1915,25 +1918,89 @@ describe('createRetryableWrap', () => {
       const pending = wrapped.doGenerate({ prompt: [] })
       await vi.advanceTimersByTimeAsync(0)
 
+      // First retry event is emitted before the 2s sleep so UI can render a live countdown.
+      expect(onRetryEvent).toHaveBeenCalledTimes(1)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(1, {
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 2,
+        reason: 'http 429: http 429',
+        retryFrom: 10_000,
+        retryAt: 12_000
+      })
+
       await vi.advanceTimersByTimeAsync(1_999)
       expect(primaryGenerate).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(1)
 
+      // After the 2s sleep, attempt 2 fails and schedules the 4s backoff without duplicating attempt 2's event.
+      expect(onRetryEvent).toHaveBeenCalledTimes(2)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(2, {
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 3,
+        reason: 'http 429: http 429',
+        retryFrom: 12_000,
+        retryAt: 16_000
+      })
+
       await vi.advanceTimersByTimeAsync(3_999)
+      expect(primaryGenerate).toHaveBeenCalledTimes(2)
 
       await vi.advanceTimersByTimeAsync(1)
       const result = await pending
 
       expect(primaryGenerate).toHaveBeenCalledTimes(3)
       expect(result.content).toEqual(okResult.content)
+      expect(onRetryEvent).toHaveBeenCalledTimes(3)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(3, { state: 'settled' })
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('retries the primary before falling back and reports the fallback model', async () => {
+  it('settles a scheduled retry event when aborted during backoff sleep', async () => {
     vi.useFakeTimers()
     try {
+      vi.setSystemTime(20_000)
+      const onRetryEvent = vi.fn()
+      const controller = new AbortController()
+      const wrap = createRetryableWrap({
+        fallbacks: [],
+        onRetryEvent,
+        retryPolicy: policy({ maxAttempts: 2, backoffEnabled: true })
+      })
+      const primaryGenerate = vi.fn().mockRejectedValueOnce(makeApiError(503))
+      const wrapped = wrap!(makeFakeLanguageModel('gpt-4', primaryGenerate))
+
+      const pending = wrapped.doGenerate({ prompt: [], abortSignal: controller.signal })
+      const rejected = expect(pending).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(onRetryEvent).toHaveBeenCalledWith({
+        state: 'retrying',
+        modelId: 'gpt-4',
+        attempt: 2,
+        reason: 'http 503: http 503',
+        retryFrom: 20_000,
+        retryAt: 22_000
+      })
+
+      controller.abort()
+      await rejected
+
+      expect(onRetryEvent).toHaveBeenCalledTimes(2)
+      expect(onRetryEvent).toHaveBeenLastCalledWith({ state: 'settled' })
+      expect(primaryGenerate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries the primary before falling back and reports the fallback model without a stale countdown', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(30_000)
       const onRetryEvent = vi.fn()
       const fallbackGenerate = vi.fn().mockResolvedValue(okResult)
       const wrap = createRetryableWrap({
@@ -1944,12 +2011,27 @@ describe('createRetryableWrap', () => {
       const primaryGenerate = vi.fn().mockRejectedValue(makeApiError(429))
 
       const pending = wrap!(makeFakeLanguageModel('primary', primaryGenerate)).doGenerate({ prompt: [] })
-      await vi.advanceTimersByTimeAsync(2_000)
+      await vi.advanceTimersByTimeAsync(1_000)
       await pending
 
       expect(primaryGenerate).toHaveBeenCalledTimes(2)
       expect(fallbackGenerate).toHaveBeenCalledTimes(1)
-      expect(onRetryEvent).toHaveBeenCalledWith(expect.objectContaining({ state: 'retrying', modelId: 'fallback-1' }))
+      expect(onRetryEvent).toHaveBeenCalledTimes(3)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(1, {
+        state: 'retrying',
+        modelId: 'primary',
+        attempt: 2,
+        reason: 'http 429: http 429',
+        retryFrom: 30_000,
+        retryAt: 31_000
+      })
+      expect(onRetryEvent).toHaveBeenNthCalledWith(2, {
+        state: 'retrying',
+        modelId: 'fallback-1',
+        attempt: 3,
+        reason: 'http 429: http 429'
+      })
+      expect(onRetryEvent).toHaveBeenNthCalledWith(3, { state: 'settled' })
     } finally {
       vi.useRealTimers()
     }
