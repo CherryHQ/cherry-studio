@@ -66,12 +66,37 @@ Status: proposed
 | Shell 命令 | 在运行时支持的平台上进沙箱，原生 Windows 不支持。沙箱没有覆盖的每次调用都要询问。 | 没有沙箱，按普通权限规则处理。 |
 | 用户自装的技能、工作区插件 | 忽略 | 加载 |
 | 知识库 | 只有绑定到该智能体的 | 全部 |
-| 应用工具 | 五个产品支持工具 | Assistant 的默认工具集，包括创建和修改智能体 |
+| 应用工具 | 五个产品支持工具 | Assistant 的默认工具集，包括创建和修改智能体。在渠道会话里，与 Support 相同的五个 |
+| 渠道对话里的 Shell 命令 | 一律拒绝 | 默认的**智能批准**模式下，命令策略允许的就会执行 |
 | 向外提交反馈 | 由上面的 Shell 审批覆盖 | `assistant-feedback` 对识别出的提交命令进行询问，无人值守时拒绝。藏在脚本里的提交识别不出来。 |
 | 诊断报告 | 用户先审阅，之后才会发送 | 相同 |
 | 破坏性命令 | 由 `builtin-destructive` 拒绝 | 相同 |
 
 本 Spec 不给 Assistant 加沙箱。[沙箱 note](../../implemented/feature/2026-11-26-builtin-agent-sandbox.md) 已经把 Assistant 的沙箱配置留给以后的 Spec。Support 的定义、提示词、沙箱、命令策略和防护规则都留在代码里，供仍有它的用户使用。
+
+### 渠道里的应用工具
+
+Assistant 在渠道会话里开放与 Support 相同的五个应用工具。现在它在渠道里一个也没有。变化只在于开放哪些工具：审批、权限和防护规则都沿用 Support 现有的，一条也不放宽。沙箱只管 Shell 命令，本来就不涉及这些工具。渠道对话进行时没有人能回应审批，所以结果如下：
+
+| 工具 | 默认设置 | 开启完全访问，或对该工具开启自动批准 |
+| --- | --- | --- |
+| `product_info` | 可以执行，返回随应用附带的产品信息 | 相同 |
+| `navigate` | 可以执行，但只返回应用内链接 | 相同 |
+| `diagnose` | 拒绝 | 可以执行 |
+| `apply_setting` | 拒绝 | 可以执行，但只能切换主题 |
+| `prepare_diagnostic_report` | 拒绝 | 拒绝 |
+
+默认设置下，渠道里的其他人只会多得到产品信息和一个链接。如果用户自己放宽了设置，他们能接触到的就会比现在多：
+
+- `diagnose` 会返回最近的应用日志、应用设置、提供商名称和主机地址、MCP 服务器的启动命令、本机路径和电脑名称。它只报告提供商有没有 API key，不返回 key 本身。渠道允许的任何人都可以索取这些内容，而允许名单为空时，所有能给机器人发消息的人都算在内。
+- 自动批准按工具保存，不分智能体。以前为了 Support 或在桌面端使用而开启过的用户，升级后在 Assistant 的渠道里也会生效，不会再次询问。
+- Support 在渠道里拒绝所有 Shell 命令，也忽略用户自装的技能。Assistant 两样都不做，所以命令或技能有可能把诊断内容传到渠道以外的地方。
+
+限制办法如下：
+
+- Assistant 在渠道里只得到这五个工具。Support 在渠道里还有 `read_file`、`save_attachment` 和 `move_to_trash`，因为只要挂载了任何一个应用工具，就会连带开启宿主文件工具。Assistant 不能因此得到它们，也不能得到创建或修改智能体的工具。
+- `diagnose` 和 `apply_setting` 仍然需要审批，渠道对话不会得到无人值守的授权。即使开启完全访问，诊断报告工具仍然被拒绝。
+- 用户文档要写明：开启完全访问或自动批准之后，哪些人能读到诊断内容，并建议给这类渠道设置允许名单。
 
 ## 不变量
 
@@ -150,14 +175,15 @@ Status: proposed
 5. **市场。** 在智能体里置顶一个内置的 Cherry Assistant 条目，显示为**添加**或**已添加**。点一下就执行加回命令，不经过创建向导。默认头像是 Cherry 预设头像，所以列表里的卡片和详情页头部都必须能画出它。两处都改用现有的 `AvatarGlyph`，其他模板的 emoji 头像它也照常能画。
 6. **头像。** 默认头像改为现有预设 `cherry-ip:cloud`（“云朵精灵”），使用默认的樱桃红。不需要新素材。Support 和聊天默认助手的头像不变。
 7. **没有智能体时的页面。** 没有可选的智能体、也没有打开的会话时，`AgentPage.tsx` 显示上文所述的空状态。**从市场添加**打开市场的智能体列表，Cherry Assistant 在那里置顶。**新建智能体**打开现有的创建对话框。有智能体可选时，选择页保持不变。
-8. **文案、文档和测试。** 见下文。
+8. **渠道里的应用工具。** 在 `builtinAgentCapabilities.ts` 里把这五个工具列为 Assistant 的渠道工具，并让宿主文件工具在渠道里保持不挂载。审批预设和防护规则都不变。
+9. **文案、文档和测试。** 见下文。
 
 ### 文案、文档和测试
 
 - 反馈出错提示（`settings.about.feedback.agent_error`）和诊断就绪提示（`agent.builtin.cherry_support.diagnostics.prepared`）写的是 Cherry Support，而实际回应的可能是 Assistant。把两者在所有语言里都改成中性说法。共用的反馈技能里也提到了当前的 Support 对话。只在 Support 上显示的文字保留。
 - 更新 `docs/website/content/question-contact/ask.md`、`docs/website/content/advanced-basic/agent.md` 及其英文版，以及生命周期、工具审批和 app-state 参考文档。
 - [划词智能体窗口 note](../../implemented/feature/2026-10-27-selection-agent-window.md) 写着会话路由会重建被删除的 Assistant。实现时要注明这部分已被取代。
-- `composerPlaceholderLocalization.test.ts` 要求新用户数据里有 Support，必须修改。初始化、会话命令、反馈、划词、技能启动、智能体页面、智能体列表和市场的测试也会受影响。
+- `composerPlaceholderLocalization.test.ts` 要求新用户数据里有 Support，必须修改。初始化、会话命令、反馈、划词、技能启动、智能体页面、智能体列表和市场的测试也会受影响。`builtinAgentCapabilities.test.ts` 目前断言 Assistant 在渠道里没有应用工具。
 
 ### 交付顺序
 
@@ -209,19 +235,16 @@ Status: proposed
 - AC11 — 凡是能归档和永久删除其他智能体的地方，也能对 Assistant 和 Support 这样做。Doctor 和任何没有列为可删除的角色都不行。删除 Support 的确认框写明不能从市场加回。 (verification: renderer)
 - AC12 — 对每个内置角色，默认模型分配、禁止自我配置和协作中的只读行为都不变。 (verification: unit)
 - AC13 — 头像迁移只改变 Cherry Assistant 上没改过的红色小芽，包括已归档的。其他头像、上传的图片、Support 和聊天助手都不变，迁移后再选的小芽在重启后仍然保留。 (verification: unit)
-- AC14 — 在渠道会话里，Assistant 可以使用 `product_info`，不能使用其他应用工具。 (verification: unit)
+- AC14 — 在渠道会话里，Assistant 开放与 Support 相同的五个应用工具，不开放宿主文件工具，也不开放创建或修改智能体的工具。默认设置下 `product_info` 和 `navigate` 可以执行，`diagnose` 和 `apply_setting` 被拒绝。`prepare_diagnostic_report` 在任何权限模式下都被拒绝。 (verification: unit)
 - AC15 — 已有的 Support 保持封闭环境、沙箱、Shell 审批和无人值守时的拒绝规则。 (verification: unit)
 - AC16 — 在所有语言里，两个智能体共用的提示都不写 Cherry Support。 (verification: renderer)
-- AC17 — 中英文用户文档都只介绍一个 Cherry Assistant，并说明如何删除和加回。 (verification: docs gate)
+- AC17 — 中英文用户文档都只介绍一个 Cherry Assistant，并说明如何删除和加回。文档还要写明，开启完全访问或自动批准之后，渠道里哪些人能读到诊断内容。 (verification: docs gate)
 - AC18 — 没有任何智能体、也没有打开的会话时，工作页显示“还没有智能体”，并提供“从市场添加”和“新建智能体”。两者分别打开市场的智能体列表和现有的创建对话框，用任一方式添加智能体后，这个状态就会结束。智能体被删除后保留下来的会话仍然可以阅读。 (verification: Electron)
 
 ## 风险
 
 - 新用户的反馈对话没有 Shell 沙箱，还会加载用户自装的技能。对已识别提交命令的审批和报告审阅仍然有效，但两者都发现不了藏在脚本里的提交。给 Assistant 加沙箱可以补上这个缺口，需要单独的 Spec。
+- 新用户没有 Support，为产品支持接入渠道时，接的就是 Assistant。渠道里的人可以让它执行 Shell 命令，而 Support 会拒绝。现在任何接入 Assistant 的渠道都已经是这样，并不是这五个工具带来的。把渠道的权限模式设为**逐次确认**，就会拒绝这些命令。本 Spec 不改变默认值。
 - 用户可能删掉 Assistant 之后不知道去哪里找。三个入口、市场和没有智能体时的页面都能把它加回来。
 - 聊天默认助手的英文名也是“Cherry Assistant”。市场条目必须让人一眼看出它是智能体。
 - “可删除”判断和“受保护”判断以后可能不一致。要求每个角色都明确列出，漏掉时会直接报类型错误。
-
-### 待定问题
-
-**渠道里的应用工具。** Support 在渠道会话里开放五个应用工具，Assistant 一个也没有，所以新用户会失去它们。实际损失很小。渠道里的对话无人值守：`diagnose` 和 `apply_setting` 需要审批，除非用户开启了完全访问或自动批准，否则没有人能批准；`prepare_diagnostic_report` 会被拒绝；`navigate` 只返回应用内链接。推荐只开放 `product_info`，它是只读的，在渠道里也能正常使用。AC14 按这个答案编写。如果五个全部开放，远程聊天里的人就能接触到设置和诊断，而 Assistant 的运行环境又更宽。
