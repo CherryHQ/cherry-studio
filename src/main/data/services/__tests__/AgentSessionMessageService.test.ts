@@ -4705,6 +4705,70 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it('formats session text parts independently across a code fence boundary', async () => {
+    await seedSession({
+      id: 'session-search-parts',
+      name: 'Session Search Parts',
+      orderKey: 'ssp0'
+    })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'session-search-parts'),
+      id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1a0',
+      sessionId: 'session-search-parts',
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'Run this first:\n```bash\necho hi' },
+          { type: 'text', text: 'Then run `tail` and score \\< 100.' }
+        ]
+      },
+      status: 'success',
+      createdAt: 100,
+      updatedAt: 100
+    })
+
+    const result = agentSessionMessageService.search({ q: 'Run tail' })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0].snippet).toBe('Run this first:\necho hi\nThen run tail and score < 100.')
+  })
+
+  it('unescapes assistant Markdown prose while keeping session code and plain user text literal', async () => {
+    await seedSession({
+      id: 'session-search-markdown',
+      name: 'Session Search Markdown',
+      orderKey: 'ssm0'
+    })
+    insertAgentSessionMessages(dbh.db, [
+      {
+        parentId: seedSessionRoot(dbh.db, 'session-search-markdown'),
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1a1',
+        sessionId: 'session-search-markdown',
+        role: 'assistant',
+        data: { parts: [{ type: 'text', text: 'Prose score \\< 100 and code `pattern = /\\./` here.' }] },
+        status: 'success',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        parentId: seedSessionRoot(dbh.db, 'session-search-markdown'),
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1a2',
+        sessionId: 'session-search-markdown',
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'Open \\\\server\\share now.' }] },
+        status: 'success',
+        createdAt: 200,
+        updatedAt: 200
+      }
+    ])
+
+    const proseResult = agentSessionMessageService.search({ q: '100' })
+    const userResult = agentSessionMessageService.search({ q: 'server' })
+
+    expect(proseResult.items[0].snippet).toBe('Prose score < 100 and code pattern = /\\./ here.')
+    expect(userResult.items[0].snippet).toBe('Open \\\\server\\share now.')
+  })
+
   it('finds code in an inline example by type name', () => {
     agentSessionMessageService.saveMessage({
       sessionId: SESSION_ID,
@@ -4844,6 +4908,75 @@ describe('AgentSessionMessageService', () => {
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1cb',
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ca'
     ])
+  })
+
+  it('formats ranked session text parts independently across a code fence boundary', async () => {
+    await seedSession({ id: 'session-ranked-parts', name: 'Ranked Parts', orderKey: 'srp0' })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'session-ranked-parts'),
+      id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1d2',
+      sessionId: 'session-ranked-parts',
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'Run this first:\n```bash\necho hi' },
+          { type: 'text', text: 'Then run `tail` and score \\< 100.' }
+        ]
+      },
+      status: 'success',
+      createdAt: 100,
+      updatedAt: 100
+    })
+
+    const result = agentSessionMessageService.searchRanked({ q: 'Run tail', limit: 2 })
+
+    expect(result).toHaveLength(1)
+    expect(result[0].snippet).toBe('Run this first:\necho hi\nThen run tail and score < 100.')
+  })
+
+  it('keeps a queried Markdown escape in ranked session search evidence', async () => {
+    await seedSession({ id: 'session-ranked-escape', name: 'Ranked Escape', orderKey: 'sre0' })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'session-ranked-escape'),
+      id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1d0',
+      sessionId: 'session-ranked-escape',
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: 'Keep pattern \\. literal.' }] },
+      status: 'success',
+      createdAt: 100,
+      updatedAt: 100
+    })
+
+    const result = agentSessionMessageService.searchRanked({ q: 'pattern \\.', limit: 2 })
+
+    expect(result).toHaveLength(1)
+    expect(result[0].snippet).toContain('pattern \\.')
+  })
+
+  it('keeps tilde-fenced code literal in ranked session search evidence', async () => {
+    await seedSession({ id: 'session-ranked-tilde', name: 'Ranked Tilde', orderKey: 'srt0' })
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'session-ranked-tilde'),
+      id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1d1',
+      sessionId: 'session-ranked-tilde',
+      role: 'assistant',
+      data: {
+        parts: [
+          {
+            type: 'text',
+            text: 'Run the snippet below.\n\n~~~js\nconst pattern = /\\./\n~~~'
+          }
+        ]
+      },
+      status: 'success',
+      createdAt: 100,
+      updatedAt: 100
+    })
+
+    const result = agentSessionMessageService.searchRanked({ q: 'pattern', limit: 2 })
+
+    expect(result).toHaveLength(1)
+    expect(result[0].snippet).toContain('const pattern = /\\./')
   })
 
   it('applies ranked-search limit to distinct Sessions', async () => {

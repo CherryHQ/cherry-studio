@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
+import { buildSearchSnippet, buildSearchSnippetFromParts, stripMarkdownFormatting } from '../searchSnippet'
 
 const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
@@ -137,6 +137,114 @@ describe('searchSnippet', () => {
       expect(buildSearchSnippet(line, ['Found'], 'substring')).toBe(line)
     }
   )
+
+  it('unescapes rendered Markdown prose while preserving source escapes in plain text and backslash queries', () => {
+    const text = 'If score \\< 100 and threshold \\> 10, continue.'
+
+    expect(buildSearchSnippet(text, ['threshold'], 'substring', { markdown: true })).toBe(
+      'If score < 100 and threshold > 10, continue.'
+    )
+    expect(buildSearchSnippet(text, ['threshold'], 'substring')).toBe(text)
+    expect(buildSearchSnippet(text, ['\\<'], 'substring', { markdown: true })).toBe(text)
+    expect(
+      buildSearchSnippet(text, ['threshold'], 'substring', { markdown: true, preserveMarkdownEscapes: true })
+    ).toBe(text)
+    expect(buildSearchSnippet('a\\b and c\\d', ['and'], 'substring', { markdown: true })).toBe('a\\b and c\\d')
+  })
+
+  it.each([
+    ['Use `pattern = /\\./` before matching.', 'pattern', 'Use pattern = /\\./ before matching.'],
+    ['Run `C:\\Users\\docs\\report` now.', 'report', 'Run C:\\Users\\docs\\report now.'],
+    ['Result `a \\< b` stays literal.', 'literal', 'Result a \\< b stays literal.'],
+    ['Keep `**literal**` markers and score \\< 100.', 'literal', 'Keep **literal** markers and score < 100.'],
+    ['Prose score \\< 100. Run ``a ` b /\\./`` now.', 'Prose', 'Prose score < 100. Run a ` b /\\./ now.']
+  ])('keeps code spans literal while unescaping prose: %s', (text, term, expected) => {
+    expect(buildSearchSnippet(text, [term], 'substring', { markdown: true })).toBe(expected)
+  })
+
+  it.each([
+    [
+      'fenced code',
+      ['Prose score \\< 100.', '```ts', 'const pattern = /\\./; const path = "C:\\\\tmp"', '```', 'Done.']
+    ],
+    [
+      'tilde fences',
+      ['Prose score \\< 100.', '~~~js', 'const pattern = /\\./; const path = "C:\\\\tmp"', '~~~', 'Done.']
+    ],
+    [
+      'longer fences around embedded fences',
+      ['Prose score \\< 100.', '````md', '```js', 'const pattern = /\\./', '```', '````', 'Done.']
+    ],
+    ['indented code blocks', ['Prose score \\< 100.', '', '    const pattern = /\\./;', '', 'Done.']]
+  ])('keeps %s literal while unescaping surrounding prose', (_name, lines) => {
+    const text = lines.join('\n')
+    const snippet = buildSearchSnippet(text, ['Prose', 'pattern'], 'substring', { markdown: true })
+
+    expect(snippet).toContain('Prose score < 100.')
+    expect(snippet).toContain('/\\./')
+  })
+
+  it.each([
+    ['single-dollar math with spaces', '$ S = \\{ 1, 2 \\} $', 'done'],
+    ['multiline single-dollar math', 'Inline $a\nb \\{ c$ end.', 'b'],
+    ['unclosed display math block', '$$\n\\{ x \\}\nend.', 'x'],
+    ['paren math', 'Inline \\(a \\\\ b\\)', 'Inline'],
+    ['bracket math', 'Inline \\[a \\\\ b\\]', 'Inline'],
+    ['inline double-dollar math', 'Cost $$a \\\\ b$$ done.', 'done'],
+    ['latex environment', '\\begin{align}\nx&=1\\\\\ny&=2\n\\end{align}', 'a']
+  ])('keeps %s literal in rendered Markdown snippets', (_name, mathText, term) => {
+    expect(buildSearchSnippet(mathText, [term], 'substring', { markdown: true })).toBe(mathText)
+  })
+
+  it('keeps escaped punctuation inside math literal while unescaping prose', () => {
+    const text = 'Formula \\(a \\{ b \\}\\) and score \\< 100.'
+
+    expect(buildSearchSnippet(text, ['score'], 'substring', { markdown: true })).toBe(
+      'Formula \\(a \\{ b \\}\\) and score < 100.'
+    )
+  })
+
+  it('keeps LaTeX environment row separators literal while unescaping prose', () => {
+    const text = ['Prose score \\< 100.', '\\begin{align}', 'x&=1\\\\', 'y&=2', '\\end{align}', 'Done.'].join('\n')
+    const snippet = buildSearchSnippet(text, ['Prose', 'align'], 'substring', { markdown: true })
+
+    expect(snippet).toContain('Prose score < 100.')
+    expect(snippet).toContain('x&=1\\\\')
+    expect(snippet).toContain('y&=2')
+  })
+
+  it('formats each message part independently so code fences do not bleed across parts', () => {
+    const snippet = buildSearchSnippetFromParts(
+      [
+        { text: 'Run this first:\n```bash\necho hi', mode: 'markdown' },
+        { text: 'Then run `tail` and score \\< 100.', mode: 'markdown' }
+      ],
+      ['Run', 'tail'],
+      'substring'
+    )
+
+    expect(snippet).toBe('Run this first:\necho hi\nThen run tail and score < 100.')
+  })
+
+  it('formats literal, plain and markdown parts according to renderer semantics', () => {
+    const snippet = buildSearchSnippetFromParts(
+      [
+        { text: 'const literalNeedle = /\\./;', mode: 'literal' },
+        { text: 'Run `std::vector<order_item>` on \\\\server\\share.', mode: 'plain' },
+        { text: '**ImportantThreshold** with $ S = \\{ 1, 2 \\} $ and score \\< 100.', mode: 'markdown' }
+      ],
+      ['literalNeedle', 'ImportantThreshold'],
+      'substring'
+    )
+
+    expect(snippet).toBe(
+      [
+        'const literalNeedle = /\\./;',
+        'Run std::vector<order_item> on \\\\server\\share.',
+        'ImportantThreshold with $ S = \\{ 1, 2 \\} $ and score < 100.'
+      ].join('\n')
+    )
+  })
 
   it('fragments long lines around search matches', () => {
     const line = `${'a'.repeat(90)}needle${'b'.repeat(90)}target${'c'.repeat(90)}`

@@ -47,7 +47,11 @@ describe('searchWithCursor', () => {
       })
     })
 
-    expect(buildSnippet).toHaveBeenCalledWith('**needle**', ['needle'], 'substring')
+    expect(buildSnippet).toHaveBeenCalledWith('**needle**', ['needle'], 'substring', {
+      id: 'message-1',
+      createdAt: 100,
+      searchableText: '**needle**'
+    })
     expect(result.items).toEqual([{ id: 'message-1', createdAt: 100, snippet: 'custom snippet' }])
   })
 
@@ -59,7 +63,7 @@ describe('searchWithCursor', () => {
       cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
       fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
       getSearchableText: (candidate) => candidate.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, matchMode) => buildSearchSnippet(text, terms, matchMode),
       mapRow: (candidate, { snippet }) => ({
         item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
         sort: { createdAt: candidate.createdAt, id: candidate.id }
@@ -80,7 +84,7 @@ describe('searchWithCursor', () => {
       cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
       fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
       getSearchableText: (candidate) => candidate.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, matchMode) => buildSearchSnippet(text, terms, matchMode),
       mapRow: (candidate, { snippet }) => ({
         item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
         sort: { createdAt: candidate.createdAt, id: candidate.id }
@@ -103,7 +107,7 @@ describe('searchWithCursor', () => {
       cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
       fetchRows: ({ offset }) => (offset === 0 ? [row] : []),
       getSearchableText: (candidate) => candidate.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, matchMode) => buildSearchSnippet(text, terms, matchMode),
       mapRow: (candidate, { snippet }) => ({
         item: { id: candidate.id, createdAt: candidate.createdAt, snippet },
         sort: { createdAt: candidate.createdAt, id: candidate.id }

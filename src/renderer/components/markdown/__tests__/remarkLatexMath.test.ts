@@ -8,7 +8,7 @@ import { visit } from 'unist-util-visit'
 import { describe, expect, it, vi } from 'vitest'
 
 import { defaultMarkdownPlugins, Markdown, StreamingMarkdown, withMath } from '@cherrystudio/ui'
-import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
+import { remarkLatexMath } from '@shared/utils/remarkLatexMath'
 
 vi.unmock('@cherrystudio/ui')
 
