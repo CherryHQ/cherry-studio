@@ -70,6 +70,7 @@ import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { localVisionInput } from './durableMediaExtension'
 import { saveDurableRequest } from './durableRequest'
+import { resolvePiModelEndpoint } from './gatewayModelBinding'
 import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
@@ -302,14 +303,19 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     try {
       const targetModel =
         this.desktop?.snapshot.model && this.desktop?.snapshot.provider
-          ? { model: this.desktop.snapshot.model, provider: this.desktop.snapshot.provider }
+          ? {
+              model: this.desktop.snapshot.model,
+              provider: this.desktop.snapshot.provider,
+              endpointType: resolvePiModelEndpoint(this.desktop.snapshot.provider, this.desktop.snapshot.model)
+                .endpointType
+            }
           : undefined
       const context = await readSessionHistory(
         this.input.sessionId,
         branchHead,
         this.context?.id,
         true,
-        targetModel ? { targetModel } : undefined
+        targetModel ? { targetModel, allowRemoteCount: false } : { allowRemoteCount: false }
       )
       if (context?.length && this.context) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
@@ -542,6 +548,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 phase: 'agent-session',
                 trigger,
                 ...(compacted.value.summary && { summary: compacted.value.summary }),
+                ...(compacted.value.firstKeptMessageId && {
+                  firstKeptMessageId: compacted.value.firstKeptMessageId
+                }),
                 completedAt: new Date().toISOString()
               }
             })

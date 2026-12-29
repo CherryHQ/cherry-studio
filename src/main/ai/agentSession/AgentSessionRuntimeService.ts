@@ -132,6 +132,7 @@ import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import {
   createUniqueModelId,
+  ENDPOINT_TYPE,
   isUniqueModelId,
   parseUniqueModelId,
   UniqueModelIdSchema,
@@ -172,6 +173,7 @@ import {
   prewarmLocalRuntimeSession,
   supportsLocalInteractivePrewarm
 } from '../runtime/LocalRuntimeDriver'
+import { resolvePiModelEndpoint } from '../runtime/piDurable/gatewayModelBinding'
 import { recoverDurableReplies } from '../runtime/piDurable/recoverDurableReplies'
 import { normalizePromptSuggestion } from '../runtime/promptSuggestion'
 import { registerRuntimeDrivers } from '../runtime/registerDrivers'
@@ -4622,7 +4624,8 @@ export class AgentSessionRuntimeService extends BaseService {
       this.handleCompactionComplete(entry, {
         phase: 'agent-session',
         status: result.value?.compacted === false ? 'skipped' : 'done',
-        ...(result.value?.summary && { summary: result.value.summary })
+        ...(result.value?.summary && { summary: result.value.summary }),
+        ...(result.value?.firstKeptMessageId && { firstKeptMessageId: result.value.firstKeptMessageId })
       })
     } else if (result.status === 'unknown') {
       delete entry.compactionAnchorId
@@ -5459,7 +5462,7 @@ export class AgentSessionRuntimeService extends BaseService {
         : undefined
 
     const effectiveModelId = turn.modelId ?? entry.modelId
-    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId)
+    const targetModel = this.resolveHandoffTargetModel(db, effectiveModelId, entry.agentType)
     let nativeUsage: ReadSessionHistoryNativeUsage | undefined
     if (resolvedHandover?.history.kind === 'delta') {
       const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
@@ -5538,14 +5541,22 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private resolveHandoffTargetModel(
     db: ReturnType<ReturnType<typeof application.get<'DbService'>>['getDb']>,
-    modelId?: string
+    modelId?: string,
+    agentType?: string
   ): ReadSessionHistoryTargetModel | undefined {
     if (!modelId || !isUniqueModelId(modelId)) return undefined
     try {
       const model = modelService.findByIdTx?.(db, modelId)
       if (!model) return undefined
       const provider = providerService.getByProviderId(model.providerId)
-      return provider ? { provider, model } : undefined
+      if (!provider) return undefined
+      const endpointType =
+        agentType === 'pi-durable'
+          ? resolvePiModelEndpoint(provider, model).endpointType
+          : agentType === 'claude-code' && model.endpointTypes?.includes(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+            ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            : undefined
+      return { provider, model, ...(endpointType && { endpointType }) }
     } catch {
       return undefined
     }

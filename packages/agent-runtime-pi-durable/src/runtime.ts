@@ -206,7 +206,9 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     seedReference(seedId: string, text: string): Promise<SeedReferenceResult>
     /** Admit model-only delta reference text at any point; idempotent per deltaId. */
     syncDelta(deltaId: string, text: string): Promise<void>
-    compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
+    compact(
+      instructions?: string
+    ): Promise<OperationResult<{ compacted: boolean; summary?: string; firstKeptMessageId?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
@@ -243,6 +245,7 @@ interface Entry {
   followupsPaused(): boolean
   admission: Promise<void>
   contextEpoch: number
+  referenceRepairState?: { dirty: boolean; contextWindow: number }
   contextRead?: Promise<void>
   contextDirty?: boolean
   handles: number
@@ -315,13 +318,21 @@ function messagePlainText(messages: readonly Message[] | undefined): { text: str
  * Self-heal legacy oversized `cherry.reference-context` entries (#27052 / #30257) that exceed half
  * the active model window and block `/compact` from finding a cut point. Uses an append-only
  * `ContextEdit` replacement (head + tail, omitting the middle) only when over threshold so healthy
- * conversations keep their native prefix and KV cache untouched.
+ * conversations keep their native prefix and KV cache untouched. Caches clean scans per entry so
+ * healthy high-occupancy conversations do not repeatedly scan SQLite pages on every turn.
  */
-async function repairOversizedReferenceContext(conversation: Conversation): Promise<boolean> {
-  const usage = await conversation.contextUsage(context)
+async function repairOversizedReferenceContext(entry: Entry): Promise<boolean> {
+  const usage = await entry.conversation.contextUsage(context)
   if (!usage || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) return false
   const repairThreshold = Math.floor(usage.contextWindow * 0.5)
   if (usage.tokens <= repairThreshold) return false
+  if (
+    entry.referenceRepairState &&
+    !entry.referenceRepairState.dirty &&
+    entry.referenceRepairState.contextWindow <= usage.contextWindow
+  ) {
+    return false
+  }
 
   const targetTokens = Math.min(MAX_REPAIRED_REFERENCE_TOKENS, Math.max(2_000, Math.floor(usage.contextWindow * 0.2)))
   const winningEdits = new Map<EntryId, { action: 'omit' } | { action: 'replace'; messages: readonly Message[] }>()
@@ -330,7 +341,7 @@ async function repairOversizedReferenceContext(conversation: Conversation): Prom
   const toRepair: Array<{ id: EntryId; text: string; timestamp: number }> = []
 
   scan: do {
-    const page = await conversation.entries({ order: 'descending' }, 256, cursor, context)
+    const page = await entry.conversation.entries({ order: 'descending' }, 256, cursor, context)
     for (const record of page.items) {
       if (activeMinId !== undefined && record.id < activeMinId) break scan
       if (activeMinId === undefined && record.head !== undefined) activeMinId = record.head
@@ -357,10 +368,13 @@ async function repairOversizedReferenceContext(conversation: Conversation): Prom
     cursor = page.next
   } while (cursor)
 
-  if (toRepair.length === 0) return false
+  if (toRepair.length === 0) {
+    entry.referenceRepairState = { dirty: false, contextWindow: usage.contextWindow }
+    return false
+  }
   for (const item of toRepair) {
     const trimmed = trimTextHeadTailToTokens(item.text, targetTokens, item.timestamp)
-    await conversation.submit(
+    await entry.conversation.submit(
       {
         type: 'write',
         requestId: `cherry.reference-context-trim:${item.id}:${targetTokens}`,
@@ -379,7 +393,28 @@ async function repairOversizedReferenceContext(conversation: Conversation): Prom
       context
     )
   }
+  entry.referenceRepairState = { dirty: false, contextWindow: usage.contextWindow }
   return true
+}
+
+/**
+ * Map a native compaction's `head` (`firstKept` entry ID) back to the owning product user message ID
+ * so cross-runtime handoff never discards unsummarized turns retained after the cut point.
+ */
+async function resolveFirstKeptMessageId(conversation: Conversation, firstKept: EntryId): Promise<string | undefined> {
+  let cursor: Cursor | undefined
+  do {
+    const page = await conversation.entries({ maxEntryId: firstKept, order: 'descending' }, 64, cursor, context)
+    for (const record of page.items) {
+      if (record.kind === 'cherry.user-input') {
+        const cherryInputId = (record.data as { cherryInputId?: unknown } | undefined)?.cherryInputId
+        return typeof cherryInputId === 'string' && cherryInputId.trim().length > 0 ? cherryInputId : undefined
+      }
+      if (CompactionEntry.is(record)) return undefined
+    }
+    cursor = page.next
+  } while (cursor)
+  return undefined
 }
 
 /** The newest model-visible signal decides whether a seed is already present or must be refused. */
@@ -1126,7 +1161,7 @@ export async function createPiDurableRuntime(
             }
           }
           if (!entry.managedChild && whenBusy === 'turn') {
-            await repairOversizedReferenceContext(entry.conversation).catch(report)
+            await repairOversizedReferenceContext(entry).catch(report)
           }
           const draft: SubmissionDraft = {
             type: 'input',
@@ -1210,7 +1245,7 @@ export async function createPiDurableRuntime(
     async function compact(instructions?: string): ReturnType<PiDurableThreadHandle['durable']['compact']> {
       if (unavailable()) return rejected('compact', 'closed')
       try {
-        const repaired = await repairOversizedReferenceContext(entry.conversation).catch((cause) => {
+        const repaired = await repairOversizedReferenceContext(entry).catch((cause) => {
           report(cause)
           return false
         })
@@ -1232,7 +1267,8 @@ export async function createPiDurableRuntime(
           entryId === undefined
             ? undefined
             : await committedStorage.entry(entry.conversation.id, entryId, context).catch(report)
-        const message = stored && CompactionEntry.is(stored.entry) ? stored.entry.model?.[0] : undefined
+        const compactionRecord = stored && CompactionEntry.is(stored.entry) ? stored.entry : undefined
+        const message = compactionRecord?.model?.[0]
         const text = message?.role === 'user' && Array.isArray(message.content) ? message.content[0] : undefined
         const summary =
           text?.type === 'text'
@@ -1240,9 +1276,17 @@ export async function createPiDurableRuntime(
                 text.text
               )?.[1]
             : undefined
+        const firstKeptMessageId =
+          summary && compactionRecord?.head !== undefined
+            ? await resolveFirstKeptMessageId(entry.conversation, compactionRecord.head).catch(() => undefined)
+            : undefined
         return {
           status: 'confirmed',
-          value: { compacted: entryId !== undefined || repaired, ...(summary && { summary }) }
+          value: {
+            compacted: entryId !== undefined || repaired,
+            ...(summary && { summary }),
+            ...(firstKeptMessageId && { firstKeptMessageId })
+          }
         }
       } catch (cause) {
         report(cause)
@@ -1465,6 +1509,7 @@ export async function createPiDurableRuntime(
             },
             context
           )
+          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
           return 'written'
         },
         async syncDelta(deltaId, text) {
@@ -1481,6 +1526,7 @@ export async function createPiDurableRuntime(
             },
             context
           )
+          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
         },
         compact,
         executeCommand({ name, args, inputId }) {

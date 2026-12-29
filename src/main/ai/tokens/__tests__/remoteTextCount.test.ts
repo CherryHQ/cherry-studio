@@ -84,7 +84,8 @@ describe('remoteTextCount', () => {
       anthropicProvider,
       anthropicModel,
       'claude-sonnet',
-      undefined
+      undefined,
+      expect.objectContaining({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES })
     )
   })
 
@@ -175,5 +176,56 @@ describe('remoteTextCount', () => {
     const counter = await createTextTokenCounter({ provider: anthropicProvider, model: anthropicModel })
     expect(counter.remoteCount).toBeDefined()
     expect(counter.fallbackScale).toBe(1.25)
+  })
+
+  it('respects runtime-selected endpointType on multi-endpoint models and allowRemoteCount=false for offline seeding', async () => {
+    const multiProvider = {
+      ...anthropicProvider,
+      id: 'deepseek',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.deepseek.com/v1' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.deepseek.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.deepseek.com/anthropic' }
+      }
+    } as unknown as Provider
+    const multiModel = {
+      ...anthropicModel,
+      id: 'deepseek::deepseek-chat',
+      providerId: 'deepseek',
+      modelId: 'deepseek-chat',
+      endpointTypes: [
+        ENDPOINT_TYPE.OPENAI_RESPONSES,
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      ]
+    } as unknown as Model
+
+    mocks.tryRemoteAnthropicCount.mockResolvedValueOnce(777)
+    const piCounter = await createTextTokenCounter({
+      provider: multiProvider,
+      model: multiModel,
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    expect(piCounter.dialect).toBe('anthropic')
+    expect(piCounter.fallbackScale).toBe(1.25)
+    expect(await piCounter.remoteCount?.('hello')).toBe(777)
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledWith(
+      { messages: [{ role: 'user', content: 'hello' }] },
+      multiProvider,
+      multiModel,
+      'deepseek-chat',
+      undefined,
+      expect.objectContaining({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES })
+    )
+
+    // Offline local commands keep dialect/window awareness without enabling outbound remote counting.
+    const offlineCounter = await createTextTokenCounter({
+      provider: multiProvider,
+      model: multiModel,
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      allowRemoteCount: false
+    })
+    expect(offlineCounter.remoteCount).toBeUndefined()
+    expect(offlineCounter.fallbackScale).toBe(1.25)
   })
 })

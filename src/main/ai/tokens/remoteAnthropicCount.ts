@@ -3,6 +3,7 @@ import type { MessageCountTokensParams } from '@anthropic-ai/sdk/resources'
 
 import { loggerService } from '@logger'
 import { providerToAiSdkConfig } from '@main/ai/provider/config'
+import type { ResolvedEndpoint } from '@main/ai/provider/endpoint'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -26,10 +27,11 @@ export async function tryRemoteAnthropicCount(
   provider: Provider,
   model: Model,
   apiModelId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  resolvedEndpoint?: ResolvedEndpoint
 ): Promise<number | undefined> {
   try {
-    const cfg = await providerToAiSdkConfig(provider, model)
+    const cfg = await providerToAiSdkConfig(provider, model, resolvedEndpoint ? { resolvedEndpoint } : undefined)
     const settings = cfg.providerSettings as {
       baseURL?: string
       apiKey?: string

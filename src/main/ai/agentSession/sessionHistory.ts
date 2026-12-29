@@ -14,7 +14,7 @@ import { resolveAgentContextWindow } from '@main/ai/runtime/agentContextWindow'
 import { createTextTokenCounter } from '@main/ai/tokens/remoteTextCount'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
-import type { Model } from '@shared/data/types/model'
+import type { EndpointType, Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isScheduledRunReportPart, readCherryMeta, stripContextHandoffPart } from '@shared/data/types/uiParts'
 
@@ -26,6 +26,8 @@ const MIN_DELTA_HEADROOM_TOKENS = 512
 const REASONING_HEAD_CHARS = 400
 const REASONING_TAIL_CHARS = 600
 const ERROR_TEXT_MAX_CHARS = 256
+const MAX_HANDOFF_FILE_PARTS = 4
+const MAX_HANDOFF_INLINE_DATA_URL_CHARS = 65_536
 const LAZY_HYDRATION_BATCH_SIZE = 24
 const LAZY_HYDRATION_TAIL_CHUNK = 16
 const BUDGET_OMITTED_MARKER = '[Earlier turns omitted due to handoff context budget]'
@@ -39,6 +41,8 @@ const FULL_HISTORY_HEADER =
 export interface ReadSessionHistoryTargetModel {
   readonly provider: Provider
   readonly model: Model
+  /** Runtime-selected serving endpoint so token counting and fallback dialect match generation. */
+  readonly endpointType?: EndpointType
 }
 
 export interface ReadSessionHistoryNativeUsage {
@@ -51,6 +55,8 @@ export interface ReadSessionHistoryOptions {
   readonly maxTokens?: number
   /** Target provider and model for dynamic context-window capping and remote token counting. */
   readonly targetModel?: ReadSessionHistoryTargetModel
+  /** Set false to disable outbound provider token-count requests (e.g. local slash commands). */
+  readonly allowRemoteCount?: boolean
   /** Known native context usage for delta mode headroom capping (protects KV cache from compaction). */
   readonly nativeUsage?: ReadSessionHistoryNativeUsage
   /** Optional override for authoritative remote token counting (primarily for tests). */
@@ -70,6 +76,7 @@ interface SerializedHistoryEntry {
   readonly parts: readonly SerializedPart[]
   readonly line: string
   readonly attachments: readonly HistoricalAttachmentRef[]
+  readonly files: readonly FileUIPart[]
 }
 
 function formatExcerpt(
@@ -145,14 +152,16 @@ function makeSerializedEntry(
   role: string,
   status: string,
   parts: readonly SerializedPart[],
-  attachments: readonly HistoricalAttachmentRef[]
+  attachments: readonly HistoricalAttachmentRef[],
+  files: readonly FileUIPart[] = []
 ): SerializedHistoryEntry {
   return {
     role,
     status,
     parts,
     line: JSON.stringify({ role, status, parts }),
-    attachments
+    attachments,
+    files
   }
 }
 
@@ -162,9 +171,8 @@ const COMPACTION_SUMMARY_PREFIX = '[Compacted conversation summary]\n'
 
 interface CompactionCheckpoint {
   readonly rowIndex: number
-  readonly partIndex: number
   readonly summary: string
-  readonly row: StoredPathRow
+  readonly firstKeptMessageId: string
 }
 
 function isCompactionCheckpointPart(
@@ -175,18 +183,10 @@ function isCompactionCheckpointPart(
     part.data.status === 'done' &&
     part.data.phase !== 'in-loop' &&
     typeof part.data.summary === 'string' &&
-    part.data.summary.trim().length > 0
+    part.data.summary.trim().length > 0 &&
+    typeof part.data.firstKeptMessageId === 'string' &&
+    part.data.firstKeptMessageId.trim().length > 0
   )
-}
-
-function isCompactCommandRow(row: StoredPathRow): boolean {
-  if (row.role !== 'user') return false
-  const text = (row.data.parts ?? [])
-    .filter((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
-    .trim()
-  return /^\/compact(?:\s|$)/.test(text)
 }
 
 function findLatestCompactionCheckpoint(rows: readonly StoredPathRow[]): CompactionCheckpoint | undefined {
@@ -199,7 +199,11 @@ function findLatestCompactionCheckpoint(rows: readonly StoredPathRow[]): Compact
     for (let partIndex = parts.length - 1; partIndex >= 0; partIndex -= 1) {
       const part = parts[partIndex]
       if (isCompactionCheckpointPart(part)) {
-        return { rowIndex, partIndex, summary: part.data.summary!.trim(), row }
+        return {
+          rowIndex,
+          summary: part.data.summary!.trim(),
+          firstKeptMessageId: part.data.firstKeptMessageId!.trim()
+        }
       }
     }
   }
@@ -230,6 +234,7 @@ function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undef
   if (!isReferenceHistoryRow(row)) return undefined
 
   const attachments: HistoricalAttachmentRef[] = []
+  const files: FileUIPart[] = []
   const parts: SerializedPart[] = []
   for (const part of stripContextHandoffPart(row.data.parts ?? [])) {
     if (part.type === 'text') {
@@ -243,6 +248,10 @@ function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undef
     if (part.type === 'file') {
       const resolvedPath = resolveHistoricalFilePath(part)
       if (resolvedPath) attachments.push({ filename: part.filename, path: resolvedPath })
+      // Keep managed/small historical file parts for native vision owners while blocking oversized inline base64 blobs.
+      if (!(part.url.startsWith('data:') && part.url.length > MAX_HANDOFF_INLINE_DATA_URL_CHARS)) {
+        files.push(part)
+      }
       parts.push({
         type: 'file',
         ...(part.filename ? { filename: part.filename } : {}),
@@ -271,7 +280,7 @@ function serializeHistoryRow(row: StoredPathRow): SerializedHistoryEntry | undef
       })
     }
   }
-  return makeSerializedEntry(row.role, row.status, parts, attachments)
+  return makeSerializedEntry(row.role, row.status, parts, attachments, files)
 }
 
 function compactToolPart(part: SerializedPart): SerializedPart {
@@ -329,10 +338,55 @@ function extractEntryFallbackText(entry: SerializedHistoryEntry): string {
   return JSON.stringify(entry.parts)
 }
 
+function truncateTextPartToFit(
+  prefixParts: readonly SerializedPart[],
+  text: string,
+  entry: SerializedHistoryEntry,
+  maxTokens: number,
+  countTokens: (value: string) => number
+): SerializedHistoryEntry | undefined {
+  const build = (value: string) =>
+    makeSerializedEntry(
+      entry.role,
+      entry.status,
+      [...prefixParts, { type: 'text', text: value }],
+      entry.attachments,
+      entry.files
+    )
+  const minEntry = build(CONTENT_TRUNCATED_MARKER)
+  if (countTokens(minEntry.line) > maxTokens) return undefined
+
+  let lo = 0
+  let hi = text.length
+  let best = minEntry
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    if (mid === 0) {
+      lo = 1
+      continue
+    }
+    const headChars = Math.max(1, Math.floor(mid * 0.35))
+    const tailChars = Math.max(1, mid - headChars)
+    const excerpt =
+      mid >= text.length
+        ? text
+        : formatExcerpt(computeHeadTailExcerpt(text, headChars, tailChars), CONTENT_TRUNCATED_MARKER)
+    const candidate = build(excerpt)
+    if (countTokens(candidate.line) <= maxTokens) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  return best
+}
+
 /**
  * Fit a single oversized entry into `maxTokens` by keeping its head and tail while omitting the
  * middle: first drop reasoning, then drop middle parts/steps (collapsing tool payloads if needed),
- * and finally head-tail truncate text so the newest turn is never silently dropped.
+ * ensuring an oversized final answer is truncated into the tail rather than replaced by its
+ * preamble, and finally head-tail truncating text so the newest turn is never silently dropped.
  */
 function fitSingleEntryToBudget(
   entry: SerializedHistoryEntry,
@@ -344,7 +398,7 @@ function fitSingleEntryToBudget(
 
   const withoutReasoning = entry.parts.filter((part) => part.type !== 'reasoning')
   const baseParts = withoutReasoning.length > 0 ? withoutReasoning : entry.parts
-  const step1 = makeSerializedEntry(entry.role, entry.status, baseParts, entry.attachments)
+  const step1 = makeSerializedEntry(entry.role, entry.status, baseParts, entry.attachments, entry.files)
   if (countTokens(step1.line) <= maxTokens) return step1
 
   const markerPart: SerializedPart = { type: 'text', text: MIDDLE_STEPS_OMITTED_MARKER }
@@ -361,14 +415,27 @@ function fitSingleEntryToBudget(
         markerPart,
         ...[...tailReversed, partsSource[i]].reverse()
       ]
-      const candidate = makeSerializedEntry(entry.role, entry.status, candidateParts, entry.attachments)
+      const candidate = makeSerializedEntry(entry.role, entry.status, candidateParts, entry.attachments, entry.files)
       if (countTokens(candidate.line) > maxTokens) break
       tailReversed.push(partsSource[i])
     }
-    if (tailReversed.length > 0 || keepHead) {
+    if (tailReversed.length > 0) {
       const keptParts = [...(keepHead ? [headPart] : []), markerPart, ...tailReversed.reverse()]
-      const candidate = makeSerializedEntry(entry.role, entry.status, keptParts, entry.attachments)
+      const candidate = makeSerializedEntry(entry.role, entry.status, keptParts, entry.attachments, entry.files)
       if (countTokens(candidate.line) <= maxTokens) return candidate
+    }
+    // Never accept a preamble-only result when the final part (e.g. a long concluding report)
+    // exceeded remaining space: reserve room for a head+tail excerpt of the final text part.
+    const lastPart = partsSource[partsSource.length - 1]
+    if (lastPart.type === 'text' && typeof lastPart.text === 'string') {
+      const headBudget = keepHead ? maxTokens - countTokens(headOnly.line) : 0
+      const withHead =
+        keepHead && headBudget >= 96
+          ? truncateTextPartToFit([headPart, markerPart], lastPart.text, entry, maxTokens, countTokens)
+          : undefined
+      if (withHead) return withHead
+      const tailOnly = truncateTextPartToFit([markerPart], lastPart.text, entry, maxTokens, countTokens)
+      if (tailOnly) return tailOnly
     }
   }
 
@@ -399,6 +466,10 @@ function assembleHandoffText(
   return [header, ...bodyLines, ...(manifest ? [manifest] : []), footer].join('\n')
 }
 
+function boundHandoffFiles(files: readonly FileUIPart[]): FileUIPart[] {
+  return files.length <= MAX_HANDOFF_FILE_PARTS ? [...files] : files.slice(-MAX_HANDOFF_FILE_PARTS)
+}
+
 function fitEntriesToBudget(
   entries: readonly SerializedHistoryEntry[],
   header: string,
@@ -407,8 +478,9 @@ function fitEntriesToBudget(
   countTokens: (value: string) => number,
   preserveHead: boolean,
   hasUnloadedMiddle: boolean
-): { text: string; trimmed: boolean } {
+): { text: string; trimmed: boolean; files: FileUIPart[] } {
   const fullAttachments = entries.flatMap((entry) => entry.attachments)
+  const fullFiles = boundHandoffFiles(entries.flatMap((entry) => entry.files))
   if (!hasUnloadedMiddle) {
     const fullText = assembleHandoffText(
       header,
@@ -418,7 +490,7 @@ function fitEntriesToBudget(
       true
     )
     if (countTokens(fullText) <= tokenBudget) {
-      return { text: fullText, trimmed: false }
+      return { text: fullText, trimmed: false, files: fullFiles }
     }
   }
 
@@ -470,23 +542,27 @@ function fitEntriesToBudget(
 
   const bodyLines: string[] = []
   const keptAttachments: HistoricalAttachmentRef[] = []
+  const keptFiles: FileUIPart[] = []
   if (headEntry) {
     bodyLines.push(headEntry.line)
     keptAttachments.push(...headEntry.attachments)
+    keptFiles.push(...headEntry.files)
   }
   bodyLines.push(BUDGET_OMITTED_MARKER)
   for (const entry of tailEntries) {
     bodyLines.push(entry.line)
     keptAttachments.push(...entry.attachments)
+    keptFiles.push(...entry.files)
   }
+  const boundedFiles = boundHandoffFiles(keptFiles)
 
   const withAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, true)
   if (countTokens(withAttachments) <= tokenBudget) {
-    return { text: withAttachments, trimmed: true }
+    return { text: withAttachments, trimmed: true, files: boundedFiles }
   }
   const withoutAttachments = assembleHandoffText(header, bodyLines, keptAttachments, footer, false)
   if (countTokens(withoutAttachments) <= tokenBudget) {
-    return { text: withoutAttachments, trimmed: true }
+    return { text: withoutAttachments, trimmed: true, files: boundedFiles }
   }
   // Final safety guard: trim tail entries from oldest to newest until the exact assembled text fits.
   const trimmedTail = [...tailEntries]
@@ -495,10 +571,14 @@ function fitEntriesToBudget(
     const nextLines = [...(headEntry ? [headEntry.line] : []), BUDGET_OMITTED_MARKER, ...trimmedTail.map((e) => e.line)]
     const candidate = assembleHandoffText(header, nextLines, [], footer, false)
     if (countTokens(candidate) <= tokenBudget) {
-      return { text: candidate, trimmed: true }
+      const survivingFiles = boundHandoffFiles([
+        ...(headEntry ? headEntry.files : []),
+        ...trimmedTail.flatMap((entry) => entry.files)
+      ])
+      return { text: candidate, trimmed: true, files: survivingFiles }
     }
   }
-  return { text: assembleHandoffText(header, [BUDGET_OMITTED_MARKER], [], footer, false), trimmed: true }
+  return { text: assembleHandoffText(header, [BUDGET_OMITTED_MARKER], [], footer, false), trimmed: true, files: [] }
 }
 
 export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessionHistoryOptions): number {
@@ -517,11 +597,12 @@ export function resolveHandoffTokenBudget(isDelta: boolean, options?: ReadSessio
       options.nativeUsage.usedTokens >= 0
     ) {
       const used = options.nativeUsage.usedTokens
-      // Keep delta injection below the 80% compaction threshold when possible so native KV cache survives.
+      // Keep delta injection below the 80% compaction threshold when possible so native KV cache survives,
+      // while always retaining a positive floor so pending deltas are never silently dropped before auto-compact.
       const turnReserve = Math.min(2_000, Math.floor(contextWindow * 0.05))
       const headroom =
         used >= Math.floor(contextWindow * 0.9)
-          ? Math.max(0, Math.floor(contextWindow * 0.95) - used)
+          ? Math.max(MIN_DELTA_HEADROOM_TOKENS, Math.floor(contextWindow * 0.95) - used)
           : Math.max(MIN_DELTA_HEADROOM_TOKENS, Math.floor(contextWindow * 0.8) - used - turnReserve)
       budget = Math.min(budget, headroom)
     }
@@ -613,37 +694,18 @@ export async function readSessionHistory(
   }
 
   const checkpoint = findLatestCompactionCheckpoint(prefix)
+  const firstKeptIdx = checkpoint ? prefix.findIndex((row) => row.id === checkpoint.firstKeptMessageId) : -1
   let checkpointEntry: SerializedHistoryEntry | undefined
   let candidates: StoredPathRow[]
-  if (checkpoint) {
+  if (checkpoint && firstKeptIdx >= 0 && firstKeptIdx <= checkpoint.rowIndex) {
     checkpointEntry = makeSerializedEntry(
       'system',
       'compacted',
       [{ type: 'text', text: `${COMPACTION_SUMMARY_PREFIX}${checkpoint.summary}` }],
       []
     )
-    const postRows: StoredPathRow[] = []
-    // Turn-start auto-compaction runs before admitting the triggering user turn, so keep that user row.
-    if (checkpoint.row.role === 'assistant' && checkpoint.partIndex === 0 && checkpoint.rowIndex > 0) {
-      const prevRow = prefix[checkpoint.rowIndex - 1]
-      if (prevRow.role === 'user' && isCandidateHistoryRow(prevRow) && !isCompactCommandRow(prevRow)) {
-        postRows.push(prevRow)
-      }
-    }
-    if (checkpoint.row.role === 'assistant') {
-      const remainingParts = (checkpoint.row.data.parts ?? []).slice(checkpoint.partIndex + 1)
-      if (remainingParts.length > 0) {
-        postRows.push({
-          ...checkpoint.row,
-          ...(checkpoint.row.partIds ? { partIds: checkpoint.row.partIds.slice(checkpoint.partIndex + 1) } : {}),
-          data: { ...checkpoint.row.data, parts: remainingParts }
-        })
-      }
-    }
-    for (const row of prefix.slice(checkpoint.rowIndex + 1)) {
-      if (isCandidateHistoryRow(row)) postRows.push(row)
-    }
-    candidates = postRows
+    // Fold only rows strictly before the verified native cut point so unsummarized retained turns stay intact.
+    candidates = prefix.slice(firstKeptIdx).filter(isCandidateHistoryRow)
   } else {
     candidates = prefix.filter(isCandidateHistoryRow)
   }
@@ -655,6 +717,8 @@ export async function readSessionHistory(
   const counter = await createTextTokenCounter({
     provider: options?.targetModel?.provider,
     model: options?.targetModel?.model,
+    endpointType: options?.targetModel?.endpointType,
+    allowRemoteCount: options?.allowRemoteCount,
     remoteCountTokens: options?.remoteCountTokens
   })
 
@@ -724,7 +788,7 @@ export async function readSessionHistory(
     )
   }
 
-  return [{ type: 'text', text: fitted.text }]
+  return [{ type: 'text', text: fitted.text }, ...fitted.files]
 }
 
 /** Read history parts explicitly directed by the turn handover contract. */

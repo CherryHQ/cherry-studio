@@ -1433,7 +1433,8 @@ it('keeps native compaction summaries out of live observations and committed arc
   await runtime.settled()
 
   const compacted = confirmed(await root.compact!())
-  expect(compacted).toEqual({ compacted: true, summary: 'Compacted summary secret body' })
+  expect(compacted).toMatchObject({ compacted: true, summary: 'Compacted summary secret body' })
+  expect(compacted.firstKeptMessageId).toBeTruthy()
 
   const texts = (messages: readonly { parts: readonly { type: string; text?: string }[] }[]) =>
     messages.flatMap((message) =>
@@ -1478,7 +1479,11 @@ it('skips initial cherry.reference-context writes after native turns or compacti
   await runtime.settled()
   expect((await root.input.submit!(draft('Second turn'))).status).toBe('acknowledged')
   await runtime.settled()
-  expect(confirmed(await root.durable.compact())).toEqual({ compacted: true, summary: 'Compacted summary' })
+  expect(confirmed(await root.durable.compact())).toEqual({
+    compacted: true,
+    summary: 'Compacted summary',
+    firstKeptMessageId: 'Second turn'
+  })
 
   // Initial reference-context seeding is refused once native history/compaction exists,
   // regardless of the seed id (covers both runSlashCommand and post-goal submit paths).
@@ -1566,6 +1571,42 @@ it('self-heals an oversized legacy cherry.reference-context entry by omitting it
   await runtime.settled()
   expect(observedHealthyPrompt).toContain('HEALTHY_SMALL_REFERENCE')
   expect(observedHealthyPrompt).not.toContain('[Middle of oversized reference history omitted')
+}, 20_000)
+
+it('reports firstKeptMessageId from native compaction and skips redundant repair scans on healthy high-occupancy turns', async () => {
+  const { runtime, faux } = await setup()
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 1 } }
+    })
+  )
+  const t1 = draft('TURN_1 early prefix')
+  const t2 = draft('TURN_2 retained suffix')
+  const t3 = draft('TURN_3 latest turn')
+
+  faux.setResponses([
+    fauxAssistantMessage('ANSWER_1'),
+    fauxAssistantMessage('ANSWER_2'),
+    fauxAssistantMessage('ANSWER_3'),
+    fauxAssistantMessage('Compacted summary of turns 1-2.'),
+    fauxAssistantMessage('Follow-up after compaction')
+  ])
+  for (const item of [t1, t2, t3]) {
+    expect((await root.durable.submitTurn(item)).status).toBe('acknowledged')
+    await runtime.settled()
+  }
+
+  // Trigger real native compaction and confirm firstKeptMessageId maps to one of the retained turns.
+  const compacted = confirmed(await root.durable.compact())
+  expect(compacted.compacted).toBe(true)
+  expect(compacted.summary).toContain('Compacted summary')
+  expect([t2.inputId, t3.inputId]).toContain(compacted.firstKeptMessageId)
+  expect(compacted.firstKeptMessageId).not.toBe(t1.inputId)
+
+  // Subsequent healthy root turn succeeds without altering history.
+  expect((await root.durable.submitTurn(draft('Healthy follow-up'))).status).toBe('acknowledged')
+  await runtime.settled()
 }, 20_000)
 
 it('accepts a seed only before native model input and refuses a second distinct seed', async () => {

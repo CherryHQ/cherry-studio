@@ -977,6 +977,20 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
     for (const listener of turn.listeners) {
       await listener.onDone({ status: 'success', finalMessage: piped.finalMessage })
     }
+    if (piped.finalMessage?.parts?.length) {
+      messages.saveMessage({
+        sessionId,
+        parentId: user.id,
+        ...(piped.finalMessage.partIds?.length ? { partIds: piped.finalMessage.partIds } : {}),
+        message: {
+          id: reply.id,
+          role: 'assistant',
+          status: 'success',
+          messageSnapshot: snap,
+          data: { parts: piped.finalMessage.parts }
+        }
+      })
+    }
     return { user, reply, finalMessage: piped.finalMessage }
   }
 
@@ -1859,109 +1873,104 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
   })
 
   // =========================================================================
-  // TC-13: Compaction checkpoint handoff — reuses compaction summary instead of replaying 35 folded turns
+  // TC-13: Real Pi Durable /compact -> cross-runtime handoff preserves unsummarized retained suffix
   // =========================================================================
-  it('TC-13: Compaction checkpoint with summary folds 35 pre-compaction turns into summary + 5 post-compaction turns on 32K Pi', async () => {
-    seedAgent('pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Pi Compact CP')
+  it('TC-13: Real Pi Durable compaction records verified firstKeptMessageId and cross-runtime handoff preserves the unsummarized suffix', async () => {
+    const localPrompts: Array<{ text: string; imageCount: number }> = []
+    registerLocalAcpFixtureDriver(localPrompts)
+    seedAgent('pi-compact-cp', 'pi-durable', 'p-anthropic::claude-audit-200k', 'Pi Compact CP')
+    seedAgent('loc-after-compact', 'local', 'p-anthropic::claude-audit-200k', 'Local After Compact')
     seedSession('s-tc13', 'pi-compact-cp')
 
-    // Seed 35 pre-compaction turns with deferred tool outputs
-    for (let i = 0; i < 35; i += 1) {
-      messages.saveMessage({
-        sessionId: 's-tc13',
-        message: {
-          role: 'user',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: `PRE_COMPACT_USER_${i}: ${'历史排查日志 '.repeat(35)}` }] }
-        }
-      })
-      const reply = messages.saveMessage({
-        sessionId: 's-tc13',
-        message: {
-          role: 'assistant',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: `PRE_COMPACT_REPLY_${i}` }] }
-        }
-      })
-      dbh.db
-        .insert(agentSessionToolOutputTable)
-        .values({
-          sessionId: 's-tc13',
-          messageId: reply.id,
-          toolCallId: `pre-compact-tool-${i}`,
-          partId: `pre-p-${i}`,
-          output: `PRE_COMPACT_DEFERRED_${i}_` + 'x'.repeat(2_000)
-        })
-        .run()
-    }
-
-    // Completed compaction anchor with authoritative summary
-    messages.saveMessage({
-      sessionId: 's-tc13',
-      message: {
-        role: 'system',
-        status: 'success',
-        data: {
-          parts: [
-            {
-              type: 'data-compaction-anchor',
-              data: {
-                phase: 'agent-session',
-                status: 'done',
-                trigger: 'auto',
-                summary:
-                  'COMPACTION_CHECKPOINT_SUMMARY: Completed root-cause analysis of payment deadlock; fixed lock ordering in SettlementRepo.ts and added regression tests.'
-              }
-            }
-          ]
-        }
+    // Build enough native history (> Pi's 20K default keepRecentTokens) so real Pi Durable /compact summarizes early turns and keeps recent ones.
+    const pad = 'diagnostic log trace line for compaction cut selection '.repeat(900)
+    nextReplyFactory = (sample) => {
+      if (sample.canonicalPrompt.includes('summarize') || sample.canonicalPrompt.includes('compaction')) {
+        return 'REAL_COMPACTION_SUMMARY: early investigation turns summarized cleanly.'
       }
-    })
-
-    // 5 concise post-compaction turns
-    for (let i = 0; i < 5; i += 1) {
-      messages.saveMessage({
-        sessionId: 's-tc13',
-        message: {
-          role: 'user',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: `POST_COMPACT_USER_${i}` }] }
-        }
-      })
-      messages.saveMessage({
-        sessionId: 's-tc13',
-        message: {
-          role: 'assistant',
-          status: 'success',
-          data: { parts: [{ type: 'text', text: `POST_COMPACT_REPLY_${i}` }] }
-        }
-      })
+      return `Assistant analysis ${sample.index}: ${pad}`
     }
+    await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      `EARLY_SUMMARIZED_FACT_0 ${pad}`
+    )
+    await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      `EARLY_SUMMARIZED_FACT_1 ${pad}`
+    )
+    await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      `RECENT_SUFFIX_TURN_2 ${pad}`
+    )
+    await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      'RECENT_UNSUMMARIZED_DECISION_3: preserve lock ordering in SettlementRepo.ts'
+    )
 
-    await runRealTurn('s-tc13', 'pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Draft release notes')
-    await runRealTurn('s-tc13', 'pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Add rollback notes')
+    // Execute real native Pi Durable /compact
+    nextReplyFactory = () => 'REAL_COMPACTION_SUMMARY: early investigation turns summarized cleanly.'
+    const compactTurn = await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      '/compact'
+    )
 
-    const req1 = generationSamples[0]
-    const req2 = generationSamples[1]
-    expect(req1.canonicalPrompt).toContain('[Compacted conversation summary]')
-    expect(req1.canonicalPrompt).toContain('COMPACTION_CHECKPOINT_SUMMARY')
-    expect(req1.canonicalPrompt).toContain('POST_COMPACT_REPLY_4')
-    expect(req1.canonicalPrompt).not.toContain('PRE_COMPACT_USER_')
-    expect(req1.canonicalPrompt).not.toContain('PRE_COMPACT_DEFERRED_')
-    expect(req1.inputTokens).toBeLessThan(10_000) // much smaller than 15K trimmed raw history!
-    expect(req2.prefixHitRate!).toBeGreaterThan(0.95)
+    // Confirm persisted compaction anchor carries both summary and verified firstKeptMessageId
+    const compactReply = messages.getSessionMessage('s-tc13', compactTurn.reply.id)
+    const anchorPart = (compactReply.data.parts ?? []).find(
+      (part) => part.type === 'data-compaction-anchor' && part.data.status === 'done'
+    )
+    expect(anchorPart?.type === 'data-compaction-anchor' ? anchorPart.data.summary : undefined).toContain(
+      'REAL_COMPACTION_SUMMARY'
+    )
+    expect(anchorPart?.type === 'data-compaction-anchor' ? anchorPart.data.firstKeptMessageId : undefined).toBeTruthy()
+
+    // One follow-up turn after compaction, then cross-runtime handoff to Local ACP
+    nextReplyFactory = () => 'POST_COMPACT_ASSISTANT_ACK'
+    await runRealTurn(
+      's-tc13',
+      'pi-compact-cp',
+      'pi-durable',
+      'p-anthropic::claude-audit-200k',
+      'POST_COMPACT_FOLLOWUP: draft release notes'
+    )
+
+    await lifecycle.reassignSession('s-tc13', { agentId: 'loc-after-compact' })
+    await runRealTurn('s-tc13', 'loc-after-compact', 'local', 'p-anthropic::claude-audit-200k', 'Continue on Local ACP')
+
+    expect(localPrompts).toHaveLength(1)
+    const handedOff = localPrompts[0].text
+    expect(handedOff).toContain('[Compacted conversation summary]')
+    expect(handedOff).toContain('REAL_COMPACTION_SUMMARY')
+    expect(handedOff).toContain('RECENT_UNSUMMARIZED_DECISION_3: preserve lock ordering in SettlementRepo.ts')
+    expect(handedOff).toContain('POST_COMPACT_FOLLOWUP: draft release notes')
+    expect(handedOff).not.toContain('EARLY_SUMMARIZED_FACT_0')
 
     auditRows.push({
       id: 'TC-13',
-      scenario: '35 pre-compact + checkpoint + 5 post -> M3 32K',
-      handoffMode: 'full (compaction CP)',
-      window: '32K',
+      scenario: 'Real Pi /compact -> Local ACP handoff',
+      handoffMode: 'full (verified CP)',
+      window: '200K',
       remoteCounts: remoteCountSamples.length,
-      inputTokens: `${req1.inputTokens}→${req2.inputTokens}`,
-      windowPct: `${((req1.inputTokens / 32_000) * 100).toFixed(1)}%`,
-      wireKB: `${(req1.wireBytes / 1024).toFixed(1)}KB`,
-      kvHitRates: `t2:${fmtPct(req2.prefixHitRate)}`,
-      notes: 'Folded 35 pre-compact turns into summary; 0 pre-compact leak; tiny 24% window usage'
+      inputTokens: `handoff:${tokenizer.count(handedOff)}`,
+      windowPct: `${((tokenizer.count(handedOff) / 200_000) * 100).toFixed(1)}%`,
+      wireKB: `${(Buffer.byteLength(handedOff, 'utf8') / 1024).toFixed(1)}KB`,
+      kvHitRates: 'cross-runtime',
+      notes: 'Real Pi compact() firstKeptMessageId preserved unsummarized suffix while folding early prefix'
     })
   })
 })

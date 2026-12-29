@@ -8,12 +8,13 @@ import { beforeEach, expect, it } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentSessionMessageTable, agentSessionToolOutputTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import * as agentSessionMessageTree from '@data/services/agentSessionMessageTree'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
-import { buildAgentUserContent, withAgentContext } from '@main/ai/runtime/agentUserContent'
+import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { loadGptO200kTokenizer } from '@main/ai/tokens/textTokenizer'
@@ -315,7 +316,7 @@ it('does not accept a caller-authored local-command marker as evidence of non-mo
   expect(await readSessionHistory('session', next.id, context.id)).toBeUndefined()
 })
 
-it('retains historical attachment paths in text without re-emitting raw FileUIPart blocks for multimodal replay', async () => {
+it('retains attachment paths in text, keeps bounded small/managed file parts, and drops oversized inline base64 file parts', async () => {
   const image = resolve('managed', 'image.png')
   const file: CherryMessagePart = {
     type: 'file',
@@ -323,15 +324,23 @@ it('retains historical attachment paths in text without re-emitting raw FileUIPa
     filename: 'original.png',
     mediaType: 'image/png'
   }
-  save('user', [file])
+  const hugeInlineBase64: CherryMessagePart = {
+    type: 'file',
+    url: `data:image/png;base64,${'A'.repeat(80_000)}`,
+    filename: 'huge-inline.png',
+    mediaType: 'image/png'
+  }
+  save('user', [file, hugeInlineBase64])
   const current = save('user', [{ type: 'text', text: 'Describe that image' }])
   const context = await readSessionHistory('session', current.id)
-  expect(context).toHaveLength(1)
   expect(context?.[0].type).toBe('text')
-  expect(withAgentContext(current, context).data.parts?.some((part) => part.type === 'file')).toBe(false)
+  const fileParts = (context ?? []).filter((part) => part.type === 'file')
+  expect(fileParts).toEqual([file])
   const text = buildAgentUserContent(current, context)
   expect(text).toContain('original.png')
   expect(text).toContain(image)
+  expect(text).toContain('huge-inline.png')
+  expect(text).not.toContain('AAAA'.repeat(20))
   expect(current.data.parts).toEqual([{ type: 'text', text: 'Describe that image' }])
 })
 
@@ -617,7 +626,7 @@ it('strips providerMetadata, base64 file URLs, UI noise parts, and truncates ove
       type: 'file',
       mediaType: 'image/png',
       filename: 'inline.png',
-      url: 'data:image/png;base64,' + 'A'.repeat(20_000)
+      url: 'data:image/png;base64,' + 'A'.repeat(80_000)
     },
     {
       type: 'text',
@@ -778,26 +787,161 @@ it('caps handoff budget by target model context window and delta native headroom
       nativeUsage: { usedTokens: 18_400, contextWindow: 20_000 }
     })
   ).toBe(600)
+
+  // Delta mode at >=95% occupancy retains the 512-token floor so pending deltas are never silently dropped before auto-compact.
+  expect(
+    resolveHandoffTokenBudget(true, {
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS,
+      nativeUsage: { usedTokens: 19_400, contextWindow: 20_000 }
+    })
+  ).toBe(512)
 })
 
-it('lazily skips hydrating middle turns in long sessions instead of loading every turn before trimming', async () => {
+it('preserves the final answer conclusion instead of a preamble-only result when a multipart reply exceeds a tight delta budget', async () => {
+  const anchor = save('assistant', [{ type: 'text', text: 'Prior native turn' }])
+  save('user', [{ type: 'text', text: 'Investigate checkout failure' }])
+  save('assistant', [
+    { type: 'text', text: 'PREAMBLE_INTRO: Sure, let me inspect the checkout service and run tests.' },
+    {
+      type: 'dynamic-tool',
+      toolCallId: 'tool-1',
+      toolName: 'grep',
+      state: 'output-available',
+      input: { q: 'checkout' },
+      output: 'src/checkout.ts:42'
+    },
+    {
+      type: 'text',
+      text:
+        'FINAL_REPORT_HEAD: Analysis of checkout timeout.\n' +
+        'Detailed trace line explaining retry backoff and database connection pool exhaustion.\n'.repeat(80) +
+        '\nFINAL_REPORT_CONCLUSION: Increase pool max to 32 and add idempotency key.'
+    }
+  ])
+  const back = save('user', [{ type: 'text', text: 'Apply the fix' }])
+
+  const delta = await readSessionHistory('session', back.id, undefined, false, {
+    afterMessageId: anchor.id,
+    maxTokens: 512
+  })
+  const text = delta?.[0].type === 'text' ? delta[0].text : ''
+  expect(text).toContain('FINAL_REPORT_CONCLUSION: Increase pool max to 32 and add idempotency key.')
+  expect(text).toContain('[Content truncated; middle omitted]')
+})
+
+it('skips outbound remote counting when allowRemoteCount is false while keeping local window budgeting', async () => {
+  for (let i = 0; i < 10; i += 1) {
+    save('user', [{ type: 'text', text: `Offline check ${i}: ${'detail '.repeat(60)}` }])
+  }
+  const current = save('user', [{ type: 'text', text: '/goal' }])
+  const provider = {
+    id: 'anthropic-offline',
+    endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://api.anthropic.com' } },
+    apiKeys: [{ id: 'k1', key: 'sk-ant', isEnabled: true }]
+  } as unknown as Provider
+  const model = {
+    id: 'anthropic-offline::claude',
+    providerId: 'anthropic-offline',
+    modelId: 'claude',
+    name: 'Claude',
+    endpointTypes: ['anthropic-messages'],
+    contextWindow: 16_000
+  } as unknown as Model
+
+  const fetchSpy = vi.spyOn(globalThis, 'fetch')
+  try {
+    const history = await readSessionHistory('session', current.id, undefined, false, {
+      maxTokens: 400,
+      targetModel: { provider, model },
+      allowRemoteCount: false
+    })
+    expect(history?.[0].type).toBe('text')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  } finally {
+    fetchSpy.mockRestore()
+  }
+})
+
+it('lazily skips hydrating middle deferred tool outputs in SQLite while hydrating retained tail outputs', async () => {
+  const middleDeferredIds: string[] = []
+  let tailDeferredId = ''
   for (let i = 0; i < 32; i += 1) {
     save('user', [{ type: 'text', text: `LongSessionUser_${i}_` + 'word '.repeat(40) }])
-    save('assistant', [{ type: 'text', text: `LongSessionAssistant_${i}_` + 'reply '.repeat(40) }])
+    const msg = save('assistant', [{ type: 'text', text: `LongSessionAssistant_${i}_` + 'reply '.repeat(40) }])
+    messages.saveMessage({
+      sessionId: 'session',
+      message: {
+        id: msg.id,
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolCallId: `deferred-${i}`,
+              toolName: 'read_file',
+              state: 'output-available',
+              input: { path: `file-${i}.ts` },
+              output: {
+                $deferredToolResult: {
+                  topicId: 'agent-session:session',
+                  messageId: msg.id,
+                  toolCallId: `deferred-${i}`,
+                  partId: `part-${i}`
+                }
+              }
+            },
+            { type: 'text', text: `LongSessionAssistant_${i}_` + 'reply '.repeat(40) }
+          ]
+        }
+      }
+    })
+    dbh.db
+      .insert(agentSessionToolOutputTable)
+      .values({
+        sessionId: 'session',
+        messageId: msg.id,
+        toolCallId: `deferred-${i}`,
+        partId: `part-${i}`,
+        output: `DEFERRED_TOOL_BODY_${i}_` + 'payload '.repeat(60)
+      })
+      .run()
+    if (i >= 5 && i <= 15) middleDeferredIds.push(msg.id)
+    if (i === 31) tailDeferredId = msg.id
   }
   const current = save('user', [{ type: 'text', text: 'Final question' }])
-  const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens: 400 })
-  const text = history?.[0].type === 'text' ? history[0].text : ''
-  expect(text).toContain('Remember mango')
-  expect(text).toContain('[Earlier turns omitted due to handoff context budget]')
-  expect(text).toContain('LongSessionAssistant_31_')
-  expect(text).not.toContain('LongSessionAssistant_10_')
+
+  const hydratedRowIds = new Set<string>()
+  // Observe real SQLite hydration calls without replacing the real implementation.
+  const origHydrate = agentSessionMessageTree.hydrateAgentSessionMessageRowsTx
+  const hydrateSpy = vi
+    .spyOn(agentSessionMessageTree, 'hydrateAgentSessionMessageRowsTx')
+    .mockImplementation((db, rows) => {
+      for (const row of rows) hydratedRowIds.add(row.id)
+      return origHydrate(db, rows)
+    })
+  try {
+    const history = await readSessionHistory('session', current.id, undefined, false, { maxTokens: 600 })
+    const text = history?.[0].type === 'text' ? history[0].text : ''
+    expect(text).toContain('Remember mango')
+    expect(text).toContain('[Earlier turns omitted due to handoff context budget]')
+    expect(text).toContain('LongSessionAssistant_31_')
+    expect(text).toContain('DEFERRED_TOOL_BODY_31_')
+    expect(hydratedRowIds.has(tailDeferredId)).toBe(true)
+    for (const omittedId of middleDeferredIds) {
+      expect(hydratedRowIds.has(omittedId)).toBe(false)
+    }
+  } finally {
+    hydrateSpy.mockRestore()
+  }
 })
 
-it('uses the latest standalone compaction checkpoint summary instead of replaying folded pre-compaction turns', async () => {
-  save('assistant', [{ type: 'text', text: 'Pre-compaction early answer' }])
-  save('user', [{ type: 'text', text: 'Pre-compaction turn 2' }])
-  save('assistant', [{ type: 'text', text: 'Pre-compaction detailed tool trace' }])
+it('folds only turns strictly before a verified firstKeptMessageId compaction cut and preserves the unsummarized retained suffix', async () => {
+  save('assistant', [{ type: 'text', text: 'Pre-cut summarized answer' }])
+  const firstKeptUser = save('user', [
+    { type: 'text', text: 'RETAINED_SUFFIX_USER: keep lock order in SettlementRepo' }
+  ])
+  save('assistant', [{ type: 'text', text: 'RETAINED_SUFFIX_ANSWER: verified lock order change.' }])
   messages.saveMessage({
     sessionId: 'session',
     message: {
@@ -811,7 +955,8 @@ it('uses the latest standalone compaction checkpoint summary instead of replayin
               phase: 'agent-session',
               status: 'done',
               trigger: 'manual',
-              summary: 'COMPACTED_SUMMARY_V1: user chose mango and fixed payment retries.'
+              summary: 'COMPACTED_SUMMARY_V1: user chose mango and fixed payment retries.',
+              firstKeptMessageId: firstKeptUser.id
             }
           }
         ]
@@ -826,13 +971,16 @@ it('uses the latest standalone compaction checkpoint summary instead of replayin
   const text = history?.[0].type === 'text' ? history[0].text : ''
   expect(text).toContain('[Compacted conversation summary]')
   expect(text).toContain('COMPACTED_SUMMARY_V1: user chose mango and fixed payment retries.')
+  expect(text).toContain('RETAINED_SUFFIX_USER: keep lock order in SettlementRepo')
+  expect(text).toContain('RETAINED_SUFFIX_ANSWER: verified lock order change.')
   expect(text).toContain('Post-compaction follow-up question')
   expect(text).toContain('Post-compaction follow-up answer')
   expect(text).not.toContain('Remember mango')
-  expect(text).not.toContain('Pre-compaction detailed tool trace')
+  expect(text).not.toContain('Pre-cut summarized answer')
 })
 
-it('delivers the compaction summary even when switching immediately after standalone compaction with no subsequent turns', async () => {
+it('falls back to bounded product history when a compaction anchor lacks a verified firstKeptMessageId boundary', async () => {
+  save('assistant', [{ type: 'text', text: 'Recent unsummarized decision before compact' }])
   messages.saveMessage({
     sessionId: 'session',
     message: {
@@ -845,7 +993,7 @@ it('delivers the compaction summary even when switching immediately after standa
             data: {
               phase: 'agent-session',
               status: 'done',
-              summary: 'ONLY_SUMMARY_CHECKPOINT: database schema migrated to v4.'
+              summary: 'UNBOUNDED_SUMMARY_WITHOUT_CUT: partial older prefix only.'
             }
           }
         ]
@@ -856,75 +1004,36 @@ it('delivers the compaction summary even when switching immediately after standa
 
   const history = await readSessionHistory('session', current.id)
   const text = history?.[0].type === 'text' ? history[0].text : ''
-  expect(text).toContain('ONLY_SUMMARY_CHECKPOINT: database schema migrated to v4.')
-  expect(text).not.toContain('Remember mango')
-})
-
-it('preserves the triggering user turn on turn-start auto-compaction and slices mid-turn compaction parts', async () => {
-  save('assistant', [{ type: 'text', text: 'Old turn before auto-compact' }])
-  save('user', [{ type: 'text', text: 'Triggering user question for turn-start compaction' }])
-  save('assistant', [
-    {
-      type: 'data-compaction-anchor',
-      data: {
-        phase: 'agent-session',
-        status: 'done',
-        trigger: 'auto',
-        summary: 'AUTO_COMPACT_SUMMARY: earlier work finished.'
-      }
-    },
-    { type: 'text', text: 'Answer generated right after turn-start auto-compaction' }
-  ])
-  const current = save('user', [{ type: 'text', text: 'Hand off now' }])
-
-  const turnStartHistory = await readSessionHistory('session', current.id)
-  const turnStartText = turnStartHistory?.[0].type === 'text' ? turnStartHistory[0].text : ''
-  expect(turnStartText).toContain('AUTO_COMPACT_SUMMARY: earlier work finished.')
-  expect(turnStartText).toContain('Triggering user question for turn-start compaction')
-  expect(turnStartText).toContain('Answer generated right after turn-start auto-compaction')
-  expect(turnStartText).not.toContain('Old turn before auto-compact')
-  expect(turnStartText.indexOf('AUTO_COMPACT_SUMMARY')).toBeLessThan(
-    turnStartText.indexOf('Triggering user question for turn-start compaction')
-  )
-
-  // Now add a mid-turn compaction (anchor at partIndex > 0): pre-anchor parts must be dropped, post-anchor kept.
-  save('assistant', [
-    { type: 'text', text: 'PRE_ANCHOR_MID_TURN_NOISE' },
-    {
-      type: 'data-compaction-anchor',
-      data: {
-        phase: 'agent-session',
-        status: 'done',
-        trigger: 'auto',
-        summary: 'MID_TURN_COMPACT_SUMMARY: folded pre-anchor tool loop.'
-      }
-    },
-    { type: 'text', text: 'POST_ANCHOR_MID_TURN_ANSWER' }
-  ])
-  const afterMidTurn = save('user', [{ type: 'text', text: 'Hand off after mid-turn compaction' }])
-
-  const midTurnHistory = await readSessionHistory('session', afterMidTurn.id)
-  const midTurnText = midTurnHistory?.[0].type === 'text' ? midTurnHistory[0].text : ''
-  expect(midTurnText).toContain('MID_TURN_COMPACT_SUMMARY: folded pre-anchor tool loop.')
-  expect(midTurnText).toContain('POST_ANCHOR_MID_TURN_ANSWER')
-  expect(midTurnText).not.toContain('PRE_ANCHOR_MID_TURN_NOISE')
-  expect(midTurnText).not.toContain('AUTO_COMPACT_SUMMARY')
+  expect(text).toContain('Remember mango')
+  expect(text).toContain('Recent unsummarized decision before compact')
+  expect(text).not.toContain('UNBOUNDED_SUMMARY_WITHOUT_CUT')
 })
 
 it('does not discard earlier history when a compaction anchor lacks a summary or is in-loop / non-done', async () => {
   save('assistant', [{ type: 'text', text: 'Essential earlier context' }])
+  const anchorUser = save('user', [{ type: 'text', text: 'Keep me' }])
   save('assistant', [
     {
       type: 'data-compaction-anchor',
-      data: { phase: 'agent-session', status: 'done' }
+      data: { phase: 'agent-session', status: 'done', firstKeptMessageId: anchorUser.id }
     },
     {
       type: 'data-compaction-anchor',
-      data: { phase: 'in-loop', status: 'done', summary: 'IN_LOOP_SHOULD_NOT_FOLD' }
+      data: {
+        phase: 'in-loop',
+        status: 'done',
+        summary: 'IN_LOOP_SHOULD_NOT_FOLD',
+        firstKeptMessageId: anchorUser.id
+      }
     },
     {
       type: 'data-compaction-anchor',
-      data: { phase: 'agent-session', status: 'compacting', summary: 'PENDING_SHOULD_NOT_FOLD' }
+      data: {
+        phase: 'agent-session',
+        status: 'compacting',
+        summary: 'PENDING_SHOULD_NOT_FOLD',
+        firstKeptMessageId: anchorUser.id
+      }
     },
     { type: 'text', text: 'Later answer' }
   ])
@@ -939,10 +1048,11 @@ it('does not discard earlier history when a compaction anchor lacks a summary or
   expect(text).not.toContain('PENDING_SHOULD_NOT_FOLD')
 })
 
-it('respects data-clear over prior compactions and folds delta slices that contain a compaction checkpoint', async () => {
+it('respects data-clear over prior compactions and folds delta slices that contain a verified compaction checkpoint', async () => {
   const anchor = save('assistant', [{ type: 'text', text: 'Native turn before switch' }])
   save('user', [{ type: 'text', text: 'Other agent early turn 1' }])
   save('assistant', [{ type: 'text', text: 'Other agent verbose work' }])
+  const keptDeltaUser = save('user', [{ type: 'text', text: 'Other agent kept turn before compact' }])
   messages.saveMessage({
     sessionId: 'session',
     message: {
@@ -955,7 +1065,8 @@ it('respects data-clear over prior compactions and folds delta slices that conta
             data: {
               phase: 'agent-session',
               status: 'done',
-              summary: 'DELTA_COMPACT_SUMMARY: other agent completed auth refactor.'
+              summary: 'DELTA_COMPACT_SUMMARY: other agent completed auth refactor.',
+              firstKeptMessageId: keptDeltaUser.id
             }
           }
         ]
@@ -968,6 +1079,7 @@ it('respects data-clear over prior compactions and folds delta slices that conta
   const delta = await readSessionHistory('session', back.id, undefined, false, { afterMessageId: anchor.id })
   const deltaText = delta?.[0].type === 'text' ? delta[0].text : ''
   expect(deltaText).toContain('DELTA_COMPACT_SUMMARY: other agent completed auth refactor.')
+  expect(deltaText).toContain('Other agent kept turn before compact')
   expect(deltaText).toContain('Other agent post-compact check')
   expect(deltaText).not.toContain('Other agent verbose work')
 
