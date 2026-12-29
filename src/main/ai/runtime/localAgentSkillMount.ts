@@ -129,6 +129,13 @@ export function computeMountedSkillsDigest(skills: readonly AttachedLocalSkillDe
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
 }
 
+export function localAgentSkillMountRoot(
+  agentId: string,
+  dataRoot = application.getPath('feature.agents.data')
+): string {
+  return path.join(agentDataDirectoryPath(dataRoot, agentId), 'skill-mounts')
+}
+
 async function retireSharedSkillLinks(mounts: string): Promise<void> {
   // Previous builds used one directory per digest, shared by every task. Only unlink the old mounts.
   for (const entry of await fs.readdir(mounts, { withFileTypes: true })) {
@@ -150,7 +157,7 @@ async function prepareSessionMountDirectory(
 ): Promise<string | undefined> {
   // A resumed CLI can remember old file paths. Only retire snapshots owned by this task.
   const scope = createHash('sha256').update(sessionId).digest('hex').slice(0, 16)
-  const mounts = path.join(agentDataDirectoryPath(dataRoot, agentId), 'skill-mounts')
+  const mounts = localAgentSkillMountRoot(agentId, dataRoot)
   const root = path.join(mounts, scope)
   if (!skills.length) {
     if (!existsSync(mounts)) return
