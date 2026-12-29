@@ -1307,129 +1307,131 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it.each(['Claude Code', 'Pi Durable'])(
-    'rechecks a hosted approval before %s can dispatch it',
-    async (runtimeName) => {
-      const { id, server, a, bridge, catalog } = await hostedBridge()
-      const name = 'get_pull_request'
-      const args = { number: 42 }
-      const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'PR 42' }] }))
-      vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue({
-        listTools: () => [{ name, inputSchema: { type: 'object' } }],
-        callTool
-      })
-      const select = (enabled: boolean) => agentService.updateAgent(a, { mcps: enabled ? [server.id] : [] })
-      const configure = (enabled: boolean) =>
-        mcpServerService.update(server.id, { toolSettings: { [name]: { autoApprove: false, enabled } } })
-      select(true)
-      configure(true)
-      await catalog.refreshTools(server.id)
-      const state = () => ({ currentTurn: 'interactive' as const, userResponse: 'stream' as const })
-      const input = {
-        sessionId: 'one',
-        workspacePath: path.join(tempRoot, 'one'),
-        agentDataPath: tempRoot,
-        additionalReadOnlyRoots: [],
-        getInteractionState: state,
-        getPermissionMode: () => 'default' as const,
-        isDisabled: () => false
+  const hostedCallers = [
+    ['Claude Code', 'parent'],
+    ['Claude Code', 'child'],
+    ['Pi Durable', 'parent'],
+    ['Pi Durable', 'child']
+  ] as const
+  it.each(hostedCallers)('rechecks a hosted approval before the %s %s can dispatch it', async (runtimeName, caller) => {
+    const { id, server, a, bridge, catalog } = await hostedBridge()
+    const name = 'get_pull_request'
+    const args = { number: 42 }
+    const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'PR 42' }] }))
+    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue({
+      listTools: () => [{ name, inputSchema: { type: 'object' } }],
+      callTool
+    })
+    const select = (enabled: boolean) => agentService.updateAgent(a, { mcps: enabled ? [server.id] : [] })
+    const configure = (enabled: boolean) =>
+      mcpServerService.update(server.id, { toolSettings: { [name]: { autoApprove: false, enabled } } })
+    select(true)
+    configure(true)
+    await catalog.refreshTools(server.id)
+    const state = () => ({ currentTurn: 'interactive' as const, userResponse: 'stream' as const })
+    const input = {
+      sessionId: 'one',
+      workspacePath: path.join(tempRoot, 'one'),
+      agentDataPath: tempRoot,
+      additionalReadOnlyRoots: [],
+      getInteractionState: state,
+      getPermissionMode: () => 'default' as const,
+      isDisabled: () => false
+    }
+    const approve = vi.fn()
+    const request = async (mode: 'deny' | 'unmount' | 'disable' | 'allow') => {
+      const answer = (approvalId: string) => {
+        approve(mode)
+        if (mode === 'unmount') {
+          select(false)
+          select(true)
+        }
+        if (mode === 'disable') {
+          configure(false)
+          configure(true)
+        }
+        toolApprovalRegistry.dispatch(approvalId, { approved: mode !== 'deny' })
       }
-      const approve = vi.fn()
-      const request = async (mode: 'deny' | 'unmount' | 'disable' | 'child' | 'allow') => {
-        const answer = (approvalId: string) => {
-          approve(mode)
-          if (mode === 'unmount') {
-            select(false)
-            select(true)
-          }
-          if (mode === 'disable') {
-            configure(false)
-            configure(true)
-          }
-          toolApprovalRegistry.dispatch(approvalId, { approved: mode !== 'deny' })
-        }
-        const signal = new AbortController().signal
-        if (runtimeName === 'Claude Code') {
-          const gate = createClaudeGate(new Set())
-          const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(a)!)
-          const check = gate.wrap(
-            async () => {
-              throw new Error('unexpected fallback')
-            },
-            decisionToPermissionResult,
-            'one',
-            () => snapshot,
-            state,
-            () => (request) => answer(request.approvalId)
-          )
-          const toolName = `mcp__${server.id}__${name}`
-          const permission = await check(toolName, args, {
-            signal,
-            requestId: mode,
-            toolUseID: mode,
-            ...(mode === 'child' && { agentID: 'sub' })
-          })
-          if (permission?.behavior !== 'allow') return false
-          const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-          const client = new Client({ name: 'claude', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
-          try {
-            await bridge('one', a, false, gate.consume).connect(serverTransport)
-            await client.connect(clientTransport)
-            const response = await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': mode } })
-            expect(response.content).toEqual([{ type: 'text', text: 'PR 42' }])
-            return true
-          } finally {
-            await client.close()
-          }
-        }
-        const mcp = await createDurableMcp({ [server.id]: bridge('one', a) })
+      const signal = new AbortController().signal
+      if (runtimeName === 'Claude Code') {
+        const gate = createClaudeGate(new Set())
+        const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(a)!)
+        const check = gate.wrap(
+          async () => {
+            throw new Error('unexpected fallback')
+          },
+          decisionToPermissionResult,
+          'one',
+          () => snapshot,
+          state,
+          () => (request) => answer(request.approvalId)
+        )
+        const toolName = `mcp__${server.id}__${name}`
+        const permission = await check(toolName, args, {
+          signal,
+          requestId: mode,
+          toolUseID: mode,
+          ...(caller === 'child' && { agentID: 'sub' })
+        })
+        if (permission?.behavior !== 'allow') return false
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+        const client = new Client({ name: 'claude', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
         try {
-          const [tool] = mcp.extension.tools!
-          const thread = runtimeId<'thread'>('root')
-          const gate = createPiInteractionPorts({
-            root: () => thread,
-            approval: { ...input, mcp: mcp.metadata, servers: new Map([[server.id, server]]) },
-            toolCallIdentity: async () => ({ toolCallId: mode }),
-            emit(event) {
-              if (event.type === 'tool-approval-request') answer(event.request.approvalId)
-            }
-          })
-          const key = callKeyOf(mode)
-          const result = await gate.approvals.authorize(
-            {
-              thread: mode === 'child' ? runtimeId<'thread'>('child') : thread,
-              key,
-              tool: tool.name,
-              args,
-              nested: false,
-              signal
-            },
-            async () => false,
-            (ask) => ask()
-          )
-          if (result.kind !== 'granted') return false
-          await tool.execute(args, { conversationId: thread, taskId: key } as never, { abortSignal: signal } as never)
+          await bridge('one', a, false, gate.consume).connect(serverTransport)
+          await client.connect(clientTransport)
+          const response = await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': mode } })
+          expect(response.content).toEqual([{ type: 'text', text: 'PR 42' }])
           return true
         } finally {
-          await mcp.close()
+          await client.close()
         }
       }
+      const mcp = await createDurableMcp({ [server.id]: bridge('one', a) })
       try {
-        expect(await request('deny')).toBe(false)
-        expect(await request('disable')).toBe(false)
-        expect(await request('unmount')).toBe(false)
-        expect(await request('child')).toBe(false)
-        expect(callTool).not.toHaveBeenCalled()
-        expect(await request('allow')).toBe(true)
-        expect(approve.mock.calls.flat()).toEqual(['deny', 'disable', 'unmount', 'allow'])
-        expect(callTool).toHaveBeenCalledTimes(1)
+        const [tool] = mcp.extension.tools!
+        const thread = runtimeId<'thread'>(caller === 'child' ? 'child' : 'root')
+        const gate = createPiInteractionPorts({
+          root: () => runtimeId<'thread'>('root'),
+          approval: { ...input, mcp: mcp.metadata, servers: new Map([[server.id, server]]) },
+          toolCallIdentity: async () => ({ toolCallId: mode }),
+          emit(event) {
+            if (event.type === 'tool-approval-request') answer(event.request.approvalId)
+          }
+        })
+        const key = callKeyOf(mode)
+        const result = await gate.approvals.authorize(
+          {
+            thread,
+            key,
+            tool: tool.name,
+            args,
+            nested: false,
+            signal
+          },
+          async () => false,
+          (ask) => ask()
+        )
+        if (result.kind !== 'granted') return false
+        await tool.execute(args, { conversationId: thread, taskId: key } as never, { abortSignal: signal } as never)
+        return true
       } finally {
-        await manager.setEnabled(id, false)
+        await mcp.close()
       }
     }
-  )
+    try {
+      expect(await request('deny')).toBe(false)
+      expect(await request('disable')).toBe(false)
+      expect(await request('unmount')).toBe(false)
+      expect(callTool).not.toHaveBeenCalled()
+      expect(await request('allow')).toBe(true)
+      expect(approve.mock.calls.flat()).toEqual(['deny', 'disable', 'unmount', 'allow'])
+      expect(callTool).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.setEnabled(id, false)
+    }
+  })
 
-  it('denies Claude subagents before automatic approval and consumes only a still-mounted grant', async () => {
+  it('checks the live mount for Claude subagent calls and consumes each automatic grant once', async () => {
     const { id, server, a, catalog } = await hostedBridge()
     try {
       const agent = agentService.updateAgent(a, { mcps: [server.id] })!
@@ -1473,9 +1475,10 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(snapshot.mcpIdentity(toolName)).toMatchObject({ serverId: server.id, name: 'get_pull_request' })
       expect(await duringDiscovery).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
       expect(consume).toThrow()
-      expect(await request(true)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+      await request(true)
+      expect(consume).not.toThrow()
       expect(consume).toThrow()
-      await request(false)
+      await request(true)
       agentService.updateAgent(a, { mcps: [] })
       agentService.updateAgent(a, { mcps: [server.id] })
       expect(consume).toThrow()

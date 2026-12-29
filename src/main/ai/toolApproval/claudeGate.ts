@@ -150,7 +150,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       const args = normalizeArgs(input)
       const original = JSON.stringify(args)
       const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
-      const mount = hostedApproval(snapshot()?.mcpIdentity?.(name), sessionId, !!agentId)
+      const mount = hostedApproval(snapshot()?.mcpIdentity?.(name), sessionId)
       const binding = JSON.stringify([name, original, opts.agentID, opts.matchedAskRule, mount?.key])
       const readReviewed = (
         checkSignal: boolean
@@ -575,7 +575,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
     ) {
       if (id) grants.delete(id)
       const target = identity?.(ctx.toolName)
-      const mount = hostedApproval(target, session, !!ctx.fromSubagent)
+      const mount = hostedApproval(target, session)
       const native = await evaluateToolGuards(rules, ctx)
       // Discovery can finish while guards wait. A newly bound name has not passed the caller's mount check.
       if (!isDeepStrictEqual(target, identity?.(ctx.toolName)) || (mount && !mount.valid()))

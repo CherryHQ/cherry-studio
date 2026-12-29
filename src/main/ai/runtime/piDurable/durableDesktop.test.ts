@@ -140,7 +140,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps hosted MCP tools off inherited and isolated children, including after late discovery', async () => {
+  it('shares hosted MCP tools with inherited and isolated children after late discovery', async () => {
     const owner = 'cherry.github'
     dbh.db.insert(pluginTable).values({ id: owner, source: 'official', enabled: true }).run()
     const {
@@ -198,9 +198,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
         }
       ]
       await desktop.reconcile(input, false)
-      expect(tools(desktop.agentConfig).filter((tool) => tool === piName)).toEqual([piName])
-      expect(tools(desktop.inheritAgentConfig)).not.toContain(piName)
-      expect(tools(desktop.childAgentConfig)).not.toContain(piName)
+      for (const config of [desktop.agentConfig, desktop.inheritAgentConfig, desktop.childAgentConfig]) {
+        expect(tools(config).filter((tool) => tool === piName)).toEqual([piName])
+        expect(config.tools).not.toMatchObject({
+          remove: expect.arrayContaining([expect.objectContaining({ name: piName })])
+        })
+      }
       agentService.updateAgent(agent.id, { mcps: [] })
       agentService.updateAgent(agent.id, { mcps: [id] })
       expect((await desktop.reconcile(input, false)).signature).not.toBe(desktop.snapshot.signature)

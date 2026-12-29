@@ -54,12 +54,8 @@ export function bindHostedMount(server: McpServer, sessionId: string) {
   }
 }
 
-/** A subagent shares a runtime but has no selection of its own in the parent session. */
-export function hostedApproval(
-  target: { serverId: string; name: string } | undefined,
-  sessionId: string | undefined,
-  child: boolean
-) {
+/** Each call, including a delegated one, must stay bound to the owning session's live mount. */
+export function hostedApproval(target: { serverId: string; name: string } | undefined, sessionId: string | undefined) {
   if (!target) return
   let server: McpServer
   try {
@@ -69,6 +65,6 @@ export function hostedApproval(
     return
   }
   if (!isHostedMcpServer(server)) return
-  const mount = !child && sessionId ? bindHostedMount(server, sessionId) : undefined
+  const mount = sessionId ? bindHostedMount(server, sessionId) : undefined
   return { key: mount?.key, valid: () => !!mount?.current(target.name) }
 }
