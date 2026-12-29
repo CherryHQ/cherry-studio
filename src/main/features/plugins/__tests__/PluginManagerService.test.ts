@@ -311,6 +311,91 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(prepare).toHaveBeenCalledOnce()
   })
 
+  it('offers only the newest compatible update and binds the consent to a still-installed base and unchanged grants', async () => {
+    const { id, client, fetch, publish, releases } = await officialFixture({
+      server: 'throw new Error("preview cannot execute code")',
+      access: (version) => (version === '1.0.0' ? ['agent.context.provide'] : ['agent.sessions.create'])
+    })
+    releases[2] = { ...releases[2], engines: { ...releases[2].engines, sdk: '^2.0.0' } }
+    await publish(2)
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    const sender = { senderId: 'first' } as const
+    const other = { senderId: 'second' } as const
+    const list = () => pluginHandlers['plugin.official.list'](undefined, sender)
+    const target = { pluginId: id, version: '1.1.0' }
+    const base = { version: '1.0.0', digest: first.digest }
+    fetch.mockClear()
+    expect(await list()).toEqual([{ ...target, base, tarballLength: releases[1].tarballLength }])
+    await expect(pluginHandlers['plugin.official.preview'](target, sender)).rejects.toThrow()
+    await expect(
+      pluginHandlers['plugin.official.preview_update'](
+        { ...target, base: { ...base, digest: 'a'.repeat(128) } },
+        sender
+      )
+    ).rejects.toThrow()
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
+    const preview = (window = sender as { senderId: string }) =>
+      pluginHandlers['plugin.official.preview_update']({ ...target, base }, window)
+    const confirm = (
+      { previewId, capabilityDigest }: { previewId: string; capabilityDigest: string },
+      accept = true,
+      window = sender as { senderId: string }
+    ) =>
+      pluginHandlers['plugin.official.confirm_update'](
+        { previewId, capabilityDigest, acceptAdditionalAccess: accept },
+        window
+      )
+    const cancelled = await preview()
+    expect(cancelled.update).toEqual({
+      base,
+      added: ['agent.sessions.create'],
+      removed: ['agent.context.provide'],
+      timing: 'disabled'
+    })
+    await expect(
+      pluginHandlers['plugin.official.confirm'](
+        { previewId: cancelled.previewId, capabilityDigest: cancelled.capabilityDigest },
+        sender
+      )
+    ).rejects.toThrow()
+    await expect(confirm(cancelled, true, other)).rejects.toThrow()
+    await pluginHandlers['plugin.official.cancel']({ previewId: cancelled.previewId }, sender)
+    await expect(confirm(cancelled)).rejects.toThrow()
+    const declined = await preview()
+    await expect(confirm(declined, false)).rejects.toThrow()
+    await expect(confirm(declined)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    const stale = await preview()
+    deniedAccess[id] = ['agent.context.provide']
+    await expect(confirm(stale)).rejects.toThrow('access')
+    expect(pluginInstallationService.getById(id)?.digest).toBe(first.digest)
+    deniedAccess[id] = []
+    const [one, two] = await Promise.all([preview(), preview(other)])
+    const results = await Promise.allSettled([confirm(one), confirm(two, true, other)])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await list()).toEqual([])
+    expect(prepare).not.toHaveBeenCalled()
+    await manager.uninstall(id)
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
+  it('invalidates outstanding update consent on uninstall even if the same release is reinstalled', async () => {
+    const { id, preview, confirm } = await officialInstall()
+    await confirm()
+    const base = { version: preview.version, digest: preview.digest }
+    const old = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.uninstall(id)
+    const fresh = await manager.previewOfficialInstall(id, base.version, 'first')
+    await manager.confirmOfficialInstall(fresh.previewId, 'first', fresh.capabilityDigest)
+    await expect(manager.confirmOfficialInstall(old.previewId, 'first', old.capabilityDigest, true)).rejects.toThrow()
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+  })
+
   it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
     const prepare = vi.fn(async () => ({ publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
@@ -870,8 +955,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     const { id } = fixture
     await fixture.confirm()
     if (enabled) await manager.setEnabled(id, true)
-    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first')
-    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest)
+    const base = { version: fixture.preview.version, digest: fixture.preview.digest }
+    const update = await manager.previewOfficialInstall(id, '1.1.0', 'first', { base })
+    await manager.confirmOfficialInstall(update.previewId, 'first', update.capabilityDigest, false)
     const root = application.getPath('feature.plugins.packages', id)
     const file = path.join(root, 'pending.json')
     const restart = async (prepare: PrepareOfficialPlugin) => {
@@ -967,7 +1053,11 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
       expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
       expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await expect(manager.previewOfficialInstall(id, '1.2.0', 'first')).rejects.toThrow('Expired catalog')
+      await expect(
+        manager.previewOfficialInstall(id, '1.2.0', 'first', {
+          base: { version: preview.version, digest: preview.digest }
+        })
+      ).rejects.toThrow('already pending')
       await publish(2)
       await manager.refreshOfficialCatalog()
       await manager.setEnabled(id, false)
@@ -1141,12 +1231,10 @@ describe('PluginManagerService (SQLite integration)', () => {
   })
 
   it('keeps one approved candidate, rejects downgrade and removes pending files on uninstall', async () => {
-    const { id, root } = await approvedUpdate()
-    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first')).rejects.toThrow('newer')
-    const replacement = await manager.previewOfficialInstall(id, '1.2.0', 'second')
-    await expect(
-      manager.confirmOfficialInstall(replacement.previewId, 'second', replacement.capabilityDigest)
-    ).rejects.toThrow('already pending')
+    const { id, root, preview } = await approvedUpdate()
+    const base = { version: preview.version, digest: preview.digest }
+    await expect(manager.previewOfficialInstall(id, '1.0.0', 'first', { base })).rejects.toThrow('newer')
+    await expect(manager.previewOfficialInstall(id, '1.2.0', 'second', { base })).rejects.toThrow('already pending')
     expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
     await manager.uninstall(id)
     expect(fs.existsSync(root)).toBe(false)
