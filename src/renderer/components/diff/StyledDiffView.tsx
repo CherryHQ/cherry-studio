@@ -85,6 +85,7 @@ export interface StyledDiffViewProps<TAnnotation = unknown> {
   renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
   onGutterAction?: (range: DiffLineRange) => void
   onLineComment?: (comment: DiffLineComment) => void
+  onCommentDraftOpenChange?: (open: boolean) => void
   emptyMessage?: string
   className?: string
   fontSize?: number
@@ -303,6 +304,7 @@ export function StyledDiffView<TAnnotation = unknown>({
   renderAnnotation,
   onGutterAction,
   onLineComment,
+  onCommentDraftOpenChange,
   emptyMessage,
   className,
   fontSize,
@@ -408,6 +410,10 @@ export function StyledDiffView<TAnnotation = unknown>({
   useEffect(() => {
     setCommentDraft(null)
   }, [diffItems])
+
+  useEffect(() => {
+    onCommentDraftOpenChange?.(commentDraft !== null)
+  }, [commentDraft, onCommentDraftOpenChange])
 
   const openCommentDraft = useCallback((hunkIndex: number, range: SelectedLineRange) => {
     const side: AnnotationSide = range.endSide ?? range.side ?? 'additions'

@@ -45,6 +45,7 @@
   "changes.scope.branch": "การเปลี่ยนแปลง",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commits",
+  "changes.scope.compare_branch": "เปรียบเทียบแบรนช์",
   "changes.scope.latest_turn": "รอบล่าสุด",
   "changes.scope.no_commits": "ไม่พบประวัติ commit",
   "changes.scope.no_turns": "ยังไม่มีประวัติรอบ",

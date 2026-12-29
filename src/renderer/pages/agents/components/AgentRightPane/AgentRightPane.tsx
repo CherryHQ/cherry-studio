@@ -2289,6 +2289,15 @@ function AgentChangesRightPanel({
       builtInSource={builtInSource}
       targetRequest={diffReviewRequest}
       paneActions={group ? undefined : <RightPanelHeaderControls canMaximize />}
+      renderHeaderMenu={
+        group
+          ? (items) => (
+              <AgentResourceHeaderMenu active={active} label={t('agent.diff.settings.title')}>
+                {items}
+              </AgentResourceHeaderMenu>
+            )
+          : undefined
+      }
       onLineComment={sessionId ? insertDiffLineComment : undefined}
       onOpenFileInEditor={actions.canOpenArtifactFile ? handleOpenFileInEditor : undefined}
     />
