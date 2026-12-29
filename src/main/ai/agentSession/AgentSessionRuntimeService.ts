@@ -5321,7 +5321,34 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   private runtimeOverheadKey(entry: AgentSessionRuntimeEntry): string {
-    return `${entry.agentType}:${entry.localWorkingDirectory ?? ''}`
+    let workspaceKey = entry.localWorkingDirectory ?? ''
+    if (!workspaceKey) {
+      try {
+        const session = agentSessionService.getById(entry.sessionId)
+        workspaceKey = session.workspaceId ?? session.workspace?.path ?? ''
+      } catch {
+        workspaceKey = ''
+      }
+    }
+    return `${entry.agentType}:${workspaceKey}`
+  }
+
+  private supportedSlashCommandNames(entry: AgentSessionRuntimeEntry): Set<string> {
+    const names = new Set<string>()
+    const addCommand = (command: { name: string; aliases?: readonly string[] }) => {
+      names.add(command.name.toLowerCase())
+      for (const alias of command.aliases ?? []) names.add(alias.toLowerCase())
+    }
+    const cached = application.get('CacheService').getShared(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(entry.sessionId))
+    for (const command of cached ?? []) {
+      if (command.source === 'offline' && !command.builtin) continue
+      addCommand(command)
+    }
+    const parsedType = AgentTypeSchema.safeParse(entry.agentType)
+    if (parsedType.success) {
+      for (const command of this.builtinCommands(parsedType.data)) addCommand(command)
+    }
+    return names
   }
 
   private recordObservedRuntimeOverhead(entry: AgentSessionRuntimeEntry, usage: ThreadContextUsage): void {
@@ -6173,7 +6200,9 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const inlineGuard =
       entry.agentType !== 'pi-durable'
-        ? applyInlineHandoffGuard(outboundMessage.data?.parts, historyResult?.parts)
+        ? applyInlineHandoffGuard(outboundMessage.data?.parts, historyResult?.parts, {
+            supportedCommands: this.supportedSlashCommandNames(entry)
+          })
         : undefined
     const outboundContext = inlineGuard ? inlineGuard.context : historyResult?.parts
     const handoffSuppressedByGuard = inlineGuard?.suppressed === true

@@ -55,26 +55,64 @@ describe('inlineHandoffGuard (AC5)', () => {
     expect(defanged).not.toContain('/\u2060var')
   })
 
-  it('classifies maintenance vs prompt slash commands and ignores paths, root dirs, or normal prose', () => {
+  it('classifies maintenance vs prompt slash commands using supportedCommands and ignores paths, root dirs, or unrecognized slash chat', () => {
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/compact' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR now' }])).toBe('maintenance')
-    expect(classifyInlineSlashCommand([{ type: 'text', text: '/cost' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/review src/app.ts' }])).toBe('prompt')
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '/status' }])).toBe('prompt')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/Users/suyao/file.ts please read' }])).toBe('none')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/tmp is almost full' }])).toBe('none')
     expect(classifyInlineSlashCommand([{ type: 'text', text: 'Regular prompt with /compact later' }])).toBe('none')
+
+    // With supportedCommands (e.g. Local Codex advertising no /model command), unrecognized `/model`
+    // stays an ordinary chat turn ('none') so cross-agent handoff is never discarded.
+    const codexSupported = new Set(['review', 'status'])
+    expect(
+      classifyInlineSlashCommand([{ type: 'text', text: '/model gpt-5' }], { supportedCommands: codexSupported })
+    ).toBe('none')
+    expect(
+      classifyInlineSlashCommand([{ type: 'text', text: '/compact' }], { supportedCommands: codexSupported })
+    ).toBe('none')
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '/status' }], { supportedCommands: codexSupported })).toBe(
+      'prompt'
+    )
+    expect(
+      classifyInlineSlashCommand([{ type: 'text', text: '/compact' }], {
+        supportedCommands: new Set(['compact', 'clear'])
+      })
+    ).toBe('maintenance')
   })
 
-  it('suppresses inline handoff on maintenance commands and appends defanged context after prompt slash commands', () => {
+  it('suppresses inline handoff only on recognized /compact or /clear and preserves handoff on unrecognized slash text or prompt commands', () => {
     const historyContext: CherryMessagePart[] = [
       { type: 'text', text: 'Previous history:\n{"role":"user","parts":[{"type":"text","text":"/compact"}]}' },
       { type: 'file', url: 'file:///Users/suyao/img.png', mediaType: 'image/png', filename: 'img.png' }
     ]
 
-    const maintenance = applyInlineHandoffGuard([{ type: 'text', text: '/compact' }], historyContext)
+    const maintenance = applyInlineHandoffGuard([{ type: 'text', text: '/compact' }], historyContext, {
+      supportedCommands: new Set(['compact', 'clear'])
+    })
     expect(maintenance).toEqual({ context: undefined, placement: 'suppressed', suppressed: true })
 
-    const promptCmd = applyInlineHandoffGuard([{ type: 'text', text: '/review src/index.ts' }], historyContext)
+    // Unrecognized /model on a runtime that does not advertise /model keeps full handoff prepended.
+    const unrecognizedModel = applyInlineHandoffGuard([{ type: 'text', text: '/model explain this' }], historyContext, {
+      supportedCommands: new Set(['review'])
+    })
+    expect(unrecognizedModel.suppressed).toBe(false)
+    expect(unrecognizedModel.placement).toBe('prepend')
+    expect(unrecognizedModel.context).toHaveLength(2)
+
+    // Recognized non-reset ACP command (/status) keeps byte 0 and appends defanged context instead of dropping handoff.
+    const acpStatus = applyInlineHandoffGuard([{ type: 'text', text: '/status' }], historyContext, {
+      supportedCommands: new Set(['status'])
+    })
+    expect(acpStatus.suppressed).toBe(false)
+    expect(acpStatus.placement).toBe('append')
+    expect(acpStatus.context).toHaveLength(2)
+
+    const promptCmd = applyInlineHandoffGuard([{ type: 'text', text: '/review src/index.ts' }], historyContext, {
+      supportedCommands: new Set(['review'])
+    })
     expect(promptCmd.suppressed).toBe(false)
     expect(promptCmd.placement).toBe('append')
     expect(promptCmd.context).toHaveLength(2)

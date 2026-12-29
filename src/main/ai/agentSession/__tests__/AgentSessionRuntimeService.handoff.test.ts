@@ -2616,8 +2616,8 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     data: { mode: 'full', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
   })
 
-  // 5. Switch back to Claude and send `/review src/app.ts` (prompt slash command):
-  // inline handoff is delivered with `/\u2060compact` defanged and `/tmp` + `/usr/bin/node` untouched (AC5).
+  // 5. Switch back to Claude and send `/review src/app.ts` (unrecognized by builtin catalog or recognized prompt):
+  // inline handoff is delivered cleanly with `/\u2060compact` defanged and `/tmp` + `/usr/bin/node` untouched (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
   await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
   const reviewContextText = JSON.stringify(sentInputs[4].input.context)
@@ -2641,4 +2641,37 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     type: 'data-handoff',
     data: { mode: 'delta', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
   })
+
+  // 7. Overhead observations isolate Pi Durable / Claude Code entries by workspace ID, never sharing across workspaces.
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll-other', name: 'Other Workspace', path: '/other-ws', type: 'user', orderKey: 'a1' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({
+      id: 'roll-session-other',
+      agentId: 'ag-pi-roll',
+      workspaceId: 'ws-roll-other',
+      name: 'Other WS',
+      orderKey: 'a1'
+    })
+    .run()
+  const keyA = service['runtimeOverheadKey']({
+    sessionId: 'roll-session',
+    agentType: 'pi-durable'
+  } as never)
+  const keyB = service['runtimeOverheadKey']({
+    sessionId: 'roll-session-other',
+    agentType: 'pi-durable'
+  } as never)
+  expect(keyA).toBe('pi-durable:ws-roll')
+  expect(keyB).toBe('pi-durable:ws-roll-other')
+  expect(keyA).not.toBe(keyB)
+
+  // 8. Unrecognized `/model` text on Claude (not in Claude's builtin catalog) does NOT suppress inline handoff.
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  await runTurn('ag-cc-roll', 'claude-code', '/model compare logs')
+  expect(sentInputs[6].input.context).toBeDefined()
+  expect(JSON.stringify(sentInputs[6].input.context)).toContain('Compare both workspace logs')
 })

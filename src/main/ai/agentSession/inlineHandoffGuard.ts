@@ -1,15 +1,12 @@
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-export const MAINTENANCE_SLASH_COMMANDS = new Set([
-  'compact',
-  'clear',
-  'context',
-  'cost',
-  'status',
-  'help',
-  'doctor',
-  'model'
-])
+/**
+ * Context-reset / compaction slash commands whose semantics explicitly clear or summarize native
+ * context. Inline handoff is suppressed ONLY when the runtime recognizes one of these commands;
+ * unrecognized slash-shaped chat messages (e.g. `/model` on Codex) and other recognized prompt
+ * commands always preserve cross-agent handoff delivery.
+ */
+export const MAINTENANCE_SLASH_COMMANDS = new Set(['compact', 'clear'])
 
 /** Single-component POSIX / macOS root directories that must not be mistaken for CLI slash commands. */
 export const POSIX_ROOT_DIRS = new Set([
@@ -53,8 +50,16 @@ export interface InlineHandoffGuardResult {
   readonly suppressed: boolean
 }
 
+export interface InlineHandoffGuardOptions {
+  /** Lowercase slash-command names (and aliases) supported by the active runtime session. */
+  readonly supportedCommands?: ReadonlySet<string>
+}
+
 /** Classify the leading user text of an outbound turn for inline CLI handoff placement. */
-export function classifyInlineSlashCommand(parts: readonly CherryMessagePart[] | undefined): InlineSlashCommandKind {
+export function classifyInlineSlashCommand(
+  parts: readonly CherryMessagePart[] | undefined,
+  options?: InlineHandoffGuardOptions
+): InlineSlashCommandKind {
   for (const part of parts ?? []) {
     if (part.type !== 'text' || typeof part.text !== 'string') continue
     if (part.text.trim().length === 0) continue
@@ -62,6 +67,9 @@ export function classifyInlineSlashCommand(parts: readonly CherryMessagePart[] |
     if (!match) return 'none'
     const token = match[1].toLowerCase()
     if (POSIX_ROOT_DIRS.has(token)) return 'none'
+    if (options?.supportedCommands !== undefined && !options.supportedCommands.has(token)) {
+      return 'none'
+    }
     return MAINTENANCE_SLASH_COMMANDS.has(token) ? 'maintenance' : 'prompt'
   }
   return 'none'
@@ -89,18 +97,21 @@ export function sanitizeInlineHandoffParts(parts: readonly CherryMessagePart[]):
 
 /**
  * Guard inline handoff delivery (`claude-code` / `local`) against CLI slash-command interference:
- * - Maintenance commands (`/compact`, `/clear`, etc.) suppress inline context completely.
- * - Prompt slash commands (`/review`, etc.) keep the command at byte 0 and append defanged context.
- * - Ordinary turns prepend defanged context ahead of the user message.
+ * - Recognized context-reset/compaction commands (`/compact`, `/clear`) suppress inline context.
+ * - Other recognized slash commands (`/review`, message-routed ACP commands) keep the command at
+ *   byte 0 and append defanged context.
+ * - Unrecognized slash-shaped text (when `supportedCommands` is supplied) and ordinary turns
+ *   prepend defanged context ahead of the user message so handoff is never silently dropped.
  */
 export function applyInlineHandoffGuard(
   outboundParts: readonly CherryMessagePart[] | undefined,
-  context: readonly CherryMessagePart[] | undefined
+  context: readonly CherryMessagePart[] | undefined,
+  options?: InlineHandoffGuardOptions
 ): InlineHandoffGuardResult {
   if (!context?.length) {
     return { context: undefined, placement: 'prepend', suppressed: false }
   }
-  const kind = classifyInlineSlashCommand(outboundParts)
+  const kind = classifyInlineSlashCommand(outboundParts, options)
   if (kind === 'maintenance') {
     return { context: undefined, placement: 'suppressed', suppressed: true }
   }
