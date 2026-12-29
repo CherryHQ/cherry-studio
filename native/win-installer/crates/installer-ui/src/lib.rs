@@ -23,7 +23,7 @@ use nsh_platform_windows as platform;
 const UI_BUNDLE_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/bundle.js"));
 const UI_MAIN_WINDOW_JSON: &str = r#"{"defaultPosition":"center","resizable":false}"#;
 const UI_CAPABILITIES_JSON: &str =
-    r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel"],"windows":true,"picker":{"files":true}}"#;
+    r#"{"host":["startInstall","confirmUninstall","browseDir","lockAction","cancel","close"],"windows":true,"picker":{"files":true}}"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
@@ -228,18 +228,75 @@ fn publish_worker_result(
     }
 }
 
+#[cfg(windows)]
+fn post_wm_close_to_process_windows() {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, target_pid: LPARAM) -> BOOL {
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == target_pid.0 as u32 {
+                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        BOOL(1)
+    }
+
+    unsafe {
+        let pid = GetCurrentProcessId();
+        let _ = EnumWindows(Some(enum_cb), LPARAM(pid as isize));
+    }
+}
+
+/// Request a clean native window teardown from the Rust host side when the TSX frontend cannot
+/// rely on `currentWindow()?.close()` (notably Windows `nsh` where `run_app` owns process exit).
+fn close_live_window(exit_code: i32) {
+    #[cfg(windows)]
+    post_wm_close_to_process_windows();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::process::exit(exit_code);
+    });
+}
+
 fn install_common_handlers(
     channel: &HostChannel,
     bridge: Arc<(Mutex<SharedBridgeState>, Condvar)>,
 ) {
     let cancel_bridge = Arc::clone(&bridge);
     channel.handle("cancel", move |call| {
-        if let Ok(mut g) = cancel_bridge.0.lock() {
+        let live = if let Ok(mut g) = cancel_bridge.0.lock() {
             g.outcome_ok = false;
             g.lock_action = Some(LockAction::Cancel);
             cancel_bridge.1.notify_all();
-        }
+            g.window_active
+        } else {
+            false
+        };
         call.resolve(json!({ "ok": true }));
+        if live {
+            close_live_window(1);
+        }
+    });
+
+    let close_bridge = Arc::clone(&bridge);
+    channel.handle("close", move |call| {
+        let requested_ok = call.data().get("ok").and_then(Value::as_bool);
+        let (live, outcome_ok) = if let Ok(g) = close_bridge.0.lock() {
+            (g.window_active, requested_ok.unwrap_or(g.outcome_ok))
+        } else {
+            (false, requested_ok.unwrap_or(true))
+        };
+        call.resolve(json!({ "ok": true }));
+        if live {
+            close_live_window(if outcome_ok { 0 } else { 1 });
+        }
     });
 
     let lock_bridge = Arc::clone(&bridge);
@@ -416,7 +473,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (560, 500), channel, &bridge);
+    let ok = run_nsh_window(title, (520, 460), channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -486,7 +543,7 @@ where
         });
     });
 
-    let ok = run_nsh_window(title, (540, 390), channel, &bridge);
+    let ok = run_nsh_window(title, (500, 360), channel, &bridge);
     if ok {
         Ok(())
     } else {
@@ -575,7 +632,7 @@ where
         }
     });
 
-    run_nsh_window(window_title, (540, 340), channel, &bridge);
+    run_nsh_window(window_title, (480, 330), channel, &bridge);
     let _ = handle.join();
 
     result_slot
@@ -757,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_wizard_tsx_renders_cherry_brand_switches_locale_and_transitions_to_progress() {
+    fn setup_wizard_tsx_supports_one_click_custom_route_and_host_close() {
         let mut params = Map::new();
         params.insert("mode".into(), json!("setup"));
         params.insert("operation".into(), json!("install"));
@@ -769,21 +826,32 @@ mod tests {
 
         let (mut app, channel) = start_headless_ui(params);
         let started_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
-        let slot = Arc::clone(&started_payload);
+        let start_slot = Arc::clone(&started_payload);
         channel.handle("startInstall", move |call| {
-            *slot.lock().unwrap() = Some(call.data().clone());
+            *start_slot.lock().unwrap() = Some(call.data().clone());
             call.resolve(json!({ "started": true }));
         });
+        let closed_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let close_slot = Arc::clone(&closed_payload);
+        channel.handle("close", move |call| {
+            *close_slot.lock().unwrap() = Some(call.data().clone());
+            call.resolve(json!({ "ok": true }));
+        });
 
-        app.wait_for("安装 Cherry Studio").unwrap();
-        app.wait_for("v2.3.0").unwrap();
-        app.wait_for("Cherry Studio · CherryHQ").unwrap();
+        // Default landing page is clean One-Click Install with Custom Install secondary entry.
+        app.wait_for("欢迎安装 Cherry Studio").unwrap();
+        app.wait_for("您的全能 AI 工作站").unwrap();
+        app.wait_for("立即安装").unwrap();
 
-        // Switch language toggle to English and verify brand copy updates live.
+        // Enter Custom Install route and return back cleanly.
+        app.press("自定义安装").unwrap();
+        app.wait_for("安装目录").unwrap();
+        app.press("返回").unwrap();
+        app.wait_for("欢迎安装 Cherry Studio").unwrap();
+
+        // Switch language toggle to English and start One-Click Install.
         app.press("EN").unwrap();
         app.wait_for("Install Cherry Studio").unwrap();
-
-        // Click Install Now -> must transition immediately to Progress view & notify host.
         app.press("Install Now").unwrap();
         app.wait_for("Installing Cherry Studio").unwrap();
 
@@ -797,7 +865,7 @@ mod tests {
             Some(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio")
         );
 
-        // Stream completion from host -> must display Done button & 100% badge.
+        // Stream completion from host -> must display Done button and trigger host close on press.
         channel
             .send(
                 "progress",
@@ -811,8 +879,14 @@ mod tests {
                 }),
             )
             .unwrap();
-        app.wait_for("Cherry Studio Installed").unwrap();
-        app.wait_for("Done").unwrap();
+        app.wait_for("Installation Complete").unwrap();
+        app.press("Done").unwrap();
+        let closed = closed_payload
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("clicking Done must post close to HostChannel");
+        assert_eq!(closed.get("ok").and_then(Value::as_bool), Some(true));
     }
 
     #[test]
@@ -824,6 +898,12 @@ mod tests {
         params.insert("version".into(), json!("2.3.1"));
 
         let (mut app, channel) = start_headless_ui(params);
+        let closed_payload: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let close_slot = Arc::clone(&closed_payload);
+        channel.handle("close", move |call| {
+            *close_slot.lock().unwrap() = Some(call.data().clone());
+            call.resolve(json!({ "ok": true }));
+        });
         app.wait_for("正在更新 Cherry Studio").unwrap();
 
         channel
@@ -839,7 +919,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        app.wait_for("35%").unwrap();
+        app.wait_for("正在校验文件… 35%").unwrap();
 
         channel
             .send(
@@ -856,7 +936,13 @@ mod tests {
             .unwrap();
         app.wait_for("更新未能完成").unwrap();
         app.wait_for("Manifest signature mismatch").unwrap();
-        app.wait_for("关闭").unwrap();
+        app.press("关闭").unwrap();
+        let closed = closed_payload
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("clicking Close on error must post close to HostChannel");
+        assert_eq!(closed.get("ok").and_then(Value::as_bool), Some(false));
     }
 
     #[test]
