@@ -38,7 +38,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
-import { cleanSafeEnvironments } from '@main/services/localStorage/environmentCleanup'
+import { cleanSafeEnvironments, sweepExpiredEnvironments } from '@main/services/localStorage/environmentCleanup'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -1320,19 +1320,23 @@ describe('WorkspaceEnvironmentService', () => {
     }
   })
 
+  async function createInDirectory(root: string, label: string) {
+    const directory = path.join(root, label)
+    mkdirSync(directory)
+    writeFileSync(path.join(directory, 'a'), 'data')
+    vi.mocked(provisioner.provision).mockResolvedValueOnce({
+      path: directory,
+      name: label,
+      state: { source: root }
+    })
+    return create({ operationId: label, options: { label } })
+  }
+
   it('only releases confirmed, still safe environments, without applying default release options', async () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-batch-')))
     try {
       const prepare = async (label: string) => {
-        const directory = path.join(root, label)
-        mkdirSync(directory)
-        writeFileSync(path.join(directory, 'a'), 'data')
-        vi.mocked(provisioner.provision).mockResolvedValueOnce({
-          path: directory,
-          name: label,
-          state: { source: root }
-        })
-        const session = await create({ operationId: label, options: { label } })
+        const session = await createInDirectory(root, label)
         if (label !== 'bound') service.setSessionEnvironment(session.id, null)
         return session.environmentId!
       }
@@ -1368,7 +1372,7 @@ describe('WorkspaceEnvironmentService', () => {
       const id = session.environmentId!
       dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
       if (support !== undefined) Object.assign(provisioner, { supportsUnattendedRelease: support })
-      const unattended = { cutoffMs: Date.now() + 60_000, isCurrent: () => true }
+      const unattended = { cutoffMs: Date.now() + 60_000, isCurrent: () => true, verifyActivity: async () => true }
       const request = { keepFiles: false, force: false, options: {} }
       await expect(service.release(id, { ...request, unattended })).rejects.toMatchObject({
         code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
@@ -1378,4 +1382,169 @@ describe('WorkspaceEnvironmentService', () => {
       expect(provisioner.release).toHaveBeenCalledTimes(1)
     }
   )
+
+  const day = 86_400_000
+  it.each(['bulk purge', 'workspace', 'same path', 'nested path'])(
+    'waits a full retention period after the last claim disappears via %s',
+    async (mode) => {
+      setupDeletion()
+      const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-retention-')))
+      const lifecycle = new AgentLifecycleService()
+      await lifecycle._doInit()
+      const detachedAt = Date.now() + 100 * day
+      const clock = vi.spyOn(Date, 'now')
+      try {
+        Object.assign(provisioner, { supportsUnattendedRelease: true })
+        const sessions = [await createInDirectory(root, 'first'), await createInDirectory(root, 'second')]
+        const claims: string[] = []
+        for (const session of sessions) {
+          if (mode === 'bulk purge') {
+            dbh.db
+              .update(agentSessionTable)
+              .set({ deletedAt: Date.now() })
+              .where(eq(agentSessionTable.id, session.id))
+              .run()
+          } else if (mode.endsWith('path')) {
+            service.setSessionEnvironment(session.id, null)
+            const directory = session.environment!.path
+            const claim = mode === 'same path' ? directory : path.join(directory, 'inside')
+            if (claim !== directory) mkdirSync(claim)
+            claims.push(dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, claim).id))
+          }
+        }
+        clock.mockReturnValue(detachedAt)
+        expect((await sweepExpiredEnvironments(() => 7, detachedAt)).releasedCount).toBe(0)
+        if (mode === 'bulk purge') await lifecycle.purgeSessions(sessions.map((session) => session.id))
+        else if (mode === 'workspace') await lifecycle.deleteWorkspace(workspaceId)
+        else for (const id of claims) await lifecycle.deleteWorkspace(id)
+        expect(envRows().map((row) => row.updatedAt)).toEqual([detachedAt, detachedAt])
+        expect(provisioner.release).not.toHaveBeenCalled()
+        for (const now of [detachedAt, detachedAt + 7 * day - 1]) {
+          expect(await sweepExpiredEnvironments(() => 7, now)).toMatchObject({
+            releasedCount: 0,
+            skippedCount: 2,
+            failedCount: 0
+          })
+        }
+        const expires = detachedAt + 7 * day
+        expect((await sweepExpiredEnvironments(() => 0, expires)).releasedCount).toBe(0)
+        for (const session of sessions)
+          expect(readFileSync(path.join(session.environment!.path, 'a'), 'utf8')).toBe('data')
+        expect(provisioner.release).not.toHaveBeenCalled()
+        vi.mocked(provisioner.inspectRelease).mockResolvedValue({
+          risks: [],
+          options: [{ id: 'deleteBranch', labelKey: 'branch', defaultChecked: true }]
+        })
+        vi.mocked(provisioner.release).mockImplementation(async ({ path: directory, options, assertCurrent }) => {
+          assertCurrent?.()
+          if (Object.keys(options).length) throw new Error('unconfirmed action')
+          rmSync(directory, { recursive: true })
+        })
+        clock.mockReturnValue(expires)
+        expect(await sweepExpiredEnvironments(() => 7, expires)).toEqual({
+          releasedCount: 2,
+          skippedCount: 0,
+          failedCount: 0,
+          freedBytes: 8
+        })
+        expect(provisioner.release).toHaveBeenCalledTimes(2)
+        for (const session of sessions) expect(existsSync(session.environment!.path)).toBe(false)
+        expect(envRows().every((row) => row.releasedAt !== null)).toBe(true)
+      } finally {
+        clock.mockRestore()
+        await lifecycle._doStop()
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it.each(['row', 'file', 'removed file', 'policy', 'dispatch', 'capability'])(
+    'revokes an expired environment when %s changes during removal',
+    async (mode) => {
+      const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-activity-')))
+      const now = Date.now() + 100 * day
+      let days = 14
+      try {
+        Object.assign(provisioner, { supportsUnattendedRelease: true })
+        const session = await createInDirectory(root, 'active')
+        service.setSessionEnvironment(session.id, null)
+        const file = path.join(session.environment!.path, 'a')
+        vi.mocked(provisioner.inspectRelease).mockImplementationOnce(async () => {
+          if (mode === 'row') dbh.db.update(agentWorkspaceEnvironmentTable).set({ updatedAt: now }).run()
+          if (mode === 'file') writeFileSync(file, 'new draft')
+          if (mode === 'removed file') rmSync(file)
+          if (mode === 'policy') days = 0
+          if (mode === 'capability') Object.assign(provisioner, { supportsUnattendedRelease: false })
+          return { risks: [], options: [] }
+        })
+        const deleted = vi.fn()
+        vi.mocked(provisioner.release).mockImplementation(async ({ assertCurrent }) => {
+          if (mode === 'dispatch') days = 7
+          assertCurrent?.()
+          deleted()
+        })
+        expect(await sweepExpiredEnvironments(() => days, now)).toMatchObject({
+          skippedCount: 1,
+          releasedCount: 0,
+          failedCount: 0
+        })
+        expect(provisioner.inspectRelease).toHaveBeenCalledTimes(1)
+        expect(deleted).not.toHaveBeenCalled()
+        expect(envRows()[0].releasedAt).toBeNull()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it('accepts only the supported day counts and skips unknown or recent activity', async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-policy-')))
+    try {
+      Object.assign(provisioner, { supportsUnattendedRelease: true })
+      const session = await createInDirectory(root, 'aged')
+      service.setSessionEnvironment(session.id, null)
+      const now = Date.now() + 100 * day
+      dbh.db.update(agentWorkspaceEnvironmentTable).set({ updatedAt: 0 }).run()
+      expect((await sweepExpiredEnvironments(() => 7, now)).skippedCount).toBe(1)
+      dbh.db.update(agentWorkspaceEnvironmentTable).set({ createdAt: 1, updatedAt: 1 }).run()
+      expect((await sweepExpiredEnvironments(() => 7, Date.now())).skippedCount).toBe(1)
+      for (const days of [0, -1, 15, 1, 7.5, Number.NaN, Infinity]) {
+        expect(await sweepExpiredEnvironments(() => days, now)).toMatchObject({ releasedCount: 0, skippedCount: 0 })
+      }
+      expect(provisioner.inspectRelease).not.toHaveBeenCalled()
+      risks = [{ messageKey: 'dirty' }]
+      for (const days of [7, 14, 30, 90]) {
+        expect((await sweepExpiredEnvironments(() => days, now)).skippedCount).toBe(1)
+      }
+      expect(provisioner.inspectRelease).toHaveBeenCalledTimes(4)
+      expect(provisioner.release).not.toHaveBeenCalled()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an individual failure separate from an eligible sibling in a retention run', async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-partial-')))
+    try {
+      Object.assign(provisioner, { supportsUnattendedRelease: true })
+      for (const name of ['failing', 'clean']) {
+        const session = await createInDirectory(root, name)
+        service.setSessionEnvironment(session.id, null)
+      }
+      vi.mocked(provisioner.release).mockImplementation(async ({ path: directory }) => {
+        if (path.basename(directory) === 'failing') throw new Error('cannot remove')
+        rmSync(directory, { recursive: true })
+      })
+      expect(await sweepExpiredEnvironments(() => 30, Date.now() + 100 * day)).toEqual({
+        releasedCount: 1,
+        failedCount: 1,
+        skippedCount: 0,
+        freedBytes: 4
+      })
+      expect(readFileSync(path.join(root, 'failing', 'a'), 'utf8')).toBe('data')
+      expect(existsSync(path.join(root, 'clean'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 })

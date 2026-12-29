@@ -32,6 +32,15 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { AgentWorkspaceStorageService } from './AgentWorkspaceStorageService'
 import { protectedEnvironmentPaths } from './workspaceStoragePaths'
 
+export function isPastRetention(
+  row: Pick<AgentWorkspaceEnvironmentEntity, 'createdAt' | 'updatedAt'>,
+  cutoffMs: number
+) {
+  const created = Date.parse(row.createdAt)
+  const updated = Date.parse(row.updatedAt)
+  return created > 0 && updated > 0 && Math.max(created, updated) <= cutoffMs
+}
+
 function hasOtherClaims(environment: AgentWorkspaceEnvironmentEntity) {
   if (agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)) return true
   const target = resolvePathVariantsSafe(environment.path)
@@ -374,7 +383,11 @@ export class WorkspaceEnvironmentService {
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
       readonly confirmedRisks?: readonly WorkspaceEnvironmentReleaseRisk[]
-      readonly unattended?: { readonly cutoffMs: number; readonly isCurrent: () => boolean }
+      readonly unattended?: {
+        readonly cutoffMs: number
+        readonly isCurrent: () => boolean
+        readonly verifyActivity: () => Promise<boolean>
+      }
     }
   ): Promise<void> {
     const { unattended } = input
@@ -431,6 +444,9 @@ export class WorkspaceEnvironmentService {
                 throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
               }
             }
+            if (unattended && (!unattended.isCurrent() || !(await unattended.verifyActivity()))) {
+              throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment activity changed')
+            }
             const assertCurrent = () => {
               ctx.signal.throwIfAborted()
               if (
@@ -440,7 +456,9 @@ export class WorkspaceEnvironmentService {
                 throw new IpcError(WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND, 'Workspace provisioner changed')
               }
               if (
-                (unattended && !unattended.isCurrent()) ||
+                (unattended &&
+                  (!unattended.isCurrent() ||
+                    !isPastRetention(this.getUnreleased(environmentId), unattended.cutoffMs))) ||
                 !pathReservation?.isCurrent() ||
                 agentWorkspaceEnvironmentService.hasSession(environmentId) ||
                 hasOtherClaims(environment)
