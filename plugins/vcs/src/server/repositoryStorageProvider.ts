@@ -19,7 +19,6 @@ import {
   resolvePathVariantsSafe,
   overlapsAny,
   hasGitMarker,
-  pruneEmptyParents,
   assertRemovableManagedChild
 } from './storagePaths'
 import { listWorktrees } from './worktrees'
@@ -294,7 +293,7 @@ export function createRepositoryStorageProvider({
         }
       })
     },
-    async removeRepo({ path: targetPath, protectedPaths, confirmLocalWork }, { signal }) {
+    async removeRepo({ path: targetPath, protectedPaths, confirmLocalWork, assertCurrent }, { signal }) {
       const safeTarget = await assertRemovableManagedChild(reposRoot, targetPath, 'repos')
       if (!(await hasGitMarker(safeTarget))) {
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Target directory is not a Git repository')
@@ -328,13 +327,12 @@ export function createRepositoryStorageProvider({
         if (protection.inUse) {
           throw new PluginError(PluginErrorCode.CONFLICT, 'Repository is in use or could not be inspected')
         }
-        if (protection.hasLocalWork && !confirmLocalWork) {
+        if (protection.hasLocalWork && confirmLocalWork !== true) {
           throw new PluginError(PluginErrorCode.CONFLICT, 'Refresh and confirm local repository work before removal')
         }
+        signal.throwIfAborted()
+        assertCurrent?.()
         await fs.rm(safeTarget, { recursive: true, force: false })
-        await releaseLock().catch(() => undefined)
-        releaseLock = null
-        await pruneEmptyParents(path.dirname(safeTarget), reposRoot)
         logger.info('Removed unused cloned repository', { path: safeTarget })
       } finally {
         if (releaseLock) {

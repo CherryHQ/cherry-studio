@@ -593,6 +593,9 @@ describe('LocalStorageSettings', () => {
       render(<SettingsRoute view={view} />)
       expect(await screen.findByRole('alert')).toHaveTextContent('settings.data.local_storage.inventory_incomplete')
       expect(screen.getByText(view === 'repos' ? 'github.com/org/unused-repo' : 'feat/live')).toBeInTheDocument()
+      if (view === 'repos') {
+        expect(screen.getByRole('button', { name: 'settings.data.local_storage.action.review' })).toBeDisabled()
+      }
       failed = false
       fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
       await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
@@ -943,6 +946,50 @@ describe('LocalStorageSettings', () => {
       )
     } finally {
       warningSpy.mockRestore()
+    }
+  })
+
+  it('dismisses stale repository consent, refreshes risks and requires a fresh review', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const repo = { ...mockOverview.clonedRepos[0], sizeBytes: 512, sizeCompleteness: 'partial' }
+    const { path, pluginId, providerId } = repo
+    const route = 'app.local_storage.remove_cloned_repo'
+    let changed = false
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'app.local_storage.list_repos')
+        return { completeness: 'complete', repos: [{ ...repo, hasLocalWork: changed }] }
+      if (name === 'app.local_storage.inspect_overview') return mockOverview
+      if (name === route && !changed) {
+        changed = true
+        throw Object.assign(new Error('modified'), { code: localStorageErrorCodes.TARGET_IN_USE })
+      }
+      return undefined
+    })
+    try {
+      render(<SettingsRoute view="repos" />)
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.data.local_storage.action.remove' }))
+      const confirm = 'settings.data.local_storage.modal.confirm_repo'
+      const risk = 'settings.data.local_storage.modal.local_warning'
+      const first = within(await screen.findByRole('dialog'))
+      expect(first.queryByText(risk)).not.toBeInTheDocument()
+      expect(first.getByText('≥ 512 B')).toBeInTheDocument()
+      fireEvent.click(first.getByRole('button', { name: confirm }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(requestMock).toHaveBeenCalledWith(route, { path, pluginId, providerId, confirmLocalWork: false })
+      expect(warning).toHaveBeenCalledWith('settings.data.local_storage.toast.target_changed')
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.data.local_storage.action.review' }))
+      const second = within(await screen.findByRole('dialog'))
+      expect(second.getByText(risk)).toBeInTheDocument()
+      expect(requestMock.mock.calls.filter(([name]) => name === route)).toHaveLength(1)
+      fireEvent.click(second.getByRole('button', { name: confirm }))
+      await waitFor(() =>
+        expect(requestMock).toHaveBeenCalledWith(route, { path, pluginId, providerId, confirmLocalWork: true })
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    } finally {
+      warning.mockRestore()
+      success.mockRestore()
     }
   })
 })

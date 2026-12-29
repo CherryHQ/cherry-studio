@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@cherrystudio/ui'
+import { Badge, Button } from '@cherrystudio/ui'
 import { SettingDivider, SettingGroup, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
@@ -27,13 +27,15 @@ export function ClonedRepositories({
   state,
   onChange,
   onBack,
-  refreshTick
+  refreshTick,
+  onRelease
 }: {
   overview: LocalStorageOverview | null
   state: InventoryState
   onChange: (state: InventoryState) => void
   onBack: () => void
   refreshTick: number
+  onRelease: (repo: LocalStorageClonedRepo) => void
 }) {
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -107,8 +109,19 @@ export function ClonedRepositories({
                 </div>
                 <InventoryActions
                   size={formatBytes(repo.sizeBytes, repo.sizeCompleteness, t('settings.data.clear_cache.unavailable'))}
-                  path={repo.path}
-                />
+                  path={repo.path}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8"
+                    disabled={isBusy(repo) || loading || snapshot?.completeness !== 'complete'}
+                    onClick={() => onRelease(repo)}>
+                    {repo.hasLocalWork && !isBusy(repo)
+                      ? t('settings.data.local_storage.action.review')
+                      : t('settings.data.local_storage.action.remove')}
+                  </Button>
+                </InventoryActions>
               </SettingRow>
               <SettingDivider className={settingsFlatDividerClassName} />
             </div>

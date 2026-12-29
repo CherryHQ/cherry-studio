@@ -16,14 +16,14 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { localStorageErrorCodes } from '@shared/ipc/errors/localStorage'
-import type { LocalStorageOrphanDirectory } from '@shared/types/localStorage'
+import type { LocalStorageClonedRepo, LocalStorageOrphanDirectory } from '@shared/types/localStorage'
 
 import { formatBytes } from './storageDisplay'
 
 const logger = loggerService.withContext('StorageDirectoryRemovalDialog')
 
 interface Props {
-  target: LocalStorageOrphanDirectory
+  target: LocalStorageOrphanDirectory | LocalStorageClonedRepo
   onClose: () => void
   onCompleted: () => void
 }
@@ -31,14 +31,25 @@ interface Props {
 export function StorageDirectoryRemovalDialog({ target, onClose, onCompleted }: Props) {
   const { t } = useTranslation()
   const [submitting, setSubmitting] = useState(false)
+  const repo = 'hasLocalWork' in target ? target : null
 
   const remove = async () => {
     if (submitting) return
     setSubmitting(true)
     const { path, providerId, pluginId, name } = target
     try {
-      await ipcApi.request('app.local_storage.remove_orphan_directory', { path, providerId, pluginId })
-      toast.success(t('settings.data.local_storage.toast.orphan_removed', { name }))
+      if (repo) {
+        await ipcApi.request('app.local_storage.remove_cloned_repo', {
+          path,
+          providerId,
+          pluginId,
+          confirmLocalWork: repo.hasLocalWork
+        })
+        toast.success(t('settings.data.local_storage.toast.repo_removed', { name }))
+      } else {
+        await ipcApi.request('app.local_storage.remove_orphan_directory', { path, providerId, pluginId })
+        toast.success(t('settings.data.local_storage.toast.orphan_removed', { name }))
+      }
     } catch (error) {
       switch ((error as { code?: string })?.code) {
         case localStorageErrorCodes.TARGET_NOT_FOUND:
@@ -61,8 +72,14 @@ export function StorageDirectoryRemovalDialog({ target, onClose, onCompleted }: 
     <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
       <DialogContent size="lg" className="max-h-[90vh] gap-4">
         <DialogHeader>
-          <DialogTitle>{t('settings.data.local_storage.modal.orphan_title')}</DialogTitle>
-          <DialogDescription>{t('settings.data.local_storage.modal.orphan_subtitle')}</DialogDescription>
+          <DialogTitle>
+            {repo
+              ? t('settings.data.local_storage.modal.repo_title')
+              : t('settings.data.local_storage.modal.orphan_title')}
+          </DialogTitle>
+          <DialogDescription>
+            {repo ? repo.displayPath : t('settings.data.local_storage.modal.orphan_subtitle')}
+          </DialogDescription>
         </DialogHeader>
         <ScrollArea className="-mx-1 min-h-0" contentProps={{ className: 'space-y-3 p-1 text-xs' }}>
           <div className="space-y-1 rounded-lg border border-border-subtle bg-muted/30 px-3.5 py-3">
@@ -74,12 +91,21 @@ export function StorageDirectoryRemovalDialog({ target, onClose, onCompleted }: 
             </div>
             <div className="break-all font-mono text-xs text-muted-foreground">{target.path}</div>
           </div>
-          <Alert
-            type="warning"
-            showIcon
-            className="shadow-none"
-            description={t('settings.data.local_storage.modal.orphan_warning')}
-          />
+          {repo && (
+            <p className="leading-5 text-muted-foreground">{t('settings.data.local_storage.modal.repo_notice')}</p>
+          )}
+          {(!repo || repo.hasLocalWork) && (
+            <Alert
+              type="warning"
+              showIcon
+              className="shadow-none"
+              description={
+                repo
+                  ? t('settings.data.local_storage.modal.local_warning')
+                  : t('settings.data.local_storage.modal.orphan_warning')
+              }
+            />
+          )}
         </ScrollArea>
         <DialogFooter>
           <Button type="button" variant="outline" className="h-8" disabled={submitting} onClick={onClose}>
@@ -92,7 +118,9 @@ export function StorageDirectoryRemovalDialog({ target, onClose, onCompleted }: 
             disabled={submitting}
             loading={submitting}
             onClick={() => void remove()}>
-            {t('settings.data.local_storage.modal.confirm_orphan')}
+            {repo
+              ? t('settings.data.local_storage.modal.confirm_repo')
+              : t('settings.data.local_storage.modal.confirm_orphan')}
           </Button>
         </DialogFooter>
       </DialogContent>

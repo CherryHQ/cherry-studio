@@ -101,19 +101,6 @@ async function hasSymlinkSegmentBetween(root: string, target: string): Promise<b
   return false
 }
 
-export async function pruneEmptyParents(startDir: string, stopAtRoot: string): Promise<void> {
-  const resolvedRoot = path.resolve(stopAtRoot)
-  let current = path.resolve(startDir)
-  while (isStrictlyInside(resolvedRoot, current)) {
-    try {
-      await fs.rmdir(current)
-    } catch {
-      return
-    }
-    current = path.dirname(current)
-  }
-}
-
 export async function assertRemovableManagedChild(root: string, targetPath: string, label: string): Promise<string> {
   let rootStats
   try {

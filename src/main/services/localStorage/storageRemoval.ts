@@ -27,7 +27,19 @@ function mapPluginStorageError(error: unknown): never {
   throw error
 }
 
-export async function removeOrphanDirectory(input: InputFor<'app.local_storage.remove_orphan_directory'>) {
+export function removeOrphanDirectory(input: InputFor<'app.local_storage.remove_orphan_directory'>) {
+  return removeStorageDirectory(input, 'workspace')
+}
+
+export function removeClonedRepo(input: InputFor<'app.local_storage.remove_cloned_repo'>) {
+  return removeStorageDirectory(input, 'repository', input.confirmLocalWork === true)
+}
+
+async function removeStorageDirectory(
+  input: InputFor<'app.local_storage.remove_orphan_directory'>,
+  kind: 'workspace' | 'repository',
+  confirmLocalWork = false
+) {
   const { path: targetPath, pluginId, providerId } = input
   const target = resolvePathVariantsSafe(targetPath)
   const userData = resolvePathVariantsSafe(application.getPath('app.userdata'))
@@ -54,7 +66,7 @@ export async function removeOrphanDirectory(input: InputFor<'app.local_storage.r
       !entry ||
       entry.pluginId !== pluginId ||
       entry.provider.id !== providerId ||
-      entry.kind !== 'workspace'
+      entry.kind !== kind
     ) {
       throw new IpcError(localStorageErrorCodes.UNSAFE_TARGET, 'Unknown or ambiguous storage owner')
     }
@@ -77,13 +89,19 @@ export async function removeOrphanDirectory(input: InputFor<'app.local_storage.r
         }
         return paths
       }
-      const protectedPaths = assertCurrent()
-      await entry.provider.removeOrphanDirectory({ path: targetPath, protectedPaths, assertCurrent }, ctx)
+      const request = { path: targetPath, protectedPaths: assertCurrent(), assertCurrent }
+      if (entry.kind === 'repository') {
+        await entry.provider.removeRepo({ ...request, confirmLocalWork }, ctx)
+      } else {
+        await entry.provider.removeOrphanDirectory(request, ctx)
+      }
     })
   } catch (error) {
     mapPluginStorageError(error)
   } finally {
     reservation()
   }
-  application.get('IpcApiService').broadcast('app.local_storage.changed', { reason: 'orphan_removed' })
+  application
+    .get('IpcApiService')
+    .broadcast('app.local_storage.changed', { reason: kind === 'workspace' ? 'orphan_removed' : 'repo_removed' })
 }

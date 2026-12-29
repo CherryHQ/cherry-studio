@@ -499,7 +499,7 @@ describe('createRepositoryStorageProvider', () => {
 
     await expect(fs.access(repoPath)).rejects.toThrow()
     await expect(fs.access(getCloneLockPath(repoPath))).rejects.toThrow()
-    await expect(fs.access(path.dirname(repoPath))).rejects.toThrow()
+    await expect(fs.readdir(path.dirname(repoPath))).resolves.toEqual([])
   })
 
   it('requires fresh confirmation if local files appear after the clean snapshot', async () => {
@@ -520,6 +520,14 @@ describe('createRepositoryStorageProvider', () => {
       code: PluginErrorCode.CONFLICT
     })
     expect(await fs.readFile(path.join(repo, 'local.txt'), 'utf8')).toBe('preserve')
+    const assertCurrent = () => {
+      throw new Error('terminal moved')
+    }
+    const request = { path: repo, protectedPaths: [], confirmLocalWork: true }
+    await expect(provider.removeRepo({ ...request, assertCurrent }, ctx)).rejects.toThrow('terminal moved')
+    expect(await fs.readFile(path.join(repo, 'local.txt'), 'utf8')).toBe('preserve')
+    await provider.removeRepo(request, ctx)
+    await expect(fs.access(repo)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rechecks local-only history retained in a deinitialized submodule before deleting the clone', async () => {

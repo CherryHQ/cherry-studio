@@ -26,6 +26,7 @@ import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
 import type {
   LocalStorageCategoryKey,
   LocalStorageOverview,
+  LocalStorageClonedRepo,
   LocalStorageOrphanDirectory,
   LocalStorageManagedEnvironment
 } from '@shared/types/localStorage'
@@ -88,7 +89,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   const [hoveredSegment, setHoveredSegment] = useState<OverviewBarKey | null>(null)
   const [overviewRefreshTick, setOverviewRefreshTick] = useState(0)
   const [releaseTarget, setReleaseTarget] = useState<
-    LocalStorageManagedEnvironment | LocalStorageOrphanDirectory | null
+    LocalStorageManagedEnvironment | LocalStorageOrphanDirectory | LocalStorageClonedRepo | null
   >(null)
   const [cleaningSafe, setCleaningSafe] = useState(false)
   const cleaningSafeRef = useRef(false)
@@ -328,6 +329,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     <>
       {view === 'repos' ? (
         <ClonedRepositories
+          onRelease={setReleaseTarget}
           state={repos}
           onChange={setRepos}
           overview={overview}
