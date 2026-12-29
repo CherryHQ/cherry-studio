@@ -574,7 +574,11 @@ export function ResourceCreateWizard({
       const image = values.avatarImage
       const saved = image && (kind === 'agent' || (await saveAssistantAvatar(id, image.data)))
       const avatarSrc = saved ? image.previewUrl : undefined
-      setCreated({ id, values: payload, generated, avatarSrc })
+      // The binding inherits browser control on save. Keep the selected mode for the tools and skills summary.
+      const resultValues = payload.localRuntime
+        ? { ...payload, localRuntime: { ...payload.localRuntime, browserControl: values.localBrowserControl } }
+        : payload
+      setCreated({ id, values: resultValues, generated, avatarSrc })
       setView('result')
       return true
     } catch (error) {

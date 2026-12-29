@@ -72,7 +72,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
 vi.mock('@renderer/hooks/useSkills', () => ({
   useInstalledSkills: () => ({
     skills: [
-      { id: 'skill-builtin', name: 'Builtin skill', source: 'builtin' },
+      { id: 'skill-builtin', name: 'Builtin skill', source: 'builtin', folderName: 'cherry-browser' },
       { id: 'skill-review', name: 'Review skill', source: 'local' },
       { id: 'skill-unused', name: 'Unused skill', source: 'local' }
     ]
@@ -315,6 +315,7 @@ function StepHarness({
           form.setValue('agentType', 'local')
           form.setValue('localProviderId', 'prov-codex')
           form.setValue('localPresetId', 'codex')
+          form.setValue('localBrowserControl', 'disabled')
           form.setValue('modelId', null)
         }}>
         pick local codex
@@ -1840,6 +1841,7 @@ describe('ResourceCreateWizard auto create', () => {
       await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     ).toBeVisible()
     expect(summaryValue('library.config.dialogs.create.runtime.label')).toHaveTextContent('Codex')
+    expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Review skill$/)
     expect(screen.queryByText('common.model')).not.toBeInTheDocument()
   })
 })
@@ -1917,6 +1919,22 @@ describe('ResourceCreateWizard result page', () => {
     await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     const [, enabled, total] = summaryValue(TOOLS_ROW)?.textContent?.match(/tools_enabled:(\d+)\/(\d+)$/) ?? []
     expect(Number(enabled)).toBe(Number(total) - 1)
+  })
+
+  it('keeps the Tools step counts in the result when the local runtime disables browser control', async () => {
+    const user = userEvent.setup()
+    render(<ResultHost kind="agent" onSubmit={vi.fn().mockResolvedValue('local-codex')} />)
+
+    await user.click(screen.getByRole('button', { name: 'pick local codex' }))
+    await user.click(screen.getByRole('button', { name: MANUAL }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    const total = screen.getAllByRole('switch').length
+    const enabled = screen.getAllByRole('switch', { checked: true }).length
+    await walkToLastStep(user)
+    await user.click(screen.getByRole('button', { name: CREATE }))
+
+    await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
+    expect(summaryValue(TOOLS_ROW)).toHaveTextContent(`tools_enabled:${enabled}/${total}`)
   })
 
   it('shows bound knowledge tools when revisiting Tools and matches the saved Agent summary', async () => {
