@@ -15,12 +15,6 @@ nsh-shadcn.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-[build-dependencies]
-nsh-base.workspace = true
-nsh-bundler.workspace = true
-nsh-core.workspace = true
-nsh-shadcn.workspace = true
-
 [dev-dependencies]
 nsh-testing.workspace = true
 
