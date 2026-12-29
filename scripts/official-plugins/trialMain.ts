@@ -1,7 +1,7 @@
 // Built only by trial.config.ts. This entry never supplies trust to a production executable.
 import '@main/main'
 import { createPublicKey } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,6 +23,9 @@ const files = new Map([
   [approvalsUrl, 'approvals.json'],
   [assetUrl(target), 'package.tgz']
 ])
+for (const version of readdirSync(folder)) {
+  if (/^\d+\.\d+\.\d+$/.test(version)) files.set(assetUrl({ ...target, version }), version + '/package.tgz')
+}
 const key = createPublicKey(readFileSync(join(folder, 'catalog.pub')))
 const host = officialHost()
 if (!host) throw new Error('Unsupported trial host')
