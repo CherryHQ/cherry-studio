@@ -7631,6 +7631,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Entrées de liste noire invalides : {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Veuillez utiliser le format suivant (séparé par des sauts de ligne)\nModèle de correspondance : *://*.example.com/*\nExpression régulière : /example\\.(net|org)/",
   "settings.tool.websearch.check": "Vérifier",
+  "settings.tool.websearch.check_exa_mcp_key_required": "Le quota gratuit d’ExaMCP est épuisé. Ajoutez une clé API dans les paramètres d’Exa. ExaMCP utilise la même clé.",
   "settings.tool.websearch.check_failed": "Échec de la vérification",
   "settings.tool.websearch.check_page_fetch_failed": "Querit a répondu, mais n’a pas pu récupérer la page de test ({{url}}). La récupération d’URL n’a pas été vérifiée.",
   "settings.tool.websearch.check_querit_invalid_response": "La réponse de Querit présente un format incorrect.",

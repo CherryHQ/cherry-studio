@@ -7742,6 +7742,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Nieprawidłowe wpisy czarnej listy: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Użyj następującego formatu (rozdzielając nowymi liniami)\nDopasowywanie wzorca: *://*.example.com/*\nWyrażenie regularne: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Sprawdź",
+  "settings.tool.websearch.check_exa_mcp_key_required": "Wyczerpano bezpłatny limit ExaMCP. Dodaj klucz API w ustawieniach Exa. ExaMCP używa tego samego klucza.",
   "settings.tool.websearch.check_failed": "Weryfikacja nie powiodła się",
   "settings.tool.websearch.check_page_fetch_failed": "Querit odpowiedział, ale nie mógł pobrać strony testowej ({{url}}). Pobieranie URL nie zostało zweryfikowane.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit zwrócił odpowiedź w nieprawidłowym formacie.",

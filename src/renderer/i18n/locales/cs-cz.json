@@ -7636,6 +7636,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Následující položky černé listiny jsou neplatné: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Použijte prosím následující formát (oddělený novým řádkem)\nVzor shody: *://*.example.com/*\nRegulární výraz: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Ověřit",
+  "settings.tool.websearch.check_exa_mcp_key_required": "Bezplatná kvóta ExaMCP je vyčerpána. Přidejte klíč API v nastavení Exa. ExaMCP používá stejný klíč.",
   "settings.tool.websearch.check_failed": "Ověření se nezdařilo",
   "settings.tool.websearch.check_page_fetch_failed": "Querit odpověděl, ale testovací stránku ({{url}}) nelze načíst. Načítání URL nebylo ověřeno.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit vrátil odpověď v neplatném formátu.",

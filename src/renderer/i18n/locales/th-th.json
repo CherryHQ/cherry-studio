@@ -7630,6 +7630,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "รายการบัญชีดำไม่ถูกต้อง: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "กรุณาใช้รูปแบบต่อไปนี้ (คั่นด้วยบรรทัดใหม่)\nการจับคู่รูปแบบ: *://*.example.com/*\nนิพจน์ทั่วไป: /example\\.(net|org)/",
   "settings.tool.websearch.check": "ตรวจสอบ",
+  "settings.tool.websearch.check_exa_mcp_key_required": "โควตาฟรีของ ExaMCP หมดแล้ว โปรดเพิ่มคีย์ API ในการตั้งค่า Exa โดย ExaMCP จะใช้คีย์เดียวกัน",
   "settings.tool.websearch.check_failed": "การตรวจสอบล้มเหลว",
   "settings.tool.websearch.check_page_fetch_failed": "Querit ตอบกลับแล้ว แต่ไม่สามารถดึงหน้าเว็บทดสอบ ({{url}}) ได้ จึงยังไม่ได้ยืนยันความสามารถในการดึงข้อมูลจาก URL",
   "settings.tool.websearch.check_querit_invalid_response": "Querit ส่งคำตอบกลับมาในรูปแบบที่ไม่ถูกต้อง",

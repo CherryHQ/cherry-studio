@@ -7630,6 +7630,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Ungültige Blacklist-Einträge: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Verwenden Sie das folgende Format (Zeilenumbruch getrennt)\nÜbereinstimmungsmodus: *://*.example.com/*\nRegex: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Erkennen",
+  "settings.tool.websearch.check_exa_mcp_key_required": "Das kostenlose Kontingent für ExaMCP ist aufgebraucht. Füge in den Exa-Einstellungen einen API-Schlüssel hinzu. ExaMCP verwendet denselben Schlüssel.",
   "settings.tool.websearch.check_failed": "Erkennung fehlgeschlagen",
   "settings.tool.websearch.check_page_fetch_failed": "Querit hat geantwortet, konnte die Testseite ({{url}}) jedoch nicht abrufen. Der URL-Abruf wurde nicht verifiziert.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit hat eine Antwort in einem ungültigen Format zurückgegeben.",

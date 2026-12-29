@@ -7631,6 +7631,7 @@
   "settings.tool.websearch.blacklist_invalid_entries": "Voci non valide nell'elenco di blocco: {{entries}}",
   "settings.tool.websearch.blacklist_tooltip": "Usa il seguente formato (una voce per riga)\nCorrispondenza con schema: *://*.example.com/*\nEspressione regolare: /example\\.(net|org)/",
   "settings.tool.websearch.check": "Verifica",
+  "settings.tool.websearch.check_exa_mcp_key_required": "La quota gratuita di ExaMCP è esaurita. Aggiungi una chiave API nelle impostazioni di Exa. ExaMCP usa la stessa chiave.",
   "settings.tool.websearch.check_failed": "Verifica non riuscita",
   "settings.tool.websearch.check_page_fetch_failed": "Querit ha risposto, ma non è riuscito a recuperare la pagina di prova ({{url}}). Il recupero degli URL non è stato verificato.",
   "settings.tool.websearch.check_querit_invalid_response": "Querit ha restituito una risposta in un formato non valido.",
