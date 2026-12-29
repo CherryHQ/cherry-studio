@@ -185,6 +185,14 @@ Successful foreground completion carries a backend/conversation/entry checkpoint
 
 Native fork creation and its new product-context identity commit together. The operation journal records that identity before native preparation; replay reconciles it instead of duplicating the fork. Product session, messages and bindings publish atomically afterward. Failed publication leaves an identifiable inert native orphan because the SDK has no public conversation deletion API. Neither rollback nor source deletion removes shared native ancestry. Edit and resend keeps the existing sibling-message branches. Noninitial edits publish the native fork's context identity, input and checkpoint mapping atomically; first-input edits reserve a fresh empty backend/context. Recovery uses the prepared context identity because numeric native IDs may repeat across stores. File rewind and `vcc_recall` remain unavailable.
 
+### Closed-store compaction
+
+After a noninitial edit commits, the driver tries to compact the shared store. The periodic orphan sweep retries claimed stores after reclaiming unclaimed files. Rollback leaves native data alone. A pending assistant with an explicit edit reservation uses that context on dispatch.
+
+`compactDurableStore.ts` maps product claims to the schema-aware retention API exported by Cherry's local `@earendil-works/pi-durable` patch (`storage/sqlite/node`). Cherry accepts only settled schema-v2 stores; the patched helper checks the expected table and column fingerprint and builds the retained copy, deferring unknown schemas. Unresolved native work, recovery hints, missing identities, a rollback journal or a nonempty WAL defer the copy. A settlement probe can leave an empty WAL and shared memory. The driver accepts regular files in that state.
+
+The rebuild keeps the [edit prefix and surviving claims](../../../../../docs/dev/references/ai/agent-session-fork.md#edit-and-resend-within-a-session), follows fork and owner dependencies, and preserves retained document revisions, record IDs and allocation counters. If records can be dropped, the patched helper copies the retained rows to a fresh SDK database. The driver verifies identities and checkpoints, closes the destination without sidecars, fsyncs the destination and rechecks the product snapshot before swapping only the filename. The filename swap is checkpointed before the old file is deleted; a failed or interrupted cleanup leaves unreferenced `.sqlite`/sidecar files for the periodic orphan sweep to reclaim after a freshness gate. Repeated sweeps remember unchanged store file signatures and do not reopen them.
+
 ## Verification
 
 `PiDurableRuntimeConnection.native.test.ts` uses the real runtime and SQLite with a scripted

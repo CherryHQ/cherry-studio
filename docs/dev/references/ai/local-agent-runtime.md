@@ -193,7 +193,9 @@ while retaining CLI installations and per-Agent skill choices.
 - When host browser control is enabled, interactive sessions expose Cherry Studio's
   session-scoped built-in browser `automation` MCP (`LocalAgentMcpBridgeService`) over
   loopback Streamable HTTP with a per-session bearer token (or `stdioHttpMcpShim` when
-  an ACP agent lacks HTTP MCP capability). Per-agent `browserControl` (`inherit`,
+  an ACP agent lacks HTTP MCP capability). The stdio bridge copies each modern request's
+  protocol version and method into HTTP headers and includes the tool name for `tools/call`.
+  Legacy clients continue to use the version from `initialize`. Per-agent `browserControl` (`inherit`,
   `readonly`, or `disabled`, defaulting to `disabled` for custom ACP) and session mode
   (`plan` / `readOnly`) enforce read-only or disabled isolation; headless scheduled tasks
   and OpenClaw's ACP bridge (which rejects per-session `mcpServers`) omit browser
@@ -245,7 +247,7 @@ The ACP command format also permits entries without a type.
 Every local preset declares where its Skill identity comes from and how it is invoked.
 When a preset cannot confirm Skill identity, its ACP commands use ordinary command handling.
 Grok Build distinguishes Skills, workflows, and plugin/user commands using ACP metadata: Skills insert Skill tokens, while workflows and plugin/user commands (even without arguments) route through ordinary user-message admission.
-Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
+Across the remaining ACP harnesses (such as Amp, OpenCode, Kilo, Qwen Code, CodeBuddy, Copilot, OMP, Kimi, Devin, ZCode, Command Code, AtomCode, Maki, Mistral Vibe, and MiniMax), verified built-in prompt/workflow commands also route through ordinary user-message admission (and mode/compaction commands with arguments use `argsAsMessage`), while session controls stay on the command route.
 OpenCode and Amp offer namespaced selections from their native Skill catalogs.
 Cherry requests the selected Skill by name through the runtime's own Skill tool.
 
@@ -397,7 +399,8 @@ own executable names, arguments and package sources.
   Windows matches environment keys case-insensitively. Arguments stay structured
   and logs and DataApi devtools redact argument and environment values.
 - Agent Services uses system package managers, official installers or registry
-  archives. It rejects package manager targets inside Cherry-managed paths.
+  archives. It rejects package manager targets inside Cherry-managed paths, and
+  refuses a registry archive without a `sha256` digest before downloading it.
   Version checks include installations below the runtime's ACP minimum. A newer
   package release is shown even when the active package manager cannot upgrade
   the detected executable in place.
@@ -416,6 +419,9 @@ own executable names, arguments and package sources.
   Registry and runs `muse acp` with the runtime's ACP flag. Sign in from Settings
   by confirming the device sign-in link, run `muse login` in a terminal, or
   provide `META_API_KEY`.
+  Maki installs with its official script. `maki acp` exits at startup until a
+  model provider is configured, so run `maki auth login` in a terminal or provide
+  a key such as `ANTHROPIC_API_KEY` before checking the connection.
   Antigravity requires the official CLI with ACP support (v1.5.0 or later).
   Chat, connection checks and model discovery use `agy acp`. DeepAgents checks its Anthropic
   and OpenAI provider packages even when reusing its adapter. Kiro supplies

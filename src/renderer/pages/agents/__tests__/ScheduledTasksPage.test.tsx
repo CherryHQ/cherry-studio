@@ -9,12 +9,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ScheduledRunReportCard } from '@renderer/components/chat/messages/blocks/ScheduledRunReportCard'
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
+import type { TaskFormDialogProps } from '@renderer/components/ScheduledTask/TaskFormDialog'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import { useCommandRuntime } from '@renderer/hooks/command'
 import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext } from '@renderer/hooks/tab/useCurrentTab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { ipcApi } from '@renderer/ipc'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -37,7 +39,8 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
 }))
 vi.mock('@tanstack/react-router', () => ({
   getRouteApi: () => ({ useSearch: () => state.search }),
-  useNavigate: () => state.navigate
+  useNavigate: () => state.navigate,
+  useRouter: () => ({ state: { location: { pathname: '/app/scheduled-tasks' } }, navigate: state.navigate })
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
   TASKS_PAGE_LIMIT: 50,
@@ -72,6 +75,9 @@ vi.mock('../AgentConversation', () => ({
   )
 }))
 vi.mock('../components/ScheduledTaskSidebar', () => ({ ScheduledTaskGroup: () => null }))
+vi.mock('@renderer/components/ScheduledTask/SelectableTaskFormDialog', () => ({
+  SelectableTaskFormDialog: ({ open, agentNotice }: TaskFormDialogProps) => (open ? agentNotice : null)
+}))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
   default: ({ pane, paneOpen, topBar, center }: ComponentProps<typeof ConversationShell>) => (
     <>
@@ -465,6 +471,29 @@ it('follows a running run in its process dialog until it settles', async () => {
   rerender(page())
   expect(await within(dialog).findByText('Model request timed out')).toBeInTheDocument()
   expect(processPolling()).toBe(0)
+})
+
+it.each(['window', 'embedded'] as const)('opens Work from %s when there are no agents', async (mode) => {
+  const user = userEvent.setup()
+  const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+  state.search = {}
+  renderPage(
+    <WindowFrameContext value={{ mode }}>
+      <TabIdContext value="task-tab">
+        <ScheduledTasksPage />
+      </TabIdContext>
+    </WindowFrameContext>
+  )
+
+  await user.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.add') }))
+  await user.click(await screen.findByRole('button', { name: i18next.t('title.work') }))
+  if (mode === 'window') {
+    expect(request).toHaveBeenCalledWith('navigation.open_route_in_main', { path: '/app/agents' })
+    expect(state.navigate).not.toHaveBeenCalled()
+  } else {
+    expect(state.navigate).toHaveBeenCalledWith({ to: '/app/agents' })
+    expect(request).not.toHaveBeenCalledWith('navigation.open_route_in_main', expect.anything())
+  }
 })
 
 function ToggleCommand() {

@@ -189,8 +189,8 @@ export function ToolStatusIndicator({
     <Tooltip
       content={<div className="max-w-96 break-words whitespace-pre-wrap">{errorText}</div>}
       delay={300}
-      classNames={{ placeholder: 'inline-flex shrink-0' }}>
-      <span>{indicator}</span>
+      classNames={{ placeholder: 'inline-flex shrink-0 items-center' }}>
+      {indicator}
     </Tooltip>
   )
 }
@@ -220,7 +220,7 @@ export function StatusIndicatorContainer({
 }: React.ComponentPropsWithoutRef<'span'> & { $color: StatusColor }) {
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs opacity-85"
+      className="inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap opacity-85"
       style={{ color: getStatusColor($color), ...style }}
       {...props}
     />

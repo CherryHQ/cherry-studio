@@ -50,7 +50,7 @@ import { KnowledgeService, KnowledgeVectorStoreService } from '@main/features/kn
 import { MiniAppRuntimeService } from '@main/features/miniApp/runtime/MiniAppRuntimeService'
 import { PluginManagerService, SkillSubscriptionService } from '@main/features/plugins'
 import { IpcApiService } from '@main/ipc/IpcApiService'
-import { AnalyticsService } from '@main/services/AnalyticsService'
+import { AnalyticsService } from '@main/services/analytics/AnalyticsService'
 import { AppMenuService } from '@main/services/AppMenuService'
 import { AppService } from '@main/services/AppService'
 import { AppUpdaterService } from '@main/services/AppUpdaterService'
@@ -93,6 +93,7 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
+import { PluginPageService } from '@main/services/plugins/PluginPageService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
@@ -230,6 +231,7 @@ export const services = {
   OpenClawService,
   PdfTranslationService,
   PluginRegistryService,
+  PluginPageService,
   PluginManagerService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,

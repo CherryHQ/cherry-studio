@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-composer-token-restore-seed-pairing.md
+2026-12-29-composer-token-restore-seed-pairing.md: 546429a663db4e5f66cb965b23dafe13abf18bca
+2026-12-29-composer-token-restore-seed-pairing.zh.md: 115fe472ed59879a2b5e76ac5e98b6c6e4e4c0e1

@@ -524,3 +524,45 @@ it('invalidates and releases the installed child archive without clearing its pa
   expect(toolResultService.getSnapshot(parentRef)).toMatchObject({ status: 'ready', output: 'A' })
   parentRelease()
 })
+
+it('omits commentary text from live text listeners without breaking the next answer anchor', async () => {
+  const ipc = projectionIpc()
+  const store = new MessageProjectionService()
+  const text = vi.fn()
+  const off = store.subscribe(target, () => {}, text)
+  const attachment = ipc.attachments[0]
+  attachment.resolve({ ...base, messages: [{ ...base.messages[0], partIds: [], parts: [] }] })
+  await flush()
+
+  ipc.emit(attachment.subscriptionId, {
+    type: 'parts',
+    kind: 'topic',
+    revision: 1,
+    patches: [
+      {
+        type: 'part-open',
+        partId: 'commentary',
+        messageId: 'm',
+        pos: 0,
+        kind: 'text',
+        providerMetadata: { codex: { itemId: 'c1', kind: 'agentMessage', phase: 'commentary' } }
+      },
+      { type: 'part-append', partId: 'commentary', text: 'Checking files.' },
+      {
+        type: 'part-open',
+        partId: 'answer',
+        messageId: 'm',
+        pos: 1,
+        kind: 'text',
+        providerMetadata: { codex: { itemId: 'a1', kind: 'agentMessage', phase: 'final_answer' } }
+      },
+      { type: 'part-append', partId: 'answer', text: 'All done.' }
+    ]
+  })
+
+  expect(text.mock.calls).toEqual([
+    [{ type: 'text-open', messageId: 'm', partId: 'answer', turnOrigin: undefined, afterTextPartId: undefined }],
+    [{ type: 'text-append', messageId: 'm', partId: 'answer', offset: 0, text: 'All done.', turnOrigin: undefined }]
+  ])
+  off()
+})

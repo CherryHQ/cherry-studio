@@ -67,7 +67,8 @@ export const openCodeAcpAdapter: AcpHarnessAdapter = {
           try {
             const response: unknown = await agent.request('_session/steering', { sessionId, prompt: content })
             if (response && typeof response === 'object' && 'outcome' in response) {
-              if (response.outcome === 'injected') return { status: 'acknowledged', inputId, facts: ['accepted'] }
+              if (response.outcome === 'injected')
+                return { status: 'acknowledged', inputId, facts: ['accepted', 'placed'] }
               if (response.outcome === 'promptRequired')
                 return {
                   status: 'rejected',

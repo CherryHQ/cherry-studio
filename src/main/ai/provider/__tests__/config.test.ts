@@ -894,6 +894,14 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(config.providerId).toBe('azure-anthropic')
       // The anthropic branch normalizes the host WITHOUT the '/openai' suffix.
       expect(settings.baseURL).not.toMatch(/\/openai$/)
+
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = config.providerSettings.fetch!('https://myres.openai.azure.com/anthropic/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      await expect(response).rejects.toMatchObject({ statusCode: 413 })
+      expect(net.fetch).not.toHaveBeenCalled()
     })
 
     it('uses the provider default endpoint to route an Azure provider to azure-anthropic', async () => {
@@ -1049,6 +1057,53 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
     })
   })
 
+  it.each([
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'claude-opus-5-5@default', true],
+    ['aihubmix', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'claude-sonnet-4', true],
+    ['dmxapi', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'anthropic/claude-sonnet-4', true],
+    ['aihubmix', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gpt-4o', false],
+    ['dmxapi', ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'gemini-2.5-pro', false]
+  ] as const)(
+    'applies the Messages limit by runtime route for %s on %s with %s',
+    async (adapterFamily, endpoint, apiModelId, messages) => {
+      const provider = makeProvider({
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: { [endpoint]: { adapterFamily, baseUrl: 'https://example.test' } }
+      })
+      const vertex = adapterFamily === 'google-vertex'
+      if (vertex) getAuthConfigMock.mockReturnValue({ type: 'iam-gcp', project: 'test', location: 'global' })
+      const model = makeModel({ apiModelId, endpointTypes: vertex ? [] : [endpoint] })
+      const config = await providerToAiSdkConfig(provider, model)
+      vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+      const response = config.providerSettings.fetch!('https://example.test', {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'a'.repeat(32 * 1024 * 1024) }] })
+      })
+      if (messages) await expect(response).rejects.toMatchObject({ statusCode: 413 })
+      else await expect(response).resolves.toMatchObject({ status: 200 })
+      expect(net.fetch).toHaveBeenCalledTimes(messages ? 0 : 1)
+    }
+  )
+
+  it('allows exactly 32 MiB of Messages JSON and rejects one extra UTF-8 byte', async () => {
+    const provider = makeProvider({
+      id: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com', adapterFamily: 'anthropic' }
+      }
+    })
+    const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+    const send = (body: string) =>
+      config.providerSettings.fetch!('https://api.anthropic.com/v1/messages', { method: 'POST', body })
+    vi.mocked(net.fetch).mockResolvedValue(Response.json({}))
+    const body = JSON.stringify({ messages: [{ role: 'user', content: '' }] })
+    const padding = 'a'.repeat(32 * 1024 * 1024 - body.length - 1)
+    expect((await send(body.replace('""', `"${padding}a"`))).status).toBe(200)
+    await expect(send(body.replace('""', `"${padding}é"`))).rejects.toMatchObject({ statusCode: 413 })
+    expect(net.fetch).toHaveBeenCalledTimes(1)
+  })
+
   describe('CherryIn routing (default chat endpoint upgrades to cherryin-chat variant)', () => {
     it('routes the default cherryin chat endpoint to buildCherryinConfig, not the generic builder (REGRESSION)', async () => {
       // The resolver upgrades the default OpenAI chat endpoint to the `cherryin-chat` variant,
@@ -1111,6 +1166,28 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
 
       expect(config.providerId).toBe('cherryin')
       expect(config.providerSettings).toMatchObject({ endpointType: 'openai-response' })
+    })
+
+    it('rejects three 9 MiB PDFs before the first CherryIN Messages upload', async () => {
+      const provider = makeProvider({
+        id: 'cherryin',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://open.cherryin.net', adapterFamily: 'cherryin' }
+        }
+      })
+      const model = makeModel({ providerId: provider.id, endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      const config = await providerToAiSdkConfig(provider, model)
+      const chat = createCherryIn(config.providerSettings as CherryInProviderSettings).languageModel(
+        'anthropic/claude-opus-5.5'
+      )
+      const data = new Uint8Array(9 * 1024 * 1024)
+      const pdf = { type: 'file' as const, mediaType: 'application/pdf', data }
+      vi.mocked(net.fetch).mockResolvedValue(new Response('Payload too large', { status: 413 }))
+
+      await expect(chat.doGenerate({ prompt: [{ role: 'user', content: [pdf, pdf, pdf] }] })).rejects.toMatchObject({
+        statusCode: 413
+      })
+      expect(vi.mocked(net.fetch).mock.calls.length).toBe(0)
     })
 
     it('generates Nano Banana 2.1 images at 2K via CherryIN generateContent', async () => {
@@ -2013,6 +2090,89 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(openAISettings.headers).not.toHaveProperty('X-Source')
       expect(radeonSettings).not.toHaveProperty('source')
       expect(radeonSettings).not.toHaveProperty('request_source')
+    })
+
+    it('rejects Radeon Cloud serialized request bodies above 5 MiB locally before dispatch while allowing under-cap and non-Radeon requests (#28715)', async () => {
+      vi.mocked(net.fetch).mockClear()
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+
+      const radeonProvider = makeProvider({
+        id: 'radeon-cloud',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const openAIProvider = makeProvider({
+        id: 'openai',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://api.openai.com/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+
+      const radeonConfig = await providerToAiSdkConfig(radeonProvider, model)
+      const openAIConfig = await providerToAiSdkConfig(openAIProvider, model)
+      const radeonFetch = radeonConfig.providerSettings.fetch!
+      const openAIFetch = openAIConfig.providerSettings.fetch!
+
+      const { APICallError } = await import('ai')
+      const oversizedBody = JSON.stringify({ payload: 'x'.repeat(5 * 1024 * 1024) })
+      const expectLocal413 = async (call: () => Promise<Response>, expectedMiB = '5.01 MiB') => {
+        const err = await call().catch((error: unknown) => error)
+        expect(APICallError.isInstance(err)).toBe(true)
+        expect(err).toMatchObject({
+          statusCode: 413,
+          isRetryable: false,
+          message: expect.stringContaining(`Request body (${expectedMiB}) exceeds the 5 MiB limit`)
+        })
+      }
+
+      // 5 MiB + 1 KiB ceiling-rounds to 5.01 MiB rather than reporting "5.00 MiB exceeds 5 MiB".
+      const slightlyOversized = 'x'.repeat(5 * 1024 * 1024 + 1024)
+      await expectLocal413(() =>
+        radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+          method: 'POST',
+          body: slightlyOversized
+        })
+      )
+      await expectLocal413(() =>
+        radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+          method: 'POST',
+          body: new Uint8Array(5 * 1024 * 1024 + 1)
+        })
+      )
+      await expectLocal413(() =>
+        radeonFetch(
+          new Request('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+            method: 'POST',
+            body: new Uint8Array(5 * 1024 * 1024 + 1)
+          })
+        )
+      )
+      expect(net.fetch).not.toHaveBeenCalled()
+
+      // Under-cap Radeon request dispatches normally.
+      const underCapBody = JSON.stringify({ payload: 'x'.repeat(2 * 1024 * 1024) })
+      await radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        body: underCapBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+
+      // Non-Radeon providers are not capped at 5 MiB.
+      await openAIFetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        body: oversizedBody
+      })
+      expect(net.fetch).toHaveBeenCalledTimes(2)
     })
 
     it('routes DashScope openai-compatible endpoints through DashScope config and preserves stream usage support', async () => {

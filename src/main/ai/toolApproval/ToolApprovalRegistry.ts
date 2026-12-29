@@ -62,6 +62,7 @@ class ToolApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
+  private readonly _onSessionChanged = new Emitter<string>()
 
   /**
    * Fired once for each pending approval cancelled by its signal or registry cleanup.
@@ -74,6 +75,9 @@ class ToolApprovalRegistry {
    * permission-mode change) so listeners can clear live/persisted approval cards.
    */
   public readonly onAutoResolved: Event<ResolvedApproval> = this._onAutoResolved.event
+
+  /** Fired whenever a session gains or loses a pending approval. */
+  public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
 
   /**
    * Register a pending approval. Returns `true` when the request is now pending a
@@ -103,6 +107,7 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+    this._onSessionChanged.fire(entry.sessionId)
     return true
   }
 
@@ -142,6 +147,7 @@ class ToolApprovalRegistry {
     if (!entry) return undefined
     this.pending.delete(approvalId)
     this.detachAbort(entry)
+    this._onSessionChanged.fire(entry.sessionId)
     entry.resolve(decision)
     return {
       sessionId: entry.sessionId,
@@ -177,6 +183,10 @@ class ToolApprovalRegistry {
 
   hasSession(sessionId: string): boolean {
     return [...this.pending.values()].some((entry) => entry.sessionId === sessionId)
+  }
+
+  listSessionIds(): ReadonlySet<string> {
+    return new Set([...this.pending.values()].map((entry) => entry.sessionId))
   }
 
   /**

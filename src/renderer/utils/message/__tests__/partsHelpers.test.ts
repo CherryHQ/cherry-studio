@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { canEditAssistantMessageParts, getAssistantMessageEditUnavailableReason } from '../partsHelpers'
+import {
+  canEditAssistantMessageParts,
+  getAssistantMessageEditUnavailableReason,
+  getTextFromParts
+} from '../partsHelpers'
 
 const parts = (...items: Array<Record<string, unknown>>) => items as CherryMessagePart[]
 
@@ -214,5 +218,24 @@ describe('canEditAssistantMessageParts', () => {
   ])('rejects attachments outside the run after the last text block', ({ messageParts }) => {
     expect(canEditAssistantMessageParts(messageParts)).toBe(false)
     expect(getAssistantMessageEditUnavailableReason(messageParts)).toBe('misplaced-file')
+  })
+})
+
+describe('getTextFromParts', () => {
+  it('prefers non-commentary text when present and falls back when only commentary exists', () => {
+    expect(
+      getTextFromParts(
+        parts(
+          { type: 'text', text: 'Inspecting files.', providerMetadata: { codex: { phase: 'commentary' } } },
+          { type: 'text', text: 'Final answer.', providerMetadata: { codex: { phase: 'final_answer' } } }
+        )
+      )
+    ).toBe('Final answer.')
+
+    expect(
+      getTextFromParts(
+        parts({ type: 'text', text: 'Still checking.', providerMetadata: { openai: { phase: 'commentary' } } })
+      )
+    ).toBe('Still checking.')
   })
 })

@@ -191,6 +191,7 @@ describe('DeepSeekHarnessService', () => {
       if (name === 'PreferenceService') return MockMainPreferenceServiceExport.preferenceService
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast }
       if (name === 'CacheService') return { setShared: mocks.setShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       throw new Error(`Unexpected application.get(${name})`)
     })
     mocks.providerGet.mockReturnValue(provider)
@@ -942,6 +943,28 @@ describe('DeepSeekHarnessService', () => {
     await stop
     expect(processKill).toHaveBeenNthCalledWith(1, -child.pid, 'SIGTERM')
     expect(processKill).toHaveBeenNthCalledWith(2, -child.pid, 'SIGKILL')
+  })
+
+  it('fails startup without spawning when the agent installation is being updated', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'LocalAgentInstallService') {
+        return {
+          acquirePresetLaunchLease: () => {
+            throw new Error('Local agent is being updated')
+          }
+        }
+      }
+      if (name === 'CacheService') return { setShared: mocks.setShared }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const service = new DeepSeekHarnessService()
+
+    await expect(service.start(startInput)).resolves.toEqual({
+      success: false,
+      message: 'Local agent is being updated'
+    })
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(service.getStatus()).toEqual({ status: 'error' })
   })
 
   it('uses child exit confirmation during application shutdown without probing HTTP again', async () => {

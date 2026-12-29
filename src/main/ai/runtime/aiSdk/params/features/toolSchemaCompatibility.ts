@@ -68,6 +68,7 @@ import {
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
+import { isPlainRecord } from '@shared/utils/type'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -910,6 +911,11 @@ function normalizeToolSchemas(
       if (described) describedTools.push(tool.name)
     }
     if (isChatGeminiModel) inputSchema = stripKeywords(inputSchema, CHAT_GEMINI_UNSUPPORTED)
+    /**
+     * @quirk responses-tool-strict-false: Explicitly inject strict: false for openai-responses function tools whose strict flag is undefined
+     * @why OpenAI Responses and Azure OpenAI default omitted strict to true, forcing all optional built-in/MCP tool properties to become required
+     * @revisit Re-evaluate only if OpenAI/Azure Responses APIs change default strict mode to false
+     */
     const optOutOfStrict = isResponsesEndpoint && tool.strict === undefined
     if (inputSchema === tool.inputSchema && !optOutOfStrict) transformedTools.push(tool)
     else {
@@ -949,6 +955,15 @@ function normalizeToolSchemas(
     : params
 }
 
+function skippedToolLabel(scope: RequestScope, name: string): string {
+  const cherry = scope.registry.getByName(name)?.tool.metadata?.cherry
+  const tool = isPlainRecord(cherry) ? cherry.tool : undefined
+  if (!isPlainRecord(tool) || tool.type !== 'mcp' || typeof tool.name !== 'string' || !tool.name.trim()) {
+    return name
+  }
+  return typeof tool.serverName === 'string' && tool.serverName.trim() ? `${tool.serverName} / ${tool.name}` : tool.name
+}
+
 function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageModelMiddleware {
   return {
     specificationVersion: 'v3',
@@ -964,7 +979,9 @@ function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageM
               category: 'system',
               kind: 'tool-schema-warning',
               title: t('ai.tool_schema.skipped_title'),
-              message: t('ai.tool_schema.skipped_message', { tools: droppedReferenceTools.join(', ') }),
+              message: t('ai.tool_schema.skipped_message', {
+                tools: droppedReferenceTools.map((name) => skippedToolLabel(scope, name)).join(', ')
+              }),
               createdAt: Date.now()
             },
             { source: 'assistant' }

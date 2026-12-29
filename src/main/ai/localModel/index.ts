@@ -2,16 +2,7 @@ export { AsrInferenceService } from './capabilities/asr/AsrInferenceService'
 export type { AsrSegment, AsrTranscribeSource } from './capabilities/asr/protocol'
 export { EmbeddingInferenceService } from './capabilities/embedding/EmbeddingInferenceService'
 export { LOCAL_EMBEDDING_MAX_INPUT_TOKENS, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS } from './capabilities/embedding/limits'
-export type {
-  LlmChatMessage,
-  LlmGenerateEvent,
-  LlmGenerateInput,
-  LlmGenerateResult,
-  LlmTool,
-  LlmToolCall,
-  LlmUserPart
-} from './capabilities/llm/protocol'
-export { LLM_CONTEXT_OVERFLOW } from './capabilities/llm/protocol'
+export { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED } from './capabilities/llm/protocol'
 export { LlmInferenceService } from './capabilities/llm/LlmInferenceService'
 export { getLocalChatSettings, resolveLocalLlmModel, setLocalChatSettings } from './capabilities/llm/chatSettings'
 export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'

@@ -15,7 +15,8 @@ export async function exportTableToExcel(data: string[][]): Promise<boolean> {
   const XLSX = await import('@e965/xlsx')
 
   // Create the worksheet.
-  const worksheet = XLSX.utils.aoa_to_sheet(data)
+  // Array-backed rows let the writer skip holes without looking up millions of cell addresses.
+  const worksheet = XLSX.utils.aoa_to_sheet(data, { dense: true })
 
   // Size columns based on their longest value.
   const colWidths = data[0].map((_, colIndex) => {

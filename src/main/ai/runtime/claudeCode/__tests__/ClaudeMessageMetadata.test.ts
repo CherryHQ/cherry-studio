@@ -2,6 +2,17 @@ import { randomUUID } from 'node:crypto'
 
 import { expect, it, onTestFinished, vi } from 'vitest'
 
+vi.mock('@main/i18n', async () => {
+  const { default: english } = await import('@main/i18n/locales/en-us.json')
+  return {
+    t: (key: string, params?: Record<string, string | number>) => {
+      const template = (english as Record<string, string>)[key] ?? key
+      if (!params) return template
+      return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    }
+  }
+})
+
 import { runtimeId, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
@@ -9,10 +20,15 @@ import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjecti
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ClaudeMessageMetadata } from '../ClaudeMessageMetadata'
+import type { ClaudeRefusalAttribution } from '../refusalPresentation'
 import type { McpToolDisplayMetadata } from '../types'
 
-async function project(message: RuntimeMessage, native: ClaudeObservation['native'] = []) {
-  const metadata = new ClaudeMessageMetadata()
+async function project(
+  message: RuntimeMessage,
+  native: ClaudeObservation['native'] = [],
+  refusalAttribution?: ClaudeRefusalAttribution
+) {
+  const metadata = new ClaudeMessageMetadata({}, undefined, refusalAttribution)
   const projection = new ThreadMessageProjection(
     { backendId: runtimeId('claude'), id: runtimeId('root') },
     metadata.decorate
@@ -537,3 +553,217 @@ it.each(['create', 'update'])(
     expect(decorated.output).toBe('ok')
   }
 )
+
+it.each(['live', 'archive'] as const)(
+  'rewrites %s synthetic refusal for non-Anthropic providers without leaking the Anthropic AUP link',
+  async (source) => {
+    const id = randomUUID()
+    const rawText = [
+      "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue.",
+      '',
+      'Learn more: https://www.anthropic.com/legal/aup',
+      '',
+      'Message ID: msg_mock_30628'
+    ].join('\n')
+    const attribution: ClaudeRefusalAttribution = {
+      primary: {
+        isFirstPartyAnthropic: false,
+        providerId: 'cherryin',
+        providerName: 'CherryIN',
+        modelId: 'google/gemini-3.6-flash'
+      }
+    }
+    const nativeEntry: ClaudeObservation['native'][number] =
+      source === 'live'
+        ? {
+            source: 'live',
+            message: {
+              type: 'assistant',
+              uuid: id,
+              session_id: 'session',
+              parent_tool_use_id: null,
+              message: {
+                id: 'resp',
+                type: 'message',
+                role: 'assistant',
+                model: '<synthetic>',
+                content: [{ type: 'text', text: rawText, citations: null }],
+                container: null,
+                context_management: null,
+                diagnostics: null,
+                stop_details: null,
+                stop_reason: 'refusal',
+                stop_sequence: null,
+                usage: {
+                  input_tokens: 0,
+                  output_tokens: 0,
+                  output_tokens_details: null,
+                  fallback_credit: null,
+                  cache_creation: null,
+                  cache_creation_input_tokens: null,
+                  cache_read_input_tokens: null,
+                  inference_geo: null,
+                  iterations: null,
+                  server_tool_use: null,
+                  service_tier: null,
+                  speed: null
+                }
+              }
+            }
+          }
+        : {
+            source: 'archive',
+            isApiErrorMessage: true,
+            message: {
+              type: 'assistant',
+              uuid: id,
+              session_id: 'session',
+              parent_tool_use_id: null,
+              parent_agent_id: null,
+              message: {
+                model: '<synthetic>',
+                stop_reason: 'refusal',
+                content: [{ type: 'text', text: rawText }]
+              }
+            }
+          }
+    const [projected] = await project(
+      { id, role: 'assistant', parts: [{ type: 'text', text: rawText, state: 'done' }] },
+      [nativeEntry],
+      attribution
+    )
+    const rendered = projected.parts[0].type === 'text' ? projected.parts[0].text : ''
+    expect(rendered).not.toContain('anthropic.com/legal/aup')
+    expect(rendered).not.toContain('[1m]')
+    expect(rendered).toContain('CherryIN / google/gemini-3.6-flash')
+    expect(rendered).toContain('switch to another model')
+    expect(rendered).toContain('start a new session')
+    expect(rendered).toContain('Message ID: msg_mock_30628')
+  }
+)
+
+it('rewrites third-party gateway refusals even for Claude models, preserves first-party Anthropic, and ignores ordinary text', async () => {
+  const rawText =
+    "API Error: cherryin:anthropic/claude-sonnet-4-5[1m] can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup"
+  const id = randomUUID()
+  const makeLive = (model: string, stop_reason: 'refusal' | 'end_turn'): ClaudeObservation['native'][number] => ({
+    source: 'live',
+    message: {
+      type: 'assistant',
+      uuid: id,
+      session_id: 'session',
+      parent_tool_use_id: null,
+      message: {
+        id: 'resp',
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'text', text: rawText, citations: null }],
+        container: null,
+        context_management: null,
+        diagnostics: null,
+        stop_details: null,
+        stop_reason,
+        stop_sequence: null,
+        usage: {
+          input_tokens: 0,
+          output_tokens: 0,
+          output_tokens_details: null,
+          fallback_credit: null,
+          cache_creation: null,
+          cache_creation_input_tokens: null,
+          cache_read_input_tokens: null,
+          inference_geo: null,
+          iterations: null,
+          server_tool_use: null,
+          service_tier: null,
+          speed: null
+        }
+      }
+    }
+  })
+
+  const [gatewayClaude] = await project(
+    { id, role: 'assistant', parts: [{ type: 'text', text: rawText, state: 'done' }] },
+    [makeLive('<synthetic>', 'refusal')],
+    {
+      primary: {
+        isFirstPartyAnthropic: false,
+        providerId: 'cherryin',
+        providerName: 'CherryIN',
+        modelId: 'anthropic/claude-sonnet-4-5'
+      }
+    }
+  )
+  expect(gatewayClaude.parts[0]).toMatchObject({
+    type: 'text',
+    text: expect.not.stringContaining('anthropic.com/legal/aup')
+  })
+
+  const firstPartyRawText =
+    "API Error: claude-sonnet-4-5 can't help with this. Start a new session to continue.\n\nLearn more: https://www.anthropic.com/legal/aup"
+  const [firstParty] = await project(
+    { id, role: 'assistant', parts: [{ type: 'text', text: firstPartyRawText, state: 'done' }] },
+    [
+      {
+        source: 'live',
+        message: {
+          type: 'assistant',
+          uuid: id,
+          session_id: 'session',
+          parent_tool_use_id: null,
+          message: {
+            id: 'resp',
+            type: 'message',
+            role: 'assistant',
+            model: '<synthetic>',
+            content: [{ type: 'text', text: firstPartyRawText, citations: null }],
+            container: null,
+            context_management: null,
+            diagnostics: null,
+            stop_details: null,
+            stop_reason: 'refusal',
+            stop_sequence: null,
+            usage: {
+              input_tokens: 0,
+              output_tokens: 0,
+              output_tokens_details: null,
+              fallback_credit: null,
+              cache_creation: null,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: null,
+              inference_geo: null,
+              iterations: null,
+              server_tool_use: null,
+              service_tier: null,
+              speed: null
+            }
+          }
+        }
+      }
+    ],
+    {
+      primary: {
+        isFirstPartyAnthropic: true,
+        providerId: 'anthropic',
+        providerName: 'Anthropic',
+        modelId: 'claude-sonnet-4-5'
+      }
+    }
+  )
+  expect(firstParty.parts[0]).toEqual({ type: 'text', text: firstPartyRawText, state: 'done' })
+
+  const [ordinary] = await project(
+    { id, role: 'assistant', parts: [{ type: 'text', text: rawText, state: 'done' }] },
+    [makeLive('claude-sonnet-4-6', 'end_turn')],
+    {
+      primary: {
+        isFirstPartyAnthropic: false,
+        providerId: 'cherryin',
+        providerName: 'CherryIN',
+        modelId: 'google/gemini-3.6-flash'
+      }
+    }
+  )
+  expect(ordinary.parts[0]).toEqual({ type: 'text', text: rawText, state: 'done' })
+})
