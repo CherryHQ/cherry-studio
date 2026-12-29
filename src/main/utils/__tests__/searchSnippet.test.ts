@@ -39,6 +39,13 @@ describe('searchSnippet', () => {
     )
   })
 
+  it('keeps inline code searchable after an escaped backtick', () => {
+    const text = 'Use \\` to show a backtick, then `<MCV_EscapedBeforeWidget />`.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use \\` to show a backtick, then <MCV_EscapedBeforeWidget />.')
+    expect(buildSearchSnippet(text, ['MCV_EscapedBeforeWidget'], 'substring')).toContain('<MCV_EscapedBeforeWidget />')
+  })
+
   it('keeps markup literal inside tilde fences and strips tags in prose', () => {
     const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
     expect(
@@ -48,8 +55,29 @@ describe('searchSnippet', () => {
     ).toEqual(['<input name="address">', 'Name'])
   })
 
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
+  })
+
+  it('keeps code identifiers searchable inside quoted fences', () => {
+    const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
+
+    expect(stripMarkdownFormatting(text)).toBe('> <MCV_QuotedCheckout />\n')
+    expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
+  })
+
   it('preserves literal markers and backticks in a multi-backtick span', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
   })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {
