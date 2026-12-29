@@ -9,7 +9,7 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 
-import { createControlHandlers, resolveDefaultEffortControlId } from './agentControlHandlers'
+import { createControlHandlers, resolveInitialEffortControlId } from './agentControlHandlers'
 import {
   type AgentAccess,
   type AgentHandlerMap,
@@ -128,10 +128,10 @@ export function registerAgentMethods(
           const runtime = application.get('AgentSessionRuntimeService')
           const shouldPersistEffort = applied || !runtime.getLocalSessionEffortOverride?.(receipt.sessionId)
           if (shouldPersistEffort) {
-            const configId = params.effort.controlId ?? resolveDefaultEffortControlId(params.agentId)
             const modelId =
               params.effort.modelId ??
               (params.model && isLocalNativeProviderId(params.model.providerId) ? params.model.modelId : undefined)
+            const configId = resolveInitialEffortControlId(params.agentId, params.effort.controlId, modelId)
             runtime.saveLocalSessionEffortOverride?.(receipt.sessionId, {
               configId,
               value: params.effort.value,

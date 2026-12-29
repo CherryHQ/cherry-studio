@@ -770,10 +770,13 @@ describe('remote agent controls (#30652)', () => {
     expect(switched.session.controls?.model?.modelId).toBe('opencode-b')
     expect(agentSessionService.getLocalModel(sessionId)).toEqual({ kind: 'native', modelId: 'opencode-b' })
 
-    // setEffort updates effort and preserves historyRevision.
-    fake.setLocalThoughtLevel.mockImplementation(async (id: string, _c: string, value: string) => {
+    // setEffort updates effort and preserves historyRevision (both with explicit modelId and omitting optional modelId).
+    fake.setLocalThoughtLevel.mockImplementation(async (id: string, _c: string, value: string, modelId?: string) => {
       const view = fake.localViews.get(id)
       if (view?.info?.thoughtLevel) {
+        if (view.info.thoughtLevel.modelId !== modelId) {
+          throw new Error('This session option is no longer available')
+        }
         view.info = { ...view.info, thoughtLevel: { ...view.info.thoughtLevel, currentValue: value } }
         localUpdatedEmitter.fire({ sessionId: id, view })
         return view.info
@@ -788,6 +791,24 @@ describe('remote agent controls (#30652)', () => {
     })
     expect(effortRes.session.historyRevision).toBe(initialHistoryRevision)
     expect(effortRes.session.controls?.effort?.currentValue).toBe('low')
+
+    // Omitting optional modelId still resolves activeThoughtLevel.modelId on connected local sessions.
+    const effortOmittedModel = await call('agent.sessions.setEffort', {
+      sessionId,
+      controlId: 'acp-effort',
+      value: 'high'
+    })
+    expect(effortOmittedModel.session.controls?.effort?.currentValue).toBe('high')
+
+    // Explicitly passing a stale/mismatched modelId still rejects with CONFLICT.
+    await expect(
+      call('agent.sessions.setEffort', {
+        sessionId,
+        controlId: 'acp-effort',
+        value: 'low',
+        modelId: 'stale-model'
+      })
+    ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
 
     // setConfigOption enforces confirmedRisk on confirmationValue & requiresConfirmation.
     fake.setLocalConfigOption.mockImplementation(
@@ -931,22 +952,31 @@ describe('remote agent controls (#30652)', () => {
     const localCases = [
       {
         presetId: 'claude' as const,
-        controlId: 'claude-effort',
+        requestControlId: 'claude-effort',
+        expectedControlId: 'claude-effort',
+        catalogEffortId: 'claude-effort',
+        expectedApplication: 'session' as const,
         modelId: 'sonnet',
         resolvedModel: 'claude-sonnet-5',
         value: 'high'
       },
       {
         presetId: 'codex' as const,
-        controlId: 'codex-effort',
+        requestControlId: 'codex-effort',
+        expectedControlId: 'codex-effort',
+        catalogEffortId: undefined,
+        expectedApplication: 'next-turn' as const,
         modelId: 'gpt-5.3-codex',
         resolvedModel: undefined,
         value: 'high'
       },
       {
         presetId: 'cursor' as const,
-        controlId: 'effort',
-        modelId: 'cursor-pro',
+        requestControlId: 'effort',
+        expectedControlId: 'reasoning_effort',
+        catalogEffortId: 'reasoning_effort',
+        expectedApplication: 'next-turn' as const,
+        modelId: 'composer',
         resolvedModel: undefined,
         value: 'high'
       }
@@ -972,6 +1002,7 @@ describe('remote agent controls (#30652)', () => {
             name: item.modelId,
             ...(item.resolvedModel ? { resolvedModel: item.resolvedModel } : {}),
             effort: {
+              ...(item.catalogEffortId ? { id: item.catalogEffortId } : {}),
               options: [
                 { value: 'low', name: 'Low' },
                 { value: 'high', name: 'High' }
@@ -982,23 +1013,28 @@ describe('remote agent controls (#30652)', () => {
         ]
       })
 
+      // agent.models.list advertises the exact effort controlId for clients up front.
+      const listedModels = await call('agent.models.list', { agentId })
+      expect(listedModels.items.find((m) => m.modelId === item.modelId)?.effort?.controlId).toBe(item.expectedControlId)
+
       const prepared = await call('agent.sessions.prepareControls', { sessionId: session.id })
       expect(prepared.session.controls?.localState).toBe('idle')
       expect(fake.prepareLocalSessionControls).not.toHaveBeenCalled()
 
       const res = await call('agent.sessions.setEffort', {
         sessionId: session.id,
-        controlId: item.controlId,
+        controlId: item.requestControlId,
         value: item.value,
         modelId: item.modelId
       })
       expect(res.session.controls?.effort).toMatchObject({
-        controlId: item.controlId,
+        controlId: item.expectedControlId,
         currentValue: item.value,
+        application: item.expectedApplication,
         modelId: item.modelId
       })
       expect(fake.effortOverrides.get(session.id)).toEqual({
-        configId: item.controlId,
+        configId: item.expectedControlId,
         value: item.value,
         modelId: item.modelId
       })
@@ -1013,6 +1049,84 @@ describe('remote agent controls (#30652)', () => {
         })
       ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
     }
+
+    // Idle Codex accepts 'default' reset and exposes Default in options with next-turn application.
+    const codexSession = agentSessionService.create({
+      agentId: 'agent-idle-codex',
+      name: 'Codex Default Effort',
+      workspace: { type: 'system' }
+    })
+    fake.listLocalAgentModels.mockResolvedValue({
+      models: [
+        {
+          id: 'gpt-5.3-codex',
+          name: 'GPT-5.3 Codex',
+          effort: {
+            options: [
+              { value: 'low', name: 'Low' },
+              { value: 'high', name: 'High' }
+            ],
+            defaultValue: 'low'
+          }
+        }
+      ]
+    })
+    const codexReset = await call('agent.sessions.setEffort', {
+      sessionId: codexSession.id,
+      controlId: 'codex-effort',
+      value: 'default',
+      modelId: 'gpt-5.3-codex'
+    })
+    expect(codexReset.session.controls?.effort).toMatchObject({
+      controlId: 'codex-effort',
+      currentValue: 'default',
+      application: 'next-turn',
+      options: expect.arrayContaining([{ value: 'default', name: 'Default' }])
+    })
+
+    // Local session switched to a Cherry Gateway model rejects idle native setEffort and hides stale native effort.
+    agentSessionService.updateLocalModel(codexSession.id, { kind: 'cherry', modelId: 'openai::gpt-5' })
+    const gatewayProjected = await call('agent.sessions.get', { sessionId: codexSession.id })
+    expect(gatewayProjected.session.controls?.effort).toBeUndefined()
+    await expect(
+      call('agent.sessions.setEffort', {
+        sessionId: codexSession.id,
+        controlId: 'codex-effort',
+        value: 'high'
+      })
+    ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
+
+    // Cursor agent.sessions.create canonicalizes accepted aliases ('effort' -> 'reasoning_effort') using catalog metadata.
+    const cursorBinding = agentProviderService.getBinding('agent-idle-cursor')!
+    fake.listLocalAgentModels.mockResolvedValue({
+      models: [
+        {
+          id: 'composer',
+          name: 'Composer',
+          effort: {
+            id: 'reasoning_effort',
+            options: [
+              { value: 'low', name: 'Low' },
+              { value: 'xhigh', name: 'Extra high' }
+            ],
+            defaultValue: 'low'
+          }
+        }
+      ]
+    })
+    const createdCursor = await call('agent.sessions.create', {
+      commandId: randomUUID(),
+      agentId: 'agent-idle-cursor',
+      workspace: { kind: 'system' },
+      model: { providerId: localNativeProviderId(cursorBinding.providerId), modelId: 'composer' },
+      effort: { controlId: 'effort', value: 'xhigh' }
+    })
+    expect(createdCursor.status).toBe('applied')
+    expect(fake.effortOverrides.get(createdCursor.sessionId!)).toEqual({
+      configId: 'reasoning_effort',
+      value: 'xhigh',
+      modelId: 'composer'
+    })
   })
 
   it('reflects saved non-default permission_mode for idle local agents, preserves Claude resolvedModel iconModelId, rejects builtin null model default, projects live ACP and DSH gateway models, and batches agent list model lookups', async () => {

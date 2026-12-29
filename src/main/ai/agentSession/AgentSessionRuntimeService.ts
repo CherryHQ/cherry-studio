@@ -2024,7 +2024,11 @@ export class AgentSessionRuntimeService extends BaseService {
     sessionId: string,
     effort: { configId: string; value: string; modelId?: string }
   ): LocalAgentSessionView {
-    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+    const streamManager = application.getExisting?.('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
       throw new AgentSessionEditError('busy')
     }
     this.saveLocalSessionOverride(sessionId, { thoughtLevel: effort })
@@ -6344,6 +6348,20 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private thoughtLevelModelMatches(
+    savedModelId: string | undefined,
+    liveModelId: string | undefined,
+    catalogModels: readonly { id: string; resolvedModel?: string }[] | undefined
+  ): boolean {
+    if (savedModelId === undefined || liveModelId === savedModelId) return true
+    if (!liveModelId || !catalogModels?.length) return false
+    return catalogModels.some(
+      (item) =>
+        (item.id === savedModelId && item.resolvedModel === liveModelId) ||
+        (item.resolvedModel === savedModelId && item.id === liveModelId)
+    )
+  }
+
   private async restoreLocalSessionOverrides(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection,
@@ -6356,7 +6374,11 @@ export class AgentSessionRuntimeService extends BaseService {
       connection.setThoughtLevel &&
       thoughtInfo &&
       (!saved.thoughtLevel.configId || thoughtInfo.id === saved.thoughtLevel.configId) &&
-      (saved.thoughtLevel.modelId === undefined || thoughtInfo.modelId === saved.thoughtLevel.modelId) &&
+      this.thoughtLevelModelMatches(
+        saved.thoughtLevel.modelId,
+        thoughtInfo.modelId,
+        connection.localSessionInfo?.models
+      ) &&
       thoughtInfo.currentValue !== saved.thoughtLevel.value &&
       thoughtInfo.options.some((option) => option.value === saved.thoughtLevel!.value)
     ) {
@@ -6480,7 +6502,11 @@ export class AgentSessionRuntimeService extends BaseService {
     value: string | boolean,
     options?: { enforceRiskConfirmation?: boolean; confirmedRisk?: boolean }
   ) {
-    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+    const streamManager = application.getExisting?.('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
       throw new AgentSessionEditError('busy')
     }
     const connection = this.localOptionConnection(sessionId)
@@ -6570,8 +6596,12 @@ export class AgentSessionRuntimeService extends BaseService {
       const nextThought =
         overrides.thoughtLevel &&
         cachedInfo.thoughtLevel &&
-        cachedInfo.thoughtLevel.id === overrides.thoughtLevel.configId &&
-        cachedInfo.thoughtLevel.modelId === overrides.thoughtLevel.modelId &&
+        (!overrides.thoughtLevel.configId || cachedInfo.thoughtLevel.id === overrides.thoughtLevel.configId) &&
+        this.thoughtLevelModelMatches(
+          overrides.thoughtLevel.modelId,
+          cachedInfo.thoughtLevel.modelId,
+          cachedInfo.models
+        ) &&
         cachedInfo.thoughtLevel.options.some((option) => option.value === overrides.thoughtLevel!.value)
           ? { ...cachedInfo.thoughtLevel, currentValue: overrides.thoughtLevel.value }
           : cachedInfo.thoughtLevel
@@ -6693,7 +6723,11 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async setLocalThoughtLevel(sessionId: string, configId: string, value: string, modelId?: string) {
-    if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
+    const streamManager = application.getExisting?.('AiStreamManager')
+    if (
+      this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+      streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+    ) {
       throw new AgentSessionEditError('busy')
     }
     const connection = this.localOptionConnection(sessionId)

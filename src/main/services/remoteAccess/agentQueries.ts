@@ -1151,40 +1151,53 @@ export function projectSessionControls(session: AgentSessionEntity): RemoteSessi
     ? mapLocalModelSelectionStatus(activeInfo.modelSelection)
     : undefined
   let effort = activeInfo?.thoughtLevel ? mapSessionEffortControl(activeInfo.thoughtLevel) : undefined
-  if (!effort && !view?.info) {
+  const usesGatewayModel =
+    localModelOverride?.kind === 'cherry' ||
+    (!localModelOverride && Boolean(effectiveLocalAgentGatewayModelId(effectiveRuntime)))
+  if (!effort && !view?.info && !usesGatewayModel) {
     const savedEffort = runtimeService?.getLocalSessionEffortOverride?.(session.id)
     const effectiveNativeModelId =
       localModelOverride?.kind === 'native' ? localModelOverride.modelId : runtime.nativeModel
-    if (
-      savedEffort &&
-      (savedEffort.modelId === undefined ||
-        effectiveNativeModelId === undefined ||
-        savedEffort.modelId === effectiveNativeModelId)
-    ) {
+    if (savedEffort) {
       const protocol = getLocalAgentProtocol(runtime.presetId)
       const binding = agentProviderService.getBinding(agent.id)
       const cachedCatalog = binding ? peekCachedLocalNativeModels(binding) : undefined
-      const targetModelId = savedEffort.modelId ?? effectiveNativeModelId
-      const matchedCatalogModel = targetModelId
-        ? cachedCatalog?.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
-        : undefined
-      const rawOptions = matchedCatalogModel?.effort?.options ?? []
-      const options =
-        protocol === 'claude' && rawOptions.length > 0 && !rawOptions.some((o) => o.value === 'default')
-          ? [{ value: 'default', name: 'Default' }, ...rawOptions]
-          : rawOptions.length > 0
-            ? rawOptions
-            : [{ value: savedEffort.value, name: savedEffort.value }]
-      const fallbackControlId =
-        savedEffort.configId ||
-        (protocol === 'claude' ? 'claude-effort' : protocol === 'codex' ? 'codex-effort' : 'effort')
-      effort = mapSessionEffortControl({
-        id: fallbackControlId,
-        currentValue: savedEffort.value,
-        application: protocol === 'cursor' ? 'next-turn' : 'session',
-        ...(targetModelId ? { modelId: targetModelId } : {}),
-        options
-      })
+      const modelMatches =
+        savedEffort.modelId === undefined ||
+        effectiveNativeModelId === undefined ||
+        savedEffort.modelId === effectiveNativeModelId ||
+        Boolean(
+          cachedCatalog?.some(
+            (item) =>
+              (item.id === savedEffort.modelId && item.resolvedModel === effectiveNativeModelId) ||
+              (item.resolvedModel === savedEffort.modelId && item.id === effectiveNativeModelId)
+          )
+        )
+      if (modelMatches) {
+        const targetModelId = savedEffort.modelId ?? effectiveNativeModelId
+        const matchedCatalogModel = targetModelId
+          ? cachedCatalog?.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
+          : undefined
+        const rawOptions = matchedCatalogModel?.effort?.options ?? []
+        const supportsDefault = protocol === 'claude' || protocol === 'codex'
+        const options =
+          supportsDefault && rawOptions.length > 0 && !rawOptions.some((o) => o.value === 'default')
+            ? [{ value: 'default', name: 'Default' }, ...rawOptions]
+            : rawOptions.length > 0
+              ? rawOptions
+              : [{ value: savedEffort.value, name: savedEffort.value }]
+        const fallbackControlId =
+          savedEffort.configId ||
+          matchedCatalogModel?.effort?.id ||
+          (protocol === 'claude' ? 'claude-effort' : protocol === 'codex' ? 'codex-effort' : 'effort')
+        effort = mapSessionEffortControl({
+          id: fallbackControlId,
+          currentValue: savedEffort.value,
+          application: protocol === 'claude' ? 'session' : 'next-turn',
+          ...(targetModelId ? { modelId: targetModelId } : {}),
+          options
+        })
+      }
     }
   }
   const { configOptions, configOptionsTruncated } = mapLocalConfigOptions(

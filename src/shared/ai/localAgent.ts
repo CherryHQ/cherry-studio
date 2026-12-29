@@ -213,6 +213,7 @@ export const LocalAgentModelCatalogSchema = z.object({
         .optional(),
       effort: z
         .object({
+          id: z.string().min(1).optional(),
           options: z.array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() })),
           defaultValue: z.string().optional()
         })

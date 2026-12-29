@@ -191,7 +191,7 @@ describe('Agent controls public contract', () => {
         source: 'cherry',
         iconModelId: 'gpt-5',
         providerIconHint: 'openai',
-        effort: { options: [{ value: 'high', name: 'High' }], defaultValue: 'medium' },
+        effort: { controlId: 'reasoning_effort', options: [{ value: 'high', name: 'High' }], defaultValue: 'medium' },
         serviceTier: { default: 'standard', options: ['standard', 'fast'] },
         capabilities: ['reasoning', 'function-call']
       }).success

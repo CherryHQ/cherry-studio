@@ -258,6 +258,7 @@ export function mapCherryModelOptionMetadata(
   const defaultEffort = thinkingOptions?.length ? getDefaultReasoningEffort(model) : undefined
   const effort: RemoteModelOption['effort'] = thinkingOptions?.length
     ? {
+        controlId: 'reasoning_effort',
         options: thinkingOptions.slice(0, MAX_EFFORT_OPTIONS).map((value) => {
           const mapped = mapReasoningEffort(value)
           return { value: mapped, name: mapped }
@@ -310,8 +311,17 @@ export function mapLocalNativeModelOptionMetadata(
     return [{ value, name, ...(description ? { description } : {}) }]
   })
   const defaultValue = catalogModel.effort?.defaultValue ? wireText(catalogModel.effort.defaultValue, 128) : undefined
+  const protocol = getLocalAgentProtocol(binding.presetId)
+  const rawControlId =
+    catalogModel.effort?.id ??
+    (protocol === 'claude' ? 'claude-effort' : protocol === 'codex' ? 'codex-effort' : undefined)
+  const controlId = rawControlId ? wireText(rawControlId, 256) : undefined
   const effort: RemoteModelOption['effort'] = effortOptions?.length
-    ? { options: effortOptions, ...(defaultValue ? { defaultValue } : {}) }
+    ? {
+        ...(controlId ? { controlId } : {}),
+        options: effortOptions,
+        ...(defaultValue ? { defaultValue } : {})
+      }
     : undefined
   const capabilities = mapModelCapabilities(catalogModel.registryModel?.capabilities)
   return {
@@ -564,9 +574,10 @@ export function boundSessionControls(controls: RemoteSessionControls): RemoteSes
       if (!fits(candidate)) break
       kept.push(option)
     }
+    const { configOptions: _omitted, ...withoutConfigOptions } = next
     next = {
-      ...next,
-      ...(kept.length ? { configOptions: kept } : { configOptions: undefined }),
+      ...withoutConfigOptions,
+      ...(kept.length ? { configOptions: kept } : {}),
       configOptionsTruncated: true
     }
     if (fits(next)) return next

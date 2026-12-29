@@ -267,8 +267,8 @@ Catalog and session snapshots gain optional backward-compatible fields:
 - `agent.agents.list` items may include `agentType`, `presetId`, `modelDefaultKind`
   (`explicit`, `native-default`, `unconfigured`), and `permissionMode`.
 - `agent.models.list` (`modelOptionSchema`) may include `source` (`cherry`, `local-native`),
-  `iconModelId`, `providerIconHint`, `effort` (`options`, `defaultValue`), `serviceTier`
-  (`default`, `options`), and `capabilities`.
+  `iconModelId`, `providerIconHint`, `effort` (`controlId`, `options`, `defaultValue`),
+  `serviceTier` (`default`, `options`), and `capabilities`.
 - `agent.sessions.create` accepts optional `effort: { controlId?, value, modelId? }`.
 - `sessionSchema.controls` carries the active `model`, `modelOverride`, `modelSelection`,
   `permissionMode`, `reasoningEffort`, `serviceTier`, `localState`, `effort`, and bounded

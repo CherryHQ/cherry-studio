@@ -67,6 +67,7 @@ export const modelEffortOptionItemSchema = z.looseObject({
   description: unicodeText.max(1024).optional()
 })
 export const modelEffortMetadataSchema = z.looseObject({
+  controlId: opaqueId.optional(),
   options: z.array(modelEffortOptionItemSchema).max(32),
   defaultValue: unicodeText.min(1).max(128).optional()
 })

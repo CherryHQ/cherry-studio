@@ -280,6 +280,7 @@ export interface RuntimeModelOption {
   description?: string
   _meta?: Record<string, unknown>
   effort?: {
+    id?: string
     options: RuntimeEffortControl['options']
     defaultValue?: string
   }

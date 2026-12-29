@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { CURSOR_AUTO_MODEL_ID } from '@cherrystudio/agent-runtime-cursor/cli'
 import {
   type AgentDetail,
   type AgentResourceRef,
@@ -31,6 +32,7 @@ import { createUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@sh
 
 import { type AgentHandlerContext, type AgentHandlerMap, mapDataApiErrorToRemoteReason } from './agentHandlerContext'
 import {
+  effectiveLocalAgentGatewayModelId,
   getSession,
   resolveAgentModelSummary,
   resolveLocalPermissionForAgent,
@@ -51,10 +53,31 @@ import { resolveRemoteAgentAvatar } from './localAgentAvatars'
 import {
   isLocalNativeProviderId,
   localNativeProviderId,
+  peekCachedLocalNativeModels,
   probeLocalNativeModels,
   supportsLocalAgentGatewayModels,
   verifyLocalNativeModel
 } from './localAgentModels'
+
+export const CURSOR_EFFORT_CONTROL_IDS = ['effort', 'reasoning', 'reasoning_effort', 'thinking'] as const
+
+function isCursorEffortControlAlias(controlId: string): boolean {
+  return (CURSOR_EFFORT_CONTROL_IDS as readonly string[]).includes(controlId)
+}
+
+function modelIdsEquivalent(
+  candidate: string,
+  target: string,
+  catalog: readonly { id: string; resolvedModel?: string }[] | undefined
+): boolean {
+  if (candidate === target) return true
+  if (!catalog?.length) return false
+  return catalog.some(
+    (item) =>
+      (item.id === candidate && item.resolvedModel === target) ||
+      (item.resolvedModel === candidate && item.id === target)
+  )
+}
 
 const MAX_RESOURCE_REFS = 200
 
@@ -504,9 +527,18 @@ export function createControlHandlers(ctx: AgentHandlerContext): AgentHandlerMap
       }
       const view = runtime.getLocalSessionView?.(sessionId)
       const protocol = getLocalAgentProtocol(binding.presetId)
-      if (view?.info || (view?.info === null && view.cachedInfo?.thoughtLevel)) {
+      const activeThoughtLevel =
+        view?.info?.thoughtLevel ?? (view?.info === null ? view.cachedInfo?.thoughtLevel : undefined)
+      if (view?.info || activeThoughtLevel) {
+        const catalogModels = view?.info?.models ?? (view?.info === null ? view.cachedInfo?.models : undefined)
+        const effectiveModelId =
+          modelId === undefined
+            ? activeThoughtLevel?.modelId
+            : activeThoughtLevel?.modelId && modelIdsEquivalent(modelId, activeThoughtLevel.modelId, catalogModels)
+              ? activeThoughtLevel.modelId
+              : modelId
         try {
-          await runtime.setLocalThoughtLevel(sessionId, controlId, value, modelId)
+          await runtime.setLocalThoughtLevel(sessionId, controlId, value, effectiveModelId)
         } catch (error) {
           mapControlError(error)
         }
@@ -517,39 +549,55 @@ export function createControlHandlers(ctx: AgentHandlerContext): AgentHandlerMap
         ) {
           throw new RemoteRpcError('CONFLICT', 'Session is busy')
         }
-        const validControlId =
-          protocol === 'claude'
-            ? controlId === 'claude-effort'
-            : protocol === 'codex'
-              ? controlId === 'codex-effort'
-              : ['effort', 'reasoning', 'reasoning_effort', 'thinking'].includes(controlId)
-        if (!validControlId) {
-          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
-        }
         const sessionModel = agentSessionService.getLocalModel(sessionId)
-        const effectiveNativeModelId = sessionModel?.kind === 'native' ? sessionModel.modelId : binding.nativeModel
-        if (modelId !== undefined && effectiveNativeModelId !== undefined && modelId !== effectiveNativeModelId) {
+        const usesGatewayModel =
+          sessionModel?.kind === 'cherry' || (!sessionModel && Boolean(effectiveLocalAgentGatewayModelId(binding)))
+        if (usesGatewayModel) {
           throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
         }
+        const effectiveNativeModelId = sessionModel?.kind === 'native' ? sessionModel.modelId : binding.nativeModel
         const targetModelId = modelId ?? effectiveNativeModelId
         const probe = await probeLocalNativeModels(binding, { bypassCache: false })
         ctx.access.requireAgent()
         if (!probe.ok) {
           throw new RemoteRpcError('TARGET_UNAVAILABLE', 'Local agent effort options are unavailable')
         }
-        const matchedModel = targetModelId
+        if (
+          modelId !== undefined &&
+          effectiveNativeModelId !== undefined &&
+          !modelIdsEquivalent(modelId, effectiveNativeModelId, probe.models)
+        ) {
+          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+        }
+        const exactMatch = targetModelId
           ? probe.models.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
-          : probe.models.find((item) => Boolean(item.effort?.options.length))
+          : protocol === 'cursor'
+            ? probe.models.find((item) => item.id === CURSOR_AUTO_MODEL_ID)
+            : undefined
+        const matchedModel =
+          exactMatch ?? (targetModelId ? undefined : probe.models.find((item) => Boolean(item.effort?.options.length)))
+        const validControlId =
+          protocol === 'claude'
+            ? controlId === 'claude-effort'
+            : protocol === 'codex'
+              ? controlId === 'codex-effort'
+              : controlId === matchedModel?.effort?.id || isCursorEffortControlAlias(controlId)
+        if (!validControlId) {
+          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+        }
         const advertised = matchedModel?.effort?.options ?? []
         const allowed =
           advertised.length > 0 &&
-          (advertised.some((opt) => opt.value === value) || (protocol === 'claude' && value === 'default'))
+          (advertised.some((opt) => opt.value === value) ||
+            ((protocol === 'claude' || protocol === 'codex') && value === 'default'))
         if (!allowed) {
           throw new RemoteRpcError('CONFLICT', 'This session option value is no longer available')
         }
+        // Canonicalize Cursor aliases to the catalog's real parameter ID (or wildcard '') so first-connect restore matches CursorConnection.setThoughtLevel.
+        const persistedControlId = protocol === 'cursor' ? (exactMatch?.effort?.id ?? '') : controlId
         try {
           runtime.setIdleLocalThoughtLevel(sessionId, {
-            configId: controlId,
+            configId: persistedControlId,
             value,
             ...(targetModelId ? { modelId: targetModelId } : {})
           })
@@ -616,4 +664,28 @@ export function resolveDefaultEffortControlId(agentId: string): string {
     case 'acp':
       return ''
   }
+}
+
+export function resolveInitialEffortControlId(
+  agentId: string,
+  requestedControlId: string | undefined,
+  modelId: string | undefined
+): string {
+  const agent = agentService.getAgent(agentId)
+  if (agent?.type !== 'local' || !agent.localRuntime) return requestedControlId ?? ''
+  const protocol = getLocalAgentProtocol(agent.localRuntime.presetId)
+  if (protocol === 'cursor') {
+    const binding = agentProviderService.getBinding(agentId)
+    const targetModelId = modelId ?? binding?.nativeModel ?? CURSOR_AUTO_MODEL_ID
+    const cached = binding ? peekCachedLocalNativeModels(binding) : undefined
+    const matched = cached?.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
+    if (matched?.effort?.id && (!requestedControlId || isCursorEffortControlAlias(requestedControlId))) {
+      return matched.effort.id
+    }
+    if (!requestedControlId || isCursorEffortControlAlias(requestedControlId)) {
+      return ''
+    }
+    return requestedControlId
+  }
+  return requestedControlId ?? resolveDefaultEffortControlId(agentId)
 }

@@ -112,7 +112,7 @@ export function probeClaudeModels(launch: LocalClaudeLaunch, abortController: Ab
         id: model.value,
         name: model.displayName,
         ...(model.resolvedModel && { resolvedModel: model.resolvedModel }),
-        ...(options.length && { effort: { options } })
+        ...(options.length && { effort: { id: 'claude-effort', options } })
       }
     })
   })

@@ -1,6 +1,7 @@
 ---
 '@cherrystudio/agent-runtime': patch
 '@cherrystudio/agent-runtime-claude-code': patch
+'@cherrystudio/agent-runtime-cursor': patch
 ---
 
-Preserve optional canonical `resolvedModel` on `RuntimeModelOption` and `probeClaudeModels` for Claude Code alias rows.
+Preserve optional canonical `resolvedModel` and `effort.id` on `RuntimeModelOption`, `probeClaudeModels`, and `listCursorModels`.
