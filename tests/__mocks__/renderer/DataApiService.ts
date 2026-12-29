@@ -93,12 +93,17 @@ function getMockDataForPath(path: ConcreteApiPaths, method: string): any {
   }
 }
 
+const MAX_DATA_CHANGE_HISTORY = 256
+
 /**
  * Create a mock DataApiService with realistic behavior
  */
 export const createMockDataApiService = (customBehavior: Partial<ReturnType<typeof createMockDataApiService>> = {}) => {
-  // Data change fan-out (mirrors the real service: endpoint → listeners)
+  // Data change fan-out (mirrors the real service: endpoint → listeners + bounded sequence log)
   const dataChangeListeners = new Map<GetMethodApiPaths, Set<(effects: DataApiDataChangeEffect[]) => void>>()
+  let dataChangeSeq = 0
+  const dataChangeLatestByEndpoint = new Map<GetMethodApiPaths, { seq: number; isCollection: boolean }>()
+  const dataChangeHistory: Array<{ seq: number; effects: DataApiDataChangeEffect[] }> = []
 
   // Retry configuration
   let retryOptions: RetryOptions = {
@@ -186,6 +191,38 @@ export const createMockDataApiService = (customBehavior: Partial<ReturnType<type
       }
     ),
 
+    getDataChangeSeq: vi.fn((): number => dataChangeSeq),
+
+    getMissedDataChanges: vi.fn(
+      (endpoints: GetMethodApiPaths | GetMethodApiPaths[], sinceSeq: number): DataApiDataChangeEffect[] => {
+        if (sinceSeq >= dataChangeSeq) return []
+        const endpointSet = new Set(Array.isArray(endpoints) ? endpoints : [endpoints])
+        const changedEndpoints: Array<{ endpoint: GetMethodApiPaths; isCollection: boolean }> = []
+        for (const endpoint of endpointSet) {
+          const latest = dataChangeLatestByEndpoint.get(endpoint)
+          if (latest && latest.seq > sinceSeq) {
+            changedEndpoints.push({ endpoint, isCollection: latest.isCollection })
+          }
+        }
+        if (changedEndpoints.length === 0) return []
+        const oldestRetainedSeq = dataChangeHistory[0]?.seq
+        if (oldestRetainedSeq !== undefined && sinceSeq < oldestRetainedSeq - 1) {
+          return changedEndpoints.map(
+            ({ endpoint, isCollection }) =>
+              (isCollection ? { endpoint, kind: 'membership' } : { endpoint }) as DataApiDataChangeEffect
+          )
+        }
+        const missed: DataApiDataChangeEffect[] = []
+        for (const entry of dataChangeHistory) {
+          if (entry.seq <= sinceSeq) continue
+          for (const effect of entry.effects) {
+            if (endpointSet.has(effect.endpoint)) missed.push(effect)
+          }
+        }
+        return missed
+      }
+    ),
+
     // ============ Retry Configuration ============
 
     configureRetry: vi.fn((options: Partial<RetryOptions>): void => {
@@ -208,6 +245,9 @@ export const createMockDataApiService = (customBehavior: Partial<ReturnType<type
 
     _resetMockState: () => {
       dataChangeListeners.clear()
+      dataChangeSeq = 0
+      dataChangeLatestByEndpoint.clear()
+      dataChangeHistory.length = 0
       retryOptions = {
         maxRetries: 2,
         retryDelay: 1000,
@@ -221,6 +261,16 @@ export const createMockDataApiService = (customBehavior: Partial<ReturnType<type
      * listener, listener errors swallowed (isolation).
      */
     _emitDataChange: (effects: DataApiDataChangeEffect[]) => {
+      if (effects.length > 0) {
+        const seq = ++dataChangeSeq
+        for (const effect of effects) {
+          dataChangeLatestByEndpoint.set(effect.endpoint, { seq, isCollection: effect.kind !== undefined })
+        }
+        dataChangeHistory.push({ seq, effects })
+        if (dataChangeHistory.length > MAX_DATA_CHANGE_HISTORY) {
+          dataChangeHistory.shift()
+        }
+      }
       const matched = new Map<(effects: DataApiDataChangeEffect[]) => void, DataApiDataChangeEffect[]>()
       for (const effect of effects) {
         const listeners = dataChangeListeners.get(effect.endpoint)
@@ -302,6 +352,17 @@ export const MockDataApiService = {
       listener: (effects: DataApiDataChangeEffect[]) => void
     ): () => void {
       return mockDataApiService.onDataChanged(endpoints, listener)
+    }
+
+    getDataChangeSeq(): number {
+      return mockDataApiService.getDataChangeSeq()
+    }
+
+    getMissedDataChanges(
+      endpoints: GetMethodApiPaths | GetMethodApiPaths[],
+      sinceSeq: number
+    ): DataApiDataChangeEffect[] {
+      return mockDataApiService.getMissedDataChanges(endpoints, sinceSeq)
     }
 
     // ============ Retry Configuration ============

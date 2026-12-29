@@ -7,7 +7,8 @@
  * `_emitDataChange(...)` and verify subscribe/unsubscribe lifetime, stable
  * resubscription behavior, and latest-listener delivery.
  */
-import { renderHook } from '@testing-library/react'
+import { act, render, renderHook } from '@testing-library/react'
+import { Activity, createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
@@ -108,5 +109,73 @@ describe('useDataChange', () => {
 
     expect(mockService.onDataChanged).toHaveBeenCalledTimes(1)
     expect(listener).toHaveBeenCalledExactlyOnceWith([effect])
+  })
+
+  it('catches up matching effects missed while hidden under React <Activity>', () => {
+    const listener = vi.fn()
+    function Subscriber({ sessionId }: { sessionId: string }) {
+      useDataChange('/agent-sessions/:sessionId/messages', listener, { routeParams: { sessionId } })
+      return null
+    }
+    const renderActivity = (mode: 'visible' | 'hidden', sessionId: string) =>
+      createElement(Activity, { mode, children: createElement(Subscriber, { sessionId }) })
+
+    const { rerender } = render(renderActivity('visible', 's1'))
+
+    rerender(renderActivity('hidden', 's1'))
+
+    const missedForSession: DataApiDataChangeEffect = {
+      endpoint: '/agent-sessions/:sessionId/messages',
+      routeParams: { sessionId: 's1' },
+      kind: 'membership',
+      entityIds: ['msg-new']
+    }
+    const otherSession: DataApiDataChangeEffect = {
+      endpoint: '/agent-sessions/:sessionId/messages',
+      routeParams: { sessionId: 's2' },
+      kind: 'membership',
+      entityIds: ['msg-other']
+    }
+    act(() => {
+      mockService._emitDataChange([missedForSession, otherSession])
+    })
+    expect(listener).not.toHaveBeenCalled()
+
+    rerender(renderActivity('visible', 's1'))
+    expect(listener).toHaveBeenCalledExactlyOnceWith([missedForSession])
+
+    // Re-hiding and re-showing with no intervening changes does not replay again.
+    listener.mockClear()
+    rerender(renderActivity('hidden', 's1'))
+    rerender(renderActivity('visible', 's1'))
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('does not replay missed effects when routeParams changed while hidden under <Activity>', () => {
+    const listener = vi.fn()
+    function Subscriber({ sessionId }: { sessionId: string }) {
+      useDataChange('/agent-sessions/:sessionId/messages', listener, { routeParams: { sessionId } })
+      return null
+    }
+    const renderActivity = (mode: 'visible' | 'hidden', sessionId: string) =>
+      createElement(Activity, { mode, children: createElement(Subscriber, { sessionId }) })
+
+    const { rerender } = render(renderActivity('visible', 's1'))
+
+    rerender(renderActivity('hidden', 's1'))
+
+    act(() => {
+      mockService._emitDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          routeParams: { sessionId: 's2' },
+          kind: 'membership',
+          entityIds: ['msg-s2']
+        }
+      ])
+    })
+
+    rerender(renderActivity('visible', 's2'))
+    expect(listener).not.toHaveBeenCalled()
   })
 })

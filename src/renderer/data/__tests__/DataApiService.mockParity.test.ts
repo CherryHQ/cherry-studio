@@ -27,6 +27,8 @@ interface FanOutSurface {
     listener: (effects: DataApiDataChangeEffect[]) => void
   ) => () => void
   emit: (effects: DataApiDataChangeEffect[]) => void
+  getSeq: () => number
+  getMissed: (endpoints: GetMethodApiPaths | GetMethodApiPaths[], sinceSeq: number) => DataApiDataChangeEffect[]
 }
 
 function realSurface(): FanOutSurface {
@@ -42,7 +44,9 @@ function realSurface(): FanOutSurface {
   const service = new DataApiService()
   return {
     subscribe: (endpoints, listener) => service.onDataChanged(endpoints, listener),
-    emit: (effects) => channelCallback!(effects)
+    emit: (effects) => channelCallback!(effects),
+    getSeq: () => service.getDataChangeSeq(),
+    getMissed: (endpoints, sinceSeq) => service.getMissedDataChanges(endpoints, sinceSeq)
   }
 }
 
@@ -50,7 +54,9 @@ function mockSurface(): FanOutSurface {
   const mock = createMockDataApiService()
   return {
     subscribe: (endpoints, listener) => mock.onDataChanged(endpoints, listener),
-    emit: (effects) => mock._emitDataChange(effects)
+    emit: (effects) => mock._emitDataChange(effects),
+    getSeq: () => mock.getDataChangeSeq(),
+    getMissed: (endpoints, sinceSeq) => mock.getMissedDataChanges(endpoints, sinceSeq)
   }
 }
 
@@ -114,6 +120,32 @@ describe('DataApiService mock parity (fan-out semantics)', () => {
       })
       surface.subscribe('/topics', record(log, 'good'))
       surface.emit([{ endpoint: '/topics', kind: 'projection' }])
+    })
+  })
+
+  it('matches on missed-change catch-up, untouched endpoints, and history overflow fallback', () => {
+    expectParity((surface, log) => {
+      const before = surface.getSeq()
+      surface.emit([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          routeParams: { sessionId: 's1' },
+          kind: 'membership',
+          entityIds: ['m1']
+        },
+        { endpoint: '/tags', kind: 'projection' }
+      ])
+      log.push(['exact', surface.getMissed('/agent-sessions/:sessionId/messages', before)])
+      log.push(['untouched', surface.getMissed('/pins', before)])
+
+      const afterFirst = surface.getSeq()
+      for (let i = 0; i < 260; i++) {
+        surface.emit([{ endpoint: '/tags', kind: 'projection', entityIds: [`tag-${i}`] }])
+      }
+      // Untouched since `afterFirst` stays empty even after buffer overflow.
+      log.push(['untouched-after-overflow', surface.getMissed('/agent-sessions/:sessionId/messages', afterFirst)])
+      // Touched before buffer overflow degrades to coarse endpoint invalidation.
+      log.push(['overflow-coarse', surface.getMissed('/agent-sessions/:sessionId/messages', before)])
     })
   })
 })

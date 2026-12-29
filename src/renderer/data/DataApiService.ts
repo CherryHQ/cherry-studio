@@ -39,6 +39,7 @@ import { DataApiDevtools } from './utils/dataApiDevtools'
 
 const logger = loggerService.withContext('DataApiService')
 const REQUEST_TIMEOUT_MS = 3000
+const MAX_DATA_CHANGE_HISTORY = 256
 
 /**
  * Retry options interface.
@@ -61,8 +62,12 @@ interface RetryOptions {
 export class DataApiService implements ApiClient {
   private requestId = 0
 
-  // Data change fan-out: endpoint → listeners. The ONLY state of the facility.
+  // Data change fan-out: endpoint → listeners, plus a bounded sequence log so
+  // suspended subscribers (e.g. React <Activity mode="hidden">) can catch up.
   private dataChangeListeners = new Map<GetMethodApiPaths, Set<(effects: DataApiDataChangeEffect[]) => void>>()
+  private dataChangeSeq = 0
+  private dataChangeLatestByEndpoint = new Map<GetMethodApiPaths, { seq: number; isCollection: boolean }>()
+  private dataChangeHistory: Array<{ seq: number; effects: DataApiDataChangeEffect[] }> = []
 
   // Default retry options
   // Retryability is determined by DataApiError.isRetryable
@@ -418,12 +423,62 @@ export class DataApiService implements ApiClient {
     }
   }
 
+  /** Monotonic sequence counter advanced on each non-empty data change broadcast. */
+  getDataChangeSeq(): number {
+    return this.dataChangeSeq
+  }
+
+  /**
+   * Return matching data change effects dispatched after `sinceSeq`, or coarse
+   * per-endpoint invalidations if the bounded history buffer overflowed.
+   */
+  getMissedDataChanges(
+    endpoints: GetMethodApiPaths | GetMethodApiPaths[],
+    sinceSeq: number
+  ): DataApiDataChangeEffect[] {
+    if (sinceSeq >= this.dataChangeSeq) return []
+    const endpointSet = new Set(Array.isArray(endpoints) ? endpoints : [endpoints])
+    const changedEndpoints: Array<{ endpoint: GetMethodApiPaths; isCollection: boolean }> = []
+    for (const endpoint of endpointSet) {
+      const latest = this.dataChangeLatestByEndpoint.get(endpoint)
+      if (latest && latest.seq > sinceSeq) {
+        changedEndpoints.push({ endpoint, isCollection: latest.isCollection })
+      }
+    }
+    if (changedEndpoints.length === 0) return []
+    const oldestRetainedSeq = this.dataChangeHistory[0]?.seq
+    if (oldestRetainedSeq !== undefined && sinceSeq < oldestRetainedSeq - 1) {
+      return changedEndpoints.map(
+        ({ endpoint, isCollection }) =>
+          (isCollection ? { endpoint, kind: 'membership' } : { endpoint }) as DataApiDataChangeEffect
+      )
+    }
+    const missed: DataApiDataChangeEffect[] = []
+    for (const entry of this.dataChangeHistory) {
+      if (entry.seq <= sinceSeq) continue
+      for (const effect of entry.effects) {
+        if (endpointSet.has(effect.endpoint)) missed.push(effect)
+      }
+    }
+    return missed
+  }
+
   /**
    * Route one notification to subscribers: exact endpoint match, all matching
    * entries merged into a single callback per listener, listener failures
    * isolated so one bad consumer cannot block the others.
    */
   private dispatchDataChange(effects: DataApiDataChangeEffect[]): void {
+    if (effects.length > 0) {
+      const seq = ++this.dataChangeSeq
+      for (const effect of effects) {
+        this.dataChangeLatestByEndpoint.set(effect.endpoint, { seq, isCollection: effect.kind !== undefined })
+      }
+      this.dataChangeHistory.push({ seq, effects })
+      if (this.dataChangeHistory.length > MAX_DATA_CHANGE_HISTORY) {
+        this.dataChangeHistory.shift()
+      }
+    }
     const matched = new Map<(effects: DataApiDataChangeEffect[]) => void, DataApiDataChangeEffect[]>()
     for (const effect of effects) {
       const listeners = this.dataChangeListeners.get(effect.endpoint)

@@ -513,6 +513,56 @@ export function useAgentChatRuntimeState({
     replyHistory,
     sessionMessagesEnabled ? status : undefined
   )
+  const reconciledMissingLiveIdsRef = useRef<{
+    sessionId: string
+    layout: object | undefined
+    membershipChange: object | undefined
+    ids: Set<string>
+  }>({ sessionId, layout: undefined, membershipChange: undefined, ids: new Set() })
+  const missingLiveReplyIdsKey = useMemo(() => {
+    if (!sessionMessagesEnabled || !replyHistory?.layout) return ''
+    const ids: string[] = []
+    for (const reply of liveAssistants) {
+      if (displayIndex(reply.id) !== undefined) continue
+      if (replyHistory.lookup(reply.id).kind !== 'unknown') continue
+      ids.push(reply.id)
+    }
+    return ids.join('\0')
+  }, [displayIndex, liveAssistants, replyHistory, sessionMessagesEnabled])
+  useEffect(() => {
+    if (!sessionMessagesEnabled || !replyHistory?.layout || !missingLiveReplyIdsKey) return
+    const tracker = reconciledMissingLiveIdsRef.current
+    if (
+      tracker.sessionId !== sessionId ||
+      tracker.layout !== replyHistory.layout ||
+      tracker.membershipChange !== replyHistory.membershipChange
+    ) {
+      tracker.sessionId = sessionId
+      tracker.layout = replyHistory.layout
+      tracker.membershipChange = replyHistory.membershipChange
+      tracker.ids.clear()
+    }
+    const toRefresh = missingLiveReplyIdsKey.split('\0').filter((id) => !tracker.ids.has(id))
+    if (toRefresh.length === 0) return
+    for (const id of toRefresh) tracker.ids.add(id)
+    void refreshReservedMessages(toRefresh).catch((error) => {
+      for (const id of toRefresh) tracker.ids.delete(id)
+      logger.warn('Could not reconcile missing live reply rows', { sessionId, ids: toRefresh, error })
+    })
+  }, [
+    missingLiveReplyIdsKey,
+    refreshReservedMessages,
+    replyHistory?.layout,
+    replyHistory?.membershipChange,
+    sessionId,
+    sessionMessagesEnabled
+  ])
+  useEffect(
+    () => () => {
+      reconciledMissingLiveIdsRef.current.ids.clear()
+    },
+    []
+  )
   useTopicSpeech(streamTopicId, activeExecutions, autoReadEnabled, (_executionId, event) => {
     const messageId = event.type === 'snapshot' ? event.message.id : event.messageId
     const turnOrigin =

@@ -2043,4 +2043,52 @@ describe('useAgentChatRuntimeState', () => {
 
     expect(result.current.editing?.parts).toEqual([{ type: 'text', text: 'Original user message' }])
   })
+
+  it('reconciles unknown live replies missing from uiMessages once and re-checks after <Activity> resume', async () => {
+    const layout = {}
+    const lookup = vi.fn((id: string) =>
+      id === 'excluded-branch-reply' ? ({ kind: 'excluded' } as const) : ({ kind: 'unknown' } as const)
+    )
+    mocks.refreshReservedMessages.mockResolvedValue(undefined)
+    mocks.useAgentSessionParts.mockReturnValue({
+      messages: [assistantMessage],
+      replyHistory: { layout, lookup, refreshRow: vi.fn() },
+      persistedPartsByMessageId: { [assistantMessage.id]: assistantMessage.parts },
+      isLoading: false,
+      hasOlder: false,
+      loadOlder: vi.fn(),
+      refresh: mocks.refresh,
+      revalidate: mocks.revalidate,
+      refreshReservedMessages: mocks.refreshReservedMessages,
+      displayIndex: (id: string) => (id === assistantMessage.id ? 0 : undefined),
+      deleteMessage: mocks.deleteSessionMessage
+    })
+    mocks.useHistoryReplies.mockReturnValue([
+      {
+        id: 'new-turn-reply',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Streaming after resume' }],
+        metadata: { status: 'pending' }
+      },
+      {
+        id: 'excluded-branch-reply',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Other branch' }],
+        metadata: { status: 'pending' }
+      }
+    ])
+
+    const view = render(<ActivityHarness mode="visible" sessionId="session-1" />)
+    await waitFor(() => expect(mocks.refreshReservedMessages).toHaveBeenCalledExactlyOnceWith(['new-turn-reply']))
+
+    // Re-rendering with the same layout does not loop.
+    view.rerender(<ActivityHarness mode="visible" sessionId="session-1" />)
+    expect(mocks.refreshReservedMessages).toHaveBeenCalledTimes(1)
+
+    // Hiding and re-showing under <Activity> resets reconciliation and checks once more.
+    view.rerender(<ActivityHarness mode="hidden" sessionId="session-1" />)
+    view.rerender(<ActivityHarness mode="visible" sessionId="session-1" />)
+    await waitFor(() => expect(mocks.refreshReservedMessages).toHaveBeenCalledTimes(2))
+    expect(mocks.refreshReservedMessages).toHaveBeenLastCalledWith(['new-turn-reply'])
+  })
 })
