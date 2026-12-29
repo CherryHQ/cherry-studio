@@ -21,6 +21,13 @@ export type ProviderConfig<T extends StringKeys<AppProviderSettingsMap> = String
    * A builder declares it; the chat pipeline fills it from `request.conversation.id`.
    */
   conversationHeader?: string
+  /**
+   * Serving request URLs for routed (full-URL) image operations, keyed by
+   * operation. `AiService` uses the selected operation's URL as the trusted
+   * origin for authenticated result downloads when the fetch wrapper routes
+   * an operation to a different host than the entry `baseURL`.
+   */
+  imageOperationBaseURLs?: { generation?: string; edit?: string }
 }
 
 /**
