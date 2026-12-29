@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
@@ -184,6 +185,9 @@ async function reclaimRuntimeSessions(
 
   if (piDurableDriver?.compactDurableBackend) {
     for (const storeId of agentSessionContextService.listCompactionCandidateStoreIds()) {
+      signal?.throwIfAborted()
+      // A cached or synchronous compaction can resolve entirely in microtasks.
+      await nextTurn()
       signal?.throwIfAborted()
       try {
         await piDurableDriver.compactDurableBackend(storeId)

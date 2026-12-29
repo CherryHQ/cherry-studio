@@ -2652,7 +2652,12 @@ export class AgentSessionService {
       db
         .select({
           id: sessionsTable.id,
-          workspaceId: sessionsTable.workspaceId,
+          // The sweep rechecks each session under its lock. Stop at the first live peer.
+          sharedWithLiveSession: sql<boolean>`EXISTS (
+            SELECT 1 FROM agent_session AS peer INDEXED BY agent_session_workspace_idx
+            WHERE peer.workspace_id = ${sessionsTable.workspaceId} AND peer.id <> ${sessionsTable.id}
+              AND peer.owner_session_id IS NULL AND peer.deleted_at IS NULL
+          )`.mapWith(Boolean),
           path: agentWorkspaceTable.path,
           deletedAt: sessionsTable.deletedAt,
           agentDeletedAt: agentsTable.deletedAt
@@ -2668,17 +2673,7 @@ export class AgentSessionService {
           )
         )
         .all()
-    const rows = ids ? chunk([...ids], SQLITE_INARRAY_CHUNK).flatMap(select) : select()
-    const references = this.listWorkspaceRootReferencesTx(
-      db,
-      rows.map((row) => row.workspaceId)
-    )
-    return rows.map(({ workspaceId, ...row }) => ({
-      ...row,
-      sharedWithLiveSession: (references.get(workspaceId) ?? []).some(
-        (reference) => reference.id !== row.id && reference.deletedAt === null
-      )
-    }))
+    return ids ? chunk([...ids], SQLITE_INARRAY_CHUNK).flatMap(select) : select()
   }
 
   listIdsByWorkspace(workspaceId: string): string[] {

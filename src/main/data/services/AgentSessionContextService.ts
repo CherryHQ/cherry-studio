@@ -991,13 +991,35 @@ class AgentSessionContextService {
       .orderBy(contexts.id)
       .all()
     const selectable = new Set<string>()
-    const visited = new Set<string>()
-    for (const {
-      context: { sessionId },
-      activeNodeId
-    } of claims) {
-      if (visited.has(sessionId)) continue
-      visited.add(sessionId)
+    for (const [sessionId, sessionClaims] of Map.groupBy(claims, ({ context }) => context.sessionId)) {
+      const remaining = new Set(
+        sessionClaims.filter(({ context }) => context.handoffStatus !== 'pending').map(({ context }) => context.id)
+      )
+      if (remaining.size === 0) continue
+      const markSelectable = (id: string) => {
+        selectable.add(id)
+        remaining.delete(id)
+      }
+      const checkHead = (head: string) => {
+        for (const kind of [undefined, 'pi-durable'] as const) {
+          const selected = this.resolveBranchContextTx(tx, sessionId, head, kind).branchContext
+          if (selected) markSelectable(selected.row.id)
+          if (remaining.size === 0) return
+        }
+        const retainedPi = this.resolveBranchContextsTx(tx, sessionId, head, { runtimeKind: 'pi-durable' })
+        if (
+          retainedPi.latestContext?.row.runtimeKind !== 'pi-durable' &&
+          retainedPi.matchingActiveContext &&
+          !retainedPi.hasDivergedOutsideBranch
+        ) {
+          markSelectable(retainedPi.matchingActiveContext.row.id)
+        }
+      }
+
+      // Selection is additive. The active head often protects the entire store without scanning history.
+      const { activeNodeId } = sessionClaims[0]
+      if (activeNodeId) checkHead(activeNodeId)
+      if (remaining.size === 0) continue
       const leaves = tx.all<{ id: string }>(sql`
         SELECT m.id FROM agent_session_message m
         WHERE m.session_id = ${sessionId}
@@ -1006,21 +1028,9 @@ class AgentSessionContextService {
           WHERE child.parent_id = m.id AND child.session_id = m.session_id
           AND (CASE WHEN json_valid(child.data) THEN json_extract(child.data, '$.stagedFollowup') END) IS NULL)
       `)
-      const heads = new Set(leaves.map((row) => row.id))
-      if (activeNodeId) heads.add(activeNodeId)
-      for (const head of heads) {
-        for (const kind of [undefined, 'pi-durable'] as const) {
-          const selected = this.resolveBranchContextTx(tx, sessionId, head, kind).branchContext
-          if (selected) selectable.add(selected.row.id)
-        }
-        const retainedPi = this.resolveBranchContextsTx(tx, sessionId, head, { runtimeKind: 'pi-durable' })
-        if (
-          retainedPi.latestContext?.row.runtimeKind !== 'pi-durable' &&
-          retainedPi.matchingActiveContext &&
-          !retainedPi.hasDivergedOutsideBranch
-        ) {
-          selectable.add(retainedPi.matchingActiveContext.row.id)
-        }
+      for (const { id } of leaves) {
+        if (id !== activeNodeId) checkHead(id)
+        if (remaining.size === 0) break
       }
     }
     return {

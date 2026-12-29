@@ -271,6 +271,36 @@ describe('sweepAgentOrphans', () => {
 
     afterEach(() => runtimeDriverRegistry.clearForTest())
 
+    it('allows cancellation between synchronous durable store compactions', async () => {
+      await seedSessionWithToken('session', 'token')
+      for (const id of ['one', 'two']) {
+        const store = agentSessionContextService.createDurableStoreTx(dbh.db, id + '.sqlite', 'bound')
+        dbh.db
+          .insert(agentSessionContextTable)
+          .values({
+            sessionId: 'session',
+            runtimeKind: 'pi-durable',
+            durableStoreId: store.id,
+            nativeThreadId: '1',
+            status: 'active'
+          })
+          .run()
+      }
+      const controller = new AbortController()
+      const compact = vi.fn(async () => {
+        setImmediate(() => controller.abort())
+      })
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        validateSession: vi.fn(),
+        connect: vi.fn(),
+        compactDurableBackend: compact
+      })
+
+      await expect(sweepAgentOrphans(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(compact).toHaveBeenCalledTimes(1)
+    })
+
     it('hands each driver the resume tokens of surviving sessions', async () => {
       await seedSessionWithToken('session-live', 'token-live')
       let seen: ReadonlySet<string> | undefined

@@ -85,6 +85,19 @@ describe('shared system workspaces', () => {
     ).toEqual([bound.workspace.path])
   })
 
+  it('checks for a live peer in the same query as the locked session lookup', () => {
+    const { bound, run } = seedSharedPair()
+    const prepare = vi.spyOn(dbh.sqlite, 'prepare')
+    try {
+      expect(sessions.listSystemWorkspaceSessions([bound.id])).toMatchObject([{ sharedWithLiveSession: true }])
+      expect(prepare).toHaveBeenCalledTimes(1)
+    } finally {
+      prepare.mockRestore()
+    }
+    trash([run.id])
+    expect(sessions.listSystemWorkspaceSessions([bound.id])).toMatchObject([{ sharedWithLiveSession: false }])
+  })
+
   // Catches an archive packing a directory a live run is working in, or packing a shared one twice.
   it('packs a shared workspace only once no live session references it', () => {
     const { bound, run } = seedSharedPair()

@@ -315,6 +315,13 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     expect(existsSync(`${workspace.path}.storage.json`)).toBe(false)
   })
 
+  it('leaves a live workspace without a recovery record available during the sweep', async () => {
+    const reserve = vi.spyOn(service, 'reserveWorkspaceStorage')
+    await reconcile('active')
+    expect(reserve).not.toHaveBeenCalled()
+    expect(await output()).toBe('recoverable output')
+  })
+
   it.each(['committed', 'backup-removed'] as const)('finishes cleanup after %s and DB activation', async (phase) => {
     await archive()
     if (phase === 'committed')

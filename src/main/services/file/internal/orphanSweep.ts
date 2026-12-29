@@ -230,15 +230,16 @@ export interface FileSweepOptions {
 function isRetainedFile(
   name: string,
   id: FileEntryId,
-  ids: ReadonlySet<FileEntryId>,
-  fileEntryService: RunFileSweepDeps['fileEntryService']
+  fileEntryService: RunFileSweepDeps['fileEntryService'],
+  snapshot?: ReadonlySet<FileEntryId>
 ): boolean {
-  if (!ids.has(id)) return false
-  if (!isTmpResidueName(name)) return true
+  if (snapshot && !snapshot.has(id)) return false
+  const tmp = isTmpResidueName(name)
+  if (snapshot && !tmp) return true
   const entry = fileEntryService.findById(id)
   // A vanished snapshot row cannot establish that this ambiguous name is residue.
-  if (!entry) return true
-  return entry.origin === 'internal' && path.basename(resolvePhysicalPath(entry)) === name
+  if (!entry) return snapshot !== undefined
+  return !tmp || (entry.origin === 'internal' && path.basename(resolvePhysicalPath(entry)) === name)
 }
 
 interface FileSweepStats {
@@ -409,7 +410,7 @@ async function runFileSweepInner(
       if (
         identity &&
         (deps.intakeProtection?.isProtected(identity.id) ||
-          isRetainedFile(name, identity.id, idSnapshot, deps.fileEntryService))
+          isRetainedFile(name, identity.id, deps.fileEntryService, idSnapshot))
       )
         continue
 
@@ -492,8 +493,7 @@ async function runFileSweepInner(
         const identity = isUuidFileName(name)
         if (
           identity &&
-          (deps.intakeProtection?.isProtected(identity.id) ||
-            isRetainedFile(name, identity.id, deps.fileEntryService.listAllIds(), deps.fileEntryService))
+          (deps.intakeProtection?.isProtected(identity.id) || isRetainedFile(name, identity.id, deps.fileEntryService))
         )
           continue
         await unlink(target.path)
