@@ -55,6 +55,15 @@ export const localMcpCandidateSchema = z.object({
 export type LocalMcpPlacement = z.infer<typeof localMcpPlacementSchema>
 export type LocalMcpCandidate = z.infer<typeof localMcpCandidateSchema>
 
+export const mcpServerSummarySchema = z.object({
+  configuredCount: z.number().int().nonnegative(),
+  activeCount: z.number().int().nonnegative(),
+  connectedCount: z.number().int().nonnegative(),
+  stdioActiveCount: z.number().int().nonnegative()
+})
+
+export type McpServerSummary = z.infer<typeof mcpServerSummarySchema>
+
 export const mcpRequestSchemas = {
   'mcp.app.open': defineRoute({
     input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
@@ -127,6 +136,10 @@ export const mcpRequestSchemas = {
     output: z.string().nullable()
   }),
   'mcp.server.get_logs': defineRoute({ input: serverIdNonEmpty, output: z.custom<McpServerLogEntry[]>() }),
+  'mcp.server.get_summary': defineRoute({
+    input: z.void(),
+    output: mcpServerSummarySchema
+  }),
   'mcp.server.discover_local': defineRoute({
     input: z.void(),
     output: z.array(localMcpCandidateSchema)

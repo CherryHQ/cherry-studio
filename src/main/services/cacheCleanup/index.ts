@@ -1,2 +1,7 @@
 export { cacheCleanupService } from './CacheCleanupService'
-export { inspectDiagnosticData } from './diagnosticData'
+export {
+  clearDiagnosticData,
+  type DiagnosticDataCleanupResult,
+  type DiagnosticDataCleanupStatus,
+  inspectDiagnosticData
+} from './diagnosticData'

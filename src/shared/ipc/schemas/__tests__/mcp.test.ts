@@ -33,4 +33,13 @@ describe('MCP catalog IPC schemas', () => {
     expect(route.output.parse(result)).toEqual(result)
     expect(route.output.safeParse({ messages: [{ role: 'user', content: { type: 'text' } }] }).success).toBe(false)
   })
+
+  it('validates mcp.server.get_summary counts as non-negative integers', () => {
+    const route = mcpRequestSchemas['mcp.server.get_summary']
+    const summary = { configuredCount: 4, activeCount: 3, connectedCount: 2, stdioActiveCount: 1 }
+    expect(route.output.parse(summary)).toEqual(summary)
+    expect(route.output.safeParse({ ...summary, configuredCount: -1 }).success).toBe(false)
+    expect(route.output.safeParse({ ...summary, activeCount: 1.5 }).success).toBe(false)
+    expect(route.output.safeParse({ configuredCount: 1 }).success).toBe(false)
+  })
 })

@@ -5,6 +5,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 
 const mcpServers = vi.hoisted(() => ({ list: vi.fn(), getById: vi.fn() }))
 const runtime = vi.hoisted(() => ({ isReady: true, restartServer: vi.fn() }))
+const catalog = vi.hoisted(() => ({ getStartupMode: vi.fn((): 'eager' | 'lazy' => 'eager') }))
 const cache = vi.hoisted(() => ({ getShared: vi.fn() }))
 const launch = vi.hoisted(() => ({ resolveStdioLaunch: vi.fn() }))
 
@@ -28,9 +29,11 @@ function server(id: string, overrides: Partial<McpServer> = {}): McpServer {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  catalog.getStartupMode.mockReturnValue('eager')
   vi.mocked(application.get).mockImplementation(((name: string) => {
     if (name === 'CacheService') return cache
     if (name === 'McpRuntimeService') return runtime
+    if (name === 'McpCatalogService') return catalog
     throw new Error(`Unexpected application.get(${name})`)
   }) as typeof application.get)
   mcpServers.list.mockReturnValue({ items: [], total: 0, page: 1 })
@@ -108,6 +111,30 @@ describe('mcp-servers-connected', () => {
     await expect(mcpServersConnected.fixes.restart({ ...ctx, target: 'broken' })).resolves.toEqual({
       status: 'failed',
       message: 'MCP server restart did not complete'
+    })
+  })
+
+  it('treats unstarted servers as standby in lazy mode while still checking connecting and error states', async () => {
+    catalog.getStartupMode.mockReturnValue('lazy')
+    mcpServers.list.mockReturnValue({ items: [server('standby')] })
+    cache.getShared.mockReturnValue(undefined)
+    await expect(mcpServersConnected.run(ctx)).resolves.toEqual({ status: 'pass' })
+
+    mcpServers.list.mockReturnValue({ items: [server('standby'), server('starting')] })
+    cache.getShared.mockImplementation((key: string) =>
+      key === 'mcp.status.starting' ? { state: 'connecting', lastCheckedAt: 1 } : undefined
+    )
+    await expect(mcpServersConnected.run(ctx)).rejects.toThrow('settled')
+
+    mcpServers.list.mockReturnValue({ items: [server('standby'), server('broken')] })
+    cache.getShared.mockImplementation((key: string) =>
+      key === 'mcp.status.broken' ? { state: 'error', lastCheckedAt: 1, lastError: 'boom' } : undefined
+    )
+    await expect(mcpServersConnected.run(ctx)).resolves.toMatchObject({
+      status: 'warn',
+      detail: { variant: 'server_errors', params: { count: 1 } },
+      actions: [{ kind: 'fix', fixId: 'restart', target: 'broken' }],
+      evidence: expect.arrayContaining([{ key: 'unsettledCount', value: 0, dataClass: 'public' }])
     })
   })
 })

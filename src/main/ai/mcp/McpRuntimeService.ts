@@ -45,11 +45,12 @@ import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import type { McpServerSummary } from '@shared/ipc/schemas/mcp'
 import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { McpPrompt, McpResource, McpServerLogEntry } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
 import type { McpSkillEntry } from '@shared/types/mcpSkills'
-import type { BuiltinMcpServerName } from '@shared/utils/mcp'
+import { type BuiltinMcpServerName, isBrowserMcpServer } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
 import { clampSurrogateBoundary } from '@shared/utils/text'
@@ -500,11 +501,39 @@ export class McpRuntimeService extends BaseService {
     return Boolean(current?.isActive && this.getServerKey(current) === serverKey)
   }
 
-  private isServerKeyForId(serverKey: string, serverId: string): boolean {
+  private extractServerIdFromKey(serverKey: string): string | undefined {
     try {
-      return (JSON.parse(serverKey) as { id?: unknown }).id === serverId
+      const parsed = JSON.parse(serverKey) as { id?: unknown }
+      return typeof parsed.id === 'string' ? parsed.id : undefined
     } catch {
-      return false
+      return undefined
+    }
+  }
+
+  private isServerKeyForId(serverKey: string, serverId: string): boolean {
+    return this.extractServerIdFromKey(serverKey) === serverId
+  }
+
+  public getServerSummary(): McpServerSummary {
+    const servers = mcpServerService.list({}).items.filter((server) => !isBrowserMcpServer(server))
+    const serverIds = new Set(servers.map((server) => server.id))
+    let activeCount = 0
+    let stdioActiveCount = 0
+    for (const server of servers) {
+      if (!server.isActive) continue
+      activeCount += 1
+      if (mcpTransportKind(server) === 'stdio') stdioActiveCount += 1
+    }
+    const connectedServerIds = new Set<string>()
+    for (const key of this.connections.keys()) {
+      const serverId = this.extractServerIdFromKey(key)
+      if (serverId && serverIds.has(serverId)) connectedServerIds.add(serverId)
+    }
+    return {
+      configuredCount: servers.length,
+      activeCount,
+      connectedCount: connectedServerIds.size,
+      stdioActiveCount
     }
   }
 

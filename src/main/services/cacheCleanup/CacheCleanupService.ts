@@ -9,6 +9,7 @@ import type {
   CacheCleanupRunResult
 } from '@shared/types/cacheCleanupIpc'
 
+import { clearDiagnosticData, type DiagnosticDataCleanupResult } from './diagnosticData'
 import { clearLegacyV1, inspectLegacyV1 } from './legacyV1'
 import { clearLogs, inspectLogs, sweepAgedLogs } from './logs'
 import { clearOrphanedData, inspectOrphanedData } from './orphanedData'
@@ -81,6 +82,11 @@ class CacheCleanupService {
   /** Drops logs past the retention window, serialized against manual cleanups. */
   public sweepLogs(retentionDays: number): Promise<number> {
     return this.cleanupMutex.runExclusive(() => sweepAgedLogs(retentionDays))
+  }
+
+  /** Clears historical logs, local traces, and crash dump files, serialized against other cleanups. */
+  public clearDiagnosticData(signal?: AbortSignal): Promise<DiagnosticDataCleanupResult> {
+    return this.cleanupMutex.runExclusive(() => clearDiagnosticData(signal))
   }
 }
 

@@ -68,6 +68,7 @@ vi.mock('@logger', () => ({
 }))
 
 const { McpCatalogService } = await import('../McpCatalogService')
+const { shouldPrewarmMcpServer } = await import('../mcpStartupPolicy')
 
 function server(overrides: Record<string, unknown> = {}) {
   return {
@@ -575,5 +576,44 @@ describe('McpCatalogService', () => {
     await expect(service.refreshTools('server-1')).rejects.toThrow('connection failed')
 
     expect(listener).toHaveBeenCalledExactlyOnceWith({ serverId: 'server-1' })
+  })
+
+  it('defaults to eager mode and prewarms active servers on ready', async () => {
+    const activeServer = server()
+    listServers.mockReturnValue({ items: [activeServer], total: 1, page: 1 })
+    getById.mockReturnValue(activeServer)
+    listTools.mockResolvedValue([sdkTool('search')])
+
+    const eagerService = new McpCatalogService()
+    expect(eagerService.getStartupMode()).toBe('eager')
+    await (eagerService as unknown as { onReady(): Promise<void> }).onReady()
+    await vi.waitFor(() => expect(runtimeService.listTools).toHaveBeenCalledTimes(1))
+  })
+
+  it('skips startup prewarm in lazy mode until warmed on demand', async () => {
+    const activeServer = server()
+    listServers.mockReturnValue({ items: [activeServer], total: 1, page: 1 })
+    getById.mockReturnValue(activeServer)
+    listTools.mockResolvedValue([sdkTool('search')])
+
+    const lazyService = new McpCatalogService()
+    lazyService.setStartupModeResolver(() => 'lazy')
+    expect(lazyService.getStartupMode()).toBe('lazy')
+    await (lazyService as unknown as { onReady(): Promise<void> }).onReady()
+    await Promise.resolve()
+    expect(runtimeService.listTools).not.toHaveBeenCalled()
+
+    await lazyService.warmToolsCache('server-1')
+    expect(runtimeService.listTools).toHaveBeenCalledWith('server-1', 'use')
+    expect(
+      lazyService.listTools('server-1', { audience: 'all', includeDisabled: false }).map((tool) => tool.name)
+    ).toEqual(['search'])
+  })
+
+  it('shouldPrewarmMcpServer respects active flag and startup mode', () => {
+    expect(shouldPrewarmMcpServer(server({ isActive: true }) as never, 'eager')).toBe(true)
+    expect(shouldPrewarmMcpServer(server({ isActive: false }) as never, 'eager')).toBe(false)
+    expect(shouldPrewarmMcpServer(server({ isActive: true }) as never, 'lazy')).toBe(false)
+    expect(shouldPrewarmMcpServer(server({ isActive: false }) as never, 'lazy')).toBe(false)
   })
 })

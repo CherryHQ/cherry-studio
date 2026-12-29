@@ -24,6 +24,7 @@ export const mcpServersConnected = defineDoctorCheck({
   async run(ctx) {
     const servers = enabledServers(ctx.subject)
     if (!application.get('McpRuntimeService').isReady) throw new Error('MCP runtime is not ready')
+    const startupMode = application.get('McpCatalogService').getStartupMode()
     const cache = application.get('CacheService')
     const failed = servers.filter((server) => {
       const status = cache.getShared(`mcp.status.${server.id}`)
@@ -31,6 +32,7 @@ export const mcpServersConnected = defineDoctorCheck({
     })
     const pending = servers.filter((server) => {
       const status = cache.getShared(`mcp.status.${server.id}`)
+      if (startupMode === 'lazy') return status?.state === 'connecting'
       return status?.state !== 'connected' && status?.state !== 'error'
     })
     if (failed.length === 0) {

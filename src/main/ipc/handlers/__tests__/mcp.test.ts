@@ -11,7 +11,8 @@ const runtime = {
   abortTool: vi.fn(),
   authorizeServer: vi.fn(),
   removeServer: vi.fn(),
-  getEffectivePackageLaunchConfig: vi.fn()
+  getEffectivePackageLaunchConfig: vi.fn(),
+  getServerSummary: vi.fn()
 }
 const catalog = { refreshTools: vi.fn() }
 const ctx = { senderId: 'w1' }
@@ -53,5 +54,12 @@ describe('mcpHandlers', () => {
     runtime.getEffectivePackageLaunchConfig.mockReturnValue(expected)
     await expect(mcpHandlers['mcp.package.get_resolved_config']({ serverId: 's1' }, ctx)).resolves.toEqual(expected)
     expect(runtime.getEffectivePackageLaunchConfig).toHaveBeenCalledWith('s1')
+  })
+
+  it('server.get_summary delegates to McpRuntimeService.getServerSummary', async () => {
+    const expected = { configuredCount: 4, activeCount: 3, connectedCount: 2, stdioActiveCount: 1 }
+    runtime.getServerSummary.mockReturnValue(expected)
+    await expect(mcpHandlers['mcp.server.get_summary'](undefined, ctx)).resolves.toEqual(expected)
+    expect(runtime.getServerSummary).toHaveBeenCalledTimes(1)
   })
 })

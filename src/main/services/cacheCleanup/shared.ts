@@ -48,11 +48,12 @@ async function pathContainsActiveUserData(targetPath: string): Promise<boolean> 
 }
 
 async function pathHasSymlinkedOwnedSegment(targetPath: string): Promise<boolean> {
-  // app.logs lives outside userData on macOS, but is Cherry-owned all the same.
+  // app.logs and app.crash_dumps can live outside userData, but are Cherry-owned all the same.
   const trustedRoots = [
     application.getPath('app.userdata'),
     application.getPath('cherry.home'),
-    application.getPath('app.logs')
+    application.getPath('app.logs'),
+    application.getPath('app.crash_dumps')
   ]
     .filter((rootPath) => !isOutsidePath(path.relative(rootPath, targetPath)))
     .sort((left, right) => right.length - left.length)
@@ -225,13 +226,17 @@ export async function captureStep(item: string, operation: () => Promise<void>):
   }
 }
 
-export function resultFromSteps(group: CacheCleanupGroup, steps: CleanupStepResult[]): CacheCleanupGroupResult {
+export function statusFromSteps(steps: CleanupStepResult[]): CacheCleanupGroupResult['status'] {
   const succeeded = steps.some(({ state }) => state === 'cleared' || state === 'not_found')
   const hasState = (state: CleanupStepResult['state']) => steps.some((step) => step.state === state)
 
-  if (hasState('failed')) return { group, status: succeeded || hasState('skipped') ? 'partial' : 'failed' }
-  if (hasState('skipped')) return { group, status: succeeded ? 'partial' : 'skipped' }
-  return { group, status: hasState('cleared') ? 'cleared' : 'not_found' }
+  if (hasState('failed')) return succeeded || hasState('skipped') ? 'partial' : 'failed'
+  if (hasState('skipped')) return succeeded ? 'partial' : 'skipped'
+  return hasState('cleared') ? 'cleared' : 'not_found'
+}
+
+export function resultFromSteps(group: CacheCleanupGroup, steps: CleanupStepResult[]): CacheCleanupGroupResult {
+  return { group, status: statusFromSteps(steps) }
 }
 
 export async function removeCleanupTarget(target: CleanupTarget): Promise<CleanupStepResult> {
