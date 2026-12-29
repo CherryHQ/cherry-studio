@@ -40,6 +40,12 @@ import type {
 } from '@shared/data/cache/cacheTypes'
 
 const STORAGE_PERSIST_KEY = 'cs_cache_persist'
+export const DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES = 512
+
+export interface CacheServiceOptions {
+  /** Maximum number of unsubscribed, hook-free memory cache entries retained before LRU eviction. */
+  maxInactiveMemoryEntries?: number
+}
 
 const logger = loggerService.withContext('CacheService')
 
@@ -105,6 +111,7 @@ export class CacheService {
 
   // Subscription management
   private subscribers = new Map<string, Set<CacheSubscriber>>()
+  private readonly maxInactiveMemoryEntries: number
 
   // Persist cache debounce
   private memoryExpiryTimer?: ReturnType<typeof setTimeout>
@@ -118,8 +125,35 @@ export class CacheService {
   private sharedCacheReadyCallbacks: Array<() => void> = []
   private sharedKeysUpdatedDuringInitialSync = new Set<string>()
 
-  constructor() {
+  constructor(options?: CacheServiceOptions) {
+    const cap = options?.maxInactiveMemoryEntries ?? DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES
+    this.maxInactiveMemoryEntries = Math.max(0, Math.floor(cap))
     this.initialize()
+  }
+
+  private hasActiveMemoryConsumers(key: string): boolean {
+    return (this.activeHookCounts.get(key) ?? 0) > 0 || (this.subscribers.get(key)?.size ?? 0) > 0
+  }
+
+  private touchMemoryEntry(key: string, entry: CacheEntry): void {
+    this.memoryCache.delete(key)
+    this.memoryCache.set(key, entry)
+  }
+
+  private evictInactiveMemoryOverflow(): void {
+    if (this.memoryCache.size <= this.maxInactiveMemoryEntries) return
+    let inactiveCount = 0
+    for (const key of this.memoryCache.keys()) {
+      if (!this.hasActiveMemoryConsumers(key)) inactiveCount += 1
+    }
+    if (inactiveCount <= this.maxInactiveMemoryEntries) return
+    let excess = inactiveCount - this.maxInactiveMemoryEntries
+    for (const key of this.memoryCache.keys()) {
+      if (excess <= 0) break
+      if (this.hasActiveMemoryConsumers(key)) continue
+      this.memoryCache.delete(key)
+      excess -= 1
+    }
   }
 
   /**
@@ -214,6 +248,10 @@ export class CacheService {
       return undefined
     }
 
+    // Refresh LRU recency on hit so frequently read inactive keys stay warm.
+    if (this.memoryCache.size > 1) {
+      this.touchMemoryEntry(key, entry)
+    }
     return entry.value
   }
 
@@ -283,6 +321,9 @@ export class CacheService {
     // Value comparison optimization: deep-equal value is treated as unchanged
     // so object/array/Record values are short-circuited by content, not reference.
     if (existingEntry && isEqual(existingEntry.value, value)) {
+      if (this.memoryCache.size > 1) {
+        this.touchMemoryEntry(key, existingEntry)
+      }
       // Value is same, only update TTL if needed
       const newExpireAt = ttl ? Date.now() + ttl : undefined
       if (!Object.is(existingEntry.expireAt, newExpireAt)) {
@@ -300,7 +341,8 @@ export class CacheService {
       expireAt: ttl ? Date.now() + ttl : undefined
     }
 
-    this.memoryCache.set(key, entry)
+    this.touchMemoryEntry(key, entry)
+    this.evictInactiveMemoryOverflow()
     this.scheduleMemoryExpiry(entry.expireAt)
     this.notifySubscribers(key)
     logger.verbose(`Updated memory cache for key "${key}"`)
@@ -792,6 +834,11 @@ export class CacheService {
 
     if (currentCount === 1) {
       this.activeHookCounts.delete(key)
+      const entry = this.memoryCache.get(key)
+      if (entry && !this.hasActiveMemoryConsumers(key)) {
+        this.touchMemoryEntry(key, entry)
+        this.evictInactiveMemoryOverflow()
+      }
       return
     }
 
@@ -1073,6 +1120,11 @@ export class CacheService {
       keySubscribers.delete(callback)
       if (keySubscribers.size === 0) {
         this.subscribers.delete(key)
+        const entry = this.memoryCache.get(key)
+        if (entry && !this.hasActiveMemoryConsumers(key)) {
+          this.touchMemoryEntry(key, entry)
+          this.evictInactiveMemoryOverflow()
+        }
       }
     }
   }
