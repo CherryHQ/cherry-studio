@@ -66,10 +66,13 @@ host explicitly resumes or withdraws them. Run completion counts only inputs eli
 ## Input and output
 
 A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. `durable.executeCommand(invocation)` returns a local Goal notice. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
-the desktop may call `durable.initializeContext(text)` to admit initial model-only reference
-history as a passive native write. The native request ID makes repeated initialization
-idempotent across reopening. It starts no model run and is excluded from product projections
-and behavior-authorizing user history, while ordinary and autonomous model requests see it.
+the desktop may call `durable.seedReference(seedId, text)` to admit initial model-only reference
+history as a passive native write. The runtime accepts a seed only while the native conversation
+has no model history (user input, assistant reply, compaction, or prior reference context) and
+reports `written`, `already-present`, or `history-exists`. Cross-agent updates use the separate
+`durable.syncDelta(deltaId, text)` operation, idempotent per `deltaId`, and remain allowed after
+native turns or compaction. Neither operation starts a model run or appears in product projections
+or behavior-authorizing user history, while ordinary and autonomous model requests see them.
 Ordinary submissions use the product `inputId` as the conversation-scoped native request key.
 Native `ConversationBusy` proves rejection. Once the call is admitted, a failed status read
 retains that acknowledgement. The queued draft and the placed entry carry the product ID

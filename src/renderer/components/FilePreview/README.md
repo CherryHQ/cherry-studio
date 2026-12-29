@@ -81,6 +81,9 @@ All other callers default to `type="file"`. That type treats local HTML as untru
 script-less sandbox and strict CSP, and keeps the plugin-owned preview/source switch. Do not mark an arbitrary local
 file as an artifact merely to enable scripts.
 
+Markdown files with at least 4,096 potential math delimiters open in source mode to avoid synchronous typesetting
+on load. The toolbar still offers rendered preview. This count is a heuristic and can include examples in code blocks.
+
 ## Tab Preview
 
 Use `useOpenFilePreviewTab` below `TabsProvider`. The hook normalizes the path, creates a URL-encoded `/app/file-preview?path=...` target, and uses the cross-platform basename as the tab title.

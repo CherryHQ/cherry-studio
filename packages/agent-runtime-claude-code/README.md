@@ -148,11 +148,12 @@ the adapter validates this field, omitted from the pinned SDK status declaration
 Control payloads reuse SDK message types; only interpreted state, task/tool correlation and observation
 timestamps are adapter-owned fields. Main maps native payloads to product labels and display fields.
 The adapter exposes `isApiErrorMessage: true` on typed native evidence only when
-proved by a live SDK rejection or the matching archived assistant UUID's native
-boolean marker. The SDK's normalized history omits that marker, so recovery reads
-it from the already imported raw native records. Baseline and overflow recovery
-retain the fact. Main owns rejection wording; ordinary text quoting an API error
-is not rejection evidence.
+proved by a live SDK rejection (`message.error`), a live synthetic refusal frame
+(`model === '<synthetic>'` and `stop_reason === 'refusal'`), or the matching
+archived assistant UUID's native boolean marker. The SDK's normalized history
+omits that marker, so recovery reads it from the already imported raw native
+records. Baseline and overflow recovery retain the fact. Main owns rejection
+wording; ordinary text quoting an API error is not rejection evidence.
 `ClaudeInvocations` aggregates SDK usage by native response identity before fanout, retaining SDK
 usage fields and types. A task notification finalizes only the completed response on its
 `tool_use_id` lane; a task update without that correlation cannot finalize an invocation.
@@ -224,7 +225,7 @@ retractions, late runs, delivery gaps and consumer failures. Neither is a real-m
 or Electron acceptance test.
 
 This is the C1 package layer of the
-[Claude migration Spec](../../.agents/notes/proposed/architecture/2026-10-27-agent-runtime-claude-code.md).
+[Claude migration Spec](../../.agents/notes/implemented/architecture/2026-10-27-agent-runtime-claude-code.md).
 The desktop driver uses this package for execution and observation. Cherry owns
 desktop contexts, approval/question callbacks, provider routes, prewarm ownership,
 billing, fork/edit, and shared message projections; child content has its own writer.

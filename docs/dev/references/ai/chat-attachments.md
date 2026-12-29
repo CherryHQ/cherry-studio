@@ -44,7 +44,7 @@ Decided per file part in `prepareChatMessages`
 | office (`docx/xlsx/pptx/odf`) | — | extracted text, inline (capped) |
 | text / code | — | decoded text, inline (capped) |
 | no extension, or an unrecognized extension | — | decoded text when the bytes are text; otherwise unsupported note |
-| audio | model and resolved endpoint are audio-capable | native audio part (inline) |
+| audio | model and resolved endpoint support the format | native audio part (inline) |
 | audio | otherwise | short note ("can't process audio") |
 | video | model and resolved endpoint are video-capable | native video part (inline) |
 | video | otherwise | short note ("can't process video") |
@@ -53,7 +53,11 @@ Decided per file part in `prepareChatMessages`
 - **Native** → the file part is left in place and materialized as a `data:` URL
   by `materializeNativeFilePart` (`src/main/ai/messages/fileProcessor.ts`), which
   also normalizes the `mediaType` to the on-disk MIME. The provider gets the real
-  file as a user-message part. For GPT-6.3 Astra on the OpenAI Responses adapter,
+  file as a user-message part. Routes using the OpenAI SDK's Chat Completions
+  converter accept MP3 and WAV. Chat excludes other audio formats from new
+  attachments and replaces them with an omission note when replaying history.
+  Retry skips a Chat Completions fallback if it cannot send the primary model's audio.
+  For GPT-6.3 Astra on the OpenAI Responses adapter,
   audio is sent as native audio. Video is uploaded to the configured provider's
   Files API and sent as a server video reference with the native `video_read` tool.
   Uploads reuse the request credentials and transport, are deduplicated within

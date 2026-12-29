@@ -4,13 +4,16 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
+import type { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import * as localModelHooks from '@renderer/hooks/useLocalModel'
+import { WindowFrameContext, type WindowFrameMode } from '@renderer/hooks/useWindowFrame'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import {
@@ -22,15 +25,18 @@ import {
 
 import LocalModelsSection from '../LocalModelsSection'
 
-function renderSection() {
+function renderSection(mode: WindowFrameMode = 'embedded') {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
-      <LocalModelsSection />
+      <WindowFrameContext value={{ mode }}>
+        <LocalModelsSection />
+      </WindowFrameContext>
     </SWRConfig>
   )
 }
 
 const mockRequest = vi.fn()
+const navigate = vi.fn()
 const getModelOrProvider = vi.hoisted(() => vi.fn())
 vi.mock('@data/DataApiService', async (original) => ({
   ...(await original<typeof DataApiModule>()),
@@ -38,10 +44,17 @@ vi.mock('@data/DataApiService', async (original) => ({
 }))
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof RouterModule>()),
-  useNavigate: () => vi.fn()
+  useRouter: () => ({ state: { location: { pathname: '/settings/local-models' } }, navigate })
 }))
 vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
-  AgentCreateDialog: ({ initialModelId }: { initialModelId: string }) => <div role="dialog">{initialModelId}</div>
+  AgentCreateDialog: ({ initialModelId, onStartConversation }: ComponentProps<typeof AgentCreateDialog>) => (
+    <div role="dialog">
+      {initialModelId}
+      <button type="button" onClick={() => void onStartConversation('new-agent')}>
+        Start conversation
+      </button>
+    </div>
+  )
 }))
 
 vi.unmock('@data/hooks/useCache')
@@ -663,6 +676,53 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: EMBEDDING })
   })
 
+  it('lets a paused chat model with kept files delete them from the menu', async () => {
+    const user = userEvent.setup()
+    const id = 'qwen3.5-4b-q4_k_m'
+    const keptBytes = 24 * 1024 ** 2
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.remove') {
+        publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      }
+      return { status: 'not_downloaded', percent: 0, keptBytes }
+    })
+    publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, keptBytes })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen3.5 4B' })
+    expect(within(card).getByText('settings.dependencies.localModels.notice.short.partial')).toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id }))
+    expect(popup.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'settings.dependencies.localModels.uninstallConfirm' })
+    )
+  })
+
+  it('keeps delete local files available for a paused embedding model with kept files', async () => {
+    const user = userEvent.setup()
+    mockRoutes((route) => {
+      if (route === 'local_model.remove') {
+        publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+        return { removed: true }
+      }
+      return undefined
+    })
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0, keptBytes: 600 * 1024 ** 2 })
+    vi.mocked(popup.confirm).mockResolvedValueOnce(true)
+
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen3 Embedding 0.6B' })
+    await user.click(within(card).getByRole('button', { name: /common\.more/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING }))
+  })
+
   it('shows an explicit unsupported state once both cards report unsupported (e.g. Intel Mac)', async () => {
     mockRoutes(() => Promise.resolve())
     publishLocalModelStatus(EMBEDDING, { status: 'unsupported', percent: 0 })
@@ -902,7 +962,11 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 
-  it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
+  it.each([
+    { mode: 'window', installed: true },
+    { mode: 'embedded', installed: false }
+  ] as const)('starts a conversation from $mode (model installed: $installed)', async ({ mode, installed }) => {
+    const user = userEvent.setup()
     const chat = 'qwen3.5-4b-q4_k_m'
     const status = installed ? 'ready' : 'not_downloaded'
     mockRequest.mockImplementation(async (route) => {
@@ -912,14 +976,25 @@ describe('LocalModelsSection', () => {
     })
     getModelOrProvider.mockResolvedValue({ isEnabled: true })
     publishLocalModelStatus(chat, { status, percent: installed ? 100 : 0 })
-    renderSection()
-    await userEvent.click(
+    renderSection(mode)
+    await user.click(
       await screen.findByRole('button', {
         name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download'
       })
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+
+    await user.click(screen.getByRole('button', { name: 'Start conversation' }))
+    if (mode === 'window') {
+      expect(mockRequest).toHaveBeenCalledWith('navigation.open_route_in_main', {
+        path: '/app/agents?agentId=new-agent'
+      })
+      expect(navigate).not.toHaveBeenCalled()
+    } else {
+      expect(navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { agentId: 'new-agent' } })
+      expect(mockRequest).not.toHaveBeenCalledWith('navigation.open_route_in_main', expect.anything())
+    }
   })
 
   it('repairs only the GPU package and waits for a usable runtime before opening an Agent', async () => {

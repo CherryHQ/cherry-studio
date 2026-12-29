@@ -41,9 +41,12 @@ source change
 ```
 
 `useDebouncedRender` owns the host ref, loading/error state, debounced trigger,
-and cancellation. Rendering runs inside
-`React.startTransition`. Cancelling drops a pending debounce; it does not abort
-an asynchronous render that has already started.
+and cancellation. Rendering runs inside `React.startTransition`. Only the current
+render request updates loading and error state, including during the debounce
+delay. A committed source or renderer change retires previous requests before
+passive effects. Cancelling drops the pending debounce and retires its status
+updates. An asynchronous renderer that has already started continues to own its
+output.
 
 ## SVG boundary
 
@@ -90,8 +93,9 @@ SVG, Graphviz, PlantUML, and Mermaid diagrams are centered in their host.
 keeps one render in flight; a newer request for a diagram still waiting in the
 queue replaces it, and every caller of that diagram receives the newer SVG. A
 render that runs longer than 10 s is stopped by terminating the worker, and a
-crashed worker is replaced on the next request. Rendering does not depend on the
-container's size, so folded or hidden diagrams render like visible ones.
+crashed worker is replaced when the next job is dispatched. If starting the
+worker or posting a job throws, that job fails and the next queued job can try
+a fresh worker. Folded or hidden diagrams render independently of host size.
 
 Labels are measured with an `OffscreenCanvas` (`canvas-text-measurer.ts`), which
 works in the worker. HTML labels use the line height supplied by Merman. The

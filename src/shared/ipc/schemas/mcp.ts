@@ -58,7 +58,13 @@ export type LocalMcpCandidate = z.infer<typeof localMcpCandidateSchema>
 export const mcpRequestSchemas = {
   'mcp.app.open': defineRoute({
     input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
-    output: z.object({ id: z.uuid(), src: z.string(), partition: z.string(), origins: z.array(z.string()) })
+    output: z.object({
+      id: z.uuid(),
+      src: z.string(),
+      partition: z.string(),
+      origins: z.array(z.string()),
+      prefersBorder: z.boolean()
+    })
   }),
   'mcp.app.close': defineRoute({ input: z.object({ id: z.uuid() }), output: z.void() }),
   'mcp.catalog.observe': defineRoute({ input: serverIdNonEmpty.extend({ requestId: z.uuid() }), output: z.void() }),
