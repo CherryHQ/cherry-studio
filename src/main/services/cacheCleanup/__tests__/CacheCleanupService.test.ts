@@ -87,6 +87,7 @@ describe('CacheCleanupService', () => {
   let root: string
   let tracePath: string
   let logsPath: string
+  let crashDumpsPath: string
   let userDataPath: string
   let toolchainBusy: boolean
   let cleanTrace: () => Promise<void>
@@ -147,8 +148,9 @@ describe('CacheCleanupService', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-test-'))
     userDataPath = root
     tracePath = rootPath('Trace')
-    // Mirrors macOS, where the logs directory sits outside userData.
+    // Mirrors macOS, where the logs and crashDumps directories sit outside userData.
     logsPath = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-logs-'))
+    crashDumpsPath = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-crash-dumps-'))
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'exe' ? rootPath('CherryStudio') : '/mock/path'))
 
     vi.mocked(application.getPath).mockImplementation((key: string, filename?: string) => {
@@ -171,6 +173,7 @@ describe('CacheCleanupService', () => {
         ),
         'feature.trace': tracePath,
         'app.logs': logsPath,
+        'app.crash_dumps': crashDumpsPath,
         'feature.mini_app.logs': path.join(logsPath, 'mini-apps'),
         'v1.trace': rootPath('Home', 'trace'),
         'v1.cli.install': rootPath('Home', 'install'),
@@ -202,6 +205,7 @@ describe('CacheCleanupService', () => {
     vi.restoreAllMocks()
     await fs.rm(root, { recursive: true, force: true })
     await fs.rm(logsPath, { recursive: true, force: true })
+    await fs.rm(crashDumpsPath, { recursive: true, force: true })
   })
 
   it('sums all Electron sessions, disk caches, and traces without counting shared temp data', async () => {
@@ -951,5 +955,80 @@ describe('CacheCleanupService', () => {
     await Promise.all([first, second])
 
     expect(defaultSession.clearData).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears diagnostic data while preserving today logs, Crashpad metadata, and non-diagnostic files', async () => {
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const oldLog = path.join(logsPath, 'app.2020-01-01.log')
+    const todayLog = path.join(logsPath, `app.${today}.log`)
+    const dumpFile = path.join(crashDumpsPath, 'completed', 'crash.dmp')
+    const settingsDat = path.join(crashDumpsPath, 'settings.dat')
+    const metadataFile = path.join(crashDumpsPath, 'metadata')
+    const traceFile = path.join(tracePath, 'span.jsonl')
+    const dbFile = path.join(userDataPath, 'cherrystudio.sqlite')
+    const userFile = path.join(userDataPath, 'Data', 'Files', 'doc.txt')
+
+    await writeTestFile(oldLog, 'old-log-bytes')
+    await writeTestFile(todayLog, 'active')
+    await writeTestFile(dumpFile, 'minidump-bytes')
+    await writeTestFile(settingsDat, 'crashpad')
+    await writeTestFile(metadataFile, 'meta')
+    await writeTestFile(traceFile, 'trace-bytes')
+    await writeTestFile(dbFile, 'sqlite-data')
+    await writeTestFile(userFile, 'user-doc')
+
+    cleanTrace = async () => {
+      await fs.rm(tracePath, { recursive: true, force: true })
+    }
+
+    const result = await cacheCleanupService.clearDiagnosticData()
+
+    expect(result.status).toBe('cleared')
+    expect(result.bytesBefore).not.toBeNull()
+    expect(result.bytesAfter).not.toBeNull()
+    expect(result.bytesAfter!).toBeLessThan(result.bytesBefore!)
+    await expectMissing(oldLog, dumpFile, traceFile)
+    await expectExisting(todayLog, settingsDat, metadataFile, crashDumpsPath, dbFile, userFile)
+  })
+
+  it('refuses to follow symlinks inside app.crash_dumps pointing to external files', async () => {
+    const externalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cache-cleanup-ext-'))
+    const externalDump = path.join(externalDir, 'external.dmp')
+    const linkPath = path.join(crashDumpsPath, 'linked-dir')
+    try {
+      await writeTestFile(externalDump, 'external-dump')
+      await fs.symlink(externalDir, linkPath, 'dir')
+
+      const result = await cacheCleanupService.clearDiagnosticData()
+
+      // Logs and trace are not_found while the symlinked dump dir is skipped, so statusFromSteps reports partial.
+      expect(result.status).toBe('partial')
+      await expect(fs.readFile(externalDump, 'utf8')).resolves.toBe('external-dump')
+      await expect(fs.lstat(linkPath).then((stat) => stat.isSymbolicLink())).resolves.toBe(true)
+    } finally {
+      await fs.rm(externalDir, { recursive: true, force: true })
+    }
+  })
+
+  it('serializes clearDiagnosticData against run through cleanupMutex', async () => {
+    let finishRun: (() => void) | undefined
+    const runGate = new Promise<void>((resolve) => {
+      finishRun = resolve
+    })
+    defaultSession.clearData.mockImplementation(() => runGate)
+    const dumpFile = path.join(crashDumpsPath, 'queued.dmp')
+    await writeTestFile(dumpFile, 'queued')
+
+    const activeRun = cacheCleanupService.run(['site_data'])
+    await vi.waitFor(() => expect(defaultSession.clearData).toHaveBeenCalledTimes(1))
+
+    const diagnosticCleanup = cacheCleanupService.clearDiagnosticData()
+    await Promise.resolve()
+    await expectExisting(dumpFile)
+
+    finishRun?.()
+    await Promise.all([activeRun, diagnosticCleanup])
+    await expectMissing(dumpFile)
   })
 })

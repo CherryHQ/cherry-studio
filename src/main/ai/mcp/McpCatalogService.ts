@@ -14,6 +14,12 @@ import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
 import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolListAudience } from './mcpAppTool'
+import {
+  DEFAULT_MCP_STARTUP_MODE,
+  type McpStartupMode,
+  type McpStartupModeResolver,
+  shouldPrewarmMcpServer
+} from './mcpStartupPolicy'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
@@ -41,6 +47,7 @@ type CurrentToolsOptions = {
 @DependsOn(['McpRuntimeService'])
 export class McpCatalogService extends BaseService {
   private prewarmCancelled = false
+  private startupModeResolver: McpStartupModeResolver = () => DEFAULT_MCP_STARTUP_MODE
   /** Single-flights `warmToolsCache` refreshes per serverId so concurrent sessions warming
    *  the same server at once don't each open a connection to it. */
   private readonly warmRefreshInFlight = new Map<string, Promise<void>>()
@@ -83,7 +90,16 @@ export class McpCatalogService extends BaseService {
     return includeDisabled ? skills : skills.filter((skill) => resolveMcpSourceSkillAccess(server, skill.uri).enabled)
   }
 
+  public getStartupMode(): McpStartupMode {
+    return this.startupModeResolver()
+  }
+
+  public setStartupModeResolver(resolver: McpStartupModeResolver): void {
+    this.startupModeResolver = resolver
+  }
+
   protected async onReady(): Promise<void> {
+    // Active event subscriptions recover independently in McpEventSubscriptionService.onAllReady().
     void this.prewarmActiveServerTools()
   }
 
@@ -305,7 +321,10 @@ export class McpCatalogService extends BaseService {
 
   private async prewarmActiveServerTools(): Promise<void> {
     try {
-      const { items: servers } = mcpServerService.list({ isActive: true })
+      const mode = this.getStartupMode()
+      const { items: activeServers } = mcpServerService.list({ isActive: true })
+      const servers = activeServers.filter((server) => shouldPrewarmMcpServer(server, mode))
+      if (servers.length === 0) return
       const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)
       const concurrency =
         Number.isSafeInteger(configured) && configured > 0

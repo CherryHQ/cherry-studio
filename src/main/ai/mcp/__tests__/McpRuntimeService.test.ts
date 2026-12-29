@@ -2642,3 +2642,66 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
     expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })
+
+describe('McpRuntimeService.getServerSummary', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    listServersMock.mockReset().mockReturnValue({ items: [] })
+  })
+
+  it('counts configured, active, unique connected, and active stdio servers while excluding browser MCP', () => {
+    const activeStdio = {
+      id: 'stdio-active',
+      name: 'fs',
+      type: 'stdio',
+      command: 'npx',
+      isActive: true
+    } as McpServer
+    const inactiveStdio = {
+      id: 'stdio-inactive',
+      name: 'git',
+      type: 'stdio',
+      command: 'npx',
+      isActive: false
+    } as McpServer
+    const activeHttp = {
+      id: 'http-active',
+      name: 'docs',
+      type: 'streamableHttp',
+      baseUrl: 'https://example.com/mcp',
+      isActive: true
+    } as McpServer
+    const activeMemory = {
+      id: 'memory-active',
+      name: BuiltinMcpServerNames.memory,
+      type: 'inMemory',
+      isActive: true
+    } as McpServer
+    const browserServer = {
+      id: 'browser-id',
+      name: BuiltinMcpServerNames.browser,
+      type: 'inMemory',
+      isActive: true
+    } as McpServer
+
+    listServersMock.mockReturnValue({
+      items: [activeStdio, inactiveStdio, activeHttp, activeMemory, browserServer]
+    })
+
+    const service = new McpRuntimeService()
+    const connections = (service as any).connections as Map<string, unknown>
+    // Two keys for the same serverId must count once; browser and removed servers are excluded.
+    connections.set(service.getServerKey(activeStdio), {})
+    connections.set(service.getServerKey({ ...activeStdio, args: ['--v2'] }), {})
+    connections.set(service.getServerKey(activeHttp), {})
+    connections.set(service.getServerKey(browserServer), {})
+    connections.set(serverKeyFor('removed-server'), {})
+
+    expect(service.getServerSummary()).toEqual({
+      configuredCount: 4,
+      activeCount: 3,
+      connectedCount: 2,
+      stdioActiveCount: 1
+    })
+  })
+})
