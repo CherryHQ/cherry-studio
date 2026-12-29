@@ -14,6 +14,7 @@ import { ProviderTransportError } from '@main/ai/utils/customFetch'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
+import { extractHttpStatus } from '@shared/utils/errorCategory'
 import { isCancellation } from '@shared/utils/errorReporting'
 
 import { OutputTokenLimitTerminalError, ToolLoopTerminalError } from './loop/toolLoopTermination'
@@ -117,7 +118,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
     (error.reason === 'model_error' || error.reason === 'model-error')
   ) {
     const provider = providerFailureFacts(error)
-    if (provider?.reason === 'model') return { ...facts, ...provider }
+    if (provider?.reason === 'model' || (provider?.reason === 'quota' && extractHttpStatus(error.message) === 403)) {
+      return { ...facts, ...provider }
+    }
   }
   if (runtimeException) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }

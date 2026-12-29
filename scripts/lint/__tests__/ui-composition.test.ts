@@ -13,7 +13,9 @@ function lint(source: string, filename = 'example.tsx') {
       'cherry-ui/no-popover-menu': 'error',
       'cherry-ui/no-header-in-setting-group': 'error',
       'cherry-ui/dropdown-consistent-inset': 'error',
-      'cherry-ui/no-dark-variant-shadowing': 'error'
+      'cherry-ui/no-dark-variant-shadowing': 'error',
+      'cherry-ui/no-bare-span-element-wrapper': 'error',
+      'cherry-ui/no-inline-box-in-nonflex-wrapper': 'error'
     }
   })
 }
@@ -273,5 +275,124 @@ describe('cherry-ui/explicit-nested-button-icon-size', () => {
       </>
     `)
     ).toEqual([])
+  })
+})
+
+describe('cherry-ui/no-bare-span-element-wrapper', () => {
+  it('rejects bare <span> wrapping JSX elements or local JSX variables inside flex containers and non-asChild Tooltips', () => {
+    const messages = lint(`
+      import { Flex, Tooltip } from '@cherrystudio/ui'
+      const Badge = () => <span className="inline-flex items-center">Error</span>
+      export const Bad = ({ ready }: { ready: boolean }) => {
+        const indicator = <span className="inline-flex items-center gap-1">Error</span>
+        return (
+          <>
+            <Tooltip content="details" classNames={{ placeholder: 'inline-flex shrink-0' }}>
+              <span>{indicator}</span>
+            </Tooltip>
+            <div className="flex items-center gap-1">
+              <span><Badge /></span>
+              <span>{ready && <Badge />}</span>
+            </div>
+            <Flex className="items-center">
+              <span>{indicator}</span>
+            </Flex>
+          </>
+        )
+      }
+    `)
+    expect(messages.map((m) => m.ruleId)).toEqual(Array(4).fill('cherry-ui/no-bare-span-element-wrapper'))
+  })
+
+  it('allows text spans, mixed prose spans, styled flex spans, direct Tooltip children, and asChild Tooltip spans', () => {
+    const messages = lint(`
+      import { Tooltip } from '@cherrystudio/ui'
+      const Badge = () => <span className="inline-flex items-center">Error</span>
+      export const Good = ({ label, t }: { label: string; t: (k: string) => string }) => {
+        const indicator = <span className="inline-flex items-center gap-1">Error</span>
+        return (
+          <>
+            <Tooltip content="details" classNames={{ placeholder: 'inline-flex shrink-0 items-center' }}>
+              {indicator}
+            </Tooltip>
+            <Tooltip asChild content="details">
+              <span>{indicator}</span>
+            </Tooltip>
+            <div className="flex items-center gap-1">
+              <span>Save</span>
+              <span>{label}</span>
+              <span>{t('save')}</span>
+              <span>Click <strong>here</strong></span>
+              <span className="inline-flex items-center"><Badge /></span>
+            </div>
+          </>
+        )
+      }
+    `)
+    expect(messages).toEqual([])
+  })
+})
+
+describe('cherry-ui/no-inline-box-in-nonflex-wrapper', () => {
+  it('rejects inline-flex/inline-block children inside non-flex wrappers and default inline-block Tooltips', () => {
+    const messages = lint(`
+      import { Tooltip } from '@cherrystudio/ui'
+      export const Bad = ({ failed }: { failed: boolean }) => {
+        const pill = <span className="inline-flex items-center rounded-full px-2">Beta</span>
+        return (
+          <>
+            <Tooltip content="info">
+              <span className="inline-flex items-center">Error</span>
+            </Tooltip>
+            <Tooltip content="info">{pill}</Tooltip>
+            <div className="flex items-center gap-2">
+              <span aria-live="polite" className="min-w-0">
+                {failed ? <span>Failed</span> : <span className="inline-flex items-center gap-1">Live</span>}
+              </span>
+              <div className="shrink-0">
+                <span className="inline-block">Tag</span>
+              </div>
+            </div>
+            <div className="inline-block">
+              <span className="inline-flex items-center">Badge</span>
+            </div>
+          </>
+        )
+      }
+    `)
+    expect(messages.map((m) => m.ruleId)).toEqual(Array(5).fill('cherry-ui/no-inline-box-in-nonflex-wrapper'))
+  })
+
+  it('allows flex/inline-flex wrappers, asChild Tooltips, prose containers, and vertical flex columns', () => {
+    const messages = lint(`
+      import { Tooltip } from '@cherrystudio/ui'
+      export const Good = () => (
+        <>
+          <Tooltip asChild content="info">
+            <span className="inline-flex items-center">Error</span>
+          </Tooltip>
+          <Tooltip content="info" classNames={{ placeholder: 'inline-flex shrink-0 items-center' }}>
+            <span className="inline-flex items-center">Error</span>
+          </Tooltip>
+          <div className="flex items-center gap-2">
+            <span aria-live="polite" className="inline-flex min-w-0 items-center">
+              <span className="inline-flex items-center gap-1">Live</span>
+            </span>
+            <div className="flex shrink-0 items-center">
+              <span className="inline-flex items-center">Tag</span>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1">
+            <div>
+              <span className="inline-flex items-center">Stacked badge</span>
+            </div>
+          </div>
+          <div>
+            See <span className="inline-flex items-center">tag</span> for details
+          </div>
+        </>
+      )
+    `)
+    expect(messages).toEqual([])
   })
 })

@@ -137,11 +137,11 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
       data-handoff-mode={mode}
       aria-label={label}
       className={className}>
-      <Tooltip content={tooltip} delay={300}>
+      <Tooltip asChild content={tooltip} delay={300}>
         <span
           tabIndex={0}
           className={cn(
-            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
             state === 'committed'
               ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
               : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'

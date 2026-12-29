@@ -339,6 +339,14 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
   }
 }
 
+/** Batch-friendly projection entrypoint for paginated session lists; extend here to avoid per-row N+1 lookups. */
+export function buildSessionSummaries(
+  sessions: readonly AgentSessionEntity[],
+  resolveActiveExecutionId: (sessionId: string) => string | undefined
+): AgentSession[] {
+  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+}
+
 export function getSession(sessionId: string): AgentSessionEntity {
   return notFound(() => agentSessionService.getConversationById(sessionId))
 }

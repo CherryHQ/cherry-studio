@@ -31,7 +31,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
 }))
 
 vi.mock('@cherrystudio/plugin-vcs/contract', () => ({
-  vcsTargetBranchChangedEvent: { event: 'vcs.targetBranch.changed', pluginId: 'builtin.vcs' }
+  vcsTargetBranchChangedEvent: { event: 'vcs.targetBranch.changed', pluginId: 'cherry.git' }
 }))
 
 describe('GitHubPrSidebarBadge', () => {

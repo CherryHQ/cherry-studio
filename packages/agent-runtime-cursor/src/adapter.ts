@@ -75,8 +75,7 @@ function cursorEffort(model: SDKModel, params?: ModelSelection['params']) {
   if (options.length) return { id: parameter.id, options, defaultValue, otherParams }
 }
 
-function bindEffort(models: readonly SDKModel[], selection: ModelSelection) {
-  const model = models.find(({ id, aliases }) => id === selection.id || aliases?.includes(selection.id))
+function bindEffort(model: SDKModel | undefined, selection: ModelSelection) {
   const effort = model && cursorEffort(model, selection.params)
   if (!effort) return
   const { id, options, defaultValue, otherParams } = effort
@@ -90,7 +89,7 @@ function bindEffort(models: readonly SDKModel[], selection: ModelSelection) {
       options
     },
     modelFor(value: string): ModelSelection {
-      return { id: selection.id, params: [...otherParams, { id, value }] }
+      return { ...selection, params: [...otherParams, { id, value }] }
     }
   }
 }
@@ -162,7 +161,18 @@ export async function openCursorSession(input: {
       await lease.release()
       signal.throwIfAborted()
     }
-    return { agent, lease, effort: bindEffort(models, agent.model ?? { id: input.model }) }
+    const selection = agent.model ?? { id: input.model }
+    const model = models.find(({ id, aliases }) => id === selection.id || aliases?.includes(selection.id))
+    // Keep explicit SDK selections intact. An ID alone can omit required settings such as fast=false.
+    const defaults = model?.variants?.find((variant) => variant.isDefault)?.params
+    const defaultModel: ModelSelection | undefined =
+      !selection.params?.length && defaults?.length ? { ...selection, params: defaults } : undefined
+    return {
+      agent,
+      lease,
+      effort: bindEffort(model, defaultModel ?? selection),
+      ...(defaultModel && { defaultModel })
+    }
   }
   return signal ? readCursorResult(signal, open) : open()
 }

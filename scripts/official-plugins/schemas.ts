@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 
 import {
   catalogSchema,
+  communityExtensionSchema,
   communityFieldsSchema,
   extensionId,
   extensionSchema,
@@ -10,8 +11,7 @@ import {
   nativeEntries,
   officialFieldsSchema,
   rootSchema,
-  schemaBase,
-  workerExtensionSchema
+  schemaBase
 } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
 
@@ -30,26 +30,22 @@ const engineRangeSyntax = {
   }
 }
 
-const baseExtension = {
-  $schema: extensionId,
-  engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
-  native: { ui: nativeEntries.ui },
-  hostAccess: []
-}
-const sample = {
-  $schema: rootSchema.$id,
-  name: 'cherry.sample',
-  version: '1.0.0',
-  extensions: { [namespace]: baseExtension }
-}
-
-export function generateWorkerSchema() {
-  return JSON.stringify({ ...workerExtensionSchema, allOf: [engineRangeSyntax] }, null, 2) + '\n'
-}
-
 export function generateSchemas(community = false): Map<string, string> {
+  const sample = {
+    $schema: rootSchema.$id,
+    name: community ? 'alice.notes' : 'cherry.sample',
+    version: '1.0.0',
+    extensions: {
+      [namespace]: {
+        $schema: extensionId,
+        engines: { sdk: '^1.0.0', cherry: community ? '>=2.3.0 <3' : '>=2.2.12 <3' },
+        native: community ? { ui: nativeEntries.ui } : { server: nativeEntries.server },
+        hostAccess: []
+      }
+    }
+  }
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
-  const generatedExtension = { ...extensionSchema, allOf: [engineRangeSyntax] }
+  const generatedExtension = { ...(community ? communityExtensionSchema : extensionSchema), allOf: [engineRangeSyntax] }
   const embedded = { ...generatedExtension }
   const fields = { ...(community ? communityFieldsSchema : officialFieldsSchema) }
   delete fields.$schema
@@ -65,7 +61,7 @@ export function generateSchemas(community = false): Map<string, string> {
     ]
   }
   if (community) {
-    const example = JSON.stringify({ ...sample, name: 'alice.notes' }, null, 2) + '\n'
+    const example = JSON.stringify(sample, null, 2) + '\n'
     return new Map([
       [
         'community.schema.json',

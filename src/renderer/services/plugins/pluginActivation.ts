@@ -30,7 +30,9 @@ export type Activate = (event: string) => Promise<{
   dispose(): void
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { activate?: Activate; views?: SurfaceViews })
+export type UiModule =
+  | UiPluginModule
+  | (Manifest & { activate?: Activate; views?: SurfaceViews; usesWindowApi?: boolean })
 export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number
@@ -215,6 +217,7 @@ export function activateUiPlugin(
       })
     } else {
       if (mod.views) {
+        if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
         const { views } = mod
         store.addCleanup(() => views.dispose())
         cacheClearListeners.add(() => views.reset())

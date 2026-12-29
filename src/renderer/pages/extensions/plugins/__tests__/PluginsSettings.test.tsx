@@ -17,7 +17,6 @@ import {
   readPluginUiPersistCacheValue,
   setPluginUiPersistCacheValue
 } from '@renderer/services/plugins/pluginUiPersistCache'
-import type * as BuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
@@ -136,10 +135,6 @@ vi.mock('@renderer/ipc', () => ({
   }
 }))
 
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
-
 function renderWithSWR(ui: ReactElement, cache: Map<string, unknown> = new Map()) {
   return render(<SWRConfig value={{ provider: () => cache as any, dedupingInterval: 0 }}>{ui}</SWRConfig>)
 }
@@ -160,9 +155,6 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   })
 
   it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {
-    const { getBuiltinUiPlugins } = await vi.importActual<typeof BuiltinUiPlugins>(
-      '@renderer/services/plugins/registerBuiltinUiPlugins'
-    )
     const user = userEvent.setup()
     const item = {
       id: 'cherry.github',
@@ -186,7 +178,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     }) as typeof ipcApi.request)
 
     renderWithSWR(
-      <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
+      <CherryPluginUiHostProvider>
         <ExtensionsLayout />
       </CherryPluginUiHostProvider>
     )
