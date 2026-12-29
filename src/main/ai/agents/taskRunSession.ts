@@ -50,7 +50,7 @@ export async function openTaskRunSession(params: {
   }
 
   const bound = resolveBoundConversation(reuseBinding, agent.id, name, workspace)
-  const point = findTaskRunForkPoint(bound.id, agent.type)
+  const point = findTaskRunForkPoint(bound.id)
   if ('reason' in point) return openFreshRun(bound, reuseBinding.scheduleId, name, point.reason)
   try {
     const sessionId = await application

@@ -1,5 +1,5 @@
 export interface AttachmentWorkerTasks {
-  decode: { input: { content: Uint8Array; conservative: boolean }; result: string | null }
+  decode: { input: { content: Uint8Array; extension?: string; conservative: boolean }; result: string | null }
   allocate: { input: { bodies: readonly string[]; tokens: number }; result: number[] }
 }
 

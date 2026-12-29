@@ -10,6 +10,7 @@ import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { AgentTaskFlowKind } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionDelivery, AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -218,6 +219,7 @@ export interface OpenAgentToolFlowInput {
   title?: string
   agentId?: string
   role?: string
+  flowKind?: AgentTaskFlowKind
 }
 
 export type MessageInputFilePreview = InputFilePreview

@@ -193,7 +193,9 @@ while retaining CLI installations and per-Agent skill choices.
 - When host browser control is enabled, interactive sessions expose Cherry Studio's
   session-scoped built-in browser `automation` MCP (`LocalAgentMcpBridgeService`) over
   loopback Streamable HTTP with a per-session bearer token (or `stdioHttpMcpShim` when
-  an ACP agent lacks HTTP MCP capability). Per-agent `browserControl` (`inherit`,
+  an ACP agent lacks HTTP MCP capability). The stdio bridge copies each modern request's
+  protocol version and method into HTTP headers and includes the tool name for `tools/call`.
+  Legacy clients continue to use the version from `initialize`. Per-agent `browserControl` (`inherit`,
   `readonly`, or `disabled`, defaulting to `disabled` for custom ACP) and session mode
   (`plan` / `readOnly`) enforce read-only or disabled isolation; headless scheduled tasks
   and OpenClaw's ACP bridge (which rejects per-session `mcpServers`) omit browser

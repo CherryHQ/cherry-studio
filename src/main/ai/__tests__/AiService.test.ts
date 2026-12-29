@@ -203,10 +203,14 @@ vi.mock('../provider/listModels', async (importOriginal) => {
     listModels: (...args: unknown[]) => mockListModelsFromProvider(...args)
   }
 })
-vi.mock('@main/utils/downloadAsBase64', () => ({
-  downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
-  downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
-}))
+vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
+  const actual = await importOriginal<typeof ImageDownloadModule>()
+  return {
+    ...actual,
+    downloadImageAsBase64: (...args: unknown[]) => mockDownloadImageAsBase64(...args),
+    downloadPublicImageAsBase64: (...args: unknown[]) => mockDownloadPublicImageAsBase64(...args)
+  }
+})
 
 vi.mock('@main/data/services/MessageService', () => ({
   messageService: {
@@ -1299,6 +1303,20 @@ describe('AiService', () => {
     expect(mockApplicationGet).not.toHaveBeenCalled()
   })
 
+  it.each(['parts', 'content'])('checks only audio still present in the replayed %s', (field) => {
+    const messages = [
+      {
+        [field]: [
+          { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
+          { type: 'file', mediaType: 'audio/wav' }
+        ]
+      }
+    ]
+    expect(
+      resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
+    ).toMatchObject({ audio: true, audioMediaTypes: ['audio/wav'] })
+  })
+
   it('detects only native attachment shapes that the primary model preserves', () => {
     const primarySupport = { image: true, pdf: true, audio: false, video: true }
     const messages = [
@@ -1881,6 +1899,76 @@ describe('AiService', () => {
         data: `data:image/png;base64,${base64}`,
         cleanupPolicy: 'delete_when_unreferenced'
       })
+    })
+
+    it('retries HTTP 404 generated image downloads without re-requesting image generation', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce({ status: 404 })
+          .mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl })
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        await expect(pending).resolves.toEqual({ files: [fileEntry] })
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(3)
+        expect(createInternalEntry).toHaveBeenCalledWith({
+          source: 'base64',
+          data: `data:image/png;base64,${base64}`,
+          cleanupPolicy: 'delete_when_unreferenced'
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('surfaces HTTP 404 after exhausting generated image download retries', async () => {
+      vi.useFakeTimers()
+      try {
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValue({ status: 404 })
+
+        const pending = generate({ url: cdnUrl })
+        const rejection = expect(pending).rejects.toMatchObject({
+          message: expect.stringMatching(/mfile\.z\.ai, HTTP 404/)
+        })
+        await vi.advanceTimersByTimeAsync(20_000)
+
+        await rejection
+        expect(mockNetFetch).toHaveBeenCalledTimes(1)
+        expect(mockNetRequest).toHaveBeenCalledTimes(6)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('cancels a pending 404 image download retry when the request is aborted', async () => {
+      vi.useFakeTimers()
+      try {
+        const controller = new AbortController()
+        const cdnUrl = 'https://mfile.z.ai/generated-image.png'
+        respondToDownload.mockReturnValueOnce({ status: 404 }).mockReturnValueOnce(imageResponse)
+
+        const pending = generate({ url: cdnUrl }, { signal: controller.signal })
+        const rejection = expect(pending).rejects.toHaveProperty(
+          'message',
+          expect.not.stringContaining(t('paintings.image_download_failed'))
+        )
+        await vi.advanceTimersByTimeAsync(0)
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+
+        controller.abort()
+        await rejection
+        expect(mockNetRequest).toHaveBeenCalledTimes(1)
+        expect(createInternalEntry).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
@@ -2705,6 +2793,41 @@ describe('AiService', () => {
         { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: source } }] }
       ])
       expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it.each([
+      ['upscale', [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }]],
+      ['edit', [{ text: 'a banana' }, { inlineData: { mimeType: 'image/png', data: pngBase64 } }]]
+    ] as const)('sends the Vertex %s request through the image adapter', async (mode, expectedParts) => {
+      const server = await startAimockServer({
+        wireTap: () =>
+          Response.json({
+            candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+          })
+      })
+      onTestFinished(() => server.close())
+      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      mockGenerateImage.mockImplementation(core.generateImage)
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
+      resolveTransport.mockResolvedValue({
+        sdkConfig: {
+          providerId: 'google-vertex',
+          providerOptionsKey: 'vertex',
+          providerSettings: { apiKey: 'test-key', baseURL: server.url, fetch: globalThis.fetch },
+          modelId: 'gemini-nano-banana-3'
+        }
+      })
+
+      await expect(
+        generate({ mode, inputImages: [dataUrl], paramValues: { aspectRatio: '16:9', imageResolution: '2K' } })
+      ).resolves.toEqual({ files: [fileEntry] })
+
+      expect(server.wireRequests).toHaveLength(1)
+      expect(server.wireRequests[0].method).toBe('POST')
+      expect(server.wireRequests[0].body.contents).toEqual([{ role: 'user', parts: expectedParts }])
+      expect((server.wireRequests[0].body.generationConfig as Record<string, unknown>).imageConfig).toEqual(
+        mode === 'upscale' ? { imageSize: '2K', task: 'UPSCALE' } : { aspectRatio: '16:9', imageSize: '2K' }
+      )
     })
 
     it.each([

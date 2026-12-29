@@ -23,9 +23,6 @@ import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 
 vi.unmock('@data/CacheService')
 vi.unmock('@data/hooks/useCache')
-vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
-  getBuiltinUiPlugins: vi.fn(() => [])
-}))
 
 function installHostApiMocks(): {
   broadcastSync: ReturnType<typeof vi.fn>

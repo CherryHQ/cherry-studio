@@ -3,6 +3,7 @@ import http from 'node:http'
 import { createInterface } from 'node:readline'
 
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -302,6 +303,31 @@ describe('LocalAgentMcpBridgeService', () => {
         })
       ).status
     ).toBe(401)
+  })
+
+  it.each(['auto', 'pinned'])('supports %s modern MCP negotiation through the ACP stdio shim', async (mode) => {
+    const lease = await bridge.issueBrowserLease({ sessionId: 'session-1', agentId: 'agent-1' })
+    const { command, args, env } = buildStdioHttpMcpShimConfig(lease.url, lease.token)
+    const client = new Client(
+      { name: 'acp-test', version: '1.0.0' },
+      { versionNegotiation: { mode: mode === 'auto' ? 'auto' : { pin: '2026-07-28' } } }
+    )
+    try {
+      await client.connect(
+        new StdioClientTransport({
+          command,
+          args,
+          env: Object.fromEntries(env.map(({ name, value }) => [name, value]))
+        })
+      )
+      expect(client.getNegotiatedProtocolVersion()).toBe('2026-07-28')
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['js', 'reset'])
+      const result = await client.callTool({ name: 'js', arguments: { code: 'via-shim' } })
+      expect(result.content).toEqual([{ type: 'text', text: 'ran:via-shim' }])
+    } finally {
+      await client.close()
+      await lease.dispose()
+    }
   })
 
   it('relays MCP JSON-RPC through stdioHttpMcpShim without exposing tokens in argv', async () => {

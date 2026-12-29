@@ -137,6 +137,8 @@ describe('chatDraftCache', () => {
       modelMultiSelectMode: false
     }
     expect(hasChatDraftContent(emptyDraft)).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: ' ' })).toBe(false)
+    expect(hasChatDraftContent({ ...emptyDraft, text: '  \n\t ' })).toBe(false)
     expect(hasChatDraftContent({ ...emptyDraft, text: 'draft' })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, tokens: [quoteToken] })).toBe(true)
     expect(hasChatDraftContent({ ...emptyDraft, files: [file] })).toBe(true)
@@ -169,5 +171,23 @@ describe('chatDraftCache', () => {
     expect(isSameChatDraftCache(base, { ...base, files: [{ ...file, fileTokenSourceId: 'source-2' }] })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, modelMultiSelectMode: true })).toBe(false)
     expect(isSameChatDraftCache(base, { ...base, knowledgeBaseIds: [] })).toBe(false)
+  })
+
+  it('normalizes whitespace-only drafts while preserving token/file separators and prose spacing', () => {
+    const emptyDraft = readChatDraftCache('topic-a')
+    writeChatDraftCache('topic-a', { ...emptyDraft, text: '   ' })
+    expect(readChatDraftCache('topic-a').text).toBe('')
+
+    cacheService.set('chat.composer_draft.topic-legacy', { ...emptyDraft, text: ' ' })
+    expect(readChatDraftCache('topic-legacy').text).toBe('')
+
+    writeChatDraftCache('topic-token', { ...emptyDraft, text: ' ', tokens: [fileToken] })
+    expect(readChatDraftCache('topic-token').text).toBe(' ')
+
+    writeChatDraftCache('topic-file', { ...emptyDraft, text: ' ', files: [file] })
+    expect(readChatDraftCache('topic-file').text).toBe(' ')
+
+    writeChatDraftCache('topic-prose', { ...emptyDraft, text: '  code  ' })
+    expect(readChatDraftCache('topic-prose').text).toBe('  code  ')
   })
 })

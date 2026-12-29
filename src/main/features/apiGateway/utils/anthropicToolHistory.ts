@@ -28,6 +28,10 @@ interface SeenBlock<T> {
   location: AnthropicToolBlockLocation
 }
 
+export function hasToolId(id: unknown): id is string {
+  return typeof id === 'string' && id.trim().length > 0
+}
+
 export function normalizeAnthropicToolHistory(messages: MessageParam[]): AnthropicToolHistoryNormalizationResult {
   const seenToolUses = new Map<string, SeenBlock<ToolUseBlockParam>>()
   const seenToolResults = new Map<string, SeenBlock<ToolResultBlockParam>>()
@@ -51,6 +55,7 @@ export function normalizeAnthropicToolHistory(messages: MessageParam[]): Anthrop
       const duplicateLocation = { messageIndex, contentIndex }
 
       if (block.type === 'tool_use') {
+        if (!hasToolId(block.id)) continue
         const first = seenToolUses.get(block.id)
         if (!first) {
           seenToolUses.set(block.id, { block, location: duplicateLocation })
@@ -78,6 +83,7 @@ export function normalizeAnthropicToolHistory(messages: MessageParam[]): Anthrop
         markDuplicate(messageIndex, contentIndex)
         duplicateToolUseCount += 1
       } else if (block.type === 'tool_result') {
+        if (!hasToolId(block.tool_use_id)) continue
         const first = seenToolResults.get(block.tool_use_id)
         if (!first) {
           seenToolResults.set(block.tool_use_id, { block, location: duplicateLocation })
