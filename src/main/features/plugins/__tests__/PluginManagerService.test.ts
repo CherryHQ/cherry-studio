@@ -425,7 +425,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
         import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
-        export default defineServerPlugin({id:'cherry.github',version:'1.0.0',hooks:[{id:agentContextProviderHook.id,onError:'pass'}],
+        export default defineServerPlugin({id:'cherry.github',version:'1.0.0',
           setup(ctx) {
             ctx.hooks.tap(agentContextProviderHook, async ({workspacePath})=>({id:'rep',content:workspacePath}))
           }

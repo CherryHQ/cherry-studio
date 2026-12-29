@@ -201,11 +201,7 @@ export class PluginRegistryService extends BaseService {
 
   private reserve(mod: ServerPluginModule) {
     assertValidPluginId(mod.id)
-    if (
-      !isDefinedServerPlugin(mod) ||
-      ((mod.setup || mod.hooks?.length) && mod.execution !== 'trusted-worker') ||
-      mod.hooks?.some((hook) => !hook.id || (hook.onError !== 'pass' && hook.onError !== 'deny'))
-    ) {
+    if (!isDefinedServerPlugin(mod) || (mod.setup && mod.execution !== 'trusted-worker')) {
       throw new PluginError(PluginErrorCode.PERMISSION_DENIED, `Invalid server execution declaration for "${mod.id}"`)
     }
     if (this.plugins.has(mod.id)) {
@@ -940,35 +936,26 @@ export class PluginRegistryService extends BaseService {
         }
       },
       hooks: {
-        tap: (token, handler) => {
+        tap: (token, handler, options) => {
           if (isStale()) return toDisposable(() => {})
-          const declaration = record.module.hooks?.find((hook) => hook.id === token.id)
+          const { id } = token
           const access = record.access
-          if (!declaration || access?.hook(token.id) === 'undeclared')
+          if (access?.hook(id) === 'undeclared')
             throw new PluginError(
               PluginErrorCode.PERMISSION_DENIED,
-              `Plugin "${pluginId}" did not declare hook "${token.id}"`
+              `Plugin "${pluginId}" did not declare hook "${id}"`
             )
           const guarded: typeof handler = async (input, call) => {
-            if (isStale() || session.lifetime.signal.aborted || access?.hook(token.id) !== 'allowed')
+            if (isStale() || session.lifetime.signal.aborted || access?.hook(id) !== 'allowed')
               throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook not granted')
             const end = beginOperation(session)
             try {
-              const output = await handler(input, call)
-              if (access.hook(token.id) !== 'allowed')
-                throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook revoked')
-              return output
+              return await handler(input, call)
             } finally {
               end()
             }
           }
-          const disposable = this.hooks.tap(
-            pluginId,
-            generation,
-            token,
-            access ? guarded : handler,
-            declaration.onError
-          )
+          const disposable = this.hooks.tap(pluginId, generation, token, access ? guarded : handler, options?.onError)
           return session.store.add(disposable)
         }
       },

@@ -32,10 +32,6 @@ import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktre
 export default defineServerPlugin({
   id: manifest.name,
   version: manifest.version,
-  hooks: [agentContextProviderHook, agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({
-    id,
-    onError: 'pass'
-  })),
   setup(ctx) {
     const getSettings = () => readVcsSettings(ctx.storage)
     const git = createGit(ctx.system, process.platform, {

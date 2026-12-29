@@ -261,7 +261,6 @@ describe('PluginRegistryService', () => {
     let context!: ServerPluginContext
     const mod = defineServerPlugin({
       id,
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       setup(ctx) {
         context = ctx
         ctx.hooks.tap(demoContextHook, async () => ({ id, content: 'ok' }))
@@ -455,12 +454,13 @@ describe('PluginRegistryService', () => {
     expect((await service.registerPlugin(defineServerPlugin({ id }))).runtimeState).toBe('active')
   })
 
-  it('rejects undeclared hook taps and names the plugin if a declared hook fails closed', async () => {
+  it('allows a tap without a duplicate declaration and respects its error policy', async () => {
     const id = 'fixture.restricted'
+    const fail = async () => {
+      throw new Error('failed')
+    }
     const setup = (ctx: ServerPluginContext) => {
-      ctx.hooks.tap(demoContextHook, async () => {
-        throw new Error('failed')
-      })
+      ctx.hooks.tap(demoContextHook, fail)
     }
     await expect(service.registerPlugin(defineServerPlugin({ id, execution: 'data', setup }))).rejects.toMatchObject({
       code: 'PERMISSION_DENIED'
@@ -471,17 +471,69 @@ describe('PluginRegistryService', () => {
     await expect(service.registerPlugin({ id, execution: 'data' }, { activate: false })).rejects.toMatchObject({
       code: 'PERMISSION_DENIED'
     })
-    const faulted = await service.registerPlugin(defineServerPlugin({ id, setup }))
-    expect(faulted.runtimeState).toBe('faulted')
-    expect(faulted.lastError).toContain('did not declare hook')
+    expect((await service.registerPlugin(defineServerPlugin({ id, setup }))).runtimeState).toBe('active')
+    await expect(service.collect(demoContextHook, { target: 'workspace' })).resolves.toEqual([])
     await service.registerPlugin(
       defineServerPlugin({
-        id: 'fixture.declared',
-        hooks: [{ id: demoContextHook.id, onError: 'deny' }],
-        setup
+        id: 'fixture.strict',
+        setup(ctx) {
+          ctx.hooks.tap(demoContextHook, fail, { onError: 'deny' })
+        }
       })
     )
-    await expect(service.collect(demoContextHook, { target: 'workspace' })).rejects.toThrow('fixture.declared')
+    await expect(service.collect(demoContextHook, { target: 'workspace' })).rejects.toThrow('fixture.strict')
+  })
+
+  it.each([
+    ['', 'pass'],
+    ['  ', 'deny'],
+    ['fixture.context', 'ignore']
+  ])('rejects invalid hook registrations before publication (%s, %s)', async (key, mode) => {
+    const mod = defineServerPlugin({
+      id: 'cherry.invalid',
+      setup(ctx) {
+        ctx.hooks.tap(demoContextHook, async () => ({ id: 'test', content: 'hidden' }))
+        ctx.hooks.tap(defineCollectorHook(key), async () => null, { onError: mode as 'pass' })
+      }
+    })
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(/Invalid hook/)
+    expect(await service.collect(demoContextHook, { target: 'test' })).toEqual([])
+  })
+
+  it('discards a protected hook result if its grant is revoked while the handler runs', async () => {
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const handler = vi.fn(async () => {
+      entered.resolve()
+      await gate.promise
+      return { id: 'test', content: 'private' }
+    })
+    let allowed = true
+    const staged = await service.preparePlugin(
+      defineServerPlugin({
+        id: 'cherry.review',
+        setup(ctx) {
+          ctx.hooks.tap(demoContextHook, handler)
+        }
+      }),
+      1,
+      new AbortController().signal,
+      undefined,
+      undefined,
+      { allows: () => allowed, hook: () => (allowed ? 'allowed' : 'denied') }
+    )
+    staged.publish()
+    const pending = service.collect(demoContextHook, { target: 'workspace' })
+    await entered.promise
+    allowed = false
+    gate.resolve()
+    await expect(pending).resolves.toEqual([])
+    expect(await service.collect(demoContextHook, { target: 'workspace' })).toEqual([])
+    expect(handler).toHaveBeenCalledOnce()
+    allowed = true
+    await staged.dispose()
+    expect(await service.collect(demoContextHook, { target: 'workspace' })).toEqual([])
+    expect(handler).toHaveBeenCalledOnce()
   })
 
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
@@ -494,7 +546,6 @@ describe('PluginRegistryService', () => {
     const onDisposeSpy = vi.fn()
 
     const plugin = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.alpha',
       version: '1.0.0',
       setup(ctx) {
@@ -930,7 +981,6 @@ describe('PluginRegistryService', () => {
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
     const broken = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.broken',
       setup(ctx) {
         ctx.hooks.tap(demoContextHook, async () => ({ id: 'leak', content: 'should-not-remain' }))
@@ -991,7 +1041,6 @@ describe('PluginRegistryService', () => {
     let activationSeq = 0
 
     const racePlugin = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.deferred',
       async setup(ctx) {
         const seq = ++activationSeq

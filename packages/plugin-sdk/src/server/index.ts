@@ -262,7 +262,8 @@ export interface ServerPluginContext {
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
       token: HookToken<TInput, TOutput, TMode>,
-      handler: HookHandler<TInput, TOutput>
+      handler: HookHandler<TInput, TOutput>,
+      options?: { readonly onError?: HookOnErrorMode }
     ): Disposable
   }
   registerSurfaces(provider: SurfaceProvider): void
@@ -274,7 +275,6 @@ export interface ServerPluginContext {
 
 export interface ServerPluginModule {
   readonly execution?: ExecutionProfile
-  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (
