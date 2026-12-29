@@ -119,6 +119,102 @@ describe('searchWithCursor', () => {
     ])
   })
 
+  it.each([
+    {
+      name: 'unclosed fence',
+      id: 'raw-unclosed-fence',
+      searchableText: '```jsx\n<MCV_UnclosedCheckout />',
+      q: 'MCV_UnclosedCheckout'
+    },
+    {
+      name: 'bare JSX tag',
+      id: 'raw-bare-tag',
+      searchableText: 'Render <MCV_RawCheckout /> in checkout.',
+      q: 'MCV_RawCheckout'
+    }
+  ])('retains a candidate when $name only matches raw searchableText', ({ id, searchableText, q }) => {
+    const buildSnippet = vi.fn(() => 'snippet from raw row')
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q,
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [{ id, createdAt: 100, searchableText }] : []),
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet,
+      mapRow: (row, { snippet }) => ({
+        item: { id: row.id, createdAt: row.createdAt, snippet },
+        sort: { createdAt: row.createdAt, id: row.id }
+      })
+    })
+
+    expect(buildSnippet).toHaveBeenCalledWith(searchableText, [q], 'substring')
+    expect(result.items).toEqual([{ id, createdAt: 100, snippet: 'snippet from raw row' }])
+  })
+
+  it.each([
+    {
+      name: 'quoted fence',
+      id: 'quoted-fence',
+      searchableText: '> ```jsx\n> <MCV_QuotedCheckout />\n> ```',
+      q: 'MCV_QuotedCheckout',
+      expectedSnippet: '<MCV_QuotedCheckout />'
+    },
+    {
+      name: 'long closing fence',
+      id: 'long-closing-fence',
+      searchableText: '```jsx\n<MCV_LongFenceCheckout />\n````',
+      q: 'MCV_LongFenceCheckout',
+      expectedSnippet: '<MCV_LongFenceCheckout />'
+    }
+  ])('returns $name matches with a snippet containing the identifier', ({ id, searchableText, q, expectedSnippet }) => {
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q,
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [{ id, createdAt: 100, searchableText }] : []),
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (row, { snippet }) => ({
+        item: { id: row.id, createdAt: row.createdAt, snippet },
+        sort: { createdAt: row.createdAt, id: row.id }
+      })
+    })
+
+    expect(result.items).toMatchObject([{ id, snippet: expect.stringContaining(expectedSnippet) }])
+  })
+
+  it('retains a candidate when one term matches stripped text and another matches only raw text', () => {
+    const searchableText = 'Save 50`%` off today. <MCV_RawCheckout />'
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '50% MCV_RawCheckout',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [{ id: 'mixed-match', createdAt: 100, searchableText }] : []),
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (row, { snippet }) => ({
+        item: { id: row.id, createdAt: row.createdAt, snippet },
+        sort: { createdAt: row.createdAt, id: row.id }
+      })
+    })
+
+    expect(result.items.map((item) => item.id)).toEqual(['mixed-match'])
+  })
+
+  it('filters out a candidate when neither raw nor stripped text matches every term', () => {
+    const searchableText = 'Render <OtherComponent /> and Save 50`%` off today.'
+    const result = searchWithCursor<TestSearchRow, TestSearchItem>({
+      q: '50% MCV_RawCheckout',
+      cursorConfig: { fieldMessage: 'invalid cursor', errorMessage: 'Invalid cursor' },
+      fetchRows: ({ offset }) => (offset === 0 ? [{ id: 'non-match', createdAt: 100, searchableText }] : []),
+      getSearchableText: (row) => row.searchableText,
+      buildSnippet: buildSearchSnippet,
+      mapRow: (row, { snippet }) => ({
+        item: { id: row.id, createdAt: row.createdAt, snippet },
+        sort: { createdAt: row.createdAt, id: row.id }
+      })
+    })
+
+    expect(result.items).toEqual([])
+  })
+
   it('rejects an empty raw cursor before fetching rows', async () => {
     const fetchRows = vi.fn(() => [])
 
