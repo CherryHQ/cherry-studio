@@ -25,7 +25,12 @@ import type { Provider } from '@shared/data/types/provider'
 import { createContextHandoffPart } from '@shared/data/types/uiParts'
 
 import { applyNativeSubmissionResult, prepareNativeSubmission } from '../nativeSubmission'
-import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory, resolveHandoffTokenBudget } from '../sessionHistory'
+import {
+  DEFAULT_HANDOFF_MAX_TOKENS,
+  readHistoryForDirective,
+  readSessionHistory,
+  resolveHandoffTokenBudget
+} from '../sessionHistory'
 
 const dbh = setupTestDatabase()
 let head: string
@@ -263,7 +268,7 @@ it('reuses persisted text excerpts without cutting their line boundaries a secon
   expect(content).not.toContain('unavailable.txt')
 })
 
-it('keeps history available after warming a fresh native identity and stops rebuilding after native input', async () => {
+it('keeps history available after warming a fresh native identity and stops rebuilding after native admission', async () => {
   const context = prepareDurableBranch('session', head)
   contexts.bindContext(context.id, 'durable-thread-1')
   const current = save('user', [{ type: 'text', text: 'Continue' }])
@@ -275,6 +280,11 @@ it('keeps history available after warming a fresh native identity and stops rebu
   })
   expect(draft.text).toContain('Mango recorded')
   expect(messages.getSessionMessage('session', current.id).data.parts).toEqual([{ type: 'text', text: 'Continue' }])
+  applyNativeSubmissionResult('session', context.id, {
+    status: 'acknowledged',
+    inputId: draft.inputId,
+    facts: []
+  })
   const next = save('user', [{ type: 'text', text: 'Follow up' }])
   expect(await readSessionHistory('session', next.id, context.id)).toBeUndefined()
 })
@@ -310,8 +320,15 @@ it('does not accept a caller-authored local-command marker as evidence of non-mo
       data: MessageDataSchema.parse({ parts: [{ type: 'text', text: 'Real input' }], locallyHandled: true })
     }
   })
+  expect(messages.getSessionMessage('session', current.id).data).not.toHaveProperty('locallyHandled')
   const context = prepareDurableBranch('session', head)
-  prepareNativeSubmission('session', current.id, context.id)
+  contexts.bindContext(context.id, 'durable-thread-2')
+  const draft = prepareNativeSubmission('session', current.id, context.id)
+  applyNativeSubmissionResult('session', context.id, {
+    status: 'acknowledged',
+    inputId: draft.inputId,
+    facts: []
+  })
   const next = save('user', [{ type: 'text', text: 'Follow up' }])
   expect(await readSessionHistory('session', next.id, context.id)).toBeUndefined()
 })
@@ -495,8 +512,7 @@ it('does not replay product history into a fresh Pi Durable branch whose only in
   expect(ctx.projectionState).toBeNull()
 
   const sessionId = 'fresh-goal-session'
-  // Visible unbound product rows (no context binding, so hasContextModelInput stays false) reproduce
-  // the stale full-history replay that previously followed auto-compaction.
+  // Visible unbound product rows reproduce the stale full-history replay that previously followed auto-compaction.
   messages.saveMessage({
     sessionId,
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Earlier imported question' }] } }
@@ -511,7 +527,7 @@ it('does not replay product history into a fresh Pi Durable branch whose only in
   })
 
   // Goal Mode starts with a locally-handled /goal command bound to this fresh context, then native
-  // assistant rounds owned by ctx.id; no ordinary user row binds to ctx, so hasContextModelInput is false.
+  // assistant rounds owned by ctx.id with no ordinary user row bound to ctx.
   const goalCmd = messages.saveMessage({
     sessionId,
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: '/goal Ship the fix' }] } }
@@ -540,7 +556,7 @@ it('does not replay product history into a fresh Pi Durable branch whose only in
       data: { parts: [{ type: 'text', text: 'Completed goal round 1.' }] }
     }
   })
-  expect(messages.hasContextModelInput(sessionId, ctx.id)).toBe(false)
+  expect(contexts.context(ctx.id).handoffStatus).toBe('none')
 
   // A following slash command or ordinary user prompt must not serialize visible product history into N.
   expect(await readSessionHistory(sessionId, goalReply.id, ctx.id, true)).toBeUndefined()
@@ -549,6 +565,30 @@ it('does not replay product history into a fresh Pi Durable branch whose only in
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
   })
   expect(await readSessionHistory(sessionId, followup.id, ctx.id)).toBeUndefined()
+})
+
+it('serializes purely from HistoryDirective in readHistoryForDirective without re-gating on context state', async () => {
+  const current = save('user', [{ type: 'text', text: 'Next turn' }])
+  expect(await readHistoryForDirective('session', current.id, { kind: 'none' })).toBeUndefined()
+
+  const full = await readHistoryForDirective('session', current.id, {
+    kind: 'full',
+    cutoffMessageId: head as never,
+    maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+  })
+  expect(full?.[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Mango recorded') })
+
+  const afterHead = save('assistant', [{ type: 'text', text: 'Post-cutoff reply' }])
+  const clamped = await readHistoryForDirective(
+    'session',
+    afterHead.id,
+    { kind: 'full', cutoffMessageId: head as never, maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
+    undefined,
+    true
+  )
+  const clampedText = clamped?.[0].type === 'text' ? clamped[0].text : ''
+  expect(clampedText).toContain('Mango recorded')
+  expect(clampedText).not.toContain('Post-cutoff reply')
 })
 
 it('omits UI-only fork markers and error metadata from reference history', async () => {

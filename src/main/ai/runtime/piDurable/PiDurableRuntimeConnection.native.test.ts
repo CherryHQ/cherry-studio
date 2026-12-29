@@ -3364,7 +3364,7 @@ describe('desktop Pi Durable connection', () => {
       expect(script.calls).toHaveLength(0)
       expect(text(first.events)).not.toBe('')
       expect(messages.hasContextInput(input.sessionId, first.connection.contextId!)).toBe(true)
-      expect(messages.hasContextModelInput(input.sessionId, first.connection.contextId!)).toBe(false)
+      expect(contexts.context(first.connection.contextId!).handoffStatus).toBe('delivered')
       const notice = messages.saveMessage({
         sessionId: input.sessionId,
         nativeContextId: first.connection.contextId,

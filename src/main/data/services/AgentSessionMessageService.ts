@@ -1126,25 +1126,6 @@ export class AgentSessionMessageService {
       .get()
   }
 
-  hasContextModelInput(sessionId: string, contextId: string): boolean {
-    return Boolean(
-      application
-        .get('DbService')
-        .getDb()
-        .select({ id: sessionMessagesTable.id })
-        .from(sessionMessagesTable)
-        .where(
-          and(
-            eq(sessionMessagesTable.sessionId, sessionId),
-            eq(sessionMessagesTable.inputContextId, contextId),
-            sql`coalesce(json_extract(${sessionMessagesTable.data}, '$.locallyHandled'), 0) = 0`
-          )
-        )
-        .limit(1)
-        .get()
-    )
-  }
-
   markInputLocallyHandledTx(tx: DbOrTx, sessionId: string, messageId: string, contextId: string): void {
     tx.update(sessionMessagesTable)
       .set({ data: sql`json_set(${sessionMessagesTable.data}, '$.locallyHandled', json('true'))` })

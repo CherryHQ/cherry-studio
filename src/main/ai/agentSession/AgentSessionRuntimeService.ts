@@ -256,11 +256,15 @@ import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import {
   readHistoryForDirective,
-  readSessionHistory,
   type ReadSessionHistoryNativeUsage,
   type ReadSessionHistoryTargetModel
 } from './sessionHistory'
-import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from './sessionTransition'
+import {
+  previewSessionTransition,
+  resolvePendingSeedDirective,
+  resolveTargetAgentRuntime,
+  resolveTurnHandover
+} from './sessionTransition'
 import { isLiveRuntimeKind } from './threadOwnership'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
@@ -5815,15 +5819,8 @@ export class AgentSessionRuntimeService extends BaseService {
         ? { ...(targetModel && { targetModel }), ...(nativeUsage && { nativeUsage }) }
         : undefined
 
-    const context = resolvedHandover
-      ? await readHistoryForDirective(
-          entry.sessionId,
-          turn.userMessage.id,
-          resolvedHandover.history,
-          connection.contextId,
-          historyOptions
-        )
-      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId, false, historyOptions)
+    const directive = resolvedHandover?.history ?? resolvePendingSeedDirective(db, connection.contextId)
+    const context = await readHistoryForDirective(entry.sessionId, turn.userMessage.id, directive, historyOptions)
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||

@@ -34,7 +34,8 @@ import {
   normalizeCompactionContentFilterError
 } from '@main/ai/agentSession/nativeSubmission'
 import { saveMessageWithDeferredToolMedia } from '@main/ai/agentSession/persistence/AgentSessionMessageWriter'
-import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { readHistoryForDirective } from '@main/ai/agentSession/sessionHistory'
+import { resolvePendingSeedDirective } from '@main/ai/agentSession/sessionTransition'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -310,18 +311,22 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 .endpointType
             }
           : undefined
-      const context = await readSessionHistory(
-        this.input.sessionId,
-        branchHead,
-        this.context?.id,
-        true,
-        targetModel ? { targetModel, allowRemoteCount: false } : { allowRemoteCount: false }
-      )
+      const directive = resolvePendingSeedDirective(application.get('DbService').getDb(), this.context?.id)
+      const context =
+        directive.kind === 'none'
+          ? undefined
+          : await readHistoryForDirective(
+              this.input.sessionId,
+              branchHead,
+              directive,
+              targetModel ? { targetModel, allowRemoteCount: false } : { allowRemoteCount: false },
+              true
+            )
       if (context?.length && this.context) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
         const text = buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
         await handle.durable.seedReference(this.context.id, text)
-        contexts.deliverHandoff(this.context.id)
+        this.context = contexts.deliverHandoff(this.context.id)
       }
       const notice = await handle.durable.executeCommand({ name, args, inputId: runtimeId(requestId) })
       return { severity: notice.level, title: notice.text }
@@ -844,7 +849,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         } else {
           const seeded = await handle.durable.seedReference(contextId, contextText)
           if (seeded === 'history-exists') receipt = { handoffSuppressed: true }
-          contexts.deliverHandoff(contextId)
+          this.context = contexts.deliverHandoff(contextId)
         }
       }
       const draft = prepareNativeSubmission(this.input.sessionId, input.message.id, this.context!.id, {

@@ -7,7 +7,12 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService, type BranchContextRow } from '@data/services/AgentSessionContextService'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@data/services/agentSessionForkContract'
-import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import {
+  ensureAgentSessionRootTx,
+  getAgentSessionHead,
+  readAgentSessionPath
+} from '@data/services/agentSessionMessageTree'
+import { matchImportedToolText } from '@data/services/importedHistoryText'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
 declare const idKind: unique symbol
@@ -421,6 +426,20 @@ function matchesTargetRuntime(context: HarnessContext, target: ExecutionPlanTarg
   return true
 }
 
+/** Detect imported tool-only transcripts (`system` rows with provenance) after the latest `/clear`. */
+export function hasImportedToolHistoryTx(tx: DbOrTx, sessionId: string, branchHeadId: string): boolean {
+  const path = readAgentSessionPath(tx, sessionId, branchHeadId)
+  const boundary = path.findLastIndex((row) => row.data.parts?.some((part) => part.type === 'data-clear'))
+  return path
+    .slice(boundary + 1)
+    .some(
+      (row) =>
+        row.role === 'system' &&
+        Boolean(row.provenance) &&
+        Boolean(row.data.parts?.some((part) => part.type === 'text' && matchImportedToolText(part.text)))
+    )
+}
+
 /** Plan reuse, resume-with-delta, or fresh-context handoff for the target agent runtime. */
 export function planSessionTransitionTx(
   tx: DbOrTx,
@@ -483,7 +502,9 @@ export function planSessionTransitionTx(
             [executionPlanProof]: true,
             kind: 'create_fresh',
             target,
-            handoffCutoffMessageId: null,
+            handoffCutoffMessageId: hasImportedToolHistoryTx(tx, sessionId, preTurnBranchHead)
+              ? preTurnBranchHead
+              : null,
             supersedesPriorSessionContexts: false
           }
   } else if (
@@ -564,9 +585,10 @@ export function resolveBranchContextAllocationTx(
   if (existing) {
     if (existing.id === options?.replaceContextId) {
       detached = agentSessionContextService.detachBranchTx(tx, existing.id)
+      const hasHistory = view.hasVisibleHistory || hasImportedToolHistoryTx(tx, sessionId, view.settledHead)
       return {
         kind: 'create_fresh',
-        cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+        cutoffMessageId: hasHistory ? view.settledHead : null,
         preTurnBranchHead: view.settledHead,
         hasVisibleHistory: view.hasVisibleHistory,
         branchContext: view.branchContext,
@@ -588,9 +610,10 @@ export function resolveBranchContextAllocationTx(
     transition.plan.context.id === options?.replaceContextId
   ) {
     detached = agentSessionContextService.detachBranchTx(tx, options.replaceContextId)
+    const hasHistory = view.hasVisibleHistory || hasImportedToolHistoryTx(tx, sessionId, view.settledHead)
     return {
       kind: 'create_fresh',
-      cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+      cutoffMessageId: hasHistory ? view.settledHead : null,
       preTurnBranchHead: view.settledHead,
       hasVisibleHistory: view.hasVisibleHistory,
       ...(view.branchContext ? { branchContext: view.branchContext } : {}),
