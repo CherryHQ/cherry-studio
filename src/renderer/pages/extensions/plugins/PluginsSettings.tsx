@@ -106,7 +106,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-4 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain [color-scheme:light] dark:[color-scheme:dark]"
               />
             ) : (
               <PluginIcon

@@ -631,6 +631,13 @@ describe('classifyErrorCategory server failures', () => {
     expect(classifyErrorCategory({ status })).toBe('server')
   })
 
+  it.each([
+    '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.',
+    JSON.stringify({ code: 'server_busy', message: 'Please try again later.' })
+  ])('maps statusless busy-server wording to server: %s', (text) => {
+    expect(classifyErrorCategory({ text })).toBe('server')
+  })
+
   it.each(['unauthorized', 'insufficient_balance', 'too many requests', 'model_not_found'])(
     'maps HTTP 503 with a "%s" message to server',
     (text) => {
@@ -1375,5 +1382,11 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
         status: 400
       })
     ).toBe('content')
+  })
+})
+
+describe('classifyErrorCategory refusal finish reason', () => {
+  it.each(['refusal', 'REFUSAL'])('classifies finishReason %j as content', (finishReason) => {
+    expect(classifyErrorCategory({ finishReason })).toBe('content')
   })
 })

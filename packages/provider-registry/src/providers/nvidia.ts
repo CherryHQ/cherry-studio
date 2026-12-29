@@ -31,6 +31,11 @@ const chatContract = (support: ReasoningSupport, wire: ReasoningWireProfile) => 
 const zeroPrice = { currency: 'USD', perMillionTokens: 0 } as const
 const FREE_PRICING = { input: zeroPrice, output: zeroPrice }
 
+// This app's openai-chat transport cannot deliver video parts to this host
+// (see nativeFileSupport: openai-chat supports audio, not video), so every
+// offer whose base model claims video input strips it below. Creator-
+// intrinsic video capability stays on the base models for other providers.
+
 export default openaiCompatible({
   id: 'nvidia',
   name: 'nvidia',
@@ -71,16 +76,49 @@ export default openaiCompatible({
       modelId: 'nemotron-3-nano-omni-30b-a3b',
       apiModelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
       pricing: FREE_PRICING,
-      reasoningContracts: chatContract(nemotronOmniSupport, nemotronOmniWire)
+      reasoningContracts: chatContract(nemotronOmniSupport, nemotronOmniWire),
+      // Base input is text/image/video/audio; only video is undeliverable here.
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image', 'audio']
     },
-    { modelId: 'minimax-m3-1-flash', apiModelId: 'minimaxai/minimax-m3.1-flash', pricing: FREE_PRICING },
-    { modelId: 'kimi-k3-1-pro', apiModelId: 'moonshotai/kimi-k3.1-pro', pricing: FREE_PRICING },
+    {
+      modelId: 'minimax-m3-1-flash',
+      apiModelId: 'minimaxai/minimax-m3.1-flash',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
+    {
+      modelId: 'kimi-k3-1-pro',
+      apiModelId: 'moonshotai/kimi-k3.1-pro',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
     { modelId: 'gemma-3-12b-it', apiModelId: 'google/gemma-3-12b-it', pricing: FREE_PRICING },
     { modelId: 'gemma-3-4b-it', apiModelId: 'google/gemma-3-4b-it', pricing: FREE_PRICING },
-    { modelId: 'qwen4-35b-a3b', apiModelId: 'qwen/qwen4-35b-a3b', pricing: FREE_PRICING },
-    { modelId: 'glm-5-3-flash', apiModelId: 'z-ai/glm-5.3-flash', pricing: FREE_PRICING },
+    {
+      modelId: 'qwen4-35b-a3b',
+      apiModelId: 'qwen/qwen4-35b-a3b',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
+    {
+      modelId: 'glm-5-3-flash',
+      apiModelId: 'z-ai/glm-5.3-flash',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
     { modelId: 'laguna-xs-2-1', apiModelId: 'poolside/laguna-xs-2.1', pricing: FREE_PRICING },
-    { modelId: 'step-5-preview', apiModelId: 'stepfun-ai/step-5-preview', pricing: FREE_PRICING },
+    {
+      modelId: 'step-5-preview',
+      apiModelId: 'stepfun-ai/step-5-preview',
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
+    },
     { modelId: 'inkling-2-mini', apiModelId: 'thinkingmachines/inkling-2-mini', pricing: FREE_PRICING },
     { modelId: 'inkling-2-small', apiModelId: 'thinkingmachines/inkling-2-small', pricing: FREE_PRICING },
     { modelId: 'nemotron-3-5-bolt-e4b', apiModelId: 'nvidia/nemotron-3.5-bolt-e4b', pricing: FREE_PRICING },
@@ -92,15 +130,14 @@ export default openaiCompatible({
     {
       modelId: 'nemotron-3-5-super-vl-120b-a12b',
       apiModelId: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-      pricing: FREE_PRICING
+      pricing: FREE_PRICING,
+      capabilities: { remove: ['video-recognition'] },
+      inputModalities: ['text', 'image']
     },
     {
       modelId: 'cosmos-reason2-8b',
       apiModelId: 'nvidia/cosmos-reason2-8b',
       pricing: FREE_PRICING,
-      // Creator-intrinsic video input stays on the base model, but this app's
-      // chat transport cannot deliver video parts to this host, so the offer
-      // here does not advertise it.
       capabilities: { remove: ['video-recognition'] },
       inputModalities: ['text', 'image']
     },
@@ -129,15 +166,17 @@ export default openaiCompatible({
     },
     // Served under a renamed id; resolves to the existing base model. Video
     // is its only documented input and this app's chat transport cannot
-    // deliver video parts to this host, so the offer clears the input claim
-    // entirely instead of inventing a text capability the detector does not
-    // document.
+    // deliver video parts to this host, so the offer strips video/file input
+    // and leaves text as the only input this host receives. An empty
+    // inputModalities list would need new clearing semantics in older v5
+    // clients (they ignore empty overrides and keep the preset claim), so it
+    // must not be published into the v5 stream without a schema-version bump.
     {
       modelId: 'synthetic-video-detector',
       apiModelId: 'nvidia/ai-synthetic-video-detector',
       pricing: FREE_PRICING,
       capabilities: { remove: ['video-recognition', 'file-input'] },
-      inputModalities: []
+      inputModalities: ['text']
     },
     {
       modelId: 'llama-3-1-nemoguard-8b-topic-control',

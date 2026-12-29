@@ -259,8 +259,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.pending++
     ack()
     const signal = this.lifetime.signal
-    void this.downloads
-      .add(() => this.receive(chatId, message, signal), { signal })
+    void this.receive(chatId, message, signal)
       .catch(() => {
         if (!signal.aborted) this.log.warn('DingTalk inbound message failed')
       })
@@ -269,7 +268,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       })
   }
 
-  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+  private async prepareMessage(chatId: string, message: IncomingMessage, signal: AbortSignal) {
     const options = { replyToMessageId: message.msgId }
     let text = ''
     const images: ImageAttachment[] = []
@@ -353,8 +352,16 @@ export class DingTalkAdapter extends ChannelAdapter {
       if (!signal.aborted) await this.sendMessage(chatId, t('common.dingtalk_attachment_failed'), options)
       return
     }
+    return { text: text.trim(), images, files }
+  }
+
+  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+    using delivery = this.reserveInbound(chatId)
+    const prepared = await this.downloads.add(() => this.prepareMessage(chatId, message, signal), { signal })
+    if (!prepared) return
+    if (delivery.previous) await delivery.previous
     if (signal.aborted || !this.alive) return
-    text = text.trim()
+    const { text, images, files } = prepared
     const identity = {
       chatId,
       conversationId: chatId,
@@ -363,7 +370,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       messageId: message.msgId
     }
     const command = /^\/(new|compact|help|whoami)(?:\s+(.*))?$/s.exec(text)
-    if (command && message.msgtype !== 'audio' && !media.length) {
+    if (command && message.msgtype !== 'audio' && !images.length && !files.length) {
       const context = this.replies.get(this.key(chatId, message.msgId))
       if (context) this.closeContext(context)
       this.emit('command', {
@@ -371,7 +378,7 @@ export class DingTalkAdapter extends ChannelAdapter {
         command: command[1] as 'new' | 'compact' | 'help' | 'whoami',
         args: command[2]
       })
-    } else if (text || media.length) this.emit('message', { ...identity, text, images, files })
+    } else if (text || images.length || files.length) this.emit('message', { ...identity, text, images, files })
   }
 
   private requireSend(chatId: string): void {

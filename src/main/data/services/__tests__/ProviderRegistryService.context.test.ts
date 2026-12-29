@@ -232,15 +232,37 @@ describe('ProviderRegistryService explicit provider context', () => {
     expect(cosmos.merged).toMatchObject({ name: 'Cosmos Reason2 8B', contextWindow: 256000 })
     expect(cosmos.merged.capabilities).toContain('reasoning')
     expect(isVisionModel(cosmos.merged)).toBe(true)
-    // The chat transport cannot deliver video parts to this host, so neither
-    // Cosmos nor the (video-only) synthetic-video detector may advertise
-    // video input on the NVIDIA provider. The detector's only documented
-    // input is video, so it claims no input modality here at all.
+    // The chat transport cannot deliver video parts to this host, so no
+    // NVIDIA offer may advertise video input — including offers whose base
+    // models claim video intrinsically (Qwen4, Kimi, GLM, MiniMax, Step,
+    // Nemotron Super VL / Nano Omni) and the video-only detector. The
+    // detector's only documented input is video, so its offer falls back to
+    // the text claim released v5 clients honor (never an empty list).
     expect(isVideoModel(cosmos.merged)).toBe(false)
     expect(cosmos.merged.inputModalities).toEqual(['text', 'image'])
+    for (const apiModelId of [
+      'qwen/qwen4-35b-a3b',
+      'moonshotai/kimi-k3.1-pro',
+      'minimaxai/minimax-m3.1-flash',
+      'z-ai/glm-5.3-flash',
+      'stepfun-ai/step-5-preview',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'
+    ]) {
+      const { merged } = resolveServed(apiModelId)
+      expect(isVideoModel(merged), apiModelId).toBe(false)
+      expect(merged.capabilities, apiModelId).not.toContain('video-recognition')
+      expect(merged.inputModalities, apiModelId).not.toContain('video')
+    }
+    // Nano Omni keeps its audio claim; only video is undeliverable here.
+    expect(resolveServed('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning').merged.inputModalities).toEqual([
+      'text',
+      'image',
+      'audio'
+    ])
     const detector = resolveServed('nvidia/ai-synthetic-video-detector')
     expect(isVideoModel(detector.merged)).toBe(false)
-    expect(detector.merged.inputModalities).toBeUndefined()
+    expect(detector.merged.inputModalities).toEqual(['text'])
     expect(detector.merged.capabilities).not.toContain('video-recognition')
     expect(detector.merged.capabilities).not.toContain('file-input')
 

@@ -290,6 +290,14 @@ describe('Codex raw rollout contract', () => {
     expect(ref.title).toBe('Explain this project')
     expect((await codexAdapter.read(ref, signal())).title).toBe('Explain this project')
   })
+  it('keeps a surrogate pair intact when truncating a long derived title', async () => {
+    const prefix = 'a'.repeat(254)
+    await file('rollout-long-title.jsonl', [meta(), message(`${prefix}😀tail`), message('answer', 'assistant')])
+    const [ref] = await discover()
+    expect(ref.title).toBe(prefix)
+    expect(ref.title?.isWellFormed()).toBe(true)
+    expect((await codexAdapter.read(ref, signal())).title).toBe(prefix)
+  })
   it('imports a complete paginated rollout with contiguous source ordinals', async () => {
     const rows = [
       meta('thread', { history_mode: 'paginated', cli_version: '0.154.0-alpha.6.2' }),

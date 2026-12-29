@@ -27,6 +27,7 @@ export const CLI_ICON_ARTWORK = {
   [CodeCli.MINIMAX_CODE]: { asset: 'providers/minimax', viewBox: '24 24 72 72', insetTile: 'monochrome' },
   cline: { asset: 'general/cline-cli' },
   kilo: { asset: 'general/kilo-cli' },
+  mimocode: { asset: 'general/mimocode-cli' },
   goose: { asset: 'general/goose-cli' },
   'codebuddy-code': { asset: 'general/codebuddy-code-cli', tile: true },
   'command-code': { asset: 'general/command-code-cli', tile: true },

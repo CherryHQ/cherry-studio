@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { Model } from '@shared/data/types/model'
 
@@ -22,8 +22,10 @@ interface UseMentionedModelSelectorParams {
 
 interface UseMentionedModelSelectorResult {
   draftModels: Model[]
+  resolveDraftModels: (nextHasDraftInput: boolean) => Model[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
+  mentionedModelMultiSelectModeRef: RefObject<boolean>
   handleMentionedModelsSelect: (models: Model[]) => void
   handleMentionedModelMultiSelectModeChange: (enabled: boolean) => void
   handleMentionedModelSelectorRestore: () => void
@@ -155,14 +157,20 @@ export function useChatMentionedModels({
       setMentionedModelMultiSelectMode(nextEnabled)
 
       if (nextEnabled) {
+        const nextModels = mentionedModelSelectorValueRef.current
+        mentionedModelsRef.current = nextModels
+        setMentionedModels(nextModels)
         return
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
-      setMentionedModelSelectorValue(collapsedModels)
+      const nextSelectorModels = collapsedModels.length > 0 ? collapsedModels : runtimeModel ? [runtimeModel] : []
+      mentionedModelSelectorValueRef.current = nextSelectorModels
+      mentionedModelsRef.current = collapsedModels
+      setMentionedModelSelectorValue(nextSelectorModels)
       setMentionedModels(collapsedModels)
     },
-    [setMentionedModels, topicId, selectedAssistantId]
+    [runtimeModel, setMentionedModels, topicId, selectedAssistantId]
   )
 
   const handleMentionedModelSelectorRestore = useCallback(() => {
@@ -187,25 +195,43 @@ export function useChatMentionedModels({
   const restoreMentionedModelDraft = useCallback(
     (models: Model[], multiSelectMode: boolean) => {
       explicitSelectionScopeRef.current = `${topicId}:${selectedAssistantId ?? 'no-assistant'}`
-      restoreMentionedModelSelection(models, models, multiSelectMode)
+      // Single-select drafts stay out of transient mentions so clearing input drops draft state.
+      const restoredMentionedModels = multiSelectMode || preserveExplicitSelectionOnRuntimeChange ? models : []
+      restoreMentionedModelSelection(models, restoredMentionedModels, multiSelectMode)
     },
-    [restoreMentionedModelSelection, topicId, selectedAssistantId]
+    [preserveExplicitSelectionOnRuntimeChange, restoreMentionedModelSelection, topicId, selectedAssistantId]
   )
 
   // Syncing the assistant clears temporary mentions. A non-empty draft still
   // needs the selected provider when reopening would restore a different reply model.
+  const reopenSeedModel = topicLastModelPending ? undefined : (topicLastModel ?? runtimeModel)
+  const resolveDraftModels = useCallback(
+    (nextHasDraftInput: boolean) => {
+      const keepDraftSelection =
+        nextHasDraftInput &&
+        !mentionedModelMultiSelectModeRef.current &&
+        mentionedModelsRef.current.length === 0 &&
+        mentionedModelSelectorValueRef.current.length === 1 &&
+        (topicLastModelPending ||
+          (reopenSeedModel !== undefined && mentionedModelSelectorValueRef.current[0].id !== reopenSeedModel.id))
+      return keepDraftSelection ? mentionedModelSelectorValueRef.current : mentionedModelsRef.current
+    },
+    [reopenSeedModel, topicLastModelPending]
+  )
   const keepDraftSelection =
     hasDraftInput &&
     !mentionedModelMultiSelectMode &&
     mentionedModels.length === 0 &&
     mentionedModelSelectorValue.length === 1 &&
-    topicLastModel &&
-    mentionedModelSelectorValue[0].id !== topicLastModel.id
+    (topicLastModelPending ||
+      (reopenSeedModel !== undefined && mentionedModelSelectorValue[0].id !== reopenSeedModel.id))
 
   return {
     draftModels: keepDraftSelection ? mentionedModelSelectorValue : mentionedModels,
+    resolveDraftModels,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
+    mentionedModelMultiSelectModeRef,
     handleMentionedModelsSelect,
     handleMentionedModelMultiSelectModeChange,
     handleMentionedModelSelectorRestore,

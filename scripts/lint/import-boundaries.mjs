@@ -200,13 +200,11 @@ const BAN_PLUGIN_SERVER_IN_RENDERER = {
 const BAN_CONCRETE_PLUGINS_IN_RENDERER = [
   {
     regex: NOT_SDK_PLUGIN_REGEX,
-    message:
-      'Core renderer code must not import concrete plugins directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts.'
+    message: 'Core renderer code must not import concrete plugins directly.'
   },
   {
     regex: '^(?:(?:\\.\\./){2,})?plugins/',
-    message:
-      'Core renderer code must not import from workspace plugins/* directly. Register built-ins only in src/renderer/services/plugins/registerBuiltinUiPlugins.ts.'
+    message: 'Core renderer code must not import from workspace plugins/* directly.'
   }
 ]
 
@@ -1506,12 +1504,21 @@ export const overrides = [
     }
   },
   {
-    files: ['src/renderer/services/plugins/registerBuiltinUiPlugins.ts'],
+    files: ['src/renderer/components/plugins/versionControl/contract.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
-          patterns: [...baseRendererImportPatterns, commandWriter, BAN_RENDERER_CHECKPOINT]
+          patterns: [
+            ...baseRendererImportPatterns,
+            commandWriter,
+            BAN_RENDERER_CHECKPOINT,
+            BAN_CONCRETE_PLUGINS_IN_RENDERER[1],
+            {
+              regex: `^@cherrystudio/plugin-(?:${regexNotWord('vcs')}(?:/|$)|vcs(?:/(?:${regexNotWord('controls')}(?:/.*)?|controls/.*))?$)`,
+              message: 'The version control adapter may import only @cherrystudio/plugin-vcs/controls.'
+            }
+          ]
         }
       ]
     }

@@ -9,7 +9,7 @@ import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsProvider } from '../../contract'
-import type { VcsTurnSnapshotsUpdatedPayload } from '../../events'
+import type { VcsTurnSnapshotsUpdatedPayload } from '../../contract/events'
 import { createGit } from '../git'
 import { createTurnSnapshotManager } from '../turnSnapshots'
 import { createGitVcsProvider } from '../vcsProvider'

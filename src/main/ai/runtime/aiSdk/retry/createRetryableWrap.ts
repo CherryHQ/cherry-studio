@@ -22,7 +22,8 @@ import {
   type LanguageModel,
   type LanguageModelRetryCallOptions,
   type Retries,
-  type Retryable
+  type Retryable,
+  type RetryContext
 } from 'ai-retry'
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
@@ -106,6 +107,23 @@ export interface CreateRetryableWrapOptions {
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
+
+function retryModelKey(model: LanguageModel): string {
+  return `${model.provider}/${model.modelId}`
+}
+
+/** Matches ai-retry's `findRetryModel` budget check and `calculateExponentialBackoff`. */
+function computeScheduledRetryDelayMs(
+  model: LanguageModel,
+  retry: { delay?: number; backoffFactor?: number; maxAttempts?: number },
+  attempts: readonly RetryContext<LanguageModel>['attempts'][number][]
+): number | undefined {
+  if (!retry.delay || retry.delay <= 0) return undefined
+  const key = retryModelKey(model)
+  const modelAttempts = attempts.filter((attempt) => retryModelKey(attempt.model) === key).length
+  if (modelAttempts >= (retry.maxAttempts ?? 1)) return undefined
+  return retry.delay * Math.max(retry.backoffFactor ?? 1, 1) ** modelAttempts
+}
 
 /** Route-owned policy for what each attempt is and when it may move to another model. */
 export interface ModelAttemptPolicy {
@@ -413,10 +431,33 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       events: ReturnType<typeof createModelRetryEvents>
     ) => {
       const onRetry = events.report
+      // ai-retry fires `onRetry` after awaiting backoff; emit before the sleep so UI renders live countdowns.
+      const observeRetryDelays = (
+        retries: Retries<LanguageModel>,
+        credentialModelId?: string
+      ): Retries<LanguageModel> =>
+        retries.map((rule) => {
+          if (typeof rule !== 'function') return rule
+          return async (context) => {
+            const retry = await rule(context)
+            if (!retry) return retry
+            const model = retry.model
+            if (typeof model === 'string') return retry
+            const delayMs = computeScheduledRetryDelayMs(model, retry, context.attempts)
+            if (delayMs !== undefined && !(params.abortSignal?.aborted && retry.timeout === undefined)) {
+              const retryFrom = Date.now()
+              events.report({ current: { ...context.current, model }, attempts: context.attempts }, credentialModelId, {
+                retryFrom,
+                retryAt: retryFrom + delayMs
+              })
+            }
+            return retry
+          }
+        })
       const wrapWithRetries = (model: LanguageModelV3, retries: Retries<LanguageModel>) =>
         createRetryableModel({
           model,
-          retries,
+          retries: observeRetryDelays(retries),
           onRetry,
           onError: events.reportError,
           onFailure: (context) => {
@@ -526,7 +567,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           priorAttempts > 0
             ? sameModelRetries.map((rule) => limitRetriesAfterPriorAttempts(rule, priorAttempts))
             : sameModelRetries
-        return createRetryableModel({ model, retries, onRetry })
+        return createRetryableModel({ model, retries: observeRetryDelays(retries), onRetry })
       }
 
       const keyPoolModel = credentialResolvers.length
@@ -539,50 +580,53 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
               : selectedCredential
                 ? wrapCredential(selectedCredential)
                 : primary,
-            retries: [
-              async ({ current, attempts }) => {
-                // Cached exhaustion stays terminal until a fresh model call starts.
-                if (exhaustedApiKeyError) return
-                if (!isErrorAttempt(current)) return
-                const error = getTerminalModelError(current.error)
-                if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
-                if (waitedOutRateLimit) {
-                  exhaustedApiKeyError = error
-                  return
-                }
-                const index = (selectedCredential?.index ?? -1) + 1
-                const resolve = credentialResolvers[index]
-                if (!resolve) {
-                  // Every enabled key answered. A 429 that advertises a wait is a
-                  // rate limit on the key that sent it, so spend one last attempt
-                  // on that key once its window is expected to reopen instead of
-                  // failing the moment the pool is empty.
-                  const waitMs =
-                    error.statusCode === 429 && error.isRetryable !== false
-                      ? poolRetryAfterMs(error.responseHeaders)
-                      : undefined
-                  if (waitMs === undefined) {
+            retries: observeRetryDelays(
+              [
+                async ({ current, attempts }) => {
+                  // Cached exhaustion stays terminal until a fresh model call starts.
+                  if (exhaustedApiKeyError) return
+                  if (!isErrorAttempt(current)) return
+                  const error = getTerminalModelError(current.error)
+                  if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
+                  if (waitedOutRateLimit) {
                     exhaustedApiKeyError = error
                     return
                   }
-                  const state = selectedCredential ? credentialStates.get(selectedCredential.index) : undefined
-                  waitedOutRateLimit = true
+                  const index = (selectedCredential?.index ?? -1) + 1
+                  const resolve = credentialResolvers[index]
+                  if (!resolve) {
+                    // Every enabled key answered. A 429 that advertises a wait is a
+                    // rate limit on the key that sent it, so spend one last attempt
+                    // on that key once its window is expected to reopen instead of
+                    // failing the moment the pool is empty.
+                    const waitMs =
+                      error.statusCode === 429 && error.isRetryable !== false
+                        ? poolRetryAfterMs(error.responseHeaders)
+                        : undefined
+                    if (waitMs === undefined) {
+                      exhaustedApiKeyError = error
+                      return
+                    }
+                    const state = selectedCredential ? credentialStates.get(selectedCredential.index) : undefined
+                    waitedOutRateLimit = true
+                    return {
+                      model: selectedCredential ? wrapCredential(selectedCredential) : primary,
+                      options: state?.options,
+                      delay: waitMs,
+                      maxAttempts: attempts.length + 1
+                    }
+                  }
+                  const fallback = await resolve()
+                  if (!fallback) return
                   return {
-                    model: selectedCredential ? wrapCredential(selectedCredential) : primary,
-                    options: state?.options,
-                    delay: waitMs,
-                    maxAttempts: attempts.length + 1
+                    model: wrapCredential({ index, fallback }),
+                    options: fallback.options,
+                    maxAttempts: credentialResolvers.length + 1
                   }
                 }
-                const fallback = await resolve()
-                if (!fallback) return
-                return {
-                  model: wrapCredential({ index, fallback }),
-                  options: fallback.options,
-                  maxAttempts: credentialResolvers.length + 1
-                }
-              }
-            ],
+              ],
+              base.modelId
+            ),
             onRetry: (context) => onRetry(context, base.modelId),
             onError: sameModelRetries.length || crossModelRetries.length ? undefined : events.reportError
           })

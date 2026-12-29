@@ -54,17 +54,34 @@ describe('NVIDIA served catalog correspondence', () => {
     if (!model && !registry.findModel(override?.modelId ?? '')) expect(override?.name).toBeTruthy()
   })
 
-  it('does not advertise video input on the NVIDIA offers the chat transport cannot carry', () => {
-    const cases = [
-      ['nvidia/cosmos-reason2-8b', { remove: ['video-recognition'] }, ['text', 'image']],
-      // The detector's only documented input is video, so its offer clears
-      // the input claim entirely rather than inventing a text capability.
-      ['nvidia/ai-synthetic-video-detector', { remove: ['video-recognition', 'file-input'] }, []]
-    ] as const
-    for (const [apiId, capabilities, inputModalities] of cases) {
-      const override = registry.findOverride('nvidia', apiId)
-      expect(override?.capabilities).toEqual(capabilities)
-      expect(override?.inputModalities).toEqual(inputModalities)
+  it('does not advertise video input on any NVIDIA offer whose base model claims it', () => {
+    // The openai-chat transport cannot deliver video parts to this host, so
+    // every offer inheriting video from its creator base must strip it.
+    // Sweeping all offers (not a hand-picked list) keeps new offers honest
+    // when a creator model gains video input upstream.
+    for (const override of registry.getOverridesForProvider('nvidia')) {
+      const base = registry.findModel(override.modelId)
+      if (!base) continue // standalone override: carries its own inputModalities
+      const baseClaimsVideo =
+        base.capabilities?.includes('video-recognition') || base.inputModalities?.includes('video')
+      if (!baseClaimsVideo) continue
+      expect(override.capabilities?.remove, override.modelId).toContain('video-recognition')
+      expect(override.inputModalities, override.modelId).toBeDefined()
+      expect(override.inputModalities, override.modelId).not.toContain('video')
+    }
+    // The detector's only documented input is video; its non-empty text claim
+    // is what released v5 clients honor (empty overrides are ignored there).
+    const detector = registry.findOverride('nvidia', 'nvidia/ai-synthetic-video-detector')
+    expect(detector?.capabilities).toEqual({ remove: ['video-recognition', 'file-input'] })
+    expect(detector?.inputModalities).toEqual(['text'])
+  })
+
+  it('publishes no empty inputModalities override into the v5 remote stream', () => {
+    // Older v5 clients ignore an empty override (length guard) and keep the
+    // preset claim, so [] is a new runtime-interpreted value requiring a
+    // schema-version bump + REGISTRY_MIN_APP_VERSION raise — see CLAUDE.md.
+    for (const override of registry.getOverridesForProvider('nvidia')) {
+      if (override.inputModalities != null) expect(override.inputModalities.length, override.modelId).toBeGreaterThan(0)
     }
   })
 

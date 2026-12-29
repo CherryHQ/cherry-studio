@@ -29472,6 +29472,10 @@
     },
     {
       "apiModelId": "z-ai/glm-5.3-flash",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "glm-5-3-flash",
       "pricing": {
         "input": {
@@ -29532,6 +29536,10 @@
     },
     {
       "apiModelId": "moonshotai/kimi-k3.1-pro",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "kimi-k3-1-pro",
       "pricing": {
         "input": {
@@ -29622,6 +29630,10 @@
     },
     {
       "apiModelId": "minimaxai/minimax-m3.1-flash",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "minimax-m3-1-flash",
       "pricing": {
         "input": {
@@ -29697,6 +29709,10 @@
     },
     {
       "apiModelId": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "nemotron-3-5-super-vl-120b-a12b",
       "pricing": {
         "input": {
@@ -29712,6 +29728,10 @@
     },
     {
       "apiModelId": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image", "audio"],
       "modelId": "nemotron-3-nano-omni-30b-a3b",
       "pricing": {
         "input": {
@@ -29847,6 +29867,10 @@
     },
     {
       "apiModelId": "qwen/qwen4-35b-a3b",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "qwen4-35b-a3b",
       "pricing": {
         "input": {
@@ -29896,6 +29920,10 @@
     },
     {
       "apiModelId": "stepfun-ai/step-5-preview",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
       "modelId": "step-5-preview",
       "pricing": {
         "input": {
@@ -29914,7 +29942,7 @@
       "capabilities": {
         "remove": ["video-recognition", "file-input"]
       },
-      "inputModalities": [],
+      "inputModalities": ["text"],
       "modelId": "synthetic-video-detector",
       "pricing": {
         "input": {
@@ -61782,5 +61810,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "a0877ebabdf64bfb"
+  "version": "0b9b3be97321fda0"
 }

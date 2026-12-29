@@ -36,6 +36,7 @@ interface FixtureOptions {
     'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
   >)[]
   version?: number
+  onCompositionChange?: (composing: boolean) => void
 }
 
 function Composer({
@@ -44,13 +45,15 @@ function Composer({
   promptSuggestion,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
-  hasAgentCommands = true
+  hasAgentCommands = true,
+  onCompositionChange
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
   return (
     <ComposerSurface
       text={text}
       onTextChange={setText}
+      onCompositionChange={onCompositionChange}
       tokens={[]}
       managedTokenKinds={[]}
       onTokensChange={() => undefined}
@@ -513,6 +516,17 @@ it('keeps the + query and editor focus while a reopened MCP directory resolves',
   }
 })
 
+it('releases active composition state when unmounting mid-composition', () => {
+  const onCompositionChange = vi.fn()
+  const { container, unmount } = render(createFixture(vi.fn(), { onCompositionChange }))
+  const input = focusEditor(container)
+  fireEvent.compositionStart(input)
+  expect(onCompositionChange).toHaveBeenCalledWith(true)
+
+  unmount()
+  expect(onCompositionChange).toHaveBeenLastCalledWith(false)
+})
+
 it('removes trailing separator spaces when deleting managed file tokens via button or prop sync', async () => {
   const fileOne: ComposerDraftToken = { id: 'file:1', kind: 'file', label: 'a.txt' }
   const fileTwo: ComposerDraftToken = { id: 'file:2', kind: 'file', label: 'b.txt' }
@@ -727,4 +741,49 @@ it('preserves word boundaries on single and batch removal of managed file tokens
   await waitFor(() => expect(batchFilesOnly.getActions()?.getDraft()).toEqual({ text: '', tokens: [] }))
   expect(batchFilesOnly.getLatestText()).toBe('')
   batchFilesOnly.view.unmount()
+})
+
+it('constrains the composer editor grid tracks so long tokens wrap or truncate within the input width', async () => {
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerSurface
+          text=""
+          onTextChange={vi.fn()}
+          tokens={[]}
+          managedTokenKinds={[]}
+          onTokensChange={vi.fn()}
+          placeholder="Ask"
+          sendDisabled={false}
+          isLoading={false}
+          onSendDraft={vi.fn()}
+          onPause={vi.fn()}
+          supportedExts={[]}
+          setFiles={vi.fn()}
+          filesCount={0}
+          isExpanded={false}
+          onExpandedChange={vi.fn()}
+          quickPanelEnabled={false}
+          enableDragDrop={false}
+          enableSpellCheck={false}
+          fontSize={14}
+          narrowMode={false}
+        />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+
+  const editor = await waitFor(() => {
+    const el = container.querySelector('.composer-tiptap')
+    expect(el).toBeInTheDocument()
+    return el as HTMLElement
+  })
+
+  // Regression: grid wrappers without `grid-cols-[minmax(0,1fr)]` and `min-w-0` let wide inline
+  // tokens expand `.composer-tiptap` past the ScrollArea viewport instead of wrapping/truncating.
+  const editorWrapper = editor.parentElement as HTMLElement
+  const scrollContent = editorWrapper.parentElement as HTMLElement
+  expect(editor).toHaveClass('min-w-0')
+  expect(editorWrapper).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
+  expect(scrollContent).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
 })

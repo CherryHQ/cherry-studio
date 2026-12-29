@@ -3,6 +3,10 @@ import * as z from 'zod'
 import { remoteFailureSchema } from '../errors'
 import { executionFailureSchema } from '../failure'
 import { decimal, digest, opaqueId, timestamp, unicodeText } from '../values'
+import { commandReceiptSchema, type CommandReceipt } from './primitives'
+
+export { commandReceiptSchema }
+export type { CommandReceipt }
 
 export const agentAuthorizationSchema = z.looseObject({ domain: z.literal('agent'), grantId: opaqueId })
 export const agentCursorSchema = z.strictObject({ sessionId: opaqueId, streamEpoch: opaqueId, seq: decimal })
@@ -307,16 +311,6 @@ export const interactionSchema = interactionSummarySchema.extend({
   input: content,
   form: z.union([interactionFormSchema, z.strictObject({ ref: contentRefSchema })]).optional()
 })
-export const commandReceiptSchema = z.looseObject({
-  commandId: opaqueId,
-  method: opaqueId,
-  status: z.enum(['accepted', 'applied', 'rejected', 'interrupted']),
-  admittedAt: timestamp,
-  sessionId: opaqueId.optional(),
-  executionId: opaqueId.optional(),
-  result: z.json().optional(),
-  error: remoteFailureSchema.optional()
-})
 export type AgentAuthorization = z.infer<typeof agentAuthorizationSchema>
 export type AgentCursor = z.infer<typeof agentCursorSchema>
 export type AgentSession = z.infer<typeof sessionSchema>
@@ -335,4 +329,3 @@ export type InteractionFieldValue = z.infer<typeof interactionFieldValueSchema>
 export type InteractionForm = z.infer<typeof interactionFormSchema>
 export type InteractionNotice = z.infer<typeof interactionNoticeSchema>
 export type ContentRef = z.infer<typeof contentRefSchema>
-export type CommandReceipt = z.infer<typeof commandReceiptSchema>
