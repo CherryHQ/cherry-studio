@@ -3714,6 +3714,7 @@ describe('remote agent access', () => {
         'kilo',
         'goose',
         'kimi',
+        'mimocode',
         'pi-acp',
         'omp',
         'qwen',

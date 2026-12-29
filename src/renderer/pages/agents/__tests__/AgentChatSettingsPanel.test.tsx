@@ -218,7 +218,6 @@ vi.mock('@renderer/components/composer/variants/agent/AgentConversationControls'
         data-testid="agent-conversation-controls"
         data-agent-trigger-mode={props.agentTriggerMode}
         data-agent-disabled={String(Boolean(props.agentDisabled))}
-        data-agent-disabled-tooltip={props.agentDisabledTooltip ?? ''}
         data-can-change-workspace={String(Boolean(props.onWorkspaceChange))}
         data-hide-workspace={String(Boolean(props.hideWorkspace))}
         data-can-change-model={String(Boolean(props.canChangeModel))}>
@@ -778,7 +777,6 @@ describe('AgentChat settings panel', () => {
     topicStreamStatusMock.isPending = true
     view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
     expect(controls).toHaveAttribute('data-agent-disabled', 'true')
-    expect(controls).toHaveAttribute('data-agent-disabled-tooltip', 'agent.session.agent_switch_disabled_busy')
 
     topicStreamStatusMock.isPending = false
     view.rerender(
@@ -808,7 +806,6 @@ describe('AgentChat settings panel', () => {
     const view = renderAgentChat()
     const controls = screen.getByTestId('agent-conversation-controls')
     expect(controls).toHaveAttribute('data-agent-disabled', 'true')
-    expect(controls).toHaveAttribute('data-agent-disabled-tooltip', 'agent.session.agent_switch_disabled_busy')
 
     MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), { busy: false })
     view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)

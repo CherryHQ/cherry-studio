@@ -286,7 +286,7 @@ export function mapLocalNativeModelIconFields(
   modelId: string,
   catalogModel?: LocalAgentModelCatalog['models'][number]
 ): Pick<RemoteModelSummary, 'source' | 'iconModelId' | 'providerIconHint'> {
-  const rawIconModel = catalogModel?.registryModel?.id ?? modelId
+  const rawIconModel = catalogModel?.registryModel?.id ?? catalogModel?.resolvedModel ?? modelId
   const iconModelId = wireText(rawIconModel, 2048)
   const rawProviderHint = resolveLocalAgentIconId(binding.presetId) ?? binding.presetId
   const providerIconHint = rawProviderHint ? wireText(rawProviderHint, 256) : undefined
@@ -379,6 +379,16 @@ export function mapLocalPermissionChoices(selection: LocalAgentSelection): Agent
       }
     ]
   })
+}
+
+export function applySavedPermissionModeToSelection(
+  selection: LocalAgentSelection | undefined,
+  savedMode: AgentPermissionMode | undefined
+): LocalAgentSelection | undefined {
+  if (!selection || !savedMode) return selection
+  const matched = selection.options.find((choice) => choice.permissionMode === savedMode)
+  if (!matched) return selection
+  return { ...selection, currentValue: matched.value }
 }
 
 export function mapLocalPermissionControl(

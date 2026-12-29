@@ -123,19 +123,25 @@ export function registerAgentMethods(
         createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
         return { status: 'applied', sessionId, result: { sessionId } }
       })
-      if (applied && receipt.sessionId) {
+      if (receipt.status === 'applied' && receipt.sessionId) {
         if (params.effort) {
-          const configId = params.effort.controlId ?? resolveDefaultEffortControlId(params.agentId)
-          const modelId =
-            params.effort.modelId ??
-            (params.model && isLocalNativeProviderId(params.model.providerId) ? params.model.modelId : undefined)
-          application.get('AgentSessionRuntimeService').saveLocalSessionEffortOverride?.(receipt.sessionId, {
-            configId,
-            value: params.effort.value,
-            ...(modelId ? { modelId } : {})
-          })
+          const runtime = application.get('AgentSessionRuntimeService')
+          const shouldPersistEffort = applied || !runtime.getLocalSessionEffortOverride?.(receipt.sessionId)
+          if (shouldPersistEffort) {
+            const configId = params.effort.controlId ?? resolveDefaultEffortControlId(params.agentId)
+            const modelId =
+              params.effort.modelId ??
+              (params.model && isLocalNativeProviderId(params.model.providerId) ? params.model.modelId : undefined)
+            runtime.saveLocalSessionEffortOverride?.(receipt.sessionId, {
+              configId,
+              value: params.effort.value,
+              ...(modelId ? { modelId } : {})
+            })
+          }
         }
-        agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
+        if (applied) {
+          agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
+        }
       }
       return receipt
     },

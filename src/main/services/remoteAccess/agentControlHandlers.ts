@@ -1,10 +1,16 @@
 import { application } from '@application'
-import { type AgentDetail, type AgentResourceRef, type ControlMethod } from '@cherrystudio/remote-protocol/agent'
+import {
+  type AgentDetail,
+  type AgentResourceRef,
+  type ControlMethod,
+  reasoningEffortOptionSchema
+} from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
@@ -14,12 +20,14 @@ import {
 } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { getLocalAgentProtocol } from '@shared/ai/localAgent'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { isDataApiError } from '@shared/data/api/errors'
 import type { AgentEntity, AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
-import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
 import { type AgentHandlerContext, type AgentHandlerMap, mapDataApiErrorToRemoteReason } from './agentHandlerContext'
 import {
@@ -43,6 +51,7 @@ import { resolveRemoteAgentAvatar } from './localAgentAvatars'
 import {
   isLocalNativeProviderId,
   localNativeProviderId,
+  probeLocalNativeModels,
   supportsLocalAgentGatewayModels,
   verifyLocalNativeModel
 } from './localAgentModels'
@@ -319,20 +328,18 @@ export function createControlHandlers(ctx: AgentHandlerContext): AgentHandlerMap
         let nextModelId: UniqueModelId | null | undefined
         if (params.model !== undefined) {
           if (params.model === null) {
-            updates.model = null
-            nextModelId = null
-          } else {
-            if (isLocalNativeProviderId(params.model.providerId)) {
-              throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected model is no longer available')
-            }
-            await maybeRefreshCherryCloud(params.model.providerId, ctx)
-            const matched = selectableModels(agent.type, params.model)[0]
-            if (!matched) {
-              throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected model is no longer available')
-            }
-            updates.model = matched.id
-            nextModelId = matched.id
+            throw new RemoteRpcError('CONFLICT', 'Built-in agents require a default model')
           }
+          if (isLocalNativeProviderId(params.model.providerId)) {
+            throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected model is no longer available')
+          }
+          await maybeRefreshCherryCloud(params.model.providerId, ctx)
+          const matched = selectableModels(agent.type, params.model)[0]
+          if (!matched) {
+            throw new RemoteRpcError('MODEL_UNAVAILABLE', 'Selected model is no longer available')
+          }
+          updates.model = matched.id
+          nextModelId = matched.id
         }
 
         if (params.reasoningEffort !== undefined) {
@@ -438,12 +445,123 @@ export function createControlHandlers(ctx: AgentHandlerContext): AgentHandlerMap
     },
 
     'agent.sessions.setEffort': async ({ sessionId, controlId, value, modelId }) => {
-      getSession(sessionId)
+      const session = getSession(sessionId)
+      if (!session.agentId) throw new RemoteRpcError('NOT_FOUND', 'Session has no active agent')
+      const agent = getAgentOrThrow(session.agentId)
       const runtime = application.get('AgentSessionRuntimeService')
-      try {
-        await runtime.setLocalThoughtLevel(sessionId, controlId, value, modelId)
-      } catch (error) {
-        mapControlError(error)
+      const streamManager = application.getExisting?.('AiStreamManager') ?? application.get('AiStreamManager')
+
+      if (agent.type !== 'local') {
+        if (
+          runtime.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+          streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+        ) {
+          throw new RemoteRpcError('CONFLICT', 'Session is busy')
+        }
+        if (controlId !== 'reasoning_effort') {
+          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+        }
+        const parsedValue = reasoningEffortOptionSchema.safeParse(value)
+        if (!parsedValue.success) {
+          throw new RemoteRpcError('CONFLICT', 'This session option value is no longer available')
+        }
+        const effectiveModelId = session.model ?? agent.model
+        if (modelId !== undefined) {
+          if (
+            !effectiveModelId ||
+            (modelId !== effectiveModelId && modelId !== parseUniqueModelId(effectiveModelId).modelId)
+          ) {
+            throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+          }
+        }
+        const effectiveModel = effectiveModelId
+          ? modelService.findByIdTx(application.get('DbService').getDb(), effectiveModelId)
+          : null
+        if (effectiveModel) {
+          const supported = deriveThinkingOptions(effectiveModel)
+          if (supported?.length) {
+            if (parsedValue.data !== 'default' && !supported.includes(parsedValue.data)) {
+              throw new RemoteRpcError('CONFLICT', 'This session option value is no longer available')
+            }
+          } else if (parsedValue.data !== 'default') {
+            throw new RemoteRpcError('CONFLICT', 'This session option value is no longer available')
+          }
+        }
+        try {
+          agentService.updateAgent(agent.id, {
+            configuration: { reasoning_effort: parsedValue.data },
+            ...(effectiveModelId ? { reasoningValidationModelId: effectiveModelId } : {})
+          })
+        } catch (error) {
+          mapControlError(error)
+        }
+        return { session: ctx.summaryOf(sessionId) }
+      }
+
+      const binding = agentProviderService.getBinding(agent.id)
+      if (!binding?.enabled) {
+        throw new RemoteRpcError('TARGET_UNAVAILABLE', 'Local agent is disabled')
+      }
+      const view = runtime.getLocalSessionView?.(sessionId)
+      const protocol = getLocalAgentProtocol(binding.presetId)
+      if (view?.info || (view?.info === null && view.cachedInfo?.thoughtLevel)) {
+        try {
+          await runtime.setLocalThoughtLevel(sessionId, controlId, value, modelId)
+        } catch (error) {
+          mapControlError(error)
+        }
+      } else if (protocol !== 'acp') {
+        if (
+          runtime.getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
+          streamManager?.hasUnsettledTopicWork?.(buildAgentSessionTopicId(sessionId))
+        ) {
+          throw new RemoteRpcError('CONFLICT', 'Session is busy')
+        }
+        const validControlId =
+          protocol === 'claude'
+            ? controlId === 'claude-effort'
+            : protocol === 'codex'
+              ? controlId === 'codex-effort'
+              : ['effort', 'reasoning', 'reasoning_effort', 'thinking'].includes(controlId)
+        if (!validControlId) {
+          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+        }
+        const sessionModel = agentSessionService.getLocalModel(sessionId)
+        const effectiveNativeModelId = sessionModel?.kind === 'native' ? sessionModel.modelId : binding.nativeModel
+        if (modelId !== undefined && effectiveNativeModelId !== undefined && modelId !== effectiveNativeModelId) {
+          throw new RemoteRpcError('CONFLICT', 'This session option is no longer available')
+        }
+        const targetModelId = modelId ?? effectiveNativeModelId
+        const probe = await probeLocalNativeModels(binding, { bypassCache: false })
+        ctx.access.requireAgent()
+        if (!probe.ok) {
+          throw new RemoteRpcError('TARGET_UNAVAILABLE', 'Local agent effort options are unavailable')
+        }
+        const matchedModel = targetModelId
+          ? probe.models.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
+          : probe.models.find((item) => Boolean(item.effort?.options.length))
+        const advertised = matchedModel?.effort?.options ?? []
+        const allowed =
+          advertised.length > 0 &&
+          (advertised.some((opt) => opt.value === value) || (protocol === 'claude' && value === 'default'))
+        if (!allowed) {
+          throw new RemoteRpcError('CONFLICT', 'This session option value is no longer available')
+        }
+        try {
+          runtime.setIdleLocalThoughtLevel(sessionId, {
+            configId: controlId,
+            value,
+            ...(targetModelId ? { modelId: targetModelId } : {})
+          })
+        } catch (error) {
+          mapControlError(error)
+        }
+      } else {
+        try {
+          await runtime.setLocalThoughtLevel(sessionId, controlId, value, modelId)
+        } catch (error) {
+          mapControlError(error)
+        }
       }
       ctx.access.requireAgent()
       return { session: ctx.summaryOf(sessionId) }
@@ -465,14 +583,21 @@ export function createControlHandlers(ctx: AgentHandlerContext): AgentHandlerMap
     },
 
     'agent.sessions.prepareControls': async ({ sessionId }) => {
-      getSession(sessionId)
-      const runtime = application.get('AgentSessionRuntimeService')
-      try {
-        await runtime.prepareLocalSessionControls(sessionId)
-      } catch (error) {
-        mapControlError(error)
+      const session = getSession(sessionId)
+      const agent = session.agentId ? agentService.getAgent(session.agentId) : null
+      if (
+        agent?.type === 'local' &&
+        agent.localRuntime?.enabled &&
+        getLocalAgentProtocol(agent.localRuntime.presetId) === 'acp'
+      ) {
+        const runtime = application.get('AgentSessionRuntimeService')
+        try {
+          await runtime.prepareLocalSessionControls(sessionId)
+        } catch (error) {
+          mapControlError(error)
+        }
+        ctx.access.requireAgent()
       }
-      ctx.access.requireAgent()
       return { session: ctx.summaryOf(sessionId) }
     }
   }

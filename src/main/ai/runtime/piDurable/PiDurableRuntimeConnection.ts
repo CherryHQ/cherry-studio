@@ -86,7 +86,9 @@ function projectRetryChange(
   if (
     previous?.modelId === current.modelId &&
     previous.attempt === current.attempt &&
-    previous.reason === current.reason
+    previous.reason === current.reason &&
+    previous.retryFrom === current.retryFrom &&
+    previous.retryAt === current.retryAt
   )
     return undefined
   return { ...current, state: 'retrying' }

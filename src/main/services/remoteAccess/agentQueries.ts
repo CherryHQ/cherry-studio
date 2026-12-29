@@ -5,6 +5,7 @@ import { open, stat } from 'node:fs/promises'
 import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
+import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-acp/cli'
 import { getCanonicalToolDisplayTitle } from '@cherrystudio/agent-runtime/tools'
 import {
   modelOptionSchema,
@@ -39,12 +40,14 @@ import { toExecutionFailure } from '@shared/ai/executionFailure'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
+  getLocalAgentProtocol,
   getLocalSessionPermission,
   type LocalAgentModelSelection,
   type LocalAgentRuntime,
   type LocalAgentSelection,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
+import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
@@ -52,17 +55,25 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentType } from '@shared/data/types/agent'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import { type Model, type UniqueModelId, UniqueModelIdSchema, parseUniqueModelId } from '@shared/data/types/model'
+import {
+  type Model,
+  type UniqueModelId,
+  UniqueModelIdSchema,
+  createUniqueModelId,
+  parseUniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared/data/types/uiParts'
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
+import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
+import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 import {
+  applySavedPermissionModeToSelection,
   boundSessionControls,
   mapAgentType,
   mapCherryModelIconFields,
@@ -83,6 +94,7 @@ import {
   isLocalAgentGatewayModelEligible,
   isLocalNativeProviderId,
   localNativeProviderId,
+  peekCachedLocalNativeModels,
   probeLocalNativeModels,
   supportsLocalAgentGatewayModels,
   type VerifiedLocalNativeModel
@@ -962,7 +974,12 @@ export function resolveLocalPermissionForAgent(
           selection
         }
       }
-      const idleSelection = view.idleLaunchPermission ?? view.idleHostPermission ?? view.idleMode
+      const rawIdleSelection =
+        view.idleLaunchPermission ??
+        view.idleHostPermission ??
+        view.idleMode ??
+        (view.permissionUnavailable ? undefined : getLocalAgentLaunchMode(runtime))
+      const idleSelection = applySavedPermissionModeToSelection(rawIdleSelection, fallbackMode)
       if (view.connecting) {
         return {
           control: mapLocalPermissionControl(idleSelection, 'connecting', fallbackMode),
@@ -976,11 +993,58 @@ export function resolveLocalPermissionForAgent(
       }
     }
   }
-  const launchSelection = getLocalAgentLaunchMode(runtime)
+  const launchSelection = applySavedPermissionModeToSelection(getLocalAgentLaunchMode(runtime), fallbackMode)
   return {
     control: mapLocalPermissionControl(launchSelection, launchSelection ? 'available' : 'unavailable', fallbackMode),
     selection: launchSelection
   }
+}
+
+function gatewayAddressMatchesUniqueModel(gatewayAddress: string, uniqueModelId: UniqueModelId): boolean {
+  const model = modelService.findByIdTx(application.get('DbService').getDb(), uniqueModelId)
+  const identity = parseUniqueModelId(uniqueModelId)
+  try {
+    return formatGatewayModelId(identity.providerId, model?.apiModelId ?? identity.modelId) === gatewayAddress
+  } catch {
+    return false
+  }
+}
+
+function resolveDshGatewayModelSummary(
+  gatewayAddress: string,
+  liveName: string | undefined,
+  candidateIds: readonly (UniqueModelId | undefined)[]
+): RemoteModelSummary | null {
+  for (const candidate of candidateIds) {
+    if (candidate && gatewayAddressMatchesUniqueModel(gatewayAddress, candidate)) {
+      const summary = buildCherryModelSummary(candidate)
+      if (summary) return summary
+    }
+  }
+  const sep = gatewayAddress.indexOf(':')
+  if (sep > 0) {
+    const providerId = gatewayAddress.slice(0, sep)
+    const apiModelId = gatewayAddress.slice(sep + 1)
+    const db = application.get('DbService').getDb()
+    const directId = createUniqueModelId(providerId, apiModelId)
+    const directModel = modelService.findByIdTx(db, directId)
+    if (directModel) return buildCherryModelSummary(directModel.id)
+    const byApiId = modelService.list({ providerId }).find((item) => item.apiModelId === apiModelId)
+    if (byApiId) return buildCherryModelSummary(byApiId.id)
+    const parsed = modelSummarySchema.safeParse({
+      providerId,
+      modelId: apiModelId,
+      name: wireLabel(liveName || apiModelId, apiModelId, 2048),
+      ...mapCherryModelIconFields({ providerId, modelId: apiModelId }, undefined, findProviderSafe(providerId))
+    })
+    if (parsed.success) return parsed.data
+  }
+  for (const candidate of candidateIds) {
+    if (!candidate) continue
+    const summary = buildCherryModelSummary(candidate)
+    if (summary) return summary
+  }
+  return null
 }
 
 export function projectSessionControls(session: AgentSessionEntity): RemoteSessionControls | undefined {
@@ -990,18 +1054,36 @@ export function projectSessionControls(session: AgentSessionEntity): RemoteSessi
 
   if (agent.type !== 'local') {
     const effectiveModelId = session.model ?? agent.model
+    const effectiveModel = effectiveModelId
+      ? modelService.findByIdTx(application.get('DbService').getDb(), effectiveModelId)
+      : null
     const model = effectiveModelId ? buildCherryModelSummary(effectiveModelId) : null
     const permissionMode = mapPermissionMode(normalizePermissionMode(agent.configuration?.permission_mode))
     const reasoningEffort = agent.configuration?.reasoning_effort
       ? mapReasoningEffort(agent.configuration.reasoning_effort)
       : undefined
     const serviceTier = agent.configuration?.service_tier ? mapServiceTier(agent.configuration.service_tier) : undefined
+    const thinkingOptions = effectiveModel ? deriveThinkingOptions(effectiveModel) : undefined
+    const effort =
+      effectiveModelId && thinkingOptions?.length
+        ? {
+            controlId: 'reasoning_effort',
+            currentValue: reasoningEffort ?? 'default',
+            application: 'next-turn' as const,
+            modelId: parseUniqueModelId(effectiveModelId).modelId,
+            options: thinkingOptions.slice(0, 32).map((value) => {
+              const mapped = mapReasoningEffort(value)
+              return { value: mapped, name: mapped }
+            })
+          }
+        : undefined
     return boundSessionControls({
       model,
       modelOverride: Boolean(session.model),
       permissionMode,
       ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(serviceTier ? { serviceTier } : {})
+      ...(serviceTier ? { serviceTier } : {}),
+      ...(effort ? { effort } : {})
     })
   }
 
@@ -1019,27 +1101,38 @@ export function projectSessionControls(session: AgentSessionEntity): RemoteSessi
     view = undefined
   }
 
+  const connectedRuntime = runtimeService?.getConnectedLocalRuntime?.(session.id)
+  const effectiveRuntime = connectedRuntime ?? runtime
+  const isManagedDsh = effectiveRuntime.presetId === CodeCli.DEEPSEEK_HARNESS && !effectiveRuntime.env.DSH_HOME
   const localModelOverride = agentSessionService.getLocalModel(session.id)
+  const liveActive = view?.info?.activeModel
+  const dshGatewayAddress =
+    liveActive?.id && isManagedDsh ? dshModelAddress(liveActive.id, DEEPSEEK_HARNESS_GATEWAY_ROUTE) : undefined
+
   let model: RemoteModelSummary | null = null
-  if (localModelOverride?.kind === 'cherry') {
+  if (dshGatewayAddress !== undefined) {
+    model = resolveDshGatewayModelSummary(dshGatewayAddress, liveActive?.name, [
+      localModelOverride?.kind === 'cherry' ? localModelOverride.modelId : undefined,
+      effectiveLocalAgentGatewayModelId(effectiveRuntime)
+    ])
+  } else if (localModelOverride?.kind === 'cherry' && (!liveActive?.id || connectedRuntime?.sourceModelViaGateway)) {
     model = buildCherryModelSummary(localModelOverride.modelId)
+  } else if (liveActive?.id) {
+    const liveMatch = view?.info?.models?.find((item) => item.id === liveActive.id)
+    const parsed = modelSummarySchema.safeParse({
+      providerId: localNativeProviderId(runtime.providerId),
+      modelId: liveActive.id,
+      name: wireLabel(liveActive.name || liveMatch?.name || liveActive.id, liveActive.id, 2048),
+      ...mapLocalNativeModelIconFields(runtime, liveActive.id, liveMatch)
+    })
+    model = parsed.success ? parsed.data : null
   } else if (localModelOverride?.kind === 'native') {
-    const liveMatch = view?.info?.models?.find((item) => item.id === localModelOverride.modelId)
+    const cachedMatch = view?.cachedInfo?.models?.find((item) => item.id === localModelOverride.modelId)
     const parsed = modelSummarySchema.safeParse({
       providerId: localNativeProviderId(runtime.providerId),
       modelId: localModelOverride.modelId,
-      name: wireLabel(liveMatch?.name || localModelOverride.modelId, localModelOverride.modelId, 2048),
-      ...mapLocalNativeModelIconFields(runtime, localModelOverride.modelId, liveMatch)
-    })
-    model = parsed.success ? parsed.data : null
-  } else if (view?.info?.activeModel?.id) {
-    const active = view.info.activeModel
-    const liveMatch = view.info.models?.find((item) => item.id === active.id)
-    const parsed = modelSummarySchema.safeParse({
-      providerId: localNativeProviderId(runtime.providerId),
-      modelId: active.id,
-      name: wireLabel(active.name || liveMatch?.name || active.id, active.id, 2048),
-      ...mapLocalNativeModelIconFields(runtime, active.id, liveMatch)
+      name: wireLabel(cachedMatch?.name || localModelOverride.modelId, localModelOverride.modelId, 2048),
+      ...mapLocalNativeModelIconFields(runtime, localModelOverride.modelId, cachedMatch)
     })
     model = parsed.success ? parsed.data : null
   } else {
@@ -1052,10 +1145,51 @@ export function projectSessionControls(session: AgentSessionEntity): RemoteSessi
       ? 'connecting'
       : 'idle'
 
+  const activeInfo = view?.info ?? view?.cachedInfo
   const { control: permissionControl } = resolveLocalPermissionForAgent(agent, session.id)
-  const modelSelection = view?.info?.modelSelection ? mapLocalModelSelectionStatus(view.info.modelSelection) : undefined
-  const effort = view?.info?.thoughtLevel ? mapSessionEffortControl(view.info.thoughtLevel) : undefined
-  const { configOptions, configOptionsTruncated } = mapLocalConfigOptions(view?.info?.configOptions)
+  const modelSelection = activeInfo?.modelSelection
+    ? mapLocalModelSelectionStatus(activeInfo.modelSelection)
+    : undefined
+  let effort = activeInfo?.thoughtLevel ? mapSessionEffortControl(activeInfo.thoughtLevel) : undefined
+  if (!effort && !view?.info) {
+    const savedEffort = runtimeService?.getLocalSessionEffortOverride?.(session.id)
+    const effectiveNativeModelId =
+      localModelOverride?.kind === 'native' ? localModelOverride.modelId : runtime.nativeModel
+    if (
+      savedEffort &&
+      (savedEffort.modelId === undefined ||
+        effectiveNativeModelId === undefined ||
+        savedEffort.modelId === effectiveNativeModelId)
+    ) {
+      const protocol = getLocalAgentProtocol(runtime.presetId)
+      const binding = agentProviderService.getBinding(agent.id)
+      const cachedCatalog = binding ? peekCachedLocalNativeModels(binding) : undefined
+      const targetModelId = savedEffort.modelId ?? effectiveNativeModelId
+      const matchedCatalogModel = targetModelId
+        ? cachedCatalog?.find((item) => item.id === targetModelId || item.resolvedModel === targetModelId)
+        : undefined
+      const rawOptions = matchedCatalogModel?.effort?.options ?? []
+      const options =
+        protocol === 'claude' && rawOptions.length > 0 && !rawOptions.some((o) => o.value === 'default')
+          ? [{ value: 'default', name: 'Default' }, ...rawOptions]
+          : rawOptions.length > 0
+            ? rawOptions
+            : [{ value: savedEffort.value, name: savedEffort.value }]
+      const fallbackControlId =
+        savedEffort.configId ||
+        (protocol === 'claude' ? 'claude-effort' : protocol === 'codex' ? 'codex-effort' : 'effort')
+      effort = mapSessionEffortControl({
+        id: fallbackControlId,
+        currentValue: savedEffort.value,
+        application: protocol === 'cursor' ? 'next-turn' : 'session',
+        ...(targetModelId ? { modelId: targetModelId } : {}),
+        options
+      })
+    }
+  }
+  const { configOptions, configOptionsTruncated } = mapLocalConfigOptions(
+    view?.info ? view.info.configOptions : view?.cachedInfo?.configOptions?.filter((option) => !option.liveOnly)
+  )
 
   return boundSessionControls({
     model,
@@ -1072,14 +1206,20 @@ export function projectSessionControls(session: AgentSessionEntity): RemoteSessi
 export async function listAgents(cursor?: string, limit?: number) {
   const { agents } = agentService.listAgents()
   const localGatewayModelIds = new Map<string, UniqueModelId>()
+  const modelIdsToResolve: UniqueModelId[] = []
   for (const agent of agents) {
-    if (agent.type !== 'local' || !agent.localRuntime?.enabled) continue
-    const modelId = effectiveLocalAgentGatewayModelId(agent.localRuntime)
-    if (modelId) localGatewayModelIds.set(agent.id, modelId)
+    if (agent.type === 'local') {
+      if (!agent.localRuntime?.enabled) continue
+      const modelId = effectiveLocalAgentGatewayModelId(agent.localRuntime)
+      if (modelId) {
+        localGatewayModelIds.set(agent.id, modelId)
+        modelIdsToResolve.push(modelId)
+      }
+    } else if (agent.model) {
+      modelIdsToResolve.push(agent.model)
+    }
   }
-  const gatewayModelNames = modelService.getNamesByUniqueIdsTx(application.get('DbService').getDb(), [
-    ...localGatewayModelIds.values()
-  ])
+  const modelsById = modelService.findByIdsTx(application.get('DbService').getDb(), modelIdsToResolve)
   const providersById = new Map(providerService.list({}).map((provider) => [provider.id, provider]))
   return pageOf(
     await Promise.all(
@@ -1093,9 +1233,8 @@ export async function listAgents(cursor?: string, limit?: number) {
             const gatewayModelId = localGatewayModelIds.get(agent.id)
             if (gatewayModelId) {
               const identity = parseUniqueModelId(gatewayModelId)
-              const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
-              const resolvedModel =
-                modelService.findByIdTx(application.get('DbService').getDb(), gatewayModelId) ?? undefined
+              const resolvedModel = modelsById.get(gatewayModelId)
+              const gatewayName = resolvedModel?.name?.trim() || identity.modelId
               const summary = modelSummarySchema.safeParse({
                 ...identity,
                 name: wireLabel(gatewayName, identity.modelId, 2048),
@@ -1118,7 +1257,7 @@ export async function listAgents(cursor?: string, limit?: number) {
           }
         } else if (agent.model) {
           const identity = parseUniqueModelId(agent.model)
-          const resolvedModel = modelService.findByIdTx(application.get('DbService').getDb(), agent.model) ?? undefined
+          const resolvedModel = modelsById.get(agent.model)
           const named = modelSummarySchema.safeParse({
             ...identity,
             name: wireLabel(agent.modelName?.trim() || resolvedModel?.name || identity.modelId, identity.modelId, 2048),

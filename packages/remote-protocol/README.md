@@ -20,6 +20,13 @@ parts calculate their own length. Producers read `part.append` offsets through t
 not inherit the streaming snapshot's cache. Older snapshots remain independently usable
 for atomic recovery; their weakly held cache entries disappear with those objects.
 
+## Protocol evolution and connection.hello flags
+
+- Do not add per-feature flat `connection.hello.*Version` or boolean capability flags for purely additive RPC methods, optional response fields, or opt-in subscriptions.
+- Clients render additive response metadata from field presence and degrade missing new methods via JSON-RPC `METHOD_NOT_FOUND`.
+- Reserve `connection.hello` version flags strictly for wire-level framing or existing-channel semantic changes that must be known before the first domain call (such as binary upload framing or server-pushed interaction payloads).
+- If broad upfront capability discovery is ever needed, introduce one consolidated mechanism rather than more per-slice `*Version` keys.
+
 ## Connection addresses
 
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
@@ -272,6 +279,14 @@ Catalog and session snapshots gain optional backward-compatible fields:
 
 ### Risk confirmation, redaction, and compatibility
 
+- **Runtime parity & validation**: `agent.sessions.prepareControls` warms ACP sessions and returns the
+  current `{ session }` immediately for built-in (`claude-code`, `pi-durable`) and non-ACP Local
+  (`claude`, `codex`, `cursor`) sessions without bumping `historyRevision`. `agent.sessions.setEffort`
+  routes built-in sessions to agent `reasoning_effort` (`controlId: 'reasoning_effort'`), connected
+  and cached ACP sessions to `setLocalThoughtLevel`, and idle non-ACP Local sessions to validated
+  session overrides. `agent.agents.updateControls` rejects `model: null` on built-in agents with
+  `CONFLICT` (built-in sessions may still pass `model: null` to `agent.sessions.setModel` to inherit
+  the agent default).
 - **Risk confirmation**: Enabling full-access permission mode (`bypassPermissions`) via
   `agent.agents.updateControls` requires `confirmedFullAccess: true`. Applying a risky choice
   (`requiresConfirmation: true`) or matching a boolean `confirmationValue` via

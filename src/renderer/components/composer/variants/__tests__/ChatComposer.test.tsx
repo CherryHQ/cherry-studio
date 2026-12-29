@@ -157,6 +157,22 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
+async function findDraftEditor(container: HTMLElement) {
+  return waitFor(() => {
+    const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
+    expect(input).toBeInTheDocument()
+    return input!
+  })
+}
+
+async function focusDraftEditor(user: ReturnType<typeof userEvent.setup>, container: HTMLElement) {
+  const textarea = within(container).queryByRole('textbox')
+  if (textarea) await user.click(textarea)
+  const editor = await findDraftEditor(container)
+  act(() => editor.focus())
+  return editor
+}
+
 function getFollowupsDock() {
   const feedback = mocks.surfaceProps?.queueContent
   const children =
@@ -1349,18 +1365,36 @@ describe('ChatComposer', () => {
     expect(mocks.getNoteReferenceItems).toHaveBeenCalledWith({ query: 'daily', editor: {} })
   })
 
-  it('replaces the pending hint with a measured value without inventing a percentage', () => {
-    const view = render(
-      <ChatComposer topic={topic} contextUsage={{ contextTokens: 'pending', modelId: model.id }} onSend={vi.fn()} />
+  it('keeps the toolbar space reserved without showing stale usage during a reply handoff', () => {
+    const onSend = vi.fn()
+    const composer = (contextTokens: number | 'pending' | null) => (
+      <ChatComposer
+        topic={topic}
+        contextUsage={contextTokens === null ? null : { contextTokens, modelId: model.id }}
+        onSend={onSend}
+      />
     )
+    const view = render(composer(42))
+    // The reserved slot is the layout contract; Electron checks its rendered width.
+    const usageSlot = () => view.container.querySelector('[data-composer-context-usage]')
+    const slot = usageSlot()
+    expect(slot).toContainElement(screen.getByRole('meter', { name: 'agent.right_pane.info.context_usage 42%' }))
+
     const hint = 'chat.input.context_usage_pending'
-    expect(screen.getByRole('status', { name: hint })).toHaveAttribute('tabindex', '0')
+    view.rerender(composer('pending'))
+    const pending = screen.getByRole('status', { name: hint })
+    expect(pending).toHaveAttribute('tabindex', '0')
+    expect(slot).toContainElement(pending)
     expect(screen.queryByRole('meter')).not.toBeInTheDocument()
-    view.rerender(
-      <ChatComposer topic={topic} contextUsage={{ contextTokens: 42, modelId: model.id }} onSend={vi.fn()} />
-    )
+
+    view.rerender(composer(null))
+    expect(usageSlot()).toBe(slot)
+    expect(slot).toBeEmptyDOMElement()
+    expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+
+    view.rerender(composer(53))
     expect(screen.queryByRole('status', { name: hint })).not.toBeInTheDocument()
-    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '42')
+    expect(slot).toContainElement(screen.getByRole('meter', { name: 'agent.right_pane.info.context_usage 53%' }))
   })
 
   it('keeps the waiting hint hidden when the model has no context window', () => {
@@ -3821,15 +3855,7 @@ describe('ChatComposer', () => {
     )
     const user = userEvent.setup()
     const view = render(composer('topic-2'))
-    await user.click(screen.getByRole('textbox'))
-    const editor = await waitFor(() => {
-      const input = view.container.querySelector<HTMLElement>(
-        '[data-ui~="part:composer-input"] [contenteditable="true"]'
-      )
-      expect(input).toBeInTheDocument()
-      return input!
-    })
-    act(() => editor.focus())
+    const editor = await focusDraftEditor(user, view.container)
     await user.paste('Reply for B')
     view.rerender(composer(topic.id))
     await user.paste('Notes for A')
@@ -5608,7 +5634,7 @@ describe('ChatComposer', () => {
     expect(await screen.findByText('late transcript')).toBeVisible()
   })
 
-  describe('non-chat model submission', () => {
+  describe('submission with the real editor', () => {
     beforeEach(async ({ onTestFinished }) => {
       const createRange = document.createRange.bind(document)
       const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
@@ -5619,6 +5645,42 @@ describe('ChatComposer', () => {
       })
       onTestFinished(() => rangeSpy.mockRestore())
       mocks.realSurface = (await vi.importActual<typeof ComposerSurfaceModule>('../../ComposerSurface')).default
+    })
+
+    it.each([true, false])('shows pause only after the stream starts (send accepted: %s)', async (accepted) => {
+      const user = userEvent.setup()
+      const submission = createDeferred<boolean>()
+      const onSend = vi.fn(() => submission.promise)
+      const composer = () => (
+        <QuickPanelProvider>
+          <ChatComposer topic={topic} onSend={onSend} />
+        </QuickPanelProvider>
+      )
+      const view = render(composer())
+      const editor = await focusDraftEditor(user, view.container)
+      await user.paste('Check the chat send control')
+      await user.click(screen.getByRole('button', { name: 'chat.input.send' }))
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
+
+      await act(async () => submission.resolve(accepted))
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', String(accepted))
+      if (!accepted) {
+        expect(editor).toHaveTextContent('Check the chat send control')
+        return
+      }
+
+      mocks.topicPending = true
+      view.rerender(composer())
+      expect(screen.getByRole('button', { name: 'chat.input.pause' })).toBeEnabled()
+      mocks.topicPending = false
+      mocks.topicFulfilled = true
+      view.rerender(composer())
+      expect(screen.queryByRole('button', { name: 'chat.input.pause' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
     })
 
     // Catches model loading pausing or dropping a queued draft instead of retrying when ready.
@@ -5634,9 +5696,7 @@ describe('ChatComposer', () => {
         </QuickPanelProvider>
       )
       const view = render(composer())
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('waiting queued payload')
       await user.keyboard('{Enter}')
       await screen.findByRole('button', { name: 'chat.input.followup_queue.title' })
@@ -5680,9 +5740,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      const editor = await focusDraftEditor(user, view.container)
       await user.paste('normal draft')
       expect(editor).toHaveTextContent('normal draft')
       const send = screen.getByRole('button', { name: 'chat.input.send' })
@@ -5703,9 +5761,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('waiting direct draft')
       const send = screen.getByRole('button', { name: 'chat.input.send' })
       expect(send).toHaveAttribute('aria-disabled', 'true')
@@ -5772,9 +5828,7 @@ describe('ChatComposer', () => {
         </QuickPanelProvider>
       )
       const view = render(composer())
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('draft after capability refresh')
       await waitFor(() =>
         expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'false')
@@ -5803,9 +5857,7 @@ describe('ChatComposer', () => {
         </QuickPanelProvider>
       )
       const view = render(composer())
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('draft after capability correction')
       expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
       expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'true')
@@ -5837,9 +5889,7 @@ describe('ChatComposer', () => {
         </QuickPanelProvider>
       )
       const view = render(composer())
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      const editor = await focusDraftEditor(user, view.container)
       await user.paste('corrected default draft')
       expect(editor).toHaveTextContent('corrected default draft')
       expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
@@ -5877,9 +5927,7 @@ describe('ChatComposer', () => {
         </QuickPanelProvider>
       )
       const view = render(composer())
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('implicit followup')
       await user.keyboard('{Enter}')
       await screen.findByRole('button', { name: 'chat.input.followup_queue.title' })
@@ -5920,9 +5968,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('retained model draft')
       expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
       const send = screen.getByRole('button', { name: 'chat.input.send' })
@@ -5971,14 +6017,6 @@ describe('ChatComposer', () => {
       expect(forkAndResend).not.toHaveBeenCalled()
     })
 
-    async function findDraftEditor(container: HTMLElement) {
-      return waitFor(() => {
-        const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
-        expect(input).toBeInTheDocument()
-        return input!
-      })
-    }
-
     // Catches a blocked historical model losing the draft or remaining blocked after replacement.
     it('keeps the draft until the historical non-chat model is replaced', async () => {
       const user = userEvent.setup()
@@ -5989,9 +6027,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('preserved draft')
       const send = screen.getByRole('button', { name: 'chat.input.send' })
       expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
@@ -6023,9 +6059,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('multiple models')
       expect(screen.getByText('chat.input.non_chat_model')).toBeVisible()
       const send = screen.getByRole('button', { name: 'chat.input.send' })
@@ -6047,9 +6081,7 @@ describe('ChatComposer', () => {
           <ChatComposer topic={topic} onSend={onSend} />
         </QuickPanelProvider>
       )
-      await user.click(screen.getByRole('textbox'))
-      const editor = await findDraftEditor(view.container)
-      act(() => editor.focus())
+      await focusDraftEditor(user, view.container)
       await user.paste('queued payload')
       await user.keyboard('{Enter}')
       await screen.findByRole('button', { name: 'chat.input.followup_queue.title' })
@@ -8607,13 +8639,7 @@ describe('ChatComposer', () => {
     const expectSelectorCount = (count: string) =>
       waitFor(() => expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', count))
     async function submitHello(user: ReturnType<typeof userEvent.setup>, container: HTMLElement) {
-      await user.click(screen.getByRole('textbox'))
-      const editor = await waitFor(() => {
-        const input = container.querySelector<HTMLElement>('[data-ui~="part:composer-input"] [contenteditable="true"]')
-        expect(input).toBeInTheDocument()
-        return input!
-      })
-      act(() => editor.focus())
+      const editor = await focusDraftEditor(user, container)
       await user.keyboard('H')
       expect(editor).toHaveTextContent('H')
       await user.keyboard('{Enter}')
@@ -8686,15 +8712,7 @@ describe('ChatComposer', () => {
           expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
         }
 
-        await user.click(screen.getByRole('textbox'))
-        const editor = await waitFor(() => {
-          const input = container.querySelector<HTMLElement>(
-            '[data-ui~="part:composer-input"] [contenteditable="true"]'
-          )
-          expect(input).toBeInTheDocument()
-          return input!
-        })
-        act(() => editor.focus())
+        const editor = await focusDraftEditor(user, container)
         await user.keyboard('H')
         expect(editor).toHaveTextContent('H')
         await user.keyboard('{Enter}')
@@ -8731,9 +8749,9 @@ describe('ChatComposer', () => {
     })
 
     it('does not show the entry while the Codex provider row is unknown', () => {
-      renderDockedComposer(codexModel, [])
+      const { container } = renderDockedComposer(codexModel, [])
 
-      expect(screen.getByRole('textbox')).toBeVisible()
+      expect(container.querySelector('[data-ui~="part:composer-input"]')).toBeVisible()
       expect(screen.queryByRole('button', { name: actionLabel })).not.toBeInTheDocument()
     })
 

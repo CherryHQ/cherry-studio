@@ -51,7 +51,7 @@ import {
 } from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import type { LocalAgentSelection } from '@shared/ai/localAgent'
+import type { LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
@@ -9874,6 +9874,7 @@ describe('AgentSessionRuntimeService', () => {
       liveInfo.activeModel = { id: modelId, name: modelId }
       return liveInfo
     })
+    const syncLocalModelTarget = vi.fn()
     const setConfigOption = vi.fn(async (configId: string, value: string | boolean) => {
       const opt = liveInfo.configOptions.find((item) => item.id === configId)
       if (opt && opt.type === 'boolean' && typeof value === 'boolean') opt.currentValue = value
@@ -9892,25 +9893,29 @@ describe('AgentSessionRuntimeService', () => {
           workspace: { path: '/workspace' }
         }) as never
     )
+    const getLocalModelSpy = vi.spyOn(sessionSvc, 'getLocalModel').mockReturnValue(undefined)
+    const connectionQueue = createAsyncQueue<any>()
+    const connectSpy = vi.fn().mockResolvedValue({
+      ...connectionQueue,
+      reconcile: vi.fn().mockResolvedValue('current'),
+      localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} },
+      localSessionInfo: liveInfo,
+      selectModel,
+      syncLocalModelTarget,
+      setConfigOption,
+      setThoughtLevel
+    })
 
     runtimeDriverRegistry.register({
       type: 'local',
       getExecutionId: () => 'runtime:agent-local',
       commands: () => ({ liveCatalog: 'push' }),
-      connect: vi.fn().mockResolvedValue({
-        ...createAsyncQueue<any>(),
-        reconcile: vi.fn().mockResolvedValue('current'),
-        localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} },
-        localSessionInfo: liveInfo,
-        selectModel,
-        setConfigOption,
-        setThoughtLevel
-      }),
+      connect: connectSpy,
       validateSession: vi.fn()
     })
 
     const service = new AgentSessionRuntimeService()
-    const localEvents: Array<{ sessionId: string }> = []
+    const localEvents: Array<{ sessionId: string; view: LocalAgentSessionView }> = []
     const sub = service.onLocalSessionUpdated((event) => localEvents.push(event))
 
     try {
@@ -9921,6 +9926,16 @@ describe('AgentSessionRuntimeService', () => {
       expect(view.info?.activeModel?.id).toBe('model-a')
       expect(setThoughtLevel).toHaveBeenCalledWith('acp-effort', 'high')
       expect(localEvents.some((e) => e.sessionId === 'session-1')).toBe(true)
+
+      // Finding #5: in-place mutation of connection.localSessionInfo must not suppress subsequent local-session-info events.
+      const countBeforeMutation = localEvents.length
+      liveInfo.thoughtLevel.currentValue = 'default'
+      // oxlint-disable-next-line no-restricted-globals -- Mirror AcpConnection emitting a cloned snapshot after mutating localSessionInfo in place.
+      connectionQueue.push({ type: 'local-session-info', info: structuredClone(liveInfo) })
+      await vi.waitFor(() => {
+        expect(localEvents.length).toBeGreaterThan(countBeforeMutation)
+      })
+      expect(localEvents.at(-1)?.view.info?.thoughtLevel?.currentValue).toBe('default')
 
       // Full access confirmation check in owner layer.
       expect(() => service.assertFullAccessConfirmation('bypassPermissions')).toThrow(/confirmation/i)
@@ -9946,15 +9961,76 @@ describe('AgentSessionRuntimeService', () => {
       })
       expect(setConfigOption).toHaveBeenCalledWith('risk_mode', 'danger')
 
-      // Live ACP setSessionModel calls selectModel AND aligns DB via updateLocalModel.
+      // Finding #10: live ACP setSessionModel calls selectModel, updates DB via updateLocalModel, and syncs connection target.
       await service.setSessionModel('session-1', { kind: 'local', selection: { kind: 'native', modelId: 'model-b' } })
       expect(selectModel).toHaveBeenCalledWith('model-b')
       expect(updateLocalModelSpy).toHaveBeenCalledWith('session-1', { kind: 'native', modelId: 'model-b' })
+      expect(syncLocalModelTarget).toHaveBeenCalledWith({ kind: 'native', modelId: 'model-b' })
+
+      // Finding #6: Desktop selectLocalSessionModel syncs persisted override via updateLocalModel (not setLocalModel).
+      updateLocalModelSpy.mockClear()
+      syncLocalModelTarget.mockClear()
+      getLocalModelSpy.mockReturnValue({ kind: 'native', modelId: 'model-b' })
+      await service.selectLocalSessionModel('session-1', 'model-a')
+      expect(updateLocalModelSpy).toHaveBeenCalledWith('session-1', { kind: 'native', modelId: 'model-a' })
+      expect(syncLocalModelTarget).toHaveBeenCalledWith({ kind: 'native', modelId: 'model-a' })
     } finally {
       sub.dispose()
       getConversationSpy.mockRestore()
       updateLocalModelSpy.mockRestore()
+      getLocalModelSpy.mockRestore()
       await service.closeSession('session-1')
+    }
+  })
+
+  it('returns immediately from prepareLocalSessionControls for built-in and non-ACP local sessions without connecting', async () => {
+    const { agentSessionService: sessionSvc } = await import('@data/services/AgentSessionService')
+    const connectSpy = vi.fn()
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-non-acp',
+      commands: () => ({}),
+      connect: connectSpy,
+      validateSession: vi.fn()
+    })
+
+    const getConversationSpy = vi.spyOn(sessionSvc, 'getConversationById').mockReturnValue({
+      id: 'session-non-acp',
+      agentId: 'agent-non-acp',
+      workspace: { path: '/workspace' }
+    } as never)
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-non-acp',
+      agentId: 'agent-non-acp',
+      workspace: { path: '/workspace' }
+    })
+
+    const service = new AgentSessionRuntimeService()
+    try {
+      // Built-in agent returns idle view immediately without connecting or throwing.
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-non-acp',
+        type: 'claude-code',
+        model: baseTurnInput.modelId
+      })
+      const builtinView = await service.prepareLocalSessionControls('session-non-acp')
+      expect(builtinView.info).toBeNull()
+      expect(connectSpy).not.toHaveBeenCalled()
+
+      // Non-ACP Local (codex, claude, cursor) returns idle view immediately without connecting.
+      for (const presetId of ['codex', 'claude', 'cursor'] as const) {
+        mocks.getAgent.mockReturnValue({
+          id: 'agent-non-acp',
+          type: 'local',
+          model: null,
+          localRuntime: { providerId: `provider-${presetId}`, presetId, enabled: true, args: [], env: {} }
+        })
+        const localView = await service.prepareLocalSessionControls('session-non-acp')
+        expect(localView.info).toBeNull()
+        expect(connectSpy).not.toHaveBeenCalled()
+      }
+    } finally {
+      getConversationSpy.mockRestore()
     }
   })
 })

@@ -644,6 +644,18 @@ export class AgentSessionService {
     return this.getLocalModelTx(application.get('DbService').getDb(), sessionId)
   }
 
+  setLocalModel(sessionId: string, localModel: LocalAgentModelSelection | null): void {
+    const validated = localModel != null ? LocalAgentModelSelectionSchema.parse(localModel) : null
+    const stored = validated && validated.kind !== 'native-default' ? validated : null
+    application
+      .get('DbService')
+      .getDb()
+      .update(sessionsTable)
+      .set({ localModel: stored, updatedAt: Date.now() })
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .run()
+  }
+
   getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {
     const row = tx
       .select({ localModel: sessionsTable.localModel })
@@ -1181,7 +1193,10 @@ export class AgentSessionService {
     if (row.traceId) return row.traceId
 
     const traceId = randomBytes(16).toString('hex')
-    tx.update(sessionsTable).set({ traceId }).where(eq(sessionsTable.id, sessionId)).run()
+    tx.update(sessionsTable)
+      .set({ traceId, updatedAt: sessionsTable.updatedAt })
+      .where(eq(sessionsTable.id, sessionId))
+      .run()
     return traceId
   }
 

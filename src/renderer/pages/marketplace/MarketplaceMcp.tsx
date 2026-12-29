@@ -28,6 +28,7 @@ import { Dify } from '@cherrystudio/ui/icons/providers'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
+import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
 import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
 import { getIconDisplayConfig } from '@renderer/components/icons/iconDisplayConfig'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
@@ -81,7 +82,8 @@ const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
 const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {
   [BuiltinMcpServerNames.qveris]: qverisLogo,
   [BuiltinMcpServerNames.braveSearch]: braveLogo,
-  [BuiltinMcpServerNames.didiMcp]: didiLogo
+  [BuiltinMcpServerNames.didiMcp]: didiLogo,
+  [BuiltinMcpServerNames.supabird]: supabirdLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {

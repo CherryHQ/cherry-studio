@@ -1024,15 +1024,24 @@ describe('AgentSessionService', () => {
     })
   })
 
-  it('creates and reuses a session-level trace id', async () => {
+  it('creates and reuses a session-level trace id without bumping updatedAt', async () => {
     const session = await createSession('Trace')
     expect(session.traceId ?? null).toBeNull()
+
+    const pinnedUpdatedAt = 1_700_000_000_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
 
     const traceId = agentSessionService.ensureTraceId(session.id)
 
     expect(traceId).toMatch(/^[0-9a-f]{32}$/)
     expect(agentSessionService.ensureTraceId(session.id)).toBe(traceId)
-    expect(agentSessionService.getById(session.id).traceId).toBe(traceId)
+    const updated = agentSessionService.getById(session.id)
+    expect(updated.traceId).toBe(traceId)
+    expect(updated.updatedAt).toBe(new Date(pinnedUpdatedAt).toISOString())
   })
 
   it('refuses to mutate a trashed session through the write paths that outlive it', async () => {

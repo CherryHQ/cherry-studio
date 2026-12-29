@@ -89,8 +89,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const [historyRecall] = usePreference('chat.input.history_recall')
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
-  // The regular fallback is taller than the compact editor and would flash on session switches.
-  const [Runtime, setRuntime] = useState(() => (props.compactWhenSingleLine ? loadedRuntime : undefined))
+  // Reopened tabs can use the loaded editor immediately; only cold mounts need the textarea.
+  const [Runtime, setRuntime] = useState(() => loadedRuntime)
   const [isComposing, setIsComposing] = useState(false)
   const ActiveRuntime = !isComposing ? Runtime : undefined
   const layerActive = useComposerLayerActive()

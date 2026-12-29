@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-git-official-package.md) | 中文
 
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)替换开发阶段的 SDK 下限。Git 仍负责仓库操作和工作树保留。
+
 ## 问题
 
 过去修复内置 Git 提供方需要发布桌面端。只移走服务端，克隆表单和分支选择器就会指向不存在的提供方。同时删除两处注册，用户又会失去审阅智能体每轮变更和管理已有工作树的入口。
@@ -64,7 +66,7 @@ flowchart TD
 
 ## 决策
 
-[Git](../../../../plugins/vcs/plugin.json) 以 `cherry.git` 的身份交付，归档 `@cherrystudio/official-git` 只含服务端入口。复用[分发契约](2026-12-18-official-plugin-distribution-and-server.md)和[宿主发布机制](2026-12-28-plugin-host-extensions.md)。支持版本控制契约的宿主声明 SDK 1.3。保留已有的 [Git 操作](../feature/2026-12-03-git-github-plugins.md)和[共享差异面板](2026-12-15-host-diff-surface.md)。
+[Git](../../../../plugins/vcs/plugin.json) 以 `cherry.git` 的身份交付，归档 `@cherrystudio/official-git` 只含服务端入口。复用[分发契约](2026-12-18-official-plugin-distribution-and-server.md)和[宿主发布机制](2026-12-28-plugin-host-extensions.md)。宿主 SDK 1.0.0 已包含版本控制插槽。保留已有的 [Git 操作](../feature/2026-12-03-git-github-plugins.md)和[共享差异面板](2026-12-15-host-diff-surface.md)。
 
 [插件包](../../../../plugins/vcs/src/server/surfaces.ts)按需声明控件，提供 ID、顺序、标签和可见性。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)将它们绑定到已有扩展点、类型化操作和事件。Git 可执行文件的调用、文件系统检查和仓库决策由服务端负责。包在这一契约内可以独立更改配置和工作流。
 
@@ -74,11 +76,11 @@ flowchart TD
 
 ## 后果
 
-Git 和 GitHub 可以独立更新。桌面端上线前，签名目录中必须已有两个兼容版本。本地演练使用 SDK 1.3、Git 1.0.0 和 GitHub 1.1.0。公开分发需要单独发布。
+Git 和 GitHub 可以独立更新。桌面端上线前，签名目录中必须已有两个兼容版本。两个包都从 1.0.0 开始，要求 SDK `^1.0.0`。隔离试跑使用仓库版本号。公开分发需要单独发布。
 
 ## 验证
 
-- AC1 — `reproduce.ts` 两次构建得到相同的 Git 包。打包试跑加载了服务端和图标。`verifyOfficialRelease` 在 SDK 1.3 下接受两个包，在 SDK 1.2 和 2.0 下拒绝它们。
+- AC1 — `reproduce.ts` 两次构建得到相同的 Git 包。打包试跑加载了服务端和图标。`verifyOfficialRelease` 在 SDK 1.0.0 和仓库版本下接受两份本地签名的发布记录，在 SDK 0.9.0 和 2.0.0 下拒绝它们。
 - AC2 — `SurfacePublication`、`PluginRegistryService` 和 `PluginHostIntegration` 测试验证无效声明被拒绝、所选控件绑定到发布者，且路由失效时不发布控件。设置帮助和分支警告与控件同时生效和失效。
 - AC3 — [打包试跑](../../../../scripts/official-plugins/trialCheck.mjs)检查桌面产物不含两份插件实现，并验证两个独立目录条目、取消安装、安装后默认停用和单独启用。
 - AC4 — 重启后，试跑读取纯文本回合，确认回合前后的 Git 树相同、差异摘要为空。试跑还切换分支，检查工作区和提交的补丁。[回合快照测试](../../../../plugins/vcs/src/server/__tests__/turnSnapshots.test.ts) 在真实仓库中修改文件并核对变更路径。克隆、设置、工作树和 GitHub 集成测试覆盖本地操作和按需查找提供方。安装 Git 前就能读取远程评审。

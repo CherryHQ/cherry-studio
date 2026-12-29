@@ -29,6 +29,7 @@ import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
+import { modelService } from '@data/services/ModelService'
 import {
   ConfirmationRequiredError,
   type SessionModelSelectionInput
@@ -36,6 +37,7 @@ import {
 import type * as LocalRuntimeDriver from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import type { LocalAgentSessionInfo, LocalAgentSessionView } from '@shared/ai/localAgent'
+import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
 import { RemoteAgentHub } from '../agentJournal'
 import { sha256 } from '../agentQueries'
@@ -121,6 +123,14 @@ vi.mock('@application', async () => {
         options?: { enforceRiskConfirmation?: boolean; confirmedRisk?: boolean }
       ) => fake.setLocalConfigOption(sessionId, configId, value, options),
       prepareLocalSessionControls: (sessionId: string) => fake.prepareLocalSessionControls(sessionId),
+      getLocalSessionEffortOverride: (sessionId: string) => fake.effortOverrides.get(sessionId),
+      setIdleLocalThoughtLevel: (sessionId: string, effort: { configId: string; value: string; modelId?: string }) => {
+        if (fake.busySessions.has(sessionId)) throw new AgentSessionEditError('busy')
+        fake.effortOverrides.set(sessionId, effort)
+        const view = fake.localViews.get(sessionId) ?? { info: null }
+        localUpdatedEmitter.fire({ sessionId, view })
+        return view
+      },
       saveLocalSessionEffortOverride: (
         sessionId: string,
         effort: { configId: string; value: string; modelId?: string }
@@ -620,31 +630,61 @@ describe('remote agent controls (#30652)', () => {
       name: 'ACP Agent',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
     })
     const binding = agentProviderService.getBinding('agent-acp')!
     const nativeProvider = localNativeProviderId(binding.providerId)
     fake.listLocalAgentModels.mockResolvedValue({
       models: [
-        { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
-        { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex' }
+        { id: 'opencode-a', name: 'OpenCode A' },
+        { id: 'opencode-b', name: 'OpenCode B' }
       ]
     })
 
     // Create session with initial effort override persisted to local_agent.session_overrides.
+    const createCommandId = randomUUID()
     const created = await call('agent.sessions.create', {
-      commandId: randomUUID(),
+      commandId: createCommandId,
       agentId: 'agent-acp',
       workspace: { kind: 'system' },
-      model: { providerId: nativeProvider, modelId: 'gpt-5.3-codex' },
+      model: { providerId: nativeProvider, modelId: 'opencode-a' },
       effort: { value: 'high' }
     })
     expect(created.status).toBe('applied')
     const sessionId = created.sessionId!
     expect(fake.effortOverrides.get(sessionId)).toEqual({
-      configId: 'codex-effort',
+      configId: '',
       value: 'high',
-      modelId: 'gpt-5.3-codex'
+      modelId: 'opencode-a'
+    })
+
+    // Finding #12: idempotent create retry recovers missing effort override without clobbering later edits.
+    fake.effortOverrides.delete(sessionId)
+    const retried = await call('agent.sessions.create', {
+      commandId: createCommandId,
+      agentId: 'agent-acp',
+      workspace: { kind: 'system' },
+      model: { providerId: nativeProvider, modelId: 'opencode-a' },
+      effort: { value: 'high' }
+    })
+    expect(retried.sessionId).toBe(sessionId)
+    expect(fake.effortOverrides.get(sessionId)).toEqual({
+      configId: '',
+      value: 'high',
+      modelId: 'opencode-a'
+    })
+    fake.effortOverrides.set(sessionId, { configId: 'acp-effort', value: 'low', modelId: 'opencode-a' })
+    await call('agent.sessions.create', {
+      commandId: createCommandId,
+      agentId: 'agent-acp',
+      workspace: { kind: 'system' },
+      model: { providerId: nativeProvider, modelId: 'opencode-a' },
+      effort: { value: 'high' }
+    })
+    expect(fake.effortOverrides.get(sessionId)).toEqual({
+      configId: 'acp-effort',
+      value: 'low',
+      modelId: 'opencode-a'
     })
 
     // Built-in agent rejects effort on agent.sessions.create.
@@ -665,21 +705,21 @@ describe('remote agent controls (#30652)', () => {
     const initialHistoryRevision = initial.session.historyRevision
     expect(initial.session.controls?.localState).toBe('idle')
 
-    // prepareControls hydrates live view and emits onLocalSessionUpdated -> session.updated.
+    // prepareControls hydrates live view for ACP sessions and emits onLocalSessionUpdated -> session.updated.
     const liveInfo: LocalAgentSessionInfo = {
       models: [
-        { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
-        { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex' }
+        { id: 'opencode-a', name: 'OpenCode A' },
+        { id: 'opencode-b', name: 'OpenCode B' }
       ],
-      activeModel: { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
+      activeModel: { id: 'opencode-a', name: 'OpenCode A' },
       modelSelection: 'selectable',
       images: true,
       resume: true,
       thoughtLevel: {
-        id: 'codex-effort',
+        id: 'acp-effort',
         currentValue: 'high',
         application: 'session',
-        modelId: 'gpt-5.3-codex',
+        modelId: 'opencode-a',
         options: [
           { value: 'low', name: 'Low' },
           { value: 'high', name: 'High' }
@@ -706,28 +746,29 @@ describe('remote agent controls (#30652)', () => {
       ]
     }
     fake.prepareLocalSessionControls.mockImplementation(async (id: string) => {
-      const view: LocalAgentSessionView = { providerId: binding.providerId, presetId: 'codex', info: liveInfo }
+      const view: LocalAgentSessionView = { providerId: binding.providerId, presetId: 'opencode', info: liveInfo }
       fake.localViews.set(id, view)
       localUpdatedEmitter.fire({ sessionId: id, view })
       return view
     })
 
     const prepared = await call('agent.sessions.prepareControls', { sessionId })
+    expect(fake.prepareLocalSessionControls).toHaveBeenCalledWith(sessionId)
     expect(prepared.session.historyRevision).toBe(initialHistoryRevision)
     expect(prepared.session.controls).toMatchObject({
       localState: 'connected',
       modelSelection: 'selectable',
-      effort: { controlId: 'codex-effort', currentValue: 'high' }
+      effort: { controlId: 'acp-effort', currentValue: 'high' }
     })
 
     // setModel switches live local model and preserves historyRevision.
     const switched = await call('agent.sessions.setModel', {
       sessionId,
-      model: { providerId: nativeProvider, modelId: 'gpt-5.2-codex' }
+      model: { providerId: nativeProvider, modelId: 'opencode-b' }
     })
     expect(switched.session.historyRevision).toBe(initialHistoryRevision)
-    expect(switched.session.controls?.model?.modelId).toBe('gpt-5.2-codex')
-    expect(agentSessionService.getLocalModel(sessionId)).toEqual({ kind: 'native', modelId: 'gpt-5.2-codex' })
+    expect(switched.session.controls?.model?.modelId).toBe('opencode-b')
+    expect(agentSessionService.getLocalModel(sessionId)).toEqual({ kind: 'native', modelId: 'opencode-b' })
 
     // setEffort updates effort and preserves historyRevision.
     fake.setLocalThoughtLevel.mockImplementation(async (id: string, _c: string, value: string) => {
@@ -741,9 +782,9 @@ describe('remote agent controls (#30652)', () => {
     })
     const effortRes = await call('agent.sessions.setEffort', {
       sessionId,
-      controlId: 'codex-effort',
+      controlId: 'acp-effort',
       value: 'low',
-      modelId: 'gpt-5.3-codex'
+      modelId: 'opencode-a'
     })
     expect(effortRes.session.historyRevision).toBe(initialHistoryRevision)
     expect(effortRes.session.controls?.effort?.currentValue).toBe('low')
@@ -804,17 +845,17 @@ describe('remote agent controls (#30652)', () => {
     await expect(
       call('agent.sessions.setModel', {
         sessionId,
-        model: { providerId: nativeProvider, modelId: 'gpt-5.3-codex' }
+        model: { providerId: nativeProvider, modelId: 'opencode-a' }
       })
     ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
   })
 
   it('rechecks authorization after async awaits and rejects with GRANT_REVOKED when revoked mid-flight', async () => {
     agentService.createAgentWithId('agent-revoke', {
-      name: 'Revoke Local',
+      name: 'Revoke Local ACP',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'codex', enabled: true, args: [], env: {} }
+      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
     })
     const session = agentSessionService.create({
       agentId: 'agent-revoke',
@@ -830,6 +871,310 @@ describe('remote agent controls (#30652)', () => {
     await expect(call('agent.sessions.prepareControls', { sessionId: session.id })).rejects.toMatchObject({
       data: { reason: 'GRANT_REVOKED' }
     })
+  })
+
+  it('supports setEffort across built-in and idle non-ACP local runtimes, and gates prepareControls to ACP only', async () => {
+    seedModel('openai', 'gpt-5', 'GPT-5', {
+      capabilities: ['reasoning', 'function-call'],
+      reasoning: { selectableEfforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }
+    })
+
+    // Built-in claude-code & pi-durable: prepareControls returns immediately, setEffort updates reasoning_effort.
+    for (const agentType of ['claude-code', 'pi-durable'] as const) {
+      const agentId = `agent-${agentType}`
+      agentService.createAgentWithId(agentId, {
+        name: `Agent ${agentType}`,
+        type: agentType,
+        model: 'openai::gpt-5',
+        configuration: { permission_mode: 'auto', reasoning_effort: 'medium' }
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: `Session ${agentType}`,
+        workspace: { type: 'system' }
+      })
+      const before = await call('agent.sessions.get', { sessionId: session.id })
+      expect(before.session.controls?.effort).toMatchObject({
+        controlId: 'reasoning_effort',
+        currentValue: 'medium',
+        application: 'next-turn',
+        modelId: 'gpt-5'
+      })
+
+      // Finding #2: prepareControls returns immediately without invoking prepareLocalSessionControls.
+      const prepared = await call('agent.sessions.prepareControls', { sessionId: session.id })
+      expect(prepared.session.sessionId).toBe(session.id)
+      expect(fake.prepareLocalSessionControls).not.toHaveBeenCalled()
+
+      // Finding #1: setEffort works on built-in sessions and preserves historyRevision.
+      const updated = await call('agent.sessions.setEffort', {
+        sessionId: session.id,
+        controlId: 'reasoning_effort',
+        value: 'high',
+        modelId: 'gpt-5'
+      })
+      expect(updated.session.historyRevision).toBe(before.session.historyRevision)
+      expect(updated.session.controls?.reasoningEffort).toBe('high')
+      expect(updated.session.controls?.effort?.currentValue).toBe('high')
+
+      // Unsupported value rejects with CONFLICT.
+      await expect(
+        call('agent.sessions.setEffort', {
+          sessionId: session.id,
+          controlId: 'reasoning_effort',
+          value: 'ultra'
+        })
+      ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
+    }
+
+    // Idle non-ACP Local (claude, codex, cursor): prepareControls returns immediately, setEffort persists idle override.
+    const localCases = [
+      {
+        presetId: 'claude' as const,
+        controlId: 'claude-effort',
+        modelId: 'sonnet',
+        resolvedModel: 'claude-sonnet-5',
+        value: 'high'
+      },
+      {
+        presetId: 'codex' as const,
+        controlId: 'codex-effort',
+        modelId: 'gpt-5.3-codex',
+        resolvedModel: undefined,
+        value: 'high'
+      },
+      {
+        presetId: 'cursor' as const,
+        controlId: 'effort',
+        modelId: 'cursor-pro',
+        resolvedModel: undefined,
+        value: 'high'
+      }
+    ]
+
+    for (const item of localCases) {
+      const agentId = `agent-idle-${item.presetId}`
+      agentService.createAgentWithId(agentId, {
+        name: `Idle ${item.presetId}`,
+        type: 'local',
+        model: null,
+        localRuntime: { presetId: item.presetId, enabled: true, nativeModel: item.modelId, args: [], env: {} }
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: `Session ${item.presetId}`,
+        workspace: { type: 'system' }
+      })
+      fake.listLocalAgentModels.mockResolvedValue({
+        models: [
+          {
+            id: item.modelId,
+            name: item.modelId,
+            ...(item.resolvedModel ? { resolvedModel: item.resolvedModel } : {}),
+            effort: {
+              options: [
+                { value: 'low', name: 'Low' },
+                { value: 'high', name: 'High' }
+              ],
+              defaultValue: 'low'
+            }
+          }
+        ]
+      })
+
+      const prepared = await call('agent.sessions.prepareControls', { sessionId: session.id })
+      expect(prepared.session.controls?.localState).toBe('idle')
+      expect(fake.prepareLocalSessionControls).not.toHaveBeenCalled()
+
+      const res = await call('agent.sessions.setEffort', {
+        sessionId: session.id,
+        controlId: item.controlId,
+        value: item.value,
+        modelId: item.modelId
+      })
+      expect(res.session.controls?.effort).toMatchObject({
+        controlId: item.controlId,
+        currentValue: item.value,
+        modelId: item.modelId
+      })
+      expect(fake.effortOverrides.get(session.id)).toEqual({
+        configId: item.controlId,
+        value: item.value,
+        modelId: item.modelId
+      })
+
+      // Invalid controlId or unsupported value rejects with CONFLICT.
+      await expect(
+        call('agent.sessions.setEffort', {
+          sessionId: session.id,
+          controlId: 'wrong-control',
+          value: item.value,
+          modelId: item.modelId
+        })
+      ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
+    }
+  })
+
+  it('reflects saved non-default permission_mode for idle local agents, preserves Claude resolvedModel iconModelId, rejects builtin null model default, projects live ACP and DSH gateway models, and batches agent list model lookups', async () => {
+    seedModel('openai', 'gpt-5', 'GPT-5')
+    seedModel('anthropic', 'claude-sonnet-4-6', 'Claude Sonnet 4.6')
+
+    // Finding #4: idle Codex/Claude/Cursor Local agents reflect saved non-default permission_mode in agent.agents.get and agent.sessions.get.
+    for (const { presetId, savedMode } of [
+      { presetId: 'codex' as const, savedMode: 'bypassPermissions' as const },
+      { presetId: 'claude' as const, savedMode: 'bypassPermissions' as const },
+      { presetId: 'cursor' as const, savedMode: 'plan' as const }
+    ]) {
+      const agentId = `agent-perm-${presetId}`
+      agentService.createAgentWithId(agentId, {
+        name: `Perm ${presetId}`,
+        type: 'local',
+        model: null,
+        configuration: { permission_mode: savedMode },
+        localRuntime: { presetId, enabled: true, args: [], env: {} }
+      })
+      const session = agentSessionService.create({
+        agentId,
+        name: `Perm Session ${presetId}`,
+        workspace: { type: 'system' }
+      })
+      const { agent: detailNoSession } = await call('agent.agents.get', { agentId })
+      expect(detailNoSession.permission.currentMode).toBe(savedMode)
+      const matchedChoice = detailNoSession.permission.options.find((o) => o.mode === savedMode)
+      expect(matchedChoice).toBeDefined()
+      expect(detailNoSession.permission.currentValue).toBe(matchedChoice!.value)
+
+      const { agent: detailWithIdleSession } = await call('agent.agents.get', { agentId, sessionId: session.id })
+      expect(detailWithIdleSession.permission.currentMode).toBe(savedMode)
+      expect(detailWithIdleSession.permission.currentValue).toBe(matchedChoice!.value)
+
+      const { session: idleSession } = await call('agent.sessions.get', { sessionId: session.id })
+      expect(idleSession.controls?.permissionMode).toBe(savedMode)
+    }
+
+    // Finding #7: Claude alias row preserves canonical resolvedModel in iconModelId.
+    const claudeAgentId = 'agent-perm-claude'
+    fake.listLocalAgentModels.mockResolvedValueOnce({
+      models: [{ id: 'sonnet', name: 'Sonnet', resolvedModel: 'claude-sonnet-5' }]
+    })
+    const claudeModels = await call('agent.models.list', { agentId: claudeAgentId })
+    expect(claudeModels.items.find((m) => m.modelId === 'sonnet')).toMatchObject({
+      source: 'local-native',
+      modelId: 'sonnet',
+      iconModelId: 'claude-sonnet-5'
+    })
+
+    // Finding #8: built-in agent default model cannot be cleared with null in agent.agents.updateControls,
+    // while built-in session override clearing and local agent default clearing remain supported.
+    agentService.createAgentWithId('agent-builtin-req', {
+      name: 'Builtin Req',
+      type: 'claude-code',
+      model: 'openai::gpt-5'
+    })
+    await expect(
+      call('agent.agents.updateControls', { agentId: 'agent-builtin-req', model: null })
+    ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
+    const builtinSession = agentSessionService.create({
+      agentId: 'agent-builtin-req',
+      name: 'Builtin Session',
+      model: 'anthropic::claude-sonnet-4-6',
+      workspace: { type: 'system' }
+    })
+    const clearedSessionModel = await call('agent.sessions.setModel', { sessionId: builtinSession.id, model: null })
+    expect(clearedSessionModel.session.controls?.modelOverride).toBe(false)
+    const clearedLocalDefault = await call('agent.agents.updateControls', { agentId: 'agent-perm-codex', model: null })
+    expect(clearedLocalDefault.agent.modelDefaultKind).toBe('native-default')
+
+    // Finding #6: connected ACP session projects active live runtime model even when an older native override is persisted.
+    agentService.createAgentWithId('agent-live-acp', {
+      name: 'Live ACP',
+      type: 'local',
+      model: null,
+      localRuntime: { presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
+    const acpBinding = agentProviderService.getBinding('agent-live-acp')!
+    const liveAcpSession = agentSessionService.create({
+      agentId: 'agent-live-acp',
+      name: 'Live ACP Session',
+      workspace: { type: 'system' }
+    })
+    agentSessionService.updateLocalModel(liveAcpSession.id, { kind: 'native', modelId: 'old-override-model' })
+    fake.localViews.set(liveAcpSession.id, {
+      providerId: acpBinding.providerId,
+      presetId: 'opencode',
+      info: {
+        models: [
+          { id: 'old-override-model', name: 'Old Override' },
+          { id: 'desktop-live-model', name: 'Desktop Live' }
+        ],
+        activeModel: { id: 'desktop-live-model', name: 'Desktop Live' },
+        modelSelection: 'selectable',
+        images: true,
+        resume: true
+      }
+    })
+    const { session: projectedLiveAcp } = await call('agent.sessions.get', { sessionId: liveAcpSession.id })
+    expect(projectedLiveAcp.controls?.model).toMatchObject({
+      providerId: localNativeProviderId(acpBinding.providerId),
+      modelId: 'desktop-live-model',
+      name: 'Desktop Live'
+    })
+
+    // Finding #9: managed DeepSeek Harness live activeModel gateway routing alias projects Cherry Gateway identity.
+    agentService.createAgentWithId('agent-dsh', {
+      name: 'DeepSeek Harness',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        presetId: 'deepseek-harness',
+        enabled: true,
+        sourceModelViaGateway: true,
+        sourceModelId: 'openai::gpt-5',
+        args: [],
+        env: {}
+      }
+    })
+    const dshBinding = agentProviderService.getBinding('agent-dsh')!
+    const dshSession = agentSessionService.create({
+      agentId: 'agent-dsh',
+      name: 'DSH Session',
+      workspace: { type: 'system' }
+    })
+    fake.localViews.set(dshSession.id, {
+      providerId: dshBinding.providerId,
+      presetId: 'deepseek-harness',
+      info: {
+        models: [],
+        activeModel: { id: JSON.stringify([DEEPSEEK_HARNESS_GATEWAY_ROUTE, 'openai:gpt-5']) },
+        images: true,
+        resume: true
+      }
+    })
+    const { session: projectedDsh } = await call('agent.sessions.get', { sessionId: dshSession.id })
+    expect(projectedDsh.controls?.model).toMatchObject({
+      source: 'cherry',
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      name: 'GPT-5'
+    })
+
+    // Finding #11: agent.agents.list batch-resolves configured models via findByIdsTx instead of per-agent findByIdTx.
+    const findByIdSpy = vi.spyOn(modelService, 'findByIdTx')
+    const findByIdsSpy = vi.spyOn(modelService, 'findByIdsTx')
+    try {
+      const listed = await call('agent.agents.list', {})
+      expect(listed.items.find((a) => a.agentId === 'agent-builtin-req')?.model?.modelId).toBe('gpt-5')
+      expect(listed.items.find((a) => a.agentId === 'agent-dsh')?.model).toMatchObject({
+        source: 'cherry',
+        providerId: 'openai',
+        modelId: 'gpt-5'
+      })
+      expect(findByIdSpy).not.toHaveBeenCalled()
+      expect(findByIdsSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      findByIdSpy.mockRestore()
+      findByIdsSpy.mockRestore()
+    }
   })
 
   it('compacts oversized configOptions to keep session.controls within the 16 KiB event batch budget', async () => {

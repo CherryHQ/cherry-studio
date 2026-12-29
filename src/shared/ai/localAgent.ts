@@ -205,6 +205,7 @@ export const LocalAgentModelCatalogSchema = z.object({
     z.object({
       id: z.string().min(1),
       name: z.string(),
+      resolvedModel: z.string().min(1).optional(),
       description: z.string().optional(),
       _meta: z.record(z.string(), z.unknown()).optional(),
       registryModel: ModelSchema.pick({ capabilities: true, inputModalities: true })
@@ -324,6 +325,7 @@ export type LocalAgentSessionView = {
 } & (
   | {
       info: LocalAgentSessionInfo
+      cachedInfo?: never
       connecting?: never
       permissionUnavailable?: never
       idleMode?: never
@@ -332,6 +334,7 @@ export type LocalAgentSessionView = {
     }
   | {
       info: null
+      cachedInfo?: LocalAgentSessionInfo
       connecting?: true
       permissionUnavailable?: true
       idleMode?: LocalAgentSelection
