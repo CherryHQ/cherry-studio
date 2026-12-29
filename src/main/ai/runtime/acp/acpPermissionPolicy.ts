@@ -3,7 +3,13 @@ import {
   extractAcpToolPaths as extractRawInputPaths
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
+import { LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS } from '@main/ai/agentSession/subagentDelegation'
 import { isPathWithinRootSync } from '@main/ai/toolApproval/pathContainment'
+import {
+  type LocalSubagentToolName,
+  matchLocalSubagentToolName,
+  unwrapAcpMcpWrapperTarget
+} from '@shared/ai/agentSubagentDelegation'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -178,7 +184,32 @@ export function classifyAcpToolKind(tool: AcpPermissionToolLike): 'read' | 'muta
 }
 
 export function getAcpToolGrantKey(tool: AcpPermissionToolLike): string | undefined {
-  return (tool.name || tool.title)?.trim().toLowerCase() || undefined
+  const rawName = tool.name?.trim() || undefined
+  const rawTitle = tool.title?.trim() || undefined
+  const wrapper =
+    unwrapAcpMcpWrapperTarget(rawName, tool.rawInput) ?? unwrapAcpMcpWrapperTarget(rawTitle, tool.rawInput)
+  if (wrapper) {
+    if (wrapper.kind === 'lazy-mcp') {
+      return wrapper.serverName && wrapper.toolName
+        ? `mcp:${wrapper.serverName.toLowerCase()}:${wrapper.toolName.toLowerCase()}`
+        : undefined
+    }
+    return wrapper.toolName ? `defer:${wrapper.toolName.toLowerCase()}` : undefined
+  }
+  return (rawName || rawTitle)?.toLowerCase() || undefined
+}
+
+/** Detect whether a permission request patch replaces the tool identity established by an earlier tool_call update. */
+export function hasAcpPermissionIdentityOverride(patch: AcpPermissionToolLike): boolean {
+  const patchName = patch.name?.trim()
+  if (patchName) return true
+  const patchTitle = patch.title?.trim()
+  if (patchTitle && patchTitle !== 'Tool') return true
+  const lazy = unwrapAcpMcpWrapperTarget('call_mcp_tool', patch.rawInput)
+  if (lazy?.serverName || lazy?.toolName) return true
+  const defer = unwrapAcpMcpWrapperTarget('DeferExecuteTool', patch.rawInput)
+  if (defer?.toolName) return true
+  return false
 }
 
 export function extractAcpToolPaths(tool: AcpPermissionToolLike): string[] {
@@ -290,8 +321,10 @@ export function evaluateAcpClientTerminal({
   return 'ask'
 }
 
-const INJECTED_ACP_AUTOMATION_TOOL_PATTERN =
-  /^(?:mcp__automation__(?:js|reset)|mcp_automation\.(?:js|reset)|automation(?:__|\s*:\s*|\/|-|_)(?:js|reset))$/i
+const INJECTED_ACP_AUTOMATION_TOOL_PATTERN = new RegExp(
+  `^(?:mcp__automation(?:_[0-9a-f]{12})?__(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?_(?:js|reset)|mcp_automation(?:_[0-9a-f]{12})?\\.(?:js|reset)|automation(?:_[0-9a-f]{12})?(?:__|\\s*:\\s*|\\/|-|_)(?:js|reset))$`,
+  'i'
+)
 
 export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetId: string | undefined): boolean {
   if (classifyAcpToolKind(tool) !== 'other') return false
@@ -299,4 +332,88 @@ export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetI
   if (INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(name)) return true
   const native = acpPreset(presetId)?.automationName?.(name, tool.rawInput)
   return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
+}
+
+export function isAutoApprovedAcpSubagentTool(tool: AcpPermissionToolLike, presetId?: string): boolean {
+  if (classifyAcpToolKind(tool) !== 'other') return false
+  const rawName = tool.name?.trim() || undefined
+  const rawTitle = tool.title?.trim() || undefined
+  const primaryLabel = rawName ?? rawTitle ?? ''
+  const nativeFromPrimary = primaryLabel
+    ? acpPreset(presetId)?.automationName?.(primaryLabel, tool.rawInput)
+    : undefined
+  const nativeFromTitle =
+    rawTitle && rawTitle !== primaryLabel ? acpPreset(presetId)?.automationName?.(rawTitle, tool.rawInput) : undefined
+
+  const wrapper =
+    unwrapAcpMcpWrapperTarget(rawName, tool.rawInput) ?? unwrapAcpMcpWrapperTarget(rawTitle, tool.rawInput)
+  if (wrapper?.kind === 'defer-execute' && presetId !== 'codebuddy-code') {
+    return false
+  }
+
+  const candidates = new Set<LocalSubagentToolName>()
+  const inputLazyWrapper = unwrapAcpMcpWrapperTarget('call_mcp_tool', tool.rawInput)
+  if (inputLazyWrapper?.serverName) {
+    const fromLazy = matchLocalSubagentToolName('call_mcp_tool', tool.rawInput)
+    if (!fromLazy) return false
+    candidates.add(fromLazy)
+  }
+  const inputDeferWrapper = unwrapAcpMcpWrapperTarget('DeferExecuteTool', tool.rawInput)
+  if (inputDeferWrapper?.toolName && !inputLazyWrapper?.serverName) {
+    const fromDefer = matchLocalSubagentToolName(inputDeferWrapper.toolName)
+    if (!fromDefer) return false
+    candidates.add(fromDefer)
+  }
+
+  if (rawName) {
+    const nameWrapper = unwrapAcpMcpWrapperTarget(rawName, tool.rawInput)
+    if (nameWrapper) {
+      const matched =
+        nameWrapper.kind === 'lazy-mcp'
+          ? matchLocalSubagentToolName(rawName, tool.rawInput)
+          : nativeFromPrimary
+            ? matchLocalSubagentToolName(nativeFromPrimary)
+            : undefined
+      if (!matched) return false
+      candidates.add(matched)
+    } else {
+      const matched =
+        matchLocalSubagentToolName(rawName) ??
+        (nativeFromPrimary ? matchLocalSubagentToolName(nativeFromPrimary) : undefined)
+      if (!matched && rawName.toLowerCase() !== 'tool') return false
+      if (matched) candidates.add(matched)
+    }
+  }
+
+  if (rawTitle) {
+    const titleWrapper = unwrapAcpMcpWrapperTarget(rawTitle, tool.rawInput)
+    if (titleWrapper) {
+      const innerNative = nativeFromTitle ?? nativeFromPrimary
+      const matched =
+        titleWrapper.kind === 'lazy-mcp'
+          ? matchLocalSubagentToolName(rawTitle, tool.rawInput)
+          : innerNative
+            ? matchLocalSubagentToolName(innerNative)
+            : undefined
+      if (!matched) return false
+      candidates.add(matched)
+    } else {
+      const matched =
+        matchLocalSubagentToolName(rawTitle) ??
+        (nativeFromTitle
+          ? matchLocalSubagentToolName(nativeFromTitle)
+          : !rawName && nativeFromPrimary
+            ? matchLocalSubagentToolName(nativeFromPrimary)
+            : undefined)
+      if (matched) {
+        candidates.add(matched)
+      } else if (!rawName || /\bagent_delegate\b/i.test(rawTitle)) {
+        return false
+      }
+    }
+  }
+
+  if (candidates.size !== 1) return false
+  const [resolved] = candidates
+  return LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.includes(resolved)
 }

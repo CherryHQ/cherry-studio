@@ -64,7 +64,7 @@ cancellation. Close each session even after disconnect. The final close joins th
 server. The default `auto` selects isolated placement.
 
 Pass `threadMcp: { name, url, headers, approvedTools }` to each `pool.open` for
-thread-specific HTTP MCP access. Keep the pool's process-level `mcp` unset.
+thread-specific HTTP MCP access. Keep the pool's process-level `mcpServers` unset.
 Omit `threadMcp` for chats without this access in the same pool. Once a pool
 has used thread MCP, resume requires the app server to confirm the thread is unloaded.
 On `CodexThreadReloadRequired`, restore on a fresh server with the new options.

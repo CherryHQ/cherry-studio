@@ -106,12 +106,14 @@ import {
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import { composeOptionalSystemPrompt } from '../../agentSession/subagentDelegation'
 import {
   acquireLocalAgentBrowserLease,
   isHostBrowserControlAllowed,
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentSubagentLease, LOCAL_AGENT_SUBAGENT_SERVER_NAME } from '../../mcp/localAgentSubagentBridge'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
@@ -141,7 +143,10 @@ import {
   getAcpLaunchBypassArgs,
   getAcpLaunchPermission,
   getAcpNativePlanModes,
+  getAcpToolGrantKey,
+  hasAcpPermissionIdentityOverride,
   isAcpHostPermissionMode,
+  isAutoApprovedAcpSubagentTool,
   isInjectedAcpAutomationTool,
   isPathWithinWorkspace,
   recordAcpAlwaysAllowGrant,
@@ -193,7 +198,10 @@ function selectedQuestionAnswer(input?: Record<string, unknown>): string | undef
     ?.trim()
 }
 
-type AcpStartOptions = Pick<LocalRuntimeConnectInput, 'systemPrompt' | 'additionalDirectories' | 'onConnectionStage'>
+type AcpStartOptions = Pick<
+  LocalRuntimeConnectInput,
+  'systemPrompt' | 'optionalSystemPrompt' | 'optionalSubagentPrompt' | 'additionalDirectories' | 'onConnectionStage'
+>
 
 function buildAcpSystemPrompt(prompt: LocalRuntimeConnectInput['systemPrompt']) {
   if (!prompt) return undefined
@@ -631,6 +639,8 @@ export class AcpConnection extends LocalConnection {
   private gatewayLease?: AcpChatGateway
   private authorizedGatewayModel?: string
   private browserLease?: LocalAgentBrowserLease
+  private subagentLease?: LocalAgentMcpLease
+  private pendingFallbackInstructions?: string
   private readonly process = new AcpProcess()
   private activeProcess: AcpProcess = this.process
   private promptCapabilities: AcpPromptCapabilities = {}
@@ -1033,21 +1043,46 @@ export class AcpConnection extends LocalConnection {
         signal: this.abort.signal,
         permissionMode: () => this.hostPermissionMode
       })
+    const acquireSubagent = () =>
+      acquireLocalAgentSubagentLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        headless: this.headless,
+        signal: this.abort.signal,
+        isReadOnly: () => this.hostPermissionMode === 'plan',
+        ...(this.target.subagentRoster !== undefined ? { expectedRoster: this.target.subagentRoster } : {})
+      })
+    const supportsSessionMcp = preset?.sessionMcp !== 'unsupported'
+    const evaluatedPreShareSubagent = canShare && supportsSessionMcp && sharing === 'without-mcp'
     const tBrowserStart = performance.now()
-    if (canShare) this.browserLease = await acquireBrowser()
-    const shared = canShare && !resumeNeedsFreshProcess && (!this.browserLease || sharing !== 'without-mcp')
-    // Overlap browser MCP bridge lease acquisition with child process spawn and ACP initialize.
+    if (canShare) {
+      this.browserLease = await acquireBrowser()
+      // without-mcp sharing must know about every injected MCP server before choosing a process.
+      if (evaluatedPreShareSubagent) this.subagentLease = await acquireSubagent()
+    }
+    const hasHostMcp = Boolean(this.browserLease || this.subagentLease)
+    const shared = canShare && !resumeNeedsFreshProcess && !(sharing === 'without-mcp' && hasHostMcp)
+    // Overlap host MCP bridge lease acquisition with child process spawn and ACP initialize.
     const pendingBrowserLease =
-      !canShare && preset?.sessionMcp !== 'unsupported'
+      !canShare && supportsSessionMcp
         ? acquireBrowser().catch((error) => {
             logger.debug('Parallel browser lease acquisition failed', { error })
             return undefined
           })
         : undefined
-    const disposePendingBrowserLease = async () => {
-      if (!pendingBrowserLease) return
-      const lease = await pendingBrowserLease
-      if (lease && this.browserLease !== lease) await lease.dispose().catch(() => {})
+    const pendingSubagentLease =
+      supportsSessionMcp && !this.subagentLease && !evaluatedPreShareSubagent ? acquireSubagent() : undefined
+    // Avoid unhandled rejection if process startup fails before pendingSubagentLease is awaited.
+    void pendingSubagentLease?.catch(() => {})
+    const disposePendingLeases = async () => {
+      if (pendingBrowserLease) {
+        const lease = await pendingBrowserLease
+        if (lease && this.browserLease !== lease) await lease.dispose().catch(() => {})
+      }
+      if (pendingSubagentLease) {
+        const lease = await pendingSubagentLease.catch(() => undefined)
+        if (lease && this.subagentLease !== lease) await lease.dispose().catch(() => {})
+      }
     }
     let client: ReturnType<typeof connectAcpStdio>
     let usesPerSessionEvents = shared
@@ -1217,12 +1252,13 @@ export class AcpConnection extends LocalConnection {
       agent = await client.initialize(usesPerSessionEvents ? events : undefined)
       tInitialized = performance.now()
       if (this.abort.signal.aborted) {
-        await disposePendingBrowserLease()
+        await disposePendingLeases()
         this.abort.signal.throwIfAborted()
       }
       if (pendingBrowserLease) this.browserLease = await pendingBrowserLease
+      if (pendingSubagentLease) this.subagentLease = await pendingSubagentLease
     } catch (error) {
-      await disposePendingBrowserLease()
+      await disposePendingLeases()
       throw error
     }
     const { response } = agent
@@ -1238,17 +1274,37 @@ export class AcpConnection extends LocalConnection {
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
     const tBrowserReady = performance.now()
-    const mcpServers = this.buildBrowserMcpServers(
+    const mcpServers = this.buildHostMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
       shared && sharing === 'unique-session-mcp'
     )
     const additionalDirectories = options?.additionalDirectories?.length
       ? [...options.additionalDirectories]
       : undefined
-    const systemPrompt = buildAcpSystemPrompt(options?.systemPrompt)
+    const effectiveOptionalSystemPrompt = composeOptionalSystemPrompt(
+      options?.optionalSystemPrompt,
+      options?.optionalSubagentPrompt,
+      Boolean(this.subagentLease)
+    )
+    const effectiveOptionalSubagentPrompt = this.subagentLease ? options?.optionalSubagentPrompt : undefined
+    const supportsSystemPrompt = Boolean(response.agentCapabilities?.sessionCapabilities?.systemPrompt)
+    const systemPrompt =
+      buildAcpSystemPrompt(options?.systemPrompt) ??
+      (supportsSystemPrompt ? buildAcpSystemPrompt(effectiveOptionalSystemPrompt) : undefined)
+    const resumeSubagentPrompt = resume ? effectiveOptionalSubagentPrompt?.trim() : undefined
+    this.pendingFallbackInstructions =
+      !options?.systemPrompt && !supportsSystemPrompt
+        ? resume
+          ? resumeSubagentPrompt
+            ? `<system-reminder>\nSession subagent configuration is active for this conversation. Follow these delegation instructions for this and subsequent turns instead of earlier turns' native subagent behavior:\n\n${resumeSubagentPrompt}\n</system-reminder>`
+            : undefined
+          : effectiveOptionalSystemPrompt?.trim() || undefined
+        : undefined
+    const sessionMeta = acpPreset(this.config.presetId)?.sessionMeta?.(mcpServers.map(({ name }) => name))
     const sessionConfig = {
       cwd,
       mcpServers,
+      ...(sessionMeta && { _meta: sessionMeta }),
       ...(additionalDirectories && { additionalDirectories }),
       ...(systemPrompt && { systemPrompt })
     }
@@ -1504,13 +1560,20 @@ export class AcpConnection extends LocalConnection {
           if (knownTool || previousTool) this.publishTool(id, tool)
         }
         if (newlyLinked.length) this.flushLinkedSubagents(newlyLinked)
-        const policyDecision =
+        const autoAllowedBrowser =
           this.browserLease &&
           isHostBrowserControlAllowed(this.config) &&
           (isInjectedAcpAutomationTool(tool, this.config.presetId) ||
             (previousTool != null &&
+              !hasAcpPermissionIdentityOverride(params.toolCall) &&
               classifyAcpToolKind(tool) === 'other' &&
               isInjectedAcpAutomationTool(previousTool, this.config.presetId)))
+        const autoAllowedSubagent =
+          this.subagentLease &&
+          this.hostPermissionMode !== 'plan' &&
+          isAutoApprovedAcpSubagentTool(tool, this.config.presetId)
+        const policyDecision =
+          autoAllowedBrowser || autoAllowedSubagent
             ? 'allow'
             : evaluateAcpPermissionRequest({
                 mode: this.hostPermissionMode,
@@ -1529,7 +1592,9 @@ export class AcpConnection extends LocalConnection {
             options,
             this.harness?.describePermissionOption
           )
-          if (allowOnceOption && !options.some((option) => option.kind === 'allow_always')) {
+          const toolKind = classifyAcpToolKind(tool)
+          const canGrantSession = toolKind === 'mutation' || toolKind === 'execute' || Boolean(getAcpToolGrantKey(tool))
+          if (allowOnceOption && canGrantSession && !options.some((option) => option.kind === 'allow_always')) {
             const allowOnceIndex = promptOptions.findIndex((option) => option.decision === 'accept')
             promptOptions.splice(allowOnceIndex + 1, 0, {
               optionId: HOST_ALLOW_SESSION_OPTION_ID,
@@ -1907,28 +1972,31 @@ export class AcpConnection extends LocalConnection {
     }
   }
 
-  private buildBrowserMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
-    if (!this.browserLease) return []
-    // AGY aliases duplicate names and Vibe can lose access to the first server.
-    const name = uniqueName
-      ? `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}_${randomUUID().replaceAll('-', '')}`
-      : LOCAL_AGENT_AUTOMATION_SERVER_NAME
-    if (supportsHttp) {
-      return [
-        {
+  private buildHostMcpServers(supportsHttp: boolean, uniqueName: boolean): AcpMcpServer[] {
+    // AGY aliases duplicate names and flattens `mcp_<server>_<tool>` under a 64-char limit; Vibe can lose the first server.
+    const suffix = uniqueName ? `_${randomUUID().replaceAll('-', '').slice(0, 12)}` : ''
+    const leases: Array<{ name: string; lease: LocalAgentMcpLease | undefined }> = [
+      { name: `${LOCAL_AGENT_AUTOMATION_SERVER_NAME}${suffix}`, lease: this.browserLease },
+      { name: `${LOCAL_AGENT_SUBAGENT_SERVER_NAME}${suffix}`, lease: this.subagentLease }
+    ]
+    const servers: AcpMcpServer[] = []
+    for (const { name, lease } of leases) {
+      if (!lease) continue
+      if (supportsHttp) {
+        servers.push({
           type: 'http',
           name,
-          url: this.browserLease.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${this.browserLease.token}` }]
-        }
-      ]
-    }
-    return [
-      {
-        name,
-        ...buildStdioHttpMcpShimConfig(this.browserLease.url, this.browserLease.token)
+          url: lease.url,
+          headers: [{ name: 'Authorization', value: `Bearer ${lease.token}` }]
+        })
+      } else {
+        servers.push({
+          name,
+          ...buildStdioHttpMcpShimConfig(lease.url, lease.token)
+        })
       }
-    ]
+    }
+    return servers
   }
   async selectModel(modelId: string) {
     if (this.headless || !this.session || this.closed || this.active || this.configChange)
@@ -3339,6 +3407,11 @@ export class AcpConnection extends LocalConnection {
 
   async send(input: AgentRuntimeUserInput) {
     const prompt = await this.userPrompt(input)
+    const prefix = this.pendingFallbackInstructions
+    if (prefix) {
+      this.pendingFallbackInstructions = undefined
+      prompt.unshift({ type: 'text', text: `${prefix}\n\n` })
+    }
     await this.runPrompt({ inputId: runtimeId(input.message.id), content: prompt }, input)
   }
 
@@ -3538,9 +3611,12 @@ export class AcpConnection extends LocalConnection {
     this.publishBackgroundTasks()
   }
   protected override dispose() {
+    this.pendingFallbackInstructions = undefined
     this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
+    void this.subagentLease?.dispose().catch(() => {})
+    this.subagentLease = undefined
     void this.gatewayLease?.dispose()
     this.gatewayLease = undefined
     super.dispose()

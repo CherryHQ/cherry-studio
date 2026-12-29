@@ -24,9 +24,18 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
             : ('required' as const)
       }
     : undefined
+  const rawPrompt = input.systemPrompt ?? input.optionalSystemPrompt
+  const developerInstructions = typeof rawPrompt === 'string' ? rawPrompt : rawPrompt?.text
   return withStartupSignal(
     AbortSignal.timeout(30_000),
-    () => host.start(cwd, restore, input.branchHead),
+    () =>
+      host.start(
+        cwd,
+        restore,
+        input.branchHead,
+        developerInstructions,
+        input.systemPrompt ? undefined : input.optionalSubagentPrompt
+      ),
     () => host.close()
   )
 }
