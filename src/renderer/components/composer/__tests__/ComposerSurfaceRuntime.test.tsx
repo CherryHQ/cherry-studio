@@ -1,6 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { TiptapEditorHTMLElement } from '@tiptap/core'
 import { t } from 'i18next'
 import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -452,11 +453,10 @@ function ComposerWithMcpSkills() {
   return <Composer select={vi.fn()} version={version} />
 }
 
-function moveToDraftStart(input: HTMLElement) {
-  // user-event's Home key does not handle the editor's nested paragraph.
+function moveToDraftStart(input: TiptapEditorHTMLElement) {
+  // ProseMirror can undo a DOM-only selection change immediately after focus.
   act(() => {
-    document.getSelection()!.collapse(within(input).getByText('draft').firstChild, 0)
-    document.dispatchEvent(new Event('selectionchange'))
+    input.editor!.commands.setTextSelection(1)
   })
 }
 
