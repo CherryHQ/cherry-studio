@@ -187,6 +187,7 @@
   "command_approval.incomplete": "이 명령을 완전히 분석할 수 없습니다. 승인이 필요합니다.",
   "command_approval.inline-interpreter": "인라인 인터프리터 코드 실행",
   "command_approval.mass-process-termination": "프로세스 일괄 종료",
+  "command_approval.outside-workspace-move": "작업 디렉터리 밖의 파일 이동 또는 이름 변경",
   "command_approval.package-publish": "패키지 게시",
   "command_approval.permanent-deletion": "영구 삭제",
   "command_approval.permission_required": "이 명령에는 승인이 필요합니다.",

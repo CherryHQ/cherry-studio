@@ -187,6 +187,7 @@
   "command_approval.incomplete": "无法完整分析此命令，需要你的批准。",
   "command_approval.inline-interpreter": "执行解释器内联代码",
   "command_approval.mass-process-termination": "批量终止进程",
+  "command_approval.outside-workspace-move": "移动或重命名工作目录以外的文件",
   "command_approval.package-publish": "发布软件包",
   "command_approval.permanent-deletion": "永久删除",
   "command_approval.permission_required": "此命令需要你的批准。",

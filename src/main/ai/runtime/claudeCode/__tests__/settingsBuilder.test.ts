@@ -2503,6 +2503,63 @@ describe('buildClaudeCodeSessionSettings', () => {
       await expect(malformedPending).resolves.toMatchObject({ behavior: 'deny' })
     })
 
+    // Claude Code keeps `cd` between Bash calls and reports the directory only to the hook.
+    it('judges a relative move from the directory the hook reports, in both approval paths', async () => {
+      const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'cherry-claude-move-')))
+      const workspace = path.join(root, 'workspace')
+      const outside = path.join(root, 'outside')
+      await mkdir(path.join(workspace, 'sub'), { recursive: true })
+      await mkdir(outside)
+      mocks.createToolPolicySnapshot.mockResolvedValue({
+        resolve: vi.fn(() => undefined),
+        isDisabled: vi.fn(() => false),
+        getPermissionMode: vi.fn(() => 'auto'),
+        update: vi.fn(),
+        setPermissionMode: vi.fn()
+      })
+      try {
+        const settings = await buildClaudeCodeSessionSettings(
+          { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: workspace } } as never,
+          {} as never
+        )
+        settings.approvalEmitter!.emit = vi.fn()
+        const run = async (command: string, cwd: string, toolUseID: string) => {
+          mocks.approvalRegister.mockClear()
+          const output = await settings.hooks!.PreToolUse![0].hooks[0](
+            { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd } as never,
+            toolUseID,
+            {} as never
+          )
+          const pending = settings.canUseTool!(
+            'Bash',
+            { command },
+            {
+              signal: new AbortController().signal,
+              toolUseID,
+              requestId: toolUseID,
+              matchedAskRule: undefined
+            }
+          )
+          const settled = await Promise.race([
+            pending,
+            vi.waitFor(() => expect(mocks.approvalRegister).toHaveBeenCalled()).then(() => 'asked' as const)
+          ])
+          if (settled === 'asked') mocks.approvalRegister.mock.lastCall![0].resolve({ approved: false })
+          await pending
+          return [
+            (output as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput?.permissionDecision,
+            settled === 'asked' ? 'ask' : settled?.behavior
+          ]
+        }
+
+        expect(await run('mv a b', outside, 'tu-move-outside')).toEqual(['ask', 'ask'])
+        expect(await run('mv ../a .', path.join(workspace, 'sub'), 'tu-move-sub')).toEqual(['allow', 'allow'])
+        expect(await run(`mv ${outside}/a .`, workspace, 'tu-move-absolute')).toEqual(['ask', 'ask'])
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+
     it('denies parked Write on mode-switch reevaluation when Write has been disabled', async () => {
       let currentMode = 'default'
       const disabled = new Set<string>()

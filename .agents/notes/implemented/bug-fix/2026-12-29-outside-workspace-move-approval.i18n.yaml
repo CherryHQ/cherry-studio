@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-outside-workspace-move-approval.md
+2026-12-29-outside-workspace-move-approval.md: 2644dc5274d090145d66308a747c1c64f8d4d3d7
+2026-12-29-outside-workspace-move-approval.zh.md: fc7ba6c57ff954e5cd3a4e8d328a8c4e55b8842e

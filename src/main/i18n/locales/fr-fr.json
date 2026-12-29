@@ -187,6 +187,7 @@
   "command_approval.incomplete": "Cette commande ne peut pas être entièrement analysée. Une approbation est requise.",
   "command_approval.inline-interpreter": "Exécution de code intégré à un interpréteur",
   "command_approval.mass-process-termination": "Arrêt de plusieurs processus",
+  "command_approval.outside-workspace-move": "Déplacement ou renommage de fichiers hors du répertoire de travail",
   "command_approval.package-publish": "Publication de paquet",
   "command_approval.permanent-deletion": "Suppression définitive",
   "command_approval.permission_required": "Cette commande nécessite une approbation.",

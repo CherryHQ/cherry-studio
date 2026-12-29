@@ -25,6 +25,8 @@ export interface ExecutableCommand {
   pipelines?: string[]
   words: CommandWord[]
   controls: string[]
+  /** Enclosing constructs that decide whether and where the command runs, outermost first. */
+  blocks?: CommandBlock[]
   substitutions: string[]
   assignments?: CommandWord[]
   functionSource?: string
@@ -51,16 +53,44 @@ export interface CommandHeredoc {
   pipelines?: string[]
   range: CommandRange
 }
+/** A construct around a command: a grammar node type, `&&`, `||`, `pipeline` or `background`. */
+export interface CommandBlock {
+  type: string
+  start: number
+  /** For `&&` and `||`, where the left operand starts; it ends at `start`. */
+  left?: number
+}
+/** A Bash variable assignment or `for` loop variable; `range` of a loop covers its body. */
+export interface CommandVariable {
+  name: string
+  /** Undefined when the assigned value is not a plain list of words. */
+  values?: CommandWord[]
+  loop: boolean
+  blocks: CommandBlock[]
+  range: CommandRange
+}
 export interface CommandAnalysis {
   hasPowerShellAssignment?: boolean
   sources: { text: string; dialect?: CommandDialect; origin?: CommandRange }[]
   commands: ExecutableCommand[]
   assignments: CommandWord[]
+  variables?: CommandVariable[]
   redirections: CommandRedirection[]
   heredocs: CommandHeredoc[]
   diagnostics: { reason: string; range: CommandRange }[]
 }
 
+const BLOCK_TYPES = new Set([
+  ...['if_statement', 'case_statement', 'switch_statement', 'try_statement', 'trap_statement', 'negated_command'],
+  ...['while_statement', 'do_statement', 'for_statement', 'c_style_for_statement', 'foreach_statement'],
+  ...['function_definition', 'function_statement', 'script_block'],
+  ...['subshell', 'command_substitution', 'process_substitution']
+])
+/** The Bash grammar reads a compound command after `!`, `time` or `coproc` as commands with these names. */
+const RESERVED_WORDS = new Set([
+  ...['{', '}', 'if', 'then', 'elif', 'else', 'fi', 'case', 'esac', 'function', 'coproc'],
+  ...['for', 'select', 'while', 'until', 'do', 'done']
+])
 const MAX_INPUT = 65_536
 const MAX_NODES = 10_000
 const MAX_TREE_DEPTH = 128
@@ -161,7 +191,8 @@ function hasBashBraceExpansion(node: Node): boolean {
 }
 
 function decodeWord(node: Node, dialect: CommandDialect, source: number): CommandWord {
-  const raw = node.text
+  // The PowerShell grammar leaves the comma of `a,b` at the start of the second word.
+  const raw = dialect === 'powershell' ? node.text.replace(/^,(?=.)/, '') : node.text
   const range = { start: node.startIndex, end: node.endIndex, source }
   const dynamic =
     descendants(node, (part) =>
@@ -256,6 +287,13 @@ function decodePowerShellAssignmentValues(node: Node, source: number): CommandWo
   return words
 }
 
+// The PowerShell grammar reports the comma of `a,b` as a missing argument separator, which is valid input.
+function hasPowerShellSyntaxError(node: Node): boolean {
+  if (node.isError) return true
+  if (node.isMissing) return node.type !== ' ' || node.parent?.type !== 'command_argument_sep'
+  return node.hasError && node.children.some((child) => child !== null && hasPowerShellSyntaxError(child))
+}
+
 function isSplitHerestringPrefix(node: Node, dialect: CommandDialect): boolean {
   if (dialect !== 'bash' || node.type !== 'ERROR' || node.text !== '<<') return false
   const next = node.nextSibling
@@ -273,6 +311,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
     sources: [{ text, dialect }],
     commands: [],
     assignments: [],
+    variables: [],
     redirections: [],
     heredocs: [],
     diagnostics: []
@@ -302,7 +341,8 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       controls: string[],
       depth: number,
       functionSource?: string,
-      heredocPipeline = false
+      heredocPipeline = false,
+      blocks: CommandBlock[] = []
     ) => {
       if (++nodes > MAX_NODES || depth > MAX_TREE_DEPTH) {
         if (!result.diagnostics.some(({ reason }) => reason === 'node-limit')) diagnostic('node-limit', range(node))
@@ -316,6 +356,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         controls = [...controls, node.type]
         heredocPipeline = false
       }
+      if (BLOCK_TYPES.has(node.type)) blocks = [...blocks, { type: node.type, start: node.startIndex }]
       if ((node.isError || node.isMissing) && !isSplitHerestringPrefix(node, dialect))
         diagnostic('syntax-error', range(node))
       if ((node.type === 'pipeline' || node.type === 'pipeline_chain') && !heredocPipeline) {
@@ -339,7 +380,9 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
         )
       )
         controls = [...controls, node.type]
-      if (node.type === 'command' && !node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
+      const commandError =
+        node.type === 'command' && (dialect === 'powershell' ? hasPowerShellSyntaxError(node) : node.hasError)
+      if (node.type === 'command' && !commandError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
         const name = node.childForFieldName(dialect === 'bash' ? 'name' : 'command_name')
         const elements = node.childForFieldName('command_elements')
         const arguments_ =
@@ -347,9 +390,11 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             ? node.childrenForFieldName('argument').filter((child): child is Node => child !== null)
             : (elements?.namedChildren
                 .filter((child): child is Node => child !== null)
-                .filter((child) => child.type !== 'command_argument_sep') ?? [])
+                .filter((child) => child.type !== 'command_argument_sep')
+                .flatMap((child) => (child.type === 'array_literal_expression' ? children(child) : [child])) ?? [])
         if (name) {
           const words = [name, ...arguments_].map((part) => decodeWord(part, dialect, source))
+          if (dialect === 'bash' && RESERVED_WORDS.has(words[0].raw)) diagnostic('syntax-error', words[0].range)
           if (words[0].value === undefined) diagnostic('dynamic-executable', words[0].range)
           result.commands.push({
             id: result.commands.length,
@@ -360,6 +405,7 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
             pipelines: [...pipelines],
             words,
             controls,
+            blocks,
             assignments: children(node)
               .filter((part) => part.type === 'variable_assignment')
               .map((part) => decodeAssignment(part, dialect, source)),
@@ -458,6 +504,20 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       ) {
         result.assignments.push(...decodeBashAssignmentWords(node, source))
       }
+      if (dialect === 'bash' && /^(?:variable_assignment|for_statement)$/.test(node.type)) {
+        const loop = node.type === 'for_statement'
+        const name = node.childForFieldName(loop ? 'variable' : 'name')
+        const values = node.childrenForFieldName('value').filter((child): child is Node => child !== null)
+        const plain = !node.hasError && !/^\w+\+=/.test(node.text) && values.every(({ type }) => type !== 'array')
+        if (name && node.parent?.type !== 'command')
+          result.variables?.push({
+            name: name.text,
+            ...(plain ? { values: values.map((value) => decodeWord(value, dialect, source)) } : {}),
+            loop,
+            blocks,
+            range: range(node)
+          })
+      }
       if (dialect === 'powershell' && node.type === 'assignment_expression') {
         result.hasPowerShellAssignment = true
         if (!node.hasError && (text.length <= MAX_INPUT || node.endIndex < MAX_INPUT)) {
@@ -466,8 +526,19 @@ export function parseCommandSyntax(text: string, dialect: CommandDialect, source
       }
       if (dialect === 'powershell' && node.type === 'invokation_expression')
         diagnostic('dynamic-executable-input', range(node))
-      for (const child of children(node))
-        walk(child, pipeline, pipelines, controls, depth + 1, functionSource, heredocPipeline)
+      const members = node.children.filter((child): child is Node => child !== null)
+      const piped = members.some(({ isNamed, type }) => !isNamed && (type === '|' || type === '|&'))
+      let operator: CommandBlock[] = []
+      for (const [index, child] of members.entries()) {
+        if ((!child.isNamed || child.type === 'pipeline_chain_tail') && ['&&', '||'].includes(child.text))
+          operator = [{ type: child.text, start: child.startIndex, left: node.startIndex }]
+        if (!child.isNamed) continue
+        const own = [...blocks, ...operator]
+        if (piped) own.push({ type: 'pipeline', start: child.startIndex })
+        if (dialect === 'bash' && members[index + 1]?.type === '&')
+          own.push({ type: 'background', start: child.startIndex })
+        walk(child, pipeline, pipelines, controls, depth + 1, functionSource, heredocPipeline, own)
+      }
     }
     walk(tree.rootNode, `${source}:root`, [], [], 0)
   } finally {
