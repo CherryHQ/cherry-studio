@@ -9,6 +9,12 @@ import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { usePortalContainer } from '@cherrystudio/ui/components/primitives/portal-container'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import {
+  dialogBackdropClassName,
+  dialogCloseClassName,
+  dialogSurfaceClassName,
+  dialogTitleClassName
+} from '../../primitives/dialog-styles'
 import { ScrollArea } from '../../primitives/scroll-area'
 
 /**
@@ -59,7 +65,7 @@ function PageSidePanel({
   footerClassName,
   closeButtonClassName
 }: PageSidePanelProps) {
-  const standardTitle = title ? <span className="text-base font-semibold text-foreground">{title}</span> : null
+  const standardTitle = title ? <span className={dialogTitleClassName}>{title}</span> : null
   const headerContent = header ?? standardTitle
   const hasHeader = !!headerContent || showCloseButton
   const panelRef = useRef<HTMLDivElement>(null)
@@ -98,7 +104,8 @@ function PageSidePanel({
                 data-slot="page-side-panel-backdrop"
                 className={cn(
                   isScopedPortal ? 'absolute inset-0' : 'fixed inset-0',
-                  'z-60 bg-black/50',
+                  'z-60',
+                  dialogBackdropClassName,
                   backdropClassName
                 )}
                 onClick={handleClose}
@@ -137,14 +144,18 @@ function PageSidePanel({
                 data-slot="page-side-panel"
                 className={cn(
                   isScopedPortal ? 'absolute' : 'fixed',
-                  'top-3 bottom-3 z-70 flex w-100 flex-col overflow-hidden rounded-3xl bg-card text-card-foreground shadow-xl outline-none',
+                  dialogSurfaceClassName,
+                  'top-3 bottom-3 z-70 flex w-100 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden outline-none',
                   side === 'right' ? 'right-3' : 'left-3',
                   contentClassName
                 )}>
                 {hasHeader && (
                   <div
                     data-slot="page-side-panel-header"
-                    className={cn('flex shrink-0 items-center justify-between px-6 pt-6 pb-3', headerClassName)}>
+                    className={cn(
+                      'flex min-w-0 shrink-0 items-center justify-between px-5 pt-4 pb-2',
+                      headerClassName
+                    )}>
                     {headerContent ? (
                       <DialogPrimitive.Title asChild>
                         <div className="flex min-w-0 flex-1 items-center">{headerContent}</div>
@@ -172,10 +183,7 @@ function PageSidePanel({
                         }}
                         aria-label={closeLabel}
                         data-slot="page-side-panel-close"
-                        className={cn(
-                          'ml-3 shrink-0 rounded-md opacity-70 shadow-none transition-opacity hover:bg-transparent hover:opacity-100',
-                          closeButtonClassName
-                        )}>
+                        className={cn(dialogCloseClassName, '-mr-1.5 ml-2', closeButtonClassName)}>
                         <XIcon size={16} />
                       </Button>
                     )}
@@ -185,7 +193,7 @@ function PageSidePanel({
                 {!headerContent && <DialogPrimitive.Title className="sr-only">{closeLabel}</DialogPrimitive.Title>}
                 <ScrollArea
                   viewportProps={{ 'data-slot': 'page-side-panel-body' }}
-                  contentProps={{ className: cn('h-full min-h-0 space-y-4 px-6 py-4', bodyClassName) }}
+                  contentProps={{ className: cn('h-full min-h-0 space-y-4 px-5 py-3', bodyClassName) }}
                   className="min-h-0 flex-1">
                   {children}
                 </ScrollArea>
@@ -193,7 +201,7 @@ function PageSidePanel({
                 {footer && (
                   <div
                     data-slot="page-side-panel-footer"
-                    className={cn('shrink-0 space-y-2.5 px-6 pt-3 pb-6', footerClassName)}>
+                    className={cn('shrink-0 space-y-2.5 px-5 pt-3 pb-5', footerClassName)}>
                     {footer}
                   </div>
                 )}

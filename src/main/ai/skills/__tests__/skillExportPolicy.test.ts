@@ -28,9 +28,7 @@ describe('skill export policy', () => {
       await fs.readFile(new URL(`${entry.name}/SKILL.md`, resources), 'utf8')
       folders.push(entry.name)
     }
-    expect(
-      exportable.filter((name) => (CHERRY_RUNTIME_ONLY_BUILTIN_SKILLS as readonly string[]).includes(name))
-    ).toEqual([])
+    expect(exportable.filter((name) => CHERRY_RUNTIME_ONLY_BUILTIN_SKILLS.includes(name))).toEqual([])
     expect(folders.sort()).toEqual([...exportable, ...CHERRY_RUNTIME_ONLY_BUILTIN_SKILLS].sort())
   })
 })

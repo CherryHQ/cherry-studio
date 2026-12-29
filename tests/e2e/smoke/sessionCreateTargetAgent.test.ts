@@ -216,7 +216,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
           if (original.status !== 200) throw new Error(`Message read failed: ${original.status}`)
           const message = original.data as { role: string; data: Record<string, unknown> }
           if (message.role !== 'assistant') throw new Error('Replay requires an assistant message')
-          const metadata = { type: 'mcp', name: 'session_create', serverId: 'cherry-tools', serverName: 'cherry-tools' }
+          const metadata = { type: 'mcp', name: 'session_create', serverId: 'workspace', serverName: 'workspace' }
           return window.api.dataApi.request({
             id: `${messageId}-replay`,
             method: 'PATCH',
@@ -228,7 +228,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
                   {
                     type: 'dynamic-tool',
                     toolCallId: 'session-create-1',
-                    toolName: 'mcp__cherry-tools__session_create',
+                    toolName: 'mcp__workspace__session_create',
                     providerExecuted: true,
                     state: 'output-available',
                     input: { title: sessionTitle, message: 'Audit the UDP listener and DNS resolver path.' },
@@ -279,7 +279,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
       const crossAgent = receiver.agentId !== parentAgent.id
       const targetLabel = crossAgent ? `${targetAgentName} / ${sessionTitle}` : sessionTitle
       await expect(card.getByText(targetLabel, { exact: true }).first()).toBeVisible()
-      await expect(card.getByRole('button', { name: `Open session: ${targetLabel}`, exact: true })).toBeVisible()
+      await expect(card.getByRole('link', { name: `Open session: ${targetLabel}`, exact: true })).toBeVisible()
       await expect(card.getByText(`${marker}: Review the session creation card above.`)).toBeVisible()
       if (crossAgent) {
         await expect(card.getByText('Using this agent and workspace')).toHaveCount(0)
@@ -291,9 +291,7 @@ test('replayed session_create names the target Agent and preserves same-Agent co
         await testInfo.attach('session-create-cross-agent', { path, contentType: 'image/png' })
       } else {
         await expect(card.getByText(targetAgentName)).toHaveCount(0)
-        await expect(card.getByRole('button', { name: `Open session: ${targetAgentName}`, exact: false })).toHaveCount(
-          0
-        )
+        await expect(card.getByRole('link', { name: `Open session: ${targetAgentName}`, exact: false })).toHaveCount(0)
         const path = testInfo.outputPath('session-create-same-agent.png')
         await card.scrollIntoViewIfNeeded()
         await page.bringToFront()

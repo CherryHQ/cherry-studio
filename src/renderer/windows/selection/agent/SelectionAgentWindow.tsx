@@ -138,7 +138,7 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
     stage.kind === 'starting' || stage.kind === 'failed'
       ? {
           agentName,
-          agentAvatar: getAgentAvatarFromConfiguration(boundAgent?.configuration),
+          agentAvatar: getAgentAvatarFromConfiguration(boundAgent?.configuration, undefined, boundAgent?.id),
           status: stage.kind,
           steps: 0
         }
@@ -214,7 +214,7 @@ const SelectionAgentContent: FC<{ action: AgentSelectionAction }> = ({ action })
                   alt=""
                   size={22}
                   className="rounded-sm object-cover"
-                  fallback={getAgentAvatarFromConfiguration(boundAgent.configuration)}
+                  fallback={getAgentAvatarFromConfiguration(boundAgent.configuration, undefined, boundAgent.id)}
                 />
               ) : undefined
             }

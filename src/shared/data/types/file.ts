@@ -483,7 +483,7 @@ export const chatMessageFileRefSchema = createRefSchema(chatMessageRefFields)
 
 export const agentSessionMessageSourceType = 'agent_session_message' as const
 
-export const agentSessionMessageRoles = ['attachment', 'author_avatar'] as const
+export const agentSessionMessageRoles = ['attachment', 'author_avatar', 'tool_output'] as const
 export const agentSessionMessageRoleSchema = z.enum(agentSessionMessageRoles)
 
 export const agentSessionMessageRefFields = {

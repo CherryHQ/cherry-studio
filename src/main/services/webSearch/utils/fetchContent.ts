@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
 import { readableContentService } from '@main/services/readableContent'
-import { decodeRemoteText } from '@main/utils/decodeRemoteText'
+import { decodeRemoteDocument } from '@main/utils/decodeRemoteText'
 import { isAbortError } from '@main/utils/error'
 import { fetchRemoteBytesWithUrl } from '@main/utils/remoteFetch'
 import type { WebSearchResult } from '@shared/data/types/webSearch'
@@ -29,9 +29,11 @@ export async function fetchWebSearchContent(url: string, httpOptions: RequestIni
       signal: httpOptions.signal ?? undefined,
       maxRedirects: 5
     })
-    const html = decodeRemoteText(response.body, response.headers['content-type'])
+    const { text, inputKind } = decodeRemoteDocument(response.body, response.headers['content-type'])
 
-    const article = await readableContentService.extractReadableMarkdown(html, {
+    if (inputKind === 'text') return { title: url, url, content: text, sourceInput: url }
+
+    const article = await readableContentService.extractReadableMarkdown(text, {
       baseUrl: response.url,
       signal: httpOptions.signal ?? undefined
     })

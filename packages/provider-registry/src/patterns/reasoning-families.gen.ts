@@ -61,7 +61,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
     wireDialect: 'adaptive-between-tools'
   },
   {
-    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-opus-5[.-]5(?:$|[\\[ @:-])',
+    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-(?:opus-5[.-][56]|sonnet-5[.-]6)(?:$|[\\[ @:-])',
     effort: ['low', 'medium', 'high', 'xhigh', 'max'],
     toggle: false,
     wireDialect: 'adaptive-always'
@@ -176,6 +176,12 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^gemini-4-carbon(?:$|[ @:-])', effort: ['low', 'medium', 'high'], toggle: false },
   { pattern: '^gemini-4-hydrogen(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
   { pattern: '^gemini-4-neon(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
+  {
+    pattern: '^gemini-helium(?:$|[ @:-])',
+    effort: ['minimal', 'low', 'medium', 'high'],
+    toggle: false,
+    wireDialect: 'effort'
+  },
   { pattern: '^gemini-2', wireDialect: 'budget', template: true },
   { pattern: '^gemini-omni', wireDialect: 'budget', template: true },
   { pattern: '^gemini-robotics', wireDialect: 'budget', template: true },
@@ -222,6 +228,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^muse-spark' },
   // minimax
   { pattern: '^minimax-m(?:4|3[.-]1-flash)$', effort: ['low', 'medium', 'high', 'xhigh', 'max'], toggle: false },
+  { pattern: '^minimax-deepseek-flash$', effort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], toggle: true },
   { pattern: 'minimax-m\\d' },
   // mistral
   { pattern: '^mistral-large-4(?:[-.]|$)', effort: ['low', 'medium', 'high'] },
@@ -230,6 +237,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: 'mistral-small-2603' },
   { pattern: '^mistral-(?:small|medium)(?!.*instruct)' },
   // moonshot
+  { pattern: '^k3[.-]2-flash$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k3[.-]1-pro(?:-highspeed)?$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k2[.-]7-code', toggle: false },
   { pattern: '^kimi-k2[.-]8-preview$', effort: ['low', 'high', 'max'] },

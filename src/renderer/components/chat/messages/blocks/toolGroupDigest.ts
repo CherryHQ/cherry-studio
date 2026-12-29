@@ -1,6 +1,6 @@
+import { isEqual } from 'es-toolkit/compat'
+
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
-import type { McpToolResponseStatus } from '@renderer/types/mcpTool'
-import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import {
   FS_READ_TOOL_NAME,
   KB_LIST_TOOL_NAME,
@@ -15,89 +15,42 @@ import {
 } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { isToolCallError, type ToolCallView } from '../tools/model/toolCallView'
 import { AgentToolsType } from '../tools/shared/agentToolTypes'
-import { isToolPartAwaitingApproval, type ToolRenderItem, type ToolResponseLike } from '../tools/toolResponse'
+import type { ToolRenderItem } from '../tools/toolResponse'
 
 export type ToolActivityBucket = 'edit' | 'shell' | 'read' | 'search' | 'web' | 'subagent' | 'extension' | 'silent'
 
-export type ToolActivityStatus = McpToolResponseStatus | 'waiting'
-
 export interface ToolGroupDigest {
   total: number
-  visibleCount: number
   errorCount: number
   cancelledCount: number
   readPaths: readonly string[]
   readAnonCount: number
-  editedPaths: readonly string[]
-  editAnonCount: number
   searchCount: number
-  shellCount: number
   webCount: number
-  subagentCount: number
-  extensionCount: number
-  planCount: number
-  firstVisibleItem?: ToolRenderItem
-  lastVisibleItem?: ToolRenderItem
   waitingItem?: ToolRenderItem
   waitingCount: number
+  runningCount: number
+  deniedCount: number
   runningItem?: ToolRenderItem
+  lastCompletedItem?: ToolRenderItem
 }
-
-export type ToolDisplayFold =
-  | { kind: 'single'; key: string; item: ToolRenderItem }
-  | { kind: 'intent'; key: string; title: string; items: ToolRenderItem[] }
-  | { kind: 'explore'; key: string; digest: ToolGroupDigest; items: ToolRenderItem[] }
-
-export type DigestTranslateFn = (key: string, options?: Record<string, unknown>) => string
 
 const EMPTY_PATHS: readonly string[] = Object.freeze([])
 
 export const EMPTY_TOOL_GROUP_DIGEST: ToolGroupDigest = Object.freeze({
   total: 0,
-  visibleCount: 0,
   errorCount: 0,
   cancelledCount: 0,
   readPaths: EMPTY_PATHS,
   readAnonCount: 0,
-  editedPaths: EMPTY_PATHS,
-  editAnonCount: 0,
   searchCount: 0,
-  shellCount: 0,
   webCount: 0,
-  subagentCount: 0,
-  extensionCount: 0,
-  planCount: 0,
+  runningCount: 0,
+  deniedCount: 0,
   waitingCount: 0
 })
-
-/** What the model said the call is for; DeepSeek models are offered an `intent` argument because they call tools silently. */
-export function getToolIntent(args: unknown): string | undefined {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined
-  const intent = (args as Record<string, unknown>).intent
-  return typeof intent === 'string' && intent.trim() ? intent.trim() : undefined
-}
-
-export function hasToolIntent(item: ToolRenderItem): boolean {
-  return getToolIntent(item.toolResponse.arguments) !== undefined
-}
-
-function getItemIsWaiting(item: ToolRenderItem, partsMap?: MessagePartRows | null): boolean {
-  if (item.toolResponse.status !== 'pending') return false
-  if (item.part && 'state' in item.part) return item.part.state === 'approval-requested'
-  return isToolPartAwaitingApproval(partsMap, item.toolResponse.toolCallId)
-}
-
-export function getToolItemEffectiveStatus(
-  item: ToolRenderItem,
-  partsMap?: MessagePartRows | null
-): ToolActivityStatus {
-  const status = item.toolResponse?.status
-  if (status === 'pending') {
-    return getItemIsWaiting(item, partsMap) ? 'waiting' : 'invoking'
-  }
-  return status ?? 'pending'
-}
 
 function normalizePath(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
@@ -230,6 +183,7 @@ function classifyLegacyBucket(toolName: string): ToolActivityBucket {
     case READ_FILE_TOOL_NAME:
     case MCP_RESOURCE_READ_TOOL_NAME:
       return 'read'
+    case 'LS':
     case AgentToolsType.Grep:
     case AgentToolsType.Glob:
     case AgentToolsType.Search:
@@ -263,26 +217,22 @@ function classifyLegacyBucket(toolName: string): ToolActivityBucket {
   }
 }
 
-export function classifyToolActivity(response: ToolResponseLike): {
+export function classifyToolActivity(view: ToolCallView): {
   bucket: ToolActivityBucket
   paths: readonly string[]
 } {
-  const canonical = response.canonicalTool
-  const bucket = canonical ? classifyCanonicalBucket(canonical) : classifyLegacyBucket(response.tool.name)
+  const canonical = view.canonical
+  const bucket = canonical ? classifyCanonicalBucket(canonical) : classifyLegacyBucket(view.identity.displayName)
   if (bucket === 'edit') {
     return {
       bucket,
-      paths: canonical
-        ? extractCanonicalEditPaths(canonical, response.arguments)
-        : extractArgFilePaths(response.arguments)
+      paths: canonical ? extractCanonicalEditPaths(canonical, view.input) : extractArgFilePaths(view.input)
     }
   }
   if (bucket === 'read') {
     return {
       bucket,
-      paths: canonical
-        ? extractCanonicalReadPaths(canonical, response.arguments)
-        : extractArgFilePaths(response.arguments)
+      paths: canonical ? extractCanonicalReadPaths(canonical, view.input) : extractArgFilePaths(view.input)
     }
   }
   return { bucket, paths: EMPTY_PATHS }
@@ -291,6 +241,7 @@ export function classifyToolActivity(response: ToolResponseLike): {
 function mergePaths(left: readonly string[], right: readonly string[]): readonly string[] {
   if (left.length === 0) return right
   if (right.length === 0) return left
+  if (right.length === 1 && left.includes(right[0])) return left
   const merged = new Set(left)
   let changed = false
   for (const path of right) {
@@ -302,286 +253,94 @@ function mergePaths(left: readonly string[], right: readonly string[]): readonly
   return changed ? Array.from(merged) : left
 }
 
-export function isToolItemError(response: ToolResponseLike): boolean {
-  return (
-    response.status === 'error' || response.response?.isError === true || response.canonicalTool?.status === 'failed'
-  )
-}
-
-export function digestToolItem(item: ToolRenderItem, partsMap?: MessagePartRows | null): ToolGroupDigest {
-  const response = item.toolResponse
-  const { bucket, paths } = classifyToolActivity(response)
-  const effectiveStatus = getToolItemEffectiveStatus(item, partsMap)
-  const isError = isToolItemError(response)
-  const isCancelled = effectiveStatus === 'cancelled'
-  const isWaiting = effectiveStatus === 'waiting'
-  const isRunning = effectiveStatus === 'invoking' || effectiveStatus === 'streaming'
-  const isVisible = bucket !== 'silent'
-
-  return {
-    total: 1,
-    visibleCount: isVisible ? 1 : 0,
-    errorCount: isError ? 1 : 0,
-    cancelledCount: isCancelled ? 1 : 0,
-    readPaths: bucket === 'read' ? paths : EMPTY_PATHS,
-    readAnonCount: bucket === 'read' && paths.length === 0 ? 1 : 0,
-    editedPaths: bucket === 'edit' ? paths : EMPTY_PATHS,
-    editAnonCount: bucket === 'edit' && paths.length === 0 ? 1 : 0,
-    searchCount: bucket === 'search' ? 1 : 0,
-    shellCount: bucket === 'shell' ? 1 : 0,
-    webCount: bucket === 'web' ? 1 : 0,
-    subagentCount: bucket === 'subagent' ? 1 : 0,
-    extensionCount: bucket === 'extension' ? 1 : 0,
-    planCount: bucket === 'silent' ? 1 : 0,
-    firstVisibleItem: isVisible ? item : undefined,
-    lastVisibleItem: isVisible ? item : undefined,
-    waitingItem: isWaiting ? item : undefined,
-    waitingCount: isWaiting ? 1 : 0,
-    runningItem: isRunning ? item : undefined
-  }
-}
-
 export function mergeToolGroupDigest(left: ToolGroupDigest, right: ToolGroupDigest): ToolGroupDigest {
   if (left.total === 0) return right
   if (right.total === 0) return left
 
   return {
     total: left.total + right.total,
-    visibleCount: left.visibleCount + right.visibleCount,
     errorCount: left.errorCount + right.errorCount,
     cancelledCount: left.cancelledCount + right.cancelledCount,
     readPaths: mergePaths(left.readPaths, right.readPaths),
     readAnonCount: left.readAnonCount + right.readAnonCount,
-    editedPaths: mergePaths(left.editedPaths, right.editedPaths),
-    editAnonCount: left.editAnonCount + right.editAnonCount,
     searchCount: left.searchCount + right.searchCount,
-    shellCount: left.shellCount + right.shellCount,
     webCount: left.webCount + right.webCount,
-    subagentCount: left.subagentCount + right.subagentCount,
-    extensionCount: left.extensionCount + right.extensionCount,
-    planCount: left.planCount + right.planCount,
-    firstVisibleItem: left.firstVisibleItem ?? right.firstVisibleItem,
-    lastVisibleItem: right.lastVisibleItem ?? left.lastVisibleItem,
     waitingItem: right.waitingItem ?? left.waitingItem,
     waitingCount: left.waitingCount + right.waitingCount,
-    runningItem: right.runningItem ?? left.runningItem
+    deniedCount: left.deniedCount + right.deniedCount,
+    runningCount: left.runningCount + right.runningCount,
+    runningItem: right.runningItem ?? left.runningItem,
+    lastCompletedItem: right.lastCompletedItem ?? left.lastCompletedItem
   }
 }
 
-export function digestToolItems(items: readonly ToolRenderItem[], partsMap?: MessagePartRows | null): ToolGroupDigest {
-  let acc = EMPTY_TOOL_GROUP_DIGEST
-  for (const item of items) {
-    acc = mergeToolGroupDigest(acc, digestToolItem(item, partsMap))
-  }
-  return acc
+export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
+  return digestToolItems([item])
 }
 
-export function getDigestReadCount(digest: ToolGroupDigest): number {
-  return digest.readPaths.length + digest.readAnonCount
-}
-
-export function getDigestEditCount(digest: ToolGroupDigest): number {
-  return digest.editedPaths.length + digest.editAnonCount
-}
-
-type DigestBucketKey = Exclude<ToolActivityBucket, 'silent'>
-
-interface DigestSegment {
-  bucket: DigestBucketKey
-  count: number
-  label: string
-}
-
-const CORE_CODING_TRIPLE_A = new Set<DigestBucketKey>(['edit', 'shell', 'read'])
-const CORE_CODING_TRIPLE_B = new Set<DigestBucketKey>(['edit', 'read', 'search'])
-
-export function formatToolGroupDigest(
-  digest: ToolGroupDigest,
-  t: DigestTranslateFn
-): { summary?: string; errorLabel?: string } {
-  const errorLabel =
-    digest.errorCount > 0 ? t('message.tools.digest.failedCount', { count: digest.errorCount }) : undefined
-
-  if (digest.visibleCount === 0) {
-    return {
-      summary: digest.planCount > 0 ? t('message.tools.digest.updatedPlan') : undefined,
-      errorLabel
-    }
-  }
-
-  // Preserve the specific semantic title when only a single visible tool call occurred.
-  if (digest.visibleCount === 1) {
-    return { summary: undefined, errorLabel }
-  }
-
-  const editCount = getDigestEditCount(digest)
-  const readCount = getDigestReadCount(digest)
-  const segments: DigestSegment[] = []
-
-  if (editCount > 0) {
-    segments.push({
-      bucket: 'edit',
-      count: editCount,
-      label: t('message.tools.digest.editedFiles', { count: editCount })
-    })
-  }
-  if (digest.shellCount > 0) {
-    segments.push({
-      bucket: 'shell',
-      count: digest.shellCount,
-      label: t('message.tools.digest.ranCommands', { count: digest.shellCount })
-    })
-  }
-  if (readCount > 0) {
-    segments.push({
-      bucket: 'read',
-      count: readCount,
-      label: t('message.tools.digest.readFiles', { count: readCount })
-    })
-  }
-  if (digest.searchCount > 0) {
-    segments.push({
-      bucket: 'search',
-      count: digest.searchCount,
-      label: t('message.tools.digest.searches', { count: digest.searchCount })
-    })
-  }
-  if (digest.webCount > 0) {
-    segments.push({
-      bucket: 'web',
-      count: digest.webCount,
-      label: t('message.tools.digest.webLookups', { count: digest.webCount })
-    })
-  }
-  if (digest.subagentCount > 0) {
-    segments.push({
-      bucket: 'subagent',
-      count: digest.subagentCount,
-      label: t('message.tools.digest.subagents', { count: digest.subagentCount })
-    })
-  }
-  if (digest.extensionCount > 0) {
-    segments.push({
-      bucket: 'extension',
-      count: digest.extensionCount,
-      label: t('message.tools.digest.extensions', { count: digest.extensionCount })
-    })
-  }
-
-  if (segments.length === 0) {
-    return { summary: undefined, errorLabel }
-  }
-
-  const separator = t('message.tools.digest.separator')
-  if (segments.length <= 2) {
-    return {
-      summary: segments.map((segment) => segment.label).join(separator),
-      errorLabel
-    }
-  }
-
-  if (
-    segments.length === 3 &&
-    (segments.every((segment) => CORE_CODING_TRIPLE_A.has(segment.bucket)) ||
-      segments.every((segment) => CORE_CODING_TRIPLE_B.has(segment.bucket)))
-  ) {
-    return {
-      summary: segments.map((segment) => segment.label).join(separator),
-      errorLabel
-    }
-  }
-
-  const head = `${segments[0].label}${separator}${segments[1].label}`
-  const remainingSteps = segments.slice(2).reduce((sum, segment) => sum + segment.count, 0)
-  return {
-    summary: remainingSteps > 0 ? `${head}${t('message.tools.digest.moreSteps', { count: remainingSteps })}` : head,
-    errorLabel
-  }
-}
-
-export function formatExploreFoldTitle(digest: ToolGroupDigest, t: DigestTranslateFn): string {
-  const readCount = getDigestReadCount(digest)
-  const searchCount = digest.searchCount
-  if (readCount > 0 && searchCount > 0) {
-    return `${t('message.tools.digest.exploredFiles', { count: readCount })}${t('message.tools.digest.separator')}${t('message.tools.digest.searches', { count: searchCount })}`
-  }
-  if (readCount > 0) {
-    return t('message.tools.digest.readFiles', { count: readCount })
-  }
-  if (searchCount > 0) {
-    return t('message.tools.digest.searches', { count: searchCount })
-  }
-  return t('message.tools.groupHeader', { count: digest.total })
-}
-
-export function isExploreFoldableTool(
-  item: ToolRenderItem,
-  hasIntentFn: (item: ToolRenderItem) => boolean = hasToolIntent
-): boolean {
-  if (hasIntentFn(item)) return false
-  if (item.toolResponse.status !== 'done') return false
-  if (isToolItemError(item.toolResponse)) return false
-  const { bucket } = classifyToolActivity(item.toolResponse)
-  return bucket === 'read' || bucket === 'search'
-}
-
-export function foldToolItems(
+export function digestToolItems(
   items: readonly ToolRenderItem[],
-  options: {
-    getIntentTitle: (item: ToolRenderItem) => string | undefined
-  }
-): ToolDisplayFold[] {
-  const folds: ToolDisplayFold[] = []
-
-  type Accumulator =
-    | { kind: 'intent'; title: string; items: ToolRenderItem[] }
-    | { kind: 'explore'; digest: ToolGroupDigest; items: ToolRenderItem[] }
-
-  let current: Accumulator | undefined
-
-  const flush = () => {
-    if (!current) return
-    if (current.items.length === 1) {
-      const only = current.items[0]
-      folds.push({ kind: 'single', key: only.id, item: only })
-    } else if (current.kind === 'intent') {
-      folds.push({ kind: 'intent', key: current.items[0].id, title: current.title, items: current.items })
-    } else {
-      folds.push({ kind: 'explore', key: current.items[0].id, digest: current.digest, items: current.items })
-    }
-    current = undefined
-  }
-
-  for (const item of items) {
-    const intentTitle = options.getIntentTitle(item)
-    if (intentTitle) {
-      if (current?.kind === 'intent' && current.title === intentTitle) {
-        current.items.push(item)
-      } else {
-        flush()
-        current = { kind: 'intent', title: intentTitle, items: [item] }
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  if (!activeItems.length) return EMPTY_TOOL_GROUP_DIGEST
+  const digest = { ...EMPTY_TOOL_GROUP_DIGEST, total: activeItems.length }
+  const reads = new Set<string>()
+  for (const item of activeItems) {
+    const { view } = item
+    const { bucket, paths } = classifyToolActivity(view)
+    if (bucket === 'read') {
+      if (!paths.length) digest.readAnonCount++
+      for (const path of paths) reads.add(path)
+    } else if (bucket === 'web') digest.webCount++
+    else if (bucket === 'search') digest.searchCount++
+    if (isToolCallError(view)) digest.errorCount++
+    else
+      switch (view.execution.phase) {
+        case 'awaiting-approval':
+          digest.waitingCount++
+          digest.waitingItem = item
+          break
+        case 'running':
+        case 'streaming-input':
+          digest.runningCount++
+          digest.runningItem = item
+          break
+        case 'done':
+          digest.lastCompletedItem = item
+          break
+        case 'denied':
+          digest.deniedCount++
+          break
+        case 'aborted':
+          digest.cancelledCount++
       }
-      continue
-    }
-
-    if (isExploreFoldableTool(item, hasToolIntent)) {
-      const itemDigest = digestToolItem(item)
-      if (current?.kind === 'explore') {
-        current.items.push(item)
-        current.digest = mergeToolGroupDigest(current.digest, itemDigest)
-      } else {
-        flush()
-        current = { kind: 'explore', digest: itemDigest, items: [item] }
-      }
-      continue
-    }
-
-    flush()
-    folds.push({ kind: 'single', key: item.id, item })
   }
+  if (reads.size) digest.readPaths = Array.from(reads)
+  return digest
+}
 
-  flush()
-  return folds
+// Only a later success for the same operation resolves a failed attempt.
+export function digestCompletedTools(
+  items: readonly ToolRenderItem[],
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  const digest = digestToolItems(activeItems)
+  if (!digest.errorCount) return digest
+  let failures: ToolCallView[] = []
+  for (const { view } of activeItems) {
+    if (isToolCallError(view)) failures.push(view)
+    else if (failures.length && view.execution.phase === 'done') {
+      failures = failures.filter(
+        (failed) =>
+          failed.identity.wireName !== view.identity.wireName ||
+          failed.identity.mcp?.serverId !== view.identity.mcp?.serverId ||
+          !isEqual(failed.input, view.input)
+      )
+    }
+  }
+  return { ...digest, errorCount: failures.length }
 }
 
 export function isStreamingThinkingPart(part: CherryMessagePart | undefined): boolean {

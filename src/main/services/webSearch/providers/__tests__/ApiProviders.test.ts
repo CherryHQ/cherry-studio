@@ -64,6 +64,7 @@ import { SerplyProvider } from '../api/SerplyProvider'
 import { TavilyProvider } from '../api/TavilyProvider'
 import { YuanbaoProvider } from '../api/YuanbaoProvider'
 import { ZhipuProvider } from '../api/ZhipuProvider'
+import { createWebSearchProvider } from '../factory'
 import { ExaMcpProvider } from '../mcp/ExaMcpProvider'
 
 const { readFileSync } = await vi.importActual<typeof NodeFs>('node:fs')
@@ -612,6 +613,26 @@ describe('main web search API providers', () => {
         }
       ]
     })
+  })
+
+  it('uses the saved SerpApi engine and selected API key in a desktop search', async () => {
+    fetchMock.mockResolvedValue(createJsonResponse({ organic_results: [{ link: 'https://example.com/result' }] }))
+    const provider = createWebSearchProvider(
+      createProvider({
+        id: 'serpapi',
+        apiKeys: ['test-key'],
+        capabilities: [{ feature: 'searchKeywords', requiresApiKey: true, requiresApiHost: false }],
+        engines: ['bing']
+      }),
+      new ApiKeyRotationState()
+    )
+
+    const response = await provider.searchKeywords!('web search', runtimeConfig)
+
+    const url = new URL(fetchMock.mock.calls[0][0])
+    expect(`${url.origin}${url.pathname}`).toBe('https://serpapi.com/search')
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ engine: 'bing', api_key: 'test-key' })
+    expect(response.results).toMatchObject([{ url: 'https://example.com/result', sourceInput: 'web search' }])
   })
 
   it('matches the SerpKite search request and normalizes fixture results', async () => {
@@ -1979,6 +2000,28 @@ describe('main web search API providers', () => {
     })
   })
 
+  it.each(['searchKeywords', 'fetchUrls'] as const)(
+    'rejects hexadecimal Querit success codes for %s',
+    async (capability) => {
+      const url = 'https://querit.example/article'
+      const results =
+        capability === 'searchKeywords' ? { result: [{ url, snippet: 'Summary' }] } : [{ url, content: 'Body' }]
+      fetchMock.mockResolvedValue(createJsonResponse({ error_code: '0xC8', results }))
+      const provider = createProviderDriver(
+        QueritProvider,
+        createProvider({ id: 'querit', capabilities: [{ feature: capability, apiHost: 'https://api.querit.ai' }] })
+      )
+
+      await expect(
+        provider[capability](capability === 'searchKeywords' ? 'hello' : url, runtimeConfig)
+      ).rejects.toMatchObject({
+        kind: 'invalid_response',
+        code: 'schema_mismatch',
+        capability
+      })
+    }
+  )
+
   it('accepts Querit responses whose error_code is a numeric string', async () => {
     fetchMock.mockResolvedValue(
       createJsonResponse({
@@ -2966,6 +3009,26 @@ describe('main web search API providers', () => {
       await expect(provider.searchKeywords('hello', runtimeConfig)).rejects.toThrow(
         'Duckduckgo search failed: HTTP 403 challenge page'
       )
+    })
+
+    it('keeps surrogate pairs intact when truncating a long HTTP error body', async () => {
+      const body = `${'a'.repeat(499)}🚀${'b'.repeat(50)}`
+      fetchMock.mockResolvedValueOnce(createTextResponse(body, 'text/plain', 500))
+
+      const provider = createProviderDriver(
+        DuckduckgoProvider,
+        createProvider({ id: 'duckduckgo', name: 'DuckDuckGo', apiKeys: [], apiHost: '' })
+      )
+
+      const error = await provider.searchKeywords('hello', runtimeConfig).then(
+        () => {
+          throw new Error('expected searchKeywords to reject')
+        },
+        (reason: unknown) => reason as Error
+      )
+
+      expect(error.message).toBe(`Duckduckgo search failed: HTTP 500 ${'a'.repeat(499)}... [truncated]`)
+      expect(error.message.isWellFormed()).toBe(true)
     })
 
     it('throws when every result content fetch fails', async () => {

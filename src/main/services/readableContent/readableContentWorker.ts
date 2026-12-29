@@ -4,6 +4,8 @@ import { Readability } from '@mozilla/readability'
 import { JSDOM } from 'jsdom'
 import TurndownService from 'turndown'
 
+import { clampSurrogateBoundary } from '@shared/utils/text'
+
 import { applyTableRules } from '../../utils/htmlToMarkdown'
 
 const SAFE_JSDOM_URL = 'http://localhost/'
@@ -69,7 +71,7 @@ function formatPreview(text: string, maxLength: number): string {
   cleaned = cleaned.replace(/[-—–_=+]{3,}/g, ' ')
   cleaned = cleaned.replace(/[￥$€£¥%@#&*^()[\]{}<>~`'"\\|/_.]+/g, '')
   cleaned = cleaned.replace(/\s+/g, ' ').trim()
-  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength)}...` : cleaned
+  return cleaned.length > maxLength ? `${cleaned.slice(0, clampSurrogateBoundary(cleaned, maxLength))}...` : cleaned
 }
 
 if (!parentPort) {

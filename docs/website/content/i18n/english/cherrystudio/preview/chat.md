@@ -15,7 +15,7 @@ The Chat page has three areas:
 
 * **Assistant and topic list (left column)** - Click **+ Add Assistant** at the top to create an assistant. Each assistant's topics are listed under it (a new one is called "New Chat"); click a topic to open it
 * **Top bar of the conversation** - From left to right: the sidebar toggle, the current assistant, and the **model selector** (for example "DeepSeek V4 Flash | DeepSeek"). Click the model name to switch models
-* **Window tabs (very top)** - Each open page (an assistant, the Launchpad, Translation, etc.) gets its own tab. Click **+** to open a new tab with the Launchpad; the magnifier icon on the right opens search
+* **Tab bar (top)** - Switch between open pages or click the magnifier to search with the sidebar shown or hidden. To open [Launchpad](launchpad.md), click `+` in the sidebar. When the sidebar is hidden, click `+` in the tab bar to open Launchpad in a new tab.
 
 <figure><img src="../../../../assets/dc4cf60c9df32d2768d58f01.webp" alt="Chat page with the assistant list on the left, the model selector in the top bar and the message input at the bottom"><figcaption>The Chat page: assistants and topics on the left, the model selector in the top bar, the input box at the bottom</figcaption></figure>
 

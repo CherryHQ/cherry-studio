@@ -76,6 +76,16 @@ describe('ReadableContentService integration', () => {
     )
   })
 
+  it('keeps astral characters whole when truncating preview text', async () => {
+    const preview = await service.extractPreviewText(`${'a'.repeat(99)}😀tail`, {
+      inputKind: 'text',
+      maxLength: 100
+    })
+
+    expect(preview).toBe(`${'a'.repeat(99)}...`)
+    expect(preview).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+  })
+
   it.each([
     ['title and list', '<title>Foo</title><ul><li>Hello</li></ul>'],
     ['preformatted text', '<pre>Hello</pre>'],

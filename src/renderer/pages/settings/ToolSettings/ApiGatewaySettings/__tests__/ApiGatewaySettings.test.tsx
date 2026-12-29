@@ -54,13 +54,8 @@ vi.mock('@renderer/components/CopyButton', () => ({
     textToCopy: string
     successFeedback?: 'toast' | 'icon'
   }) => {
-    void successFeedback
     return <button type="button" data-copy-text={textToCopy} {...props} />
   }
-}))
-
-vi.mock('@renderer/components/icons/GatewayIcon', () => ({
-  GatewayIcon: () => <span />
 }))
 
 vi.mock('@renderer/components/SettingsPrimitives', async (importOriginal) => ({

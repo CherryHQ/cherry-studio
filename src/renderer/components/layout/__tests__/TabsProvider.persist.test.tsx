@@ -190,6 +190,17 @@ describe('pinned persistence with the real store and hook', () => {
     expect(notified).not.toHaveBeenCalled()
   })
 
+  it('restores pinned and normal agent management tabs in Extensions', async () => {
+    const url = '/app/marketplace/agents'
+    await mount([pin('pin', { url })], [{ ...home, url: url + '?from=extensions' }], 'home')
+
+    expect(context.tabs).toMatchObject([
+      { url, id: 'pin', isPinned: true, isDormant: true },
+      { url: url + '?from=extensions', id: 'home', isDormant: false }
+    ])
+    expect(context.activeTabId).toBe('home')
+  })
+
   it('restores pinned home once and keeps distinct ids with the same URL', async () => {
     await mount([
       pin('home', { url: '/app/chat' }),

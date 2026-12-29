@@ -10,6 +10,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
+
 // Undo the global mock from renderer.setup.ts — we want the REAL CacheService
 vi.unmock('@data/CacheService')
 
@@ -203,7 +205,7 @@ describe('renderer CacheService equality semantics', () => {
 
     it('is false when the set value happens to equal the default', async () => {
       const service = await createService()
-      service.setPersist('ui.sidebar.width', 50) // 50 is the schema default
+      service.setPersist('ui.sidebar.width', DefaultRendererPersistCache['ui.sidebar.width'])
       expect(service.hasPersist('ui.sidebar.width')).toBe(false)
     })
   })
@@ -213,7 +215,7 @@ describe('renderer CacheService equality semantics', () => {
       const service = await createService()
       service.setPersist('ui.sidebar.width', 999)
       service.deletePersist('ui.sidebar.width')
-      expect(service.getPersist('ui.sidebar.width')).toBe(50)
+      expect(service.getPersist('ui.sidebar.width')).toBe(DefaultRendererPersistCache['ui.sidebar.width'])
       expect(service.hasPersist('ui.sidebar.width')).toBe(false)
     })
 

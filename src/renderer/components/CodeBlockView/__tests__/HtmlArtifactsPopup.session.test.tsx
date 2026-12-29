@@ -30,6 +30,7 @@ beforeEach(async () => {
   })
   appearance.isCodeThemeDark = false
   MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('chat.code.html_artifact.default_view', 'preview')
   MockUsePreferenceUtils.setPreferenceValue('chat.message.font_size', 14)
 })
 
@@ -72,6 +73,8 @@ describe('HTML artifact popup session', () => {
     expect(split.state.sliceDoc(split.state.selection.main.from, split.state.selection.main.to)).toBe('draft')
     await user.click(screen.getByRole('radio', { name: 'html_artifacts.preview' }))
     expect(screen.getByTitle('common.html_preview').getAttribute('srcdoc')).not.toContain(addition)
+    await user.click(screen.getByRole('button', { name: 'code_block.copy.source' }))
+    expect(await navigator.clipboard.readText()).toBe(original + addition)
     await user.click(screen.getByRole('radio', { name: 'html_artifacts.code' }))
     const restored = await editor()
     expect(restored.state.sliceDoc()).toBe(original + addition)

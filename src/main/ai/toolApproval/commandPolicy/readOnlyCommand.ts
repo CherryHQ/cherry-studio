@@ -419,6 +419,8 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
   if (!name || name !== command.executable) return false
   if (PURE_READ_ONLY_COMMANDS.has(name)) return true
   if (dialect === 'powershell' && POWERSHELL_READ_ONLY_COMMANDS.has(name)) return true
+  // Conditional read-only commands inspect arguments statically, so fail closed on dynamic expansions.
+  if (command.args.some((arg) => arg.value === undefined)) return false
 
   const args = rawArgs(command)
   if (name === 'git') return isReadOnlyGitCommand(command)
@@ -441,11 +443,11 @@ function isReadOnlyCommandSemantics(command: CommandSemantics, dialect: CommandD
 export async function isReadOnlyCommand(command: string, dialect: CommandDialect): Promise<boolean> {
   if (!command.trim()) return false
   try {
-    const { commands, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
+    const { commands, assignments, redirections, complete, hasPowerShellAssignment } = await resolveInvocationCommands(
       command,
       dialect
     )
-    if (!complete || hasPowerShellAssignment || commands.length === 0) return false
+    if (!complete || hasPowerShellAssignment || assignments.length > 0 || commands.length === 0) return false
     if (redirections.some((redirection) => !isReadOnlyRedirection(redirection, dialect))) return false
     return commands.every((entry) => isReadOnlyCommandSemantics(entry, dialect))
   } catch {

@@ -101,4 +101,12 @@ describe('FileCommentBox', () => {
     expect(onSubmit).toHaveBeenCalledOnce()
     expect(onCancel).not.toHaveBeenCalled()
   })
+
+  it('shows the line range label when provided and omits it by default', () => {
+    const { container, rerender } = render(<FileCommentBox onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    expect(container.querySelector('[data-file-comment-range]')).toBeNull()
+
+    rerender(<FileCommentBox rangeLabel="L4–8" onSubmit={vi.fn()} onCancel={vi.fn()} />)
+    expect(container.querySelector('[data-file-comment-range]')?.textContent).toBe('L4–8')
+  })
 })

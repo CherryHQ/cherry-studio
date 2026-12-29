@@ -11,11 +11,13 @@ import {
 
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
+import { extractHttpStatus } from '@shared/utils/errorCategory'
 import { isCancellation } from '@shared/utils/errorReporting'
 
-import { ToolLoopTerminalError } from './loop/toolLoopTermination'
+import { OutputTokenLimitTerminalError, ToolLoopTerminalError } from './loop/toolLoopTermination'
 
 const MISSING_FINISH_REASON_MESSAGE = 'Response stream ended without a finish reason.'
 
@@ -45,7 +47,7 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     if (isCancellation(current)) return undefined
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
     const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
-    const chromiumCode = /^net::(ERR_[A-Z_]+)$/.exec(current.message)?.[1]
+    const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
     switch (code ?? chromiumCode) {
       case 'ERR_INTERNET_DISCONNECTED':
       case 'ERR_NETWORK_IO_SUSPENDED':
@@ -55,6 +57,11 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
       case 'ERR_CONNECTION_RESET':
       case 'ERR_CONNECTION_CLOSED':
       case 'ERR_CONNECTION_ABORTED':
+      case 'ERR_HTTP2_PROTOCOL_ERROR':
+      case 'ERR_HTTP2_PING_FAILED':
+      case 'ERR_HTTP2_SERVER_REFUSED_STREAM':
+      case 'ERR_INCOMPLETE_CHUNKED_ENCODING':
+      case 'ERR_EMPTY_RESPONSE':
       case 'ECONNRESET':
       case 'ECONNABORTED':
       case 'UND_ERR_SOCKET':
@@ -78,6 +85,9 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   if (error instanceof ProviderTransportError) {
     return { ...facts, source: 'environment', kind: 'expected', reason: error.reason }
   }
+  if (error instanceof OutputTokenLimitTerminalError) {
+    return { ...facts, source: 'provider', kind: 'expected', reason: error.i18nKey }
+  }
   if (error instanceof ProviderContextOverflowError) {
     return { ...facts, source: 'provider', kind: 'expected', reason: error.providerErrorCategory }
   }
@@ -99,8 +109,34 @@ export function classifyAiSdkFailure(error: unknown, depth = 0): FailureFacts {
   ) {
     return { ...facts, source: 'provider', kind: 'reliability', reason: 'invalid_response' }
   }
-  if (error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError) {
+  const runtimeException = error instanceof TypeError || error instanceof ReferenceError || error instanceof SyntaxError
+  // Pi Durable uses model_error for unanswered submissions and model-error for assistant message failures.
+  if (
+    !runtimeException &&
+    error instanceof Error &&
+    'reason' in error &&
+    (error.reason === 'model_error' || error.reason === 'model-error')
+  ) {
+    const status = extractHttpStatus(error.message)
+    const provider = providerFailureFacts(error)
+    if (provider?.reason === 'model' || (provider?.reason === 'quota' && (status === 402 || status === 403))) {
+      return { ...facts, ...provider }
+    }
+  }
+  if (runtimeException) {
     return { ...facts, kind: 'defect', reason: 'runtime_exception' }
+  }
+  // A provider can reject a request inside a successful stream with a plain object.
+  // Use the same validated status and category that the renderer receives.
+  if (error && typeof error === 'object' && !(error instanceof Error) && 'message' in error) {
+    const { statusCode, providerErrorCategory } = serializeError(error)
+    if (statusCode === 413 && providerErrorCategory === 'payload') {
+      return { ...facts, source: 'provider', kind: 'expected', reason: 'payload' }
+    }
+    if (!('errorSource' in error && error.errorSource === 'local')) {
+      const provider = providerFailureFacts(error)
+      if (provider) return { ...facts, ...provider }
+    }
   }
   return facts
 }

@@ -44,6 +44,7 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
   // A fold that changed nothing settles as `skipped`: clear the spinner, but draw no
   // marker — an untouched history must not read as a completed compaction (#17837).
   if (data?.status === 'skipped') return null
+  const failed = data?.status === 'failed'
 
   /** Tokens the fold reclaimed, when the path could measure both ends. */
   const saved =
@@ -57,7 +58,11 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
     : saved === undefined
       ? t('chat.compaction.compacted_plain')
       : t('chat.compaction.compacted', { count: saved })
-  const caption = summary ? (
+  const caption = failed ? (
+    <span role="alert" className="text-warning">
+      {t('chat.compaction.failed_continuing')}
+    </span>
+  ) : summary ? (
     <HoverCard openDelay={160} closeDelay={160}>
       <HoverCardTrigger asChild>
         <span
@@ -101,7 +106,7 @@ const CompactionAnchorBlock: React.FC<Props> = ({ data: fallback, partId }) => {
   return (
     <MessageTimelineMarker busy={compacting}>
       {compacting && <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />}
-      {compacting || summary || saved !== undefined || data?.phase === 'agent-session' ? (
+      {failed || compacting || summary || saved !== undefined || data?.phase === 'agent-session' ? (
         caption
       ) : (
         <span className="size-1.5 shrink-0 rounded-full bg-border" aria-hidden />

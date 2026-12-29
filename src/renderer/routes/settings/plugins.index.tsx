@@ -1,7 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router'
-
-import { PluginsSettings } from '@renderer/pages/settings/PluginsSettings/PluginsSettings'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
 export const Route = createFileRoute('/settings/plugins/')({
-  component: PluginsSettings
+  beforeLoad: () => {
+    throw redirect({ to: '/app/marketplace/plugins' })
+  }
 })

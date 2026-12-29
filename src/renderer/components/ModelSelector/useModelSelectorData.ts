@@ -1,5 +1,5 @@
 import { sortBy } from 'es-toolkit/compat'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { getModelDisplayTags } from '@renderer/components/tags/Model'
 import { useModels } from '@renderer/hooks/useModel'
@@ -12,6 +12,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
 import { MODEL_SELECTOR_TAGS, type ModelSelectorTag, useModelTagFilter } from './filters'
+import { computePinnedModelReorder } from './pinnedOrder'
 import { resolveSelectedModelIds } from './selection'
 import type {
   FlatListItem,
@@ -106,7 +107,9 @@ export function useModelSelectorData({
     isMutating: isPinsMutating,
     pinnedIds: rawPinnedIds,
     refetch: refetchPinnedModels,
-    togglePin
+    togglePin: toggleModelPin,
+    pinIdByEntityId,
+    reorderPin
   } = usePins('model', { enabled })
   const getModelPresentation = useCallback(
     (model: Model, provider: Provider) =>
@@ -127,6 +130,23 @@ export function useModelSelectorData({
     [composition]
   )
   const pinnedIds = useMemo(() => rawPinnedIds.filter(isUniqueModelId), [rawPinnedIds])
+
+  const [optimisticPinnedIds, setOptimisticPinnedIds] = useState<readonly UniqueModelId[] | null>(null)
+  const optimisticRequestIdRef = useRef(0)
+  const effectivePinnedIds = optimisticPinnedIds ?? pinnedIds
+  const pinnedSignature = pinnedIds.join('\0')
+  useEffect(() => {
+    optimisticRequestIdRef.current++
+    setOptimisticPinnedIds(null)
+  }, [enabled, pinnedSignature])
+  const togglePin = useCallback(
+    (modelId: UniqueModelId) => {
+      optimisticRequestIdRef.current++
+      setOptimisticPinnedIds(null)
+      return toggleModelPin(modelId)
+    },
+    [toggleModelPin]
+  )
 
   const baseModelFilter = useCallback(
     (model: Model, provider?: Provider) => filter?.(model, provider) ?? true,
@@ -255,7 +275,7 @@ export function useModelSelectorData({
       const modelId = model.id
 
       return {
-        key: groupKind === 'pinned' ? `${modelId}_pinned` : modelId,
+        key: `${groupKind}:${modelId}`,
         type: 'model',
         groupKind,
         model,
@@ -334,21 +354,19 @@ export function useModelSelectorData({
       displayGroupsById.get(groupId)?.actions.push(action)
     }
     const displayGroups = [...displayGroupsById.values()]
+    // Favorites and all providers share one list, so matching names need labels across sections.
+    const duplicateModelNames = getDuplicateModelNames([...tagFilteredModelsByProvider.values()].flat())
 
     if (searchText.length === 0 && showPinnedModels && pinnedIdSet.size > 0) {
-      const pinnedModels = pinnedIds.flatMap((modelId) => {
+      const pinnedItems = effectivePinnedIds.flatMap((modelId) => {
         const model = selectableModelsById.get(modelId)
         const provider = model ? providerById.get(model.providerId) : undefined
         if (!model || !provider || !finalModelFilter(model)) {
           return []
         }
 
-        return [{ model, provider }]
+        return [createModelItem(model, provider, 'pinned', true, duplicateModelNames.has(model.name))]
       })
-      const pinnedDuplicateNames = getDuplicateModelNames(pinnedModels.map(({ model }) => model))
-      const pinnedItems = pinnedModels.map(({ model, provider }) =>
-        createModelItem(model, provider, 'pinned', true, pinnedDuplicateNames.has(model.name))
-      )
 
       if (pinnedItems.length > 0) {
         items.push({
@@ -361,17 +379,13 @@ export function useModelSelectorData({
     }
 
     displayGroups.forEach((group) => {
-      const visibleModels = group.models.filter(
-        ({ model }) => !showPinnedModels || searchText.length > 0 || !pinnedIdSet.has(model.id)
-      )
-      const groupDuplicateNames = getDuplicateModelNames(visibleModels.map(({ model }) => model))
-      const modelRows = visibleModels.map(({ model, provider }) =>
+      const modelRows = group.models.map(({ model, provider }) =>
         createModelItem(
           model,
           provider,
           'provider',
           showPinnedModels && pinnedIdSet.has(model.id),
-          groupDuplicateNames.has(model.name)
+          duplicateModelNames.has(model.name)
         )
       )
       const rows: ModelSelectorNavigableItem[] = [...modelRows, ...group.actions]
@@ -413,6 +427,7 @@ export function useModelSelectorData({
     getDisplayGroupId,
     getModelPresentation,
     pinnedIds,
+    effectivePinnedIds,
     searchFilter,
     selectableModelsById,
     searchText,
@@ -423,13 +438,51 @@ export function useModelSelectorData({
     visibilityFilter
   ])
 
+  const isPinActionDisabled = isPinsLoading || isPinsRefreshing || isPinsMutating
+  const visiblePinnedIds = useMemo(
+    () => modelItems.filter((item) => item.groupKind === 'pinned').map((item) => item.modelId),
+    [modelItems]
+  )
+  const canReorderPinned = showPinnedModels && searchText.length === 0 && visiblePinnedIds.length >= 2
+  const reorderPinnedModel = useCallback<UseModelSelectorDataResult['reorderPinnedModel']>(
+    async (activeModelId, targetModelId, side) => {
+      if (
+        !canReorderPinned ||
+        isPinActionDisabled ||
+        !visiblePinnedIds.includes(activeModelId) ||
+        !visiblePinnedIds.includes(targetModelId)
+      ) {
+        return false
+      }
+      const result = computePinnedModelReorder({
+        pinnedIds: effectivePinnedIds,
+        pinIdByEntityId,
+        activeModelId,
+        targetModelId,
+        side
+      })
+      if (!result) return false
+      const requestId = ++optimisticRequestIdRef.current
+      setOptimisticPinnedIds(result.nextPinnedIds)
+      try {
+        await reorderPin(activeModelId, result.anchor)
+        return true
+      } finally {
+        if (optimisticRequestIdRef.current === requestId) setOptimisticPinnedIds(null)
+      }
+    },
+    [canReorderPinned, isPinActionDisabled, visiblePinnedIds, effectivePinnedIds, pinIdByEntityId, reorderPin]
+  )
+
   return {
+    canReorderPinned,
+    reorderPinnedModel,
     availableTags,
     getModelPresentation,
     isLoading: isProvidersLoading || isModelsLoading || isPinsLoading,
     modelsError,
     providersError,
-    isPinActionDisabled: isPinsLoading || isPinsRefreshing || isPinsMutating,
+    isPinActionDisabled,
     listItems,
     modelItems,
     navigableItems,

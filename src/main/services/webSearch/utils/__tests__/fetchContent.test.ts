@@ -35,6 +35,17 @@ describe('fetchWebSearchContent', () => {
     extractReadableMarkdownMock.mockResolvedValue({ title: '', content: '' })
   })
 
+  it('keeps literal markup and indentation in fetched source code', async () => {
+    const text = 'def page():\n    return "<script>start()</script>"\n'
+    fetchRemoteBytesWithUrlMock.mockResolvedValue({
+      body: Buffer.from(text),
+      headers: { 'content-type': 'text/plain' },
+      url: 'https://example.com/raw'
+    })
+
+    expect((await fetchWebSearchContent('https://example.com/raw')).content).toBe(text)
+  })
+
   it('normalizes empty readability output to an empty string', async () => {
     fetchRemoteBytesWithUrlMock.mockResolvedValue(htmlResponse('<html><body><div></div></body></html>'))
 

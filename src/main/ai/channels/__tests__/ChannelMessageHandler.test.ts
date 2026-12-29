@@ -626,6 +626,9 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
+    const [run] = mockStartAgentSessionRun.mock.calls[0]
+    expect(run).toMatchObject({ headless: true, permissionModeOverride: undefined })
+    expect(run).not.toHaveProperty('autoApproveHeadlessTools')
     // The handler-level 4096-char chunking was dead code (post-hoc path never ran)
     // and has been removed; ChannelAdapterListener delivers the full text once and
     // each adapter splits per its own platform limit.
@@ -637,6 +640,7 @@ describe('ChannelMessageHandler', () => {
     const adapter = createMockAdapter()
     vi.mocked(channelService.getChannel).mockReturnValueOnce({
       id: 'channel-1',
+      agentId: 'agent-1',
       sessionId: null,
       permissionMode: null,
       workspace: { type: 'user', workspaceId: 'workspace-bound' }
@@ -830,6 +834,60 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('oc_123', expect.stringContaining('oc_123'), {
       replyToMessageId: undefined
     })
+  })
+
+  it('does not reuse an inactive channel session after it returns to the original agent', async () => {
+    const adapter = createMockAdapter()
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'new' })
+    const original = persistedChannelSessions.bindings.get('channel-1:chat-1')
+    // Reassigning the session deactivates its binding even if its owner later changes back.
+    persistedChannelSessions.bindings.delete('channel-1:chat-1')
+    listSessionCommands.mockResolvedValue([{ name: 'deploy', description: 'Old session command' }])
+
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'help' })
+    const help = adapter.sendMessage.mock.calls.at(-1)?.[1]
+    expect(help).toContain('/new')
+    expect(help).not.toContain('/deploy')
+    expect(persistedChannelSessions.bindings.size).toBe(0)
+
+    simulateStream([{ type: 'text-delta', delta: 'Ready' }])
+    await handleIncomingAndFlush(adapter, { ...chat, text: 'Continue' })
+    const target = mockStartAgentSessionRun.mock.calls[0][0].sessionId
+    expect(target).not.toBe(original)
+    expect(target).toBe(persistedChannelSessions.bindings.get('channel-1:chat-1'))
+  })
+
+  it('keeps the new agent binding when a queued message from the previous agent is admitted', async () => {
+    vi.mocked(agentSessionService.create).mockReset()
+    mockStartAgentSessionRun.mockReset()
+    const previous = createMockAdapter()
+    const current = createMockAdapter({ agentId: 'agent-2' })
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    const channel = channelService.getChannel('channel-1')!
+    const queued = channelMessageHandler.handleIncoming(previous, { ...chat, text: 'Queued for the previous agent' })
+
+    try {
+      vi.mocked(channelService.getChannel).mockReturnValue({ ...channel, agentId: 'agent-2' })
+      await channelMessageHandler.handleCommand(current, { ...chat, command: 'new' })
+      const binding = persistedChannelSessions.bindings.get('channel-1:chat-1')
+      expect(binding).toBeDefined()
+      expect(persistedChannelSessions.sessions.get(binding!)?.agentId).toBe('agent-2')
+
+      simulateStream([{ type: 'text-delta', delta: 'Stale reply' }])
+      await vi.advanceTimersByTimeAsync(1000)
+      await queued
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      await channelMessageHandler.handleCommand(previous, { ...chat, command: 'new' })
+
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      expect(agentSessionService.createTx).toHaveBeenCalledTimes(1)
+      expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
+    } finally {
+      mockStartAgentSessionRun.mockReset()
+      vi.mocked(channelService.getChannel).mockReturnValue(channel)
+      channelMessageHandler.clearSessionTracker('agent-2')
+    }
   })
 
   it('clearSessionTracker causes fresh session resolution', async () => {

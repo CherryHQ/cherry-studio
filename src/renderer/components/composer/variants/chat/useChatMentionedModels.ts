@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { Model } from '@shared/data/types/model'
 
 interface UseMentionedModelSelectorParams {
   /** Whether the mentioned-model selector UI is in use (chat home / placement). */
   enabled: boolean | undefined
+  hasDraftInput: boolean
   runtimeModel: Model | undefined
   runtimeModelPending: boolean
   /** Model last used in this topic; seeds the selector when the topic is opened. */
@@ -17,13 +17,16 @@ interface UseMentionedModelSelectorParams {
   setMentionedModels: (models: Model[]) => void
   preserveExplicitSelectionOnRuntimeChange?: boolean
   /** Applies a single model to the assistant (the composer's `handleModelSelect`). */
-  onModelSelect: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void
+  onModelSelect: (model: Model | undefined) => void
 }
 
 interface UseMentionedModelSelectorResult {
+  draftModels: Model[]
+  resolveDraftModels: (nextHasDraftInput: boolean) => Model[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
-  handleMentionedModelsSelect: (models: Model[], options?: { reasoningEffort?: ThinkingOption }) => void
+  mentionedModelMultiSelectModeRef: RefObject<boolean>
+  handleMentionedModelsSelect: (models: Model[]) => void
   handleMentionedModelMultiSelectModeChange: (enabled: boolean) => void
   handleMentionedModelSelectorRestore: () => void
   restoreMentionedModelDraft: (models: Model[], multiSelectMode: boolean) => void
@@ -37,6 +40,7 @@ interface UseMentionedModelSelectorResult {
  */
 export function useChatMentionedModels({
   enabled,
+  hasDraftInput,
   runtimeModel,
   runtimeModelPending,
   topicLastModel,
@@ -131,7 +135,7 @@ export function useChatMentionedModels({
   ])
 
   const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[], options?: { reasoningEffort?: ThinkingOption }) => {
+    (nextModels: Model[]) => {
       explicitSelectionScopeRef.current = `${topicId}:${selectedAssistantId ?? 'no-assistant'}`
       setMentionedModelSelectorValue(nextModels)
       if (mentionedModelMultiSelectModeRef.current) {
@@ -141,7 +145,7 @@ export function useChatMentionedModels({
 
       setMentionedModels(nextModels)
       const [nextModel] = nextModels
-      if (nextModel) onModelSelect(nextModel, options?.reasoningEffort)
+      if (nextModel) onModelSelect(nextModel)
     },
     [onModelSelect, setMentionedModels, topicId, selectedAssistantId]
   )
@@ -153,14 +157,20 @@ export function useChatMentionedModels({
       setMentionedModelMultiSelectMode(nextEnabled)
 
       if (nextEnabled) {
+        const nextModels = mentionedModelSelectorValueRef.current
+        mentionedModelsRef.current = nextModels
+        setMentionedModels(nextModels)
         return
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
-      setMentionedModelSelectorValue(collapsedModels)
+      const nextSelectorModels = collapsedModels.length > 0 ? collapsedModels : runtimeModel ? [runtimeModel] : []
+      mentionedModelSelectorValueRef.current = nextSelectorModels
+      mentionedModelsRef.current = collapsedModels
+      setMentionedModelSelectorValue(nextSelectorModels)
       setMentionedModels(collapsedModels)
     },
-    [setMentionedModels, topicId, selectedAssistantId]
+    [runtimeModel, setMentionedModels, topicId, selectedAssistantId]
   )
 
   const handleMentionedModelSelectorRestore = useCallback(() => {
@@ -185,14 +195,43 @@ export function useChatMentionedModels({
   const restoreMentionedModelDraft = useCallback(
     (models: Model[], multiSelectMode: boolean) => {
       explicitSelectionScopeRef.current = `${topicId}:${selectedAssistantId ?? 'no-assistant'}`
-      restoreMentionedModelSelection(models, models, multiSelectMode)
+      // Single-select drafts stay out of transient mentions so clearing input drops draft state.
+      const restoredMentionedModels = multiSelectMode || preserveExplicitSelectionOnRuntimeChange ? models : []
+      restoreMentionedModelSelection(models, restoredMentionedModels, multiSelectMode)
     },
-    [restoreMentionedModelSelection, topicId, selectedAssistantId]
+    [preserveExplicitSelectionOnRuntimeChange, restoreMentionedModelSelection, topicId, selectedAssistantId]
   )
 
+  // Syncing the assistant clears temporary mentions. A non-empty draft still
+  // needs the selected provider when reopening would restore a different reply model.
+  const reopenSeedModel = topicLastModelPending ? undefined : (topicLastModel ?? runtimeModel)
+  const resolveDraftModels = useCallback(
+    (nextHasDraftInput: boolean) => {
+      const keepDraftSelection =
+        nextHasDraftInput &&
+        !mentionedModelMultiSelectModeRef.current &&
+        mentionedModelsRef.current.length === 0 &&
+        mentionedModelSelectorValueRef.current.length === 1 &&
+        (topicLastModelPending ||
+          (reopenSeedModel !== undefined && mentionedModelSelectorValueRef.current[0].id !== reopenSeedModel.id))
+      return keepDraftSelection ? mentionedModelSelectorValueRef.current : mentionedModelsRef.current
+    },
+    [reopenSeedModel, topicLastModelPending]
+  )
+  const keepDraftSelection =
+    hasDraftInput &&
+    !mentionedModelMultiSelectMode &&
+    mentionedModels.length === 0 &&
+    mentionedModelSelectorValue.length === 1 &&
+    (topicLastModelPending ||
+      (reopenSeedModel !== undefined && mentionedModelSelectorValue[0].id !== reopenSeedModel.id))
+
   return {
+    draftModels: keepDraftSelection ? mentionedModelSelectorValue : mentionedModels,
+    resolveDraftModels,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
+    mentionedModelMultiSelectModeRef,
     handleMentionedModelsSelect,
     handleMentionedModelMultiSelectModeChange,
     handleMentionedModelSelectorRestore,

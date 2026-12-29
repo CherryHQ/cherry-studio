@@ -1,5 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { eq, isNull } from 'drizzle-orm'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { and, count, eq, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { groupTable } from '@data/db/schemas/group'
@@ -189,6 +190,186 @@ describe('KnowledgeService integration', () => {
         expect.objectContaining({ id: SOURCE_CHILD_ITEM_ID, status: 'completed', groupId: SOURCE_ROOT_ITEM_ID })
       ])
     )
+  })
+
+  it('marks every protected directory in a rejected batch without enqueueing the safe directory', async () => {
+    const baseId = knowledgeBaseService.create({ name: 'Batch' }).id
+    const roots = ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name) => {
+      classifySourceMock.mockResolvedValueOnce('rebuildable')
+      return dbh.db
+        .insert(knowledgeItemTable)
+        .values({ baseId, type: 'directory', data: { source: `/fixture/${name}` }, status: 'completed' })
+        .returning({ id: knowledgeItemTable.id })
+        .get().id
+    })
+    for (const groupId of roots.slice(0, 3)) {
+      dbh.db
+        .insert(knowledgeItemTable)
+        .values({ baseId, groupId, type: 'note', data: { source: 'Note', content: 'Keep me' }, status: 'completed' })
+        .run()
+    }
+
+    await expect(new KnowledgeService().reindexItems(baseId, roots)).rejects.toThrow('independently added documents')
+
+    const reasons = roots.map((id) =>
+      MockMainCacheServiceUtils.getSharedCacheValue(`knowledge.item.reindex_blocked.${id}`)
+    )
+    const blocked = expect.stringContaining('before reindexing')
+    expect(reasons).toEqual([blocked, blocked, blocked, undefined])
+    expect(enqueueMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { count: 101, directories: [1, 101], protected: true },
+    { count: 101, directories: [101], protected: true },
+    { count: 101, directories: [1], protected: true },
+    { count: 101, directories: [100, 101], protected: false },
+    { count: 100, directories: [1, 100], protected: true }
+  ])(
+    'reindexes $count roots with directories at $directories (protected: $protected)',
+    async ({ count, directories, protected: isProtected }) => {
+      const baseId = knowledgeBaseService.create({ name: 'Batch' }).id
+      const roots = Array.from({ length: count }, (_, index) => {
+        const position = index + 1
+        const directory = directories.includes(position)
+        const id = dbh.db
+          .insert(knowledgeItemTable)
+          .values({
+            baseId,
+            status: 'completed',
+            type: directory ? 'directory' : 'note',
+            data: directory ? { source: `/fixture/${position}` } : { source: `Note ${position}`, content: 'Text' }
+          })
+          .returning({ id: knowledgeItemTable.id })
+          .get().id
+        if (directory && isProtected) {
+          dbh.db
+            .insert(knowledgeItemTable)
+            .values({
+              baseId,
+              groupId: id,
+              type: 'note',
+              data: { source: 'Note', content: 'Keep me' },
+              status: 'completed'
+            })
+            .run()
+        }
+        classifySourceMock.mockResolvedValueOnce('rebuildable')
+        return id
+      })
+
+      const reindex = new KnowledgeService().reindexItems(baseId, roots)
+      if (isProtected) {
+        await expect(reindex).rejects.toThrow('independently added documents')
+        expect(enqueueMock).not.toHaveBeenCalled()
+      } else {
+        await expect(reindex).resolves.toBeUndefined()
+        const jobs = enqueueMock.mock.calls.map(([type, payload]) => ({ type, payload }))
+        expect(jobs).toHaveLength(roots.length)
+        expect(jobs).toEqual(
+          expect.arrayContaining(
+            roots.map((id) => ({
+              type: 'knowledge.reindex-subtree',
+              payload: { baseId, rootItemIds: [id] }
+            }))
+          )
+        )
+      }
+
+      roots.forEach((id, index) => {
+        const reason = MockMainCacheServiceUtils.getSharedCacheValue(`knowledge.item.reindex_blocked.${id}`)
+        const blocked = isProtected && directories.includes(index + 1)
+        expect(reason, `root ${index + 1}`).toEqual(blocked ? expect.stringContaining('before reindexing') : undefined)
+      })
+    }
+  )
+
+  it('marks both protected directories across 32,764 roots without scheduling or losing indexed items', async () => {
+    const baseId = knowledgeBaseService.create({ name: 'Large batch' }).id
+    const roots = dbh.db.transaction((tx) => {
+      const [firstDirectory, lastDirectory] = [1, 32_764].map(
+        (position) =>
+          tx
+            .insert(knowledgeItemTable)
+            .values({ baseId, type: 'directory', data: { source: `/fixture/${position}` }, status: 'completed' })
+            .returning({ id: knowledgeItemTable.id })
+            .get().id
+      )
+      const noteIds: string[] = []
+      for (let start = 0; start < 32_762; start += 500) {
+        const rows = Array.from({ length: Math.min(500, 32_762 - start) }, () => ({
+          baseId,
+          status: 'completed' as const,
+          type: 'note' as const,
+          data: { source: 'Note', content: 'Text' }
+        }))
+        const inserted = tx.insert(knowledgeItemTable).values(rows).returning({ id: knowledgeItemTable.id }).all()
+        noteIds.push(...inserted.map((row) => row.id))
+      }
+      for (const groupId of [firstDirectory, lastDirectory]) {
+        tx.insert(knowledgeItemTable)
+          .values({ baseId, groupId, type: 'note', data: { source: 'Note', content: 'Keep me' }, status: 'completed' })
+          .run()
+      }
+      return [firstDirectory, ...noteIds, lastDirectory]
+    })
+
+    await classifySourceMock.withImplementation(
+      async () => 'rebuildable',
+      async () => {
+        await expect(new KnowledgeService().reindexItems(baseId, roots)).rejects.toThrow(
+          'independently added documents'
+        )
+      }
+    )
+
+    const reason = (id: string) => MockMainCacheServiceUtils.getSharedCacheValue(`knowledge.item.reindex_blocked.${id}`)
+    expect(reason(roots[0])).toContain('before reindexing')
+    expect(reason(roots[roots.length - 1])).toContain('before reindexing')
+    expect(reason(roots[1])).toBeUndefined()
+    expect(enqueueMock).not.toHaveBeenCalled()
+    const completed = dbh.db
+      .select({ total: count() })
+      .from(knowledgeItemTable)
+      .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.status, 'completed')))
+      .get()
+    expect(completed?.total).toBe(32_766)
+  })
+
+  it('recovers independent documents from a missing folder without counting its scanned files twice', async () => {
+    const source = `${import.meta.dirname}/missing-folder`
+    dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+      .run()
+    const groupId = SOURCE_ROOT_ITEM_ID
+    const url = 'https://example.com/rates'
+    knowledgeItemService.createActive(SOURCE_BASE_ID, { type: 'url', groupId, data: { source: url, url } })
+    for (const relativePath of ['missing-folder/scanned.md', 'separate.md']) {
+      knowledgeItemService.createActive(SOURCE_BASE_ID, {
+        type: 'file',
+        groupId,
+        data: { source: `${import.meta.dirname}/${relativePath}`, relativePath: relativePath as PosixRelativeFilePath }
+      })
+    }
+
+    const { base, skippedMissingSourceCount } = await new KnowledgeService().restoreBase({
+      sourceBaseId: SOURCE_BASE_ID,
+      name: 'Recovered documents',
+      embeddingModelId,
+      dimensions: 1536
+    })
+
+    // Only the folder and the separately added file have missing sources.
+    expect(skippedMissingSourceCount).toBe(2)
+    expect(
+      knowledgeItemService
+        .getRootItemsByBaseId(base.id)
+        .map((item) => item.data.source)
+        .sort()
+    ).toEqual([url, 'source-child'])
+    expect(knowledgeItemService.getById(SOURCE_CHILD_ITEM_ID).groupId).toBe(groupId)
   })
 
   it('restores a failed base into a new base and enqueues indexing for restored roots', async () => {
@@ -443,9 +624,9 @@ describe('KnowledgeService integration', () => {
       expect(rows).toHaveLength(10)
       expect(new Set(rows.map((row) => row.id)).size).toBe(10)
       expect(rows.map((row) => (row.data as { url: string }).url).sort()).toEqual([...urls].sort())
-      expect(rows.map((row) => row.data).sort((a, b) => a.source.localeCompare(b.source))).toEqual(
-        urls.map((url) => ({ source: url, url })).sort((a, b) => a.source.localeCompare(b.source))
-      )
+      expect(
+        rows.map((row) => row.data as { source: string; url: string }).sort((a, b) => a.source.localeCompare(b.source))
+      ).toEqual(urls.map((url) => ({ source: url, url })).sort((a, b) => a.source.localeCompare(b.source)))
       for (const row of rows) {
         expect(row.type).toBe('url')
         expect(row.status).toBe('processing')
