@@ -1,19 +1,18 @@
 # Agent Note: 会话级跨运行时子智能体委派
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-29-session-subagent-delegation.md) | 中文
 
 ## 问题
 
-[本地 CLI 委派统一方案](../../implemented/feature/2026-11-09-local-agent-delegation.md)有意将 `agent_delegate` 的调用方限制为内置 Cherry 运行时、将目标限制为使用全局默认配置的已启用本地 CLI，并将所有子任务工具权限直接抛给人类用户。使用本地 CLI 智能体（Codex、Claude Code、Cursor 或 ACP 预设）的用户无法在不改动磁盘 CLI 配置文件的前提下跨运行时委派子任务；同一智能体的不同会话无法配置独立的子智能体名册或按成员覆盖模型与推理强度；多步委派任务在常规可检查权限上频繁阻塞等待人工点击，且内部投递信封在会话分支复制后缺乏持久隐藏标记。
+[本地 CLI 委派统一方案](2026-11-09-local-agent-delegation.md)有意将 `agent_delegate` 的调用方限制为内置 Cherry 运行时、将目标限制为使用全局默认配置的已启用本地 CLI，并将所有子任务工具权限直接抛给人类用户。使用本地 CLI 智能体（Codex、Claude Code、Cursor 或 ACP 预设）的用户无法在不改动磁盘 CLI 配置文件的前提下跨运行时委派子任务；同一智能体的不同会话无法配置独立的子智能体名册或按成员覆盖模型与推理强度；多步委派任务在常规可检查权限上频繁阻塞等待人工点击，且内部投递信封在会话分支复制后缺乏持久隐藏标记。
 
 ## 现状与证据
 
-- 内置会话仅在 `src/main/ai/mcp/servers/agentCollaboration.ts` 中按全局发现已启用的本地 CLI；本地 CLI 运行时（`AcpConnection`、`LocalClaudeConnection`、`CodexSessionHost`、`CursorConnection`）未挂载任何委派 MCP 工具。
-- `agent_sessions` 未存储会话级子智能体名册或持久化子会话布尔标记；若仅依赖可空父会话外键推断可见性，在父会话被永久删除后子会话会暴露回普通列表。
-- `AgentSessionMessageService` 中的内部会话投递仅以 `message.delivery` 掩盖普通 `text` 部件，而 `AgentSessionForkService` 在分支复制时会清空 `delivery`，SQLite FTS 也会无条件索引这些 `text` 部件。
-- `ToolApprovalRegistry` 仅将拒绝原因区分为 `'user'` 或系统取消，若父智能体审批拒绝复用了用户拒绝通道，会误触发 `AgentSessionRuntimeService` 中针对本地大模型的 `localToolRefusal` 连续拒绝熔断。
+- 在此特性之前，`src/main/ai/mcp/servers/agentCollaboration.ts` 仅在内置 Cherry 运行时内暴露 `agent_delegate`，本地 CLI 运行时（`AcpConnection`、`LocalClaudeConnection`、`CodexSessionHost`、`CursorConnection`）未挂载任何委派 MCP 工具。
+- `agent_sessions` 先前缺少会话级子智能体名册与持久化子会话布尔标记，`AgentSessionMessageService` 仅以 `message.delivery` 掩盖普通 `text` 部件（`AgentSessionForkService` 在分支复制时会清空 `delivery`，SQLite FTS 也会无条件索引这些 `text` 部件）。
+- `ToolApprovalRegistry` 先前仅将拒绝原因区分为 `'user'` 或系统取消，导致父智能体拒绝误触发 `AgentSessionRuntimeService` 中针对本地大模型的 `localToolRefusal` 连续拒绝熔断。
 
 ## 限界上下文与领域模型
 
@@ -58,28 +57,26 @@ Status: proposed
 - 继续使用普通 `text` 部件存储反向子智能体信封并仅靠 `message.delivery` 隐藏：会导致原始审查提示词泄漏到 FTS 全文搜索以及清空了 `delivery` 元数据的 Fork 分支会话中。
 - 对所有会话无条件开启父模型审批仲裁或不校验完整文件差异：超出未配置名册的一次性 `agent_delegate` 用户预期，且存在父模型在缺少差异正文时盲目批准文件修改的风险。
 
-## 提案
+## 决策
 
-1. **会话级名册、持久化子会话溯源与隐藏投递部件**：在迁移 `0069_agent_session_subagent_delegation.sql` 中新增 `subagent_delegation`、`is_delegated_subagent`（配部分索引 `WHERE is_delegated_subagent = 1`）与 `delegated_by_session_id`（`ON DELETE SET NULL`）；使用 `data-subagent-delivery` 部件持久化反向子智能体回复与审批审查；自动清理已删除名册成员并释放孤儿子会话的 `environment_id` 引用。
+1. **会话级名册、持久化子会话溯源与隐藏投递部件**：在迁移 `0069_agent_session_subagent_delegation.sql` 中持久化 `subagent_delegation`、`is_delegated_subagent`（配部分索引 `WHERE is_delegated_subagent = 1`）与 `delegated_by_session_id`（`ON DELETE SET NULL`）；以 `data-subagent-delivery` 部件存储反向子智能体回复与审批审查；自动清理已删除名册成员并释放孤儿子会话的 `environment_id` 引用。
 2. **会话作用域本地 CLI MCP 桥接与单快照启动**：由 `LocalAgentMcpBridgeService` 基于单一 `resolveLocalLaunch` 快照在 ACP、Claude Code、Codex 与 Cursor 上签发回环 HTTP `cherry-subagents` 租约（排除 `sessionMcp: 'unsupported'`），仅在挂载成功时组合提示词，并实施跨字段一致的 ACP 自动放行与内部目标级包装器授权键。
-3. **显式启用的父模型审批仲裁与工作台交互**：通过投递观察者解耦 `AgentSessionDeliveryService`，将父模型仲裁门控在显式名册与 `<= 8,000` 字符可检查载荷之内，配套 `'delegation-parent'` 溯源与自动投递轮次插队阻断，并提供右侧名册配置、内联 `AgentDelegationCard` 状态条及上下文隔离的 `DelegatedSubagentChatPane`。
+3. **显式启用的父模型审批仲裁与工作台交互**：通过投递观察者解耦 `AgentSessionDeliveryService`，将父模型仲裁门控在显式名册与 `<= 8,000` 字符可检查载荷之内，配套 `'delegation-parent'` 溯源与自动投递轮次插队阻断，并开放右侧名册配置、内联 `AgentDelegationCard` 状态条及上下文隔离的 `DelegatedSubagentChatPane`。
 
 ## 兼容性与迁移
 
 - 迁移 `0069_agent_session_subagent_delegation.sql` 为纯增量列与索引（`subagent_delegation TEXT`、`is_delegated_subagent INTEGER NOT NULL DEFAULT 0`、`delegated_by_session_id TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL` 及部分索引 `agent_sessions_delegated_by_idx`）。存量会话默认 `subagent_delegation = NULL` 且 `is_delegated_subagent = 0`，既有行为保持不变。
 - 未配置 `subagent_delegation` 名册的内置会话继续保留原有的已启用本地 CLI 发现回退与直接面向用户的子会话工具审批行为。
 
-## 验收标准
+## 后果
 
-- AC1 — `agent_sessions` 持久化规范化的 `subagent_delegation` 名册，通过 `data-subagent-delivery` 在列表、计数、Fork 与 FTS 中保持 `is_delegated_subagent` 持久隔离，自动清理已删除名册成员，并在父会话删除时释放孤儿子会话的 `environment_id` 引用。（验证：单元测试）
-- AC2 — 已配置名册的会话可跨内置与本地 CLI 智能体委派任务、校验模型/推理强度覆盖并继承工作目录与 worktree，同时 `is_delegated_subagent` 子会话禁止调用 `agent_delegate`、`session_create` 与 `session_send`。（验证：单元测试）
-- AC3 — ACP、Claude Code、Codex 与 Cursor 上的交互式非子会话在支持会话 MCP 时基于单一启动快照挂载带实时归属校验的 `cherry-subagents` 回环 MCP 租约，未挂载或声明 `sessionMcp: 'unsupported'` 时不注入子智能体提示词。（验证：单元测试）
-- AC4 — ACP 权限策略仅在包装器、标题与输入身份一致时自动放行 `agent_list`、`delegation_cancel` 与 `delegation_respond_approval`，并将通用 MCP 包装器的会话级授权键收敛至内部工具目标。（验证：单元测试）
-- AC5 — 配置了名册的会话可在 45 秒超时与连续 5 轮上限内由父模型仲裁可检查的子工具权限，不误触发 `localToolRefusal` 熔断或自动投递期间的人类插队冲突，并将盲改、超长及未配置名册的审批升级给用户。（验证：单元测试）
-- AC6 — 智能体右侧面板与对话流支持会话级子智能体名册配置（含移除已禁用成员与 Cursor 会话级 `Auto` 覆盖）、内联委派状态卡片以及上下文隔离的 `DelegatedSubagentChatPane` 查看面板。（验证：渲染进程测试）
+每个配置了子智能体的活跃本地会话在其运行时连接生命周期内持有一个本地回环 HTTP MCP 租约；采用 `without-mcp` 进程共享策略的 ACP 预设（如 OpenCode）在挂载子智能体租约时自动切换为独立进程。子智能体请求可检查的工具权限时可能额外消耗一次父会话仲裁轮次，其开销受 45 秒升级超时、用户直接响应即时撤回以及连续 5 轮委派上限共同约束。
 
-## 风险
+## 验证
 
-- **回环 MCP 租约生命周期与共享 ACP 进程池：** 每个配置了子智能体的活跃本地会话持有一个本地回环 HTTP MCP 租约，采用 `without-mcp` 共享策略的 ACP 预设（如 OpenCode）在挂载租约时不能共享进程。通过在入池前先评估子智能体快照并在连接销毁时确定性释放租约缓解。
-- **父模型无界或盲目审批：** 父模型仲裁可能在未看到完整文件变更时误批修改，或与子会话形成无限往返循环。通过显式名册门控、8,000 字符内完整差异正文校验、连续 5 轮委派波次上限以及 45 秒超时或用户直接介入撤回缓解。
-- **通过包装器或标题伪造 ACP 权限：** 非委派工具或通用 MCP 包装器可能伪造子智能体工具标题，或缓存过宽的包装器级会话授权。通过跨 `name`、`title` 与 `rawInput` 的默认拒绝一致性校验及内部目标级授权键缓解。
+- AC1 — `pnpm test:shared src/shared/ai/__tests__/agentSubagentDelegation.test.ts` 与 `pnpm test:main src/main/data/services/__tests__/AgentSessionService.test.ts`：验证 `subagent_delegation` 规范化、`0069_agent_session_subagent_delegation.sql` 部分索引行为、`data-subagent-delivery` 在 Fork/FTS/轮次计数中的隔离、已删除成员清理，以及孤儿子会话 worktree `environmentId` 释放。
+- AC2 — `pnpm test:main src/main/ai/agentSession/__tests__/AgentDelegationService.test.ts src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts`：验证已配置名册解析（本地与内置智能体）、模型/推理强度覆盖校验、工作目录与 worktree 继承，以及 `is_delegated_subagent` 在 `agent_delegate`、`session_create`、`session_send` 上的单跳防递归拦截。
+- AC3 — `pnpm test:main src/main/ai/mcp/__tests__/localAgentSubagentBridge.test.ts src/main/ai/runtime/cursor/__tests__/CursorConnection.test.ts src/main/ai/runtime/claudeCode/__tests__/ClaudeConnection.test.ts` 与 `pnpm --filter @cherrystudio/agent-runtime-codex test`：验证会话作用域 `cherry-subagents` 回环 MCP 租约挂载、实时会话归属校验、`composeOptionalSystemPrompt` 以及 `sessionMcp: 'unsupported'` 在 ACP、Claude Code、Codex 与 Cursor 上的排除行为。
+- AC4 — `pnpm test:main src/main/ai/runtime/acp/__tests__/acpPermissionPolicy.test.ts`：验证跨 `name`/`title`/`rawInput` 包装器（`call_mcp_tool`、`DeferExecuteTool`、Maki 标题）的默认拒绝 ACP 自动放行校验，以及收敛至内部目标的会话级授权键。
+- AC5 — `pnpm test:main src/main/ai/agentSession/__tests__/AgentDelegationService.test.ts src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`：验证名册门控的父模型审批仲裁、可检查差异强制要求、基于投递观察者的 45 秒超时与用户直批撤回、`'delegation-parent'` 拒绝溯源，以及自动投递轮次期间的人类插队阻断。
+- AC6 — `pnpm test:renderer src/renderer/hooks/agent/__tests__/useLocalAgentModelSelection.test.ts src/renderer/pages/agents/__tests__/DelegatedSubagentChatPane.test.tsx src/renderer/pages/agents/components/AgentRightPane/__tests__/SubagentDelegationSection.test.tsx src/renderer/components/chat/messages/tools/agent/__tests__/AgentDelegationCard.test.tsx`：验证子智能体名册配置界面（含已禁用成员移除与 Cursor 会话级 `Auto` 覆盖）、内联委派状态卡片，以及右侧 `DelegatedSubagentChatPane` 上下文隔离。

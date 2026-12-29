@@ -256,6 +256,7 @@ const agentSessionPartsMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
+  useSession: () => ({ session: undefined, isLoading: false, mutate: vi.fn() }),
   useActiveSession: () => activeSessionMocks.result,
   useUpdateSession: () => ({ updateSession: vi.fn() })
 }))

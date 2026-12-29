@@ -217,6 +217,8 @@ export interface OpenAgentToolFlowInput {
   toolCallId: string
   toolName?: string
   title?: string
+  delegationSessionId?: string
+  delegationAgentId?: string
   agentId?: string
   role?: string
   flowKind?: AgentTaskFlowKind
@@ -573,6 +575,10 @@ export interface MessageListMeta {
   /** Current avatars keyed by author id; absent authors retain their message snapshot. */
   authorAvatars?: ReadonlyMap<string, string>
   assistantAvatarSources?: ReadonlyMap<string, string>
+  /** Compact 15px agent badge icon for inline subagent task rows. */
+  subagentBadgeIcon?: ReactNode
+  /** Resolved active session model label fallback for inline subagent task rows. */
+  activeModelLabel?: string
   imageExportFileName?: string
   /** Usage-record partition this surface's messages belong to. Defaults to 'chat'. */
   aiUsageMessageKind?: AiUsageRecordMessageKind

@@ -31,7 +31,11 @@ sources:
   - src/main/ai/messages/readConversation.ts
   - src/main/ai/mcp/servers/cherryAutonomyTools.ts
   - src/main/ai/mcp/servers/agentCollaboration.ts
+  - src/main/ai/agentSession/AgentDelegationService.ts
+  - src/main/ai/agentSession/subagentDelegation.ts
+  - src/shared/ai/agentSubagentDelegation.ts
   - migrations/sqlite-drizzle/0049_remove_legacy_pi_runtime_kind.sql
+  - migrations/sqlite-drizzle/0069_agent_session_subagent_delegation.sql
 ---
 
 # Agent Session Runtime
@@ -692,18 +696,29 @@ with the Agent default as a fallback. Claude Code delivery connections retain th
 Plan and Small models when the captured primary still matches that effective target model.
 Headless execution continues to disable interactive prompt suggestions and approval responders.
 
-`agent_delegate` uses an enabled local target's Agent Services configuration. It
-uses the caller's user project or an explicitly selected existing user workspace.
-With neither, it creates a managed workspace. Invalid explicit workspaces fail
-before creation. The receipt includes the request, target session and workspace
-IDs. The delivery service persists the request with `delegation: true`.
+`agent_delegate` resolves targets from the session's optional `subagent_delegation` roster
+(supporting both enabled local Agents and built-in Cherry Agents with per-member model and
+reasoning-effort overrides plus an optional default target), or falls back to an enabled local
+Agent when no roster is configured on a built-in caller. It creates a dedicated hidden child
+Session (`is_delegated_subagent = 1`, nullable provenance `delegated_by_session_id` with
+`ON DELETE SET NULL`), inherits the caller's user project and active worktree `environmentId`
+unless an explicit user `workspace_id` is passed (or provisions a fresh managed `system`
+workspace when unbound), and persists the request with `delegation: true`. Invalid explicit
+workspaces fail before creation. Hidden reverse completion and `approvalReview` envelopes carry
+`data-subagent-delivery` parts so they stay out of the visible chat timeline, FTS index,
+turn counts, composer queues, and forked user transcripts while remaining readable to the
+parent turn.
 
-`AgentDelegationService` owns inspection, cancellation and the ten-minute deadline.
-Task-card approval actions use the target's original approval ID and are scoped to
-the request. Stopping the parent reply leaves delegated work running. Explicit
-cancellation, parent deletion and target disablement stop only the turn still owned
-by that request. A timeout returns failure with any partial output. Recovery
-settles interrupted work without replay.
+`AgentDelegationService` owns inspection, cancellation, parent-model approval arbitration, and
+the ten-minute deadline. When the parent Session has configured a `subagent_delegation` roster,
+eligible inspectable tool approvals route first to the parent Agent (`delegation_respond_approval`
+with `"approve"`, `"deny"`, or `"ask_user"`) for up to 45 seconds before escalating to user UI
+controls; unconfigured callers, structured user questions, Agent configuration approvals,
+blind file mutations without diff content, and oversized payloads (> 8,000 serialized characters)
+surface directly to the user. Direct user responses immediately retract queued parent review
+turns. Stopping the parent reply leaves delegated work running. Explicit cancellation, parent
+deletion and target disablement stop only the turn still owned by that request. A timeout returns
+failure with any partial output, and recovery settles interrupted work without replay.
 
 ### Deliberate security ceiling
 

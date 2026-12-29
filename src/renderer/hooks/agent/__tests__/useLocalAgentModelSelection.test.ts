@@ -12,7 +12,7 @@ import type { AgentEntity } from '@shared/data/types/agent'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
-import { useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
+import { resolveSessionLocalModelSelection, useLocalAgentModelSelection } from '../useLocalAgentModelSelection'
 
 const gatewayState = vi.hoisted(() => ({ start: vi.fn<() => Promise<boolean>>() }))
 vi.mock('@renderer/hooks/useApiGateway', () => ({
@@ -234,3 +234,50 @@ it.each(['saved agent', 'active DeepSeek Harness session'] as const)(
     await expect(result.current.select(agent, result.current.value)).rejects.toThrow()
   }
 )
+
+it('disables DeepSeek Harness global CLI gateway models and normalizes Cursor auto in session scope', () => {
+  const dshConfig = { ...agent.localRuntime!, presetId: CodeCli.DEEPSEEK_HARNESS }
+  const { result: dshResult } = renderHook(() =>
+    useLocalAgentModelSelection(dshConfig, [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }], undefined, {
+      scope: 'session'
+    })
+  )
+  expect(dshResult.current.models.some((option) => option.source === 'gateway')).toBe(false)
+  expect(dshResult.current.sourceRestrictions?.gateway).toBeTruthy()
+  expect(dshResult.current.value).toBeUndefined()
+
+  const cursorConfig = { ...agent.localRuntime!, presetId: 'cursor', nativeModel: 'auto' }
+  const { result: agentScopeCursor } = renderHook(() =>
+    useLocalAgentModelSelection(cursorConfig, [{ id: 'composer', name: 'Composer' }])
+  )
+  expect(agentScopeCursor.current.value).toBe('auto')
+  expect(agentScopeCursor.current.followCliLabel).toBeUndefined()
+
+  const { result: cursorExplicitAuto } = renderHook(() =>
+    useLocalAgentModelSelection(cursorConfig, [{ id: 'composer', name: 'Composer' }], undefined, {
+      scope: 'session'
+    })
+  )
+  expect(cursorExplicitAuto.current.value).toBe('auto')
+  expect(cursorExplicitAuto.current.followCliLabel).toBeTruthy()
+
+  const { result: cursorDefaultFollow } = renderHook(() =>
+    useLocalAgentModelSelection(
+      { ...cursorConfig, nativeModel: undefined },
+      [{ id: 'composer', name: 'Composer' }],
+      undefined,
+      { scope: 'session' }
+    )
+  )
+  expect(cursorDefaultFollow.current.value).toBeUndefined()
+  expect(cursorDefaultFollow.current.followCliLabel).toBeTruthy()
+
+  expect(resolveSessionLocalModelSelection('cursor', undefined)).toBeUndefined()
+  expect(resolveSessionLocalModelSelection('cursor', 'auto')).toEqual({ kind: 'native', modelId: 'auto' })
+  expect(resolveSessionLocalModelSelection('cursor', 'composer')).toEqual({ kind: 'native', modelId: 'composer' })
+  expect(resolveSessionLocalModelSelection('opencode', `gateway-model:${model.id}`)).toEqual({
+    kind: 'cherry',
+    modelId: model.id
+  })
+  expect(resolveSessionLocalModelSelection('opencode', 'gateway-model:custom:single-colon')).toBeUndefined()
+})

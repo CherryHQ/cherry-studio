@@ -44,8 +44,9 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ExportMessagesToObsidian } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import { formatErrorMessage } from '@renderer/utils/error'
-import { expandHomeRelativePath } from '@renderer/utils/filePath'
+import { resolveWorkspaceFilePath } from '@renderer/utils/filePath'
 import { PartOverrides, type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
+import { isHiddenSubagentDelivery } from '@shared/ai/agentSessionDelivery'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
@@ -53,10 +54,11 @@ import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { hasSubagentDeliveryPart } from '@shared/data/types/uiParts'
 import { stripContextHandoffPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import type { AbsoluteFilePath } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import type { ForkSource } from '../contributions/forkSession'
@@ -250,6 +252,8 @@ interface AgentMessageListParams {
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   assistantProfile?: MessageUserProfile
+  subagentBadgeIcon?: MessageListMeta['subagentBadgeIcon']
+  activeModelLabel?: MessageListMeta['activeModelLabel']
   assistantId?: string
   providerErrorSettingsPath?: string
   isLoading: boolean
@@ -291,35 +295,6 @@ interface AgentMessageListParams {
   afterMessages?: MessageListState['afterMessages']
 }
 
-/**
- * Resolve a tool-reported path to a branded absolute path, applying the session
- * workspace as the root for relative input.
- *
- * Returns `null` when no absolute path exists — the only real case being a
- * relative path with no workspace root to resolve it against. The user-facing
- * open/reveal actions turn that into an error so the shared UI can report it.
- *
- * `workspacePath` arrives as a bare `string`: main normalizes and enforces
- * absoluteness before persisting (`@main/utils/agentWorkspacePath`), but
- * `AgentWorkspacePathSchema` is only `z.string().min(1)`, so the guarantee does
- * not survive the process boundary as a type. Re-asserting it here is the cost
- * of that gap, not redundant validation — tracked in
- * https://github.com/CherryHQ/cherry-studio/issues/17431.
- */
-const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null => {
-  // Callers already parse inline punctuation and source locations; preserve literal decoded filenames.
-  const expandedPath = expandHomeRelativePath(rawPath)
-  if (!expandedPath) return null
-  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
-
-  const candidate =
-    !workspacePath || isAlreadyAbsolute
-      ? expandedPath
-      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
-
-  return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
-}
-
 /** Resolve for an action the user explicitly asked for — an unresolvable path is an error they must see. */
 const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: string): AbsoluteFilePath => {
   const resolved = resolveWorkspaceFilePath(workspacePath, rawPath)
@@ -335,6 +310,8 @@ export function useAgentMessageListProviderValue({
   partsByMessageId,
   streamingLayers,
   assistantProfile,
+  subagentBadgeIcon,
+  activeModelLabel,
   assistantId,
   providerErrorSettingsPath,
   isLoading,
@@ -454,30 +431,62 @@ export function useAgentMessageListProviderValue({
         .map((row) => row.id)
     }
   }, [streamingLayers, timeline])
-  const visibleRows = useMemo(
-    () =>
-      timeline.rows.filter(({ message, parts }) => {
-        if (!parts.length) return true
-        if (
-          message.role === 'system' &&
-          message.metadata?.provenance?.source === 'workbuddy' &&
-          parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
-        )
-          return false
-        return parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyApprovedApprovalCard(part))
-      }),
-    [timeline.rows]
-  )
+  const visibleEntries = useMemo(() => {
+    const entries: Array<{ row: AgentTimelineRow; hideHeader?: boolean }> = []
+    let sawHiddenDelegation = false
+    for (const row of timeline.rows) {
+      const { message, parts } = row
+      const delivery = message.metadata?.delivery
+      if (isHiddenSubagentDelivery(delivery) || (message.role === 'user' && hasSubagentDeliveryPart(parts))) {
+        sawHiddenDelegation = true
+        continue
+      }
+      if (
+        parts.length &&
+        message.role === 'system' &&
+        message.metadata?.provenance?.source === 'workbuddy' &&
+        parts.every((part) => part.type === 'text' && workBuddyReminder.test(part.text))
+      ) {
+        continue
+      }
+      if (
+        parts.length &&
+        !parts.some((part) => !hasPartParentToolCallId(part) && !isLegacyApprovedApprovalCard(part))
+      ) {
+        continue
+      }
+      const isAssistantContent = message.role === 'assistant' && row.kind !== 'marker' && row.kind !== 'interrupted'
+      let hideHeader = false
+      if (sawHiddenDelegation) {
+        const previous = entries.at(-1)
+        const prevIsAssistantContent =
+          previous &&
+          previous.row.message.role === 'assistant' &&
+          previous.row.kind !== 'marker' &&
+          previous.row.kind !== 'interrupted'
+        if (isAssistantContent && prevIsAssistantContent) {
+          hideHeader = true
+        }
+        sawHiddenDelegation = false
+      }
+      entries.push({ row, ...(hideHeader && { hideHeader }) })
+    }
+    return entries
+  }, [timeline.rows])
   const messageItems = useMemo(
     () =>
-      visibleRows.map((row) => {
+      visibleEntries.map(({ row, hideHeader }) => {
         const waitingForModel = row.message.role === 'user' && pendingSteerIds?.includes(row.id)
+        const showHeader = hideHeader ? false : row.showHeader
+        const isRunBoundary = row.isRunBoundary
         const cached = messageItemCacheRef.current.get(row)
         if (
           cached &&
           cached.assistantId === resolvedAgentId &&
           cached.topicId === topic.id &&
-          cached.item.waitingForModel === waitingForModel
+          cached.item.waitingForModel === waitingForModel &&
+          cached.item.showHeader === showHeader &&
+          cached.item.isRunBoundary === isRunBoundary
         )
           return cached.item
         const item: MessageListItem = {
@@ -485,20 +494,20 @@ export function useAgentMessageListProviderValue({
           id: row.id,
           partIds: row.partIds,
           ...(row.kind !== undefined && { presentation: row.kind }),
-          showHeader: row.showHeader,
+          showHeader,
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
           ...(row.isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: row.isBeforeLatestRunInput,
-          isRunBoundary: row.isRunBoundary,
-          ...(row.isRunBoundary === false && { stats: undefined })
+          isRunBoundary,
+          ...(isRunBoundary === false && { stats: undefined })
         }
         if (row.message.role === 'assistant' && row.message.metadata?.provenance) item.messageSnapshot = undefined
         messageItemCacheRef.current.set(row, { assistantId: resolvedAgentId, item, topicId: topic.id })
         return item
       }),
-    [resolvedAgentId, visibleRows, topic.id, pendingSteerIds]
+    [resolvedAgentId, visibleEntries, topic.id, pendingSteerIds]
   )
 
   const getDoctorSubject = useCallback(
@@ -711,7 +720,7 @@ export function useAgentMessageListProviderValue({
     }
     const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
     const turnIdByRowId = new Map<string, string>()
-    for (const row of visibleRows) {
+    for (const { row } of visibleEntries) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
       if (row.isRunBoundary === false) continue
       const status = row.message.metadata?.status
@@ -739,7 +748,7 @@ export function useAgentMessageListProviderValue({
     normalInteractionsEnabled,
     openDiffReview,
     sessionChangesIndex,
-    visibleRows
+    visibleEntries
   ])
 
   const messageFooters = useMemo(() => {
@@ -1011,10 +1020,19 @@ export function useAgentMessageListProviderValue({
           ? new Map([[assistantProfile.id, assistantProfile.avatar]])
           : undefined,
       assistantAvatarSources,
+      subagentBadgeIcon,
+      activeModelLabel,
       imageExportFileName: topic.name,
       aiUsageMessageKind: 'agent-session'
     }),
-    [assistantProfile, assistantAvatarSources, headerCapabilities.userProfile, topic.name]
+    [
+      activeModelLabel,
+      assistantProfile,
+      assistantAvatarSources,
+      headerCapabilities.userProfile,
+      subagentBadgeIcon,
+      topic.name
+    ]
   )
 
   return useMemo(() => ({ state, actions, meta }), [actions, meta, state])

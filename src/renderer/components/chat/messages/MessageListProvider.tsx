@@ -635,6 +635,8 @@ export const useMessageListMeta = (): MessageListMeta => {
   return useRequiredContext(MessageListMetaContext, 'useMessageListMeta')
 }
 
+export const useOptionalMessageListMeta = (): MessageListMeta | null => use(MessageListMetaContext)
+
 export const useMessageRenderConfig = (): MessageRenderConfig => {
   return useRequiredContext(MessageListRenderConfigContext, 'useMessageRenderConfig')
 }

@@ -6,6 +6,7 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('AgentSessionDetails')
 
@@ -42,7 +43,15 @@ export function AgentRunTaskStopsProvider({ children }: { children: ReactNode })
   return <RunTaskStopsContext value={{ pending, stop }}>{children}</RunTaskStopsContext>
 }
 
-export function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; taskId: string }) {
+export function RunTaskStopButton({
+  sessionId,
+  taskId,
+  className
+}: {
+  sessionId?: string
+  taskId: string
+  className?: string
+}) {
   const { t } = useTranslation()
   const stops = use(RunTaskStopsContext)
   if (!sessionId || !stops) return null
@@ -55,7 +64,7 @@ export function RunTaskStopButton({ sessionId, taskId }: { sessionId?: string; t
         variant="ghost"
         disabled={stops.pending.has(JSON.stringify([sessionId, taskId]))}
         aria-label={label}
-        className="-mt-0.5 size-6 shrink-0 text-muted-foreground"
+        className={cn('-mt-0.5 size-6 shrink-0 text-muted-foreground', className)}
         onClick={() => void stops.stop(sessionId, taskId)}>
         <CircleStop size={14} />
       </Button>

@@ -1,4 +1,5 @@
 import type { FileLocation } from '@renderer/types/fileLocation'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 const PATH_SEGMENT_PATTERN = String.raw`[^/\n\r\`"'<>|]+`
 const WINDOWS_PATH_SEGMENT_PATTERN = String.raw`[^/\\\n\r\`"'<>|:?]+`
@@ -174,4 +175,19 @@ export function parseFileLinkTarget(href: string | undefined): FileLinkTarget | 
 
 export function parseFileLinkHref(href: string | undefined): string | null {
   return parseFileLinkTarget(href)?.path ?? null
+}
+
+/**
+ * Resolve a tool-reported or attachment path to a branded absolute path,
+ * applying the session workspace as the root for relative input.
+ */
+export function resolveWorkspaceFilePath(workspacePath: string | undefined, rawPath: string): AbsoluteFilePath | null {
+  const expandedPath = expandHomeRelativePath(rawPath)
+  if (!expandedPath) return null
+  const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
+  const candidate =
+    !workspacePath || isAlreadyAbsolute
+      ? expandedPath
+      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
+  return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
 }
