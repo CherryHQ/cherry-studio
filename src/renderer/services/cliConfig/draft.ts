@@ -16,6 +16,7 @@ import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } f
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, normalizeDeepSeekHarnessSettings } from '@shared/types/codeCli'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
+import { isSensitiveKey } from '@shared/utils/redaction'
 
 import { isModelConfiguredCli } from './modelSupport'
 import { readConfigFiles } from './reader'
@@ -85,13 +86,25 @@ async function resolveContext(args: CliConfigWriteArgs, writing = false): Promis
       ? await revealCredential(vaultAddress('providers', providerId, 'api-keys', selected.id))
       : vaultMask
     : ''
+  let resolvedProvider = provider
+  if (writing && provider.settings?.extraHeaders) {
+    const entries = await Promise.all(
+      Object.entries(provider.settings.extraHeaders).map(async ([name, value]) => [
+        name,
+        isSensitiveKey(name) && typeof value === 'string' && value.startsWith(vaultMask)
+          ? await revealCredential(vaultAddress('providers', providerId, 'headers', name))
+          : value
+      ])
+    )
+    resolvedProvider = { ...provider, settings: { ...provider.settings, extraHeaders: Object.fromEntries(entries) } }
+  }
   // Keyless local servers (authOptional, e.g. Ollama, oMLX) need no real credential,
   // but the CLI SDKs still require a non-empty auth token — same per-provider
   // stand-in OpenClaw injects. Ollama-endpoint custom providers keep the
   // agentSessionWarmup fallback.
-  const effectiveApiKey = apiKey || cliFallbackToken(provider, args.cliTool)
+  const effectiveApiKey = apiKey || cliFallbackToken(resolvedProvider, args.cliTool)
   return {
-    provider,
+    provider: resolvedProvider,
     apiKey: effectiveApiKey,
     model: modelRecord?.apiModelId ?? model,
     modelLabel: modelRecord?.name ?? model,
@@ -169,6 +182,7 @@ export async function writeCliConfigDraft(args: {
     return
   }
   let files = args.files
+  const previewTargets = new Set(args.files?.filter((file) => file.preview).map((file) => file.target))
   if (args.modelId) {
     const writeArgs: CliConfigDraftBuildArgs = {
       cliTool: args.cliTool,
@@ -187,7 +201,8 @@ export async function writeCliConfigDraft(args: {
   } else if (!files?.length) {
     throw new Error('Cannot write CLI config without a model id')
   }
-  if (files.some((file) => file.content.includes(vaultMask))) throw new Error('Unresolved credential in CLI config')
+  if (files.some((file) => !previewTargets.has(file.target) && file.content.includes(vaultMask)))
+    throw new Error('Unresolved credential in CLI config')
   validateCliConfigDraftForWrite(files)
 
   if (!isFileConfiguredCli(args.cliTool)) {

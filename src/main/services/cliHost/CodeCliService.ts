@@ -475,8 +475,9 @@ export class CodeCliService extends BaseService {
             )
               throw new Error(t('code_cli.config_changed'))
           }
+          const resolvedFiles = await restoreMaskedConfigFiles(files)
           if (
-            files.some(
+            resolvedFiles.some(
               (file) =>
                 'content' in file &&
                 file.content &&
@@ -484,7 +485,7 @@ export class CodeCliService extends BaseService {
             )
           )
             throw new Error(t('code_cli.config_changed'))
-          await writeCliConfigFiles(cliTool, files)
+          await writeCliConfigFiles(cliTool, resolvedFiles)
         }
         if (cliTool === CodeCli.HERMES) return application.get('HermesDashboardService').writeConfigFiles(apply)
         if (cliTool === CodeCli.OPENCLAW) return application.get('OpenClawService').writeConfigFiles(apply)
@@ -1032,6 +1033,9 @@ export function escapeBatchText(text: string): string {
     .replace(/\n/g, ' ') // Unix newline to space
 }
 
+const NON_JSON_CREDENTIAL_LINE =
+  /^([ \t]*(?:-[ \t]+)?["']?(?:apiKey|(?:\w+_)?API_KEY)["']?[ \t]*[:=][ \t]*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s#]+)/gim
+
 function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
   return files.map((file) => {
     if (!file.content) return file
@@ -1039,7 +1043,7 @@ function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
     // Keep comments and non-credential fields intact, even when a local model and token share a name.
     if (CLI_CONFIG_FILE_SPECS[file.target].language !== 'json') {
       const content = file.content.replace(
-        /^([ \t]*(?:-[ \t]+)?["']?(?:apiKey|(?:\w+_)?API_KEY)["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s#]+)/gim,
+        NON_JSON_CREDENTIAL_LINE,
         (_, prefix) => prefix + JSON.stringify(MASKED_VAULT_SECRET)
       )
       return { ...file, content }
@@ -1058,5 +1062,64 @@ function maskConfigFiles(files: CliConfigReadFile[], token?: string) {
       }
     })
     return { ...file, content: applyEdits(file.content, edits) }
+  })
+}
+
+async function restoreMaskedConfigFiles(
+  files: InputFor<'code_cli.write_config'>['files']
+): Promise<InputFor<'code_cli.write_config'>['files']> {
+  const maskedTargets = files.flatMap((file) =>
+    'content' in file && file.content?.includes(MASKED_VAULT_SECRET) ? [file.target] : []
+  )
+  if (!maskedTargets.length) return files
+  const diskByTarget = new Map((await readCliConfigFiles(maskedTargets)).map((entry) => [entry.target, entry.content]))
+  return files.map((file) => {
+    if (!('content' in file) || !file.content?.includes(MASKED_VAULT_SECRET)) return file
+    const diskContent = diskByTarget.get(file.target)
+    if (!diskContent) return file
+    if (CLI_CONFIG_FILE_SPECS[file.target].language !== 'json') {
+      const originals = new Map<string, string[]>()
+      for (const match of diskContent.matchAll(NON_JSON_CREDENTIAL_LINE)) {
+        const key = match[1].trim()
+        const rawValue = match[2]
+        if (!rawValue || rawValue.includes(MASKED_VAULT_SECRET)) continue
+        const bucket = originals.get(key)
+        if (bucket) bucket.push(rawValue)
+        else originals.set(key, [rawValue])
+      }
+      const seen = new Map<string, number>()
+      const maskedLiteral = JSON.stringify(MASKED_VAULT_SECRET)
+      const content = file.content.replace(NON_JSON_CREDENTIAL_LINE, (full, prefix: string, rawValue: string) => {
+        const key = prefix.trim()
+        const index = seen.get(key) ?? 0
+        seen.set(key, index + 1)
+        if (rawValue !== maskedLiteral && rawValue !== MASKED_VAULT_SECRET) return full
+        const original = originals.get(key)?.[index]
+        return original !== undefined ? prefix + original : full
+      })
+      return { ...file, content }
+    }
+    const originals = new Map<string, string>()
+    visit(diskContent, {
+      onLiteralValue(value, _offset, _length, _line, _col, path) {
+        const keys = path()
+        const field = String(keys.at(-1))
+        if (typeof value !== 'string' || !value || value.includes(MASKED_VAULT_SECRET)) return
+        if (/^(?:apiKey|(?:\w+_)?API_KEY|ANTHROPIC_AUTH_TOKEN)$/i.test(field) || keys.at(-2) === 'env') {
+          originals.set(JSON.stringify(keys), value)
+        }
+      }
+    })
+    const edits: { offset: number; length: number; content: string }[] = []
+    visit(file.content, {
+      onLiteralValue(value, offset, length, _line, _col, path) {
+        if (value !== MASKED_VAULT_SECRET) return
+        const original = originals.get(JSON.stringify(path()))
+        if (original !== undefined) {
+          edits.push({ offset, length, content: JSON.stringify(original) })
+        }
+      }
+    })
+    return edits.length ? { ...file, content: applyEdits(file.content, edits) } : file
   })
 }

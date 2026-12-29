@@ -128,7 +128,7 @@ export default function ApiKey({
                       type="button"
                       className={apiKeyListClasses.keyIconButton}
                       aria-label={t('common.edit')}
-                      onClick={onOpenApiSetup}>
+                      onClick={apiKeys.length > 1 ? () => setKeyListOpen(true) : onOpenApiSetup}>
                       <Edit3 />
                     </button>
                     {apiKeys.length === 1 ? (

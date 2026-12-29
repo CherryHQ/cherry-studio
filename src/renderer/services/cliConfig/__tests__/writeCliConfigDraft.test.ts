@@ -2150,4 +2150,70 @@ describe('writeCliConfigDraft', () => {
       expect(mocks.request.mock.calls.some(([route]) => route === 'code_cli.write_config')).toBe(false)
     })
   })
+
+  describe('masked sensitive headers and shared multi-provider files', () => {
+    it('reveals masked sensitive custom headers when writing OpenCode config and preserves preview placeholders for main-process restore', async () => {
+      mocks.request.mockImplementation(async (route: string, payload?: Record<string, unknown>) => {
+        if (route === 'vault.secret.reveal') {
+          if (payload?.secretKey === 'deepseek/headers/Authorization') return { value: 'Bearer real-header-token' }
+          if (payload?.secretKey === 'deepseek/headers/OpenAI-Organization') return { value: 'org-real-123' }
+          return { value: 'sk-deepseek-real' }
+        }
+        if (route === 'code_cli.write_config') {
+          for (const file of (payload?.files as CliConfigWriteFile[] | undefined) ?? []) {
+            const nextWrite = {
+              path: resolvedSpecPath(file.target),
+              content: (file as { content: string }).content
+            }
+            written = nextWrite
+            writes.push(nextWrite)
+          }
+        }
+        return { success: true }
+      })
+      mockGet({
+        '/providers/deepseek': () => ({
+          ...openaiCompatProvider,
+          settings: {
+            extraHeaders: {
+              Authorization: '••••••••oken',
+              'OpenAI-Organization': '••••••••-123',
+              'X-Custom-Tag': 'plain-tag'
+            }
+          }
+        }),
+        '/providers/deepseek/api-keys': () => ({ keys: [enabledKey] }),
+        '/models/': () => ({ id: 'deepseek-chat', apiModelId: 'deepseek-chat', name: 'DeepSeek Chat' })
+      })
+
+      await writeCliConfigDraft({
+        cliTool: CodeCli.OPEN_CODE,
+        modelId: 'deepseek::deepseek-chat',
+        files: [
+          {
+            target: 'opencode-config',
+            label: 'opencode.json',
+            path: '/resolved~/.config/opencode/opencode.json',
+            language: 'json',
+            preview: { credentialMatchesProvider: true },
+            content: JSON.stringify({
+              provider: {
+                my_other: { options: { apiKey: '••••••••' } }
+              }
+            })
+          }
+        ]
+      })
+
+      expect(writes).toHaveLength(1)
+      const parsed = JSON.parse(writes[0].content)
+      expect(parsed.provider.my_other.options.apiKey).toBe('••••••••')
+      expect(writes[0].content).toContain('sk-deepseek-real')
+      expect(writes[0].content).toContain('Bearer real-header-token')
+      expect(writes[0].content).toContain('org-real-123')
+      expect(writes[0].content).toContain('plain-tag')
+      const cherryProvider = Object.entries(parsed.provider).find(([key]) => key !== 'my_other')?.[1]
+      expect(JSON.stringify(cherryProvider)).not.toContain('••••••••')
+    })
+  })
 })

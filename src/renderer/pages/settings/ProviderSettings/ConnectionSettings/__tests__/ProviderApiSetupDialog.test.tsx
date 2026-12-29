@@ -294,6 +294,22 @@ describe('ProviderApiSetupDialog', () => {
       { id: 'two', key: '••••••••abcd', isEnabled: false }
     ])
   })
+  it('preserves other enabled rotation keys when replacing the primary key from the masked input', async () => {
+    storedApiKeys = [
+      { id: 'one', key: 'sk-first-1111', isEnabled: true },
+      { id: 'two', key: 'sk-second-2222', isEnabled: true },
+      { id: 'three', key: 'sk-third-3333', isEnabled: true }
+    ]
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-replacement' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.save_and_close' }))
+    await waitFor(() => expect(updateApiKeysMock).toHaveBeenCalledTimes(1))
+    expect(updateApiKeysMock).toHaveBeenCalledWith([
+      { id: 'one', key: 'sk-replacement', isEnabled: true },
+      { id: 'two', key: '••••••••2222', isEnabled: true },
+      { id: 'three', key: '••••••••3333', isEnabled: true }
+    ])
+  })
   it('can save the key and close without loading models', async () => {
     const onClose = vi.fn()
     render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={onClose} />)

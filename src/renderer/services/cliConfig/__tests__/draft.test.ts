@@ -60,14 +60,25 @@ describe('writeCliConfigDraft', () => {
     })
   })
 
-  it('rejects an unresolved credential before writing', async () => {
+  it('rejects an unresolved credential before writing when not from a masked preview', async () => {
     await expect(
       writeCliConfigDraft({
         cliTool: CodeCli.OPENAI_CODEX,
-        files: [{ ...codexAuthDraft, content: '{"OPENAI_API_KEY":"••••••••"}' }]
+        files: [{ ...codexAuthDraft, preview: undefined, content: '{"OPENAI_API_KEY":"••••••••"}' }]
       })
     ).rejects.toThrow('Unresolved credential')
     expect(mocks.request).not.toHaveBeenCalled()
+  })
+
+  it('forwards masked foreign previews to main so untouched disk secrets can be restored', async () => {
+    await writeCliConfigDraft({
+      cliTool: CodeCli.OPENAI_CODEX,
+      files: [{ ...codexAuthDraft, content: '{"OPENAI_API_KEY":"••••••••","note":"edited"}' }]
+    })
+    expect(mocks.request).toHaveBeenCalledWith('code_cli.write_config', {
+      cliTool: CodeCli.OPENAI_CODEX,
+      files: [{ target: 'codex-auth', content: '{"OPENAI_API_KEY":"••••••••","note":"edited"}' }]
+    })
   })
 
   it('throws the main-process failure message when the write is rejected', async () => {

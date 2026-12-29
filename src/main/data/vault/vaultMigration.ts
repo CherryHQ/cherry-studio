@@ -89,6 +89,7 @@ export function mapRecord(
   if (!fields) return fields
   return Object.fromEntries(
     Object.entries(fields).flatMap(([key, value]) => {
+      if (typeof value !== 'string') return [[key, value]]
       const updated = transform(key, value)
       return updated === undefined ? [] : [[key, updated]]
     })
@@ -111,12 +112,13 @@ export function mapMcpCredentials(
     result.headers = mapRecord(headers, (key, value) => transform(['headers', key], 'mcp.header', value))
   function mapArgs(args: string[] | null | undefined, namespace: string) {
     return args?.map((arg, index) => {
+      if (typeof arg !== 'string') return arg
       const match = sensitiveArg.exec(arg)
       const previous = args[index - 1]
       const path = [namespace, String(index)]
       const sensitive =
         match?.[1] === '=' ||
-        (previous !== undefined && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
+        (typeof previous === 'string' && sensitiveArg.exec(previous)?.[1] === '' && !arg.startsWith('--'))
       return sensitive ||
         isVaultRef(arg) ||
         ((arg === '' || arg.startsWith(MASKED_VAULT_SECRET)) && isPreviousSecret(path))

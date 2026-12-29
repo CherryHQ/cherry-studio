@@ -366,7 +366,7 @@ function mapProviderHeaders(
     extraHeaders: Object.fromEntries(
       Object.entries(settings.extraHeaders).map(([name, value]) => [
         name,
-        isSensitiveKey(name) ? visit([providerId, 'headers', name], value) : value
+        isSensitiveKey(name) && typeof value === 'string' ? visit([providerId, 'headers', name], value) : value
       ])
     )
   }

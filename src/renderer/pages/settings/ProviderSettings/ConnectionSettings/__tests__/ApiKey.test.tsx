@@ -172,7 +172,9 @@ describe('ApiKey', () => {
     expect(deleteApiKeyMock).toHaveBeenCalledWith('key-1')
   })
 
-  it('hides the summary delete action when multiple keys exist', () => {
+  it('hides the summary delete action and opens the key list on edit when multiple keys exist', async () => {
+    const user = userEvent.setup()
+    const onOpenApiSetup = vi.fn()
     useProviderApiKeysMock.mockReturnValue({
       data: {
         keys: [
@@ -182,10 +184,13 @@ describe('ApiKey', () => {
       }
     })
 
-    render(<ApiKey providerId="openai" />)
+    render(<ApiKey providerId="openai" onOpenApiSetup={onOpenApiSetup} />)
 
     expect(screen.queryByRole('button', { name: 'common.delete' })).not.toBeInTheDocument()
     expect(screen.getByText('+1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.edit' }))
+    expect(onOpenApiSetup).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'settings.provider.api.key.list.title' })).toBeInTheDocument()
   })
 
   it('never exposes a short saved key that the shared formatter cannot partially mask', () => {

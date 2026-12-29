@@ -1692,6 +1692,56 @@ describe('CodeCliService', () => {
         realFs.rmSync(dir, { recursive: true, force: true })
       }
     })
+    it('restores untouched masked placeholders at matching paths on disk and rejects moved placeholders', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-restore-'))
+      shellEnvMock.getRawShellEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: dir })
+      try {
+        realFs.writeFileSync(
+          path.join(dir, 'settings.json'),
+          JSON.stringify({
+            env: { ANTHROPIC_AUTH_TOKEN: 'sk-disk-real' },
+            provider: { my_other: { options: { apiKey: 'sk-other-user-key' } } },
+            model: 'old'
+          })
+        )
+        const { codeCliService } = await loadModules()
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [
+              {
+                target: 'claude-settings',
+                content: JSON.stringify({
+                  env: { ANTHROPIC_AUTH_TOKEN: '••••••••' },
+                  provider: { my_other: { options: { apiKey: '••••••••' } } },
+                  model: 'new'
+                })
+              }
+            ]
+          })
+        ).resolves.toBeUndefined()
+        expect(JSON.parse(realFs.readFileSync(path.join(dir, 'settings.json'), 'utf8'))).toEqual({
+          env: { ANTHROPIC_AUTH_TOKEN: 'sk-disk-real' },
+          provider: { my_other: { options: { apiKey: 'sk-other-user-key' } } },
+          model: 'new'
+        })
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [
+              {
+                target: 'claude-settings',
+                content: JSON.stringify({ env: { OTHER_KEY: '••••••••' }, model: 'new' })
+              }
+            ]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+      } finally {
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {
