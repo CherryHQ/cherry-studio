@@ -1,5 +1,5 @@
-import { Slot } from '@radix-ui/react-slot'
 import { ArrowLeftToLine, CopyX, PanelRightClose, Pin, PinOff, Plus, X } from 'lucide-react'
+import { Slot } from 'radix-ui/slot'
 import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -347,7 +347,7 @@ const NormalTabButton = ({
       />
       <TabIcon tab={tab} size={iconSize} className="shrink-0" />
       <span
-        className="min-w-0 flex-1 overflow-hidden text-left font-normal text-xs/(--line-height-body-xs) whitespace-nowrap"
+        className="min-w-0 flex-1 overflow-hidden text-left text-xs/(--line-height-body-xs) font-normal whitespace-nowrap"
         style={{
           maskImage: 'linear-gradient(to right, black 80%, transparent 100%)',
           WebkitMaskImage: 'linear-gradient(to right, black 80%, transparent 100%)'
