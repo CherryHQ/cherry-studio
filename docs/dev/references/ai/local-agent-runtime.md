@@ -40,6 +40,8 @@ sources:
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
+  - src/main/ai/mcp/localAgentCapabilityBridge.ts
+  - src/main/ai/runtime/localAgentSkillMount.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
@@ -196,8 +198,25 @@ while retaining CLI installations and per-Agent skill choices.
   The native shell uses the SDK environment. Cherry requests Cursor Auto-review and passes
   the selected Agent or Plan mode with each turn. The optional browser MCP endpoint keeps its
   session-scoped lease. Recovery uses the SDK agent ID. [Cursor SDK documentation](https://cursor.com/docs/api/sdk/typescript)
-- For CLI-backed routes the CLI owns authentication, project settings, MCP and Skills. Local turns use
-  native resources and controls. Main rejects Cherry knowledge scopes for these turns.
+- For CLI-backed routes the CLI owns authentication, project settings, and native MCP and Skills.
+  Auto-created preset singletons and user-created custom local-runtime Agents (`configuration.local_profile: true`,
+  sharing the selected base runtime's `agent_provider` via N:1 `agent_provider_binding` rows and cascading
+  provider rotations and disable/restore lifecycle updates) layer Cherry's System Prompt, memory files,
+  reply language, per-agent `env_vars` (CLI runtimes), `disabledTools` (excluding computer use), knowledge bases
+  (including per-turn composer selections), skills, external MCP servers, channels, and scheduled tasks on top
+  of the native environment when the preset supports session MCP (`supportsSessionMcp !== false`).
+  `LocalAgentMcpBridgeService` (`issueServerLease`) and `localAgentCapabilityBridge` expose enabled Cherry
+  built-in domain MCP servers under canonical underscore names (`workspace`, `knowledge`, `schedules`,
+  `extensions`, `files`, `web_search`, `image_generation`, `gen_ui`, omitting `gen_ui` and `image_generation`
+  headlessly), user-attached `agent.mcps`, and a `realpath`-contained, UTF-8-validated `cherry_skills` server
+  under Cherry's shared MCP approval, Plan-mode read-only, and unattended scheduled-task read-only policy.
+  Claude mounts Cherry-attached skills via content-addressed local SDK plugins, OpenCode and Kilo merge
+  content-addressed skill directories into `OPENCODE_CONFIG_CONTENT` / `KILO_CONFIG_CONTENT`, and Codex,
+  Copilot, Kimi, Qwen, Pi ACP, Oh My Pi, Hermes, CodeBuddy, Mistral Vibe, ZCode, and Grok Build compose
+  per-launch skill directory links through `LocalAgentOverlayService`; remaining MCP-capable presets fall
+  back to `cherry_skills`. ACP peers lacking native `systemPrompt` and Cursor track per-thread
+  `<agent_instructions>` digests (`injectedPromptHash`) committed after prompt admission, re-injecting
+  `update="supersedes-prior"` on edits and withdrawing instructions when cleared.
 - Native CLI login uses the shared stdio process capability. The desktop forwards
   device codes and login URLs. Each harness declares its account status command
   and output format.
