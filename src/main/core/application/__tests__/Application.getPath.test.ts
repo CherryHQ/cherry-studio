@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 
@@ -12,6 +12,9 @@ import { Application } from '@main/core/application/Application'
 
 function createPathMap(root: string) {
   return {
+    'sys.temp': join(root, 'temp'),
+    'app.temp': join(root, 'temp', 'CherryStudio'),
+    'feature.browser.import.temp': join(root, 'temp', 'CherryStudio', 'browser-import'),
     'feature.files.data': join(root, 'userData', 'Data', 'Files'),
     'feature.notes.data': join(root, 'userData', 'Data', 'Notes'),
     'feature.agents.system_workspaces': join(root, 'userData', 'Data', 'Agents', 'system'),
@@ -46,6 +49,16 @@ describe('Application.getPath', () => {
     expect(app.getPath('feature.files.data')).toBe(expected)
     expect(statSync(expected).isDirectory()).toBe(true)
   })
+
+  it.each(['app.temp', 'feature.browser.import.temp'] as const)(
+    'recovers %s after cleanup without restarting',
+    (key) => {
+      rmdirSync(app.getPath(key))
+
+      const scratch = mkdtempSync(app.getPath(key, 'job-'))
+      expect(dirname(scratch)).toBe(paths[key])
+    }
+  )
 
   it('returns a filename under the registered directory without creating the file', () => {
     const base = paths['feature.files.data']
@@ -85,6 +98,7 @@ describe('Application.getPath', () => {
     'app.extra_resources',
     'feature.agents.system_workspaces',
     'external.openclaw.config',
+    'sys.temp',
     'sys.home'
   ] as const)('resolves %s without creating it or its parent', (key) => {
     const expected = paths[key]

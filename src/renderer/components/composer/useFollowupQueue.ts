@@ -113,7 +113,6 @@ async function serializeAttachments(
   return Promise.all(
     attachments.map(async (attachment) => {
       const { blob, ...serializable } = attachment
-      void blob
       return {
         ...serializable,
         ...(attachment.blob ? { data: new Uint8Array(await attachment.blob.arrayBuffer()) } : {})
@@ -133,7 +132,6 @@ async function serializeForMain(
     const attachment = attachments?.find((candidate) => candidate.fileTokenSourceId === sourceId)
     if (!attachment) return token
     const { data, ...displayAttachment } = attachment
-    void data
     return { ...token, payload: displayAttachment }
   })
   return {

@@ -5,6 +5,7 @@ import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
+import { clampSurrogateBoundary } from '../utils/text'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -25,6 +26,17 @@ const UNPROCESSABLE_RESPONSE_MESSAGE =
 
 export const PROXY_413_ERROR_MESSAGE =
   'Upstream proxy rejected the request (HTTP 413 Request Entity Too Large): the request body exceeded the proxy size limit.'
+
+/**
+ * Cloud gateways declare quota exhaustion in `Cherry-Error-Code` even when the body stays neutral.
+ * Response headers are dropped before the renderer sees the error, so every reader must ask here.
+ */
+export function hasQuotaExhaustedErrorCodeHeader(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false
+  return Object.entries(headers as Record<string, unknown>).some(
+    ([name, code]) => name.toLowerCase() === 'cherry-error-code' && code === 'QUOTA_EXHAUSTED'
+  )
+}
 
 interface ProviderErrorSource {
   message?: unknown
@@ -222,6 +234,18 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
   /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL =
+  /^(?:API Error:\s*)?(.+?)(?:'s safeguards flagged this message\b|\s+can't help with this\b)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL =
+  /can't respond to (?:your last|this) message with\s+([^\s,]+?)(?=[.,]?(?:\s|$))/i
+const CLAUDE_CODE_REFUSAL_PHRASE =
+  /\bcan't help with this\.\s*Start a new session to continue\.|\bcan't respond to (?:your last|this) message with\b|\bsafeguards flagged this message\b/i
+const CLAUDE_CODE_REFUSAL_MESSAGE_ID = /(?:^|\n)\s*(?:Message|Request) ID:\s*([^\s\r\n]+)/i
+
+export interface ClaudeCodeSyntheticRefusal {
+  readonly rawModel?: string
+  readonly messageId?: string
+}
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
@@ -230,6 +254,34 @@ export function stripClaudeCodeRejectionPrefix(text: string): string {
     return PROXY_413_ERROR_MESSAGE
   }
   return stripped
+}
+
+/** Parses known Claude Code synthetic refusal templates; call only on native rejection/refusal evidence. */
+export function parseClaudeCodeSyntheticRefusal(text: string): ClaudeCodeSyntheticRefusal | undefined {
+  const modelMatch =
+    CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL.exec(text) ?? CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL.exec(text)
+  const hasRefusalPhrase = CLAUDE_CODE_REFUSAL_PHRASE.test(text)
+  if (!modelMatch && !hasRefusalPhrase) return undefined
+
+  const rawModel = modelMatch?.[1]
+    ?.trim()
+    .replace(/\[1m\]$/i, '')
+    .trim()
+  const messageId = CLAUDE_CODE_REFUSAL_MESSAGE_ID.exec(text)?.[1]?.trim()
+  return {
+    ...(rawModel ? { rawModel } : {}),
+    ...(messageId ? { messageId } : {})
+  }
+}
+
+/** Strips Anthropic AUP links from confirmed refusal text if an updated CLI template still embeds one. */
+export function stripAnthropicAupAttribution(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:Learn more:\s*)?https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*[ \t]*$/gim, '')
+    .replace(/[ \t]*\(\s*https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*\s*\)/gi, '')
+    .replace(/https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;
@@ -268,13 +320,54 @@ export function isAutoToolChoiceUnsupported(message: string): boolean {
   )
 }
 
+const COMPACTION_SUMMARIZATION_PREFIX = /^(?:Compaction failed:\s*)?Summarization failed:\s*([\s\S]+)$/i
+
+/**
+ * Matches an automatic context-compaction summarization request stopped by the provider's content filter.
+ */
+export function isCompactionContentFilterError(error: unknown, compactionError = false): boolean {
+  if (typeof error === 'string') {
+    const trimmed = error.trim()
+    const match = COMPACTION_SUMMARIZATION_PREFIX.exec(trimmed)
+    if (!match && !compactionError) return false
+    return classifyErrorCategory({ text: match ? match[1] : trimmed }) === 'content'
+  }
+  if (!error || typeof error !== 'object') return false
+  const record = error as Record<string, unknown>
+  if (record.i18nKey === 'compaction_content_filtered') return true
+  const message = typeof record.message === 'string' ? record.message.trim() : ''
+  const match = COMPACTION_SUMMARIZATION_PREFIX.exec(message)
+  if (!match && !compactionError && record.compactionError !== true) return false
+  const innerText = match ? match[1] : message
+  const responseBodyText = typeof record.responseBody === 'string' ? record.responseBody : ''
+  let dataText = ''
+  if (record.data !== undefined && record.data !== null) {
+    try {
+      dataText = typeof record.data === 'string' ? record.data : JSON.stringify(record.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const finishReason = typeof record.finishReason === 'string' ? record.finishReason : undefined
+  const codes = getProviderErrorCodes(record)
+  return (
+    classifyErrorCategory({
+      text: [innerText, responseBodyText, dataText].filter(Boolean).join('\n'),
+      codes,
+      finishReason
+    }) === 'content'
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||
     payloadText(source.data) ||
     payloadText(prefixedPayload(source.message) ?? framedMessagePayload(source.message)) ||
     providerPayloadText(source.message)
-  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? `${text.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…` : text
+  return text.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+    ? `${text.slice(0, clampSurrogateBoundary(text, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
+    : text
 }
 
 export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>): Record<string, Serializable> {
@@ -319,14 +412,21 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const payload = value as Record<string, unknown>
   const errorValue = payload.error
-  if (!errorValue || typeof errorValue !== 'object' || Array.isArray(errorValue)) return undefined
-  const errorRecord = errorValue as Record<string, unknown>
+  const isNestedError = errorValue !== null && typeof errorValue === 'object' && !Array.isArray(errorValue)
+  // Also unwrap flat provider error envelopes (`{ code, message }`, e.g. DashScope InvalidParameter).
+  const isFlatError =
+    !isNestedError &&
+    (typeof payload.type !== 'string' || !payload.type.startsWith('response.')) &&
+    (typeof payload.code === 'string' || (typeof payload.code === 'number' && Number.isInteger(payload.code))) &&
+    typeof payload.message === 'string'
+  if (!isNestedError && !isFlatError) return undefined
+  const errorRecord = (isNestedError ? errorValue : payload) as Record<string, unknown>
 
   const rawMessage = redactSecretTokens(providerPayloadText(errorRecord.message))
   if (!rawMessage) return undefined
   const message =
     rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
-      ? `${rawMessage.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+      ? `${rawMessage.slice(0, clampSurrogateBoundary(rawMessage, MAX_PROVIDER_ERROR_MESSAGE_LENGTH))}…`
       : rawMessage
 
   const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
@@ -357,7 +457,8 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
   }
 
   const classified = classifyErrorCategory({
-    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    text: rawMessage,
+    codes: [type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
     status
   })
   // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.
@@ -499,6 +600,7 @@ function serializeNestedProviderErrorAtDepth(
           })
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
+    const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
     return {
       ...attribution,
       name: value.name,
@@ -507,8 +609,9 @@ function serializeNestedProviderErrorAtDepth(
       ...(structuredCodeCategory === 'auth' || structuredCodeCategory === 'rate_limit'
         ? { providerErrorCodeCategory: structuredCodeCategory }
         : {}),
-      providerErrorCategory:
-        diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+      providerErrorCategory: headerQuotaRefusal
+        ? 'quota'
+        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
           ? 'network'
           : diagnostic && (category === 'unknown' || category === 'parse')
             ? 'parse'

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
+import type { DiffFileSummary, DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
 import type { FileMetadata } from '@renderer/types/file'
@@ -10,6 +10,7 @@ import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { AgentTaskFlowKind } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionDelivery, AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -32,6 +33,7 @@ import type {
 } from '@shared/data/types/message'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
@@ -198,6 +200,7 @@ export interface MessageToolApprovalMatch {
 
 export interface MessageToolApprovalInput {
   match: MessageToolApprovalMatch
+  denialDelivery?: 'steer' | 'followUp'
   approved: boolean
   reason?: string
   updatedInput?: Record<string, unknown>
@@ -214,6 +217,9 @@ export interface OpenAgentToolFlowInput {
   toolCallId: string
   toolName?: string
   title?: string
+  agentId?: string
+  role?: string
+  flowKind?: AgentTaskFlowKind
 }
 
 export type MessageInputFilePreview = InputFilePreview
@@ -245,7 +251,7 @@ export interface MessageListItem {
   updatedAt?: string
   status: MessageStatus
   modelId?: string
-  /** Resolved model identity (from the author snapshot or the topic fallback). */
+  /** Resolved display model identity (the answered model when routed, else the selected snapshot). */
   model?: ModelSnapshot
   /** Producing-author snapshot (assistant|agent, model nested) frozen at creation. */
   messageSnapshot?: MessageSnapshot
@@ -267,6 +273,8 @@ export interface MessageListItem {
   }>
   /** Derived from the message's hidden `data-clear` part. */
   isContextBoundary?: boolean
+  /** Derived from the message's hidden `data-handoff` part on agent switches. */
+  contextHandoff?: ContextHandoffPartData
 }
 
 /**
@@ -290,6 +298,7 @@ export interface AnchorMessage {
 
 export interface MessageRenderConfig {
   subagentListTitle?: string
+  presentation?: 'standard' | 'simplified'
   userName: string
   narrowMode: boolean
   messageStyle: ChatMessageStyle
@@ -304,9 +313,13 @@ export interface MessageRenderConfig {
   expandToolSteps: boolean
   /** Open running (live) nested tool groups by default; Agent keeps them visible while the turn runs. */
   expandLiveToolSteps: boolean
+  /** Keep intermediate assistant text outside process groups while a turn is actively running. */
+  keepLiveIntermediateAssistantText?: boolean
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
+  /** Off hides the header of bubble-style assistant messages; side-by-side replies and selection keep the model. */
+  showMessageHeader: boolean
   showEstimatedTokens: boolean
   multiModelMessageStyle: MultiModelMessageStyle
   multiModelFoldDisplayMode: MultiModelFoldDisplayMode
@@ -330,6 +343,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   keepIntermediateAssistantText: false,
   mathEnableSingleDollar: false,
   showMessageOutline: false,
+  showMessageHeader: true,
   showEstimatedTokens: false,
   multiModelMessageStyle: 'horizontal',
   multiModelFoldDisplayMode: 'expanded',
@@ -356,6 +370,20 @@ export interface MessageTailSlot {
   content: ReactNode
 }
 
+export interface MessageTurnDiffSummary {
+  turnId: string
+  partial: boolean
+  files: readonly DiffFileSummary[]
+  totalAdditions: number
+  totalDeletions: number
+}
+
+export interface MessageTurnDiffStore {
+  hasTurnDiff: (messageId: string) => boolean
+  subscribe: (messageId: string, listener: () => void) => () => void
+  getSnapshot: (messageId: string) => MessageTurnDiffSummary | undefined
+}
+
 export interface MessageListState {
   topic: Topic
   messages: MessageListItem[]
@@ -369,8 +397,10 @@ export interface MessageListState {
   messageTail?: MessageTailSlot
   /** Optional adapter-owned content rendered above the list group that opens with this message. */
   messageHead?: MessageTailSlot
-  /** Optional adapter-owned footer nodes keyed by message id (for example, turn diff summary bars). */
+  /** Optional adapter-owned footer nodes keyed by message id (for example, first-turn activity summaries). */
   messageFooters?: ReadonlyMap<string, ReactNode>
+  /** Optional per-message turn diff subscription store used by message-footer deliverables and diff cards. */
+  turnDiffStore?: MessageTurnDiffStore
   /** Renders the live turn's processing status inline, replacing the default placeholder. Receives
    *  that placeholder as a fallback, so an override (e.g. an ephemeral agent api-retry line) can take
    *  over while active and fall back to the placeholder otherwise. Called only in the message that owns
@@ -453,7 +483,7 @@ export interface MessageListActions {
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
   openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
-  openExternalUrl?: (url: string) => void | Promise<void>
+  openExternalUrl?: (url: string, options?: { preserveDefaultRouting?: boolean }) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
   openUserProfile?: () => void | Promise<void>
   /** Opens or closes the profile of the conversation's current Assistant or Agent. */
@@ -484,6 +514,7 @@ export interface MessageListActions {
   openErrorDetail?: (input: MessageErrorDetailInput) => void | Promise<void>
   navigateErrorTarget?: (target: string) => void | Promise<void>
   renderLocalAgentUpgrade?: () => ReactNode
+  renderCompactionRecoveryActions?: (message: MessageListItem) => ReactNode
   requestTranslationLanguages?: () => void
   retryTranslationLanguages?: () => void
   translateMessage?: (messageId: string, language: TranslateLanguage, sourceText: string) => void | Promise<void>
@@ -502,6 +533,10 @@ export interface MessageListActions {
   deleteSelectedMessages?: (messageIds?: readonly string[]) => void | Promise<void>
   updateMessageUiState?: (messageId: string, updates: MessageUiState) => void
   updateRenderConfig?: (updates: MessageRenderConfigUpdate) => void
+  messagePermissions?: {
+    subscribe: (message: MessageListItem, listener: () => void) => () => void
+    getSnapshot: (message: MessageListItem) => boolean | string | null | undefined
+  }
   canEditMessage?: (message: MessageListItem) => boolean
   editLabel?: string
   editMessage?: (messageId: string, parts: CherryMessagePart[]) => void | Promise<void>

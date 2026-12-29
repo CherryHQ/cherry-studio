@@ -470,7 +470,8 @@ describe('permanent deletion confirmation', () => {
     expect(action).not.toHaveBeenCalled()
   })
 
-  it('submits the unchecked owner cascade by default and the checked cascade after an explicit choice', async () => {
+  it('keeps permanent agent deletion opt-in for related sessions even in minimal mode', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const user = userEvent.setup()
     const unchecked = vi.fn()
     const checked = vi.fn()

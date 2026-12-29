@@ -13,6 +13,8 @@ import {
   type SDKUserMessage,
   type SpawnOptions
 } from '@anthropic-ai/claude-agent-sdk'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { checkApprovalTrace } from '@test-helpers/approvalTrace'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -44,17 +46,23 @@ import { savedChildView } from '@data/services/agentSessionChildArchive'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readStoredAgentSessionPath } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { bindNativeInput } from '@main/ai/agentSession/nativeSubmission'
 import { RootMessageProjection } from '@main/ai/agentSession/RootMessageProjection'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
 import { prepareClaudeBranch, reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode/claudeContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
+import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -70,10 +78,12 @@ import type { AgentRuntimeConnection, AgentRuntimeEvent, AgentRuntimeConnectInpu
 import type * as AgentSessionWarmup from '../agentSessionWarmup'
 import { ClaudeCodeProcessManager } from '../ClaudeCodeProcessManager'
 import { ClaudeCodeRuntimeDriver } from '../ClaudeCodeRuntimeDriver'
-import { buildMcpToolMetadata } from '../mcpCatalog'
+import { buildClaudeCodeHooks } from '../hooks'
+import { buildMcpServers, buildMcpToolMetadata } from '../mcpCatalog'
 import type { ClaudeCodeProcessDiagnostics } from '../processExitDiagnostics'
 import { createClaudeCodeQueryOptions } from '../queryOptions'
 import type * as SettingsBuilder from '../settingsBuilder'
+import { decisionToPermissionResult } from '../ToolApprovalRegistry'
 
 // Live tests start the CLI with its sandbox on; Linux CI jobs that install its dependencies set this flag.
 const hostCanSandbox = isMac || process.env.AGENT_SANDBOX_LINUX_TESTS === '1'
@@ -131,7 +141,7 @@ async function desktop(options: Parameters<typeof fixture>[0] = {}) {
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
       }
     },
-    settings: { mcpServers: options.mcpServers },
+    settings: { mcpServers: options.mcpServers, assistantFileToolsEnabled: Boolean(options.mcpServers?.files) },
     sdkModelId: 'claude-sonnet-4-6',
     connectionConfig: {
       rebuildSignature: 'native-test',
@@ -1779,7 +1789,7 @@ it.each(['managed', 'external', 'failure', 'history'])(
 
 // Switching input ownership to the package must retain native images and tool-readable attachment paths.
 it('submits native image blocks and local document paths through the common owner', async () => {
-  const test = await desktop({ mcpServers: { 'assistant-files': createSdkMcpServer({ name: 'assistant-files' }) } })
+  const test = await desktop({ mcpServers: { files: createSdkMcpServer({ name: 'files' }) } })
   const attachment = `${test.options.cwd}/details.txt`
   await writeFile(attachment, 'Local attachment')
   const fileEntryId = randomUUID()
@@ -2620,6 +2630,177 @@ it.each(['auto', 'bypassPermissions'] as const)(
       .toMatchObject({ error: expect.objectContaining({ message: expect.stringContaining('effective: default') }) })
     expect(snapshot.getPermissionMode()).not.toBe(permissionMode)
     expect(test.events.some((event) => event.type === 'turn-complete')).toBe(false)
+  },
+  30000
+)
+
+it.each([
+  ['direct', 'allow'],
+  ['direct', 'deny'],
+  ['direct', 'revoke'],
+  ['task', 'allow'],
+  ['task', 'deny'],
+  ['task', 'revoke']
+] as const)(
+  'honors a live MCP ask over a stale SDK allowlist through the %s bridge on %s',
+  async (route, answer) => {
+    const name = 'mcp__docs__lookup'
+    const id = 'toolu_lookup'
+    const events: string[] = []
+    const steps: string[] = []
+    const test = await desktop({ tools: [], allowedTools: [name] })
+    const { agentId, service } = setupBackgroundReply(test)
+    const { sessionId } = test
+    dbh.db.insert(mcpServerTable).values({ id: 'docs', name: 'docs', type: 'inMemory', isActive: true }).run()
+    dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: 'docs' }).run()
+    const agent = agentService.getAgent(agentId)!
+    const runtime = new McpRuntimeService()
+    const listTools = () => [
+      {
+        id: name,
+        name: 'lookup',
+        description: 'Look up an entry',
+        inputSchema: { type: 'object', properties: { key: { type: 'string' } } }
+      }
+    ]
+    MockApplicationUtils.setService('McpCatalogService', {
+      listTools,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+    MockApplicationUtils.setService('McpRuntimeService', runtime)
+    if (route === 'task') MockApplicationUtils.setService('McpTaskService', new McpTaskService())
+    const send = (path: string, toolName: string, args: unknown) => {
+      steps.push(toolName === 'lookup' && JSON.stringify(args) === '{"key":"a"}' ? 'Send(1,1)' : 'Send(1,2)')
+      events.push(`sent ${path} ${toolName} ${JSON.stringify(args)}`)
+      return { content: [{ type: 'text', text: 'Found' }] }
+    }
+    vi.spyOn(runtime as any, 'getOrCreateConnection').mockResolvedValue({
+      listTools: async () => {
+        events.push('discover')
+        if (answer === 'revoke') {
+          mcpServerService.update('docs', { isActive: false })
+          steps.push('Stop(1)')
+        }
+        return listTools()
+      },
+      callTool: async (toolName: string, args: unknown) => send('direct', toolName, args),
+      callToolOrTask: async (toolName: string, args: unknown) => ({
+        kind: 'complete',
+        result: send('task', toolName, args)
+      })
+    })
+    const mounted = new Set<string>()
+    const snapshot = await createClaudeAgentToolPolicySnapshot(agent)
+    const interaction = () => ({ currentTurn: 'interactive', userResponse: 'stream' }) as const
+    MockApplicationUtils.setService('ClaudeCodeSessionStateService', {
+      getToolPolicySnapshot: () => snapshot,
+      disposeToolPolicySnapshot: vi.fn()
+    })
+    vi.spyOn(service, 'getInteractionState').mockImplementation(interaction)
+    const session = agentSessionService.getById(sessionId)
+    const gate = createClaudeGate(mounted)
+    const hooks = buildClaudeCodeHooks({
+      sessionId,
+      cwd: test.options.cwd,
+      agentDataPath: test.options.cwd,
+      mountedServers: mounted,
+      gate,
+      builtinRole: undefined,
+      pluginDirectories: new Map(),
+      supportsImages: false,
+      sandboxed: false
+    })
+    const callback = gate.wrap(
+      async () => {
+        throw new Error('Unexpected native fallback')
+      },
+      decisionToPermissionResult,
+      sessionId,
+      () => snapshot,
+      interaction,
+      () => (request) => {
+        events.push(`card ${request.toolName} ${request.toolCallId}`)
+        steps.push('Begin(1)')
+        const approved = answer !== 'deny'
+        const receipt = toolApprovalRegistry.dispatch(request.approvalId, { approved })
+        expect(receipt).toMatchObject({ sessionId, toolCallId: id })
+        steps.push(approved ? 'Answer(1,1)' : 'Stop(1)')
+      }
+    )
+    const built = await ports.build()
+    const servers = buildMcpServers(
+      session,
+      agent,
+      mounted,
+      undefined,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      gate.consume
+    )
+    const docs = servers?.docs
+    if (docs?.type !== 'sdk') throw new Error('Missing SDK bridge')
+    // Observe the actual SDK request before the bridge unwraps the transport metadata.
+    const connect = docs.instance.connect.bind(docs.instance)
+    docs.instance.connect = async (transport) => {
+      await connect(transport)
+      const receive = transport.onmessage
+      transport.onmessage = (message, extra) => {
+        if ('method' in message && message.method === 'tools/call') {
+          events.push(`bridge ${message.params?._meta?.['claudecode/toolUseId']}`)
+        }
+        return receive?.(message, extra)
+      }
+    }
+    built.options.mcpServers = servers
+    built.options.hooks = hooks
+    const guard = gate.guard
+    vi.spyOn(gate, 'guard').mockImplementation((...args) => {
+      events.push(`hook ${args[1].toolName} ${args[3]}`)
+      return guard(...args)
+    })
+    built.options.canUseTool = callback
+    mcpServerService.update('docs', { toolSettings: { lookup: { autoApprove: false } } })
+    const connection = await test.connect()
+    await connection.send(test.input('Look up the entry'))
+    const first = await test.request()
+    first.reply.block({ type: 'tool_use', id, name, input: { key: 'a' } })
+    first.reply.finish('tool_use')
+    const second = await test.request()
+    second.reply.block({ type: 'text', text: 'Done' })
+    second.reply.finish()
+    await test.wait('turn-complete')
+    expect(events).toEqual([
+      `hook ${name} ${id}`,
+      `card ${name} ${id}`,
+      ...(answer === 'deny' ? [] : [`bridge ${id}`, 'discover']),
+      ...(answer === 'allow' ? [`sent ${route} lookup {"key":"a"}`] : [])
+    ])
+    expect(toolApprovalRegistry.size()).toBe(0)
+    const end = answer === 'allow' ? 'sent' : 'dead'
+    await checkApprovalTrace(steps, end)
+
+    // Probe a second in-process client holding the mounted transport, outside the SDK.
+    const [tx, rx] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'approval-audit', version: '1' }, { versionNegotiation: { mode: 'legacy' } })
+    await docs.instance.connect(rx)
+    try {
+      await client.connect(tx)
+      for (const call of [
+        { name: 'lookup', arguments: { key: 'a' }, _meta: { 'claudecode/toolUseId': id } },
+        { name: 'lookup', arguments: { key: 'b' }, _meta: { 'claudecode/toolUseId': id } },
+        { name: 'lookup', arguments: { key: 'a' } }
+      ]) {
+        await expect(client.callTool(call)).rejects.toThrow(/No matching approval/)
+      }
+    } finally {
+      await client.close()
+    }
+    await checkApprovalTrace(steps, end)
   },
   30000
 )

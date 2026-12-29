@@ -1,12 +1,12 @@
-import { type CSSProperties, memo, useCallback, useEffect, useId, useMemo, useRef } from 'react'
+import { type CSSProperties, memo, use, useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { type MarkdownSource, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamFollow, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import { useProjectionPart } from '@renderer/hooks/agent/useProjectionPart'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
+import { CompactLivePreviewContext, useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
 import ChatMarkdown from '../markdown/ChatMarkdown'
 import { useMessageRenderConfig } from '../MessageListProvider'
 import { PlaceholderShimmerText } from './PlaceholderShimmerText'
@@ -73,7 +73,7 @@ export const ThinkingBlockContent = memo(
             fontSize
           } as CSSProperties
         }>
-        <StreamText source={content} live={isStreaming} settings={technical} markdown>
+        <StreamText source={content} live={isStreaming} settings={sourceCode} markdown>
           {(shown, busy) => (
             <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />
           )}
@@ -95,7 +95,11 @@ const ThinkingBlock: React.FC<Props> = ({
   const isStreaming = initiallyStreaming && (part?.type !== 'reasoning' || part.state === 'streaming')
   const content = part?.type === 'reasoning' ? part.text : initialContent
   const { thoughtAutoCollapse } = useMessageRenderConfig()
-  const [isExpanded, setIsExpanded] = useMessageDisclosureState(`reasoning:${id}`, !thoughtAutoCollapse)
+  const compactPreview = use(CompactLivePreviewContext)
+  const [isExpanded, setIsExpanded, resetExpanded] = useMessageDisclosureState(
+    `reasoning:${id}`,
+    !compactPreview && !thoughtAutoCollapse
+  )
   const contentId = useId()
   const contentRef = useRef<HTMLDivElement>(null)
   const [previousThoughtAutoCollapse, setPreviousThoughtAutoCollapse] = useMessageDisclosureState(
@@ -132,11 +136,12 @@ const ThinkingBlock: React.FC<Props> = ({
   }, [thinkingPreviewScanResult])
 
   useEffect(() => {
+    if (compactPreview) return
     if (previousThoughtAutoCollapse !== thoughtAutoCollapse) {
-      setIsExpanded(!thoughtAutoCollapse)
+      resetExpanded()
     }
     setPreviousThoughtAutoCollapse(thoughtAutoCollapse)
-  }, [previousThoughtAutoCollapse, setIsExpanded, setPreviousThoughtAutoCollapse, thoughtAutoCollapse])
+  }, [compactPreview, previousThoughtAutoCollapse, resetExpanded, setPreviousThoughtAutoCollapse, thoughtAutoCollapse])
 
   if (!content) {
     return null

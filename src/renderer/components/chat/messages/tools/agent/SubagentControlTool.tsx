@@ -2,6 +2,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { SubagentControlToolCall } from '@cherrystudio/agent-runtime/tools'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { cn } from '@renderer/utils/style'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -151,15 +152,7 @@ function resolveControlErrorText(output: unknown, hasError?: boolean, toolStatus
   )
 }
 
-function SubagentControlLabel({
-  tool,
-  entries,
-  isWorking
-}: {
-  tool: SubagentControlToolCall
-  entries?: SubagentEntry[]
-  isWorking?: boolean
-}) {
+function SubagentControlLabel({ tool, entries }: { tool: SubagentControlToolCall; entries?: SubagentEntry[] }) {
   const { t } = useTranslation()
   const Icon = getSubagentControlActionIcon(tool.action)
   const actionLabel = t(getSubagentControlActionLabelKey(tool.action))
@@ -169,9 +162,7 @@ function SubagentControlLabel({
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className={cn('shrink-0', isWorking ? 'text-muted-foreground' : 'font-medium text-foreground')}>
-        {actionLabel}
-      </span>
+      <span className="shrink-0 font-normal text-muted-foreground">{actionLabel}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
       {model && <span className="shrink-0 text-xs font-normal text-foreground-tertiary">· {model}</span>}
     </span>
@@ -180,7 +171,7 @@ function SubagentControlLabel({
 
 function SubagentJumpAction({ tool, toolCallId }: { tool: SubagentControlToolCall; toolCallId?: string }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
   if (!toolCallId || !tool.targetIds?.length || !messageListActions?.openAgentToolFlow) return null
 
   const flowTitle = tool.targetLabel?.trim() || tool.title?.trim() || t(getSubagentControlActionLabelKey(tool.action))
@@ -218,15 +209,16 @@ function SubagentEntryList({ entries }: { entries: SubagentEntry[] }) {
         return (
           <div key={entry.id} className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span
-                className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}
-                title={entry.id}>
-                {entry.id}
-              </span>
-              {entry.message && (
-                <span className="truncate text-xs text-muted-foreground" title={entry.message}>
-                  {entry.message}
+              <OverflowTitle title={entry.id}>
+                <span
+                  className={cn('truncate font-mono text-xs', working ? 'text-muted-foreground' : 'text-foreground')}>
+                  {entry.id}
                 </span>
+              </OverflowTitle>
+              {entry.message && (
+                <OverflowTitle title={entry.message}>
+                  <span className="truncate text-xs text-muted-foreground">{entry.message}</span>
+                </OverflowTitle>
               )}
             </div>
             {entry.status && (
@@ -332,7 +324,7 @@ export function presentSubagentControlTool({
 
   return {
     key: `subagent_control:${tool.action}`,
-    header: <SubagentControlLabel tool={tool} entries={entries} isWorking={isWorking} />,
+    header: <SubagentControlLabel tool={tool} entries={entries} />,
     actions:
       toolCallId && tool.targetIds && tool.targetIds.length > 0 ? (
         <SubagentJumpAction tool={tool} toolCallId={toolCallId} />

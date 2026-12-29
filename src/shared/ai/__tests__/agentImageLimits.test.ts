@@ -239,10 +239,6 @@ describe('assertAgentImageLimit', () => {
   })
 
   it('marks result-boundary failures as sent with sent-aware wording', () => {
-    const parts = [
-      { type: 'file', mediaType: 'image/png', filename: 'a.png' },
-      { type: 'file', mediaType: 'image/jpeg', filename: 'b.jpg' }
-    ]
     let error: unknown
     try {
       const normalized = normalizeAgentImageLimitFailure(
@@ -259,7 +255,6 @@ describe('assertAgentImageLimit', () => {
     expect(limitError.sent).toBe(true)
     expect(limitError.i18nKey).toBe('agent_image_limit_exceeded_after_send')
     expect(limitError.message).toMatch(/already sent|sent .*2 image/i)
-    void parts
   })
 
   it('honours an explicit override limit', () => {

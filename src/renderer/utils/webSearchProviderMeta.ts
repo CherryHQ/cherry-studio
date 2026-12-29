@@ -103,6 +103,11 @@ const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchPro
     iconRef: providerIconRef('searxng'),
     officialWebsite: 'https://docs.searxng.org'
   },
+  serpapi: {
+    descriptionKey: 'settings.tool.websearch.provider_description.serpapi',
+    officialWebsite: 'https://serpapi.com',
+    apiKeyWebsite: 'https://serpapi.com/manage-api-key'
+  },
   serpkite: {
     descriptionKey: 'settings.tool.websearch.provider_description.serpkite',
     iconRef: providerIconRef('serpkite'),

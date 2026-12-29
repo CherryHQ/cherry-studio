@@ -5,7 +5,7 @@ import {
   type AgentImageLimitError
 } from '@shared/ai/agentImageLimits'
 
-import { ClaudeCodeResultError } from './ClaudeRuntimeState'
+import { ClaudeCodeResultError, type ClaudeCodeResultErrorOptions } from './ClaudeRuntimeState'
 
 /**
  * Consume the pending image count that best matches a provider `result`
@@ -266,8 +266,9 @@ export function settleCompletedImageInputs(
 export function toClaudeResultError(
   failure: ClaudeResultFailure,
   pending: Array<{ inputId: string; count: number }>,
-  placed: Set<string>
+  placed: Set<string>,
+  options?: ClaudeCodeResultErrorOptions
 ): AgentImageLimitError | ClaudeCodeResultError {
   const count = consumePlacedImageCount(pending, placed, failure)
-  return normalizeResultImageLimitFailure(failure, count) ?? new ClaudeCodeResultError(failure)
+  return normalizeResultImageLimitFailure(failure, count) ?? new ClaudeCodeResultError(failure, options)
 }

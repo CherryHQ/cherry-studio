@@ -87,7 +87,6 @@ jobs:
             exit 1
           fi
 
-          COLLECTION_BASE="$BASELINE_TAG"
           if ! git merge-base --is-ancestor "$BASELINE_TAG" HEAD; then
             MARKER="release-metadata-boundary: $BASELINE_TAG"
             LEGACY_SUBJECT="chore(release): sync $BASELINE_TAG metadata"
@@ -111,13 +110,12 @@ jobs:
               echo "$BASELINE_TAG is not an ancestor of main and its metadata boundary is missing" >&2
               exit 1
             fi
-            COLLECTION_BASE="$BOUNDARY_SHA"
           fi
 
           {
             echo "version=$CURRENT_VERSION"
             echo "tag=$BASELINE_TAG"
-            echo "collection-base=$COLLECTION_BASE"
+            echo "collection-base=$BASELINE_TAG"
           } >> "$GITHUB_OUTPUT"
 
       - name: Resolve requested version
@@ -168,9 +166,9 @@ jobs:
 
             The workflow froze the selected dispatch SHA and owns Step 1 item 1. Do not fetch or compare origin/main. It also completed the tag and published-release checks. Do not repeat those checks, push, or mutate any remote Git state. Local Git operations are temporary because the next step restores the frozen SHA.
 
-            Use the verified published baseline tag ${{ steps.release-baseline.outputs.tag }} and collect release-note commits from ${{ steps.release-baseline.outputs.collection-base }}..HEAD. The package version may be ahead after a release withdrawal; do not use it as the release-note baseline.
+            Use the verified published baseline tag ${{ steps.release-baseline.outputs.tag }} and collect release-note commits from ${{ steps.release-baseline.outputs.collection-base }}..${{ github.sha }}. The package version may be ahead after a release withdrawal; do not use it as the release-note baseline.
 
-            Generate notes from the final user-visible differences between ${{ steps.release-baseline.outputs.tag }} and the frozen release SHA ${{ github.sha }}, not one entry per commit. Follow the skill's net-change reconciliation before writing: inspect `git diff --name-status ${{ steps.release-baseline.outputs.tag }} ${{ github.sha }}`, then the relevant patches and final code. Use this two-endpoint comparison even when the tag is not an ancestor; the collection base is only a commit-discovery boundary, not the published product state.
+            Generate notes from the final user-visible differences between ${{ steps.release-baseline.outputs.tag }} and the frozen release SHA ${{ github.sha }}, not one entry per commit. Follow the skill's net-change reconciliation before writing: inspect `git diff --name-status ${{ steps.release-baseline.outputs.tag }} ${{ github.sha }}`, then the relevant patches and final code. Use this two-endpoint comparison even when the tag is not an ancestor; a metadata sync can follow unpublished main changes. Exclude cherry-picked fixes already present in the published tag, even when their commit hashes differ.
 
             Reconcile related commits, including changes labeled NONE or otherwise excluded from standalone notes. Detect semantic cancellations and replacements from code, not just Revert titles. Omit changes introduced and fully undone within this cycle; describe only the surviving outcome of partial reversals, replacements, or reintroductions. If a change removes or reverses behavior present in the published baseline, describe that user-visible removal or restoration. Verify every English and Chinese item against the same surviving outcome; do not copy unsupported claims from commit titles or release-note blocks.
 

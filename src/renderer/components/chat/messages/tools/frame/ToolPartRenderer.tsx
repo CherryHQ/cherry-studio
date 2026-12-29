@@ -1,7 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { useBackgroundShellChecker } from '../../blocks/BackgroundShellContext'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
@@ -9,12 +9,16 @@ import { MessageGenUi } from '../genUi/MessageGenUi'
 import { MessageKnowledgeSearchToolTitle } from '../knowledge/MessageKnowledgeSearch'
 import MessageMcpTool from '../mcp/MessageMcpTool'
 import MessageMetaTool from '../meta/MessageMetaTool'
-import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView } from '../model/toolCallView'
+import {
+  toolDisplayTitle,
+  type ToolApprovalOutcome as ToolApprovalOutcomeValue,
+  type ToolCallView
+} from '../model/toolCallView'
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { ToolIdentity } from '../shared/ToolIdentity'
-import { DeniedToolTarget } from '../ToolHeader'
+import { getDeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
@@ -44,11 +48,10 @@ function InlineCardWithPreview({ view }: { view: ToolCallView }) {
   return <MessageMcpTool view={previewView} />
 }
 
-function getAbortedDisplayLabel(view: ToolCallView): string {
-  const { canonical, identity } = view
+function getAbortedDisplayLabel({ canonical }: ToolCallView, fallback: string): string {
   if (canonical?.kind === 'generic' && canonical.title.trim()) return canonical.title.trim()
   if (canonical?.kind === 'custom' && canonical.fallback.title.trim()) return canonical.fallback.title.trim()
-  return identity.displayName
+  return fallback
 }
 
 interface ToolPartRendererProps {
@@ -60,7 +63,9 @@ interface ToolPartRendererProps {
  * Enforces consistent 7-state lifecycle behavior across all tool families before leaf dispatch.
  */
 const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPartRendererProps) {
+  const { t } = useTranslation()
   const route = useMemo(() => resolveToolRoute(view), [view])
+  const isBackgroundManaged = useBackgroundShellChecker()
 
   if (route.placement === 'hidden' || route.kind === 'report-artifacts') {
     return null
@@ -79,6 +84,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   }
 
   if (view.execution.phase === 'denied') {
+    const target = route.kind === 'agent-tool' ? getDeniedToolTarget(view) : undefined
     const deniedOutcome: ToolApprovalOutcomeValue = {
       approved: false,
       reason: view.execution.reason ?? view.approval?.reason
@@ -91,10 +97,11 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         phase="denied"
         approval={deniedOutcome}
         data-testid="tool-call-denied-row"
+        renderBody={target?.renderBody}
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <ToolIdentity identity={view.identity} label={view.identity.displayName} />
-            {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
+            <ToolIdentity identity={view.identity} label={toolDisplayTitle(view.identity, t)} />
+            {target?.header}
             <ToolStatusBadge phase="denied" />
           </div>
         }
@@ -106,8 +113,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
   const liveShell =
     view.execution.phase === 'aborted' &&
     route.kind === 'agent-tool' &&
-    (view.canonical?.kind === 'shell' || view.identity.displayName === 'Bash') &&
-    React.use(BackgroundShellContext).has(view.identity.toolCallId)
+    (view.canonical?.kind === 'shell' ||
+      view.identity.displayName === 'Bash' ||
+      view.identity.displayName === 'BashOutput') &&
+    isBackgroundManaged(view.identity.toolCallId)
   if (view.execution.phase === 'aborted' && route.placement !== 'subtask' && !liveShell) {
     return (
       <ToolRowFrame
@@ -115,7 +124,10 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         data-testid="tool-call-aborted-row"
         header={
           <div className="flex min-w-0 items-center gap-1.5">
-            <ToolIdentity identity={view.identity} label={getAbortedDisplayLabel(view)} />
+            <ToolIdentity
+              identity={view.identity}
+              label={getAbortedDisplayLabel(view, toolDisplayTitle(view.identity, t))}
+            />
             <ToolStatusBadge phase="aborted" showLabel />
           </div>
         }

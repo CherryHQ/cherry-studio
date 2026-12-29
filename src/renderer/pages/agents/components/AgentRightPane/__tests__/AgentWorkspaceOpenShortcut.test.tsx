@@ -1,10 +1,12 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { cleanup, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
 import { CommandProvider } from '@renderer/components/command/CommandProvider'
+import { toast } from '@renderer/services/toast'
 
 import { AgentWorkspaceOpenShortcut } from '../AgentWorkspaceOpenShortcut'
 
@@ -12,11 +14,11 @@ const state = vi.hoisted(() => ({ active: true, selectedTarget: { id: 'vscode' }
 vi.mock('@renderer/hooks/tab', () => ({ useIsActiveTab: () => state.active }))
 vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({ usePreferredExternalOpenTarget: () => state }))
 
-function mount() {
+function mount(workspacePath = '/workspace') {
   const tree = () => (
     <CommandContextKeyProvider>
       <CommandProvider>
-        <AgentWorkspaceOpenShortcut workspacePath="/workspace" />
+        <AgentWorkspaceOpenShortcut workspacePath={workspacePath} />
       </CommandProvider>
     </CommandContextKeyProvider>
   )
@@ -53,6 +55,18 @@ describe('AgentWorkspaceOpenShortcut', () => {
     expect(state.openTarget).not.toHaveBeenCalled()
     await user.keyboard('{Control>}l{/Control}')
     expect(state.openTarget.mock.calls).toEqual([[{ id: 'vscode' }]])
+  })
+
+  it('preserves the trailing period in the workspace open failure', async () => {
+    await i18n.changeLanguage('en-US')
+    const workspacePath = '/tmp/project-folder.'
+    const reason = `Refusing to open an unavailable path: ${workspacePath}`
+    state.openTarget.mockRejectedValueOnce(new Error(reason))
+    const { user } = mount(workspacePath)
+
+    await user.keyboard('{Control>}o{/Control}')
+
+    expect(toast.error).toHaveBeenCalledWith(`Failed to open path ${workspacePath}: ${reason}`)
   })
 
   it.each(['background', 'disabled'])('does not launch an application when %s', async (mode) => {

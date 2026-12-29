@@ -287,12 +287,18 @@ export class AgentImageLimitError extends Error {
  * already apply.
  */
 export function resolveMaxAgentImages(model: Model | undefined | null): number | undefined {
-  if (!model || !isVisionModel(model)) return undefined
+  if (!model) return undefined
   const declared = model.maxAgentImages
-  if (typeof declared === 'number' && Number.isFinite(declared) && declared >= 0) {
-    return Math.floor(declared)
+  const hasDeclared = typeof declared === 'number' && Number.isFinite(declared) && declared >= 0
+  // Partial model lookups may lack a capabilities array, which `isVisionModel`
+  // assumes is present. Honor an explicit declaration only when the model is
+  // classifiable as vision via modalities; otherwise stay unlimited instead
+  // of throwing during admission.
+  if (!Array.isArray(model.capabilities)) {
+    return hasDeclared && model.inputModalities?.includes('image') ? Math.floor(declared) : undefined
   }
-  return undefined
+  if (!isVisionModel(model)) return undefined
+  return hasDeclared ? Math.floor(declared) : undefined
 }
 
 /**

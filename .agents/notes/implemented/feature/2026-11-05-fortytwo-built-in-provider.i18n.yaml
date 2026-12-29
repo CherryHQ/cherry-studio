@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-05-fortytwo-built-in-provider.md
+2026-11-05-fortytwo-built-in-provider.md: 1c520621899e0cc80013c9826ec42b149219e2d5
+2026-11-05-fortytwo-built-in-provider.zh.md: f59ba60476c55997fefd4af9501fdc7d09630b45

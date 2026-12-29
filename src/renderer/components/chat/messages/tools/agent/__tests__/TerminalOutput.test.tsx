@@ -5,7 +5,7 @@ import { TerminalOutput } from '../TerminalOutput'
 
 function renderOutput(streaming: boolean) {
   const { container, rerender } = render(<TerminalOutput content="first" streaming={streaming} />)
-  const viewport = container.firstElementChild as HTMLDivElement
+  const viewport = container.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!
   // Give jsdom a two-line viewport with a fixed line height.
   Object.defineProperties(viewport, {
     clientHeight: { value: 40 },

@@ -37,9 +37,6 @@ vi.mock('@cherrystudio/ui', async () => {
       loading?: boolean
       children?: ReactNode
     }) => {
-      void variant
-      void size
-      void loading
       return (
         <button type="button" {...props}>
           {children}
