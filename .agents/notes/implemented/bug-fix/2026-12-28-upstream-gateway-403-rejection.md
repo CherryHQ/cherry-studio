@@ -6,7 +6,7 @@ English | [中文](2026-12-28-upstream-gateway-403-rejection.zh.md)
 
 ## Problem
 
-A gateway or firewall in front of a provider can answer with its own HTML `403 Forbidden` page, for example when replayed images make the request body too large. The API Gateway relayed that page to Claude Code as `authentication_error`. Claude Code then prefixed the text with `Failed to authenticate.`, the renderer reported an invalid API key, and the diagnostics scan repeated that advice, although the provider never judged the key.
+A gateway or firewall in front of a provider can answer with its own HTML `403 Forbidden` page, for example when replayed images make the request body too large. The API Gateway relayed that page to Claude Code as `authentication_error`. Claude Code then prefixed the text with `Failed to authenticate.`, the error card told the user to check API key permissions, and the diagnostics scan called the API key missing or invalid, although the provider never judged the key.
 
 ## Decision
 
@@ -15,6 +15,7 @@ A gateway or firewall in front of a provider can answer with its own HTML `403 F
 - Keep HTTP 403 and send Anthropic clients `permission_error`. Only `authentication_error` makes Claude Code blame the credentials.
 - Keep the provider's text and error type for a JSON 403. A plain-text 403 keeps its text and is sent as `permission_error`.
 - Give the scan its own `provider-gateway-rejected` rule and exclude the same lines from `provider-auth-rejected`.
+- Log the fixed message where a provider error's own text is redacted. Otherwise those lines carry only the 403 status, and the scan blames the key.
 
 ## Alternatives considered
 
@@ -33,4 +34,5 @@ The gateway's HTML no longer reaches the user. The size hint is a heuristic: a g
 - Regression — `src/main/ai/runtime/claudeCode/__tests__/nativeContract.test.ts`: the bundled Claude Code adds the authentication prefix only for `authentication_error` and sends a 403 request once.
 - Regression — `src/shared/ai/__tests__/providerError.test.ts`: the size hint appears only for a large request body.
 - Regression — `src/renderer/utils/__tests__/errorClassifier.test.ts`: every relay form of the message gets the gateway diagnosis without a link to provider settings.
+- Regression — `src/main/ai/utils/__tests__/chatErrorContext.test.ts`: the log names a gateway page without its content, and a JSON 403 stays redacted.
 - Regression — `src/main/services/diagnostics/scan/__tests__/rules.fixtures.test.ts`: gateway pages match only the gateway rule, and a JSON 403 matches only the credentials rule.

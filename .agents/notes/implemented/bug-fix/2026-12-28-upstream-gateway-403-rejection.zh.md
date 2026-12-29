@@ -6,7 +6,7 @@
 
 ## 问题
 
-提供商前面的网关或防火墙可能返回自己的 HTML `403 Forbidden` 页面，例如重放的图片使请求体过大时。API Gateway 曾将该页面以 `authentication_error` 转发给 Claude Code。Claude Code 随后在文本前加上 `Failed to authenticate.`，渲染进程报告 API 密钥无效，诊断扫描也重复同样的建议，而提供商从未校验过该密钥。
+提供商前面的网关或防火墙可能返回自己的 HTML `403 Forbidden` 页面，例如重放的图片使请求体过大时。API Gateway 曾将该页面以 `authentication_error` 转发给 Claude Code。Claude Code 随后在文本前加上 `Failed to authenticate.`，错误卡片让用户检查 API 密钥权限，诊断扫描则称 API 密钥缺失或无效，而提供商从未校验过该密钥。
 
 ## 决策
 
@@ -15,6 +15,7 @@
 - 保留 HTTP 403，并向 Anthropic 客户端发送 `permission_error`。只有 `authentication_error` 会让 Claude Code 归咎于凭据。
 - JSON 403 保留提供商的文本和错误类型。纯文本 403 保留其文本，并以 `permission_error` 发送。
 - 为扫描增加独立的 `provider-gateway-rejected` 规则，并从 `provider-auth-rejected` 中排除相同的日志行。
+- 在提供商错误文本被脱敏的日志中写入该固定消息。否则这些日志行只剩 403 状态码，扫描会归咎于密钥。
 
 ## 考虑过的替代方案
 
@@ -33,4 +34,5 @@
 - Regression — `src/main/ai/runtime/claudeCode/__tests__/nativeContract.test.ts`：内置的 Claude Code 仅对 `authentication_error` 添加认证前缀，且 403 请求只发送一次。
 - Regression — `src/shared/ai/__tests__/providerError.test.ts`：仅在请求体较大时出现大小提示。
 - Regression — `src/renderer/utils/__tests__/errorClassifier.test.ts`：该消息的每种转发形式都得到网关诊断，且不链接到提供商设置。
+- Regression — `src/main/ai/utils/__tests__/chatErrorContext.test.ts`：日志会指明网关页面但不包含其内容，JSON 403 保持脱敏。
 - Regression — `src/main/services/diagnostics/scan/__tests__/rules.fixtures.test.ts`：网关页面只匹配网关规则，JSON 403 只匹配凭据规则。
