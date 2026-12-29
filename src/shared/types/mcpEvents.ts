@@ -1,35 +1,64 @@
 import * as z from 'zod'
 
+import type * as Protocol from '@cherrystudio/protocol/domain/mcp'
+
+import { McpServerOriginSchema } from './mcp'
+
+export type {
+  McpEventSubscriptionScope,
+  McpEventSubscriptionLifecycle,
+  McpEventDeliveryMode,
+  McpEventPermissionProfile,
+  McpEventSubscriptionStatus,
+  McpEventSubscriptionReasonCode,
+  McpEventSubscriptionSummary,
+  McpEventCatalogItem
+} from '@cherrystudio/protocol/domain/mcp'
+
 /**
  * Shared Zod schemas and TypeScript contracts for agent-native MCP Events (`io.modelcontextprotocol/events`, SEP-3415).
  */
-export const McpEventSubscriptionScopeSchema = z.enum(['session', 'agent'])
-export type McpEventSubscriptionScope = z.infer<typeof McpEventSubscriptionScopeSchema>
+export const McpEventSubscriptionScopeSchema = z.enum([
+  'session',
+  'agent'
+]) satisfies z.ZodType<Protocol.McpEventSubscriptionScope>
 
-export const McpEventSubscriptionLifecycleSchema = z.enum(['once', 'ttl', 'manual', 'persistent'])
-export type McpEventSubscriptionLifecycle = z.infer<typeof McpEventSubscriptionLifecycleSchema>
+export const McpEventSubscriptionLifecycleSchema = z.enum([
+  'once',
+  'ttl',
+  'manual',
+  'persistent'
+]) satisfies z.ZodType<Protocol.McpEventSubscriptionLifecycle>
 
-export const McpEventDeliveryModeSchema = z.enum(['push', 'poll'])
-export type McpEventDeliveryMode = z.infer<typeof McpEventDeliveryModeSchema>
+export const McpEventDeliveryModeSchema = z.enum(['push', 'poll']) satisfies z.ZodType<Protocol.McpEventDeliveryMode>
 
-export const McpEventPermissionProfileSchema = z.enum(['readonly_notify', 'elevated'])
-export type McpEventPermissionProfile = z.infer<typeof McpEventPermissionProfileSchema>
+export const McpEventPermissionProfileSchema = z.enum([
+  'readonly_notify',
+  'elevated'
+]) satisfies z.ZodType<Protocol.McpEventPermissionProfile>
 
-export const McpEventSubscriptionStatusSchema = z.enum(['active', 'paused', 'circuit_open', 'error', 'completed'])
-export type McpEventSubscriptionStatus = z.infer<typeof McpEventSubscriptionStatusSchema>
+export const McpEventSubscriptionStatusSchema = z.enum([
+  'active',
+  'paused',
+  'circuit_open',
+  'error',
+  'completed'
+]) satisfies z.ZodType<Protocol.McpEventSubscriptionStatus>
 
 export const MCP_EVENTS_CIRCUIT_BREAKER_LIMIT = 15
 
-export const McpEventSubscriptionReasonCodeSchema = z.enum(['kill_switch', 'server_changed', 'circuit_breaker'])
-export type McpEventSubscriptionReasonCode = z.infer<typeof McpEventSubscriptionReasonCodeSchema>
+export const McpEventSubscriptionReasonCodeSchema = z.enum([
+  'kill_switch',
+  'server_changed',
+  'circuit_breaker'
+]) satisfies z.ZodType<Protocol.McpEventSubscriptionReasonCode>
 
 export const McpEventSubscriptionSummarySchema = z.object({
   id: z.string(),
   scope: McpEventSubscriptionScopeSchema,
   agentId: z.string(),
   sessionId: z.string().nullable(),
-  serverId: z.string(),
-  serverName: z.string(),
+  ...McpServerOriginSchema.shape,
   eventName: z.string(),
   deliveryMode: McpEventDeliveryModeSchema,
   lifecycle: McpEventSubscriptionLifecycleSchema,
@@ -45,12 +74,10 @@ export const McpEventSubscriptionSummarySchema = z.object({
   lastFiredAt: z.number().int().nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int()
-})
-export type McpEventSubscriptionSummary = z.infer<typeof McpEventSubscriptionSummarySchema>
+}) satisfies z.ZodType<Protocol.McpEventSubscriptionSummary>
 
 export const McpEventCatalogItemSchema = z.object({
-  serverId: z.string(),
-  serverName: z.string(),
+  ...McpServerOriginSchema.shape,
   name: z.string(),
   title: z.string().optional(),
   description: z.string().optional(),
@@ -60,5 +87,4 @@ export const McpEventCatalogItemSchema = z.object({
   supported: z.boolean(),
   preferredMode: McpEventDeliveryModeSchema.nullable(),
   unsupportedReason: z.string().optional()
-})
-export type McpEventCatalogItem = z.infer<typeof McpEventCatalogItemSchema>
+}) satisfies z.ZodType<Protocol.McpEventCatalogItem>

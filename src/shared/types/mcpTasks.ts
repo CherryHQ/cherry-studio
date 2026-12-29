@@ -1,15 +1,20 @@
+import { TaskStatusSchema } from '@modelcontextprotocol/core/ext/tasks'
 import * as z from 'zod'
+
+import type * as Protocol from '@cherrystudio/protocol/domain/mcp'
+
+import { McpServerOriginSchema } from './mcp'
+
+export type { McpTaskStatus, McpTaskSummary, McpTaskDetail } from '@cherrystudio/protocol/domain/mcp'
 
 /**
  * Shared Zod schemas and TypeScript contracts for MCP background tasks (`io.modelcontextprotocol/tasks`, SEP-2663).
  */
-export const McpTaskStatusSchema = z.enum(['working', 'input_required', 'completed', 'failed', 'cancelled'])
-export type McpTaskStatus = z.infer<typeof McpTaskStatusSchema>
+export const McpTaskStatusSchema = TaskStatusSchema satisfies z.ZodType<Protocol.McpTaskStatus>
 
 export const McpTaskSummarySchema = z.object({
   id: z.string(),
-  serverId: z.string(),
-  serverName: z.string(),
+  ...McpServerOriginSchema.shape,
   remoteTaskId: z.string(),
   toolName: z.string(),
   agentId: z.string().nullable(),
@@ -24,12 +29,10 @@ export const McpTaskSummarySchema = z.object({
   questionDigest: z.string().nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int()
-})
-export type McpTaskSummary = z.infer<typeof McpTaskSummarySchema>
+}) satisfies z.ZodType<Protocol.McpTaskSummary>
 
 export const McpTaskDetailSchema = McpTaskSummarySchema.extend({
   pendingInputRequests: z.record(z.string(), z.unknown()).nullable(),
   result: z.unknown().nullable(),
   errorText: z.string().nullable()
-})
-export type McpTaskDetail = z.infer<typeof McpTaskDetailSchema>
+}) satisfies z.ZodType<Protocol.McpTaskDetail>
