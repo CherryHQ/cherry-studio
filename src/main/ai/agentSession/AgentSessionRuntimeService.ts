@@ -1462,7 +1462,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.shellWakeTasks.set(
       shellWakeKey(owner.sessionId, claim.submissionId),
       claim.tasks.map((task) =>
-        backgroundWorkTask(task, this.shellTaskCommand(entry, connection.contextId, task.toolCallId))
+        backgroundWorkTask(task, this.shellTaskCommand(entry, owner.contextId, task.toolCallId))
       )
     )
     const result = await connection.submitShellTaskContinuation({
