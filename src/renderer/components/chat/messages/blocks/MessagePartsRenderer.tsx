@@ -2050,7 +2050,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           outerLeafKey: string
           reasoningLeafKeys: string[]
           reasoningOnly: boolean
-          childIds: ReadonlySet<string>
         }[] = []
         for (const item of items) {
           if (item.kind !== 'process') continue
@@ -2058,19 +2057,14 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             (entry) => isPotentiallyVisibleEntry(entry, message.id) && isReasoningMessagePart(entry.part)
           )
           if (!reasoningEntries.length) continue
-          const childIds = new Set<string>()
-          for (const entry of item.entries) {
-            childIds.add(entry.partId ?? `${message.id}-part-${entry.index}`)
-            if (isToolUIPart(entry.part) && entry.part.toolCallId) childIds.add(entry.part.toolCallId)
-          }
           groups.push({
             outerLeafKey: `completed-process:${String(item.key)}`,
             reasoningLeafKeys: reasoningEntries.map(reasoningLeafKey),
             // Mirror ProcessHistory/AddressedProcessSection: only pure-reasoning
             // stretches sync with thoughtAutoCollapse; mixed tool groups own
-            // their folding lifecycle, so the turn-end reset must not close them.
-            reasoningOnly: buildToolRenderItems(item.entries, message.id, true).length === 0,
-            childIds
+            // their outer folding lifecycle, so the turn-end reset must not
+            // close them. Their inner reasoning still folds (below).
+            reasoningOnly: buildToolRenderItems(item.entries, message.id, true).length === 0
           })
         }
         return groups
@@ -2115,18 +2109,6 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
             if (disclosures[key] === true) disclosures[key] = false
           }
         }
-        const hasExplicitLeaf = (leafKey: string) => keysByLeaf.has(leafKey)
-        // An outer choice stored under a grouping key from another layout
-        // (e.g. an addressed live section) still counts for this group when
-        // its id belongs to a part inside the settled group.
-        const hasExplicitOuterForChildren = (childIds: ReadonlySet<string>) => {
-          for (const leaf of keysByLeaf.keys()) {
-            if (leaf.startsWith('completed-process:') && childIds.has(leaf.slice('completed-process:'.length))) {
-              return true
-            }
-          }
-          return false
-        }
         for (const leafKey of standaloneReasoningLeafKeys) foldLeaf(leafKey)
         // Live-only outer keys never mount again after regrouping, but a
         // leftover `true` would keep the settled parent open through the
@@ -2137,26 +2119,18 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
           if (group.reasoningOnly) foldLeaf(group.outerLeafKey)
         }
         for (const group of settledGroups) {
-          const overlappingLiveGroups = liveGroups.filter((live) =>
-            live.reasoningLeafKeys.some((leafKey) => group.reasoningLeafKeys.includes(leafKey))
-          )
-          // Inner reasoning folds when the group is pure-reasoning (owned by
-          // the thought preference, including expands made from the compact
-          // live preview or under a default-expanded group, which record no
-          // outer choice), or when the user explicitly opened or closed this
-          // group under its settled or any live grouping key — closing the
-          // group unmounts ThinkingBlock, so its streaming-end fold cannot
-          // run and the inner choice would resurrect on reopen. A mixed
-          // group with no explicit outer choice keeps the settled-group
-          // lifecycle upstream owns: an inner expand keeps the consolidated
-          // group open. Mixed groups always keep their outer (and nested
-          // tool) disclosure; only their inner reasoning folds.
-          const foldInner =
-            group.reasoningOnly ||
-            hasExplicitLeaf(group.outerLeafKey) ||
-            overlappingLiveGroups.some((live) => hasExplicitLeaf(live.outerLeafKey)) ||
-            hasExplicitOuterForChildren(group.childIds)
-          if (!foldInner) continue
+          // Inner reasoning folds for every group, with or without an
+          // explicit outer choice. Expands made from the compact live
+          // preview (and under default-expanded groups) record no outer
+          // choice, and closing the group unmounts ThinkingBlock so its
+          // streaming-end fold cannot run — gating the inner fold on an
+          // outer choice would leave those thoughts expanded after the
+          // turn ends. Only the outer disclosure is scoped to
+          // pure-reasoning groups: mixed groups keep their outer (and
+          // nested tool) disclosure, so explicitly opened tool steps stay
+          // visible while the thought folds. Folding the inner leaf also
+          // releases an implicit parent that was held open solely by that
+          // descendant, letting it settle to its default.
           if (group.reasoningOnly) foldLeaf(group.outerLeafKey)
           for (const leafKey of group.reasoningLeafKeys) foldLeaf(leafKey)
         }

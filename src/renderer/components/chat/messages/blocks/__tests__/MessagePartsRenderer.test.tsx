@@ -3184,10 +3184,13 @@ describe('MessagePartsRenderer', () => {
         agentConfig
       )
 
-      // Simulate the user actively opening a child step in the second live group before completion.
+      // Simulate the user actively opening a child tool step in the second
+      // live group before completion. A reasoning child would fold at turn
+      // end under thought auto-collapse; the tool step is the descendant the
+      // consolidated group must stay open for.
       updateCachedMessageUiState('msg-1', (current) => ({
         ...current,
-        disclosures: { ...current.disclosures, 'completed-process:p3\0reasoning:p3': true }
+        disclosures: { ...current.disclosures, 'completed-process:p3\0tool-subfold:edit-1': true }
       }))
 
       finishTurn('done')
@@ -3930,6 +3933,59 @@ describe('MessagePartsRenderer', () => {
       expect(settledTrigger).toHaveAttribute('aria-expanded', 'false')
       fireEvent.click(settledTrigger)
       expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('collapses a mixed-group thought opened from the live preview when the turn finishes', () => {
+      const liveParts = [
+        { type: 'reasoning', text: 'First thought', state: 'done' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
+        { type: 'text', text: 'Answer streaming', state: 'streaming' }
+      ] as unknown as CherryMessagePart[]
+      const settledParts = [
+        { type: 'reasoning', text: 'First thought', state: 'done' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
+        { type: 'text', text: 'Answer streaming' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      const activeMessage = msg({ status: 'pending' })
+      const finishedMessage = msg()
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={liveParts}>
+          {renderPartsTree(liveParts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      // The finished thought shows in the collapsed live group's preview row.
+      // Opening it records no outer choice; the group opens through the
+      // descendant rule in useMessageDisclosureState.
+      const previewThought = within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-thinking-block')
+      fireEvent.click(previewThought)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      const openedThought = screen
+        .getAllByTestId('mock-thinking-block')
+        .find((block) => block.textContent === 'Deep thought')
+      expect(openedThought).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={settledParts}>
+          {renderPartsTree(settledParts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      // The mixed group never got an explicit outer choice, so folding the
+      // inner thought also releases the implicit parent to its default.
+      const settledTrigger = screen.getByTestId('completed-process-trigger')
+      expect(settledTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(settledTrigger)
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(1)
+      for (const block of screen.getAllByTestId('mock-thinking-block')) {
+        expect(block).toHaveAttribute('aria-expanded', 'false')
+      }
     })
 
     it('keeps a manually opened mixed intent-bearing group open at turn end but folds its inner reasoning', () => {
