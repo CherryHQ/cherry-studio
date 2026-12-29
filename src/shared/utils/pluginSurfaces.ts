@@ -4,6 +4,7 @@ import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherry
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
+import { mapWorkerSlots, workerProtocol, workerSlots } from './pluginWorkerSlots'
 import { SerializableSchema } from './serializable'
 
 const field = pluginSettings.shape.schema.element.extend({
@@ -177,7 +178,7 @@ export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content
 
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
-  viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
+  viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
   badge: z
     .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
     .optional(),
@@ -195,18 +196,15 @@ const workerEntry = z.strictObject({
     .max(512 * 1024)
 })
 const surfaceWorkers = z.strictObject({
-  protocol: z.literal(1),
+  protocol: z.literal(workerProtocol),
   digest: officialPackageDigestSchema,
-  summary: workerEntry.optional(),
-  header: workerEntry.optional()
+  ...mapWorkerSlots(() => workerEntry.optional())
 })
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 
 export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
-  return (
-    (!workers.summary || workers.summary.id === declaration.summary?.id) &&
-    (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
-  )
+  if (workers.header && declaration.header?.route) return false
+  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
 }
 
 export const publishedSurfaces = z
