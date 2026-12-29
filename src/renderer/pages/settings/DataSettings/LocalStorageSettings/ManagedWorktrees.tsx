@@ -1,10 +1,10 @@
 import { useNavigate } from '@tanstack/react-router'
-import { AlertTriangle, GitBranch, MessageSquare } from 'lucide-react'
+import { AlertTriangle, GitBranch, MessageSquare, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { localStorageSettingsSlot, type LocalStorageSettingsSlotContribution } from '@cherrystudio/plugin-sdk/ui'
-import { Badge, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button, Tooltip } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginSchemaSettingsSection } from '@renderer/components/plugins/PluginSchemaSettingsSection'
 import { settingsControlClasses } from '@renderer/components/settingsLayoutStyles'
@@ -136,6 +136,9 @@ export function ManagedWorktrees({
   onChange,
   overview,
   onBack,
+  onRelease,
+  onCleanSafe,
+  cleaningSafe,
   refreshAll,
   refreshTick
 }: {
@@ -144,6 +147,9 @@ export function ManagedWorktrees({
   overview: LocalStorageOverview | null
   onBack: () => void
   refreshAll: () => void
+  onRelease: (env: LocalStorageManagedEnvironment) => void
+  onCleanSafe: (items: readonly LocalStorageManagedEnvironment[]) => Promise<void>
+  cleaningSafe: boolean
   refreshTick: number
 }) {
   const { t } = useTranslation()
@@ -188,6 +194,10 @@ export function ManagedWorktrees({
   const unavailableText = t('settings.data.clear_cache.unavailable')
   const homePath = overview?.paths.homePath
   const worktreesRoot = snapshot?.environmentRoots ?? overview?.paths.environmentRoots
+  const safe = visible.filter(
+    (item): item is LocalStorageManagedEnvironment => 'status' in item && item.status === 'safe'
+  )
+  const actionsDisabled = loadingEnvs || cleaningSafe || snapshot?.completeness !== 'complete'
   const renderManagedRow = (env: LocalStorageManagedEnvironment) => {
     const sizeText = formatBytes(env.sizeBytes, env.sizeCompleteness, unavailableText)
 
@@ -258,7 +268,25 @@ export function ManagedWorktrees({
           )}
         </div>
 
-        <InventoryActions size={sizeText} path={env.pathStatus === 'missing' ? undefined : env.path} />
+        <InventoryActions size={sizeText} path={env.pathStatus === 'missing' ? undefined : env.path}>
+          {env.status !== 'in_use' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={actionsDisabled}
+              onClick={() => onRelease(env)}>
+              {env.status === 'missing'
+                ? t('settings.data.local_storage.action.clean_record')
+                : env.status === 'unavailable'
+                  ? t('settings.data.local_storage.modal.confirm_keep')
+                  : env.status === 'safe'
+                    ? t('settings.data.local_storage.action.release')
+                    : t('settings.data.local_storage.action.review')}
+            </Button>
+          )}
+        </InventoryActions>
       </div>
     )
   }
@@ -311,7 +339,20 @@ export function ManagedWorktrees({
           empty={!items.length ? t('settings.data.local_storage.worktrees.empty_all') : undefined}
           description={t('settings.data.local_storage.worktrees.intro')}
           matches={visible.length}
-          partial={snapshot?.completeness === 'partial'}>
+          partial={snapshot?.completeness === 'partial'}
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={actionsDisabled || !safe.length}
+              loading={cleaningSafe}
+              onClick={() => void onCleanSafe(safe)}>
+              <Trash2 className="size-3.5" />
+              {t('settings.data.local_storage.action.clean_safe', { count: safe.length })}
+            </Button>
+          }>
           {visible.map((item) => (
             <div key={'id' in item ? item.id : item.path}>
               {'status' in item ? renderManagedRow(item) : renderOrphanRow(item)}

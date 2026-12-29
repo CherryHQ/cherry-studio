@@ -38,6 +38,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import { cleanSafeEnvironments } from '@main/services/localStorage/environmentCleanup'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -1316,6 +1317,47 @@ describe('WorkspaceEnvironmentService', () => {
       expect(provisioner.release).not.toHaveBeenCalled()
     } finally {
       await lifecycle._doStop()
+    }
+  })
+
+  it('only releases confirmed, still safe environments, without applying default release options', async () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'workspace-batch-')))
+    try {
+      const prepare = async (label: string) => {
+        const directory = path.join(root, label)
+        mkdirSync(directory)
+        writeFileSync(path.join(directory, 'a'), 'data')
+        vi.mocked(provisioner.provision).mockResolvedValueOnce({
+          path: directory,
+          name: label,
+          state: { source: root }
+        })
+        const session = await create({ operationId: label, options: { label } })
+        if (label !== 'bound') service.setSessionEnvironment(session.id, null)
+        return session.environmentId!
+      }
+      const safe = await prepare('safe')
+      const bound = await prepare('bound')
+      const unselected = await prepare('unselected')
+      const risky = await prepare('risky')
+      const failing = await prepare('failing')
+      vi.mocked(provisioner.inspectRelease).mockImplementation(async ({ path: directory }) => ({
+        options: [{ id: 'deleteBranch', labelKey: 'delete', defaultChecked: true }],
+        risks: directory === path.join(root, 'risky') ? [{ messageKey: 'changes' }] : []
+      }))
+      vi.mocked(provisioner.release).mockImplementation(async ({ path: directory, options }) => {
+        if (directory === path.join(root, 'failing')) throw new Error('cannot remove')
+        if (options.deleteBranch) throw new Error('unconfirmed option')
+        rmSync(directory, { recursive: true })
+      })
+      const result = await cleanSafeEnvironments([safe, safe, bound, risky, failing, 'not-present'])
+      expect(result).toEqual({ releasedCount: 1, skippedCount: 3, failedCount: 1, freedBytes: 4 })
+      expect(existsSync(path.join(root, 'safe'))).toBe(false)
+      for (const label of ['bound', 'unselected', 'risky', 'failing'])
+        expect(readFileSync(path.join(root, label, 'a'), 'utf8')).toBe('data')
+      expect(envRows().find((row) => row.id === unselected)?.releasedAt).toBeNull()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

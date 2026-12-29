@@ -11,3 +11,4 @@ export type LocalStorageEnvironmentsSnapshot = OutputFor<'app.local_storage.list
 export type LocalStorageManagedEnvironment = LocalStorageEnvironmentsSnapshot['environments'][number]
 export type LocalStorageEnvironmentStatus = LocalStorageManagedEnvironment['status']
 export type LocalStorageOrphanDirectory = LocalStorageEnvironmentsSnapshot['orphanDirectories'][number]
+export type LocalStorageCleanSafeResult = OutputFor<'app.local_storage.clean_safe_environments'>

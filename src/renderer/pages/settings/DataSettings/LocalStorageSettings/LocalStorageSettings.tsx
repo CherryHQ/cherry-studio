@@ -4,7 +4,7 @@ import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, HelpTooltip, Skeleton, Tooltip } from '@cherrystudio/ui'
+import { Button, HelpTooltip, Skeleton, Tooltip, ScrollArea } from '@cherrystudio/ui'
 import { useDataChange } from '@data/hooks/useDataChange'
 import { loggerService } from '@logger'
 import {
@@ -18,19 +18,25 @@ import {
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import { cn } from '@renderer/utils/style'
 import type { CacheCleanupGroup } from '@shared/types/cacheCleanup'
-import type { LocalStorageCategoryKey, LocalStorageOverview } from '@shared/types/localStorage'
+import type {
+  LocalStorageCategoryKey,
+  LocalStorageOverview,
+  LocalStorageManagedEnvironment
+} from '@shared/types/localStorage'
 
 import { CLEANUP_OPTIONS, useOverviewCacheCleanup } from '../ClearCacheChecklist'
 import type { LocalStorageSubview } from '../dataPanels'
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { ClonedRepositories } from './ClonedRepositories'
 import { ManagedWorktrees } from './ManagedWorktrees'
-import { formatBytes, handleOpenPath } from './storageDisplay'
+import { formatBytes, handleOpenPath, shortenHome } from './storageDisplay'
 import { initialInventory } from './StorageInventory'
+import { WorkspaceEnvironmentReleaseModal } from './WorkspaceEnvironmentReleaseModal'
 
 const logger = loggerService.withContext('LocalStorageSettings')
 type OverviewBarKey = Exclude<LocalStorageCategoryKey, 'cache_logs'> | CacheCleanupGroup
@@ -79,6 +85,9 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
   const [worktrees, setWorktrees] = useState(initialInventory)
   const [hoveredSegment, setHoveredSegment] = useState<OverviewBarKey | null>(null)
   const [overviewRefreshTick, setOverviewRefreshTick] = useState(0)
+  const [releaseTarget, setReleaseTarget] = useState<LocalStorageManagedEnvironment | null>(null)
+  const [cleaningSafe, setCleaningSafe] = useState(false)
+  const cleaningSafeRef = useRef(false)
   const mountedRef = useRef(true)
   const overviewReqIdRef = useRef(0)
   const eventRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -136,6 +145,7 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
 
   const scheduleRefreshAll = useCallback(() => {
     if (eventRefreshTimerRef.current !== null) clearTimeout(eventRefreshTimerRef.current)
+    if (cleaningSafeRef.current) return
     eventRefreshTimerRef.current = setTimeout(() => {
       eventRefreshTimerRef.current = null
       refreshAll()
@@ -155,6 +165,82 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
     }
   }, [scheduleRefreshAll])
   const unavailableText = t('settings.data.clear_cache.unavailable')
+  const handleCleanSafe = async (safe: readonly LocalStorageManagedEnvironment[]) => {
+    if (cleaningSafe || !safe.length) return
+    setCleaningSafe(true)
+    const homePath = overview?.paths.homePath
+    try {
+      const estimate = formatBytes(
+        safe.every((item) => item.sizeBytes !== null)
+          ? safe.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0)
+          : null,
+        safe.some((item) => item.sizeCompleteness === 'partial') ? 'partial' : 'complete',
+        unavailableText
+      )
+      const confirmed = await popup.confirm({
+        title: t('settings.data.local_storage.action.clean_safe', { count: safe.length }),
+        content: (
+          <div className="space-y-3">
+            <p className="font-medium">{t('settings.data.local_storage.estimated', { size: estimate })}</p>
+            <ScrollArea className="max-h-[35vh]">
+              <ul className="space-y-2">
+                {safe.map((item) => (
+                  <li key={item.id} className="flex items-baseline justify-between gap-3">
+                    <div className="min-w-0 break-all">
+                      {item.workspaceName && <span className="text-muted-foreground">{item.workspaceName} / </span>}
+                      {item.label ?? item.name}
+                      <div title={item.path} className="truncate text-xs text-muted-foreground">
+                        {shortenHome(item.path, homePath)}
+                      </div>
+                    </div>
+                    <span className="shrink-0 tabular-nums">
+                      {formatBytes(item.sizeBytes, item.sizeCompleteness, unavailableText)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </ScrollArea>
+            <p className="text-destructive">{t('settings.data.local_storage.modal.ignored_warning')}</p>
+          </div>
+        ),
+        okText: t('settings.data.local_storage.modal.confirm_delete'),
+        cancelText: t('common.cancel'),
+        okButtonProps: { danger: true }
+      })
+      if (!confirmed || !mountedRef.current) return
+      cleaningSafeRef.current = true
+      const result = await ipcApi.request('app.local_storage.clean_safe_environments', {
+        environmentIds: safe.map((item) => item.id)
+      })
+      if (result.failedCount > 0 || result.skippedCount > 0) {
+        toast.warning(
+          t('settings.data.local_storage.toast.clean_safe_partial', {
+            released: result.releasedCount,
+            failed: result.failedCount,
+            skipped: result.skippedCount,
+            size: formatFileSize(result.freedBytes)
+          })
+        )
+      } else {
+        toast.success(
+          t('settings.data.local_storage.toast.clean_safe_success', {
+            count: result.releasedCount,
+            size: formatFileSize(result.freedBytes)
+          })
+        )
+      }
+    } catch (error) {
+      logger.error('Failed to clean safe workspace environments', error as Error)
+      toast.error(t('settings.data.local_storage.toast.action_failed'))
+    } finally {
+      if (mountedRef.current) {
+        setCleaningSafe(false)
+        if (cleaningSafeRef.current) refreshAll()
+      }
+      cleaningSafeRef.current = false
+    }
+  }
+
   const categoryMap = useMemo(() => {
     const map = new Map<LocalStorageCategoryKey, LocalStorageOverview['categories'][number]>()
     for (const cat of overview?.categories ?? []) map.set(cat.key, cat)
@@ -250,6 +336,9 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
           onChange={setWorktrees}
           overview={overview}
           onBack={() => onViewChange(undefined)}
+          onRelease={setReleaseTarget}
+          onCleanSafe={handleCleanSafe}
+          cleaningSafe={cleaningSafe}
           refreshAll={refreshAll}
           refreshTick={overviewRefreshTick}
         />
@@ -546,6 +635,14 @@ export const LocalStorageSettings: React.FC<LocalStorageSettingsProps> = ({ view
             </div>
           </SettingGroup>
         </>
+      )}
+      {releaseTarget && (
+        <WorkspaceEnvironmentReleaseModal
+          key={releaseTarget.id}
+          environment={releaseTarget}
+          onClose={() => setReleaseTarget(null)}
+          onCompleted={refreshAll}
+        />
       )}
     </>
   )
