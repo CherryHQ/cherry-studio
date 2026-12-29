@@ -462,6 +462,27 @@ describe('portable provider contracts', () => {
     expect(result.results[0].content.length).toBeGreaterThan(0)
   })
 
+  it.each([
+    ['uses the page title', { status_code: 200, title: ' Example Domain ' }, 'Example Domain'],
+    ['falls back to the URL for an empty title', { status_code: 200, title: '' }, 'https://example.com'],
+    ['falls back to the URL without page metadata', null, 'https://example.com']
+  ])('%s for Olostep scrapes', async (_name, page_metadata, title) => {
+    const { client } = setup(olostep, JSON.stringify({ result: { markdown_content: 'Page body', page_metadata } }))
+    const result = await client.execute({
+      providerId: 'olostep',
+      capability: 'fetchUrls',
+      input: 'https://example.com',
+      config: { apiHost: 'https://service.example' },
+      credentials: { apiKey: 'test-key' }
+    })
+    expect(result.results[0]).toEqual({
+      title,
+      content: 'Page body',
+      url: 'https://example.com',
+      sourceInput: 'https://example.com'
+    })
+  })
+
   it('sends the Exa API key on contents requests and falls back to the URL as title', async () => {
     const { client, requests } = setup(
       exa,

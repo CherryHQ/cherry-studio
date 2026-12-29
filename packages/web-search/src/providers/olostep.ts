@@ -23,7 +23,8 @@ const OlostepSearchResponseSchema = z.object({
 
 const OlostepScrapeResponseSchema = z.object({
   result: z.object({
-    markdown_content: z.string().nullish()
+    markdown_content: z.string().nullish(),
+    page_metadata: z.object({ title: z.string().nullish() }).nullish()
   })
 })
 
@@ -61,6 +62,7 @@ export const olostep: WebSearchProviderModule = {
     )
     const content = payload.result.markdown_content?.trim()
     if (!content) throw invalidResponse(context, 'empty_content', 'Olostep scrape returned empty content')
-    return [{ title: call.input, content, url: call.input, sourceInput: call.input }]
+    const title = payload.result.page_metadata?.title?.trim() || call.input
+    return [{ title, content, url: call.input, sourceInput: call.input }]
   }
 }
