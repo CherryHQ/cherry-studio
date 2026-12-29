@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { npmFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
-import { packageDirectory, verifyPackage } from './package'
+import { inspectReleaseArchive, packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -43,6 +43,22 @@ function fixture() {
   }
   return { build, out, root, independentArchive }
 }
+
+it('packs compatible extensions without executing the entry and rejects impossible engines before publication', async () => {
+  const { build, out } = fixture()
+  const path = join(build, 'plugin.json')
+  const root = JSON.parse(readFileSync(path, 'utf8'))
+  const extension = root.extensions['com.cherryai.studio']
+  extension.$schema = extension.$schema.replace(/schema-v[\d.]+/, 'schema-v1.0.1')
+  root.extensions['org.example.plugin'] = { label: 'My plugin' }
+  extension.engines.sdk = '>=3 <2'
+  writeFileSync(path, JSON.stringify(root))
+  await expect(packageDirectory(build, out)).rejects.toThrow('/engines/sdk')
+  extension.engines.sdk = '^1'
+  writeFileSync(path, JSON.stringify(root))
+  const result = await packageDirectory(build, out)
+  expect(inspectReleaseArchive(readFileSync(result.path), result.integrity).manifest.pluginId).toBe(root.name)
+})
 
 describe('package directory', () => {
   it('packs an app whose first tar header splits the npm path across fields', async () => {

@@ -5,7 +5,9 @@ import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
 export const distributionRepo = distribution.repository
-export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
+const schemaRoot = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/`
+export const schemaBase = schemaRoot + distribution.schemaTag
+export const communitySchemaBase = schemaRoot + 'schema-v1.0.0'
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -52,7 +54,7 @@ export const nativeEntries = {
 // Community preview inspects entries and hosted declarations without loading them.
 const communityExtension = z
   .strictObject({
-    $schema: z.literal(extensionId),
+    $schema: z.literal(`${communitySchemaBase}/extension.schema.json`),
     engines,
     native: z
       .strictObject({
@@ -79,9 +81,13 @@ export const workerEntries = {
 } as const
 export const maxWorkerBytes = 512 * 1024
 const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+// The tag identifies the authoring schema. Only the local contract decides what can execute.
+const extensionUrl = new RegExp(
+  `^${schemaRoot.replaceAll('.', '\\.')}schema-v1\\.${mainComponent}\\.${mainComponent}/extension\\.schema\\.json$`
+)
 const extension = z
   .strictObject({
-    $schema: z.literal(extensionId),
+    $schema: z.string().regex(extensionUrl),
     engines,
     native: z.strictObject({ server: z.literal(nativeEntries.server) }),
     hostAccess: z.array(z.enum([...hostCapability.options, 'ui.worker'])).meta({ uniqueItems: true }),
@@ -96,9 +102,14 @@ const extension = z
   })
   .meta({
     $id: extensionId,
-    if: { properties: { hostAccess: { type: 'array', contains: { const: 'ui.worker' } } } },
-    then: { required: ['workers'] },
-    else: { properties: { workers: false } }
+    dependentSchemas: {
+      hostAccess: {
+        type: 'object',
+        if: { properties: { hostAccess: { type: 'array', contains: { const: 'ui.worker' } } } },
+        then: { required: ['workers'] },
+        else: { properties: { workers: false } }
+      }
+    }
   })
 
 export type OfficialExtension = z.infer<typeof extension>
