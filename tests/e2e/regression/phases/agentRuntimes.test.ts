@@ -11,6 +11,7 @@ import {
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
+import { agentDeniedToolTargets } from '../scenarios/agentDeniedToolTargets'
 import { agentFileCopyToClipboard } from '../scenarios/agentFileCopyToClipboard'
 import { agentFilePreview } from '../scenarios/agentFilePreview'
 import { agentGlobalInstallApproval } from '../scenarios/agentGlobalInstallApproval'
@@ -36,9 +37,11 @@ import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
 import { agentTaskPlanHashSubject } from '../scenarios/agentTaskPlanHashSubject'
 import { agentTaskPlanProjection } from '../scenarios/agentTaskPlanProjection'
+import { agentTerminalEndedNewShell } from '../scenarios/agentTerminalEndedNewShell'
 import { agentTerminalOutputHeaderMenu } from '../scenarios/agentTerminalOutputHeaderMenu'
 import { agentWorkbenchDockToggles } from '../scenarios/agentWorkbenchDockToggles'
 import { agentWorkbenchLauncherFocus } from '../scenarios/agentWorkbenchLauncherFocus'
+import { agentWorkbenchNewTabFocusAfterClose } from '../scenarios/agentWorkbenchNewTabFocusAfterClose'
 import { agentWorkdirSessionLogos } from '../scenarios/agentWorkdirSessionLogos'
 import { agentWorkspaceBinding } from '../scenarios/agentWorkspaceBinding'
 import { boundTaskNameDialogs } from '../scenarios/boundTaskNameDialogs'
@@ -250,4 +253,19 @@ test(...caseDefinition('MP-214'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-212'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(12 * 60_000)
   await agentPromptPrediction(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-217'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await agentTerminalEndedNewShell(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-218'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await agentDeniedToolTargets(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-219'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await agentWorkbenchNewTabFocusAfterClose(app, page, testInfo)
 })
