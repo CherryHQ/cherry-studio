@@ -390,6 +390,17 @@ describe('listModels — TrustedRouter text-output filter', () => {
             architecture: { output_modalities: ['embeddings'] },
             trustedrouter: { supports_chat: false }
           },
+          // A proxy may strip the `trustedrouter` metadata entirely: these
+          // non-text rows carry no `supports_chat` flag, so only the
+          // output-modality predicate can keep them out of chat discovery.
+          {
+            id: 'vendor/bare-video-model',
+            architecture: { modality: 'text->video', output_modalities: ['video'] }
+          },
+          {
+            id: 'vendor/bare-embedding-model',
+            architecture: { output_modalities: ['embeddings'] }
+          },
           {
             id: 'openai/gpt-5',
             architecture: { output_modalities: ['text'] },
@@ -446,6 +457,11 @@ describe('listModels — TrustedRouter text-output filter', () => {
             architecture: { modality: 'text+image->video', output_modalities: ['video'] },
             trustedrouter: { supports_chat: false }
           },
+          // Proxy-omitted metadata: only the output-modality predicate drops this row.
+          {
+            id: 'vendor/bare-video-model',
+            architecture: { modality: 'text->video', output_modalities: ['video'] }
+          },
           {
             id: 'trustedrouter/auto',
             architecture: { output_modalities: ['text'] },
@@ -488,6 +504,53 @@ describe('listModels — TrustedRouter text-output filter', () => {
     expect(parsed.data.map((m) => m.id)).toEqual(['trustedrouter/auto', 'deepseek/fetch'])
     expect(parsed.skippedModelCount).toBe(1)
     expect(parsed.data[0].trustedrouter?.supports_chat).toBe(true)
+  })
+
+  it('parses the raw catalog through the production response handler during discovery', async () => {
+    // Delegate to the real SDK `getFromApi` (with a stubbed fetch) so the raw
+    // body flows through the production successful-response handler wired in
+    // `getFromApi` — a schema regression that drops `architecture` or
+    // `trustedrouter` metadata must fail here, not pass on pre-parsed fixtures.
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: [
+          {
+            id: 'trustedrouter/auto',
+            name: 'TrustedRouter Auto',
+            architecture: { modality: 'text+image->text', output_modalities: ['text'] },
+            trustedrouter: { supports_chat: true }
+          },
+          // No `trustedrouter` metadata: only the modality predicate (fed by
+          // metadata surviving the response handler) can drop this row.
+          {
+            id: 'vendor/bare-video-model',
+            architecture: { modality: 'text->video', output_modalities: ['video'] }
+          },
+          {
+            id: 'deepseek/fetch',
+            architecture: { modality: 'text->text', output_modalities: ['text'] },
+            trustedrouter: { supports_chat: false }
+          },
+          { id: 'vendor/plain-text-model' },
+          { id: 'broken-row', architecture: { output_modalities: 'text' } }
+        ]
+      })
+    )
+    aiSdkGetFromApiMock.mockImplementation((options) => actual.getFromApi({ ...options, fetch: fetchMock }))
+
+    const { models } = await listModels(makeTrustedRouterProvider(), undefined, { throwOnError: true })
+
+    expect(models.map((model) => model.apiModelId)).toEqual(['trustedrouter/auto', 'vendor/plain-text-model'])
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.trustedrouter.com/v1/models?output_modalities=text')
+    expect(
+      mockMainLoggerService.warn.mock.calls.filter(
+        ([message]) => message === 'Skipped malformed OpenAI-compatible model entries'
+      )
+    ).toEqual([
+      ['Skipped malformed OpenAI-compatible model entries', { providerId: 'trustedrouter', skippedModelCount: 1 }]
+    ])
   })
 })
 
