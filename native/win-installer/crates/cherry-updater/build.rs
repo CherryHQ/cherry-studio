@@ -9,8 +9,9 @@ fn main() {
             res.set_icon_with_id(&icon.to_string_lossy(), "1");
         }
         res.set("ProductName", "Cherry Studio");
-        res.set("FileDescription", "Cherry Studio Updater");
+        res.set("FileDescription", "Cherry Studio Installer & Updater");
         res.set("CompanyName", "CherryHQ");
-        res.compile().expect("failed to compile Windows icon resource for cherry-updater");
+        res.compile()
+            .expect("failed to compile Windows icon resource for cherry-updater");
     }
 }
