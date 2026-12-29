@@ -101,6 +101,7 @@ interface BranchPathRow {
   depth: number
   stopHere: number
   manualCompaction: number
+  compactionOwnerContextId: string | null
 }
 
 interface BranchPathChunkRow extends BranchPathRow {
@@ -490,7 +491,7 @@ class AgentSessionContextService {
       const scanLimit = lastSeenIdx >= 0 ? lastSeenIdx : pathRows.length
       const resolveCompactionOwner = (compactionIdx: number): string | undefined => {
         const row = pathRows[compactionIdx]
-        const direct = row.contextId ?? row.inputContextId
+        const direct = row.compactionOwnerContextId ?? row.contextId ?? row.inputContextId
         if (direct) return direct
         for (let j = compactionIdx + 1; j < pathRows.length; j += 1) {
           const candidate = pathRows[j].contextId ?? pathRows[j].inputContextId
@@ -688,7 +689,8 @@ class AgentSessionContextService {
         message_snapshot,
         depth,
         stop_here,
-        manual_compaction
+        manual_compaction,
+        compaction_owner_context_id
       ) AS (
         SELECT
           m.id,
@@ -712,7 +714,19 @@ class AgentSessionContextService {
               AND json_extract(p.payload, '$.data.status') = 'done'
               AND json_extract(p.payload, '$.data.trigger') = 'manual'
               AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
-          ) THEN 1 ELSE 0 END
+          ) THEN 1 ELSE 0 END,
+          (
+            SELECT json_extract(p.payload, '$.data.contextId')
+            FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+              AND typeof(json_extract(p.payload, '$.data.contextId')) = 'text'
+            LIMIT 1
+          )
         FROM agent_session_message m
         WHERE m.session_id = ${sessionId} AND m.id = ${startId}
         UNION ALL
@@ -738,7 +752,19 @@ class AgentSessionContextService {
               AND json_extract(p.payload, '$.data.status') = 'done'
               AND json_extract(p.payload, '$.data.trigger') = 'manual'
               AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
-          ) THEN 1 ELSE 0 END
+          ) THEN 1 ELSE 0 END,
+          (
+            SELECT json_extract(p.payload, '$.data.contextId')
+            FROM agent_session_message_part p
+            WHERE p.message_id = parent.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+              AND typeof(json_extract(p.payload, '$.data.contextId')) = 'text'
+            LIMIT 1
+          )
         FROM path
         JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
         WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
@@ -755,7 +781,8 @@ class AgentSessionContextService {
         message_snapshot AS messageSnapshot,
         depth,
         stop_here AS stopHere,
-        manual_compaction AS manualCompaction
+        manual_compaction AS manualCompaction,
+        compaction_owner_context_id AS compactionOwnerContextId
       FROM path
       ORDER BY depth ASC
     `)

@@ -912,10 +912,13 @@ export async function readSessionHistoryWithManifest(
   )
   const localTokens = counter.localCount(fitted.text)
 
-  if (counter.remoteCount && (fitted.trimmed || localTokens > Math.floor(tokenBudget * 0.5))) {
+  if (
+    counter.remoteCount &&
+    (fitted.trimmed || localTokens + fitted.retainedFileTokens > Math.floor(tokenBudget * 0.5))
+  ) {
     const remoteTokens = await counter.remoteCount(fitted.text)
     if (remoteTokens !== undefined) {
-      if (remoteTokens > tokenBudget) {
+      if (remoteTokens + fitted.retainedFileTokens > tokenBudget) {
         const scale = (remoteTokens / Math.max(1, localTokens)) * 1.03
         fitted = fitEntriesToBudget(
           entries,
@@ -928,7 +931,10 @@ export async function readSessionHistoryWithManifest(
           unloadedInsertIndex
         )
       }
-    } else if (counter.fallbackScale > 1 && Math.ceil(localTokens * counter.fallbackScale) > tokenBudget) {
+    } else if (
+      counter.fallbackScale > 1 &&
+      Math.ceil(localTokens * counter.fallbackScale) + fitted.retainedFileTokens > tokenBudget
+    ) {
       fitted = fitEntriesToBudget(
         entries,
         header,
@@ -943,7 +949,7 @@ export async function readSessionHistoryWithManifest(
   } else if (
     !counter.remoteCount &&
     counter.fallbackScale > 1 &&
-    Math.ceil(localTokens * counter.fallbackScale) > tokenBudget
+    Math.ceil(localTokens * counter.fallbackScale) + fitted.retainedFileTokens > tokenBudget
   ) {
     fitted = fitEntriesToBudget(
       entries,
@@ -1006,6 +1012,7 @@ export async function readHistoryForDirective(
   contextId?: string,
   options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
 ): Promise<CherryMessagePart[] | undefined> {
+  if (directive.kind === 'none') return undefined
   const result = await readHistoryForDirectiveWithManifest(sessionId, beforeMessageId, directive, contextId, options)
   return result?.parts
 }

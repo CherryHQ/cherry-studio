@@ -1145,3 +1145,38 @@ it('returns structured omissionManifest only when turns are trimmed, including a
   // Newest turn (saved[30]) is preserved in tail, so it must not appear in omittedMessageIds.
   expect(trimmed!.omissionManifest!.omittedMessageIds).not.toContain(saved[30].id)
 })
+
+it('re-fits calibrated text + retained historical image tokens to stay within tokenBudget when remote count inflates text', async () => {
+  messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  // Build a 1000x750 PNG data URL (1,000 vision tokens) + ~1,500 local text tokens across turns.
+  const pngHeader = new Uint8Array(24)
+  pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0)
+  const view = new DataView(pngHeader.buffer)
+  view.setUint32(16, 1000, false)
+  view.setUint32(20, 750, false)
+  const smallPngDataUrl = `data:image/png;base64,${Buffer.from(pngHeader).toString('base64')}`
+
+  save('user', [
+    { type: 'text', text: 'Initial prompt with diagram' },
+    { type: 'file', url: smallPngDataUrl, mediaType: 'image/png', filename: 'arch.png' }
+  ])
+  for (let i = 1; i <= 6; i += 1) {
+    save('assistant', [{ type: 'text', text: `Detailed analysis step ${i}: ${'alpha beta gamma delta '.repeat(45)}` }])
+  }
+  const current = save('user', [{ type: 'text', text: 'Next step' }])
+
+  const tokenizer = await loadGptO200kTokenizer()
+  const budget = 3_000
+  const result = await readSessionHistoryWithManifest('session', current.id, undefined, false, {
+    resolvedBudgetTokens: budget,
+    // Simulate remote count inflating text tokens by 1.8x so local text+image fits, but remote text+image exceeds 3,000.
+    remoteCountTokens: async (text) => Math.ceil(tokenizer.count(text) * 1.8)
+  })
+  expect(result).toBeDefined()
+  const resultText = result!.parts[0].type === 'text' ? result!.parts[0].text : ''
+  const calibratedTotal = Math.ceil(tokenizer.count(resultText) * 1.8) + result!.retainedFileTokens
+  expect(calibratedTotal).toBeLessThanOrEqual(budget)
+})
