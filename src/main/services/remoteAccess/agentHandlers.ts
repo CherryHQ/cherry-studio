@@ -9,6 +9,7 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 
+import { createControlHandlers, resolveInitialEffortControlId } from './agentControlHandlers'
 import {
   type AgentAccess,
   type AgentHandlerMap,
@@ -32,6 +33,7 @@ import {
   readPersistedFileContent,
   sliceContent
 } from './agentQueries'
+import { createSessionManagementHandlers } from './agentSessionManagementHandlers'
 import type { AgentSubscriptions } from './agentSubscriptions'
 import { getTask, getTaskRun, listTasks, listTaskRuns, readTaskContent } from './agentTaskQueries'
 import {
@@ -64,6 +66,8 @@ export function registerAgentMethods(
 
   const allHandlers = {
     ...taskHandlers,
+    ...createControlHandlers(ctx),
+    ...createSessionManagementHandlers(ctx),
     'agent.agents.list': async ({ cursor, limit }) => {
       const page = await listAgents(cursor, limit)
       access.requireAgent()
@@ -93,7 +97,9 @@ export function registerAgentMethods(
       queryPage((attemptLimit) => {
         const page = listSessions({ ...params, limit: attemptLimit })
         return {
-          items: buildSessionSummaries(page.items, (sessionId) => hub.activeExecutionId(sessionId)),
+          items: buildSessionSummaries(page.items, (sessionId) =>
+            params.inTrash ? undefined : hub.activeExecutionId(sessionId)
+          ),
           nextCursor: page.nextCursor
         }
       }, params.limit),
@@ -121,7 +127,26 @@ export function registerAgentMethods(
         createSessionTx(tx, sessionId, params, { cloudRefreshFailed, verifiedLocalNative })
         return { status: 'applied', sessionId, result: { sessionId } }
       })
-      if (applied && receipt.sessionId) agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
+      if (receipt.status === 'applied' && receipt.sessionId) {
+        if (params.effort) {
+          const runtime = application.get('AgentSessionRuntimeService')
+          const shouldPersistEffort = applied || !runtime.getLocalSessionEffortOverride?.(receipt.sessionId)
+          if (shouldPersistEffort) {
+            const modelId =
+              params.effort.modelId ??
+              (params.model && isLocalNativeProviderId(params.model.providerId) ? params.model.modelId : undefined)
+            const configId = resolveInitialEffortControlId(params.agentId, params.effort.controlId, modelId)
+            runtime.saveLocalSessionEffortOverride?.(receipt.sessionId, {
+              configId,
+              value: params.effort.value,
+              ...(modelId ? { modelId } : {})
+            })
+          }
+        }
+        if (applied) {
+          agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
+        }
+      }
       return receipt
     },
     'agent.messages.list': ({ sessionId, historyRevision, cursor, limit, partsMode }) =>

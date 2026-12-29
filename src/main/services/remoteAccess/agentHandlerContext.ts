@@ -101,7 +101,7 @@ export function createAgentHandlerContext(
   subscriptions: AgentSubscriptions
 ): AgentHandlerContext {
   const summaryOf = (sessionId: string): AgentSession => {
-    const summary = toSessionSummary(getSession(sessionId), hub.activeExecutionId(sessionId))
+    const summary = toSessionSummary(getSession(sessionId), hub.activeExecutionId(sessionId), { includeControls: true })
     if (!summary) throw new RemoteRpcError('NOT_FOUND', 'Session not found')
     return summary
   }

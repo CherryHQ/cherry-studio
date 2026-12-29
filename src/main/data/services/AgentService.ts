@@ -381,6 +381,9 @@ export class AgentService {
     // Prompt bindings deliberately survive trashing and disappear only at retention purge.
     promptService.notifyTargetBindingsChanged()
     agentSessionService.notifyReadModelChange(impact.affectedSessionIds, 'projection')
+    if (impact.affectedSessionIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(impact.affectedSessionIds, false)
+    }
     if (impact.affectedChannelIds.length > 0) {
       const affectedChannelIds = [...new Set(impact.affectedChannelIds)]
       notifyDataApiDataChange([
@@ -1168,6 +1171,7 @@ export class AgentService {
     } = {}
   ): {
     deleted: boolean
+    permanent?: boolean
     deletedSessionIds: string[] | undefined
     purgedSessionIds?: string[]
     retainedSessionIds?: string[]
@@ -1254,6 +1258,7 @@ export class AgentService {
     })()
     return {
       deleted: result.rowsAffected > 0,
+      permanent,
       deletedSessionIds:
         deleteSessions && result.sessionImpact && 'deletedSessionIds' in result.sessionImpact
           ? result.sessionImpact.deletedSessionIds
@@ -1297,6 +1302,20 @@ export class AgentService {
     this.notifyReadModelChange([id], 'membership')
     promptService.notifyTargetBindingsChanged()
     pinService.notifyPurged()
+    const purgedIds = impact.purgedSessionIds ?? []
+    if (purgedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(purgedIds, true)
+    }
+    const purgedSet = new Set(purgedIds)
+    const trashedIds = (impact.deletedSessionIds ?? []).filter((sessionId) => !purgedSet.has(sessionId))
+    if (trashedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(trashedIds, false)
+    }
+    // Permanent agent deletion orphans retained conversations (agentId -> null), removing them from Remote Access.
+    const retainedIds = impact.retainedSessionIds ?? []
+    if (impact.permanent && retainedIds.length > 0) {
+      agentSessionService.notifySessionsDeleted(retainedIds, false)
+    }
   }
 
   deleteAgentTx(tx: DbOrTx, id: string): { rowsAffected: number } {

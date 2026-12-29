@@ -72,6 +72,7 @@ import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
+import { OfficialPluginSettings } from './OfficialPluginSettings'
 import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
@@ -406,9 +407,13 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
 
+  const catalogRequest = useRef<symbol | undefined>(undefined)
   const reloadCatalogItem = useCallback(async () => {
+    const request = Symbol()
+    catalogRequest.current = request
     try {
       const item = await ipcApi.request('plugin.get', { pluginId })
+      if (request !== catalogRequest.current) return undefined
       const nextItem = item ?? null
       setCatalogItem(nextItem)
       syncCachedPlugin(pluginId, nextItem)
@@ -416,6 +421,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     } catch {
       // Preserve current catalog item on transient read failure.
       return undefined
+    } finally {
+      if (request === catalogRequest.current) setLoading(false)
     }
   }, [pluginId, syncCachedPlugin])
 
@@ -441,28 +448,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [pluginId, updateSettings, markSettingsReady])
 
   useEffect(() => {
-    let active = true
     const cachedMatch = getCachedPluginRef.current(pluginId)
     setCatalogItem(cachedMatch)
     setLoading(cachedMatch === null)
-    void ipcApi
-      .request('plugin.get', { pluginId })
-      .then((item) => {
-        if (!active) return
-        const match = item ?? null
-        setCatalogItem(match)
-        syncCachedPlugin(pluginId, match)
-      })
-      .catch(() => {
-        if (active && !cachedMatch) setCatalogItem(null)
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
+    void reloadCatalogItem()
     return () => {
-      active = false
+      catalogRequest.current = undefined
     }
-  }, [pluginId, syncCachedPlugin])
+  }, [pluginId, reloadCatalogItem])
 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
@@ -487,6 +480,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     if (summary.id !== pluginId) return
     setLoading(false)
     if (summary.installState === 'uninstalled') {
+      catalogRequest.current = undefined
       setCatalogItem(null)
       syncCachedPlugin(pluginId, null)
       return
@@ -495,7 +489,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     if (!current) setUninstallDialog(null)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
     patchCachedPlugin(pluginId, summary)
-    if (!current || summary.version !== current.version) {
+    if (current?.official && summary.version !== current.version) void reloadSettings()
+    if (!current || current.official || summary.version !== current.version) {
       void reloadCatalogItem()
     }
   })
@@ -794,6 +789,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </div>
           )}
 
+          {catalogItem?.official && (
+            <OfficialPluginSettings
+              key={pluginId}
+              pluginId={pluginId}
+              version={catalogItem.version}
+              official={catalogItem.official}
+              faulted={catalogItem.runtimeState === 'faulted'}
+              reload={reloadCatalogItem}
+            />
+          )}
           {componentPlacement === 'top' && customCard}
 
           {display?.starterPrompts && display.starterPrompts.length > 0 && (

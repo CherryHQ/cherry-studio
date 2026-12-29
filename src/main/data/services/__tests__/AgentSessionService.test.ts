@@ -1025,15 +1025,24 @@ describe('AgentSessionService', () => {
     })
   })
 
-  it('creates and reuses a session-level trace id', async () => {
+  it('creates and reuses a session-level trace id without bumping updatedAt', async () => {
     const session = await createSession('Trace')
     expect(session.traceId ?? null).toBeNull()
+
+    const pinnedUpdatedAt = 1_700_000_000_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
 
     const traceId = agentSessionService.ensureTraceId(session.id)
 
     expect(traceId).toMatch(/^[0-9a-f]{32}$/)
     expect(agentSessionService.ensureTraceId(session.id)).toBe(traceId)
-    expect(agentSessionService.getById(session.id).traceId).toBe(traceId)
+    const updated = agentSessionService.getById(session.id)
+    expect(updated.traceId).toBe(traceId)
+    expect(updated.updatedAt).toBe(new Date(pinnedUpdatedAt).toISOString())
   })
 
   it('refuses to mutate a trashed session through the write paths that outlive it', async () => {
@@ -2738,6 +2747,159 @@ describe('AgentSessionService', () => {
     expect(reused.session.id).not.toBe(emptyCompleted.id)
     expect(agentSessionService.getById(emptyCompleted.id).completedAt).toBeTypeOf('string')
   })
+
+  it('filters listByCursor by search query and requireAgent while preserving pinned ordering', async () => {
+    const pinnedMatch = await createSession('Alpha 100% pinned')
+    const descWorkspace = await createWorkspace('desc-search-ws')
+    const unpinnedDesc = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Other',
+      description: 'contains alpha_note',
+      workspace: { type: 'user', workspaceId: descWorkspace.id }
+    })
+    const nonMatch = await createSession('Unrelated')
+    pinService.pin({ entityType: 'session', entityId: pinnedMatch.id })
+
+    const orphanWorkspace = await createWorkspace('orphan-list-ws')
+    const orphanId = 'session-orphan-filtered'
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, order_key, last_activity_at, created_at, updated_at)
+        VALUES (?, 'Alpha orphan', NULL, ?, 'a0', 100, 100, 100)`
+      )
+      .run(orphanId, orphanWorkspace.id)
+
+    expect(agentSessionService.listByCursor({ q: 'alpha', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id,
+      unpinnedDesc.id
+    ])
+    expect(agentSessionService.listByCursor({ q: '100%', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id
+    ])
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).not.toContain(orphanId)
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).toContain(nonMatch.id)
+  })
+
+  it('includes linkedSource on readById matching listByCursor', async () => {
+    const scheduled = await createSession('Scheduled session')
+    const task = createTaskSchedule()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, scheduled.id))
+
+    const fromList = agentSessionService.listByCursor({ ids: [scheduled.id] }).items[0]
+    const fromGet = agentSessionService.getConversationById(scheduled.id)
+    expect(fromList.linkedSource).toBe('scheduled')
+    expect(fromGet.linkedSource).toBe('scheduled')
+  })
+
+  it('updates conversation metadata atomically, preserves updatedAt across metadata edits, keeps completedAt idempotent on retry, and validates conversation scope', async () => {
+    const session = await createSession('Initial Title')
+    const initialUpdatedAt = session.updatedAt
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const pinEvents: Array<{ entityType: string; entityId: string; pinned: boolean }> = []
+    const subSession = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    const subPin = pinService.onPinChanged((e) => pinEvents.push(e))
+
+    try {
+      const pinned = agentSessionService.updateMetadata(session.id, { pinned: true, completed: true })
+      expect(pinned.updatedAt).toBe(initialUpdatedAt)
+      expect(pinned.completedAt).toBeTruthy()
+      expect(pinService.isPinned('session', session.id)).toBe(true)
+      expect(pinEvents).toEqual([{ entityType: 'session', entityId: session.id, pinned: true }])
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id, messagesChanged: false })
+
+      // Retrying completed: true after time advances must preserve the original completedAt and updatedAt.
+      const firstCompletedAt = pinned.completedAt
+      const eventsBeforeRetry = updatedEvents.length
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const retried = agentSessionService.updateMetadata(session.id, { completed: true })
+      expect(retried.completedAt).toBe(firstCompletedAt)
+      expect(retried.updatedAt).toBe(initialUpdatedAt)
+      expect(updatedEvents.length).toBe(eventsBeforeRetry)
+
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const renamed = agentSessionService.updateMetadata(session.id, {
+        name: 'Manual Title',
+        pinned: false,
+        completed: false
+      })
+      expect(renamed.name).toBe('Manual Title')
+      expect(renamed.isNameManuallyEdited).toBe(true)
+      expect(renamed.completedAt).toBeNull()
+      expect(renamed.updatedAt).toBe(initialUpdatedAt)
+      expect(pinService.isPinned('session', session.id)).toBe(false)
+
+      const bgWorkspace = await createWorkspace('bg-meta-ws')
+      const bg = agentSessionService.create(
+        { agentId: 'agent-session-test', name: 'Background', workspace: { type: 'user', workspaceId: bgWorkspace.id } },
+        'background'
+      )
+      expect(captureError(() => agentSessionService.updateMetadata(bg.id, { pinned: true }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+    } finally {
+      subSession.dispose()
+      subPin.dispose()
+    }
+  })
+
+  it('emits onSessionsDeleted post-commit across trash, permanent delete, cascade, and purge paths', async () => {
+    const events: Array<{ sessionIds: readonly string[]; permanent: boolean }> = []
+    const sub = agentSessionService.onSessionsDeleted((e) => events.push(e))
+    try {
+      const s1 = await createSession('Soft & hard')
+      agentSessionService.deleteWithImpact(s1.id, { permanent: false })
+      agentSessionService.deleteWithImpact(s1.id, { permanent: true })
+
+      const s2 = await createSession('Batch')
+      agentSessionService.deleteByIdsWithImpact([s2.id], { permanent: false })
+
+      const ws = await createWorkspace('cascade-delete-event-ws')
+      const s3 = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'Cascade',
+        workspace: { type: 'user', workspaceId: ws.id }
+      })
+      agentSessionService.deleteWorkspaceCascadeWithImpact(ws.id)
+
+      agentSessionService.notifyPurged(['purged-id'])
+
+      expect(events).toEqual([
+        { sessionIds: [s1.id], permanent: false },
+        { sessionIds: [s1.id], permanent: true },
+        { sessionIds: [s2.id], permanent: false },
+        { sessionIds: [s3.id], permanent: true },
+        { sessionIds: ['purged-id'], permanent: true }
+      ])
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('rejects restoring background sessions and validates live agent ownership for assertRestorableConversation', async () => {
+    const ws = await createWorkspace('restore-validation-ws')
+    const bg = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'BG', workspace: { type: 'user', workspaceId: ws.id } },
+      'background'
+    )
+    agentSessionService.delete(bg.id)
+    expect(captureError(() => agentSessionService.restore(bg.id))).toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(captureError(() => agentSessionService.assertRestorableConversation(bg.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+
+    const conv = await createSession('Active conv')
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    agentSessionService.delete(conv.id)
+    expect(() => agentSessionService.assertRestorableConversation(conv.id)).not.toThrow()
+
+    await dbh.db.update(agentTable).set({ deletedAt: 500 }).where(eq(agentTable.id, 'agent-session-test'))
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+  })
 })
 
 describe('task session ownership migration', () => {
@@ -3323,5 +3485,108 @@ describe('AgentSessionService local session models', () => {
         params: { sessionId: childCtx.sessionId, toolCallId: 'tool-call-1' }
       })
     ).rejects.toThrow(DataApiError)
+  })
+
+  it('updateLocalModel validates local bindings, rejects native-default, preserves updatedAt, and fires onSessionUpdated', async () => {
+    await dbh.db.insert(agentTable).values([
+      { id: 'local-upd', type: 'local', name: 'Local Upd', instructions: '', model: null, orderKey: 'c1' },
+      { id: 'builtin-upd', type: 'claude-code', name: 'Builtin Upd', instructions: '', model: null, orderKey: 'c2' }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: true, args: [], env: {} })
+
+    const session = agentSessionService.create({
+      agentId: 'local-upd',
+      name: 'Local Chat',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 123_456
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    try {
+      const withNative = agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(withNative.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id })
+
+      const withCherry = agentSessionService.updateLocalModel(session.id, { kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(withCherry.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      const cleared = agentSessionService.updateLocalModel(session.id, null)
+      expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
+      expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      expect(() => agentSessionService.updateLocalModel(session.id, { kind: 'native-default' })).toThrow(
+        /Invalid local session model override/
+      )
+
+      const builtinSession = agentSessionService.create({
+        agentId: 'builtin-upd',
+        name: 'Builtin Chat',
+        workspace: { type: 'system' }
+      })
+      expect(() =>
+        agentSessionService.updateLocalModel(builtinSession.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Only local agent sessions/)
+
+      // Disable local binding -> updateLocalModel must reject.
+      agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: false, args: [], env: {} })
+      expect(() =>
+        agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Local agent is disabled/)
+
+      // Missing / background sessions reject with NOT_FOUND.
+      expect(() => agentSessionService.updateLocalModel('missing-session', { kind: 'native', modelId: 'x' })).toThrow(
+        /not found/i
+      )
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('preserves updatedAt when update patches only model on a built-in session', async () => {
+    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a1' })
+    await dbh.db.insert(userModelTable).values({
+      id: 'anthropic::claude-sonnet-4-5',
+      providerId: 'anthropic',
+      modelId: 'claude-sonnet-4-5',
+      name: 'Claude Sonnet 4.5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a1'
+    })
+    await dbh.db.insert(agentTable).values({
+      id: 'builtin-preserve',
+      type: 'claude-code',
+      name: 'Builtin Preserve',
+      instructions: '',
+      model: null,
+      orderKey: 'c3'
+    })
+    const session = agentSessionService.create({
+      agentId: 'builtin-preserve',
+      name: 'Model Only Preservation',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 555_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updated = agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+    expect(updated.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+    const cleared = agentSessionService.update(session.id, { model: null })
+    expect(cleared.model).toBeNull()
+    expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
   })
 })
