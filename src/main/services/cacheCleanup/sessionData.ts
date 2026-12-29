@@ -28,6 +28,7 @@ import {
   toSizeSnapshot
 } from './shared'
 import { clearToolchainDownloadCaches, measureToolchainDownloadCaches } from './toolchainDownloads'
+import { protectCleanup, withCleanupReservation } from './workspaceProtection'
 
 const logger = loggerService.withContext('CacheCleanup')
 
@@ -102,7 +103,7 @@ function clearSessionNormalCache(ses: Session, item: string): Promise<CleanupSte
   ])
 }
 
-export async function inspectNormalCache(): Promise<CacheCleanupSizeSnapshot> {
+export async function inspectNormalCache(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
   const paths = getCleanupPaths()
   const agentBrowser = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
   const { partitions, issues } = await inspectAdditionalPartitions()
@@ -119,24 +120,39 @@ export async function inspectNormalCache(): Promise<CacheCleanupSizeSnapshot> {
   ]
 
   const diskTargets = sessions.flatMap(({ item, root }) =>
-    root ? NORMAL_CACHE_RELATIVE_PATHS.map((relativePath) => ({ item, path: path.join(root, relativePath) })) : []
+    root
+      ? NORMAL_CACHE_RELATIVE_PATHS.map((relativePath) => ({
+          item,
+          path: path.join(root, relativePath),
+          ...(excludedPaths ? { excludedPaths } : {})
+        }))
+      : []
   )
-  diskTargets.push({ item: 'trace', path: paths.trace }, { item: 'legacy_trace', path: paths.legacyTrace })
+  diskTargets.push(
+    { item: 'trace', path: paths.trace, ...(excludedPaths ? { excludedPaths } : {}) },
+    { item: 'legacy_trace', path: paths.legacyTrace, ...(excludedPaths ? { excludedPaths } : {}) }
+  )
 
   const measurements = await Promise.all([
     ...sessions.map(({ item, value }) => measureSessionCache(value, item)),
     measurePaths(diskTargets),
-    measureToolchainDownloadCaches()
+    measureToolchainDownloadCaches(excludedPaths)
   ])
   return toSizeSnapshot(mergeMeasurements([...measurements, { bytes: 0, issues }]), 'estimated')
 }
 
-export async function inspectSiteData(): Promise<CacheCleanupSizeSnapshot> {
+export async function inspectSiteData(excludedPaths?: ReadonlySet<string>): Promise<CacheCleanupSizeSnapshot> {
   const paths = getCleanupPaths()
+  const baseExcluded = excludedPaths ? [...excludedPaths] : []
+  const withExcluded = (extra?: readonly string[]): ReadonlySet<string> | undefined => {
+    const merged = [...baseExcluded, ...(extra ?? [])]
+    return merged.length > 0 ? new Set(merged) : undefined
+  }
   const targets: Array<{ item: string; path: string; excludedPaths?: ReadonlySet<string> }> = COOKIE_RELATIVE_PATHS.map(
     (relativePath) => ({
       item: 'default_session_cookies',
-      path: path.join(paths.defaultSession, relativePath)
+      path: path.join(paths.defaultSession, relativePath),
+      excludedPaths: withExcluded()
     })
   )
 
@@ -147,16 +163,20 @@ export async function inspectSiteData(): Promise<CacheCleanupSizeSnapshot> {
   ]
   for (const root of siteRoots) {
     targets.push(
-      ...COOKIE_RELATIVE_PATHS.map((relativePath) => ({ item: 'site_cookies', path: path.join(root, relativePath) })),
-      { item: 'site_local_storage', path: path.join(root, 'Local Storage') },
-      { item: 'site_indexeddb', path: path.join(root, 'IndexedDB') },
-      { item: 'site_file_system', path: path.join(root, 'File System') },
+      ...COOKIE_RELATIVE_PATHS.map((relativePath) => ({
+        item: 'site_cookies',
+        path: path.join(root, relativePath),
+        excludedPaths: withExcluded()
+      })),
+      { item: 'site_local_storage', path: path.join(root, 'Local Storage'), excludedPaths: withExcluded() },
+      { item: 'site_indexeddb', path: path.join(root, 'IndexedDB'), excludedPaths: withExcluded() },
+      { item: 'site_file_system', path: path.join(root, 'File System'), excludedPaths: withExcluded() },
       {
         item: 'site_service_workers',
         path: path.join(root, 'Service Worker'),
-        excludedPaths: new Set([path.resolve(root, 'Service Worker', 'CacheStorage')])
+        excludedPaths: withExcluded([path.resolve(root, 'Service Worker', 'CacheStorage')])
       },
-      { item: 'site_websql', path: path.join(root, 'databases') }
+      { item: 'site_websql', path: path.join(root, 'databases'), excludedPaths: withExcluded() }
     )
   }
 
@@ -168,34 +188,41 @@ export async function inspectSiteData(): Promise<CacheCleanupSizeSnapshot> {
 export async function clearNormalCache(): Promise<CacheCleanupGroupResult> {
   const paths = getCleanupPaths()
   const { partitions, issues } = await inspectAdditionalPartitions()
-  const [
-    defaultSessionSteps,
-    webviewSessionSteps,
-    previewSessionSteps,
-    agentBrowserStep,
-    traceStep,
-    legacyTraceStep,
-    toolchainSteps,
-    additionalPartitionSteps
-  ] = await Promise.all([
-    clearSessionNormalCache(session.defaultSession, 'default_session'),
-    clearSessionNormalCache(session.fromPartition('persist:webview'), 'webview_session'),
-    clearSessionNormalCache(session.fromPartition(HTML_ARTIFACT_PREVIEW_PARTITION), 'html_artifact_preview_session'),
-    captureStep('agent_browser_session', () => application.get('BrowserSessionService').clearData('cache')),
-    captureStep('trace', () => application.get('TraceStorageService').cleanLocalData()),
+  const [sessionSteps, traceStep, legacyTraceStep, toolchainSteps] = await Promise.all([
+    withCleanupReservation<CleanupStepResult[]>(
+      [
+        path.join(paths.defaultSession, 'Cache'),
+        ...NORMAL_CACHE_RELATIVE_PATHS.map((p) => path.join(paths.defaultSession, p)),
+        application.getPath('app.session.partitions')
+      ],
+      async () => {
+        const [normal, webview, preview, agent, additional] = await Promise.all([
+          clearSessionNormalCache(session.defaultSession, 'default_session'),
+          clearSessionNormalCache(session.fromPartition('persist:webview'), 'webview_session'),
+          clearSessionNormalCache(
+            session.fromPartition(HTML_ARTIFACT_PREVIEW_PARTITION),
+            'html_artifact_preview_session'
+          ),
+          captureStep('agent_browser_session', () => application.get('BrowserSessionService').clearData('cache')),
+          Promise.all(partitions.map(({ name }) => clearSessionNormalCache(session.fromPartition(name), name)))
+        ])
+
+        return [...normal, ...webview, ...preview, agent, ...additional.flat()]
+      },
+      [{ state: 'skipped' }]
+    ),
+    protectCleanup(paths.trace, () =>
+      captureStep('trace', () => application.get('TraceStorageService').cleanLocalData())
+    ),
     removeCleanupTarget({ item: 'legacy_trace', path: paths.legacyTrace, kind: 'directory' }),
-    clearToolchainDownloadCaches(),
-    Promise.all(partitions.map(({ name }) => clearSessionNormalCache(session.fromPartition(name), name)))
+    clearToolchainDownloadCaches()
   ])
   return resultFromSteps('normal_cache', [
-    ...defaultSessionSteps,
-    ...webviewSessionSteps,
-    ...previewSessionSteps,
-    agentBrowserStep,
+    ...sessionSteps,
     traceStep,
     legacyTraceStep,
     ...toolchainSteps,
-    ...additionalPartitionSteps.flat(),
+
     ...issues.map((): CleanupStepResult => ({ state: 'skipped' }))
   ])
 }
@@ -207,18 +234,26 @@ export async function clearSiteData(): Promise<CacheCleanupGroupResult> {
     HTML_ARTIFACT_PREVIEW_PARTITION,
     ...partitions.filter(({ name }) => isMiniAppPartition(name)).map(({ name }) => name)
   ]
-  const steps = await Promise.all([
-    captureStep('default_session_cookies', () =>
-      session.defaultSession.clearData({ dataTypes: ['cookies'], avoidClosingConnections: true })
-    ),
-    ...sitePartitions.map((name) =>
-      captureStep(name, () =>
-        session.fromPartition(name).clearData({
-          dataTypes: ['cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL']
-        })
-      )
-    )
-  ])
+  const steps = await withCleanupReservation<CleanupStepResult[]>(
+    [
+      ...COOKIE_RELATIVE_PATHS.map((p) => path.join(application.getPath('app.session'), p)),
+      application.getPath('app.session.partitions')
+    ],
+    () =>
+      Promise.all([
+        captureStep('default_session_cookies', () =>
+          session.defaultSession.clearData({ dataTypes: ['cookies'], avoidClosingConnections: true })
+        ),
+        ...sitePartitions.map((name) =>
+          captureStep(name, () =>
+            session.fromPartition(name).clearData({
+              dataTypes: ['cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL']
+            })
+          )
+        )
+      ]),
+    [{ state: 'skipped' }]
+  )
   steps.push(...issues.map((): CleanupStepResult => ({ state: 'skipped' })))
   return resultFromSteps('site_data', steps)
 }

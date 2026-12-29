@@ -18,9 +18,11 @@ function collectToolchainDownloadTargets() {
   return collectOwnedTargets(targets)
 }
 
-export async function measureToolchainDownloadCaches(): Promise<SizeMeasurement> {
+export async function measureToolchainDownloadCaches(excludedPaths?: ReadonlySet<string>): Promise<SizeMeasurement> {
   const { targets, issues } = await collectToolchainDownloadTargets()
-  const measurement = await measurePaths(targets)
+  const measurement = await measurePaths(
+    targets.map((target) => ({ ...target, ...(excludedPaths ? { excludedPaths } : {}) }))
+  )
   return { bytes: measurement.bytes, issues: [...issues, ...measurement.issues] }
 }
 

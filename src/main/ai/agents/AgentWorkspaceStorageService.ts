@@ -187,11 +187,17 @@ export class AgentWorkspaceStorageService extends BaseService {
     paths: readonly string[]
     overlaps: (candidate: string) => boolean
     contains: (candidate: string) => boolean
+    blocksAncestorRegistration: boolean
   }>()
 
   assertWorkspacePathRegistrable(workspacePath: string): void {
     const trimmed = workspacePath.trim()
-    if ([...this.reservations].some((reservation) => reservation.contains(trimmed))) {
+    if (
+      [...this.reservations].some(
+        (reservation) =>
+          reservation.contains(trimmed) || (reservation.blocksAncestorRegistration && reservation.overlaps(trimmed))
+      )
+    ) {
       throw new Error('Workspace storage is in use; retry after the operation completes')
     }
     if (trimmed && path.isAbsolute(trimmed)) {
@@ -249,6 +255,39 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
+  /** True when any in-flight provisioning, rollback, release, or cleanup holds an overlapping reservation. */
+  hasOverlappingReservation(targetPath: string): boolean {
+    return [...this.reservations].some((reservation) => reservation.overlaps(targetPath))
+  }
+
+  private beginReclaim(contains: (cwd: string) => boolean) {
+    const done = Promise.withResolvers<void>()
+    this.reclaiming.set(contains, done.promise)
+    return () => {
+      this.reclaiming.delete(contains)
+      done.resolve()
+    }
+  }
+
+  /** Block new leases until removal finishes and recheck observed terminal moves before dispatch. */
+  reserveRemovalPath(targetPath: string) {
+    const target = resolvePathVariantsSafe(targetPath)
+    const contains = (cwd: string) => {
+      const location = resolvePathVariantsSafe(cwd)
+      return !location.canonical || containsResolvedPath(target, location)
+    }
+    if (!target.canonical || this.inUse(contains)) throw new Error('Workspace storage is in use')
+    const release = this.reserveEnvironmentPath(targetPath)
+    const finish = this.beginReclaim(contains)
+    return Object.assign(
+      () => {
+        finish()
+        release()
+      },
+      { isCurrent: () => !this.inUse(contains) }
+    )
+  }
+
   /** Protects an environment during provisioning, rollback or release. */
   reserveEnvironmentPath(envPath: string): () => void {
     if ([...this.reservations].some((reservation) => reservation.overlaps(envPath))) {
@@ -262,7 +301,8 @@ export class AgentWorkspaceStorageService extends BaseService {
         const target = resolvePathVariantsSafe(candidate)
         return containsResolvedPath(reserved, target) || containsResolvedPath(target, reserved)
       },
-      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate))
+      contains: (candidate: string) => containsResolvedPath(reserved, resolvePathVariantsSafe(candidate)),
+      blocksAncestorRegistration: true
     }
     this.reservations.add(reservation)
     let released = false
@@ -348,7 +388,7 @@ export class AgentWorkspaceStorageService extends BaseService {
       [...this.reservations].some((reservation) => paths.some(reservation.overlaps) || reservation.paths.some(overlaps))
     )
       return 'in-use'
-    const reservation = { paths, overlaps, contains }
+    const reservation = { paths, overlaps, contains, blocksAncestorRegistration: false }
     this.reservations.add(reservation)
     return Object.assign(
       () => {
@@ -519,9 +559,8 @@ export class AgentWorkspaceStorageService extends BaseService {
     const paths = this.workspaceStoragePaths(workspacePath)
     const release = this.reserveWorkspaceStorage(paths)
     if (typeof release !== 'function') return []
-    const done = Promise.withResolvers<void>()
     const { contains } = release
-    this.reclaiming.set(contains, done.promise)
+    const finish = this.beginReclaim(contains)
     try {
       if (this.inUse(contains)) return []
       const artifacts: string[] = []
@@ -543,9 +582,8 @@ export class AgentWorkspaceStorageService extends BaseService {
       await this.purge({ id: path.basename(workspacePath), path: workspacePath })
       return artifacts
     } finally {
-      this.reclaiming.delete(contains)
+      finish()
       release()
-      done.resolve()
     }
   }
 
