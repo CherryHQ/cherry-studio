@@ -999,7 +999,15 @@ function buildAgentOptions(
       boundedBudgetTokens
     )
   }
-  const adjustedMaxOutputTokens = adjustMaxOutputTokensForReasoning(requestedMaxOutputTokens, endpointType, {
+  // Subtract the bounded thinking budget from the capped total, not the raw
+  // requested total: the Anthropic adapter re-adds thinking onto the remainder,
+  // so a requested total above the ceiling would otherwise serialize above the
+  // ceiling even though the remainder alone is clamped below (#26372).
+  // `requestedMaxOutputTokens` is already clamped by
+  // `resolveRequestedMaxOutputTokens`; capping here keeps the invariant local.
+  const cappedMaxOutputTokens =
+    requestedMaxOutputTokens !== undefined ? Math.min(requestedMaxOutputTokens, outputCeiling) : undefined
+  const adjustedMaxOutputTokens = adjustMaxOutputTokensForReasoning(cappedMaxOutputTokens, endpointType, {
     budgetTokens: boundedBudgetTokens
   })
   // Defense in depth: `requestedMaxOutputTokens` is already clamped, but the

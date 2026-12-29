@@ -21,7 +21,7 @@ Every layer trusted its input: the assistant editor allowed up to `Number.MAX_SA
 - [`errorCategory`](../../../../src/shared/utils/errorCategory.ts) classifies 422 as `bad_request`, so a rejected request body surfaces provider detail with the provider-settings recovery action instead of `unknown`.
 - [`assistant`](../../../../src/shared/data/types/assistant.ts) caps `AssistantSettingsSchema.maxTokens` at the wire maximum; the assistant edit dialog spinner max drops from `Number.MAX_SAFE_INTEGER` to the same constant.
 
-Related: the [OpenRouter insufficient-credit note](2026-12-03-openrouter-insufficient-credit-max-tokens.md) owns the 402 affordable-budget retry and quota diagnosis in the same files; this note owns the orthogonal wire-format/model-ceiling clamp and 422 repair.
+Related: the [OpenRouter insufficient-credit note](../../archived/bug-fix/2026-12-03-openrouter-insufficient-credit-max-tokens.md) owns the 402 affordable-budget retry and quota diagnosis in the same files; this note owns the orthogonal wire-format/model-ceiling clamp and 422 repair.
 
 ## Alternatives considered
 

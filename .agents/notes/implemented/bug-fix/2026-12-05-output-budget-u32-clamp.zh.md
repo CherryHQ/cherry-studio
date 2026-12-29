@@ -21,7 +21,7 @@ Status: implemented
 - [`errorCategory`](../../../../src/shared/utils/errorCategory.ts) 把 422 归为 `bad_request`，被拒绝的请求体带着供应商原文与供应商设置恢复入口展示，不再落入 `unknown`。
 - [`assistant`](../../../../src/shared/data/types/assistant.ts) 把 `AssistantSettingsSchema.maxTokens` 上限钉到线路最大值；助手编辑对话框的数字输入 max 从 `Number.MAX_SAFE_INTEGER` 改为同一常量。
 
-相关：[OpenRouter 剩余额度 note](2026-12-03-openrouter-insufficient-credit-max-tokens.md) 拥有同一批文件中的 402 可负担额度重试与 quota 诊断；本 note 拥有正交的线路格式/模型上限裁剪与 422 修复。
+相关：[OpenRouter 剩余额度 note](../../archived/bug-fix/2026-12-03-openrouter-insufficient-credit-max-tokens.md) 拥有同一批文件中的 402 可负担额度重试与 quota 诊断；本 note 拥有正交的线路格式/模型上限裁剪与 422 修复。
 
 ## Alternatives considered
 
