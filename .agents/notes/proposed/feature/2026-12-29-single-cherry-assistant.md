@@ -21,7 +21,8 @@ The product direction is one Cherry Assistant that also handles feedback and tro
 | Feedback entry | `ai.agent.support_session.create` calls `ensureBuiltinAgentTx`, which restores or creates Support. |
 | Selection action and Skill try-out | `ai.agent.assistant_session.create` and `ai.agent.skill_session.create` call the same method for the Assistant. If the only Assistant is archived, it inserts a second one instead of restoring the first. |
 | Deletion | Lists, menus and the resource library hide or refuse it through `isProtectedBuiltinAgentRole`. The archive and delete commands in the main process have no role check. |
-| Marketplace | Agent templates open a creation wizard. No built-in Agent is listed. |
+| Marketplace | Agent templates open a creation wizard. No built-in Agent is listed. The card and the detail header both draw avatars with `EmojiIcon`, which prints a Cherry avatar value as plain text. |
+| No Agent left | With no session open, the Work page shows its existing selection page: an empty main area above a composer that cannot send. "No agents yet" and **New Agent** appear only after opening the Agent picker. |
 
 `isProtectedBuiltinAgentRole` answers more than "can this be deleted". It also selects the Agents that receive a default model (`OnboardingPage.tsx`, `defaultModelAdoption.ts`), denies self-configuration (`agentConfigTool.ts`, `builtinAgentCapabilities.ts`) and marks Agents read-only for collaboration (`agentCollaboration.ts`).
 
@@ -112,6 +113,10 @@ If a restore fails, the archive stays as it was and no replacement is created. O
 
 Deleting Support removes its only way back except the Recycle Bin. Its confirmation says so.
 
+Permanently deleting Support keeps its data directory, as today. The directory has the fixed name `cherry-support`, and the orphan sweep only considers directories named by UUID. Its memory files therefore stay on the user's computer. This Spec does not change that.
+
+Deletion makes it possible to have no Agent at all. If no session is open, the Work page then shows "No agents yet" with **Add from marketplace** and **New Agent** in place of the selection page, which has nothing to choose from. A session kept after its Agent was deleted stays readable and keeps the Agent picker it has today.
+
 ## Falsifiable assumptions and revisit conditions
 
 - The Assistant can handle feedback with the skills and tools it already has. If feedback conversations started with the Assistant fail to reach a reviewed report where Support succeeded, revisit its instructions before release.
@@ -142,16 +147,17 @@ Names below are provisional. Behavior is not.
 2. **Session commands.** A feedback command chooses the Agent and creates the session in one write transaction. The Assistant and Skill commands require an active Assistant. All three return a typed "Assistant missing" error. Doctor keeps its own ensure path.
 3. **Add back.** A new command returns the Agent ID and whether it was `existing`, `restored` or `created`. It runs under a lock for the role and checks again inside the write transaction. Every restore of a built-in Agent makes the same check for an active row.
 4. **Deletion.** Add a separate predicate with an explicit entry for each role, defaulting to not deletable. Only the deletion checks switch to it: `useAgentRemoval.ts`, `AgentResourceList.tsx`, `Sessions.tsx`, `MinimalAgentList.tsx`, `ResourceCardMenu.tsx` and `useResourceCatalogController.ts`. Deleting uses the existing archive and permanent-delete flows and their confirmations.
-5. **Marketplace.** Pin one built-in Cherry Assistant entry among the Agents, shown as **Add** or **Added**. One click runs the add-back command without the creation wizard. Template cards use `EmojiIcon`, which cannot draw Cherry avatars, so this entry uses the existing `AvatarGlyph`.
+5. **Marketplace.** Pin one built-in Cherry Assistant entry among the Agents, shown as **Add** or **Added**. One click runs the add-back command without the creation wizard. The default avatar is a Cherry preset, so the card in the list and the header of the detail view must both be able to draw one. Use the existing `AvatarGlyph` in both places. It still draws the emoji avatars of the other templates.
 6. **Avatar.** The default becomes the existing preset `cherry-ip:cloud` ("Cloud Puff") in the default cherry color. No new artwork is needed. Support and the default Chat assistant keep their avatars.
-7. **Copy, documentation and tests.** See below.
+7. **Page without Agents.** When no Agent can be selected and no session is open, `AgentPage.tsx` shows the empty state described above. **Add from marketplace** opens the marketplace on its Agents, where Cherry Assistant is pinned. **New Agent** opens the existing creation dialog. The selection page stays as it is when there are Agents to choose from.
+8. **Copy, documentation and tests.** See below.
 
 ### Copy, documentation and tests
 
 - The feedback error (`settings.about.feedback.agent_error`) and the diagnostic-ready message (`agent.builtin.cherry_support.diagnostics.prepared`) name Cherry Support although the Assistant may be the one answering. Make both neutral in every locale. The shared feedback skill also refers to the current Support conversation. Text shown only on Support stays.
 - Update `docs/website/content/question-contact/ask.md`, `docs/website/content/advanced-basic/agent.md` and their English versions, and the lifecycle, tool approval and app-state references.
 - The [selection Agent window note](../../implemented/feature/2026-10-27-selection-agent-window.md) says the session route recreates a deleted Assistant. The implementing change records that this part is superseded.
-- `composerPlaceholderLocalization.test.ts` expects Support in a fresh profile and must change. Seeder, session command, feedback, selection, Skill launcher, Agent list and marketplace tests are also affected.
+- `composerPlaceholderLocalization.test.ts` expects Support in a fresh profile and must change. Seeder, session command, feedback, selection, Skill launcher, Agent page, Agent list and marketplace tests are also affected.
 
 ### Delivery
 
@@ -159,7 +165,7 @@ Names below are provisional. Behavior is not.
 | --- | --- | --- |
 | 1 | Main process: no revival, add back, one active row, entry selection. Includes the prompt in the three callers and the neutral copy, so that no release shows an unhandled error or the wrong name. | AC4 for the Assistant, AC5 to AC9, AC14 to AC16 |
 | 2 | Marketplace entry, new avatar and its migration | AC10, AC13 |
-| 3 | Deletion in the UI | AC11, AC12 |
+| 3 | Deletion in the UI and the page without Agents | AC11, AC12, AC18 |
 | 4 | New profiles stop receiving Support, with end-to-end tests and user documentation | AC1 to AC3, AC4 for Support, AC17 |
 
 The way back ships before deletion, and Support stops being seeded only after the Assistant can take over feedback.
@@ -199,7 +205,7 @@ A downgrade is safe for data. An older version may recreate Support when feedbac
 - AC7 — Adding back an archived Assistant keeps its ID and settings and restores the sessions archived with it and its schedules under the existing restore rules. (verification: unit)
 - AC8 — Adding back when no row exists creates one Assistant with current defaults and one session, whether it came from the marketplace or a prompt. Concurrent requests leave exactly one active Assistant. (verification: unit)
 - AC9 — Restoring an archived Assistant while another is active is refused with an explanation, and the archive is unchanged. (verification: unit)
-- AC10 — The marketplace shows Cherry Assistant with its avatar as Add or Added. Add needs one click and no wizard. Cherry Support is not listed. (verification: renderer)
+- AC10 — The marketplace shows Cherry Assistant as Add or Added, and draws its Cherry avatar in both the list and the detail view. Templates with emoji avatars look as before. Add needs one click and no wizard. Cherry Support is not listed. (verification: renderer)
 - AC11 — Assistant and Support can be archived and permanently deleted wherever other Agents can. Doctor and any role not listed as deletable cannot. Support's confirmation says the marketplace cannot add it back. (verification: renderer)
 - AC12 — Default-model assignment, denial of self-configuration and read-only collaboration are unchanged for every built-in role. (verification: unit)
 - AC13 — The avatar migration changes only untouched red sprouts on Cherry Assistant, including archived ones. Other avatars, uploaded images, Support and the Chat assistant are unchanged, and a sprout chosen afterward survives a restart. (verification: unit)
@@ -207,15 +213,15 @@ A downgrade is safe for data. An older version may recreate Support when feedbac
 - AC15 — An existing Support keeps its sealed environment, sandbox, shell approval and headless denials. (verification: unit)
 - AC16 — In every locale, messages shared by both Agents do not name Cherry Support. (verification: renderer)
 - AC17 — The user documentation in both languages describes one Cherry Assistant, how to delete it and how to add it back. (verification: docs gate)
+- AC18 — With no Agent left and no session open, the Work page shows "No agents yet" with Add from marketplace and New Agent. They open the marketplace's Agents and the existing creation dialog, and adding an Agent either way ends this state. A session kept from a deleted Agent stays readable. (verification: Electron)
 
 ## Risks
 
 - Feedback from new users runs without a shell sandbox and alongside user-installed skills. Approval of recognized submission commands and report review remain, but neither detects a submission hidden in a script. An Assistant sandbox would close this gap and needs its own Spec.
-- Users may delete the Assistant and not know where it went. The three entries and the marketplace all lead back to it.
+- Users may delete the Assistant and not know where it went. The three entries, the marketplace and the page without Agents all lead back to it.
 - The English name of the default Chat assistant is also "Cherry Assistant". The marketplace entry must be clearly an Agent.
 - The deletable check could drift from the protected check. An exhaustive entry per role makes a missing decision a type error.
 
-### Open questions
+### Open question
 
-1. **App tools in channels.** Support exposes five app tools in channel sessions and the Assistant exposes none, so new users would lose them. In practice little is lost. Channel turns are headless: `diagnose` and `apply_setting` need an approval nobody can give unless the user has enabled Full Access or Auto Approve, `prepare_diagnostic_report` is denied, and `navigate` only returns an in-app link. Recommendation: enable only `product_info`, which is read-only and works there. AC14 assumes this answer. Enabling all five would let a remote chat member reach settings and diagnostics of an Agent with a wider environment.
-2. **Support's local memory.** Support's data directory has a fixed name, and the orphan sweep only covers directories named by UUID. After permanent deletion its memory files would stay on disk. Recommendation: remove the directory on permanent deletion, as users would expect. This is not yet a requirement.
+**App tools in channels.** Support exposes five app tools in channel sessions and the Assistant exposes none, so new users would lose them. In practice little is lost. Channel turns are headless: `diagnose` and `apply_setting` need an approval nobody can give unless the user has enabled Full Access or Auto Approve, `prepare_diagnostic_report` is denied, and `navigate` only returns an in-app link. Recommendation: enable only `product_info`, which is read-only and works there. AC14 assumes this answer. Enabling all five would let a remote chat member reach settings and diagnostics of an Agent with a wider environment.

@@ -21,7 +21,8 @@ Status: proposed
 | 反馈入口 | `ai.agent.support_session.create` 调用 `ensureBuiltinAgentTx`，恢复或新建 Support。 |
 | 划词操作和技能试用 | `ai.agent.assistant_session.create` 和 `ai.agent.skill_session.create` 对 Assistant 调用同一个方法。如果唯一的 Assistant 已归档，它会插入第二个，而不是恢复原来那个。 |
 | 删除 | 列表、菜单和资源库通过 `isProtectedBuiltinAgentRole` 隐藏或拒绝删除。主进程的归档和删除命令不检查角色。 |
-| 市场 | 智能体模板会打开创建向导。没有上架任何内置智能体。 |
+| 市场 | 智能体模板会打开创建向导。没有上架任何内置智能体。列表卡片和详情页头部都用 `EmojiIcon` 画头像，遇到 Cherry 头像的值会直接显示成文字。 |
+| 没有任何智能体 | 如果也没有打开的会话，工作页会显示现有的选择页：主区域是空的，下方的输入框不能发送。“暂无智能体”和**新建智能体**要点开智能体选择器才看得到。 |
 
 `isProtectedBuiltinAgentRole` 管的不只是“能不能删”。它还决定哪些智能体会被分配默认模型（`OnboardingPage.tsx`、`defaultModelAdoption.ts`），禁止智能体修改自己的配置（`agentConfigTool.ts`、`builtinAgentCapabilities.ts`），并在协作中把智能体标为只读（`agentCollaboration.ts`）。
 
@@ -112,6 +113,10 @@ Status: proposed
 
 删除 Support 之后，只能从回收站恢复。删除确认里要写明这一点。
 
+永久删除 Support 时，它的数据目录会保留，和现在一样。这个目录使用固定名称 `cherry-support`，而孤立目录清理只处理以 UUID 命名的目录，所以它的记忆文件仍会留在用户的电脑上。本 Spec 不改变这一点。
+
+放开删除之后，用户可能一个智能体都没有。这时如果没有打开的会话，工作页会显示“还没有智能体”，并提供**从市场添加**和**新建智能体**，代替选择页，因为那里已经没有可选的智能体。智能体被删除后保留下来的会话仍然可以阅读，智能体选择器和现在一样。
+
 ## 可证伪假设与重审条件
 
 - Assistant 用现有的技能和工具就能处理反馈。如果在 Support 能走到报告审阅的场景里，由 Assistant 开始的反馈对话却走不到，发布前要重新检查它的指令。
@@ -142,16 +147,17 @@ Status: proposed
 2. **会话命令。** 反馈命令在同一个写事务里选择智能体并创建会话。Assistant 和技能命令要求有使用中的 Assistant。三者都返回带类型的“Assistant 不存在”错误。Doctor 保留自己的按需创建路径。
 3. **加回。** 新命令返回智能体 ID，以及结果是 `existing`、`restored` 还是 `created`。它在该角色的锁内执行，并在写事务里再检查一次。恢复任何内置智能体时，都同样检查是否已有使用中的行。
 4. **删除。** 新增一个独立的判断，逐个角色明确列出，默认不可删除。只有负责删除的检查改用它：`useAgentRemoval.ts`、`AgentResourceList.tsx`、`Sessions.tsx`、`MinimalAgentList.tsx`、`ResourceCardMenu.tsx` 和 `useResourceCatalogController.ts`。删除沿用现有的归档、永久删除流程和确认框。
-5. **市场。** 在智能体里置顶一个内置的 Cherry Assistant 条目，显示为**添加**或**已添加**。点一下就执行加回命令，不经过创建向导。模板卡片使用的 `EmojiIcon` 画不出 Cherry 头像，所以这个条目使用现有的 `AvatarGlyph`。
+5. **市场。** 在智能体里置顶一个内置的 Cherry Assistant 条目，显示为**添加**或**已添加**。点一下就执行加回命令，不经过创建向导。默认头像是 Cherry 预设头像，所以列表里的卡片和详情页头部都必须能画出它。两处都改用现有的 `AvatarGlyph`，其他模板的 emoji 头像它也照常能画。
 6. **头像。** 默认头像改为现有预设 `cherry-ip:cloud`（“云朵精灵”），使用默认的樱桃红。不需要新素材。Support 和聊天默认助手的头像不变。
-7. **文案、文档和测试。** 见下文。
+7. **没有智能体时的页面。** 没有可选的智能体、也没有打开的会话时，`AgentPage.tsx` 显示上文所述的空状态。**从市场添加**打开市场的智能体列表，Cherry Assistant 在那里置顶。**新建智能体**打开现有的创建对话框。有智能体可选时，选择页保持不变。
+8. **文案、文档和测试。** 见下文。
 
 ### 文案、文档和测试
 
 - 反馈出错提示（`settings.about.feedback.agent_error`）和诊断就绪提示（`agent.builtin.cherry_support.diagnostics.prepared`）写的是 Cherry Support，而实际回应的可能是 Assistant。把两者在所有语言里都改成中性说法。共用的反馈技能里也提到了当前的 Support 对话。只在 Support 上显示的文字保留。
 - 更新 `docs/website/content/question-contact/ask.md`、`docs/website/content/advanced-basic/agent.md` 及其英文版，以及生命周期、工具审批和 app-state 参考文档。
 - [划词智能体窗口 note](../../implemented/feature/2026-10-27-selection-agent-window.md) 写着会话路由会重建被删除的 Assistant。实现时要注明这部分已被取代。
-- `composerPlaceholderLocalization.test.ts` 要求新用户数据里有 Support，必须修改。初始化、会话命令、反馈、划词、技能启动、智能体列表和市场的测试也会受影响。
+- `composerPlaceholderLocalization.test.ts` 要求新用户数据里有 Support，必须修改。初始化、会话命令、反馈、划词、技能启动、智能体页面、智能体列表和市场的测试也会受影响。
 
 ### 交付顺序
 
@@ -159,7 +165,7 @@ Status: proposed
 | --- | --- | --- |
 | 1 | 主进程：不重建、加回、只允许一个使用中的行、入口选择。同时包含三个调用方的提示和中性文案，这样任何版本都不会出现未处理的错误或错误的名称。 | AC4（Assistant 部分）、AC5 至 AC9、AC14 至 AC16 |
 | 2 | 市场条目、新头像及其迁移 | AC10、AC13 |
-| 3 | 界面放开删除 | AC11、AC12 |
+| 3 | 界面放开删除，以及没有智能体时的页面 | AC11、AC12、AC18 |
 | 4 | 新用户数据不再创建 Support，并补端到端测试和用户文档 | AC1 至 AC3、AC4（Support 部分）、AC17 |
 
 先有加回的办法，再放开删除。Assistant 能接手反馈之后，才停止创建 Support。
@@ -199,7 +205,7 @@ Status: proposed
 - AC7 — 加回已归档的 Assistant 时，ID 和设置不变，随它归档的会话和它的定时任务按现有恢复规则恢复。 (verification: unit)
 - AC8 — 没有任何行时，加回会按当前默认值新建一个 Assistant 和一个会话，从市场添加或从提示加回都是如此。并发请求之后，使用中的 Assistant 恰好只有一个。 (verification: unit)
 - AC9 — 已有使用中的 Assistant 时，恢复另一个已归档的会被拒绝并说明原因，归档保持不变。 (verification: unit)
-- AC10 — 市场里显示 Cherry Assistant 及其头像，状态为“添加”或“已添加”。添加只需点一下，不经过向导。Cherry Support 不上架。 (verification: renderer)
+- AC10 — 市场里显示 Cherry Assistant，状态为“添加”或“已添加”，列表和详情里都能画出它的 Cherry 头像。使用 emoji 头像的模板外观不变。添加只需点一下，不经过向导。Cherry Support 不上架。 (verification: renderer)
 - AC11 — 凡是能归档和永久删除其他智能体的地方，也能对 Assistant 和 Support 这样做。Doctor 和任何没有列为可删除的角色都不行。删除 Support 的确认框写明不能从市场加回。 (verification: renderer)
 - AC12 — 对每个内置角色，默认模型分配、禁止自我配置和协作中的只读行为都不变。 (verification: unit)
 - AC13 — 头像迁移只改变 Cherry Assistant 上没改过的红色小芽，包括已归档的。其他头像、上传的图片、Support 和聊天助手都不变，迁移后再选的小芽在重启后仍然保留。 (verification: unit)
@@ -207,15 +213,15 @@ Status: proposed
 - AC15 — 已有的 Support 保持封闭环境、沙箱、Shell 审批和无人值守时的拒绝规则。 (verification: unit)
 - AC16 — 在所有语言里，两个智能体共用的提示都不写 Cherry Support。 (verification: renderer)
 - AC17 — 中英文用户文档都只介绍一个 Cherry Assistant，并说明如何删除和加回。 (verification: docs gate)
+- AC18 — 没有任何智能体、也没有打开的会话时，工作页显示“还没有智能体”，并提供“从市场添加”和“新建智能体”。两者分别打开市场的智能体列表和现有的创建对话框，用任一方式添加智能体后，这个状态就会结束。智能体被删除后保留下来的会话仍然可以阅读。 (verification: Electron)
 
 ## 风险
 
 - 新用户的反馈对话没有 Shell 沙箱，还会加载用户自装的技能。对已识别提交命令的审批和报告审阅仍然有效，但两者都发现不了藏在脚本里的提交。给 Assistant 加沙箱可以补上这个缺口，需要单独的 Spec。
-- 用户可能删掉 Assistant 之后不知道去哪里找。三个入口和市场都能把它加回来。
+- 用户可能删掉 Assistant 之后不知道去哪里找。三个入口、市场和没有智能体时的页面都能把它加回来。
 - 聊天默认助手的英文名也是“Cherry Assistant”。市场条目必须让人一眼看出它是智能体。
 - “可删除”判断和“受保护”判断以后可能不一致。要求每个角色都明确列出，漏掉时会直接报类型错误。
 
 ### 待定问题
 
-1. **渠道里的应用工具。** Support 在渠道会话里开放五个应用工具，Assistant 一个也没有，所以新用户会失去它们。实际损失很小。渠道里的对话无人值守：`diagnose` 和 `apply_setting` 需要审批，除非用户开启了完全访问或自动批准，否则没有人能批准；`prepare_diagnostic_report` 会被拒绝；`navigate` 只返回应用内链接。推荐只开放 `product_info`，它是只读的，在渠道里也能正常使用。AC14 按这个答案编写。如果五个全部开放，远程聊天里的人就能接触到设置和诊断，而 Assistant 的运行环境又更宽。
-2. **Support 的本地记忆。** Support 的数据目录使用固定名称，而孤立目录清理只处理以 UUID 命名的目录。永久删除之后，它的记忆文件仍会留在磁盘上。推荐在永久删除时一并移除该目录，这也符合用户的预期。目前还不是要求。
+**渠道里的应用工具。** Support 在渠道会话里开放五个应用工具，Assistant 一个也没有，所以新用户会失去它们。实际损失很小。渠道里的对话无人值守：`diagnose` 和 `apply_setting` 需要审批，除非用户开启了完全访问或自动批准，否则没有人能批准；`prepare_diagnostic_report` 会被拒绝；`navigate` 只返回应用内链接。推荐只开放 `product_info`，它是只读的，在渠道里也能正常使用。AC14 按这个答案编写。如果五个全部开放，远程聊天里的人就能接触到设置和诊断，而 Assistant 的运行环境又更宽。
