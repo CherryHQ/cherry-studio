@@ -584,6 +584,76 @@ class AgentSessionContextService {
     }
   }
 
+  /**
+   * Check whether a completed manual `/compact` anchor owned by another context appears strictly
+   * after `contextId`'s most recent turn on `branchHeadId` (without triggering sibling-divergence checks).
+   */
+  isContextRetiredByManualCompactionTx(
+    tx: DbOrTx,
+    sessionId: string,
+    branchHeadId: string,
+    contextId: string
+  ): boolean {
+    const pathRows: BranchPathRow[] = []
+    const visited = new Set<string>()
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    let sawManualCompaction = false
+    let contextSeenIdx = -1
+
+    while (startId && !visited.has(startId)) {
+      const chunk = this.readBranchPathChunkTx(tx, sessionId, startId, chunkSize)
+      if (chunk.length === 0) break
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          stopped = true
+          break
+        }
+        visited.add(row.id)
+        const idx = pathRows.length
+        pathRows.push(row)
+        if (row.stopHere === 0 && (row.contextId === contextId || row.inputContextId === contextId)) {
+          contextSeenIdx = idx
+          // No manual compaction above `contextId`'s latest turn -> cannot be retired.
+          if (!sawManualCompaction) return false
+          stopped = true
+          break
+        }
+        if (row.manualCompaction === 1) sawManualCompaction = true
+        if (row.stopHere !== 0 || row.parentId === null) {
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+      }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+
+    if (!sawManualCompaction) return false
+    const scanLimit = contextSeenIdx >= 0 ? contextSeenIdx : pathRows.length
+    for (let k = 0; k < scanLimit; k += 1) {
+      if (pathRows[k].manualCompaction !== 1) continue
+      const row = pathRows[k]
+      let ownerContextId: string | undefined =
+        row.compactionOwnerContextId ?? row.contextId ?? row.inputContextId ?? undefined
+      if (!ownerContextId) {
+        for (let j = k + 1; j < pathRows.length; j += 1) {
+          const candidate = pathRows[j].contextId ?? pathRows[j].inputContextId
+          if (candidate) {
+            ownerContextId = candidate
+            break
+          }
+        }
+      }
+      if (ownerContextId && ownerContextId !== contextId) return true
+    }
+    return false
+  }
+
   private contextHasAnyMessageTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
     const hit = tx
       .select({ id: messages.id })

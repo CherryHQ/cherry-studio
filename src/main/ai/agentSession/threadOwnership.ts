@@ -574,10 +574,10 @@ export function resolveBranchContextAllocationTx(
         detached
       }
     } else if (
-      (existing.status === 'pending' || view.kind === 'reserved_pending') &&
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
       matchesTargetRuntime(toHarnessContext(existing), target) &&
+      !agentSessionContextService.isContextRetiredByManualCompactionTx(tx, sessionId, view.settledHead, existing.id) &&
       (!options?.canReuse || options.canReuse(existing))
     ) {
       return { kind: 'reuse', context: existing }

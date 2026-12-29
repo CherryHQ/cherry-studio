@@ -744,7 +744,10 @@ describe('resolveTurnHandover', () => {
     })
 
     // 2. Switch to Claude and run Turn 2 (Claude is now the latest attributed backend on the branch).
-    const claudePending = prepareClaudeBranch('session-1', a1.id)
+    // Use the exact same configDir across both Claude allocations so identity matches (`null`) and only
+    // compaction retirement can force a fresh context.
+    const claudeConfigDir = ''
+    const claudePending = prepareClaudeBranch('session-1', claudeConfigDir, undefined, a1.id)
     const hClaude = contexts.activateContext(claudePending.id, claudePending.nativeThreadId!, {
       supersedeSession: false
     }).activated
@@ -765,6 +768,9 @@ describe('resolveTurnHandover', () => {
         data: { parts: [{ type: 'text', text: 'Claude reply 2' }] }
       }
     })
+
+    // Positive control: before Pi's standalone /compact, the exact same configDir + branch head reuses hClaude.
+    expect(prepareClaudeBranch('session-1', claudeConfigDir, undefined, a2.id).id).toBe(hClaude.id)
 
     // 3. Switch back to Pi and immediately invoke standalone /compact without sending a Pi reply.
     // The system compaction row has contextId = null and data.contextId = hPi.id, so Claude remains
@@ -793,12 +799,12 @@ describe('resolveTurnHandover', () => {
       }
     })
 
-    // 4. Switch back to Claude: preview, handover, AND branch context allocation must all resolve create_fresh (NOT reuse!).
+    // 4. Switch back to Claude: preview, allocation (with identical configDir!), AND handover must all resolve create_fresh.
     agentSessionService.update('session-1', { agentId: claude.id })
     const preview = await previewSessionTransition('session-1', standalonePiCompact.id)
     expect(preview).toMatchObject({ kind: 'full' })
 
-    const allocated = prepareClaudeBranch('session-1', standalonePiCompact.id)
+    const allocated = prepareClaudeBranch('session-1', claudeConfigDir, undefined, standalonePiCompact.id)
     expect(allocated.id).not.toBe(hClaude.id)
     expect(allocated.status).toBe('pending')
 
@@ -815,7 +821,7 @@ describe('resolveTurnHandover', () => {
         kind: 'claude-code',
         agentId: claude.id,
         agentUpdatedAt: claude.updatedAt,
-        claudeConfigDir: hClaude.runtimeMeta?.configDir ?? null
+        claudeConfigDir: null
       },
       admittedContextId: allocated.id
     })
