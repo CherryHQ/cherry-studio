@@ -5,6 +5,7 @@ import {
   catalogSchema,
   communityExtensionSchema,
   communityFieldsSchema,
+  communitySchemaBase,
   extensionId,
   extensionSchema,
   namespace,
@@ -16,17 +17,15 @@ import {
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
 
 // A range operator needs a numeric or wildcard operand. The CLI still applies full semver validation.
-const engineRangeOperand = { type: 'string', pattern: '^(?![\\s\\S]*[~^<>=](?![>=v\\s]*[0-9xX*]))' }
-const engineRangeSyntax = {
-  type: 'object',
-  properties: {
-    engines: {
-      type: 'object',
-      properties: {
-        sdk: engineRangeOperand,
-        cherry: engineRangeOperand
-      }
-    }
+function engineRangeSyntax(community: boolean) {
+  const operand = {
+    type: 'string',
+    pattern: '^(?![\\s\\S]*[~^<>=](?![>=v\\s]*[0-9xX*]))',
+    ...(!community && { not: { pattern: '(?:^|[\\s|~^<>=])v?\\d+\\.\\d+\\.\\d+\\.' } })
+  }
+  return {
+    type: 'object',
+    properties: { engines: { type: 'object', properties: { sdk: operand, cherry: operand } } }
   }
 }
 
@@ -37,7 +36,7 @@ export function generateSchemas(community = false): Map<string, string> {
     version: '1.0.0',
     extensions: {
       [namespace]: {
-        $schema: extensionId,
+        $schema: community ? `${communitySchemaBase}/extension.schema.json` : extensionId,
         engines: { sdk: '^1.0.0', cherry: community ? '>=2.3.0 <3' : '>=2.2.12 <3' },
         native: community ? { ui: nativeEntries.ui } : { server: nativeEntries.server },
         hostAccess: []
@@ -45,7 +44,8 @@ export function generateSchemas(community = false): Map<string, string> {
     }
   }
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
-  const generatedExtension = { ...(community ? communityExtensionSchema : extensionSchema), allOf: [engineRangeSyntax] }
+  const syntax = engineRangeSyntax(community)
+  const generatedExtension = { ...(community ? communityExtensionSchema : extensionSchema), allOf: [syntax] }
   const embedded = { ...generatedExtension }
   const fields = { ...(community ? communityFieldsSchema : officialFieldsSchema) }
   delete fields.$schema
@@ -65,7 +65,7 @@ export function generateSchemas(community = false): Map<string, string> {
     return new Map([
       [
         'community.schema.json',
-        JSON.stringify({ ...plugin, $id: `${schemaBase}/community.schema.json` }, null, 2) + '\n'
+        JSON.stringify({ ...plugin, $id: `${communitySchemaBase}/community.schema.json` }, null, 2) + '\n'
       ],
       ['examples/community.json', example]
     ])
@@ -76,7 +76,7 @@ export function generateSchemas(community = false): Map<string, string> {
     'catalog.schema.json': {
       ...catalogSchema,
       $id: `${schemaBase}/catalog.schema.json`,
-      allOf: [{ type: 'object', properties: { releases: { type: 'array', items: engineRangeSyntax } } }]
+      allOf: [{ type: 'object', properties: { releases: { type: 'array', items: syntax } } }]
     },
     'examples/minimal.json': sample
   }
@@ -85,6 +85,9 @@ export function generateSchemas(community = false): Map<string, string> {
   const github = readFileSync(resolve(__dirname, '../../plugins/github/plugin.json'))
   parseOfficialManifest(github)
   parseOfficialManifest(artifacts.get('examples/minimal.json')!)
-  artifacts.set('examples/github.json', github.toString('utf8'))
+  // The published example targets this schema snapshot. Released archives keep their original tag.
+  const example = JSON.parse(github.toString('utf8'))
+  example.extensions[namespace].$schema = extensionId
+  artifacts.set('examples/github.json', JSON.stringify(example, null, 2) + '\n')
   return artifacts
 }

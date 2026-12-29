@@ -8,7 +8,7 @@ import * as z from 'zod'
 
 import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
 import { type Catalog, catalogSchema, distributionRepo, type Release } from './contracts'
-import { isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
+import { isEngineRange, isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
 
 // Changing this pin requires a reviewed host release.
 export function pinnedCatalogKey() {
@@ -71,8 +71,8 @@ function checkCatalog(value: unknown) {
       release.tarballLength > maxTarballBytes ||
       !isReleaseVersion(version) ||
       !(pluginId in value.minimumSafeVersions) ||
-      !semver.validRange(engines.cherry) ||
-      !semver.validRange(engines.sdk) ||
+      !isEngineRange(engines.cherry) ||
+      !isEngineRange(engines.sdk) ||
       (release.channel === 'stable' && semver.prerelease(version))
     )
       throw new Error('Invalid release target')

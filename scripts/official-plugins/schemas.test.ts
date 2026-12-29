@@ -101,7 +101,7 @@ describe('generated plugin schemas', () => {
     }
   })
 
-  it.each(['^one.0.0', '>='])('rejects the malformed engine operand %s in generated schemas', (range) => {
+  it.each(['^one.0.0', '>=', '1.2.3.4'])('rejects the malformed engine operand %s in generated schemas', (range) => {
     const plugin = load('examples/minimal.json')
     const extension = plugin.extensions['com.cherryai.studio']
     for (const field of ['sdk', 'cherry']) {
@@ -139,7 +139,14 @@ describe('generated plugin schemas', () => {
     const plugin = load('plugin.schema.json')
     expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
     const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
-    expect(embedded.properties.$schema.const).toBe(load('extension.schema.json').$id)
+    const key = 'com.cherryai.studio'
+    const example = load('examples/minimal.json')
+    for (const tag of ['schema-v1.0.0', 'schema-v1.0.1', 'schema-v1.2.0', 'schema-v2.0.0']) {
+      const $schema = load('extension.schema.json').$id.replace(/schema-v[0-9.]+/, tag)
+      const extension = { ...example.extensions[key], $schema }
+      expect(validateExtension(extension)).toBe(tag.startsWith('schema-v1.'))
+      expect(validatePlugin({ ...example, extensions: { [key]: extension } })).toBe(tag.startsWith('schema-v1.'))
+    }
     expect([plugin.allOf[0].$schema, embedded.$schema]).toEqual([undefined, undefined])
   })
 
