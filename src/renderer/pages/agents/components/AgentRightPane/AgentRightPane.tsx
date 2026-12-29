@@ -99,6 +99,7 @@ import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSe
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
 import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessionContextUsage'
 import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
+import { useAgentSessionStats } from '@renderer/hooks/agent/useAgentSessionStats'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -125,6 +126,7 @@ import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/uti
 import { type MessagePartRows, messagePartEntries, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
+import { hasAgentSessionStats } from '@shared/ai/agentSessionStats'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -2438,7 +2440,13 @@ function AgentFlowRightPanel({
     tab?.toolCallId,
     active && !!meta.sessionId && !isShellFlow
   )
-  const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
+  const contextUsage = useAgentSessionContextUsage(
+    child?.view?.sessionId,
+    undefined,
+    active && !isShellFlow && meta.sessionId && tab?.toolCallId
+      ? { ownerSessionId: meta.sessionId, toolCallId: tab.toolCallId }
+      : undefined
+  )
   const flowParts = useAgentToolParts(
     active && !child?.view ? meta.sessionId : undefined,
     runtime.partsByMessageId,
@@ -3029,8 +3037,9 @@ function AgentDetailsContent() {
   const actions = useAgentRightPaneActions()
   const details = useAgentSessionDetails()
   const status = useAgentRightPaneStatus()
-  const { usage, percentage } = useAgentSessionContextUsage(sessionId, meta.model)
+  const { usage, percentage, status: contextUsageStatus } = useAgentSessionContextUsage(sessionId, meta.model)
   const cost = useAgentSessionCost(sessionId)
+  const sessionStats = useAgentSessionStats(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
@@ -3071,11 +3080,13 @@ function AgentDetailsContent() {
         onResumeMcpWatch={(subscriptionId) => void mcpActivity?.resumeWatch(subscriptionId)}
         onDeleteMcpWatch={(subscriptionId) => void mcpActivity?.deleteWatch(subscriptionId)}
         contextUsage={
-          usage?.used ? (
+          usage?.used || hasAgentSessionStats(sessionStats) || cost ? (
             <AgentContextUsageSummary
               cost={cost}
               usage={usage}
               percentage={percentage}
+              status={contextUsageStatus}
+              sessionStats={sessionStats}
               isCompacting={compaction.status === 'compacting'}
             />
           ) : null
