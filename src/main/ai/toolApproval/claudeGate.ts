@@ -5,6 +5,7 @@ import type { CanUseTool, PermissionResult } from '@anthropic-ai/claude-agent-sd
 
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { hostedApproval } from '@main/ai/mcp/hostedMount'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -91,7 +92,7 @@ type Grant = {
   recheck: () => ApprovalDecision | undefined
 }
 
-export function createClaudeGate(mounted: ReadonlySet<string>) {
+export function createClaudeGate(mounted: ReadonlySet<string>, session?: string) {
   // A hook may run without a callback. Keep only the last evaluation, live requests and unconsumed grants.
   let last: { key: string; decision: ApprovalDecision; server?: string; tool?: string } | undefined
   let liveSnapshot: (() => ToolPolicySnapshot | undefined) | undefined
@@ -152,14 +153,19 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
       const args = normalizeArgs(input)
       const original = JSON.stringify(args)
       const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
-      const binding = JSON.stringify([name, original, opts.agentID, opts.matchedAskRule])
+      const mount = hostedApproval(snapshot()?.mcpIdentity?.(name), sessionId)
+      const binding = JSON.stringify([name, original, opts.agentID, opts.matchedAskRule, mount?.key])
       const readReviewed = (
         checkSignal: boolean
       ): { decision: ApprovalDecision; server?: string; tool?: string } | undefined => {
         const current = snapshot()
         if (!current || current.permissionModePending)
           return { decision: { kind: 'block', reason: 'Tool policy not ready' } }
-        if ((checkSignal && signal.aborted) || JSON.stringify(normalizeArgs(input)) !== original)
+        if (
+          (checkSignal && signal.aborted) ||
+          (mount && !mount.valid()) ||
+          JSON.stringify(normalizeArgs(input)) !== original
+        )
           return { decision: { kind: 'block', reason: changed } }
         if (current.isDisabled(name))
           return { decision: { kind: 'block', reason: `The ${name} tool is disabled for this agent.` } }
@@ -575,7 +581,12 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
     ) {
       if (id) grants.delete(id)
       if (id && ctx.shellCwd) setBounded(shellCwds, id, ctx.shellCwd)
+      const target = identity?.(ctx.toolName)
+      const mount = hostedApproval(target, session)
       const native = await evaluateToolGuards(rules, ctx)
+      // Discovery can finish while guards wait. A newly bound name has not passed the caller's mount check.
+      if (!isDeepStrictEqual(target, identity?.(ctx.toolName)) || (mount && !mount.valid()))
+        return { effect: 'deny' as const, reason: changed, ruleId: 'mcp' }
       if (native?.effect === 'deny') return native
       const reviewed = review(ctx.toolName, ctx.input, ctx.permissionMode, ctx.interaction, identity, id)
       if (reviewed?.decision.kind === 'block')
@@ -596,6 +607,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>) {
           original,
           fromApproval: false,
           recheck: () => {
+            if (mount && !mount.valid()) return { kind: 'block', reason: changed }
             const current = liveSnapshot?.()
             if (liveSnapshot && (!current || current.permissionModePending))
               return { kind: 'block', reason: 'Tool policy not ready' }

@@ -9,7 +9,7 @@ import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 import { workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { officialAccess } from './access'
-import { catalog, namespace } from './contracts'
+import { catalog, officialPagePath } from './contracts'
 import { linkOfficialServer, serverHostModules } from './link'
 import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
 import { pinnedCatalogKey } from './trust'
@@ -42,12 +42,8 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
-  const pages = new Map<string, string>()
-  const prefix = namespace + '/apps/'
-  for (const [name, bytes] of Object.entries(files)) {
-    if (name.startsWith(prefix) && name.endsWith('.html'))
-      pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-  }
+  const page = files[officialPagePath]
+  const pageHtml = page && new TextDecoder('utf-8', { fatal: true }).decode(page)
   const access = officialAccess(pluginId, extension.hostAccess)
   let workers: SurfaceWorkers | undefined
   if (extension.workers) {
@@ -61,5 +57,5 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
         }
     }
   }
-  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pages, workers, access)
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pageHtml, workers, access)
 }

@@ -10,7 +10,7 @@ Status: implemented
 
 ## 现状与证据
 
-[GitHub 注册入口](../../../../plugins/github/src/ui/index.ts) 包含启动台页面、顶栏操作、会话详情、徽标、面板与工作区选择。[抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) 内嵌宿主对话。[工作区选择器](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) 提供预检和准备回调。两种依赖都无法直接经 JSON 传递。
+原内置 [GitHub 注册入口](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) 包含启动台页面、顶栏操作、会话详情、徽标、面板与工作区选择。[抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) 内嵌宿主对话。[工作区选择器](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) 提供预检和准备回调。两种依赖都无法直接经 JSON 传递。
 
 [徽标](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx)和[摘要](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx)使用相同的会话与工作区缓存键，但各自管理刷新。两者都要在页面打开之前更新，因此外部页面不能独占这份数据。
 
@@ -26,7 +26,7 @@ Status: implemented
 | 插槽与贡献 | 宿主定义位置、容量和可用形态。一次发布内的贡献 ID 标识向该插槽提供的一项内容。 |
 | 展示实例 | 同一窗口内范围相同的订阅者共用数据源实例、已接纳快照和绑定。每次挂载各自管理局部视图状态。最后一个订阅者退出时释放数据源。 |
 | 动作绑定 | 宿主将实例当前版本中的动作引用关联到已校验业务目标。所属发布、实例或版本失效时，绑定随之失效。 |
-| 页面 | 声明的路由标识目的地。打开的页面拥有临时选区和订阅。重开路由产生新的调用方。 |
+| 页面 | 插件定义的路由在[共用入口](../simplification/2026-12-30-official-plugin-page-entry.md)中选择视图。打开的页面拥有临时选区和订阅。重开路由产生新的调用方。 |
 | 已受理任务 | 智能体回合或克隆操作有独立 ID。所属领域独立于发起页面决定完成与取消。 |
 
 发布和展示实例是两个聚合。宿主先校验整组贡献再对外展示。每个实例同时替换文档与绑定。即使某窗口尚未重绘，撤销也要在动作分发时生效。
@@ -113,7 +113,7 @@ flowchart TD
   Draft -->|user sends| Agent[Agent session]
 ```
 
-**发布。** [GitHub 提供方](../../../../plugins/github/src/server/surfaces.tsx)在服务端初始化时注册路由与贡献。[SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) 校验完整声明，把动作绑定到窗口、激活代次、实例和版本。同一窗口内，[SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) 让会话、工作区、环境和语言相同的徽标、GenUI 顶部操作和摘要共用一次读取。有订阅时每分钟刷新一次。切换语言会刷新显示内容，同时保留该会话和工作区中的最新选择。先前点击的结果不能覆盖后来的选择和已保存的评审记录。插件只为原账号恢复已保存的评审目标。检测到账号或 CLI 凭据变化时，宿主会撤销旧选择、页面和动作绑定。如果两次检查之间退出后又以同一账号和同一凭据登录，宿主无法察觉这次退出。
+**发布。** [GitHub 提供方](../../../../plugins/github/src/server/surfaces.tsx)在服务端初始化时注册展示位置，生成快照时绑定动作目的地。[SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) 校验完整声明，把动作绑定到窗口、激活代次、实例和版本。同一窗口内，[SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) 让会话、工作区、环境和语言相同的徽标、GenUI 顶部操作和摘要共用一次读取。有订阅时每分钟刷新一次。切换语言会刷新显示内容，同时保留该会话和工作区中的最新选择。先前点击的结果不能覆盖后来的选择和已保存的评审记录。插件只为原账号恢复已保存的评审目标。检测到账号或 CLI 凭据变化时，宿主会撤销旧选择、页面和动作绑定。如果两次检查之间退出后又以同一账号和同一凭据登录，宿主无法察觉这次退出。
 
 **页面。** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) 让每个打开的页面独占一个内存分区，每次打开都分配新的源。Electron 会保留分区直到进程退出。宿主等上个页面关闭并清空分区数据后再复用分区，使分区数量随并发峰值增长。页面不加载预处理脚本，禁止直连外网。页面从自己的源读取模型，自行管理样式和选区。收件箱、议题、差异与创建表单由 WebView 承载。设置、顶栏命令和对话由宿主渲染。启动台页面把搜索词交给提供方，提供方先搜索再限制结果数。刷新与重试会重新读取模型，页面无需跳转。
 
@@ -141,6 +141,6 @@ flowchart TD
 - AC2 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts`、`PluginPageService.test.ts` 与 `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` 覆盖错误调用方、复制的引用、退役代次及资源释放。Electron 中禁用插件后，页面和动作均消失。
 - AC3 — `scripts/official-plugins/trialCheck.mjs` 验证页面样式隔离、原草稿文字保留，以及请求中的提交、文件、差异侧与行号。选区超长时引用按钮禁用。确认过程中断网，草稿保持原样。按下回车才开始对话回合。关闭面板后，回放会检查已保存的助手回复，确认它包含最后一段文本，且状态为 `success`。`plugins/github/tests/reviewPage.test.ts` 校验文件重命名前后两侧的预览长度上限，并区分字节数和行数限制。`surfaces.test.ts` 覆盖截断的行、路径末尾空格和仅元数据发生变化的文件。`PluginPage.test.tsx` 覆盖输入框替换、页面挂起和结果乱序返回。
 - AC4 — `PluginPageService.test.ts` 验证并发进度和取消其中一项后另一项能完成。[打包试跑](../../../../scripts/official-plugins/trialCheck.mjs)使用本地模拟的 CLI。收到 7,000 个字符的 Git 日志后，宿主仍能上报下一条进度。取消第二个任务的身份验证后，第一个克隆仍在进行，直到登录状态变化。`PluginSurfaceSlots.test.tsx` 与 Electron 向导回放验证了编辑失败任务时能恢复第二页的原仓库，切换主机后不会自动选中同名仓库。
-- AC5 — `bash scripts/official-plugins/trial.sh --verify` 覆盖设置、两个启动台页面、顶栏创建、一次确认命令及会话恢复。回放确认收件箱会提示部分加载失败，搜索能找到首批结果以外的议题，检查列表只加载一部分时仍能看到总体失败状态，创建页会显示已有的 PR。`githubAdapter.test.ts` 验证执行时的上游仓库和分支、已确认的目标分支名及已有 PR 冲突。两个同时打开的页面使用不同分区。关闭再打开其中一个页面时，宿主复用分区并分配新源，旧页面的 Cookie 已清除。`plugins/github/tests/build.test.ts` 校验独立服务端与四个 HTML 路由，不链接外部 React。
+- AC5 — `bash scripts/official-plugins/trial.sh --verify` 覆盖设置、两个启动台页面、顶栏创建、一次确认命令及会话恢复。回放确认收件箱会提示部分加载失败，搜索能找到首批结果以外的议题，检查列表只加载一部分时仍能看到总体失败状态，创建页会显示已有的 PR。`githubAdapter.test.ts` 验证执行时的上游仓库和分支、已确认的目标分支名及已有 PR 冲突。两个同时打开的页面使用不同分区。关闭再打开其中一个页面时，宿主复用分区并分配新源，旧页面的 Cookie 已清除。`plugins/github/tests/build.test.ts` 校验独立服务端和唯一的 HTML 入口，不链接外部 React。
 - AC6 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts` 和 `src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` 验证账号切换、替换插件时订阅方看到的整组贡献，以及切换会话后迟到的选择结果。`PluginSurface.test.tsx` 忽略已退役范围迟到的更高版本。测试延迟第一次点击的响应，验证只保存并打开第二次点击的目标。`plugins/github/tests/build.test.ts` 用两个不同账号读取同一条存储记录。
 - AC7 — `scripts/official-plugins/trialCheck.mjs` 让页面崩溃并重新打开。页面读取最新提交，草稿仍引用旧提交。试跑宿主在检查仓库前记录命令启动，在执行成功后记录完成。回放覆盖崩溃恢复和应用重启，确认命令只启动一次、完成一次，`gh pr create` 只调用一次。

@@ -40,7 +40,6 @@ const declaration = {
   badge: { id: 'checks', labelKey: 'Checks' },
   summary: { id: 'summary', labelKey: 'Reviews' },
   header: { id: 'new', labelKey: 'New', route: 'new' },
-  routes: [{ id: 'detail' }, { id: 'list' }, { id: 'new' }],
   panel: { id: 'page', titleKey: 'Review details' },
   launchpad: [{ id: 'list', route: 'list', titleKey: 'Inbox' }]
 }
@@ -190,7 +189,7 @@ it('does not publish a partial group or revive a disabled generation when the re
   expect(on).not.toHaveBeenCalled()
   request.mockResolvedValueOnce({
     ...publication,
-    declaration: { ...declaration, routes: [...declaration.routes, declaration.routes[0]] }
+    declaration: { ...declaration, launchpad: [...declaration.launchpad, declaration.launchpad[0]] }
   })
   await host.sync({ ...active, revision: 3 }, false, loadSurfaces)
   expect(host.getExtensions(agentSessionSidebarBadgeSlot)).toHaveLength(0)
@@ -251,7 +250,6 @@ it('opens a bound page from a header without a summary and never falls back to a
       return {
         ...publication,
         declaration: {
-          routes: declaration.routes,
           panel: declaration.panel,
           header: { id: 'tasks', labelKey: 'Tasks' }
         }
@@ -535,7 +533,6 @@ it('keeps the panel, overview and badge independent of a read-only summary and r
     generation: 5,
     declaration: {
       ...base,
-      routes: [{ id: 'detail' }],
       launchpad: [{ id: 'queue', route: 'detail', titleKey: 'Inbox', order: 11 }],
       panel: { id: 'inspect', titleKey: 'Details', requiresWorkspace: true, order: 40, overview: { order: 10 } }
     }
@@ -563,7 +560,6 @@ it('keeps valid entry artwork and uses the plugin logo only for an absent overri
     ...publication,
     artwork: { 'icon.svg': image('red'), [name]: image('blue') },
     declaration: {
-      routes: [{ id: 'queue' }, { id: 'issues' }],
       launchpad: [
         { id: 'review', route: 'queue', titleKey: 'Queue', order: 1, artwork: name },
         { id: 'issues', route: 'issues', titleKey: 'Issues', order: 2, artwork: 'missing.svg' }

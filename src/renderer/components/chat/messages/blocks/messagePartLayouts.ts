@@ -144,7 +144,7 @@ export function isAskUserQuestionPart(part: CherryMessagePart): boolean {
   return isAskUserQuestionToolName(getCanonicalToolName(part))
 }
 
-function isInlineResultToolPart(part: CherryMessagePart): boolean {
+export function isInlineResultToolPart(part: CherryMessagePart): boolean {
   return (
     isChannelAuthQrPart(part) ||
     agentInlineResultPresentationRegistry.isResultPart(part) ||

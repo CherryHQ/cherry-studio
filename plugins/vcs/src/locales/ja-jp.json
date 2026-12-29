@@ -45,6 +45,7 @@
   "changes.scope.branch": "変更",
   "changes.scope.commit": "コミット",
   "changes.scope.commits": "コミット",
+  "changes.scope.compare_branch": "ブランチを比較",
   "changes.scope.latest_turn": "直近のターン",
   "changes.scope.no_commits": "コミットが見つかりません",
   "changes.scope.no_turns": "ターンの記録がまだありません",

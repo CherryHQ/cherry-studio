@@ -532,9 +532,13 @@ vi.mock('@renderer/components/command', async (importOriginal) => ({
   CommandTooltip: ({ children }: PropsWithChildren) => <>{children}</>
 }))
 
-vi.mock('@renderer/data/hooks/usePreference', async () => ({
-  usePreference: (await import('@test-mocks/renderer/usePreference')).mockUsePreference
-}))
+vi.mock('@renderer/data/hooks/usePreference', async () => {
+  const mocks = await import('@test-mocks/renderer/usePreference')
+  return {
+    usePreference: mocks.mockUsePreference,
+    useMultiplePreferences: mocks.mockUseMultiplePreferences
+  }
+})
 
 vi.mock('@renderer/hooks/agent/useAgentSessionCompaction', () => ({
   useAgentSessionCompaction: () => ({ status: 'idle' })

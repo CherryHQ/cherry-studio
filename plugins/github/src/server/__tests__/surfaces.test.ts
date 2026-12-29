@@ -171,6 +171,15 @@ it('discards a signed-out workspace without loading any reviews or session histo
   ).rejects.toThrow()
   expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
 })
+
+it('rejects an unknown page destination even for a valid review target', async () => {
+  const { surfaces, getRepoPullRequestDetail } = fixture()
+  await expect(
+    surfaces.readPage!({ route: 'other', scope, locale: 'en-us', target: selected }, signal)
+  ).rejects.toThrow('Invalid page')
+  expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
+})
+
 it('reads only the selected pull request and rejects a different repository, head or unpinned diff', async () => {
   const { surfaces, getRepoPullRequestDetail, getRepoPullRequestDiff, file, detail } = fixture()
   const page = () => surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected }, signal)
