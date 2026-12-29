@@ -1486,6 +1486,62 @@ else process.exit(1);
     expect(calls).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@0.2.1']])
   })
 
+  it('gives npm-owned system DSH upgrades the extended budget on both registry attempts (#19313)', async () => {
+    // The Code-page Upgrade path for an npm-owned system copy runs the same
+    // `npm install --global @deepseek-ai/dsh@<version>` shape as a fresh
+    // system install, so runPackageUpgrade must carry the 30-minute DSH
+    // budget on the regional-mirror and official-registry attempts (not the
+    // shared 3/15-minute budgets) plus deterministic peer resolution.
+    state.name = 'dsh'
+    state.china = true
+    state.env = { FAIL_MIRROR: '1' }
+    state.target = path.join(state.root, 'node_modules')
+    const directory = path.join(state.target, '@deepseek-ai', 'dsh')
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0', bin: { dsh: 'bin.js' } })
+    )
+    await writeFile(path.join(directory, 'bin.js'), 'installed')
+    await symlink(path.join(directory, 'bin.js'), path.join(state.root, 'dsh'))
+    const binaryManager = application.get('BinaryManager') as any
+    const installByName = vi.fn(async () => {
+      throw new Error('managed repair must not run for system-owned upgrades')
+    })
+    const getToolSnapshots = vi.fn(async (names: string[]) => {
+      const base = await binaryManager.getToolSnapshots(names)
+      if (names.includes('dsh')) {
+        return {
+          ...base,
+          dsh: {
+            name: 'dsh',
+            availability: { source: 'system', path: path.join(state.root, 'dsh') },
+            application: { status: 'broken' }
+          }
+        }
+      }
+      return base
+    })
+    MockApplicationUtils.setService('BinaryManager', { ...binaryManager, getToolSnapshots, installByName })
+    const service = new LocalAgentInstallService()
+    const installTimeouts: (number | undefined)[] = []
+    const installEnvs: Record<string, string>[] = []
+    const run = (service as any).run.bind(service)
+    vi.spyOn(service as any, 'run').mockImplementation(async (...args: any[]) => {
+      if (args[1]?.[0] === 'install') {
+        installTimeouts.push(args[3])
+        installEnvs.push(args[2])
+      }
+      return run(...args)
+    })
+    const result = await service.install('deepseek-harness', '0.2.1')
+    expect(installByName).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ ok: true, reused: false })
+    expect(installTimeouts).toEqual([30 * 60_000, 30 * 60_000])
+    expect(installEnvs.map((env) => env.NPM_CONFIG_LEGACY_PEER_DEPS)).toEqual(['false', 'false'])
+    expect(await installCalls()).toEqual([['install', '--global', '--engine-strict', '@deepseek-ai/dsh@0.2.1']])
+  })
+
   it('preserves unsupported when system DSH ownership cannot be verified (#19313)', async () => {
     // When the npm ownership probe fails, repairing managed and returning the
     // unchanged system executable would misreport success. The targeted

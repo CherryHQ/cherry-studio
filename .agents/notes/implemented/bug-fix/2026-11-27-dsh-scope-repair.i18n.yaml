@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-27-dsh-scope-repair.md
-2026-11-27-dsh-scope-repair.md: 223c2fea8eb5957a6553f61c09809787fa7ff7b0
-2026-11-27-dsh-scope-repair.zh.md: 5ff5ec3a01fec72e675d8b69f8637352252882f2
+2026-11-27-dsh-scope-repair.md: dbcbd805ca0595133ffa26a2dd20eadeea6305fc
+2026-11-27-dsh-scope-repair.zh.md: 4e4fd563ca66f738aca159e5da28ad762e968c15

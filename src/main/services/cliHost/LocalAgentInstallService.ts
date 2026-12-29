@@ -187,8 +187,9 @@ export function formatInstallErrorDetail(raw: string): string {
 
 // DSH's 455-package graph needs ~12 min for resolution alone; the shared 15-min
 // system budget truncates downloads on Windows + AV and drops dsh-scope.
-// Managed repair uses BinaryManager's 30-minute budget, so system fallback for
-// DSH also gets the extended budget (#19313).
+// Managed repair uses BinaryManager's 30-minute budget, so the system
+// fallback and npm-owned system upgrades for DSH also get the extended
+// budget (#19313).
 const DSH_SYSTEM_INSTALL_TIMEOUT_MS = 30 * 60_000
 const isDshTarget = (preset: Pick<InstallTarget, 'id' | 'executable'>) =>
   preset.id === 'deepseek-harness' || preset.executable === 'dsh'
@@ -1827,13 +1828,30 @@ export class LocalAgentInstallService extends BaseService {
       manager: plan.manager,
       package: plan.package
     })
+    // An npm-owned system DSH upgrade runs the same
+    // `npm install --global @deepseek-ai/dsh@<version>` shape as a fresh
+    // system install, so it carries the same 30-minute budget on the
+    // official-registry and regional-mirror attempts plus deterministic
+    // peer resolution; the shared 15/3-minute budgets would truncate the
+    // same ~455-package graph and drop dsh-scope (#19313).
+    const isDsh = plan.package.includes('@deepseek-ai/dsh')
+    const primaryTimeoutMs = isDsh ? DSH_SYSTEM_INSTALL_TIMEOUT_MS : 15 * 60_000
     const environments =
       plan.manager === 'npm' || plan.manager === 'uv'
         ? await this.installEnvironments(plan.manager, plan.command, env)
         : await this.jsMirrorEnvironments(env)
     for (const [index, upgradeEnv] of environments.entries()) {
       try {
-        await this.run(plan.command, plan.args, upgradeEnv, upgradeEnv === env ? 15 * 60_000 : 3 * 60_000)
+        const dshEnv =
+          isDsh && plan.manager === 'npm'
+            ? {
+                ...upgradeEnv,
+                NPM_CONFIG_LEGACY_PEER_DEPS: 'false',
+                NPM_CONFIG_FUND: 'false',
+                NPM_CONFIG_AUDIT: 'false'
+              }
+            : upgradeEnv
+        await this.run(plan.command, plan.args, dshEnv, upgradeEnv === env || isDsh ? primaryTimeoutMs : 3 * 60_000)
         break
       } catch (error) {
         this.abort.signal.throwIfAborted()

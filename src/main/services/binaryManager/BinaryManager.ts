@@ -1679,9 +1679,16 @@ export class BinaryManager extends BaseService {
 
   /**
    * Whether the required peer is verified missing (not just a missing shim).
-   * Returns true only when a runnable target resolves but its peer does not;
-   * a missing shim or unreadable backend returns false so callers keep the
-   * generic runnable failure and avoid destructive repair of an intact tree.
+   * Returns true when the peer loss is verified from the active install —
+   * either via a runnable target, or, when truncation also took the shim,
+   * directly from the entry's `install_path`. A missing shim with a present
+   * peer (or an unverifiable tree: no `install_path`, no resolvable host)
+   * returns false so callers keep the generic runnable failure and avoid
+   * destructive repair of an intact tree. Without the install-path probe a
+   * shim+peer loss would slip past the clean-reinstall gate: plain
+   * `mise use` no-ops on the still-active version and `reshim` recreates
+   * the shim over the same peer-less tree, so every Retry would fail the
+   * post-install gate the same way (#19313).
    */
   private async isPeerMissing(definition: InstallableToolDefinition): Promise<boolean> {
     if (!MISE_REQUIRED_PEERS.has(definition.tool)) return false
@@ -1691,7 +1698,10 @@ export class BinaryManager extends BaseService {
       const activeEntry = entries.find((entry) => entry.active)
       if (!activeEntry) return false
       const runnable = await this.resolveRunnableShim(definition.name, definition.tool)
-      if (!runnable) return false
+      if (!runnable) {
+        if (typeof activeEntry.install_path !== 'string' || !activeEntry.install_path) return false
+        return !this.hasRequiredRuntimeDependencies(definition.tool, activeEntry.install_path, activeEntry.install_path)
+      }
       if (!(await this.isWithinInstall(activeEntry, runnable.canonical))) return false
       return !this.hasRequiredRuntimeDependencies(definition.tool, runnable.canonical, activeEntry.install_path)
     } catch {

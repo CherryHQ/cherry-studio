@@ -802,6 +802,77 @@ describe('BinaryManager', () => {
       })
     })
 
+    it('verifies a missing peer from install_path when the shim is also missing', async () => {
+      // Truncation can take both the `dsh` shim target and `dsh-scope`. The
+      // runnable-shim probe alone would report "no verified peer loss", so a
+      // plain `mise use` no-ops on the still-active version and `reshim`
+      // recreates the shim over the same peer-less tree — every Retry fails
+      // the post-install gate identically. Probing the active entry's
+      // install_path directly still verifies the peer loss, so the clean
+      // reinstall gate fires on the first Retry (#19313).
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const prefix = '/mock/mise/installs/npm-deepseek-ai-dsh/0.1.1-rc.2'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true, install_path: prefix }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: '\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => {
+        const normalized = String(candidate)
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-agent-loop', 'package.json'))) return true
+        return false
+      })
+
+      await expect(service.isToolPeerMissing('dsh')).resolves.toBe(true)
+    })
+
+    it('does not report a missing peer when only the shim is missing and the peer tree is intact', async () => {
+      // Shim-only loss keeps its tree: the install_path probe must not turn
+      // an intact peer into a destructive clean reinstall.
+      const service = new BinaryManager()
+      ;(service as any).miseBin = '/mock/mise'
+      ;(service as any).isolatedEnv = { env: {}, usesDefaultChinaPipIndex: false }
+      const prefix = '/mock/mise/installs/npm-deepseek-ai-dsh/0.1.1-rc.2'
+      mockExecFileAsync.mockImplementation(async (_bin: string, args: string[]) => {
+        if (args[0] === 'ls') {
+          return {
+            stdout: JSON.stringify({
+              'npm:@deepseek-ai/dsh': [{ version: '0.1.1-rc.2', active: true, install_path: prefix }]
+            }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'which') return { stdout: '\n', stderr: '' }
+        return { stdout: '', stderr: '' }
+      })
+      ;(mockFs.existsSync as any).mockImplementation((candidate: string) => {
+        const normalized = String(candidate)
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-agent-loop', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) return true
+        if (normalized.endsWith(path.join('@deepseek-ai', 'dsh-scope', 'lib', 'index.js'))) return true
+        return false
+      })
+      ;(mockFs.readFileSync as any).mockImplementation((candidate: string) => {
+        if (String(candidate).endsWith(path.join('@deepseek-ai', 'dsh-scope', 'package.json'))) {
+          return JSON.stringify({ name: '@deepseek-ai/dsh-scope', version: '0.1.1-rc.2', main: 'lib/index.js' })
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      })
+
+      await expect(service.isToolPeerMissing('dsh')).resolves.toBe(false)
+    })
+
     it('stays applied when the recipe restructured away the package that hosts its required peer', async () => {
       // A renamed/absorbed host says the package graph moved on, not that this
       // install is incomplete — failing closed would strand the tool at broken
