@@ -3,7 +3,12 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
-import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
+import {
+  classifyErrorCategory,
+  type ErrorCategory,
+  isDashScopeModerationError,
+  isErrorCategory
+} from '../utils/errorCategory'
 import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 import { clampSurrogateBoundary } from '../utils/text'
 
@@ -561,6 +566,13 @@ function serializeNestedProviderErrorAtDepth(
     const structuredCodeCategory = classifyProviderErrorCodes(value)
     const code = (value.data as { error?: { code?: unknown } } | undefined)?.error?.code
     const headerQuotaRefusal = value.statusCode === 429 && hasQuotaExhaustedErrorCodeHeader(value.responseHeaders)
+    // An app-constructed APICallError can carry an explicit category (the
+    // normalized upstream-transport replacement sets `stream`, overflow
+    // subclasses set `context_length`). Recomputing from the dropped
+    // body/message and the preserved 5xx status would collapse those to
+    // `server`, losing the stream-interrupted mapping downstream.
+    const explicitCategory = (value as unknown as Record<string, unknown>).providerErrorCategory
+    const hasExplicitCategory = isErrorCategory(explicitCategory)
     return {
       ...attribution,
       name: value.name,
@@ -571,11 +583,13 @@ function serializeNestedProviderErrorAtDepth(
         : {}),
       providerErrorCategory: headerQuotaRefusal
         ? 'quota'
-        : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
-          ? 'network'
-          : diagnostic && (category === 'unknown' || category === 'parse')
-            ? 'parse'
-            : category,
+        : hasExplicitCategory
+          ? explicitCategory
+          : diagnostic === INTERRUPTED_RESPONSE_MESSAGE
+            ? 'network'
+            : diagnostic && (category === 'unknown' || category === 'parse')
+              ? 'parse'
+              : category,
       stack: null,
       cause: null,
       url: '',

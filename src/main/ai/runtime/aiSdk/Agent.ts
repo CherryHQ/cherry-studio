@@ -639,12 +639,20 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         // `RetryError` wrapper is the exhausted-budget marker downstream
         // pre-output predicates rely on, and unwrapping here would erase it
         // (the gateway object transport would then spend the inner budget a
-        // second time). Missing-finish conversion already produced its
+        // second time). The normalized replacement keeps that wrapper in its
+        // cause chain. Missing-finish conversion already produced its
         // terminal replacement above and is disjoint from HTTP/2 failures.
-        const streamError =
+        // When normalization does not apply (a non-HTTP/2 terminal failure —
+        // including a `RetryError` exhausted by the repair/fallback wrapper,
+        // whose terminal error is a definitive HTTP 400 — or a mixed sequence
+        // whose terminal attempt is not an HTTP/2 strike), keep the unwrapped
+        // terminal error so its status, message, and fallback attribution
+        // survive serialization instead of leaking the `RetryError` wrapper.
+        const normalizedStreamError =
           classifiedStreamError instanceof MissingFinishReasonError
             ? classifiedStreamError
             : normalizeUpstreamTransportError(err)
+        const streamError = normalizedStreamError === err ? classifiedStreamError : normalizedStreamError
         const action = await invokeOnError(streamError)
         const failure = classifyAiSdkFailure(err)
         if (action === 'retry') {

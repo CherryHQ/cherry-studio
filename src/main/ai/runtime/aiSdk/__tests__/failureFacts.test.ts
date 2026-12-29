@@ -7,6 +7,7 @@ import { customFetch } from '@main/ai/utils/customFetch'
 import { attachErrorAttribution } from '@main/ai/utils/errorAttribution'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { objectGatewayError } from '@main/features/apiGateway/errors'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import {
@@ -348,8 +349,12 @@ describe('AI SDK failure classification', () => {
       expect(serializeError(normalized)).toMatchObject({
         statusCode: 503,
         message: UPSTREAM_STREAM_INTERRUPTED_MESSAGE,
-        isRetryable: true
+        isRetryable: true,
+        // The 503 status must not collapse the explicit stream category to
+        // `server` during APICallError serialization.
+        providerErrorCategory: 'stream'
       })
+      expect(toExecutionFailure(serializeError(normalized)).failure.reasonCode).toBe('stream_interrupted')
       const wrapped = objectGatewayError(normalized, serializeError(normalized), 'openai') as Error & {
         status?: number
         headers?: Headers
@@ -392,7 +397,12 @@ describe('AI SDK failure classification', () => {
     expect(normalized).toMatchObject({ message: UPSTREAM_STREAM_INTERRUPTED_MESSAGE, statusCode: 503 })
     expect(recoverableModelTransportFailure(normalized)).toBe('interrupted')
     expect(isPreOutputTransportRetryable(normalized)).toBe(false)
-    expect(serializeError(normalized)).toMatchObject({ statusCode: 503 })
+    expect(serializeError(normalized)).toMatchObject({
+      statusCode: 503,
+      providerErrorCategory: 'stream',
+      isRetryable: true
+    })
+    expect(toExecutionFailure(serializeError(normalized)).failure.reasonCode).toBe('stream_interrupted')
     // Fallback attribution attached to a terminal attempt also survives the
     // `APICallError` reconstruction, so saved failures name the fallback.
     const attributed = new APICallError({
@@ -405,6 +415,41 @@ describe('AI SDK failure classification', () => {
     expect(serializeError(normalizeUpstreamTransportError(attributed))).toMatchObject({
       providerId: 'fallback-provider',
       modelId: 'fallback-model'
+    })
+  })
+
+  it('does not relabel a mixed RetryError whose terminal attempt is a definitive failure', () => {
+    // An earlier HTTP/2 strike must not relabel the terminal attempt: when
+    // the last attempt fails with a definitive HTTP 400, normalization leaves
+    // the wrapper untouched so the caller surfaces the unwrapped terminal
+    // error (message, status, and attribution) instead of a stream error.
+    const terminal = new APICallError({
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400
+    })
+    attachErrorAttribution(terminal, { providerId: 'backup', modelId: 'vllm' })
+    const mixed = new RetryError({
+      message:
+        'Failed after 2 attempts. Last error: "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        }),
+        terminal
+      ]
+    })
+    expect(normalizeUpstreamTransportError(mixed)).toBe(mixed)
+    expect(serializeError(terminal)).toMatchObject({
+      statusCode: 400,
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      providerId: 'backup',
+      modelId: 'vllm'
     })
   })
 

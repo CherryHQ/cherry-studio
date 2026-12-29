@@ -12,6 +12,7 @@ import {
 import { providerFailureFacts } from '@main/ai/errorReporting'
 import { ProviderTransportError } from '@main/ai/utils/customFetch'
 import { attachErrorAttribution, getAttachedErrorAttribution } from '@main/ai/utils/errorAttribution'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 import type { FailureFacts } from '@shared/types/errorReporting'
@@ -140,9 +141,16 @@ export function isUpstreamHttp2StreamFailure(error: unknown): boolean {
  * copy any structured status/headers onto the plain replacement.
  */
 export function normalizeUpstreamTransportError(error: unknown): unknown {
-  if (!isUpstreamHttp2StreamFailure(error)) return error
   if (isCancellation(error)) return error
-  const nodes = errorChainNodes(error)
+  // Decide from the terminal attempt, not from any attempt in the chain: a
+  // `RetryError` records every attempt, so an earlier HTTP/2 strike followed
+  // by a definitive terminal failure (e.g. HTTP 400) must keep the terminal
+  // error's message/status instead of being relabelled as a stream
+  // interruption. The replacement still keeps the original wrapper as
+  // `cause`, so downstream predicates see the exhausted budget.
+  const terminal = getTerminalModelError(error)
+  if (!isUpstreamHttp2StreamFailure(terminal)) return error
+  const nodes = errorChainNodes(terminal)
   const apiError = nodes.find((node) => APICallError.isInstance(node))
   let normalized: Error
   if (APICallError.isInstance(apiError)) {
@@ -182,8 +190,9 @@ export function normalizeUpstreamTransportError(error: unknown): unknown {
   // Trusted fallback attribution is keyed by the original error object's
   // identity (see `attachErrorAttribution`); a fresh replacement would lose
   // it and `serializeError` would fall back to the primary provider/model.
-  // Carry the first attribution found along the chain onto the replacement.
-  for (const node of nodes) {
+  // Carry the terminal attempt's attribution onto the replacement, falling
+  // back to any attribution recorded on the wider original chain.
+  for (const node of [...nodes, ...errorChainNodes(error)]) {
     const attribution = getAttachedErrorAttribution(node)
     if (attribution) {
       attachErrorAttribution(normalized, attribution)

@@ -1451,6 +1451,111 @@ describe('Agent', () => {
     expect(calls).toBe(1)
   })
 
+  it('surfaces the unwrapped terminal error when a RetryError exhausts on a non-transport failure', async () => {
+    // The repair/fallback wrapper can exhaust a `RetryError` on a definitive
+    // provider rejection (e.g. a vLLM HTTP 400). The loop must surface that
+    // terminal error — status, message, attribution — not the wrapper.
+    const terminal = new APICallError({
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400
+    })
+    const exhausted = new RetryError({
+      message:
+        'Failed after 2 attempts. Last error: "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      reason: 'maxRetriesExceeded',
+      errors: [terminal, terminal]
+    })
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(exhausted)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const onError = vi.fn().mockReturnValue('abort')
+    const agent = await makeAgent({ hookParts: [{ onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).rejects.toBe(terminal)
+    expect(calls).toBe(1)
+    expect(onError.mock.calls[0][0].error).toBe(terminal)
+  })
+
+  it('keeps the terminal failure when an HTTP/2 strike is followed by a definitive terminal error', async () => {
+    // Mixed attempts: the first attempt fails with an upstream HTTP/2
+    // interruption, the terminal attempt is rejected with HTTP 400. The
+    // terminal error wins — it must not be relabelled as a stream
+    // interruption just because an earlier attempt saw one.
+    const terminal = new APICallError({
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400
+    })
+    const exhausted = new RetryError({
+      message:
+        'Failed after 2 attempts. Last error: "auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set',
+      reason: 'maxRetriesExceeded',
+      errors: [
+        new APICallError({
+          message: 'Upstream HTTP/2 stream failed',
+          url: 'https://provider.invalid',
+          requestBodyValues: {},
+          statusCode: 503
+        }),
+        terminal
+      ]
+    })
+    let calls = 0
+    const streamMock = vi.fn().mockImplementation(async () => {
+      calls += 1
+      let pulled = false
+      return {
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: 'start', messageId: 'response-1' })
+            },
+            pull(controller) {
+              if (!pulled) {
+                pulled = true
+                controller.error(exhausted)
+              }
+            }
+          }),
+        steps: Promise.resolve([])
+      }
+    })
+    mockCreateAgent.mockResolvedValue({ stream: streamMock })
+
+    const onError = vi.fn().mockReturnValue('abort')
+    const agent = await makeAgent({ hookParts: [{ onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await expect(reader.read()).rejects.toBe(terminal)
+    expect(calls).toBe(1)
+    expect(onError.mock.calls[0][0].error).toBe(terminal)
+  })
+
   it('retries a plain-object upstream HTTP/2 stream error before semantic output', async () => {
     // OpenAI-compatible providers surface an SSE `data: {"error":{...}}`
     // frame as a plain object, not an `Error`; the loop must still retry it.
