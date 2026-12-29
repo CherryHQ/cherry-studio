@@ -508,6 +508,7 @@
   "agent.session.local_model.processing": "Обработка ввода · {{percent}}%",
   "agent.session.mark_active": "Снять отметку о завершении",
   "agent.session.mark_done": "Отметить как готовое",
+  "agent.session.message.delete_context_warning": "Ответ будет удалён из беседы, но останется в контексте агента. Агент всё ещё может ссылаться на него в последующих ответах.",
   "agent.session.new": "Новое задание",
   "agent.session.openSubagent": "Открыть субагента",
   "agent.session.pin.title": "Закрепить задачу",

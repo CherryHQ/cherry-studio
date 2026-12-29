@@ -815,9 +815,11 @@ a reference-only result: Agent Session messages are editable and deletable, Sess
 cascades their messages, and FTS/UI/export read row-local data. A source reference would therefore
 make historical results mutable or missing and require a second cross-Session hydration path.
 
-These product storage operations do not grant UI permissions: in Agent/Work, assistant replies
-offer no Delete action. User-message deletion retains its existing guards, including the native
-input binding lock. Deleting a product record does not rewind native history.
+In writable Agent/Work conversations, deleting an individual assistant reply always requires
+confirmation that the reply will be removed from the conversation but may remain in the agent’s
+context. Batch deletion does not include assistant replies. User-message deletion retains its
+existing guards, including the native input binding lock. Deleting a product record does not rewind
+native history.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.

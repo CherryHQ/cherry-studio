@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "Eingabe wird verarbeitet · {{percent}} %",
   "agent.session.mark_active": "Als unerledigt markieren",
   "agent.session.mark_done": "Als erledigt markieren",
+  "agent.session.message.delete_context_warning": "Die Antwort wird aus der Unterhaltung entfernt, bleibt aber im Kontext des Agenten. Der Agent kann sich in späteren Antworten weiterhin darauf beziehen.",
   "agent.session.new": "Neue Aufgabe",
   "agent.session.openSubagent": "Subagent öffnen",
   "agent.session.pin.title": "Aufgabe anheften",

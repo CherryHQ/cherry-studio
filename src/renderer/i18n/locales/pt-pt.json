@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "A processar a entrada · {{percent}}%",
   "agent.session.mark_active": "Marcar como não concluída",
   "agent.session.mark_done": "Marcar como concluída",
+  "agent.session.message.delete_context_warning": "A resposta é removida da conversa, mas permanece no contexto do agente. O agente poderá continuar a referir-se a ela em respostas posteriores.",
   "agent.session.new": "Nova tarefa",
   "agent.session.openSubagent": "Abrir subagente",
   "agent.session.pin.title": "Fixar tarefa",

@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "กำลังประมวลผลอินพุต · {{percent}}%",
   "agent.session.mark_active": "ยกเลิกการทำเครื่องหมายว่าเสร็จแล้ว",
   "agent.session.mark_done": "ทำเครื่องหมายว่าเสร็จสิ้น",
+  "agent.session.message.delete_context_warning": "คำตอบนี้จะถูกลบออกจากการสนทนา แต่ยังอยู่ในบริบทของเอเจนต์ เอเจนต์อาจยังอ้างอิงถึงคำตอบนี้ในคำตอบถัดไป",
   "agent.session.new": "งานใหม่",
   "agent.session.openSubagent": "เปิดเอเจนต์ย่อย",
   "agent.session.pin.title": "ปักหมุดงาน",

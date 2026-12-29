@@ -119,7 +119,7 @@ const MessageMenuBar: FC<Props> = (props) => {
     let cachedMainTextContent: string | undefined
 
     return {
-      actions: actions.canDeleteMessage?.(message) === false ? { ...actions, deleteMessage: undefined } : actions,
+      actions,
       message,
       messageParts,
       get messageForExport() {

@@ -508,6 +508,7 @@
   "agent.session.local_model.processing": "Przetwarzanie danych wejściowych · {{percent}}%",
   "agent.session.mark_active": "Cofnij oznaczenie jako ukończone",
   "agent.session.mark_done": "Oznacz jako gotowe",
+  "agent.session.message.delete_context_warning": "Odpowiedź zostanie usunięta z rozmowy, ale pozostanie w kontekście agenta. Agent nadal może się do niej odwoływać w kolejnych odpowiedziach.",
   "agent.session.new": "Nowe zadanie",
   "agent.session.openSubagent": "Otwórz podagenta",
   "agent.session.pin.title": "Przypnij zadanie",

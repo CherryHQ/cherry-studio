@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "Se procesează intrarea · {{percent}}%",
   "agent.session.mark_active": "Marchează ca nefinalizată",
   "agent.session.mark_done": "Marchează ca finalizată",
+  "agent.session.message.delete_context_warning": "Răspunsul este eliminat din conversație, dar rămâne în contextul agentului. Agentul poate face în continuare referire la acesta în răspunsurile ulterioare.",
   "agent.session.new": "Sarcină nouă",
   "agent.session.openSubagent": "Deschide subagentul",
   "agent.session.pin.title": "Fixează sarcina",

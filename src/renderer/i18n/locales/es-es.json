@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "Procesando la entrada · {{percent}} %",
   "agent.session.mark_active": "Marcar como pendiente",
   "agent.session.mark_done": "Marcar como hecha",
+  "agent.session.message.delete_context_warning": "La respuesta se elimina de la conversación, pero permanece en el contexto del agente. El agente todavía puede hacer referencia a ella en respuestas posteriores.",
   "agent.session.new": "Nueva tarea",
   "agent.session.openSubagent": "Abrir subagente",
   "agent.session.pin.title": "Anclar tarea",

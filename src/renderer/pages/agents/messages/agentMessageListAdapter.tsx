@@ -130,7 +130,7 @@ class AgentMessagePermissions {
   }
 }
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+const canDeleteSelectedMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
 
 function findTriggerUserMessageId(messages: readonly CherryUIMessage[], item: MessageListItem): string | undefined {
   const sourceId = item.sourceMessageId ?? item.id
@@ -438,6 +438,10 @@ export function useAgentMessageListProviderValue({
     sourceIdsRef.current = sourceIds
     partsByMessageIdRef.current = partsByMessageId
   }, [partsByMessageId, sourceIds])
+  const deleteTimelineMessage = useMemo<MessageListActions['deleteMessage']>(
+    () => deleteMessage && ((id, ...args) => deleteMessage(sourceIdsRef.current.get(id) ?? id, ...args)),
+    [deleteMessage]
+  )
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -531,7 +535,7 @@ export function useAgentMessageListProviderValue({
     partsByMessageId: timeline.parts,
     streamingLayers: displayStreamingLayers,
     deleteMessage,
-    canDeleteMessage,
+    canDeleteMessage: canDeleteSelectedMessage,
     diagnosticReport,
     getDoctorSubject,
     selectAllPagination
@@ -885,8 +889,9 @@ export function useAgentMessageListProviderValue({
       ...historyCommands,
       loadOlder,
       bindRuntime,
-      deleteMessage,
-      canDeleteMessage,
+      deleteMessage: deleteTimelineMessage,
+      getDeleteMessageConfirmationDescription: (message) =>
+        message.role === 'assistant' ? t('agent.session.message.delete_context_warning') : undefined,
       ...exportActions,
       ...errorActions,
       renderLocalAgentUpgrade:
@@ -959,7 +964,7 @@ export function useAgentMessageListProviderValue({
       bindRuntime,
       bindMessageGroupRuntime,
       bindMessageRuntime,
-      deleteMessage,
+      deleteTimelineMessage,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,
@@ -996,6 +1001,7 @@ export function useAgentMessageListProviderValue({
       respondToolApproval,
       resolvePath,
       selectionController.actions,
+      t,
       updateRenderConfig
     ]
   )

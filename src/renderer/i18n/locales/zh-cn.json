@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "正在处理输入 · {{percent}}%",
   "agent.session.mark_active": "取消完成标记",
   "agent.session.mark_done": "标记为已完成",
+  "agent.session.message.delete_context_warning": "这条回复将从会话中删除，但仍保留在智能体的上下文中。智能体后续仍可能参考这条回复。",
   "agent.session.new": "新任务",
   "agent.session.openSubagent": "打开子智能体",
   "agent.session.pin.title": "固定任务",

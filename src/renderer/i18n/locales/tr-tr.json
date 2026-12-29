@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "Girdi işleniyor · %{{percent}}",
   "agent.session.mark_active": "Tamamlandı işaretini kaldır",
   "agent.session.mark_done": "Tamamlandı olarak işaretle",
+  "agent.session.message.delete_context_warning": "Yanıt sohbetten kaldırılır ancak ajanın bağlamında kalır. Ajan daha sonraki yanıtlarında bu mesaja başvurabilir.",
   "agent.session.new": "Yeni görev",
   "agent.session.openSubagent": "Alt ajanı aç",
   "agent.session.pin.title": "Görevi sabitle",

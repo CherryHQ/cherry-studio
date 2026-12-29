@@ -492,6 +492,7 @@
   "agent.session.local_model.processing": "入力を処理中 · {{percent}}%",
   "agent.session.mark_active": "完了を取り消す",
   "agent.session.mark_done": "完了にする",
+  "agent.session.message.delete_context_warning": "返信は会話から削除されますが、エージェントのコンテキストには残ります。エージェントが後の返信でこの内容を参照することがあります。",
   "agent.session.new": "新しいタスク",
   "agent.session.openSubagent": "サブエージェントを開く",
   "agent.session.pin.title": "タスクを固定",
