@@ -33,7 +33,7 @@ The [MCP runtime](../../../../src/main/ai/mcp/McpRuntimeService.ts) manages conn
 
 ## Invariants
 
-1. Registration makes a server discoverable in settings. Only an explicit mount exposes its tools to an Agent. A shared workspace, child Agent, open page or cached tool list confers no access.
+1. Registration makes a server discoverable in settings. Only an explicit mount allows an Agent's main session to invoke its tools. Child agents have no grant, even when the runtime passes them tool names. A shared workspace, open page or cached tool list grants no access.
 2. Resolve the verified installation and live generation by ID. Never fall back to a same-named built-in, a command or a URL. A plugin cannot choose another plugin's identity or the calling session.
 3. Check the mount, server and tool switches, current policy and call scope after any approval wait and immediately before execution. A stale approval cannot transfer to a fresh registration. Existing host operations still require their own grants.
 
@@ -54,6 +54,7 @@ sequenceDiagram
     M->>P: Discover tools on the current connection (tools/list)
     P-->>M: Return tool definitions
     M-->>A: Expose enabled tools for this mount
+    Note over M,A: Deny subagent calls even if Claude exposes the tool name
     A->>M: Request PR 42 through the bridge
     opt Policy requires approval
         M->>U: Request approval for this call
@@ -108,7 +109,7 @@ The [first-release registration contract](../simplification/2026-12-29-plugin-co
 ## Acceptance criteria
 
 - AC1 — The SDK requires `ctx.registerMcpServer`. Enabling GitHub without a manifest MCP declaration lists one review server before any page opens. No Agent sees its tools until mounted. A failed `ctx.registerMcpServer` call leaves neither the candidate's server nor its page visible. Official `contributes.mcpServers` still fails validation. (verification: SDK types, package and PluginManagerService tests)
-- AC2 — Mounting review on A exposes `get_pull_request` once. A reads PR 42 with the page closed. B and an unmounted child cannot discover or invoke it, even by copying A's tool name. (verification: Pi Durable and Claude Code integration)
+- AC2 — Mounting review on A exposes `get_pull_request` once. A reads PR 42 with the page closed. B and Pi subagents cannot discover or invoke it. Native Claude Code subagents may inherit the tool name. Main denies their calls before dispatch, including in automatic mode. (verification: Pi Durable and Claude Code integration)
 - AC3 — Denying a manual request, disabling the tool or removing and restoring the mount during approval produces zero tool executions. A fresh allowed request runs once. (verification: MCP approval and dispatch tests)
 - AC4 — Two simultaneous workspaces resolve PR 42 in their own repositories. Switching accounts during a read drops the old result. Cancelling one request leaves the other usable. (verification: packaged GitHub fixture)
 - AC5 — A duplicate key or interrupted preparation exposes no candidate. Restart restores only committed registrations. Disabling blocks stale handles and fallback to a namesake even on cleanup failure. Re-enabling retains the user's choices and reinstalling inherits no mount. (verification: plugin lifecycle fault injection and MCP transport tests)
@@ -116,5 +117,7 @@ The [first-release registration contract](../simplification/2026-12-29-plugin-co
 - AC7 — If the first `tools/list` after replacement fails, no stale tools are exposed. Retrying against the new server restores the current list without a second registration or a new mount. (verification: MCP catalog and bridge tests)
 
 ## Risks
+
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit tools from the parent by default. The SDK supports a separate allowlist for custom agents, but cannot hide individual names from every native subagent. Keep the main mount and reject subagent calls in `PreToolUse` and `canUseTool`. Revisit name filtering when the SDK supports per-child tool visibility.
 
 An official Server runs as trusted in-process code. Mount and approval checks govern the host's invocation path. They cannot sandbox native code. A new tool on a mounted server may become visible under existing policy. Review its scope with the package and never infer trusted read-only status from a plugin annotation.
