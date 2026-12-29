@@ -5,6 +5,7 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -61,9 +62,8 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
 }
 
 /**
- * Active MCP servers reachable from one conversation: `'all'` for auto mode, an explicit id list for
- * manual / agent bindings, `null` when MCP is off (skips the query entirely). Inactive servers are
- * always dropped — a disabled server can serve neither tools nor prompts nor resources.
+ * Prompt and resource sources for one conversation. Hosted servers only provide tools.
+ * Use `'all'` for auto mode, explicit IDs for manual / Agent bindings and `null` to skip the query.
  *
  * Pass a memoized `boundServerIds` array; it is a dependency of the filter.
  */
@@ -78,7 +78,9 @@ export const useScopedMcpServers = (
   const servers = useMemo(() => {
     if (boundServerIds === null) return []
     const bound = boundServerIds === 'all' ? null : new Set(boundServerIds)
-    return mcpServers.filter((server) => server.isActive && (!bound || bound.has(server.id)))
+    return mcpServers.filter(
+      (server) => server.isActive && !isHostedMcpServer(server) && (!bound || bound.has(server.id))
+    )
   }, [boundServerIds, mcpServers])
 
   return { servers, isLoading }

@@ -2129,6 +2129,9 @@ export class McpRuntimeService extends BaseService {
     for (const server of servers) {
       if (isHostedMcpServer(server)) {
         application.get('McpCatalogService').clearSharedToolsCache(server.id)
+        if (!this.hasActiveOrPendingServerState(server.id)) {
+          this.setServerStatus(server.id, server.isActive && hostedRegistration(server) ? 'ready' : 'disabled')
+        }
         continue
       }
       if (!server.isActive) {

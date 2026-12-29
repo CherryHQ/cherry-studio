@@ -47,7 +47,8 @@ export type CacheMarketplaceSkillCatalog = MarketplaceSkill[] | null
 export type CacheMcpTool = McpTool
 
 export type McpRuntimeStatus = {
-  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  /** A ready hosted server connects on first discovery. */
+  state: 'disabled' | 'ready' | 'connecting' | 'connected' | 'error'
   lastCheckedAt: number
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
