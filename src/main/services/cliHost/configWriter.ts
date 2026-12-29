@@ -126,6 +126,40 @@ async function resolveTargetPath(
       filename = path.join(directory, 'kilo.json')
     }
   }
+  if (target === 'mimocode-config') {
+    const configFilenames = ['mimocode.jsonc', 'mimocode.json', 'config.json'] as const
+    const findExistingConfig = async (dir: string): Promise<string | null> => {
+      for (const name of configFilenames) {
+        const candidate = path.join(dir, name)
+        if ((await readOrNull(AbsoluteFilePathSchema.parse(candidate))) !== null) return candidate
+      }
+      return null
+    }
+    const mimoConfig = env.MIMOCODE_CONFIG?.trim()
+    if (mimoConfig) {
+      filename = mimoConfig
+    } else {
+      const mimoConfigDir = env.MIMOCODE_CONFIG_DIR?.trim()
+      const mimoHome = env.MIMOCODE_HOME?.trim()
+      const xdgDir = env.XDG_CONFIG_HOME
+        ? path.join(configHome, 'mimocode')
+        : application.getPath('external.mimocode.config')
+      let directory: string
+      if (mimoConfigDir) {
+        directory = mimoConfigDir
+      } else if (mimoHome && path.isAbsolute(mimoHome)) {
+        directory = path.join(mimoHome, 'config')
+      } else if ((await findExistingConfig(xdgDir)) !== null) {
+        directory = xdgDir
+      } else if (process.platform === 'win32' && env.LOCALAPPDATA?.trim()) {
+        const localDir = path.join(env.LOCALAPPDATA.trim(), 'mimocode')
+        directory = (await findExistingConfig(localDir)) !== null ? localDir : xdgDir
+      } else {
+        directory = xdgDir
+      }
+      filename = (await findExistingConfig(directory)) ?? path.join(directory, 'mimocode.jsonc')
+    }
+  }
   if (target === 'goose-config') {
     const segments = gooseConfigDirectory(env, process.platform)
     const directory = segments ? path.join(...segments) : application.getPath('external.goose.config')

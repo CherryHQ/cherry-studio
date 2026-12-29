@@ -1191,29 +1191,6 @@ export default function ComposerSurfaceRuntime({
     [getQuickPanel, markdownLivePreview, resetManualHeight]
   )
 
-  useEffect(() => {
-    onActionsChange?.({
-      focus: focusEditor,
-      onTextChange: handleTextChangeFromTool,
-      replaceDraft,
-      appendText,
-      toggleExpanded: toggleEditorExpanded,
-      removeToken,
-      insertToken,
-      getDraft
-    })
-  }, [
-    focusEditor,
-    getDraft,
-    handleTextChangeFromTool,
-    insertToken,
-    onActionsChange,
-    removeToken,
-    replaceDraft,
-    appendText,
-    toggleEditorExpanded
-  ])
-
   const rootPanelOpenRefreshRequestedRef = useRef(false)
   const unifiedPanelListRefreshKeyRef = useRef<
     | {
@@ -2186,6 +2163,32 @@ export default function ComposerSurfaceRuntime({
     editorRef.current = editor
   }, [editor])
 
+  // One-shot consumers may invoke an action as soon as it is published.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    onActionsChange?.({
+      focus: focusEditor,
+      onTextChange: handleTextChangeFromTool,
+      replaceDraft,
+      appendText,
+      toggleExpanded: toggleEditorExpanded,
+      removeToken,
+      insertToken,
+      getDraft
+    })
+  }, [
+    editor,
+    focusEditor,
+    getDraft,
+    handleTextChangeFromTool,
+    insertToken,
+    onActionsChange,
+    removeToken,
+    replaceDraft,
+    appendText,
+    toggleEditorExpanded
+  ])
+
   // The fallback textarea is removed in the same commit that attaches this view, so focus has to
   // land on it before paint — a deferred restore would leave a keystroke with nowhere to go.
   const focusHandoffDoneRef = useRef(false)
@@ -2633,7 +2636,8 @@ export default function ComposerSurfaceRuntime({
       onPointerDownCapture={onVoiceTargetInteraction}
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
-        'transition-all duration-200 ease-in-out',
+        // Let route visibility take effect before tab activation tries to focus the editor.
+        'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
         minimalHome && isCompact && !embedded && 'rounded-full',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
@@ -2708,15 +2712,12 @@ export default function ComposerSurfaceRuntime({
           style={isCompact ? compactFrameStyle : frameStyle}>
           <ScrollArea
             type="auto"
-            className={cn(
-              'min-w-0 flex-1 [-webkit-app-region:no-drag]',
-              isCompact && '[&>[data-slot=scroll-area-scrollbar]]:hidden'
-            )}
+            orientation={isCompact ? 'none' : 'vertical'}
+            className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
             style={{
               ...(markdownLivePreview && codeBlockStyle),
               ...(isCompact ? compactEditorContentStyle : editorContentStyle)
             }}
-            viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }}
             contentProps={{ className: 'grid min-h-full min-w-0 grid-cols-[minmax(0,1fr)]' }}>
             <EditorContent
               editor={editor}

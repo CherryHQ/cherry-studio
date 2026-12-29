@@ -1,5 +1,5 @@
 diff --git a/dist/agent-loop.js b/dist/agent-loop.js
-index cf5c420..4c74982 100644
+index 32b3f10..73bcc47 100644
 --- a/dist/agent-loop.js
 +++ b/dist/agent-loop.js
 @@ -662,6 +662,7 @@ function createToolResultMessage(finalized) {

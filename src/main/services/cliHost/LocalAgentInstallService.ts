@@ -312,6 +312,19 @@ export class LocalAgentInstallService extends BaseService {
     return this.installTarget({ id: cli.id, executable: name, cli }, targetVersion)
   }
 
+  private affectedLocalPresetIds(target: InstallTarget): string[] {
+    const ids = new Set<string>()
+    const mapped = getLocalAgentPresetByCliTool(target.id)?.id
+    if (mapped) ids.add(mapped)
+    ids.add(target.id)
+    for (const preset of LOCAL_CLI_AGENT_PRESETS) {
+      if (preset.executable === target.executable || preset.terminalCli?.executable === target.executable) {
+        ids.add(preset.id)
+      }
+    }
+    return [...ids]
+  }
+
   private bumpExecutableRevision(executable: string): void {
     this.executableRevisions.set(executable, (this.executableRevisions.get(executable) ?? 0) + 1)
   }
@@ -338,11 +351,22 @@ export class LocalAgentInstallService extends BaseService {
           this.bumpExecutableRevision(target.executable)
           return this.performInstall(target, targetVersion, systemOnly)
         })()
-    const operation = run.finally(() => {
-      this.operations.delete(target.executable)
-      this.bumpExecutableRevision(target.executable)
-      this.publishInstallingState()
-    })
+    const operation = run
+      .then((result) => {
+        if (result.ok) {
+          application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+          void application
+            .getExisting('AgentSessionRuntimeService')
+            ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(target))
+            ?.catch(() => {})
+        }
+        return result
+      })
+      .finally(() => {
+        this.operations.delete(target.executable)
+        this.bumpExecutableRevision(target.executable)
+        this.publishInstallingState()
+      })
     this.operations.set(target.executable, {
       presetId: target.id,
       version: targetVersion,
@@ -1180,6 +1204,11 @@ export class LocalAgentInstallService extends BaseService {
       }
     } finally {
       await refreshShellEnv()
+      application.getExisting('BinaryManager')?.invalidateMiseInstallsCache?.()
+      void application
+        .getExisting('AgentSessionRuntimeService')
+        ?.onLocalPresetChanged?.(this.affectedLocalPresetIds(preset))
+        ?.catch(() => {})
       application.get('IpcApiService').broadcast('binary.availability_changed', undefined)
     }
   }

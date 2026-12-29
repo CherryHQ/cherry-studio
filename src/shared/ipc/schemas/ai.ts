@@ -633,7 +633,7 @@ export const aiRequestSchemas = {
     output: z.custom<LocalAgentSessionView>()
   }),
   'ai.local_agents.set_session_interactive': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean() }),
+    input: z.strictObject({ sessionId: z.string().min(1), active: z.boolean(), prewarmOnly: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.local_agents.detect': defineRoute({ input: z.object({}), output: z.custom<LocalAgentDetection[]>() }),

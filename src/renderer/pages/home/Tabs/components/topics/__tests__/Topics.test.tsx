@@ -1534,7 +1534,8 @@ describe('Topics', () => {
 
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin Conversation' }))
 
     await vi.waitFor(() =>
       expect(pinMutationMocks.createPin).toHaveBeenCalledWith({
@@ -1565,7 +1566,8 @@ describe('Topics', () => {
 
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     await user.click(within(getTopicRow('Beta pinned')).getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Unpin Conversation' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Unpin Conversation' }))
 
     await vi.waitFor(() => expect(pinMutationMocks.deletePin).toHaveBeenCalledWith({ params: { id: 'pin-topic-b' } }))
   })
@@ -1580,7 +1582,8 @@ describe('Topics', () => {
 
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     await user.click(within(getTopicRow('Alpha topic')).getByRole('button', { name: 'More' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Pin Conversation' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin Conversation' }))
     await vi.waitFor(() => expect(pinMutationMocks.createPin).toHaveBeenCalled())
 
     expect(topicDataMocks.refreshTopics).not.toHaveBeenCalled()

@@ -126,6 +126,7 @@ const DEFAULT_AGENT_ORDER = new Map(
     'qwen',
     'cline',
     'kilo',
+    'mimocode',
     'omp',
     'minimax',
     'antigravity-acp',
