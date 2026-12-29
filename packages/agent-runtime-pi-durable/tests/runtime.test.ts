@@ -1497,6 +1497,77 @@ it('skips initial cherry.reference-context writes after native turns or compacti
   expect(observedPostCompactionPrompt).toContain('Delta update from another agent')
 }, 20_000)
 
+it('self-heals an oversized legacy cherry.reference-context entry by omitting its middle on compact and submit (#27052)', async () => {
+  const { runtime, faux } = await setup()
+  const modelWindow = faux.models[0].contextWindow
+  // Build a legacy oversized reference entry exceeding 50% of the model context window.
+  const oversizeChars = Math.ceil(modelWindow * 0.65 * 4)
+  const oversizedReference =
+    'HEAD_GOAL_ANCHOR\n' +
+    'legacy bloat line '.repeat(Math.ceil(oversizeChars / 18)) +
+    '\nMIDDLE_ONLY_SECRET_MARKER\n' +
+    'more legacy bloat '.repeat(Math.ceil(oversizeChars / 18)) +
+    '\nTAIL_LATEST_DECISION'
+
+  // Case 1: manual compact() repairs the oversized reference entry instead of returning compacted: false no-op.
+  const rootCompact = confirmed(await runtime.create(sessionOptions))
+  expect(await rootCompact.durable.seedReference('legacy-oversized-seed', oversizedReference)).toBe('written')
+  const beforeCompactUsage = confirmed(await rootCompact.contextUsage())
+  expect(beforeCompactUsage.used!.tokens).toBeGreaterThan(modelWindow * 0.5)
+
+  const compactResult = confirmed(await rootCompact.durable.compact())
+  expect(compactResult.compacted).toBe(true)
+  const afterCompactUsage = confirmed(await rootCompact.contextUsage())
+  expect(afterCompactUsage.used!.tokens).toBeLessThan(modelWindow * 0.35)
+
+  let observedPromptAfterCompact = ''
+  faux.setResponses([
+    (context) => {
+      observedPromptAfterCompact = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Recovered after compact')
+    }
+  ])
+  expect((await rootCompact.durable.submitTurn(draft('Continue after compact'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedPromptAfterCompact).toContain('HEAD_GOAL_ANCHOR')
+  expect(observedPromptAfterCompact).toContain('TAIL_LATEST_DECISION')
+  expect(observedPromptAfterCompact).toContain(
+    '[Middle of oversized reference history omitted to fit model context window]'
+  )
+  expect(observedPromptAfterCompact).not.toContain('MIDDLE_ONLY_SECRET_MARKER')
+
+  // Case 2: direct submitTurn() on an already-broken session self-heals before sending to the model.
+  const rootSubmit = confirmed(await runtime.create(sessionOptions))
+  expect(await rootSubmit.durable.seedReference('legacy-oversized-submit', oversizedReference)).toBe('written')
+  let observedPromptAfterSubmit = ''
+  faux.setResponses([
+    (context) => {
+      observedPromptAfterSubmit = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Recovered on submit')
+    }
+  ])
+  expect((await rootSubmit.durable.submitTurn(draft('Continue without manual compact'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedPromptAfterSubmit).toContain('HEAD_GOAL_ANCHOR')
+  expect(observedPromptAfterSubmit).toContain('TAIL_LATEST_DECISION')
+  expect(observedPromptAfterSubmit).not.toContain('MIDDLE_ONLY_SECRET_MARKER')
+
+  // Case 3: healthy small reference-context entry is never modified (preserves KV cache).
+  const rootHealthy = confirmed(await runtime.create(sessionOptions))
+  expect(await rootHealthy.durable.seedReference('healthy-seed', 'HEALTHY_SMALL_REFERENCE')).toBe('written')
+  let observedHealthyPrompt = ''
+  faux.setResponses([
+    (context) => {
+      observedHealthyPrompt = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Healthy reply')
+    }
+  ])
+  expect((await rootHealthy.durable.submitTurn(draft('Normal follow-up'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedHealthyPrompt).toContain('HEALTHY_SMALL_REFERENCE')
+  expect(observedHealthyPrompt).not.toContain('[Middle of oversized reference history omitted')
+}, 20_000)
+
 it('accepts a seed only before native model input and refuses a second distinct seed', async () => {
   const { runtime, faux } = await setup()
   const root = confirmed(await runtime.create(sessionOptions))
