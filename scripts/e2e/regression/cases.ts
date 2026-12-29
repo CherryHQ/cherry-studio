@@ -1140,6 +1140,46 @@ export const REGRESSION_CASES = [
     tasks: ['agents', 'daily-1228', 'daily-20261228'],
     phase: 'agentRuntimes',
     capabilities: []
+  },
+  {
+    id: 'MP-217',
+    title:
+      'Agent right-pane terminal keeps its last output after the shell exits with a Terminal ended status and a New terminal button that opens an inputtable shell in the same dock while the ended tab stays, and no stale rejected-input warning remains',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-218',
+    title:
+      'Denied Agent Write and Bash tool rows keep the Denied decision and show the requested target: the file name as plain text without its contents or the full command as the preview title',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-219',
+    title:
+      'Agent workbench keyboard close of the active tab focuses the remaining New tab trigger so the next Delete closes it as well, and a pointer close does not move focus to the active tab',
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-220',
+    title:
+      'A provider API key with a character outside U+0000–U+00FF shows a readable request header error in chat instead of a generic error or only the raw ByteString exception',
+    tasks: ['chat-core', 'daily-1229', 'daily-20261229'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-222',
+    title:
+      "The scheduled task form shows its Session picker only for Use existing session, lists just the chosen Agent's own conversations, binds the saved task to the chosen one and follows its project, and clears the choice when another project is picked",
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
