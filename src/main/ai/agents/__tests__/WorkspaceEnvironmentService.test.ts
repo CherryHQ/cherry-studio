@@ -1360,4 +1360,22 @@ describe('WorkspaceEnvironmentService', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it.each([undefined, false, 'false', 1])(
+    'requires a literal true opt-in for unattended release (received %s)',
+    async (support) => {
+      const session = await create()
+      const id = session.environmentId!
+      dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+      if (support !== undefined) Object.assign(provisioner, { supportsUnattendedRelease: support })
+      const unattended = { cutoffMs: Date.now() + 60_000, isCurrent: () => true }
+      const request = { keepFiles: false, force: false, options: {} }
+      await expect(service.release(id, { ...request, unattended })).rejects.toMatchObject({
+        code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
+      })
+      expect(provisioner.release).not.toHaveBeenCalled()
+      await service.release(id, request)
+      expect(provisioner.release).toHaveBeenCalledTimes(1)
+    }
+  )
 })

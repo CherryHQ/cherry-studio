@@ -374,8 +374,13 @@ export class WorkspaceEnvironmentService {
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
       readonly confirmedRisks?: readonly WorkspaceEnvironmentReleaseRisk[]
+      readonly unattended?: { readonly cutoffMs: number; readonly isCurrent: () => boolean }
     }
   ): Promise<void> {
+    const { unattended } = input
+    if (unattended && (input.keepFiles || input.force || Object.keys(input.options).length)) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Unattended cleanup cannot confirm optional actions')
+    }
     const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environmentId)
     if (!releaseReservation) {
       throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, 'Workspace environment is currently being released')
@@ -399,7 +404,7 @@ export class WorkspaceEnvironmentService {
           })
         }
         const resolved = this.findProvisioner(pluginId, provisionerId)
-        if (!resolved) {
+        if (!resolved || (unattended && resolved.provider.supportsUnattendedRelease !== true)) {
           throw new IpcError(
             WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,
             `Provisioner "${pluginId}:${provisionerId}" is not available`
@@ -428,10 +433,14 @@ export class WorkspaceEnvironmentService {
             }
             const assertCurrent = () => {
               ctx.signal.throwIfAborted()
-              if (this.findProvisioner(pluginId, provisionerId)?.provider !== resolved.provider) {
+              if (
+                this.findProvisioner(pluginId, provisionerId)?.provider !== resolved.provider ||
+                (unattended && resolved.provider.supportsUnattendedRelease !== true)
+              ) {
                 throw new IpcError(WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND, 'Workspace provisioner changed')
               }
               if (
+                (unattended && !unattended.isCurrent()) ||
                 !pathReservation?.isCurrent() ||
                 agentWorkspaceEnvironmentService.hasSession(environmentId) ||
                 hasOtherClaims(environment)
@@ -449,12 +458,16 @@ export class WorkspaceEnvironmentService {
                 state,
                 force: input.force,
                 assertCurrent,
+                ...(unattended && { unattended: { cutoffMs: unattended.cutoffMs } }),
                 options: input.options
               },
               ctx
             )
           })
         } catch (error) {
+          if (unattended && error instanceof PluginError && error.code === PluginErrorCode.CONFLICT) {
+            throw new IpcError(WorkspaceEnvironmentErrorCode.IN_USE, error.message)
+          }
           if (error instanceof PluginError && error.code === PluginErrorCode.UNAVAILABLE) {
             throw new IpcError(
               WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND,

@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import * as z from 'zod'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type {
   AgentWorkspaceProvisioner,
@@ -403,6 +403,7 @@ export function createWorktreeProvisioner(deps: {
 
   return {
     id: gitWorktreeId,
+    supportsUnattendedRelease: true,
     labelKey: 'worktree.label',
     optionsSchema: OptionsSchema,
     stateSchema: StateSchema,
@@ -828,11 +829,27 @@ export function createWorktreeProvisioner(deps: {
       return { risks, options }
     },
 
-    async release({ path: worktreePath, state, force, options, assertCurrent }, { signal }) {
+    async release({ path: worktreePath, state, force, options, assertCurrent, unattended }, { signal }) {
       await assertInsideManagedRoot(worktreePath, state)
       const pathState = await inspectPathState(worktreePath)
       if (pathState === 'inaccessible') {
         throw new Error(`Worktree path is inaccessible; refusing to prune registration: ${worktreePath}`)
+      }
+      if (unattended) {
+        if (force || pathState !== 'directory' || options[DELETE_BRANCH_OPTION]) {
+          throw new PluginError(PluginErrorCode.CONFLICT, 'Unsafe unattended release request')
+        }
+        const registrations = await findRegisteredWorktreeAdminDirs(state.commonDir, [worktreePath])
+        if (!(await hasIdleRegistration(registrations, unattended.cutoffMs))) {
+          throw new PluginError(PluginErrorCode.CONFLICT, 'Worktree has recent or unknown activity')
+        }
+        const changes = await git.run(
+          ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'],
+          { cwd: worktreePath, signal }
+        )
+        if (changes.length > 0) {
+          throw new PluginError(PluginErrorCode.CONFLICT, 'Worktree has uncommitted or ignored files')
+        }
       }
       if (pathState === 'directory') {
         await runInRepo(
@@ -1446,6 +1463,21 @@ async function collectSubmoduleAdminDirs(
 interface RegisteredWorktreeAdmin {
   readonly adminDir: string
   readonly isLocked: boolean
+}
+
+// A linked checkout's index and branch history live outside its working directory.
+async function hasIdleRegistration(entries: readonly RegisteredWorktreeAdmin[], cutoffMs: number): Promise<boolean> {
+  if (entries.length !== 1 || entries[0].isLocked || !Number.isFinite(cutoffMs)) return false
+  for (const name of ['HEAD', 'index', path.join('logs', 'HEAD')]) {
+    try {
+      const meta = await lstat(path.join(entries[0].adminDir, name))
+      if (!meta.isFile() || meta.mtimeMs > cutoffMs) return false
+    } catch (error) {
+      if (name === path.join('logs', 'HEAD') && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return false
+    }
+  }
+  return true
 }
 
 async function findRegisteredWorktreeAdminDirs(

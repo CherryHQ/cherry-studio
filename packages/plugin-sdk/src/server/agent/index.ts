@@ -83,6 +83,8 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
     },
     ctx: CallContext
   ): Promise<void>
+  /** Opt in only if release protects ignored files, checks provider activity and revalidates before dispatch. */
+  readonly supportsUnattendedRelease?: true
   inspectRelease(
     input: {
       readonly path: string
@@ -102,6 +104,8 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
       readonly state: TState
       /** Call after asynchronous preparation immediately before deleting files. Throws if the host revoked release. */
       readonly assertCurrent?: () => void
+      /** Reject recent or unknown activity and preserve local files, including ignored files. */
+      readonly unattended?: { readonly cutoffMs: number }
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
     },
