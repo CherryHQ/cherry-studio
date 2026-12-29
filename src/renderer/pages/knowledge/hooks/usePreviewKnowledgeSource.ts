@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sanitizeUrl } from 'strict-url-sanitise'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
@@ -11,6 +10,7 @@ import { normalizeKnowledgeError } from '@renderer/utils/knowledgeError'
 import { getKnowledgeItemDisplayTitle, type KnowledgeItem } from '@shared/data/types/knowledge'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
+import { sanitizeUrl } from '@shared/utils/url'
 
 import type { KnowledgeFilePreviewTarget } from '../types'
 

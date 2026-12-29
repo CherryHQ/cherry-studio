@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
@@ -69,6 +71,27 @@ describe('nativeOutcomeTerminal', () => {
     expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
     expect(shouldReportFailure(failure)).toBe(false)
     expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('restores a retryable native HTTP 503 failure for %s', (code) => {
+    const message = '503: {"error":{"code":"source_temporarily_unavailable","message":"Source unavailable"}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'server', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+
+    const serialized = serializeError(terminal.error)
+    expect(serialized).toMatchObject({ statusCode: 503, isRetryable: true, providerErrorCategory: 'server' })
+    expect(toExecutionFailure(serialized)).toMatchObject({
+      retryable: true,
+      failure: {
+        reasonCode: 'provider_unavailable',
+        source: { layer: 'provider' },
+        context: { statusCode: 503 }
+      }
+    })
   })
 
   it.each([

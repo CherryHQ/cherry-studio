@@ -8,12 +8,11 @@ import { linkPluginEntry, serverHostModules } from '../package/official/link'
 it('uses the host SDK and resolves all bindings before evaluating an entry', () => {
   const from = '@cherrystudio/plugin-sdk/server'
   const host = new Map([[from, sdk]])
-  const link = (text: string) => linkPluginEntry(text, 'server')
-  const entry = link(`import {defineServerPlugin as define} from "${from}";
+  const entry = linkPluginEntry(`import {defineServerPlugin as define} from "${from}";
     const plugin = define({ id: "cherry.test", execution: "trusted-worker" });
     export { plugin, plugin as default };`)
   expect(sdk.isDefinedServerPlugin(instantiatePluginModule(entry, host) as sdk.ServerPluginModule)).toBe(true)
-  expect(() => link(`import {absent} from "${from}"; throw Error("ran"); export default absent`)).toThrow(
+  expect(() => linkPluginEntry(`import {absent} from "${from}"; throw Error("ran"); export default absent`)).toThrow(
     'Missing host export'
   )
   expect(() => instantiatePluginModule(entry, new Map())).toThrow('Missing host export')
@@ -27,30 +26,27 @@ it.each([
   'import { readFileSync } from "node:fs"',
   'import { default as decoder } from "node:string_decoder"'
 ])('rejects imports missing from the server facade before running plugin code: %s', (statement) => {
-  expect(() => linkPluginEntry(statement + '; throw Error("ran"); export default {}', 'server')).toThrow(
-    'Missing host export'
-  )
+  expect(() => linkPluginEntry(statement + '; throw Error("ran"); export default {}')).toThrow('Missing host export')
 })
 
 it.each(['node:net', 'react', '@cherrystudio/plugin-sdk/build', '@cherrystudio/plugin-cli/vite'])(
   'rejects unsupported server imports even when a build skips the Vite adapter: %s',
   (id) => {
-    expect(() => linkPluginEntry(`import * as mod from '${id}'; export default mod`, 'server')).toThrow(
+    expect(() => linkPluginEntry(`import * as mod from '${id}'; export default mod`)).toThrow(
       'Unexpected external import: ' + id
     )
   }
 )
 
 it.each([
-  'import x from "node:path"',
-  'import x from "@cherrystudio/plugin-sdk/server"',
+  'import x from "@cherrystudio/plugin-sdk/ui"',
   'import x from "@cherrystudio/plugin-vcs/contract"',
   'import x from "./other.mjs"',
   'export * from "react"',
   'const load = s => import(s)',
   'const url = import.meta.url'
-])('rejects unsupported UI linkage before execution: %s', (statement) => {
-  expect(() => linkPluginEntry(statement + '; export default {}', 'ui')).toThrow(/Unexpected|Unsupported/)
+])('rejects unsupported server linkage before execution: %s', (statement) => {
+  expect(() => linkPluginEntry(statement + '; export default {}')).toThrow(/Unexpected|Unsupported/)
 })
 
 it.each([
@@ -62,17 +58,17 @@ it.each([
   'await using resource = acquire()'
 ])('rejects asynchronous module initialization during linking: %s', (source) => {
   const entry = source.startsWith('export') ? source : source + '; export default {}'
-  expect(() => linkPluginEntry(entry, 'server')).toThrow('Unsupported top-level await')
+  expect(() => linkPluginEntry(entry)).toThrow('Unsupported top-level await')
 })
 
 it('leaves await inside async methods intact without executing the entry during linking', async () => {
-  const entry = linkPluginEntry('export default async () => await Promise.resolve(42)', 'ui')
+  const entry = linkPluginEntry('export default async () => await Promise.resolve(42)')
   const invoke = instantiatePluginModule(entry, new Map()) as () => Promise<number>
   expect(await invoke()).toBe(42)
 })
 
 it('hoists a named default function and returns the same binding', () => {
-  const entry = linkPluginEntry('plugin.label = "ready"; export default function plugin() {}', 'ui')
+  const entry = linkPluginEntry('plugin.label = "ready"; export default function plugin() {}')
   expect(instantiatePluginModule(entry, new Map())).toHaveProperty('label', 'ready')
 })
 
@@ -84,8 +80,7 @@ it('links only the named server primitives used by repository providers', () => 
     import { realpathSync } from 'node:fs'
     import { promisify } from 'node:util'
     export default [homedir, tmpdir, createHash, randomBytes, realpathSync, promisify]
-  `,
-    'server'
+  `
   )
   expect(instantiatePluginModule(linked, new Map(Object.entries(serverHostModules)))).toEqual(
     Array(6).fill(expect.any(Function))

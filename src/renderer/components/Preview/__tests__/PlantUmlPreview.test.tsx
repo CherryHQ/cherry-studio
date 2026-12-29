@@ -3,10 +3,21 @@ import i18n from 'i18next'
 import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buildInlineErrorDetailRequest, type InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import type { PlantUmlRenderResponse } from '@renderer/workers/plantUml.worker'
+import { projectAppErrorContext } from '@shared/utils/appErrorSnapshot'
 
 import PlantUmlPreview from '../PlantUmlPreview'
 import { usePreviewImageReady } from '../usePreviewImageReady'
+
+const mocks = vi.hoisted(() => ({ detailInput: vi.fn() }))
+
+vi.mock('@renderer/components/ErrorDetailAction', () => ({
+  ErrorDetailAction: (input: InlineErrorDetailInput) => {
+    mocks.detailInput(input)
+    return null
+  }
+}))
 
 vi.mock('@renderer/components/ActionTools', () => ({
   useImageTools: () => ({ pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn(), dialog: vi.fn() })
@@ -141,6 +152,32 @@ describe('PlantUmlPreview', () => {
 
     expect(screen.getByText(i18n.t('preview.render.failed'))).toBeInTheDocument()
     expect(screen.queryByText('2: Cannot include diagram')).not.toBeInTheDocument()
+  })
+
+  // Messages from the pinned @plantuml/mcp-js 0.2.4 engine.
+  it.each([
+    {
+      response: { error: 'cannot include https://wiki.corp.example/PRIVATE_MARKER/common.puml', line: 2 },
+      shown: '2: cannot include https://wiki.corp.example/PRIVATE_MARKER/common.puml',
+      reported: '2: PlantUML could not render the diagram'
+    },
+    {
+      response: { error: 'Syntax Error? (Assumed diagram type: sequence)', line: 3 },
+      shown: '3: Syntax Error? (Assumed diagram type: sequence)',
+      reported: '3: Syntax Error? (Assumed diagram type: sequence)'
+    }
+  ])('shows the engine reason in Details and reports it without the diagram source: $shown', async (example) => {
+    render(<PlantUmlPreview>{source}</PlantUmlPreview>)
+    await advance()
+    await reply(example.response)
+
+    const request = buildInlineErrorDetailRequest(mocks.detailInput.mock.lastCall?.[0])
+    expect(request.error?.message).toBe(example.shown)
+    for (const view of ['export', 'upload'] as const) {
+      const report = projectAppErrorContext(request.context, view)
+      expect(report.message).toBe(example.reported)
+      expect(JSON.stringify(report)).not.toContain('PRIVATE_MARKER')
+    }
   })
 
   it('lets the user page through every page of a multi-page diagram', async () => {

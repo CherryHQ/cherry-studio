@@ -2,7 +2,6 @@ import { Clipboard, FileJson, Import, Link } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sanitizeUrl } from 'strict-url-sanitise'
 
 import {
   Alert,
@@ -23,6 +22,7 @@ import { useImportAssistantMutation } from '@renderer/hooks/resourceCatalog'
 import { toast, toastInlineError } from '@renderer/services/toast'
 import { AssistantTransferError, parseAssistantImportContent } from '@renderer/utils/assistantTransfer'
 import { LocalizedToastError } from '@renderer/utils/errorToast'
+import { sanitizeUrl } from '@shared/utils/url'
 
 const ALLOWED_FETCH_PROTOCOLS = new Set(['http:', 'https:'])
 const ALLOWED_FETCH_HOSTS = new Set(['gist.githubusercontent.com', 'raw.githubusercontent.com'])

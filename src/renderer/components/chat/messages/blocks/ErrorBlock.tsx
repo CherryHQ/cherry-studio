@@ -6,7 +6,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ErrorNotice, type ErrorNoticeAction } from '@renderer/components/ErrorNotice'
-import { useProviderById } from '@renderer/hooks/useProvider'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import type { SerializedError } from '@renderer/types/error'
@@ -84,18 +84,18 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
   return t('error.claude_code_exit.start', { reference })
 }
 
-/** Built-in providers show their localized label; a custom one shows the name the user gave it. */
-function useProviderDisplayName(providerId: string | undefined): string {
+/** Built-in providers show their localized label; a custom one shows the name the user gave it while it exists. */
+function useProviderLabel(providerId: string | undefined): string {
   const { t } = useTranslation()
-  const { provider } = useProviderById(providerId)
+  const displayName = useProviderDisplayName(providerId)
   const labelKey = providerId ? getProviderLabelKey(providerId, '') : ''
-  return labelKey ? t(labelKey) : (provider?.name ?? t('error.notice.provider_fallback'))
+  return labelKey ? t(labelKey) : displayName || t('error.notice.provider_fallback')
 }
 
 /** An app-owned key interpolating `<provider>` renders the provider name as a settings link. */
 const ProviderLinkedErrorText: React.FC<{ i18nKey: string; providerId: string }> = ({ i18nKey, providerId }) => {
   const { navigateToRoute } = useMessageListActions()
-  const providerName = useProviderDisplayName(providerId)
+  const providerName = useProviderLabel(providerId)
   // Trans parses interpolated text as markup, so a name like `Backup <strong>QA</strong>` would
   // render as elements. An empty value plus element children keeps the configured name literal.
   const providerLabelNode = <React.Fragment key="provider-name">{providerName}</React.Fragment>
@@ -205,7 +205,7 @@ const MessageErrorInfo: React.FC<{
     }
     return parseInsufficientCreditMaxTokens([errorMessage ?? '', responseBodyText, dataText].filter(Boolean).join('\n'))
   }, [classification.category, errorBag, errorMessage])
-  const providerName = useProviderDisplayName(providerId)
+  const providerName = useProviderLabel(providerId)
   const category = classification.category
   const localModelFailure = useMemo(() => getLocalModelResolutionFailure(error), [error])
   const cloudPresentation = getCherryCloudErrorPresentation(error, providerId, category)
@@ -217,18 +217,21 @@ const MessageErrorInfo: React.FC<{
     ? t('models.detail.quota_insufficient_for_request')
     : claudeCodeLogin
       ? t('error.notice.claude_code_login.title')
-      : useAppOwnedHeading
-        ? t(appOwnedErrorKey)
-        : localModelFailure
-          ? t(NOTICE_KEYS.model.title)
-          : unattributedClaudeCodeExit && claudeCodeExitMessage
-            ? claudeCodeExitMessage
-            : creditReservation
-              ? t('error.diagnosis.quota_insufficient_credit_max_tokens', {
-                  requested: String(creditReservation.requested),
-                  affordable: String(creditReservation.affordable)
-                })
-              : t(NOTICE_KEYS[category].title)
+      : authentication
+        ? // The sign-in sentence names the provider and the fix; the auth category would blame an API key.
+          t(classification.i18nKey, { provider: providerName })
+        : useAppOwnedHeading
+          ? t(appOwnedErrorKey)
+          : localModelFailure
+            ? t(NOTICE_KEYS.model.title)
+            : unattributedClaudeCodeExit && claudeCodeExitMessage
+              ? claudeCodeExitMessage
+              : creditReservation
+                ? t('error.diagnosis.quota_insufficient_credit_max_tokens', {
+                    requested: String(creditReservation.requested),
+                    affordable: String(creditReservation.affordable)
+                  })
+                : t(NOTICE_KEYS[category].title)
 
   const diagnosisFault = [
     message.id,
@@ -274,6 +277,7 @@ const MessageErrorInfo: React.FC<{
     if (unattributedClaudeCodeExit) return undefined
     if (claudeCodeExitMessage) return claudeCodeExitMessage
     if (claudeCodeLogin) return t('error.notice.claude_code_login.info')
+    if (authentication) return undefined
     if (hasAppOwnedI18nKey) {
       // The output cutoff and open-tool-call headings already say what happened and how to recover.
       if (isOutputTruncation || isToolCallStreamEnded) return undefined

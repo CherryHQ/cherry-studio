@@ -10,19 +10,31 @@ const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 const EMAIL_AUTOLINK_REGEX =
   /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
-const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]/
+const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]|~~~/
+const CODE_FENCE =
+  /^ {0,3}(?<fence>(?<fenceChar>[`~])\k<fenceChar>{2,})[^\r\n`~]*\r?\n([\s\S]*?)^ {0,3}\k<fence>\k<fenceChar>*[ \t]*$/
+const CODE_SPAN = /(?<!`)(?<ticks>`+)(?!`)(.+?)(?<!`)\k<ticks>(?!`)/
+// Only an odd-length backslash run escapes a backtick.
+const ESCAPED_BACKTICK = /(?<!\\)(?:\\\\)*\\`/
+// Protect literal marker characters in the same pass so user text cannot reference a code slot.
+const CODE_OR_MARKER = new RegExp(`${CODE_FENCE.source}|${ESCAPED_BACKTICK.source}|${CODE_SPAN.source}|\uE000`, 'gm')
 
 export function stripMarkdownFormatting(text: string) {
   if (!MARKDOWN_SYNTAX_CHAR_REGEX.test(text)) return text
-  return text
-    .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
+  // Keep code literal while stripping surrounding markup, including links with code labels.
+  const literals: string[] = []
+  const stripped = text
+    .replace(CODE_OR_MARKER, (match, _fence, _fenceChar, block, _ticks, inline) => {
+      literals.push(block ?? inline ?? match)
+      return `\uE000${literals.length - 1}\uE001`
+    })
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')
     .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/\*(.*?)\*/g, '$1')
-    .replace(/`(.*?)`/g, '$1')
     .replace(/^#{1,6}\s/gm, '')
     .replace(/<(?:\/?[A-Za-z]|!|\?)[^>]*>/g, '')
+  return literals.length ? stripped.replace(/\uE000(\d+)\uE001/g, (_, index) => literals[Number(index)]) : stripped
 }
 
 const normalizeText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')

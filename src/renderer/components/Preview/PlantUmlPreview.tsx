@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { plantUmlRenderService } from '@renderer/services/PlantUmlRenderService'
 
+import { plantUmlReportMessage } from './diagramReportMessage'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowWhiteContainer } from './styles'
 import type { BasicPreviewHandles, BasicPreviewProps } from './types'
@@ -110,6 +111,7 @@ const PlantUmlPreview = ({
       loading={isLoading}
       error={error}
       cause={cause}
+      reportMessage={cause == null ? undefined : plantUmlReportMessage(cause)}
       enableToolbar={enableToolbar}
       onErrorChange={onErrorChange}
       ref={ref}

@@ -18,6 +18,8 @@ interface ImagePreviewLayoutProps {
   loading?: boolean
   error?: string | null
   cause?: unknown | null
+  /** Replaces `cause` in exported and uploaded diagnostics when it quotes the source. */
+  reportMessage?: string
   enableToolbar?: boolean
   onErrorChange?: (failed: boolean) => void
   enableDrag?: boolean
@@ -35,6 +37,7 @@ const ImagePreviewLayout = ({
   loading,
   error,
   cause,
+  reportMessage,
   enableToolbar,
   onErrorChange,
   enableDrag = true,
@@ -84,6 +87,7 @@ const ImagePreviewLayout = ({
             cause != null ? (
               <ErrorDetailAction
                 error={cause}
+                reportMessage={reportMessage}
                 message={t('preview.render.failed')}
                 source="preview"
                 operation="preview.render"

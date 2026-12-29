@@ -108,7 +108,7 @@ const AboutSettings: FC = () => {
 
   const showEnterprise = async () => {
     onOpenWebsite(
-      i18n.language.startsWith('zh') ? 'https://enterprise.cherry-ai.com' : 'https://enterprise.cherryai.com/'
+      i18n.language.startsWith('zh') ? 'https://enterprise.cherryai.com.cn/' : 'https://enterprise.cherryai.com/'
     )
   }
 

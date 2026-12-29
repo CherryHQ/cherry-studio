@@ -18,6 +18,7 @@ vi.mock('@renderer/components/layout/HelpMenu', () => ({ HelpMenu: () => null })
 vi.mock('@renderer/components/UpdateDialogPopup', () => ({ default: { show: vi.fn() } }))
 
 import UpdateDialogPopup from '@renderer/components/UpdateDialogPopup'
+import { appUpdateCheckService } from '@renderer/services/AppUpdateCheckService'
 
 afterEach(() => {
   cleanup()
@@ -27,6 +28,8 @@ afterEach(() => {
 
 it('offers a downloaded update in the minimal footer and opens its release dialog', async () => {
   const user = userEvent.setup()
+  // The main window registers this loader in useAppUpdateHandler.
+  appUpdateCheckService.registerUpdateDialog(async () => UpdateDialogPopup)
   const releaseInfo = { version: '2.0.0', files: [], path: '', sha512: '', releaseDate: '' }
   const footer = (
     <MinimalModeContext value={{ enabled: true }}>
