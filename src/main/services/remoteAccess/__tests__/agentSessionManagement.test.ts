@@ -11,20 +11,30 @@ import {
   applyAgentEvents as applyLegacyEvents,
   installAgentCheckpoint as installLegacyCheckpoint
 } from '@cherrystudio/remote-protocol-v0/agent'
-import { type AgentCheckpointPage, type AgentEventBatch } from '@cherrystudio/remote-protocol/agent'
+import {
+  type AgentCheckpointPage,
+  type AgentEventBatch,
+  type AgentProjection,
+  applyAgentEvents,
+  installAgentCheckpoint
+} from '@cherrystudio/remote-protocol/agent'
 import type { SecureChannel } from '@cherrystudio/remote-transport'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelSessionTable, agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { writeTaskSessionReuse } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
+import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { BaseService, type Disposable } from '@main/core/lifecycle'
+import type { UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
 
 import { RemoteAgentHub } from '../agentJournal'
 import { sha256 } from '../agentQueries'
@@ -68,7 +78,9 @@ const fake = vi.hoisted(() => ({
     enqueueTx: vi.fn(),
     cancel: vi.fn(async () => {}),
     waitForLocalExecution: vi.fn(async () => true),
-    syncJobScheduleTimerById: vi.fn()
+    syncJobScheduleTimerById: vi.fn(),
+    updateJobScheduleTx: (tx: DbOrTx, id: string, patch: UpdateJobScheduleDto) =>
+      jobScheduleService.updateTx(tx, id, patch)
   },
   delegation: { cancelOwnedBy: async () => {} },
   delivery: { drainSessionQueues: async () => {}, kick() {} },
@@ -309,11 +321,19 @@ describe('remote agent session management (#30655)', () => {
     expect(pinnedCompleted.completedAt).toEqual(expect.any(String))
     expect(pinnedCompleted.updatedAt).toBe(before.updatedAt)
 
-    // Repeat call is idempotent.
-    const { session: pinnedAgain } = await call('agent.sessions.update', { sessionId, pinned: true })
-    expect(pinnedAgain.pinned).toBe(true)
+    // Repeat call is idempotent for both pin and completed (must preserve original completedAt).
+    await tick()
+    const { session: repeated } = await call('agent.sessions.update', {
+      sessionId,
+      pinned: true,
+      completed: true
+    })
+    expect(repeated.pinned).toBe(true)
+    expect(repeated.completedAt).toBe(pinnedCompleted.completedAt)
+    expect(repeated.updatedAt).toBe(before.updatedAt)
 
-    // Manual rename + uncomplete + unpin in one atomic call.
+    // Manual rename + uncomplete + unpin in one atomic call preserves updatedAt / historyRevision.
+    await tick()
     const { session: renamed } = await call('agent.sessions.update', {
       sessionId,
       title: 'Renamed Manually',
@@ -323,6 +343,9 @@ describe('remote agent session management (#30655)', () => {
     expect(renamed.title).toBe('Renamed Manually')
     expect(renamed.pinned).toBe(false)
     expect(renamed.completedAt).toBeNull()
+    expect(renamed.updatedAt).toBe(before.updatedAt)
+    expect(renamed.historyRevision).toBe(before.historyRevision)
+    expect(renamed.idleRevision).toBe(before.idleRevision)
     expect(agentSessionService.getConversationById(sessionId).isNameManuallyEdited).toBe(true)
 
     // Desktop-side pin change also syncs to remote subscribers via pinService.onPinChanged.
@@ -635,5 +658,236 @@ describe('remote agent session management (#30655)', () => {
       status: 'rejected',
       error: { reason: 'NOT_FOUND' }
     })
+  })
+
+  it('preserves historyRevision and valid history paging across remote renames and metadata updates', async () => {
+    const saved = agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: randomUUID(),
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'persisted history item' }] }
+      }
+    })
+    const { checkpoint, pages } = await subscribeAndActivate(sessionId)
+    const installed = installAgentCheckpoint(checkpoint, pages, {}, integrity)
+    expect(installed.ok).toBe(true)
+    if (!installed.ok) throw new Error(installed.reason)
+    let projection = installed.projection
+    const initialHistoryRevision = projection.session.historyRevision
+    const initialIdleRevision = projection.session.idleRevision
+
+    notifications.length = 0
+    await tick()
+    const { session: renamed } = await call('agent.sessions.update', {
+      sessionId,
+      title: 'Renamed Without Bumping Revision'
+    })
+    await tick()
+
+    expect(renamed.historyRevision).toBe(initialHistoryRevision)
+    expect(renamed.idleRevision).toBe(initialIdleRevision)
+
+    const batches = notifications
+      .filter((n: any) => n?.method === 'agent.events')
+      .map((n: any) => n.params as AgentEventBatch)
+    const sessionUpdatedEvents = batches
+      .flatMap((batch) => batch.events)
+      .filter((event) => event.kind === 'session.updated')
+    expect(sessionUpdatedEvents).toHaveLength(1)
+    expect(sessionUpdatedEvents[0].payload).toMatchObject({
+      sessionId,
+      title: 'Renamed Without Bumping Revision',
+      historyRevision: initialHistoryRevision,
+      idleRevision: initialIdleRevision
+    })
+
+    for (const batch of batches) {
+      const applied = applyAgentEvents(projection, batch, {}, integrity)
+      expect(applied.ok).toBe(true)
+      if (applied.ok) projection = applied.projection
+    }
+    expect(projection.session.historyRevision).toBe(initialHistoryRevision)
+    expect(projection.session.idleRevision).toBe(initialIdleRevision)
+
+    // Paging with the retained historyRevision advertised by session.updated must succeed (no REVISION_EXPIRED).
+    const history = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: projection.session.historyRevision
+    })
+    expect(history.items.map((item: any) => item.messageId)).toContain(saved.id)
+    expect((await call('agent.sessions.get', { sessionId })).session.historyRevision).toBe(initialHistoryRevision)
+  })
+
+  it('live-syncs linkedSource when deleting a task with retained conversations or unbinding task reuse', async () => {
+    const drainProjection = (current: AgentProjection): AgentProjection => {
+      let projection = current
+      const batches = notifications
+        .splice(0)
+        .filter((n: any) => n?.method === 'agent.events')
+        .map((n: any) => n.params as AgentEventBatch)
+      for (const batch of batches) {
+        const applied = applyAgentEvents(projection, batch, {}, integrity)
+        expect(applied.ok).toBe(true)
+        if (applied.ok) projection = applied.projection
+      }
+      return projection
+    }
+
+    // 1. Deleting a scheduled task while retaining conversations (default Desktop option) clears linkedSource live.
+    const deleteTask = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'Morning Brief',
+      trigger: { kind: 'interval', ms: 60_000 },
+      catchUpPolicy: { kind: 'skip-missed' },
+      jobInputTemplate: { agentId: 'agent-1', prompt: 'brief', workspace: { type: 'system' } }
+    })
+    const retainedSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Retained Scheduled Chat',
+      workspace: { type: 'user', workspaceId }
+    })
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, deleteTask.id, retainedSession.id))
+
+    const retainedSub = await subscribeAndActivate(retainedSession.id)
+    const retainedInstalled = installAgentCheckpoint(retainedSub.checkpoint, retainedSub.pages, {}, integrity)
+    expect(retainedInstalled.ok).toBe(true)
+    if (!retainedInstalled.ok) throw new Error(retainedInstalled.reason)
+    let retainedProjection = retainedInstalled.projection
+    expect(retainedProjection.session.linkedSource).toBe('scheduled')
+    const retainedRevision = retainedProjection.session.historyRevision
+
+    notifications.length = 0
+    await lifecycle.deleteTaskWithSessions(deleteTask.id)
+    await tick()
+
+    retainedProjection = drainProjection(retainedProjection)
+    expect(retainedProjection.session.linkedSource).toBeUndefined()
+    expect(retainedProjection.session.historyRevision).toBe(retainedRevision)
+    await expect(
+      call('agent.messages.list', { sessionId: retainedSession.id, historyRevision: retainedRevision })
+    ).resolves.toMatchObject({ items: [] })
+
+    // 2. Unbinding a delivered conversation from a reusing task transitions linkedSource to 'scheduled' live.
+    const jobsService = new AgentJobsService()
+    const boundDeliveredSession = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Delivered Bound Chat',
+      workspace: { type: 'user', workspaceId }
+    })
+    const reuseTask = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'Hourly Sync',
+      trigger: { kind: 'interval', ms: 60_000 },
+      catchUpPolicy: { kind: 'skip-missed' },
+      jobInputTemplate: {
+        agentId: 'agent-1',
+        prompt: 'sync',
+        timeoutMinutes: 10,
+        workspace: { type: 'user', workspaceId },
+        reuseRevision: 0
+      },
+      metadata: writeTaskSessionReuse(undefined, { enabled: true, revision: 0 })
+    })
+    dbh.db.transaction((tx) => {
+      agentTaskConversationService.bindTx(tx, reuseTask.id, boundDeliveredSession.id)
+      agentTaskConversationService.linkTx(tx, reuseTask.id, boundDeliveredSession.id)
+    })
+
+    const boundSub = await subscribeAndActivate(boundDeliveredSession.id)
+    const boundInstalled = installAgentCheckpoint(boundSub.checkpoint, boundSub.pages, {}, integrity)
+    expect(boundInstalled.ok).toBe(true)
+    if (!boundInstalled.ok) throw new Error(boundInstalled.reason)
+    let boundProjection = boundInstalled.projection
+    expect(boundProjection.session.linkedSource).toBeUndefined()
+    const boundRevision = boundProjection.session.historyRevision
+
+    notifications.length = 0
+    jobsService.updateTask('agent-1', reuseTask.id, { reuseSession: false })
+    await tick()
+
+    boundProjection = drainProjection(boundProjection)
+    expect(boundProjection.session.linkedSource).toBe('scheduled')
+    expect(boundProjection.session.historyRevision).toBe(boundRevision)
+  })
+
+  it('rejects unauthenticated and non-agent-grant devices across all session management RPCs', async () => {
+    const requests: Array<[string, Record<string, unknown>]> = [
+      ['agent.sessions.update', { sessionId, title: 'Unauthorized Rename', pinned: true, completed: true }],
+      ['agent.sessions.setWorkspace', { sessionId, workspace: { kind: 'system' } }],
+      ['agent.sessions.delete', { commandId: randomUUID(), sessionId }],
+      ['agent.sessions.restore', { commandId: randomUUID(), sessionId }],
+      ['agent.sessions.list', { search: 'Initial', inTrash: true }]
+    ]
+
+    // 1. Unauthenticated connection (hello completed, no connection.authenticate).
+    const unauthConn = new RemoteConnection(
+      makeChannel('unauth-phone', []),
+      new RemotePairing(),
+      new RemoteTokens(),
+      () => {},
+      hub,
+      async () => ({ desktopIdentity: 'desktop-1', endpoints: [], relay: null })
+    )
+    try {
+      await unauthConn.rpc.receive(
+        { jsonrpc: '2.0', id: 1, method: 'connection.hello', params: { protocolVersions: [1] } },
+        undefined
+      )
+      for (const [method, params] of requests) {
+        expect(
+          await unauthConn.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)
+        ).toMatchObject({
+          error: { data: { reason: 'UNAUTHENTICATED' } }
+        })
+      }
+    } finally {
+      unauthConn.dispose()
+    }
+
+    // 2. Authenticated device paired without the 'agent' capability.
+    const { device: configDevice } = apiGatewayPairedDeviceService.approveRemote({
+      name: 'Config Only',
+      platform: 'ios',
+      peerIdentity: 'config-only-phone',
+      capabilities: ['configuration']
+    })
+    const configConn = new RemoteConnection(
+      makeChannel('config-only-phone', []),
+      new RemotePairing(),
+      new RemoteTokens(),
+      () => {},
+      hub,
+      async () => ({ desktopIdentity: 'desktop-1', endpoints: [], relay: null })
+    )
+    try {
+      await configConn.rpc.receive(
+        { jsonrpc: '2.0', id: 1, method: 'connection.hello', params: { protocolVersions: [1] } },
+        undefined
+      )
+      expect(
+        await configConn.rpc.receive(
+          { jsonrpc: '2.0', id: 2, method: 'connection.authenticate', params: { deviceId: configDevice.id } },
+          undefined
+        )
+      ).toMatchObject({ result: { deviceId: configDevice.id } })
+      for (const [method, params] of requests) {
+        expect(
+          await configConn.rpc.receive({ jsonrpc: '2.0', id: randomUUID(), method, params }, undefined)
+        ).toMatchObject({
+          error: { data: { reason: 'FORBIDDEN' } }
+        })
+      }
+    } finally {
+      configConn.dispose()
+    }
+
+    // Confirm unauthorized attempts left the target session intact.
+    const intact = agentSessionService.getConversationById(sessionId)
+    expect(intact.name).toBe('Initial Session')
+    expect(intact.completedAt).toBeNull()
+    expect(intact.workspaceId).toBe(workspaceId)
+    expect(pinService.isPinned('session', sessionId)).toBe(false)
   })
 })

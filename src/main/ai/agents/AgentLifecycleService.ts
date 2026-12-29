@@ -5,6 +5,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import {
   evictAgentWorkbenchTabGroups,
@@ -253,15 +254,24 @@ export class AgentLifecycleService extends BaseService {
             : undefined
           try {
             const result = application.get('DbService').withWriteTx((tx) => {
+              const linkedSessionIds = agentTaskConversationService.listLinkedSessionIdsTx(tx, taskId)
               const trashed = agentSessionService.trashByIdsTx(tx, stableSessionIds, {
                 onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
               })
               const deleted = agentTaskService.deleteScheduleTx(tx, taskId)
-              return { ...trashed, deleted }
+              return { ...trashed, deleted, linkedSessionIds }
             })
             this.syncSchedules([taskId])
             agentSessionService.notifyReadModelChange(result.trashedIds, 'membership')
             agentSessionService.notifySessionsDeleted(result.trashedIds, false)
+            if (result.deleted) {
+              const trashedSet = new Set(result.trashedIds)
+              for (const sessionId of result.linkedSessionIds) {
+                if (!trashedSet.has(sessionId)) {
+                  agentSessionService.notifySessionUpdated(sessionId, false)
+                }
+              }
+            }
             // An archived conversation can be another task's bound conversation, which it leaves.
             agentTaskService.notifyReadModelChange(result.taskScheduleIds)
             await this.finishDeletion(result.trashedIds, result.deliveryResults)

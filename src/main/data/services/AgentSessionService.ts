@@ -1435,38 +1435,58 @@ export class AgentSessionService {
 
   /**
    * Atomically update conversation metadata (rename, completion, pin) in one transaction.
-   * Preserves `updatedAt` for pin-only and completion-only edits.
+   * Preserves `updatedAt` so metadata-only edits do not bump remote history revisions,
+   * and preserves existing `completedAt` on repeated completion requests.
    */
   updateMetadata(
     sessionId: string,
     dto: { name?: string; isNameManuallyEdited?: boolean; completed?: boolean; pinned?: boolean }
   ): AgentSessionEntity {
-    const sessionPatch: AgentSessionPatch = {}
-    if (dto.name !== undefined) {
-      sessionPatch.name = dto.name
-      sessionPatch.isNameManuallyEdited = dto.isNameManuallyEdited ?? true
-    } else if (dto.isNameManuallyEdited !== undefined) {
-      sessionPatch.isNameManuallyEdited = dto.isNameManuallyEdited
-    }
-    if (dto.completed !== undefined) {
-      sessionPatch.completedAt = dto.completed ? Date.now() : null
-    }
-    const hasSessionPatch = Object.keys(sessionPatch).length > 0
-    if (!hasSessionPatch && dto.pinned === undefined) return this.getConversationById(sessionId)
+    const hasMetadataIntent =
+      dto.name !== undefined ||
+      dto.isNameManuallyEdited !== undefined ||
+      dto.completed !== undefined ||
+      dto.pinned !== undefined
+    if (!hasMetadataIntent) return this.getConversationById(sessionId)
 
     const outcome = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const [conversation] = tx
-            .select({ id: sessionsTable.id })
+            .select({
+              id: sessionsTable.id,
+              name: sessionsTable.name,
+              isNameManuallyEdited: sessionsTable.isNameManuallyEdited,
+              completedAt: sessionsTable.completedAt
+            })
             .from(sessionsTable)
             .where(and(eq(sessionsTable.id, sessionId), conversationFilter, isNull(sessionsTable.deletedAt)))
             .limit(1)
             .all()
           if (!conversation) throw DataApiErrorFactory.notFound('Session', sessionId)
 
-          if (hasSessionPatch) {
-            const updated = this.updateTx(tx, sessionId, sessionPatch)
+          const sessionPatch: AgentSessionPatch = {}
+          if (dto.name !== undefined) {
+            const nextManual = dto.isNameManuallyEdited ?? true
+            if (dto.name !== conversation.name || nextManual !== conversation.isNameManuallyEdited) {
+              sessionPatch.name = dto.name
+              sessionPatch.isNameManuallyEdited = nextManual
+            }
+          } else if (
+            dto.isNameManuallyEdited !== undefined &&
+            dto.isNameManuallyEdited !== conversation.isNameManuallyEdited
+          ) {
+            sessionPatch.isNameManuallyEdited = dto.isNameManuallyEdited
+          }
+          if (dto.completed === true && conversation.completedAt === null) {
+            sessionPatch.completedAt = Date.now()
+          } else if (dto.completed === false && conversation.completedAt !== null) {
+            sessionPatch.completedAt = null
+          }
+
+          const wroteSession = Object.keys(sessionPatch).length > 0
+          if (wroteSession) {
+            const updated = this.updateTx(tx, sessionId, sessionPatch, { preserveUpdatedAt: true })
             if (!updated.row) throw DataApiErrorFactory.notFound('Session', sessionId)
           }
 
@@ -1479,12 +1499,12 @@ export class AgentSessionService {
             if (removed) changedPin = { pin: removed, pinned: false }
           }
 
-          return { changedPin }
+          return { wroteSession, changedPin }
         }),
       defaultHandlersFor('Session', sessionId)
     )
 
-    if (hasSessionPatch) {
+    if (outcome.wroteSession) {
       const effects = agentSessionReadModelEffects([sessionId], 'projection')
       if (dto.name !== undefined) effects.push({ endpoint: '/ai-usage-records/local', kind: 'projection' })
       notifyDataApiDataChange(effects)
@@ -1492,7 +1512,7 @@ export class AgentSessionService {
     if (outcome.changedPin) {
       pinService.notifyPinChange(outcome.changedPin.pin, outcome.changedPin.pinned)
     }
-    if (hasSessionPatch || outcome.changedPin) {
+    if (outcome.wroteSession || outcome.changedPin) {
       this.sessionUpdated.fire({ sessionId, messagesChanged: false })
     }
     return this.getConversationById(sessionId)
@@ -1531,7 +1551,8 @@ export class AgentSessionService {
   updateTx(
     tx: DbOrTx,
     id: string,
-    patch: AgentSessionPatch
+    patch: AgentSessionPatch,
+    options?: { preserveUpdatedAt?: boolean }
   ): {
     row: SessionRow | undefined
     clearedTaskScheduleIds: string[]
@@ -1614,14 +1635,16 @@ export class AgentSessionService {
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
-    const completionOnly = Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt')
+    const preserveUpdatedAt =
+      options?.preserveUpdatedAt ||
+      (Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'completedAt'))
     const [row] = tx
       .update(sessionsTable)
       .set(
         reassigned
           ? { ...patch, localModel: null }
-          : completionOnly
-            ? // Keep completion toggles from bumping updatedAt ahead of newer empty placeholders.
+          : preserveUpdatedAt
+            ? // Keep metadata and completion toggles from bumping updatedAt ahead of newer placeholders or remote history revisions.
               { ...patch, updatedAt: sessionsTable.updatedAt }
             : patch
       )

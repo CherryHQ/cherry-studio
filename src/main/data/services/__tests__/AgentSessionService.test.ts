@@ -2782,7 +2782,7 @@ describe('AgentSessionService', () => {
     expect(fromGet.linkedSource).toBe('scheduled')
   })
 
-  it('updates conversation metadata atomically, preserves updatedAt for pin/completed edits, and validates conversation scope', async () => {
+  it('updates conversation metadata atomically, preserves updatedAt across metadata edits, keeps completedAt idempotent on retry, and validates conversation scope', async () => {
     const session = await createSession('Initial Title')
     const initialUpdatedAt = session.updatedAt
     const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
@@ -2798,6 +2798,16 @@ describe('AgentSessionService', () => {
       expect(pinEvents).toEqual([{ entityType: 'session', entityId: session.id, pinned: true }])
       expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id, messagesChanged: false })
 
+      // Retrying completed: true after time advances must preserve the original completedAt and updatedAt.
+      const firstCompletedAt = pinned.completedAt
+      const eventsBeforeRetry = updatedEvents.length
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const retried = agentSessionService.updateMetadata(session.id, { completed: true })
+      expect(retried.completedAt).toBe(firstCompletedAt)
+      expect(retried.updatedAt).toBe(initialUpdatedAt)
+      expect(updatedEvents.length).toBe(eventsBeforeRetry)
+
+      await new Promise((resolve) => setTimeout(resolve, 10))
       const renamed = agentSessionService.updateMetadata(session.id, {
         name: 'Manual Title',
         pinned: false,
@@ -2806,6 +2816,7 @@ describe('AgentSessionService', () => {
       expect(renamed.name).toBe('Manual Title')
       expect(renamed.isNameManuallyEdited).toBe(true)
       expect(renamed.completedAt).toBeNull()
+      expect(renamed.updatedAt).toBe(initialUpdatedAt)
       expect(pinService.isPinned('session', session.id)).toBe(false)
 
       const bgWorkspace = await createWorkspace('bg-meta-ws')
