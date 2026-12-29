@@ -1,5 +1,4 @@
 import dayjs from 'dayjs'
-import { PinIcon } from 'lucide-react'
 import type { RefObject } from 'react'
 import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +6,11 @@ import { useTranslation } from 'react-i18next'
 import { Kbd } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
-import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
+import {
+  CONVERSATION_ROW_MENU_CLASS_NAME,
+  ConversationRowPopupMenu,
+  ResourceListActionContextMenu
+} from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   TopicCustomGroupTarget,
   TopicExportMenuOptions,
@@ -31,7 +34,6 @@ import EditNameDialog from '@renderer/components/EditNameDialog'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import type { Topic } from '@renderer/types/topic'
 import type { TopicDisplayMode } from '@renderer/utils/chat/topicsHelpers'
-import { cn } from '@renderer/utils/style'
 import { classifyTurn, type TopicStatusSnapshotEntry } from '@shared/ai/transport'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
@@ -283,6 +285,7 @@ const TopicRow = memo(function TopicRow({
   const rightPanelActions = useOptionalRightPanelActions()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(topic.id)
+  const [menuOpen, setMenuOpen] = useState(false)
   const streamStatus = useTopicListStreamStatus(topic.id)
   const topicDisplayName = topic.name.trim() ? topic.name : t('chat.conversation.new')
   const topicName = topicDisplayName.replace('`', '')
@@ -316,7 +319,6 @@ const TopicRow = memo(function TopicRow({
         : !isActive && isTopicStreamFulfilled
           ? 'done'
           : null
-  const showPinAction = !rowState.renaming
   const showLeadingSlot = displayMode !== 'time' && (topic.pinned === true || !topic.groupId)
   const isArchiveBlocked = isTopicStreamPending || isTopicAwaitingApproval
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
@@ -393,6 +395,10 @@ const TopicRow = memo(function TopicRow({
       <ConversationRowStatus inline status={conversationRowStatus} testId="topic-stream-indicator" />
     ) : null
 
+  const menuBinding = menuEntries('topic.context', target, getMenuActions, undefined, {
+    'row.selected': rowState.selected
+  })
+
   const row = (
     <ResourceList.Item
       item={topic}
@@ -429,25 +435,19 @@ const TopicRow = memo(function TopicRow({
       )}
       {!rowState.renaming && (
         <ResourceList.ItemTrailingSlot
-          pinned={topic.pinned && showPinAction}
+          active={menuOpen}
           hint={
-            shortcutHint ? (
+            !menuOpen && shortcutHint ? (
               <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
             ) : undefined
           }
           actions={
-            showPinAction ? (
-              <ResourceList.ItemAction
-                aria-label={topic.pinned ? t('chat.topics.unpin') : t('chat.topics.pin')}
-                aria-pressed={topic.pinned}
-                className={cn(topic.pinned && 'text-foreground')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void onPinTopic(topic)
-                }}>
-                <PinIcon size={14} className={cn('size-3.5!', topic.pinned && 'fill-current')} />
-              </ResourceList.ItemAction>
-            ) : undefined
+            <ConversationRowPopupMenu
+              binding={menuBinding}
+              itemId={topic.id}
+              active={menuOpen}
+              onOpenChange={setMenuOpen}
+            />
           }>
           {slotBase}
         </ResourceList.ItemTrailingSlot>
@@ -459,9 +459,9 @@ const TopicRow = memo(function TopicRow({
     <>
       <ResourceListActionContextMenu
         item={topic}
-        binding={menuEntries('topic.context', target, getMenuActions, undefined, {
-          'row.selected': rowState.selected
-        })}>
+        binding={menuBinding}
+        contentClassName={CONVERSATION_ROW_MENU_CLASS_NAME}
+        onOpenChange={setMenuOpen}>
         {row}
       </ResourceListActionContextMenu>
       <EditNameDialog

@@ -12,11 +12,15 @@ Host platform SDK providing domain clients and defining Cherry Studio's plugin r
 | Ask the host to perform an operation | The domain client supplied by the host | Host domain |
 | Describe a summary from a server plugin | The [GenUI authoring entry](src/server/genUi.ts) at `./gen-ui` | The host renders validated data |
 | Keep local state in an approved summary or dynamic header | [Worker adapter](src/worker/index.ts) at `./gen-ui/worker` | Each mount owns its React state. Cherry renders its controls. |
-| Request version control slots | [Surface declaration](src/server/surfaces.ts) and [control contract](../../plugins/vcs/src/contract/controls.ts) | Requires a desktop advertising SDK `^1.3.0`. Keep the publishing server’s RPC router registered for the lifetime of its controls. |
+| Request version control slots | [Surface declaration](src/server/surfaces.ts) and [control contract](../../plugins/vcs/src/contract/controls.ts) | Requires host SDK `^1.0.0`. Keep the publishing server’s RPC router registered for the lifetime of its controls. |
 | Render host UI inside a page | Component exports under `./ui` or `./ui/agent` | Host UI |
 | Let the host call your plugin | The slot, hook, provisioner or extension point declared by the host | Host declaring the call site |
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
+
+The desktop advertises the host SDK version. The private workspace package has its own version.
+Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
+`native.server`. Use GenUI for slots and packaged HTML for isolated detail pages.
 
 ## Author a GenUI document
 
@@ -64,7 +68,9 @@ can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the vis
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
 workspace source by itself. Declare a `panel` and matching HTML routes to open detail pages.
-Opt into the panel's Overview shortcut separately. Launchpad IDs can differ from page routes.
+Set `labelKey` to a translation key or a literal if there is no language bundle.
+Each route declares only an `id`. Add `launchpad` entries and the panel's Overview shortcut
+separately. Launchpad IDs can differ from page routes.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory

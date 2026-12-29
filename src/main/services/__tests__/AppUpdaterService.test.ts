@@ -922,13 +922,13 @@ describe('AppUpdaterService', () => {
         })
         vi.mocked(ipc.broadcastToType).mockClear()
 
-        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'INTERNAL' })
+        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'APP_UPDATE_RESTART_REQUIRED' })
         expect(ipc.broadcastToType).not.toHaveBeenCalledWith('main', 'app.updater.error', expect.anything())
         await vi.waitFor(() => expect(scheduledQuit).toBe('blocked'))
         await vi.waitFor(() => expect(holds.size).toBe(0))
 
         // BaseUpdater keeps that attempt claimed and silently ignores the next install, so a retry must fail.
-        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'INTERNAL' })
+        await expect(appUpdater.quitAndInstall('1.3.0')).rejects.toMatchObject({ code: 'APP_UPDATE_RESTART_REQUIRED' })
         expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce()
       })
 
@@ -965,7 +965,7 @@ describe('AppUpdaterService', () => {
         await new Promise((resolve) => setImmediate(resolve))
         nativeUpdater.emit('error', new Error('Code signature did not pass validation'))
 
-        await expect(outcome).resolves.toBe('INTERNAL')
+        await expect(outcome).resolves.toBe('APP_UPDATE_RESTART_REQUIRED')
         expect(ipc.broadcastToType).not.toHaveBeenCalledWith('main', 'app.updater.error', expect.anything())
 
         listeners.get('update-available')?.(release('1.3.1'))
@@ -979,7 +979,7 @@ describe('AppUpdaterService', () => {
 
         // MacUpdater keeps the failed attempt claimed, so a retry must fail instead of waiting forever.
         listeners.get('update-downloaded')?.(release('1.3.1'))
-        await expect(appUpdater.quitAndInstall('1.3.1')).rejects.toMatchObject({ code: 'INTERNAL' })
+        await expect(appUpdater.quitAndInstall('1.3.1')).rejects.toMatchObject({ code: 'APP_UPDATE_RESTART_REQUIRED' })
         expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce()
       })
 

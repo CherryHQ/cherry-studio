@@ -119,6 +119,7 @@ function buildSearchPredicate(search: string | undefined, includeItemSources = f
     WHERE ${sourceItemTable.baseId} = ${knowledgeBaseTable.id}
       AND ${sourceItemTable.groupId} IS NULL
       AND ${sourceItemTable.status} = 'completed'
+      AND json_valid(${sourceItemTable.data})
       AND (
         json_extract(${sourceItemTable.data}, '$.source') LIKE ${pattern} ESCAPE '\\'
         OR json_extract(${sourceItemTable.data}, '$.url') LIKE ${pattern} ESCAPE '\\'

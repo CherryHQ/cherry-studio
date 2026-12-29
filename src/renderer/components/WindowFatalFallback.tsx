@@ -31,7 +31,9 @@ export const WindowFatalFallback = ({ error }: FallbackProps) => {
       source: 'renderer',
       operation: 'react.render',
       message: error instanceof Error ? error.message : stringifyThrown(error),
-      ...(error instanceof Error ? { name: error.name, ...(error.stack ? { stack: error.stack } : {}) } : {})
+      // Main rejects a non-string `name` or `stack`, which would block the log export.
+      ...(error instanceof Error && typeof error.name === 'string' ? { name: error.name } : {}),
+      ...(error instanceof Error && typeof error.stack === 'string' ? { stack: error.stack } : {})
     })
   )
 

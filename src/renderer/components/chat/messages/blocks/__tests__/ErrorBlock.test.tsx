@@ -74,9 +74,7 @@ vi.mock('@renderer/i18n/label', async (importOriginal) => {
   }
 })
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviderById: (providerId?: string) => ({
-    provider: providerId === CUSTOM_PROVIDER.id ? CUSTOM_PROVIDER : undefined
-  })
+  useProviderDisplayName: (providerId?: string) => (providerId === CUSTOM_PROVIDER.id ? CUSTOM_PROVIDER.name : '')
 }))
 
 vi.mock('react-i18next', () => ({
@@ -1618,8 +1616,8 @@ required service tier.`
 
     render(<ErrorBlock partId="part-1" error={serializeError(codexLogin)} message={message} />)
 
-    expect(screen.getByText(enUS['error.notice.auth.title'])).toBeVisible()
-    expect(screen.getByText('OpenAI Codex')).toBeVisible()
+    expect(screen.getAllByText(signInHeading)).toHaveLength(1)
+    expect(screen.queryByText(enUS['error.notice.auth.title'])).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
     expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
   })
@@ -1744,7 +1742,7 @@ required service tier.`
     mocks.actions = { navigateErrorTarget }
     const signInText = enUS['chat.input.quota_notice.sign_in_required']
     mocks.translations = new Map(Object.entries(enUS))
-    mocks.i18nKeys.add('chat.input.quota_notice.sign_in_required')
+    mocks.i18nKeys = new Set(mocks.translations.keys())
 
     render(<ErrorBlock partId="message-1-part-0" error={cherryAiSignInRefusal} message={cherryAiMessage} />)
 

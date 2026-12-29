@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PopupHost } from '@renderer/components/PopupHost'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
+import { appUpdateErrorCodes } from '@shared/ipc/errors/appUpdate'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 
@@ -79,6 +81,28 @@ describe('UpdateDialogPopup', () => {
     await user.click(screen.getByRole('button', { name: 'update.install' }))
     expect(installCalls()).toHaveLength(2)
     expect(screen.getByRole('alert')).toHaveTextContent('update.installFailed')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('asks for a restart when the updater refuses to install again', async () => {
+    const user = userEvent.setup()
+    mocks.request.mockImplementation(async (route: string) => {
+      if (route === 'app.updater.quit_and_install') {
+        throw new IpcError(
+          appUpdateErrorCodes.APP_UPDATE_RESTART_REQUIRED,
+          'The downloaded update could not be installed'
+        )
+      }
+      return { fromVersion: '2.0.0', toVersion: '9.9.9', historyStatus: 'unavailable', releases: [] }
+    })
+    render(<PopupHost />)
+    act(() => {
+      void UpdateDialogPopup.show({ releaseInfo })
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'update.install' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('update.installRestartRequired')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })

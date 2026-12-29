@@ -413,7 +413,11 @@ describe('redactDiagnosticText', () => {
     ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
     ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
     ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
-    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.']
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.'],
+    ['Cannot open C:/Users/Jane Doe/projects.', 'Cannot open ~/projects.'],
+    ['Cannot open C:/Users/Jane Doe/projects: EPERM', 'Cannot open ~/projects: EPERM'],
+    ['Cannot open C:\\Users\\Jane Doe/downloads, please check', 'Cannot open ~/downloads, please check'],
+    ['C:\\Users\\Jane Doe/projects is missing', '~/projects is missing']
   ])('replaces the home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })
@@ -435,7 +439,11 @@ describe('redactDiagnosticText', () => {
   it.each([
     ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
     ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
-    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}']
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}'],
+    [
+      '{"message":"Cannot open C:\\\\Users\\\\bob for read/write access"}',
+      '{"message":"Cannot open ~ for read/write access"}'
+    ]
   ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })

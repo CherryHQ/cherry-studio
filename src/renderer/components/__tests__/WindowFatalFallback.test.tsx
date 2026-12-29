@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import i18n from '@renderer/i18n/resolver'
+import { isAppErrorContext } from '@shared/utils/appError'
 import { FEEDBACK_MAILTO } from '@shared/utils/officialLinks'
 
 import { WindowFatalFallback } from '../WindowFatalFallback'
@@ -55,6 +56,19 @@ describe('WindowFatalFallback', () => {
     expect(screen.getByRole('button', { name: i18n.t('error.boundary.copy') })).toBeVisible()
     await user.click(screen.getByRole('button', { name: i18n.t('error.boundary.default.reload') }))
     expect(request).toHaveBeenCalledWith('window.main.reload', undefined)
+  })
+
+  it('still exports logs for an error whose stack was replaced with a non-string', async () => {
+    const user = userEvent.setup()
+    request.mockResolvedValue({ ok: true, data: { status: 'busy' } })
+    const thrown = Object.assign(new Error('boom'), { stack: { frames: [] } })
+    render(<WindowFatalFallback error={thrown} resetErrorBoundary={vi.fn()} />)
+
+    await user.click(screen.getByRole('button', { name: i18n.t('common.detail') }))
+    await user.click(screen.getByRole('button', { name: i18n.t('error.boundary.export') }))
+
+    const [, input] = request.mock.calls.find(([route]) => route === 'diagnostics.bundle.export')!
+    expect(isAppErrorContext(input.errorContext)).toBe(true)
   })
 
   it('reloads the window when the reload button is clicked', async () => {

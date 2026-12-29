@@ -1161,7 +1161,7 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
-  const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
+  const { canAddImageFile, supportedExts, acceptsFile, openAIChatAudio } = useComposerFileCapabilities({
     models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
     fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
@@ -1758,10 +1758,10 @@ const ChatComposerInner = ({
       const rejected = attachments?.find((file) => !acceptsFile(file))
       if (!rejected) return true
       const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
       return false
     },
-    [acceptsFile, t]
+    [acceptsFile, openAIChatAudio, t]
   )
 
   const buildQueuedPayload = useCallback(
