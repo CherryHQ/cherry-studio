@@ -30,8 +30,8 @@ vi.mock('@application', async () => {
 
 const root = runtimeId<'thread'>('root')
 const child = { backendId: runtimeId<'backend'>('pi'), id: runtimeId<'thread'>('restored-child') }
-const openRouterKey = 'router/router:sonnet'
-const anthropicKey = 'anthropic/anthropic:sonnet'
+const openRouterKey = 'router:sonnet'
+const anthropicKey = 'anthropic:sonnet'
 
 describe('Pi behavior host model lookup', () => {
   const dbh = setupTestDatabase()
@@ -115,7 +115,6 @@ describe('Pi behavior host model lookup', () => {
       root: () => root,
       model: rootModel,
       binding,
-      rootModelKey: anthropicKey,
       bindModel: async (model: Model) => ({
         ...binding,
         model: { ...binding.model, id: model.id, provider: model.providerId }
@@ -136,11 +135,14 @@ describe('Pi behavior host model lookup', () => {
     })
   }
 
-  it('selects the provider-qualified model even when the parent uses another provider', async () => {
-    const { host } = await createHost()
-    const candidates = await host.models.find('OpenRouter Claude Sonnet 4.5', root)
-    expect(candidates).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
-  })
+  it.each(['OpenRouter Claude Sonnet 4.5', 'router:sonnet', 'router/router:sonnet'])(
+    'selects the requested provider for %s',
+    async (query) => {
+      const { host } = await createHost()
+      const candidates = await host.models.find(query, root)
+      expect(candidates).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
+    }
+  )
 
   it('leaves duplicate bare names ambiguous for the decision owner', async () => {
     const { host } = await createHost()
@@ -160,12 +162,13 @@ describe('Pi behavior host model lookup', () => {
       expect.arrayContaining([
         { key: openRouterKey, provider: 'router', model: 'sonnet', exact: false },
         { key: anthropicKey, provider: 'anthropic', model: 'sonnet', exact: false },
-        { key: 'router/router:text', provider: 'router', model: 'text', exact: false }
+        { key: 'router:text', provider: 'router', model: 'text', exact: false }
       ])
     )
     expect(await host.models.find('', root)).toHaveLength(3)
     const restored = await createHost()
-    expect((await restored.configureChild({ thread: child, modelKey: openRouterKey })).model).toMatchObject({
+    const binding = await restored.configureChild({ thread: child, modelKey: 'router/router:sonnet' })
+    expect(binding.model).toMatchObject({
       id: 'router::sonnet',
       provider: 'router'
     })
@@ -174,6 +177,7 @@ describe('Pi behavior host model lookup', () => {
       defaultChildModelKey: openRouterKey,
       supportsTools: true
     })
+    expect(await restored.configureChild({ thread: child, modelKey: openRouterKey })).toBe(binding)
   })
 
   it('caches non-matching models while looking up another name', async () => {
@@ -367,7 +371,6 @@ describe('Pi goal verifier output budget', () => {
       root: () => root,
       model: rootModel,
       binding,
-      rootModelKey: anthropicKey,
       approval: {
         sessionId: 'session',
         workspacePath: '/tmp',

@@ -373,7 +373,6 @@ export class DurableBackend {
         root: () => runtimeId(this.roots.get(context.id)?.context.nativeThreadId ?? context.nativeThreadId ?? '0'),
         binding,
         model: desktop.snapshot.model,
-        rootModelKey: `${desktop.snapshot.model.providerId}/${formatGatewayModelId(desktop.snapshot.model.providerId, getRawModelId(desktop.snapshot.model))}`,
         approval: desktop.approval,
         bindModel,
         emit: (event) => host.sink?.event(event),

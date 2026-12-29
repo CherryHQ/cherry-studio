@@ -1,5 +1,6 @@
 export interface PiSubagentModelNames {
   readonly key: string
+  readonly legacyKey: string
   readonly id: string
   readonly rawId: string
   readonly modelName: string
@@ -17,6 +18,7 @@ export function matchPiSubagentModel(
   const needle = query.trim().toLowerCase()
   const searchable = [
     names.key,
+    names.legacyKey,
     names.id,
     names.rawId,
     names.modelName,

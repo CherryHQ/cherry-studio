@@ -20,7 +20,6 @@ type HostOptions = PiInteractionOptions & {
   input: AgentRuntimeConnectInput
   binding: Binding
   model: Model
-  rootModelKey?: string
   bindModel?: (model: Model) => Promise<Binding>
   usageSessionId(thread: ThreadId): Promise<string>
   observe(event: BehaviorEvent): void
@@ -36,8 +35,18 @@ export function createPiBehaviorHost(options: HostOptions): {
   configureChild(child: { thread: Thread; modelKey: string }): Promise<Binding>
 } {
   const { input, approval, binding } = options
-  const rootKey = options.rootModelKey ?? `${binding.model.provider}/${binding.model.id}`
-  const models = new Map<string, Model>([[rootKey, options.model]])
+  const models = new Map<string, { key: string; model: Model }>()
+  function registerModel(model: Model) {
+    const rawId = getRawModelId(model)
+    const key = formatGatewayModelId(model.providerId, rawId)
+    // Older tool calls and persisted child origins prefixed the gateway ID with the provider again.
+    const legacyKey = `${model.providerId}/${key}`
+    const entry = { key, model }
+    models.set(key, entry)
+    models.set(legacyKey, entry)
+    return { key, legacyKey, rawId }
+  }
+  const { key: rootKey } = registerModel(options.model)
   const bindings = new Map<string, Binding>([[rootKey, binding]])
   const threads = new Map<ThreadId, string>([[options.root(), rootKey]])
   const host: DurableThreadHost = {
@@ -49,20 +58,14 @@ export function createPiBehaviorHost(options: HostOptions): {
           .map((model) => ({ model, provider: providerService.getByProviderId(model.providerId) }))
           .filter(({ model, provider }) => provider.isEnabled && isPiCompatibleModel(provider, model))
         return candidates.flatMap(({ model, provider }) => {
-          const raw = getRawModelId(model)
-          const key =
-            model.id === options.model.id
-              ? rootKey
-              : `${model.providerId}/${formatGatewayModelId(model.providerId, raw)}`
-          models.set(key, model)
+          const names = registerModel(model)
           const match = matchPiSubagentModel(query, {
-            key,
+            ...names,
             id: model.id,
-            rawId: raw,
             modelName: model.name,
             providerName: provider.name
           })
-          return match ? [{ key, provider: model.providerId, model: raw, exact: match.exact }] : []
+          return match ? [{ key: names.key, provider: model.providerId, model: names.rawId, exact: match.exact }] : []
         })
       },
       async current(thread) {
@@ -70,7 +73,7 @@ export function createPiBehaviorHost(options: HostOptions): {
         return {
           parentModelKey: key,
           defaultChildModelKey: key,
-          supportsTools: models.get(key)!.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL)
+          supportsTools: models.get(key)!.model.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL)
         }
       }
     },
@@ -113,9 +116,10 @@ export function createPiBehaviorHost(options: HostOptions): {
     host,
     async configureChild({ thread, modelKey }) {
       if (!models.has(modelKey)) await host.models.find('', thread.id)
-      const model = models.get(modelKey)
-      if (!model) throw new Error(`Unknown subagent model: ${modelKey}`)
-      let child = bindings.get(modelKey)
+      const entry = models.get(modelKey)
+      if (!entry) throw new Error(`Unknown subagent model: ${modelKey}`)
+      const { key, model } = entry
+      let child = bindings.get(key)
       if (!child) {
         child = await (options.bindModel?.(model) ??
           createPiGatewayModelBinding(
@@ -126,9 +130,9 @@ export function createPiBehaviorHost(options: HostOptions): {
             undefined,
             binding.onRetry
           ))
-        bindings.set(modelKey, child)
+        bindings.set(key, child)
       }
-      threads.set(thread.id, modelKey)
+      threads.set(thread.id, key)
       return child
     }
   }

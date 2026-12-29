@@ -50,17 +50,16 @@ export function resolveModel(
   candidates: readonly SubagentModelCandidate[]
 ): { readonly key: string } | { readonly text: string } {
   const exact = candidates.filter((candidate) => candidate.exact)
-  const name = (candidate: SubagentModelCandidate) => `${candidate.provider} / ${candidate.model}`
   if (exact.length === 1) return { key: exact[0].key }
   if (exact.length > 1)
     return {
       text: [
         `Several models match "${query}":`,
-        ...exact.map((candidate) => `- ${name(candidate)}`),
-        'Ask the user which one to use, then call subagent again with the provider and model name.'
+        ...exact.map((candidate) => `- ${candidate.key}`),
+        'Ask the user which one to use, then call subagent again with the selected model ID.'
       ].join('\n')
     }
-  const similar = candidates.slice(0, SIMILAR).map(name)
+  const similar = candidates.slice(0, SIMILAR).map((candidate) => candidate.key)
   return {
     text: `No enabled model with tool support matches "${query}".${similar.length > 0 ? ` Similar: ${similar.join(', ')}` : ''}`
   }

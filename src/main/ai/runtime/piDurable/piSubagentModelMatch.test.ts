@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { matchPiSubagentModel, type PiSubagentModelNames } from './piSubagentModelMatch'
 
 const names: PiSubagentModelNames = {
-  key: 'openrouter/openrouter:anthropic/claude-sonnet-4.5',
+  key: 'openrouter:anthropic/claude-sonnet-4.5',
+  legacyKey: 'openrouter/openrouter:anthropic/claude-sonnet-4.5',
   id: 'openrouter::anthropic/claude-sonnet-4.5',
   rawId: 'anthropic/claude-sonnet-4.5',
   modelName: 'Claude Sonnet 4.5',
@@ -15,6 +16,7 @@ describe('matchPiSubagentModel', () => {
     'OpenRouter Claude Sonnet 4.5',
     '  oPeNrOuTeR cLaUdE sOnNeT 4.5  ',
     names.key,
+    names.legacyKey,
     names.id,
     names.rawId,
     names.modelName

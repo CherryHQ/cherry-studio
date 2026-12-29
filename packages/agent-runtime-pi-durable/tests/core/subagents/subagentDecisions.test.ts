@@ -126,11 +126,12 @@ describe('spawning', () => {
       text: expect.stringContaining('fork')
     })
     const candidates = [
-      { key: 'a/m', provider: 'A', model: 'M', exact: true },
-      { key: 'b/m', provider: 'B', model: 'M', exact: true }
+      { key: 'a:m', provider: 'A', model: 'M', exact: true },
+      { key: 'b:m', provider: 'B', model: 'M', exact: true }
     ]
     expect(spawn({ ...job, model: 'M' }, undefined, {}, { models: { ...MODELS, candidates } }).result).toMatchObject({
-      text: expect.stringContaining('Ask the user which one')
+      kind: 'refused',
+      text: expect.stringMatching(/a:m[\s\S]*b:m[\s\S]*Ask the user which one/)
     })
     const one = spawn(
       { ...job, model: 'M' },
@@ -138,11 +139,19 @@ describe('spawning', () => {
       {},
       { models: { ...MODELS, candidates: candidates.slice(0, 1) } }
     )
-    expect(one.ops[0]).toMatchObject({ type: 'spawn-child', spec: { origin: { modelKey: 'a/m' } } })
+    expect(one.ops[0]).toMatchObject({ type: 'spawn-child', spec: { origin: { modelKey: 'a:m' } } })
     expect(spawn(job).ops[0]).toMatchObject({
       spec: { origin: { modelKey: 'p/child' }, record: { modelKey: 'p/child' } }
     })
     expect(spawn({ ...job, fork: true }).ops[0]).toMatchObject({ spec: { origin: { modelKey: 'p/parent' } } })
+  })
+
+  it('suggests a usable model ID without spawning a child on a partial match', () => {
+    const models = { ...MODELS, candidates: [{ key: 'a:model', provider: 'A', model: 'Model', exact: false }] }
+    expect(spawn({ ...job, model: 'a:mo' }, undefined, {}, { models }).result).toMatchObject({
+      kind: 'refused',
+      text: expect.stringContaining('a:model')
+    })
   })
 
   // Catches a background spawn without its report job (its result would never arrive), a fork from the wrong entry,
