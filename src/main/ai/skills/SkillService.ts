@@ -26,6 +26,7 @@ import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntim
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
@@ -122,10 +123,10 @@ export class SkillService {
     })
   }
 
-  async list(query: ListSkillsQuery = {}): Promise<InstalledSkill[]> {
+  listSync(query: ListSkillsQuery = {}, agentOverride?: AgentEntity | null): InstalledSkill[] {
     const skills = agentGlobalSkillService.list(query)
     if (!query.agentId) return skills
-    const agent = agentService.getAgent(query.agentId)
+    const agent = agentOverride ?? agentService.getAgent(query.agentId)
     if (!agent) return skills
     const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
     const effectiveDisabledTools = [...(agent.disabledTools ?? [])]
@@ -141,6 +142,10 @@ export class SkillService {
       }
     }
     return skills.filter((skill) => allowsBuiltinSkill(skill, effectiveDisabledTools, hostTools))
+  }
+
+  async list(query: ListSkillsQuery = {}): Promise<InstalledSkill[]> {
+    return this.listSync(query)
   }
 
   /** Enable or disable a skill for a specific agent. */

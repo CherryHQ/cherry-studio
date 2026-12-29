@@ -118,6 +118,12 @@ function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
   }
 }
 
+function stripThreadPromptMeta(meta: AgentSessionContextRow['runtimeMeta']): AgentSessionContextRow['runtimeMeta'] {
+  if (!meta) return null
+  const { injectedPromptHash: _dropped, ...rest } = meta
+  return Object.keys(rest).length > 0 ? rest : null
+}
+
 class AgentSessionContextService {
   private reclaimableObserver?: ReclaimableObserver
 
@@ -1443,7 +1449,7 @@ class AgentSessionContextService {
           runtimeKind: parent.runtimeKind,
           durableStoreId: parent.durableStoreId,
           localProviderId: parent.localProviderId,
-          runtimeMeta: parent.runtimeMeta,
+          runtimeMeta: stripThreadPromptMeta(parent.runtimeMeta),
           nativeThreadId,
           status: 'active',
           spawnToolCallId: toolCallId,
@@ -1625,7 +1631,7 @@ class AgentSessionContextService {
       runtimeKind: context.runtimeKind,
       durableStoreId: context.durableStoreId,
       localProviderId: context.localProviderId,
-      runtimeMeta: context.runtimeMeta,
+      runtimeMeta: stripThreadPromptMeta(context.runtimeMeta),
       nativeThreadId: uuid(),
       status: 'pending',
       handoffCutoffMessageId: cutoff,
@@ -1787,6 +1793,26 @@ class AgentSessionContextService {
     })
     this.notifyReclaimable(result.superseded)
     return result
+  }
+
+  /** Persist the digest of the latest fallback `<agent_instructions>` delivered to a native thread. */
+  setInjectedPromptHash(id: string, injectedPromptHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedPromptHash ?? '') === injectedPromptHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedPromptHash) nextMeta.injectedPromptHash = injectedPromptHash
+      else delete nextMeta.injectedPromptHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */
