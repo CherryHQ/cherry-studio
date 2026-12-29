@@ -1,5 +1,5 @@
 diff --git a/dist/entries.d.ts b/dist/entries.d.ts
-index 63eaa89..376e586 100644
+index 63eaa89918fd3f9e40cb2c3d6bea193c00bee89a..376e5865dd51743f0bb5510899f2e75c41a51823 100644
 --- a/dist/entries.d.ts
 +++ b/dist/entries.d.ts
 @@ -1,12 +1,12 @@
@@ -27,7 +27,7 @@ index 63eaa89..376e586 100644
  //# sourceMappingURL=entries.d.ts.map
 \ No newline at end of file
 diff --git a/dist/harness/agent.js b/dist/harness/agent.js
-index 28ac58f..5dc3a08 100644
+index 28ac58f89f0f1586ee404230d88315bdebb6b252..5dc3a08df1388bd0f54d85be034eef23866321c2 100644
 --- a/dist/harness/agent.js
 +++ b/dist/harness/agent.js
 @@ -243,6 +243,12 @@ report) {
@@ -44,7 +44,7 @@ index 28ac58f..5dc3a08 100644
      const callableBy = (caller) => (tool) => tool.callers === undefined || tool.callers.includes(caller);
      const modelCallable = enabled.filter(callableBy("model"));
 diff --git a/dist/harness/compaction.d.ts b/dist/harness/compaction.d.ts
-index 825690f..3bbd743 100644
+index 825690fec4c3d700fb2acd121b22acf2191fca14..3bbd743fe6098517267c1f8717f1bd6e79163b3c 100644
 --- a/dist/harness/compaction.d.ts
 +++ b/dist/harness/compaction.d.ts
 @@ -4,6 +4,8 @@ import type { CompactionHooks, CompactionPolicy, CompactionReason, CompactionRes
@@ -57,7 +57,7 @@ index 825690f..3bbd743 100644
  /** The pinned summarization request. */
  export type SummaryRequest = {
 diff --git a/dist/harness/compaction.js b/dist/harness/compaction.js
-index 0a89cfc..3633057 100644
+index 0a89cfc3c2a8ce18ba70f9eeb750cf606a384376..94909456721d4851cf6b3bb45ec7683172c2f650 100644
 --- a/dist/harness/compaction.js
 +++ b/dist/harness/compaction.js
 @@ -75,6 +75,7 @@ export const CompactionTask = defineTask({
@@ -128,7 +128,35 @@ index 0a89cfc..3633057 100644
      return taskId;
  }
  /**
-@@ -378,8 +402,8 @@ function truncate(text, maxChars) {
+@@ -228,11 +252,11 @@ export function compactionPolicy(settings, model, conversation) {
+  * user entry that a result of the preceding assistant's calls still follows.
+  */
+ export function selectCut(view, keepRecentTokens) {
+-    const { contributions } = view;
++    const { entries, contributions } = view;
+     const start = view.head === undefined ? 0 : 1;
+     const candidates = [];
+     for (let index = start; index < contributions.length; index++) {
+-        if (isCandidate(contributions, index))
++        if (isHeadEligible(entries[index]) && isCandidate(contributions, index))
+             candidates.push(index);
+     }
+     let kept = 0;
+@@ -252,6 +276,13 @@ export function selectCut(view, keepRecentTokens) {
+             return cut;
+     return undefined;
+ }
++function isHeadEligible(entry) {
++    if (entry === undefined)
++        return true;
++    if (entry.kind === "cherry.reference-context")
++        return false;
++    return !(entry.data !== null && typeof entry.data === "object" && !Array.isArray(entry.data) && entry.data.headEligible === false);
++}
+ function isCandidate(contributions, index) {
+     const first = contributions[index][0];
+     if (first?.role === "assistant")
+@@ -378,8 +409,8 @@ function truncate(text, maxChars) {
      return `${text.slice(0, maxChars)}\n\n[... ${text.length - maxChars} more characters truncated]`;
  }
  /** Place a summary supplied by a hook in its own commit. */
@@ -139,7 +167,7 @@ index 0a89cfc..3633057 100644
  }
  /**
   * Place the summary entry and complete (spec §8.7). A blocking compaction, owned by its generation, appends it: the
-@@ -387,7 +411,7 @@ async function place(runtime, firstKept, summary, context) {
+@@ -387,7 +418,7 @@ async function place(runtime, firstKept, summary, context) {
   * idle, otherwise at the next boundary, or settled `stale`.
   * REMINDER: nothing else may append to a busy conversation, so every non-blocking summary goes through admission.
   */
@@ -148,7 +176,7 @@ index 0a89cfc..3633057 100644
      removeCompactionStatus(live, runtime.taskId);
      delete live.compactionFailure;
      const text = `${SUMMARY_PREFIX}${summary}${SUMMARY_SUFFIX}`;
-@@ -395,7 +419,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
+@@ -395,7 +426,7 @@ async function placeSummary(tx, runtime, current, live, firstKept, summary) {
          kind: CompactionEntry.kind,
          head: firstKept,
          model: [{ role: "user", content: [{ type: "text", text }], timestamp: runtime.now() }],
@@ -158,7 +186,7 @@ index 0a89cfc..3633057 100644
      const result = current.owner === undefined
          ? {
 diff --git a/dist/harness/generation.d.ts b/dist/harness/generation.d.ts
-index d3f5631..51e961a 100644
+index d3f56319eb9ef9ac5e3b3cd00e10d8db2a1d95a9..51e961a04cdcf84e24b98b02018e87709782e3a2 100644
 --- a/dist/harness/generation.d.ts
 +++ b/dist/harness/generation.d.ts
 @@ -4,10 +4,11 @@ import type { ConversationId, EntryId, SubmissionId, Task, TaskId, Tx } from "..
@@ -192,7 +220,7 @@ index d3f5631..51e961a 100644
      until: number;
      /**
 diff --git a/dist/harness/generation.js b/dist/harness/generation.js
-index e00cad4..9237a88 100644
+index e00cad40e24bde59cd9f48f983cf1744be0389b5..9237a88db34ab0dd924daa812a2a8dcbd6a2fbb1 100644
 --- a/dist/harness/generation.js
 +++ b/dist/harness/generation.js
 @@ -49,7 +49,7 @@ export const GenerationTask = defineTask({
@@ -421,7 +449,7 @@ index e00cad4..9237a88 100644
  //# sourceMappingURL=generation.js.map
 \ No newline at end of file
 diff --git a/dist/harness/harness.js b/dist/harness/harness.js
-index dcfa9a3..b943507 100644
+index dcfa9a3dd8e0619c84b4fcb14757da38c6e36f21..b943507a3e8abdbaaa674037c5e3892e61b92698 100644
 --- a/dist/harness/harness.js
 +++ b/dist/harness/harness.js
 @@ -1,3 +1,4 @@
@@ -519,7 +547,7 @@ index dcfa9a3..b943507 100644
              create: (target, createOptions, context) => this.#create(target, createOptions, context),
          };
 diff --git a/dist/harness/inbox.d.ts b/dist/harness/inbox.d.ts
-index 7e7d200..2a7f258 100644
+index 7e7d2002b7c7812722b4f6c359ec620e294c4380..2a7f2583a2dd25b0fad3e0c0429fd112f2167716 100644
 --- a/dist/harness/inbox.d.ts
 +++ b/dist/harness/inbox.d.ts
 @@ -6,6 +6,7 @@ import type { InputEntry, QueueMode, Settings, UserInput } from "./types.ts";
@@ -540,7 +568,7 @@ index 7e7d200..2a7f258 100644
  };
  export declare const InboxDoc: import("../types.ts").ConversationDocToken<InboxState>;
 diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
-index 5ceb382..bf4a605 100644
+index 5ceb3824cdcdf6cc6f86ac1d2080894eb3317780..bf4a6053ca828144c3315faa336765be32abe68c 100644
 --- a/dist/harness/inbox.js
 +++ b/dist/harness/inbox.js
 @@ -46,11 +46,25 @@ export async function applyBoundary(tx, boundary, at, now) {
@@ -602,7 +630,7 @@ index 5ceb382..bf4a605 100644
          tx.settleSubmission(item.id, { status: "unanswered", reason });
          withdrawn.push(item);
 diff --git a/dist/harness/live.d.ts b/dist/harness/live.d.ts
-index fa7c3d4..443eaaf 100644
+index fa7c3d4a32576459ac055554611e47b60d55b617..443eaaf92e5a78e05dccbee67659db1372460c39 100644
 --- a/dist/harness/live.d.ts
 +++ b/dist/harness/live.d.ts
 @@ -8,6 +8,7 @@ import type { SchedulerOutcome } from "./scheduler.ts";
@@ -634,7 +662,7 @@ index fa7c3d4..443eaaf 100644
          /** Provider-side deferred response being polled. */
          deferred?: {
 diff --git a/dist/harness/prompt.js b/dist/harness/prompt.js
-index c78f234..5710623 100644
+index c78f2345ff409a70fc4e0ce6fa69f060add3945d..57106237035713c6cadb777afa25a48da73310a8 100644
 --- a/dist/harness/prompt.js
 +++ b/dist/harness/prompt.js
 @@ -1,8 +1,9 @@
@@ -695,7 +723,7 @@ index c78f234..5710623 100644
      if (head !== undefined && !view.entries.some((entry) => SystemEntry.is(entry) && entry.id > head.id)) {
          const edits = view.entries
 diff --git a/dist/harness/scheduler.js b/dist/harness/scheduler.js
-index 4abd643..34184a2 100644
+index 4abd6434f53ee031c9a7ffb92727ed7d35e2d9c0..34184a25b94adaabc19ebec88cf9a85c0870a71d 100644
 --- a/dist/harness/scheduler.js
 +++ b/dist/harness/scheduler.js
 @@ -2916,7 +2916,7 @@ function interruptionOf(error) {
@@ -708,7 +736,7 @@ index 4abd643..34184a2 100644
      return { ...rest, abortRequested: true, ...(reason === undefined ? {} : { abortReason: reason }) };
  }
 diff --git a/dist/harness/submissions.d.ts b/dist/harness/submissions.d.ts
-index 9497423..3f56fdb 100644
+index 949742355cc8de73fa141ff2db5d5caa200251ca..3f56fdbf73248ba52301096c05c5309c0b536bdc 100644
 --- a/dist/harness/submissions.d.ts
 +++ b/dist/harness/submissions.d.ts
 @@ -2,7 +2,7 @@ import { type Context } from "@earendil-works/chord/context";
@@ -729,7 +757,7 @@ index 9497423..3f56fdb 100644
      constructor(session: SessionImpl, now: () => number, queueModes: () => QueueModes, resume: () => void, telemetry?: TelemetryContext);
      /** Admit a submission in one commit; see `admitSubmission()`. */
 diff --git a/dist/harness/submissions.js b/dist/harness/submissions.js
-index b9de656..39ce95c 100644
+index b9de656e15e2c02caee9d1cf64b5805e8ac68426..39ce95c03be29a6bb4e33e477d21ddda207d5b93 100644
 --- a/dist/harness/submissions.js
 +++ b/dist/harness/submissions.js
 @@ -6,8 +6,21 @@ import { isSettled } from "../signals.js";
@@ -812,7 +840,7 @@ index b9de656..39ce95c 100644
              const entry = draft.entry === undefined ? {} : { entry: pickInputEntry(draft.entry) };
              items.push({ id, mode, content, ...entry, ...(draft.onAbort === "keep" ? { onAbort: "keep" } : {}) });
 diff --git a/dist/harness/tool.js b/dist/harness/tool.js
-index 3aa9867..50aaa51 100644
+index 3aa9867681d62498128d924fcf75191c45b99817..50aaa5170ccd519a76d5d66fa04aa90f4879b828 100644
 --- a/dist/harness/tool.js
 +++ b/dist/harness/tool.js
 @@ -1,3 +1,4 @@
@@ -866,7 +894,7 @@ index 3aa9867..50aaa51 100644
          toolName: call.name,
          content,
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 519cdbc..5af1b0a 100644
+index 519cdbc925e63f082b8f71fc21ae9a0ee71e4713..5af1b0a911d5a7206988bfc0821dd9cae3eb3873 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
 @@ -1,3 +1,4 @@
@@ -1025,7 +1053,7 @@ index 519cdbc..5af1b0a 100644
  }
  export {};
 diff --git a/dist/harness/view.d.ts b/dist/harness/view.d.ts
-index a03f238..8a71092 100644
+index a03f238a784c8e567446240bbf0cf6aed49324a7..8a710925d0b3c406cba1e426b806946990720a08 100644
 --- a/dist/harness/view.d.ts
 +++ b/dist/harness/view.d.ts
 @@ -1,7 +1,7 @@
@@ -1056,7 +1084,7 @@ index a03f238..8a71092 100644
          detach: () => void;
          value: ConversationView;
 diff --git a/dist/harness/view.js b/dist/harness/view.js
-index fac0141..ec238de 100644
+index fac01410269535f12c46cba832601c07d31a319b..ec238de554d8b3b8976c0b8599e49f71368a86b1 100644
 --- a/dist/harness/view.js
 +++ b/dist/harness/view.js
 @@ -3,6 +3,7 @@ import { applyImmutable } from "@earendil-works/chord/delta";
@@ -1133,7 +1161,7 @@ index fac0141..ec238de 100644
  }
  /** `op` moved under `prefix`; a root replacement becomes a set of the prefix. */
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 3301cbd..3f9ad55 100644
+index 3301cbd09908f29c0de7176c73d0cdacfd0bc684..3f9ad55dc27e211e203a5158d2503ae46366ecc2 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -1,3 +1,4 @@
@@ -1162,7 +1190,7 @@ index 3301cbd..3f9ad55 100644
  export { defineSignal, type SignalDefinition, type SignalKey, type SignalResult, type SignalState, type SignalToken, SubmissionSettled, } from "./signals.ts";
  export { MemoryStorage } from "./storage/memory.ts";
 diff --git a/dist/index.js b/dist/index.js
-index b19ae09..e9f7aab 100644
+index b19ae09bd983f1fbad59401eaedf1064c2d40c1c..e9f7aabaa0acf155e44cb754ea24340134b30cc2 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,3 +1,4 @@
@@ -1179,7 +1207,7 @@ index b19ae09..e9f7aab 100644
  export { ProviderDoc } from "./harness/provider.js";
  export { createRegistry } from "./harness/registry.js";
 diff --git a/dist/session/transaction.d.ts b/dist/session/transaction.d.ts
-index f66ca5b..d552c0e 100644
+index f66ca5b556d96bd2e54f12f3c4387eb03d969679..d552c0e940832c35818f3c543b27c713c25a0946 100644
 --- a/dist/session/transaction.d.ts
 +++ b/dist/session/transaction.d.ts
 @@ -141,6 +141,8 @@ export declare class Transaction implements Tx {
@@ -1192,7 +1220,7 @@ index f66ca5b..d552c0e 100644
      signal<T>(taskId: TaskId, token: SignalToken<T>, key: string, value: T): Promise<SignalResult>;
      /**
 diff --git a/dist/session/transaction.js b/dist/session/transaction.js
-index 2db1ea4..2b0fa8c 100644
+index 2db1ea405c1666cf2499ad139692887294e62034..2b0fa8c7048313b2ffef62f111655c308ae7f81c 100644
 --- a/dist/session/transaction.js
 +++ b/dist/session/transaction.js
 @@ -15,6 +15,13 @@ import { documentKey, incarnationKey, scopeKey, tableKeys } from "./keys.js";
@@ -1223,7 +1251,7 @@ index 2db1ea4..2b0fa8c 100644
          return this.#read("signal", async () => {
 diff --git a/dist/storage/sqlite/compact.d.ts b/dist/storage/sqlite/compact.d.ts
 new file mode 100644
-index 0000000..1b65599
+index 0000000000000000000000000000000000000000..1b65599c0af7f7f66e984d6109238c447478045c
 --- /dev/null
 +++ b/dist/storage/sqlite/compact.d.ts
 @@ -0,0 +1,40 @@
@@ -1269,7 +1297,7 @@ index 0000000..1b65599
 +//# sourceMappingURL=compact.d.ts.map
 diff --git a/dist/storage/sqlite/compact.js b/dist/storage/sqlite/compact.js
 new file mode 100644
-index 0000000..131f244
+index 0000000000000000000000000000000000000000..131f24494762747e68b8bea8bae0f07570f08444
 --- /dev/null
 +++ b/dist/storage/sqlite/compact.js
 @@ -0,0 +1,319 @@
@@ -1593,7 +1621,7 @@ index 0000000..131f244
 +}
 +//# sourceMappingURL=compact.js.map
 diff --git a/dist/storage/sqlite/node.d.ts b/dist/storage/sqlite/node.d.ts
-index a5e1e7d..2bcdcc3 100644
+index a5e1e7df0c977d97222f1db59d13b6d842b4eb53..2bcdcc396836ddc9b3ce57f1fa2280cbff7048e8 100644
 --- a/dist/storage/sqlite/node.d.ts
 +++ b/dist/storage/sqlite/node.d.ts
 @@ -1,6 +1,7 @@
@@ -1605,7 +1633,7 @@ index a5e1e7d..2bcdcc3 100644
  export type NodeSqliteStorageOptions = NodeSqliteDatabaseOptions & SqliteStorageOptions;
  /** Open or create file-backed durable storage using Node's built-in SQLite, optionally under a table prefix. */
 diff --git a/dist/storage/sqlite/node.js b/dist/storage/sqlite/node.js
-index 320693a..6ff729b 100644
+index 320693abfb824f3b99b70fb5ac305156b8378f8e..6ff729b57329c83d07f714373b6bfe4f5dc3c352 100644
 --- a/dist/storage/sqlite/node.js
 +++ b/dist/storage/sqlite/node.js
 @@ -2,6 +2,7 @@ import { validateSqliteSchemaPrefix } from "@earendil-works/chord/sqlite";
@@ -1617,7 +1645,7 @@ index 320693a..6ff729b 100644
  export async function openNodeSqliteStorage(path, options = {}) {
      const { prefix, ...databaseOptions } = options;
 diff --git a/dist/storage/sqlite/storage.d.ts b/dist/storage/sqlite/storage.d.ts
-index e08d2f7..a80f15f 100644
+index e08d2f72e8998c7fdf94061d1477582279c0ee47..a80f15ff7b346a7461ed992d0f6c12260e273b88 100644
 --- a/dist/storage/sqlite/storage.d.ts
 +++ b/dist/storage/sqlite/storage.d.ts
 @@ -22,6 +22,8 @@ export declare class SqliteStorage implements Storage {
@@ -1630,7 +1658,7 @@ index e08d2f7..a80f15f 100644
       * Commit `batches` in one SQL transaction, each with its own seq. Each batch is checked before it writes anything,
       * against the state the earlier ones left, and the first one refused ends the batch: the transaction commits the ones
 diff --git a/dist/storage/sqlite/storage.js b/dist/storage/sqlite/storage.js
-index 047a2a4..b55c054 100644
+index 047a2a4e88a1c9f9bc8b8b34fef411e8d36595a4..b55c0549a6943ad1095901f65e5ff6ad60c79b81 100644
 --- a/dist/storage/sqlite/storage.js
 +++ b/dist/storage/sqlite/storage.js
 @@ -4,7 +4,7 @@ import { StorageRequestError } from "../../errors.js";
@@ -1667,7 +1695,7 @@ index 047a2a4..b55c054 100644
          this.assertOpen();
          const seqs = [];
 diff --git a/dist/tools/bash.d.ts b/dist/tools/bash.d.ts
-index 1b462ec..6ef7789 100644
+index 1b462ec8be27e586b91a4c9d5201d5a55bcde782..6ef778909ab72d7e123d0ab969ce4f619e5e90d0 100644
 --- a/dist/tools/bash.d.ts
 +++ b/dist/tools/bash.d.ts
 @@ -1,3 +1,4 @@
@@ -1719,7 +1747,7 @@ index 1b462ec..6ef7789 100644
  /**
   * Runs a PowerShell command, like `bash` but through PowerShell instead of the environment's shell: `pwsh` (PowerShell
 diff --git a/dist/tools/bash.js b/dist/tools/bash.js
-index 2ef4a47..531ed06 100644
+index 2ef4a477c2707bda32333dfeeeb0de0d1d521beb..531ed06866d2c6ae36eb0a95b31d499ade136fca 100644
 --- a/dist/tools/bash.js
 +++ b/dist/tools/bash.js
 @@ -1,5 +1,5 @@
@@ -1845,7 +1873,7 @@ index 2ef4a47..531ed06 100644
      });
  }
 diff --git a/dist/tools/edit-diff.d.ts b/dist/tools/edit-diff.d.ts
-index cc63eec..64fef5b 100644
+index cc63eec031d9d7c0b3f5ded3250f0ba6f155fe35..64fef5b9665966bc4a5be6e03915fd370ea0eb4a 100644
 --- a/dist/tools/edit-diff.d.ts
 +++ b/dist/tools/edit-diff.d.ts
 @@ -52,7 +52,10 @@ export interface Edit {
@@ -1860,7 +1888,7 @@ index cc63eec..64fef5b 100644
   * Find oldText in content, trying exact match first, then fuzzy match.
   * When fuzzy matching is used, the returned contentForReplacement is the
 diff --git a/dist/tools/edit-diff.js b/dist/tools/edit-diff.js
-index b072c1c..722c40d 100644
+index b072c1c19ef4750b9e6a0048f0eae68fd8bc67b9..722c40da2d4bb0699ebba668fb7d10a840fcbe88 100644
 --- a/dist/tools/edit-diff.js
 +++ b/dist/tools/edit-diff.js
 @@ -1,6 +1,7 @@
@@ -2009,7 +2037,7 @@ index b072c1c..722c40d 100644
  /** Generate a standard unified patch. */
  export function generateUnifiedPatch(path, oldContent, newContent, contextLines = 4) {
 diff --git a/dist/tools/edit.d.ts b/dist/tools/edit.d.ts
-index f6fa9ce..668d3e7 100644
+index f6fa9ce3d11d572617eb2f1eaed276e3d4f735dd..668d3e788a9dcc8d9fcb4cd8ebf62cc61e2f704c 100644
 --- a/dist/tools/edit.d.ts
 +++ b/dist/tools/edit.d.ts
 @@ -9,8 +9,14 @@ declare const editSchema: import("@earendil-works/pi-schema").Schema<{
@@ -2030,7 +2058,7 @@ index f6fa9ce..668d3e7 100644
  };
  export declare function createEditTool(): ToolRegistration<typeof editSchema, EditToolDetails>;
 diff --git a/dist/tools/edit.js b/dist/tools/edit.js
-index f05002f..4ee3af0 100644
+index f05002f8547c8bfb4f3d9fc3d7b1415e58ac1c17..4ee3af032e3525acd1dd6407f121bc7a131d548c 100644
 --- a/dist/tools/edit.js
 +++ b/dist/tools/edit.js
 @@ -1,6 +1,6 @@
@@ -2069,7 +2097,7 @@ index f05002f..4ee3af0 100644
                      output: [{ type: "text", text: `Successfully replaced ${edits.length} block(s) in ${path}.` }],
                      details,
 diff --git a/dist/tools/index.d.ts b/dist/tools/index.d.ts
-index 6375c6a..22afbf3 100644
+index 6375c6ae6adf796a1872d71f582638ade604c35d..22afbf3b1147c9bc53e4eafe84f06184c34d5d32 100644
 --- a/dist/tools/index.d.ts
 +++ b/dist/tools/index.d.ts
 @@ -1,5 +1,5 @@
@@ -2080,7 +2108,7 @@ index 6375c6a..22afbf3 100644
  export { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, imageLimits, type PreparedImage, } from "./image-processor.ts";
  export { createReadTool, type ReadToolDetails, type ReadToolInput, type ReadToolOptions } from "./read.ts";
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index f054c27..0eaf419 100644
+index f054c27bf8bbea310cab2df27211981fbec41f66..0eaf419828f46ece5bd7afaf66280701214deebf 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
 @@ -501,6 +501,8 @@ export type SubmissionNotify = {

@@ -419,11 +419,26 @@ async function resolveFirstKeptMessageId(conversation: Conversation, firstKept: 
   return undefined
 }
 
-/** The newest model-visible signal decides whether a seed is already present or must be refused. */
-async function nativeSeedState(conversation: Conversation, seedId: string): Promise<SeedReferenceResult | 'empty'> {
+/** The newest model-visible signal in the transaction decides whether a seed is already present or must be refused. */
+async function nativeSeedStateTx(
+  tx: Tx,
+  conversationId: ConversationId,
+  seedId: string
+): Promise<SeedReferenceResult | 'empty'> {
+  if ((await tx.submissionByRequest(conversationId, seedId)) !== undefined) return 'already-present'
+  const live = await tx.doc(LiveDoc, conversationId)
+  if (live.run !== undefined) return 'history-exists'
+  const inbox = await tx.doc(InboxDoc, conversationId)
+  if (
+    inbox.items.some(
+      (item) => item.mode !== 'write' || (item.mode === 'write' && item.entry?.kind === 'cherry.reference-context')
+    )
+  ) {
+    return 'history-exists'
+  }
   let cursor: Cursor | undefined
   do {
-    const page = await conversation.entries({ order: 'descending' }, 256, cursor, context)
+    const page = await tx.scanEntries({ conversationId, order: 'descending' }, 256, cursor)
     for (const record of page.items) {
       if (record.kind === 'cherry.reference-context') {
         return seedIdOf(record) === seedId ? 'already-present' : 'history-exists'
@@ -1495,40 +1510,56 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async seedReference(seedId, text) {
-          if (unavailable()) throw new Error('Durable access is closed')
-          const state = await nativeSeedState(entry.conversation, seedId)
-          if (state !== 'empty') return state
-          await entry.conversation.submit(
-            {
-              type: 'write',
-              requestId: seedId,
-              entry: {
-                kind: 'cherry.reference-context',
-                model: [{ role: 'user', content: text, timestamp: Date.now() }],
-                data: { seedId }
-              }
-            },
-            context
+        seedReference(seedId, text) {
+          if (unavailable()) return Promise.reject(new Error('Durable access is closed'))
+          const work = entry.admission.then(async (): Promise<SeedReferenceResult> => {
+            if (unavailable()) throw new Error('Durable access is closed')
+            const result = await native.commit(async (tx): Promise<SeedReferenceResult> => {
+              const state = await nativeSeedStateTx(tx, entry.conversation.id, seedId)
+              if (state !== 'empty') return state
+              await entry.conversation.admit(tx, {
+                type: 'write',
+                requestId: seedId,
+                entry: {
+                  kind: 'cherry.reference-context',
+                  model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                  data: { seedId, headEligible: false }
+                }
+              })
+              return 'written'
+            }, context)
+            if (result === 'written') entry.referenceRepairState = { dirty: true, contextWindow: 0 }
+            return result
+          })
+          entry.admission = work.then(
+            () => {},
+            () => {}
           )
-          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
-          return 'written'
+          return track(work)
         },
-        async syncDelta(deltaId, text) {
-          if (unavailable()) throw new Error('Durable access is closed')
-          await entry.conversation.submit(
-            {
-              type: 'write',
-              requestId: deltaId,
-              entry: {
-                kind: 'cherry.reference-context',
-                model: [{ role: 'user', content: text, timestamp: Date.now() }],
-                data: { deltaId }
-              }
-            },
-            context
+        syncDelta(deltaId, text) {
+          if (unavailable()) return Promise.reject(new Error('Durable access is closed'))
+          const work = entry.admission.then(async () => {
+            if (unavailable()) throw new Error('Durable access is closed')
+            await entry.conversation.submit(
+              {
+                type: 'write',
+                requestId: deltaId,
+                entry: {
+                  kind: 'cherry.reference-context',
+                  model: [{ role: 'user', content: text, timestamp: Date.now() }],
+                  data: { deltaId, headEligible: false }
+                }
+              },
+              context
+            )
+            entry.referenceRepairState = { dirty: true, contextWindow: 0 }
+          })
+          entry.admission = work.then(
+            () => {},
+            () => {}
           )
-          entry.referenceRepairState = { dirty: true, contextWindow: 0 }
+          return track(work)
         },
         compact,
         executeCommand({ name, args, inputId }) {
