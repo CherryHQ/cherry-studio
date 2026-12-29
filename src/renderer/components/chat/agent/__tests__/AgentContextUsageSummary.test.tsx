@@ -82,6 +82,46 @@ describe('AgentContextUsageSummary', () => {
     await i18n.changeLanguage('en-US')
   })
 
+  it('separates output, buffer and free space from used tokens', async () => {
+    renderSummary({
+      usage: {
+        ...usage,
+        outputReservation: { tokens: 32000, precision: 'reported' },
+        free: { tokens: 734700, precision: 'estimated' }
+      },
+      percentage: 20
+    })
+    await expandSummary()
+    expect(row('Output reserved')).toHaveTextContent('32K')
+    expect(row('Free space')).toHaveTextContent('734.7K')
+    expect(row('Compaction buffer')).toHaveTextContent('33K')
+    expect.soft(screen.queryByRole('row', { name: /^Used/ })).not.toBeInTheDocument()
+    const meter = within(screen.getByRole('meter'))
+    expect.soft(meter.queryByTitle('Used')).not.toBeInTheDocument()
+    expect(meter.getByTitle('Messages')).toBeInTheDocument()
+    expect(meter.getByTitle('Output reserved')).toBeInTheDocument()
+    expect(meter.getByTitle('Compaction buffer')).toBeInTheDocument()
+  })
+
+  it('shows used tokens alongside reserved output when the last request has no breakdown', async () => {
+    renderSummary({
+      usage: {
+        ...usage,
+        basis: 'last-request',
+        breakdown: undefined,
+        outputReservation: { tokens: 32000, precision: 'reported' },
+        free: { tokens: 734700, precision: 'estimated' }
+      },
+      percentage: 20
+    })
+    await expandSummary()
+    expect(row('^Used')).toHaveTextContent('200.3K')
+    expect(row('Output reserved')).toHaveTextContent('32K')
+    const meter = within(screen.getByRole('meter'))
+    expect(meter.getByTitle('Used')).toBeInTheDocument()
+    expect(meter.getByTitle('Output reserved')).toBeInTheDocument()
+  })
+
   it.each([true, false])('resolves MCP server IDs to display names with source metadata: %s', async (hasSource) => {
     const serverId = 'f010f487-1941-4f15-85ef-0faf31c69abc'
     MockUseDataApiUtils.mockQueryData('/mcp-servers', {

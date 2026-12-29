@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Model } from '@shared/data/types/model'
+import type { ResolvedEndpoint } from '@main/ai/provider/endpoint'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 const mocks = vi.hoisted(() => ({ countTokens: vi.fn(), providerToAiSdkConfig: vi.fn(), clientOptions: vi.fn() }))
@@ -52,6 +53,20 @@ describe('tryRemoteAnthropicCount', () => {
         defaultHeaders: headers
       })
     )
+  })
+
+  it('forwards a caller-resolved endpoint so the count targets that endpoint, not a re-elected default', async () => {
+    mocks.providerToAiSdkConfig.mockResolvedValue({
+      providerSettings: { baseURL: 'https://api.x/v1', apiKey: 'k' }
+    })
+    mocks.countTokens.mockResolvedValue({ input_tokens: 7 })
+    const resolvedEndpoint: ResolvedEndpoint = {
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://anthropic.example'
+    }
+
+    expect(await tryRemoteAnthropicCount(request, provider, model, 'claude', undefined, resolvedEndpoint)).toBe(7)
+    expect(mocks.providerToAiSdkConfig).toHaveBeenCalledWith(provider, model, { resolvedEndpoint })
   })
 
   it('returns undefined (→ local fallback) when creds are relay-shaped / missing', async () => {

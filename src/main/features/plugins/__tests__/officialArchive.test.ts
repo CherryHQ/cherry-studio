@@ -1,11 +1,14 @@
-import { createHash } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
 
-import { unzipSync, zipSync } from 'fflate'
+import { Header } from 'tar'
 import { describe, expect, it } from 'vitest'
 
-import { inspectOfficialArchive, maxArchiveBytes, packOfficialArchive } from '../package/official/archive'
+import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '../package/official/archive'
+import { capabilityDigest } from '../package/official/trust'
+import { npmFixture, packFixture } from './npmFixture'
 
 const prefix = 'com.cherryai.studio/'
+const server = prefix + 'server/index.mjs'
 const ui = prefix + 'ui/index.mjs'
 const source = Buffer.from('throw new Error("must not run")')
 const manifest = Buffer.from(
@@ -17,10 +20,10 @@ const manifest = Buffer.from(
       extensions: {
         'com.cherryai.studio': {
           $schema:
-            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0/extension.schema.json',
+            'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
           engines: { sdk: '^1', cherry: '^2' },
           hostAccess: [],
-          native: { ui: './' + ui }
+          native: { server: './' + server }
         }
       }
     },
@@ -29,84 +32,131 @@ const manifest = Buffer.from(
   )
 )
 const files = new Map([
-  [ui, source],
+  [server, source],
   ['plugin.json', manifest],
   [prefix + 'locales/en-us.json', Buffer.from('{}')]
 ])
-const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-describe('official package payload', () => {
-  it('round-trips original bytes, canonical inventory and identity independently of insertion order', () => {
-    const first = packOfficialArchive(files)
-    const second = packOfficialArchive(new Map([...files].reverse()))
-    expect(Buffer.compare(first.bytes, second.bytes)).toBe(0)
-    const read = inspectOfficialArchive(first.bytes, { sha256: hash(first.bytes) })
-    expect(read.fileName).toBe('cherry.example-1.2.3.cherry')
-    const extracted = unzipSync(first.bytes)
-    expect(read.inventory).toEqual(
-      [ui, prefix + 'locales/en-us.json', 'plugin.json'].sort().map((path) => {
-        const bytes = files.get(path)!
-        expect(Buffer.from(extracted[path])).toEqual(bytes)
-        return { path, length: bytes.length, sha256: hash(bytes) }
-      })
-    )
-    expect(read.inventory).toEqual(first.inventory)
-    expect(() =>
-      inspectOfficialArchive(first.bytes, { target: { sdk: '2.0.0', cherry: '2.1.0', contracts: new Map() } })
-    ).toThrow('compatibility')
+describe('official npm package', () => {
+  const metadata = { name: '@cherrystudio/official-example', version: '1.2.3' }
+
+  it('accepts additional npm metadata and exposes the original plugin files', () => {
+    const bytes = npmFixture(files, { ...metadata, license: 'MIT' })
+    const read = readOfficialArchive(bytes)
+    expect(read.manifest).toMatchObject({ pluginId: 'cherry.example', version: '1.2.3' })
+    expect(read.files).toEqual(Object.fromEntries(files))
+    expect(() => readOfficialArchive(bytes, { target: { sdk: '2.0.0', cherry: '2.1.0' } })).toThrow('compatibility')
   })
 
-  it('binds a trusted digest even when a replacement ZIP is internally consistent', () => {
-    const first = packOfficialArchive(files)
-    const replacement = packOfficialArchive(new Map(files).set(ui, Buffer.from('export default 1')))
-    expect(() => inspectOfficialArchive(replacement.bytes, { sha256: first.sha256 })).toThrow('SHA-256 mismatch')
-  })
-
-  it('requires every declared module and excludes undeclared code and binary files', () => {
-    const missing = new Map(files)
-    missing.delete(ui)
-    expect(() => packOfficialArchive(missing)).toThrow('Missing declared entry')
-    expect(() => packOfficialArchive(new Map(files).set(prefix + 'server/index.mjs', source))).toThrow(
-      'Undeclared entry'
-    )
-    expect(() => packOfficialArchive(new Map(files).set(ui, Buffer.from([0, 1])))).toThrow('Binary payload')
-    for (const path of ['package.json', prefix + 'install.sh', prefix + 'bin/tool.exe', prefix + 'assets/CON.svg']) {
-      expect(() => packOfficialArchive(new Map(files).set(path, source))).toThrow('Invalid package path')
+  it('rejects wrong npm identities, duplicate entries and undeclared files', () => {
+    for (const change of [{ name: '@cherrystudio/official-other' }, { version: '2.0.0' }]) {
+      expect(() => readOfficialArchive(npmFixture(files, { ...metadata, ...change }))).toThrow('npm package identity')
+    }
+    expect(() => readOfficialArchive(npmFixture(files, metadata, ['plugin.json']))).toThrow('Duplicate package path')
+    expect(() => readOfficialArchive(npmFixture(files, metadata, ['package.json']))).toThrow('Unexpected npm metadata')
+    for (const path of ['index.js', prefix + 'install.sh', prefix + 'bin/tool.exe', prefix + 'assets/CON.svg']) {
+      expect(() => packFixture(new Map(files).set(path, source))).toThrow('Invalid package path')
     }
   })
 
-  it('rejects traversal, collisions and compressed data before copying entries', () => {
+  it('requires declared modules and rejects undeclared code and binary files', () => {
+    const missing = new Map(files)
+    missing.delete(server)
+    expect(() => packFixture(missing)).toThrow('Missing declared entry')
+    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Undeclared entry')
+    expect(() => packFixture(new Map(files).set(server, Buffer.from([0, 1])))).toThrow('Binary payload')
+  })
+
+  it('rejects unsafe paths and unsupported records in the encoded tarball', () => {
+    const tar = gunzipSync(npmFixture(files))
+    function prepend(path: string, type: 'File' | 'SparseFile' = 'File') {
+      const entry = Buffer.alloc(1024)
+      new Header({ path: 'package/' + path, size: 1, type }).encode(entry)
+      entry[512] = 65
+      return gzipSync(Buffer.concat([entry, tar]))
+    }
     for (const path of [
       '../plugin.json',
       '/plugin.json',
       'C:/plugin.json',
       prefix + 'assets/../a.svg',
-      prefix + 'assets/a\\b.svg',
       prefix + 'assets/é.svg'
     ]) {
-      expect(() => inspectOfficialArchive(zipSync({ [path]: source }, { level: 0 }))).toThrow('Invalid package path')
+      expect(() => readOfficialArchive(prepend(path))).toThrow('Invalid package path')
     }
-    const collision = zipSync({ [prefix + 'assets/A.svg']: source, [prefix + 'assets/a.svg']: source }, { level: 0 })
-    expect(() => inspectOfficialArchive(collision)).toThrow('Duplicate package path')
-    expect(() => inspectOfficialArchive(zipSync({ 'plugin.json': manifest }, { level: 6 }))).toThrow('stored ZIP')
-    const oversized = Buffer.from(packOfficialArchive(files).bytes)
-    const central = oversized.indexOf(Buffer.from('PK\x01\x02'))
-    oversized.writeUInt32LE(maxArchiveBytes + 1, central + 20)
-    oversized.writeUInt32LE(maxArchiveBytes + 1, central + 24)
-    expect(() => inspectOfficialArchive(oversized)).toThrow('limit exceeded')
+    expect(() => readOfficialArchive(prepend(prefix + 'locales/EN-US.json'))).toThrow('Duplicate package path')
+    expect(() => readOfficialArchive(prepend(ui, 'SparseFile'))).toThrow('Unexpected npm entry')
   })
 
-  it('rejects link attributes, hidden data, local header discrepancies and stale CRCs', () => {
-    const { bytes } = packOfficialArchive(files)
-    const original = Buffer.from(bytes)
-    const link = Buffer.from(bytes)
-    link.writeUInt32LE((0o120777 << 16) >>> 0, original.indexOf(Buffer.from('PK\x01\x02')) + 38)
-    const local = Buffer.from(bytes)
-    local[30] ^= 1
-    const corrupt = Buffer.from(bytes)
-    corrupt[original.indexOf(source)] ^= 1
-    for (const changed of [link, local, corrupt, Buffer.concat([bytes, Buffer.from('extra')])]) {
-      expect(() => inspectOfficialArchive(changed)).toThrow('Non-canonical archive')
+  it('bounds decompression before parsing the tarball', () => {
+    const oversized = gzipSync(Buffer.alloc(maxArchiveBytes * 1.5, 65))
+    expect(() => readOfficialArchive(oversized)).toThrow(expect.objectContaining({ code: 'ERR_BUFFER_TOO_LARGE' }))
+  })
+})
+
+describe('official Worker package', () => {
+  const worker = prefix + 'workers/summary.mjs'
+  const entry = { id: 'list', entry: './' + worker }
+  const extension = {
+    $schema:
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
+    engines: { sdk: '^1.0.0', cherry: '^2' },
+    hostAccess: ['ui.worker'],
+    native: { server: './' + server },
+    workers: { protocol: 1, summary: entry }
+  }
+  function archive(change: Record<string, unknown> = {}, name = 'cherry.example') {
+    const root = {
+      ...JSON.parse(manifest.toString()),
+      name,
+      extensions: { 'com.cherryai.studio': { ...extension, ...change } }
     }
+    return new Map([
+      ['plugin.json', Buffer.from(JSON.stringify(root))],
+      [server, source],
+      [worker, source]
+    ])
+  }
+
+  it('binds an optional Worker to its declared slot on the same SDK as static packages', () => {
+    const bytes = npmFixture(archive())
+    const pkg = readOfficialArchive(bytes, { target: { sdk: '1.0.0', cherry: '2.1.0' } })
+    expect(pkg.files[worker]).toEqual(source)
+    expect(() => readOfficialArchive(bytes, { target: { sdk: '2.0.0', cherry: '2.1.0' } })).toThrow(/compatibility/)
+    const renamed = readOfficialArchive(
+      npmFixture(archive({ workers: { protocol: 1, summary: { ...entry, id: 'other' } } }))
+    )
+    expect(capabilityDigest(renamed)).not.toBe(capabilityDigest(pkg))
+    const community = npmFixture(archive({}, 'alice.example'), {
+      name: '@alice/cherry-plugin-example',
+      version: '1.2.3'
+    })
+    expect(() => readCommunityArchive(community)).toThrow(/extension/)
+    for (const change of [
+      { workers: undefined },
+      { hostAccess: [] },
+      { native: { ...extension.native, ui: './' + ui } },
+      { workers: { protocol: 1 } },
+      { workers: { protocol: 2, summary: entry } },
+      { workers: { protocol: 1, summary: { ...entry, entry: 'https://example.com/worker.mjs' } } },
+      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v1.1.0') }
+    ])
+      expect(() => readOfficialArchive(npmFixture(archive(change)))).toThrow(/extension|compatibility/)
+  })
+
+  it('rejects missing, undeclared or non-bundled modules before activation', () => {
+    const missing = archive()
+    missing.delete(worker)
+    expect(() => readOfficialArchive(npmFixture(missing))).toThrow(/Worker/)
+    expect(() => packFixture(new Map(files).set(worker, source))).toThrow(/Undeclared/)
+    for (const text of [
+      'import "./external.js"',
+      'export * from "./external.js"',
+      'await import("./external.js")',
+      'importScripts("a")',
+      'new Worker("nested")',
+      'x'.repeat(512 * 1024 + 1)
+    ])
+      expect(() => readOfficialArchive(npmFixture(archive().set(worker, Buffer.from(text))))).toThrow(/Worker/)
   })
 })

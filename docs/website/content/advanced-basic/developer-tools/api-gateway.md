@@ -4,7 +4,7 @@ icon: bridge
 
 # 统一网关
 
-统一网关把 Cherry Studio 已配置的模型能力通过 OpenAI 和 Anthropic 兼容的 HTTP API 提供给本机程序。它也是智能体运行所需的内部服务。
+统一网关让外部程序调用 Cherry Studio 中已配置的模型。本机程序还可以检索知识库和连接 MCP 服务。
 
 路径：【启动台】→【统一网关】。
 
@@ -16,8 +16,20 @@ icon: bridge
 ## 智能体使用与外部调用要区分
 
 * 只使用 Cherry Studio 智能体：按应用提示【启用并启动】即可，不需要把 URL 或密钥复制给其他程序；
-* 本机程序需要调用 Cherry Studio：启动网关，复制 URL 和 API 密钥，并按 API 文档选择兼容接口；
+* 本机程序需要调用 Cherry Studio：启动网关，按 API 文档选择接口，并根据下表确认是否需要密钥；
 * 要让其他设备访问：这会扩大暴露范围，需要自行确认网络监听、防火墙和访问控制，不建议在没有安全措施时开放。
+
+## 外部程序可以访问哪些接口？
+
+在本机打开【API 文档】或访问网关根地址下的 `/openapi/json`，核对当前版本支持的参数和返回格式。
+
+| 接口 | 访问范围 |
+| --- | --- |
+| OpenAI 兼容的 `/v1/models`、`/v1/chat/completions`、`/v1/responses`，Anthropic 兼容的 `/v1/messages` | 本机可用。启用局域网 HTTP 共享后，其他设备可凭密钥调用 |
+| Gemini 兼容的 `/v1beta/models/…:generateContent` | 与其他模型接口相同。使用的是预览版协议，升级后请核对接口定义 |
+| `/v1/knowledge-bases`、`/v1/knowledge-bases/search`、`/v1/mcps` 和 MCP 代理 | 仅限本机。密钥可以授权读取知识库内容和调用工具，请只交给可信程序 |
+
+统一网关不提供任意读写桌面设置或对话历史的通用接口。应用内部通信接口不属于外部集成 API。
 
 ## 启动与连接
 
@@ -37,7 +49,7 @@ icon: bridge
 {% step %}
 ### 3. 配置授权
 
-外部程序使用 `Authorization: Bearer <API 密钥>`。页面可以直接复制授权标头，不要把密钥写入代码仓库或截图。
+本机命令行程序通过 `127.0.0.1` 调用模型时可以免密。跨站网页不享有此权限。本机知识库、MCP 和局域网模型请求需要网关密钥，可使用 `Authorization: Bearer <API 密钥>`。不要把密钥写入代码仓库或截图。
 {% endstep %}
 
 {% step %}

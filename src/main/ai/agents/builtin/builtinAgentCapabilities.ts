@@ -10,16 +10,40 @@
  * and keeping them in the type system means a new built-in Agent cannot widen its own reach through
  * a data file. `agent.json` stays the Agent's content (identity, instructions, skills).
  */
-
-import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
-import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import {
+  APP_HOST_TOOL_NAMES,
+  type AssistantToolName,
+  DEFAULT_ASSISTANT_TOOL_NAMES,
+  DOCTOR_TOOL_NAMES,
+  HOST_FILE_TOOL_NAMES,
+  WORKSPACE_HOST_TOOL_NAMES
+} from '@main/ai/toolApproval/assistantToolNames'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
-import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
+import {
+  appPlugin,
+  builtinToolAccess,
+  filesPlugin,
+  genUiPlugin,
+  imagePlugin,
+  isAppToolEnabled,
+  isBuiltinEnabled,
+  knowledgePlugin,
+  schedulesPlugin,
+  webPlugin,
+  workspacePlugin
+} from '@main/services/plugins/builtinAgentPlugins'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
+
+const APP_HOST_TOOL_SET = new Set<string>(APP_HOST_TOOL_NAMES)
+const DOCTOR_TOOL_SET = new Set<string>(DOCTOR_TOOL_NAMES)
+const WORKSPACE_HOST_TOOL_SET = new Set<string>(WORKSPACE_HOST_TOOL_NAMES)
+const HOST_FILE_TOOL_SET = new Set<string>(HOST_FILE_TOOL_NAMES)
+const OPEN_ENV_EXTENSIONS_TOOLS = new Set<string>(['install_mcp_server', 'search_skills', 'install_skill'])
 
 /**
  * Two independent axes, not one field per call site: what the Agent lets in from the user's side,
@@ -36,7 +60,7 @@ export interface AgentCapabilities {
   environment: 'open' | 'sealed'
   /** Read every knowledge base, not just those bound to the Agent or picked in the composer. */
   allKnowledgeBases: boolean
-  /** Offer cherry-tools `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
+  /** Offer workspace `agent_create` / `assistant_create`. Cherry Assistant creates through its host tools. */
   createResources: boolean
   /** Stop recovered turns when their authority was held only in the previous process. */
   resumeInterruptedTurns?: false
@@ -91,7 +115,7 @@ const CAPABILITIES_BY_ROLE: Record<BuiltinAgentRole, AgentCapabilities> = {
     createResources: false,
     resumeInterruptedTurns: false,
     genUi: false,
-    // Runs headless inside the System Doctor panel: reads through diagnose + the doctor server,
+    // Runs headless inside the System Doctor panel: reads through diagnose + the doctor tools on `app`,
     // writes only through bounded proposals the user applies from the panel.
     hostTools: {
       tools: ['diagnose', 'product_info'],
@@ -110,7 +134,7 @@ export function resolveAgentCapabilities(
   return (role && CAPABILITIES_BY_ROLE[role]) || DEFAULT_CAPABILITIES
 }
 
-/** Resolve this session's host-tool surface; undefined means the assistant MCP servers stay unmounted. */
+/** Resolve this session's host-tool surface; undefined means host-privileged tools stay unmounted. */
 export function resolveHostTools(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
   { channelLinked }: { channelLinked: boolean }
@@ -137,22 +161,60 @@ export function resolveAgentMcpToolExposure(
   const selfConfigEnabled = !isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
   // People reading through a channel receive only text, so a drawn UI would never reach them.
   const genUiEnabled = options.genUiEnabled === true && !options.channelLinked && capabilities.genUi !== false
+  const hostFiles = host !== undefined && capabilities.hostTools?.files !== false
+  const doctor = host !== undefined && capabilities.hostTools?.doctor === true
+  const openEnvironment = capabilities.environment === 'open'
+  const hostAppTools = hostTools
+    ? APP_HOST_TOOL_NAMES.filter((tool) => hostTools.some((candidate) => candidate === tool))
+    : []
+  const hostWorkspaceTools = hostTools
+    ? WORKSPACE_HOST_TOOL_NAMES.filter((tool) => hostTools.some((candidate) => candidate === tool))
+    : []
   return {
     hostTools,
+    hostAppTools,
+    hostWorkspaceTools,
+    hostFiles,
+    doctor,
+    openEnvironment,
     resourceCreateEnabled,
     selfConfigEnabled,
     genUiEnabled,
     allowsTool(server: string, name: string): boolean {
-      if (server === CHERRY_MCP_SERVER.ASSISTANT) return hostTools?.some((tool) => tool === name) ?? false
-      if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
-      if (name === GEN_UI_TOOL_NAME) return genUiEnabled
-      const kind = getAgentConfigToolKind(server, name)
-      return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
+      const access = builtinToolAccess(server, name)
+      if (access?.enabled === false) return false
+      switch (server) {
+        case CHERRY_MCP_SERVER.APP:
+          if (doctor && DOCTOR_TOOL_SET.has(name)) return true
+          return hostAppTools.some((tool) => tool === name)
+        case CHERRY_MCP_SERVER.WORKSPACE:
+          if (WORKSPACE_HOST_TOOL_SET.has(name)) return hostWorkspaceTools.some((tool) => tool === name)
+          if (name === CONFIG_UPDATE_TOOL_NAME) return selfConfigEnabled
+          if (name === AGENT_CREATE_TOOL_NAME || name === ASSISTANT_CREATE_TOOL_NAME) return resourceCreateEnabled
+          return access !== undefined
+        case CHERRY_MCP_SERVER.FILES:
+          if (HOST_FILE_TOOL_SET.has(name)) return hostFiles
+          return access !== undefined
+        case CHERRY_MCP_SERVER.EXTENSIONS:
+          if (OPEN_ENV_EXTENSIONS_TOOLS.has(name)) return openEnvironment && access !== undefined
+          return access !== undefined
+        case CHERRY_MCP_SERVER.GEN_UI:
+          return genUiEnabled && access !== undefined
+        case CHERRY_MCP_SERVER.AUTOMATION:
+          return openEnvironment && access !== undefined
+        case CHERRY_MCP_SERVER.KNOWLEDGE:
+        case CHERRY_MCP_SERVER.SCHEDULES:
+        case CHERRY_MCP_SERVER.WEB_SEARCH:
+        case CHERRY_MCP_SERVER.IMAGE_GENERATION:
+          return access !== undefined
+        default:
+          return false
+      }
     }
   }
 }
 
-/** Whether this session mounts the host (assistant) MCP servers. */
+/** Whether this session mounts any host-privileged tools (`app`, host `workspace`, or host `files`). */
 export function hostToolsEnabled(
   agent: Pick<AgentEntity, 'type' | 'configuration'>,
   options: { channelLinked: boolean }
@@ -172,38 +234,44 @@ export function resolveAutomationAccess(
   }
 }
 
-/** Resolve Cherry-owned servers for tool mounting and approval policy. */
+/** Resolve Cherry-owned domain MCP servers for tool mounting and approval policy. */
 export function resolveMountedMcpServers(
   agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools'>,
   {
     channelLinked,
     browserEnabled = false,
-    computerUseEnabled = false
+    computerUseEnabled = false,
+    hasKnowledgeAccess = true,
+    genUiEnabled = true
   }: {
     channelLinked: boolean
     browserEnabled?: boolean
     computerUseEnabled?: boolean
+    hasKnowledgeAccess?: boolean
+    genUiEnabled?: boolean
   }
 ): ReadonlySet<string> {
-  const mounted = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS])
-  const memoryDisabled = agent.disabledTools?.some((name) =>
-    ['mcp__*', 'mcp__agent_memory', 'mcp__agent_memory__*', 'mcp__agent_memory__memory'].includes(
-      name.replaceAll('-', '_')
-    )
-  )
-  if (!memoryDisabled) mounted.add(CHERRY_MCP_SERVER.AGENT_MEMORY)
-  if (resolveAgentCapabilities(agent).environment === 'open') {
+  const mounted = new Set<string>([CHERRY_MCP_SERVER.EXTENSIONS])
+  if (isBuiltinEnabled(workspacePlugin.id)) mounted.add(CHERRY_MCP_SERVER.WORKSPACE)
+  if (hasKnowledgeAccess && isBuiltinEnabled(knowledgePlugin.id)) mounted.add(CHERRY_MCP_SERVER.KNOWLEDGE)
+  if (isBuiltinEnabled(schedulesPlugin.id)) mounted.add(CHERRY_MCP_SERVER.SCHEDULES)
+  if (isBuiltinEnabled(filesPlugin.id)) mounted.add(CHERRY_MCP_SERVER.FILES)
+  if (isBuiltinEnabled(webPlugin.id)) mounted.add(CHERRY_MCP_SERVER.WEB_SEARCH)
+  if (isBuiltinEnabled(imagePlugin.id)) mounted.add(CHERRY_MCP_SERVER.IMAGE_GENERATION)
+  const capabilities = resolveAgentCapabilities(agent)
+  if (genUiEnabled && !channelLinked && capabilities.genUi !== false && isBuiltinEnabled(genUiPlugin.id)) {
+    mounted.add(CHERRY_MCP_SERVER.GEN_UI)
+  }
+  if (capabilities.environment === 'open') {
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
-    mounted.add(CHERRY_MCP_SERVER.SKILLS)
-    // Registering an MCP server writes to the user's environment, so it rides the same axis as skills.
-    mounted.add(CHERRY_MCP_SERVER.MCP_MANAGER)
   }
-  if (hostToolsEnabled(agent, { channelLinked })) {
-    const hostTools = resolveAgentCapabilities(agent).hostTools
-    mounted.add(CHERRY_MCP_SERVER.ASSISTANT)
-    if (hostTools?.files !== false) mounted.add(CHERRY_MCP_SERVER.ASSISTANT_FILES)
-    if (hostTools?.doctor) mounted.add(CHERRY_MCP_SERVER.DOCTOR)
+  const host = resolveHostTools(agent, { channelLinked })
+  if (host && isBuiltinEnabled(appPlugin.id)) {
+    const names = host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES
+    const hasAppHostTool = names.some((name) => APP_HOST_TOOL_SET.has(name) && isAppToolEnabled(name))
+    const hasDoctorTool = capabilities.hostTools?.doctor && DOCTOR_TOOL_NAMES.some(isAppToolEnabled)
+    if (hasAppHostTool || hasDoctorTool) mounted.add(CHERRY_MCP_SERVER.APP)
   }
   return mounted
 }

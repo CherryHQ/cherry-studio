@@ -23,6 +23,7 @@ Use the dropdown in the top-right corner of the panel to switch OCR engines. **T
 | **PaddleOCR** | Enter API key ([PaddlePaddle Galaxy Community](https://aistudio.baidu.com/paddleocr/)); if self-hosted, point the API address to your service. Optional parsing model | Avoids local resource usage while leveraging Paddle's recognition quality |
 | **Local PaddleOCR** | Offline; requires downloading the local OCR model (approx. 140MB) in **Settings** → **Local Models** first | Excellent Chinese recognition, runs entirely locally, privacy-first |
 | **Tesseract OCR** | Offline, built-in | Classic open-source OCR, supports multiple languages, good fallback option |
+| **MiniCPM-OCR** | Server URL, model ID and optional API key | Recognize text in images with your own MiniCPM-OCR server |
 | **Mistral** | Mistral API key | Leverages multimodal LLMs for smarter recognition of complex layouts / handwriting |
 | **Intel OV OCR** | Local runtime (Intel OpenVINO, NPU acceleration) | **Only appears on Windows + Intel Core Ultra (with NPU) when OV models are deployed**; hidden on other devices |
 
@@ -36,6 +37,15 @@ When System OCR is selected, the panel displays <mark style="color:green;">macOS
 * Before selecting "Local PaddleOCR", download the "Local OCR Model" in **Settings** → **Local Models**, otherwise it cannot be invoked.
 * **Tesseract** (and System OCR on Windows) allows selecting target languages via the "Language" dropdown in the panel.
 {% endhint %}
+
+### Connecting to MiniCPM-OCR
+
+Start your MiniCPM-OCR server, then select **MiniCPM-OCR** in the OCR settings. Cherry Studio sends images to the configured server. Use a server you trust.
+
+* **vLLM**: For a local server on port 8000, enter `http://127.0.0.1:8000/v1`. Set the model ID to the server's `--served-model-name`, for example `minicpm-ocr`.
+* **Ollama**: Enter `http://127.0.0.1:11434/v1`. Use the name and tag shown by `ollama list` for your image-capable MiniCPM-OCR model.
+
+For a remote server, replace the host and port. Keep `/v1` in the URL. Cherry Studio appends `/chat/completions`. Leave the API key blank unless the server requires authentication. This option handles images only. SGLang and llama.cpp remain unverified in the desktop app.
 
 ### Difference from Document Processing
 

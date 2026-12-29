@@ -19,8 +19,10 @@ import {
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
+import type { SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { PluginExtension } from '@renderer/types/plugin'
 
-import type { Extension, parseUiManifest } from './pluginManifest'
+import type { parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
 export type Activate = (event: string) => Promise<{
@@ -28,8 +30,10 @@ export type Activate = (event: string) => Promise<{
   dispose(): void
 }>
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { activate?: Activate })
-export interface SlotEntry extends Extension {
+export type UiModule =
+  | UiPluginModule
+  | (Manifest & { activate?: Activate; views?: SurfaceViews; usesWindowApi?: boolean })
+export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number
   readonly order: number
@@ -212,6 +216,12 @@ export function activateUiPlugin(
         onDispose: (cleanup) => store.addCleanup(cleanup)
       })
     } else {
+      if (mod.views) {
+        if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
+        const { views } = mod
+        store.addCleanup(() => views.dispose())
+        cacheClearListeners.add(() => views.reset())
+      }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
       if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }

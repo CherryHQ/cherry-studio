@@ -1,3 +1,4 @@
+import { createInstance } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -6,7 +7,7 @@ import { readCachedCherryCallMeta, readCachedCherryMeta } from '../cherryMetaCac
 import { normalizeToolOutput } from '../normalizeToolOutput'
 import { getCanonicalCoreDisplayToolName, projectToolCall } from '../projectToolCall'
 import { MAX_PARTIAL_JSON_LENGTH, parsePartialToolInput, truncateToolText } from '../textBudget'
-import { getToolCallErrorText, isToolCallError, settleToolCallView } from '../toolCallView'
+import { getToolCallErrorText, isToolCallError, settleToolCallView, toolDisplayTitle } from '../toolCallView'
 
 function makeToolPart(overrides: Record<string, unknown>): CherryMessagePart {
   return {
@@ -21,6 +22,28 @@ function makeToolPart(overrides: Record<string, unknown>): CherryMessagePart {
 }
 
 describe('projectToolCall', () => {
+  it('localizes built-in MCP calls without relabeling external tools with the same name', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'zh-CN',
+      keySeparator: false,
+      resources: { 'zh-CN': { translation: { 'agent.tools.builtin.kb_list.label': '浏览知识库' } } }
+    })
+    const call = (serverId: string) =>
+      projectToolCall(
+        makeToolPart({
+          toolName: 'mcp__' + serverId + '__kb_list',
+          callProviderMetadata: {
+            cherry: { tool: { type: 'mcp', serverId, name: 'kb_list', title: 'Browse library' } }
+          }
+        })
+      )!.identity
+    const builtin = call('cherry_tools')
+    expect(toolDisplayTitle(builtin, i18n.t)).toBe('浏览知识库')
+    expect(builtin.mcp?.toolName).toBe('kb_list')
+    expect(toolDisplayTitle(call('external'), i18n.t)).toBe('Browse library')
+  })
+
   it('returns null for non-tool parts or missing toolCallId without fallbackId', () => {
     expect(projectToolCall({ type: 'text', text: 'hi' })).toBeNull()
     expect(projectToolCall(makeToolPart({ toolCallId: '' }))).toBeNull()

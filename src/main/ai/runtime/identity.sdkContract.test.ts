@@ -8,8 +8,9 @@ import { serveMcpTestServer } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
-import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
+import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
+import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { createClaudeCodeIdentityHooks } from './claudeCode/identityHooks'
 
@@ -95,16 +96,28 @@ describe('Identity delivered by the native SDKs', () => {
     await writeFile(path.join(root, 'memory', 'FACT.md'), `IDENTITY_FACT_${revision}`)
   }
 
+  const nativePrompt = async () =>
+    (
+      await buildAgentPrompt({
+        workspacePath: root,
+        agentDataPath: root,
+        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        nativeMcpInstructions: true,
+        pluginContext: null,
+        effectiveLanguage: null
+      })
+    ).append
+
   const lastMessages = () => JSON.stringify(requests.at(-1)?.messages)
   const lastSystem = () => JSON.stringify(requests.at(-1)?.system)
 
   it.each([false, true])('delivers MCP memory instructions only when enabled (disabled=%s)', async (disabled) => {
     await writeIdentity('MEMORY_GATE')
     const mounted = resolveMountedMcpServers(
-      { type: 'claude-code', configuration: {}, disabledTools: disabled ? ['mcp__agent-memory__memory'] : [] },
+      { type: 'claude-code', configuration: {}, disabledTools: disabled ? ['mcp__workspace__memory'] : [] },
       { channelLinked: false }
     )
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const stream = query({
       prompt: 'Say hello.',
       options: {
@@ -120,15 +133,24 @@ describe('Identity delivered by the native SDKs', () => {
           DISABLE_ERROR_REPORTING: '1'
         },
         model: 'claude-sonnet-4-5-20250929',
-        allowedTools: ['mcp__agent-memory__memory'],
-        mcpServers: mounted.has('agent-memory')
+        allowedTools: ['mcp__workspace__memory'],
+        mcpServers: mounted.has(CHERRY_MCP_SERVER.WORKSPACE)
           ? {
-              'agent-memory': {
+              [CHERRY_MCP_SERVER.WORKSPACE]: {
                 type: 'sdk',
-                name: 'agent-memory',
+                name: CHERRY_MCP_SERVER.WORKSPACE,
                 instance: {
                   connect: serveMcpTestServer(() =>
-                    createAgentMemoryServer({ agentId: 'fixture', agentDataPath: root })
+                    createWorkspaceServer({
+                      agentId: 'fixture',
+                      agentDataPath: root,
+                      sessionId: 'session-1',
+                      workspaceSource: { type: 'system' },
+                      workspacePath: root,
+                      trustedNotifyChannels: [],
+                      allowAnyOwnedNotifyChannel: false,
+                      disabledTools: disabled ? ['mcp__workspace__memory'] : []
+                    })
                   )
                 } as unknown as McpSdkServerConfigWithInstance['instance']
               }
@@ -145,7 +167,9 @@ describe('Identity delivered by the native SDKs', () => {
       for await (const message of stream) {
         if (!disabled && message.type === 'system' && message.subtype === 'init') {
           expect(message.mcp_servers).toEqual(
-            expect.arrayContaining([expect.objectContaining({ name: 'agent-memory', status: 'connected' })])
+            expect.arrayContaining([
+              expect.objectContaining({ name: CHERRY_MCP_SERVER.WORKSPACE, status: 'connected' })
+            ])
           )
         }
         if (message.type === 'result') expect(message.is_error).toBe(false)
@@ -155,14 +179,14 @@ describe('Identity delivered by the native SDKs', () => {
       const guide = 'Use the memory tool for persistent memory'
       const requestContext = lastSystem() + lastMessages()
       if (disabled) expect(requestContext).not.toContain(guide)
-      else expect(requestContext).toContain(guide)
+      else expect(requestContext.split(guide)).toHaveLength(2)
     } finally {
       stream.close()
     }
   })
 
   it('refreshes a live Claude query, rehydrates after compaction, and reloads on resume', async () => {
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const options = {
       cwd: root,
       abortController,

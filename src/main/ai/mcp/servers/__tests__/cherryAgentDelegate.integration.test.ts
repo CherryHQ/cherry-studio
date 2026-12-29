@@ -15,7 +15,8 @@ import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
-import { registerAutonomyTools, type AutonomyToolsContext } from '../cherryAutonomyTools'
+import { registerAgentCollaboration } from '../agentCollaboration'
+import type { AutonomyToolsContext } from '../cherryAutonomyTools'
 import { callBuiltinTool, toolText } from './builtinMcpClient'
 
 describe('agent_delegate project and admission contract', () => {
@@ -24,8 +25,8 @@ describe('agent_delegate project and admission contract', () => {
   let context: AutonomyToolsContext
 
   function createServer() {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, context)
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerAgentCollaboration(server, context)
     return server
   }
 

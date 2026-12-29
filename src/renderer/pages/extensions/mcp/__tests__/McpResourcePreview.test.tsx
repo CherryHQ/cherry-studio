@@ -23,7 +23,10 @@ let pendingStarted: boolean
 let confirmation: 'subscribed' | 'unsupported' | undefined
 let rateLimited: boolean
 let pendingRead: Promise<unknown> | undefined
-const preview = (text: string) => ({ text, totalChars: text.length, isBinary: false })
+let binaryResource: boolean
+// A binary resource has no text form, so the preview never renders any previously loaded content.
+const preview = (text: string) =>
+  binaryResource ? { text: '', totalChars: 0, isBinary: true } : { text, totalChars: text.length, isBinary: false }
 const emit = (channel: string, event: unknown) => {
   for (const listener of listeners.get(channel) ?? []) listener(event)
 }
@@ -45,6 +48,7 @@ beforeEach(async () => {
   confirmation = 'subscribed'
   rateLimited = false
   pendingRead = undefined
+  binaryResource = false
   ipc.on.mockImplementation((channel, listener) => {
     const entries = listeners.get(channel) ?? new Set()
     entries.add(listener)
@@ -58,6 +62,7 @@ beforeEach(async () => {
     }
     if (channel === 'mcp.request.cancel') observers.delete(input.requestId)
     if (channel === 'mcp.server.read_resource_preview') {
+      if (!input.refresh) return preview(cachedBody)
       if (rateLimited) throw new Error('Rate limited')
       if (pendingRead) {
         pendingStarted = true
@@ -71,6 +76,32 @@ beforeEach(async () => {
 })
 
 describe('McpResourcePreview restart recovery', () => {
+  it('re-reads on reopen after a failed refresh and recovers across two versions', async () => {
+    const user = userEvent.setup()
+    confirmation = 'unsupported'
+    let view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    await screen.findByText(body)
+
+    for (const nextBody of ['Resource body v9.0.0', 'Resource body v10.0.0']) {
+      rateLimited = true
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+      )
+      view.unmount()
+      view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
+      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+      expect(screen.queryByText(body)).not.toBeInTheDocument()
+
+      rateLimited = false
+      body = nextBody
+      await user.click(screen.getByRole('button', { name: 'Refresh' }))
+      expect(await screen.findByText(body)).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    }
+  })
+
   it('refreshes the same URI after restart, restores updates, and releases observers on close', async () => {
     const view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
     await screen.findByText(body)
@@ -184,6 +215,20 @@ describe('McpResourcePreview restart recovery', () => {
     expect(statuses).toHaveLength(2)
     expect(statuses[0]).toBeEmptyDOMElement()
     expect(statuses[1]).toContainElement(notice)
+  })
+
+  it('does not claim to show the last loaded content when a binary refresh fails', async () => {
+    const user = userEvent.setup()
+    binaryResource = true
+    render(<McpResourcePreview serverId="server" uri="docs://version" />)
+    expect(await screen.findByText(i18n.t('settings.mcp.resources.blobInvisible'))).toBeVisible()
+
+    rateLimited = true
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    const warning = await screen.findByRole('status')
+    expect(warning).not.toHaveTextContent(i18n.t('settings.mcp.resources.refreshFailed'))
+    expect(screen.getByText(i18n.t('settings.mcp.resources.blobInvisible'))).toBeVisible()
   })
 
   it('shows an error when the first read fails', async () => {

@@ -31,6 +31,7 @@ Status: implemented
 - 原生规范提供方、网关按模型路由与多协议中转保持原协议；未配置的次端点仍以模型协议回退到默认主机。
 - CherryIN 的 Chat 传输为 OpenAI 兼容实现，其序列化器会丢弃提供方定义的工具，因此该端点上不提供原生联网搜索/URL 上下文资格（路由回退到客户端工具），也不再为其生成 CherryIN 联网搜索插件配置；其 Anthropic/Google/Responses 传输仍能投递提供方工具。
 - 同时声明 Responses 与 Chat Completions 的 DeepSeek 类模型，现在解析到配置的默认端点而非声明顺序（属于 #19688 预期的行为变更）。
+- 内部 Anthropic 格式的 `count_tokens` 选定与生成相同的端点：`estimateAnthropicRequestTokens` 采用 `resolveGatewayRequest` 的内部 Anthropic 偏好，并将该已解析端点传给远端 Anthropic 计数，因此 Chat 为默认的提供方（CherryIN）在生成走 Anthropic 时不再将内部计数翻转为 OpenAI 方言；外部计数保持规范优先级。
 
 ## Verification
 
@@ -38,6 +39,7 @@ Status: implemented
 - OpenClaw — `OpenClawService.test.ts` 改为断言直连同步的序列化配置（写入的 JSON 中 Anthropic 预设提供方在选定 Chat 时 API 为 `openai-completions` 且 base URL 为 Chat 主机），不再只测私有的 `determineApiType`，并覆盖生产路径 `syncConfig → resolveSyncConfig → syncProviderConfig`。故障证据：将 `getModelEndpointType` 回退为声明顺序时，生产路径用例失败（序列化出 `anthropic-messages` 与 `api.anthropic.com`）；移除 `determineApiType` 的 Chat 分支时，序列化配置用例失败；恢复后通过（Chat 选定用例 2 通过）。
 - 联网搜索 — CherryIN Chat 传输不提供资格的选择由 `provider.serverTools.test.ts`（Chat 上原生搜索/抓取不可用、选定客户端路由、Google 传输仍合格）与 `websearch.test.ts`（Chat 上不生成插件配置、Responses 仍生成 openai 配置）锁定。两条重新推导路径都遵循携带的网关选定：在改指的 Poe 副本上，服务端工具用例仅在携带选定时才落在 Anthropic 声明上（同一折叠形状无选定时仍中转到 Responses 而不可用）；在改指的 CherryIN 副本上，联网搜索用例仅在携带选定时才生成 Anthropic 配置（无选定时中转 Chat 默认使配置被抑制）。故障证据：移除 CherryIN Chat 保护时，server-tools 用例失败（选出 `true` 而非 `false`）；禁用 `resolveServerToolEndpoint` / CherryIN 联网搜索分支中的选定遵循时，两条新用例失败；恢复后通过（`provider.serverTools.test.ts` 128 通过）。
 - DeepSeek Harness — `deepSeekHarness/__tests__/config.test.ts` 锁定失败关闭投影：仅声明 Responses 但提供方只配置了 Chat 默认的模型抛出错误，而不是选择无关默认（已保存的直连选择同样经过此投影），而真实中转覆盖仍选定 Chat。故障证据：恢复无关默认回退（`DIRECT_ENDPOINTS.find(hasBaseUrl)`）时失败关闭用例失败；恢复后通过（31 通过）。
+- 词元计数 — `estimateAnthropicRequestTokens.test.ts` 在 CherryIN 风格行（Anthropic 在先、Chat 为默认）上锁定内部/外部拆分：内部请求按 Anthropic 方言计数并将 Anthropic 已解析端点传给远端计数，外部请求取 Chat 默认并跳过远端计数。故障证据：去掉内部 Anthropic 偏好时内部用例失败（得到本地估算而非远端计数）；恢复后通过。`remoteAnthropicCount.test.ts` 锁定已解析端点向 `providerToAiSdkConfig` 的转发。
 - 回归 — `pnpm vitest run --project main src/main/ai/provider/__tests__/endpoint.test.ts src/main/ai/provider/__tests__/listModels.test.ts src/main/ai/provider/__tests__/config.test.ts src/main/services/__tests__/OpenClawService.test.ts src/main/services/deepSeekHarness/__tests__/config.test.ts src/main/ai/utils/__tests__/websearch.test.ts src/main/ai/utils/__tests__/provider.test.ts`（最终合并运行 7 个文件 809 通过，已变基到当前 `main`）。
 - 回归 — `pnpm vitest run --project main src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts src/main/ai/runtime/aiSdk/params/__tests__/buildAgentParams.test.ts`（389 通过）。
 - 回归 — `pnpm vitest run --project shared src/shared/cliConfig/__tests__/resolvers.test.ts src/shared/utils/__tests__/provider.serverTools.test.ts src/shared/utils/__tests__/providerTopology.test.ts`（153 通过）。

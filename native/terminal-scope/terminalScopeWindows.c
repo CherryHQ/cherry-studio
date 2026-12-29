@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <wchar.h>
 
+// Reserved for failures before connecting or creating any child. ManagedProcess checks this before ready.
+#define EXIT_BEFORE_CONNECT 72
+
 static SOCKET control = INVALID_SOCKET;
 static char scope[37];
 
@@ -20,6 +23,32 @@ static int event(const char *name, DWORD value) {
     sent += count;
   }
   return 0;
+}
+
+static void close_control(void) {
+  // Host may send a stop while reading exit. Drain it before WSACleanup can discard the final frame.
+  if (shutdown(control, SD_SEND) == 0) {
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+      ULONGLONG elapsed = GetTickCount64() - start;
+      if (elapsed >= 1000) break;
+      long remaining = 1000 - (long)elapsed;
+      struct timeval timeout = { remaining / 1000, (remaining % 1000) * 1000 };
+      fd_set readable;
+      FD_ZERO(&readable); FD_SET(control, &readable);
+      char pending[64];
+      if (select(0, &readable, NULL, NULL, &timeout) <= 0 ||
+          recv(control, pending, (int)sizeof(pending), 0) <= 0) break;
+    }
+  }
+  closesocket(control);
+  WSACleanup();
+}
+
+static int launch_failed(DWORD error) {
+  event("no_child", error);
+  close_control();
+  return 71;
 }
 
 static wchar_t *command_line(int argc, wchar_t **argv) {
@@ -73,30 +102,30 @@ int wmain(int argc, wchar_t **argv) {
   HANDLE error_output = GetStdHandle(STD_ERROR_HANDLE);
   if (!is_pty) {
     FreeConsole();
-    if (!AllocConsole()) return 71;
+    if (!AllocConsole()) return EXIT_BEFORE_CONNECT;
     ShowWindow(GetConsoleWindow(), SW_HIDE);
   }
   SetConsoleCtrlHandler(ignore_control, TRUE);
   WSADATA sockets;
-  if (WSAStartup(MAKEWORD(2, 2), &sockets)) return 71;
+  if (WSAStartup(MAKEWORD(2, 2), &sockets)) return EXIT_BEFORE_CONNECT;
   control = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   struct sockaddr_in address = {0};
   address.sin_family = AF_INET;
   address.sin_port = htons((u_short)port);
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (control == INVALID_SOCKET || connect(control, (struct sockaddr *)&address, sizeof(address))) return 71;
+  if (control == INVALID_SOCKET || connect(control, (struct sockaddr *)&address, sizeof(address))) return EXIT_BEFORE_CONNECT;
   SetHandleInformation((HANDLE)control, HANDLE_FLAG_INHERIT, 0);
   wchar_t job_name[96];
   swprintf_s(job_name, 96, L"Local\\CherryStudio.Terminal.%ls", argv[2]);
   HANDLE job = CreateJobObjectW(NULL, job_name);
-  if (!job || GetLastError() == ERROR_ALREADY_EXISTS) { event("no_child", GetLastError()); return 71; }
+  if (!job || GetLastError() == ERROR_ALREADY_EXISTS) return launch_failed(GetLastError());
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-    event("no_child", GetLastError()); CloseHandle(job); return 71;
+    DWORD error = GetLastError(); CloseHandle(job); return launch_failed(error);
   }
   wchar_t *command = command_line(argc, argv);
-  if (!command) { event("no_child", ERROR_INVALID_PARAMETER); CloseHandle(job); return 71; }
+  if (!command) { CloseHandle(job); return launch_failed(ERROR_INVALID_PARAMETER); }
   STARTUPINFOW startup = {0};
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
@@ -107,14 +136,18 @@ int wmain(int argc, wchar_t **argv) {
   PROCESS_INFORMATION process = {0};
   DWORD flags = CREATE_SUSPENDED;
   if (!CreateProcessW(argv[5], command, NULL, NULL, TRUE, flags, NULL, NULL, &startup, &process)) {
-    event("no_child", GetLastError()); free(command); CloseHandle(job); return 71;
+    DWORD error = GetLastError(); free(command); CloseHandle(job); return launch_failed(error);
   }
   free(command);
   if (!AssignProcessToJobObject(job, process.hProcess)) {
-    event("error", GetLastError());
+    DWORD error = GetLastError();
     TerminateProcess(process.hProcess, 125);
-    WaitForSingleObject(process.hProcess, INFINITE);
+    DWORD wait = WaitForSingleObject(process.hProcess, 5000);
     CloseHandle(process.hThread); CloseHandle(process.hProcess); CloseHandle(job);
+    // The suspended child never ran. Only a signaled process handle proves it is gone.
+    if (wait == WAIT_OBJECT_0) return launch_failed(error);
+    event("error", error);
+    close_control();
     return 71;
   }
   int disconnected = event("ready", process.dwProcessId) < 0;
@@ -153,7 +186,7 @@ int wmain(int argc, wchar_t **argv) {
         accounting.ActiveProcesses == 0) {
       event("empty", 0);
       CloseHandle(process.hThread); CloseHandle(process.hProcess); CloseHandle(job);
-      closesocket(control); WSACleanup();
+      close_control();
       return 0;
     }
     if (disconnected) {

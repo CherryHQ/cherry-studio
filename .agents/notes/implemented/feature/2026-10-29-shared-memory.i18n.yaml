@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-10-29-shared-memory.md
+2026-10-29-shared-memory.md: c1ffee19454edc4510ca035b01bc8564d6106f25
+2026-10-29-shared-memory.zh.md: f937e2e2907331ebb688a693d7b7600d48a5a748

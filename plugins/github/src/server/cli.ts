@@ -119,7 +119,13 @@ function runExecFile(
           resolve({ stdout: stdout ?? '', stderr: stderr ?? '' })
           return
         }
-        const err = error as Error & { code?: string | number; status?: number }
+        const err = error as Error & {
+          code?: string | number
+          status?: number
+          signal?: NodeJS.Signals
+          killed?: boolean
+          timedOut?: boolean
+        }
         if (err.name === 'AbortError') {
           reject(err)
           return
@@ -129,10 +135,26 @@ function runExecFile(
           return
         }
         const exitCode = typeof err.code === 'number' ? err.code : typeof err.status === 'number' ? err.status : null
-        reject(new CliCommandError(filePath, args, exitCode, stdout ?? '', stderr ?? ''))
+        const timedOut = err.timedOut === true || (err.killed === true && err.signal === 'SIGTERM' && err.code === null)
+        const stderrText = stderr ?? ''
+        const errorStderr = timedOut && !stderrText.trim() ? `${filePath} timed out` : stderrText
+        reject(
+          new CliCommandError(
+            filePath,
+            args,
+            exitCode,
+            stdout ?? '',
+            errorStderr,
+            timedOut ? { timedOut: true } : undefined
+          )
+        )
       }
     )
-    if (opts.input !== undefined) child.stdin?.end(opts.input)
+    if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(opts.input)
+    }
   })
 }
 
@@ -153,6 +175,8 @@ function runSpawnStreaming(
     })
 
     if (opts.input !== undefined) {
+      // The exit status reports early exits; an unhandled stdin EPIPE must not escape.
+      child.stdin?.on('error', () => undefined)
       child.stdin?.end(opts.input)
     }
 
@@ -313,7 +337,7 @@ function runSpawnStreaming(
       if (!text) return
       stderr += text
       if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
       }
       opts.onStderrChunk?.(text)
     })
@@ -346,7 +370,7 @@ function runSpawnStreaming(
       if (remainingStderr) {
         stderr += remainingStderr
         if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
         }
         opts.onStderrChunk?.(remainingStderr)
       }

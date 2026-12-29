@@ -13,7 +13,7 @@ import { makeModel, makeProvider } from '../../__tests__/fixtures'
 import {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
-  resolveEmbeddingEndpoint,
+  resolveModalityEndpoint,
   resolveProviderOptionsKey,
   resolveProviderVariant,
   resolveWireModelId
@@ -166,6 +166,19 @@ describe('resolveAiSdkProviderId', () => {
       })
       expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('openai-compatible')
     })
+
+    it.each(['constructor', 'toString', '__proto__'])(
+      'returns openai-compatible when adapterFamily is an inherited object key (%s)',
+      (adapterFamily) => {
+        const provider = makeProvider({
+          id: 'anthropic',
+          endpointConfigs: {
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { adapterFamily }
+          }
+        })
+        expect(resolveAiSdkProviderId(provider, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('openai-compatible')
+      }
+    )
 
     it('returns openai-compatible when adapterFamily is missing entirely', () => {
       // Hand-rolled DataApi insert or test fixture without adapterFamily.
@@ -1191,7 +1204,7 @@ describe('Poe effective routes', () => {
   )
 })
 
-describe('resolveEmbeddingEndpoint', () => {
+describe('resolveModalityEndpoint', () => {
   it('prefers the declared embeddings endpoint when Responses is listed first', () => {
     const provider = makeProvider({
       id: 'fixture',
@@ -1204,7 +1217,7 @@ describe('resolveEmbeddingEndpoint', () => {
     const model = makeModel({
       endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
     })
-    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject({
+    expect(resolveModalityEndpoint(provider, model, ENDPOINT_TYPE.OPENAI_EMBEDDINGS)).toMatchObject({
       endpointType: ENDPOINT_TYPE.OPENAI_EMBEDDINGS,
       baseUrl: 'https://embedding.fixture.invalid/v1'
     })
@@ -1221,7 +1234,7 @@ describe('resolveEmbeddingEndpoint', () => {
     const model = makeModel({
       endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
     })
-    const resolved = resolveEmbeddingEndpoint(provider, model)
+    const resolved = resolveModalityEndpoint(provider, model, ENDPOINT_TYPE.OPENAI_EMBEDDINGS)
     expect(resolved.endpointType).toBe(ENDPOINT_TYPE.OPENAI_EMBEDDINGS)
     expect(resolved.baseUrl).toBe('https://chat.fixture.invalid/v1')
     expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['openai-compatible'])
@@ -1236,6 +1249,8 @@ describe('resolveEmbeddingEndpoint', () => {
       }
     })
     const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
-    expect(resolveEmbeddingEndpoint(provider, model)).toMatchObject(resolveEffectiveEndpoint(provider, model))
+    expect(resolveModalityEndpoint(provider, model, ENDPOINT_TYPE.OPENAI_EMBEDDINGS)).toMatchObject(
+      resolveEffectiveEndpoint(provider, model)
+    )
   })
 })

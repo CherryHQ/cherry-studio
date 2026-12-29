@@ -93,7 +93,7 @@ describe('TranslateOutputPane', () => {
     const { container, rerender } = render(<TranslateOutputPane {...props} />, { wrapper: CodeStyleProvider })
 
     expect(screen.getByRole('heading', { name: 'Streamed title' })).toBeInTheDocument()
-    // Streamdown renders bold as a marked span (data-streamdown="strong"), not a <strong> tag.
+    // The renderer marks bold with data-streamdown="strong" as well as the strong tag.
     expect(container.querySelector('[data-streamdown="strong"]')).toHaveTextContent('bold')
     expect(screen.getAllByRole('listitem')).toHaveLength(2)
 

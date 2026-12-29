@@ -34,13 +34,8 @@ export interface ToolGroupDigest {
   runningCount: number
   deniedCount: number
   runningItem?: ToolRenderItem
+  lastCompletedItem?: ToolRenderItem
 }
-
-export type ToolDisplayFold =
-  | { kind: 'single'; key: string; item: ToolRenderItem }
-  | { kind: 'explore'; key: string; digest: ToolGroupDigest; items: ToolRenderItem[] }
-
-export type DigestTranslateFn = (key: string, options?: Record<string, unknown>) => string
 
 const EMPTY_PATHS: readonly string[] = Object.freeze([])
 
@@ -274,7 +269,8 @@ export function mergeToolGroupDigest(left: ToolGroupDigest, right: ToolGroupDige
     waitingCount: left.waitingCount + right.waitingCount,
     deniedCount: left.deniedCount + right.deniedCount,
     runningCount: left.runningCount + right.runningCount,
-    runningItem: right.runningItem ?? left.runningItem
+    runningItem: right.runningItem ?? left.runningItem,
+    lastCompletedItem: right.lastCompletedItem ?? left.lastCompletedItem
   }
 }
 
@@ -282,11 +278,15 @@ export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
   return digestToolItems([item])
 }
 
-export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDigest {
-  if (!items.length) return EMPTY_TOOL_GROUP_DIGEST
-  const digest = { ...EMPTY_TOOL_GROUP_DIGEST, total: items.length }
+export function digestToolItems(
+  items: readonly ToolRenderItem[],
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  if (!activeItems.length) return EMPTY_TOOL_GROUP_DIGEST
+  const digest = { ...EMPTY_TOOL_GROUP_DIGEST, total: activeItems.length }
   const reads = new Set<string>()
-  for (const item of items) {
+  for (const item of activeItems) {
     const { view } = item
     const { bucket, paths } = classifyToolActivity(view)
     if (bucket === 'read') {
@@ -306,6 +306,9 @@ export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDige
           digest.runningCount++
           digest.runningItem = item
           break
+        case 'done':
+          digest.lastCompletedItem = item
+          break
         case 'denied':
           digest.deniedCount++
           break
@@ -318,11 +321,15 @@ export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDige
 }
 
 // Only a later success for the same operation resolves a failed attempt.
-export function digestCompletedTools(items: readonly ToolRenderItem[]): ToolGroupDigest {
-  const digest = digestToolItems(items)
+export function digestCompletedTools(
+  items: readonly ToolRenderItem[],
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  const digest = digestToolItems(activeItems)
   if (!digest.errorCount) return digest
   let failures: ToolCallView[] = []
-  for (const { view } of items) {
+  for (const { view } of activeItems) {
     if (isToolCallError(view)) failures.push(view)
     else if (failures.length && view.execution.phase === 'done') {
       failures = failures.filter(
@@ -334,50 +341,6 @@ export function digestCompletedTools(items: readonly ToolRenderItem[]): ToolGrou
     }
   }
   return { ...digest, errorCount: failures.length }
-}
-
-export function formatExploreFoldTitle(digest: ToolGroupDigest, t: DigestTranslateFn): string {
-  if (digest.webCount) return t('message.tools.digest.webLookups', { count: digest.webCount })
-  if (digest.readAnonCount) return t('message.tools.groupHeader', { count: digest.total })
-  const readCount = digest.readPaths.length
-  const searchCount = digest.searchCount
-  if (readCount > 0 && searchCount > 0) {
-    return `${t('message.tools.digest.exploredFiles', { count: readCount })}${t('message.tools.digest.separator')}${t('message.tools.digest.searches', { count: searchCount })}`
-  }
-  if (readCount > 0) {
-    return t('message.tools.digest.readFiles', { count: readCount })
-  }
-  if (searchCount > 0) {
-    return t('message.tools.digest.searches', { count: searchCount })
-  }
-  return t('message.tools.groupHeader', { count: digest.total })
-}
-
-export function explorationKind(item: ToolRenderItem) {
-  const { phase } = item.view.execution
-  if ((phase !== 'done' && phase !== 'running') || isToolCallError(item.view)) return
-  const { bucket } = classifyToolActivity(item.view)
-  if (bucket === 'web') return 'web'
-  if (bucket === 'read' || bucket === 'search') return 'local'
-  return undefined
-}
-
-export function foldToolItems(items: readonly ToolRenderItem[]): ToolDisplayFold[] {
-  const folds: ToolDisplayFold[] = []
-  for (let i = 0; i < items.length;) {
-    const item = items[i]
-    const kind = explorationKind(item)
-    let end = i + 1
-    while (kind && end < items.length && explorationKind(items[end]) === kind) end++
-    if (!kind) {
-      folds.push({ kind: 'single', key: item.id, item })
-    } else {
-      const group = items.slice(i, end)
-      folds.push({ kind: 'explore', key: item.id, items: group, digest: digestToolItems(group) })
-    }
-    i = end
-  }
-  return folds
 }
 
 export function isStreamingThinkingPart(part: CherryMessagePart | undefined): boolean {

@@ -106,6 +106,7 @@ function extractCherryToolMetadataFrom(metadata: unknown): ToolMetadata | undefi
   if (!tool) return undefined
   return {
     connector: tool.type === 'mcp' && typeof tool.connector === 'string' ? tool.connector : undefined,
+    title: typeof tool.title === 'string' ? tool.title : undefined,
     description: typeof tool.description === 'string' ? tool.description : undefined,
     name: typeof tool.name === 'string' ? tool.name : undefined,
     serverId: typeof tool.serverId === 'string' ? tool.serverId : undefined,
@@ -170,6 +171,7 @@ function buildMcpIdentity(
     serverId: metadata?.serverId ?? parsed?.serverPart ?? 'unknown',
     serverName: metadata?.serverName ?? parsed?.serverPart ?? 'MCP',
     toolName: metadata?.name ?? parsed?.toolPart ?? displayName,
+    ...(metadata?.title?.trim() ? { title: metadata.title.trim() } : {}),
     ...(metadata?.description ? { description: metadata.description } : {})
   }
 }

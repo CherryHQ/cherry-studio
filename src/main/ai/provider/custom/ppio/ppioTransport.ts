@@ -2,6 +2,7 @@ import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { Agent } from 'undici'
 
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
@@ -174,7 +175,8 @@ class PpioTransport implements ImageGenerationTransport {
       const response = await (this.fetch ?? fetch)(url, fetchOptions)
 
       if (!response.ok) {
-        const errorText = (await response.text().catch(() => '')).slice(0, 500)
+        const rawErrorText = await response.text().catch(() => '')
+        const errorText = rawErrorText.slice(0, clampSurrogateBoundary(rawErrorText, 500))
         throw new PpioApiError(`PPIO API error: ${response.status} - ${errorText}`, response.status)
       }
 
@@ -260,8 +262,11 @@ class PpioTransport implements ImageGenerationTransport {
       case 'z-image-turbo-lora':
         return this.buildZImageLoraParams(input, painting)
       case 'seedream-5.0-lite':
+      case 'seedream-5-0-lite':
       case 'seedream-4.5':
+      case 'seedream-4-5':
       case 'seedream-4.0':
+      case 'seedream-4-0':
         return descriptor.mode === 'edit'
           ? this.buildSeedreamEditParams(input, painting, modelId)
           : this.buildSeedreamDrawParams(input, painting)
@@ -376,7 +381,7 @@ class PpioTransport implements ImageGenerationTransport {
   ): Record<string, unknown> {
     const firstFile = input.files?.[0]
     const rawImage = firstFile ? fileToDataUrl(firstFile) : ''
-    if (modelId === 'seedream-4.0' || modelId === 'seedream-4.0-edit') {
+    if (modelId === 'seedream-4.0' || modelId === 'seedream-4.0-edit' || modelId === 'seedream-4-0') {
       return {
         prompt: input.prompt,
         images: rawImage ? [rawImage] : [],

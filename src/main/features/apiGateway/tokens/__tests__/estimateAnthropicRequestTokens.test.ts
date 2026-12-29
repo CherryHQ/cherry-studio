@@ -61,6 +61,54 @@ describe('estimateAnthropicRequestTokens', () => {
     expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true)
   })
 
+  // CherryIN-style row: Anthropic declared first, Chat second, Chat configured as the
+  // provider default. Generation for an internal Anthropic agent request elects
+  // Anthropic (`resolveGatewayRequest` preference), so counting must too — otherwise
+  // the supported-default precedence flips the dialect to OpenAI and the remote
+  // Anthropic count is skipped for a request generation sends as Anthropic.
+  const chatDefaultProvider = () =>
+    makeProvider({
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+          baseUrl: 'https://anthropic.example',
+          adapterFamily: 'anthropic'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://chat.example/v1',
+          adapterFamily: 'openai-compatible'
+        }
+      }
+    })
+  const anthropicFirstModel = () =>
+    makeModel({
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+
+  it('internal: counts on the Anthropic dialect and forwards the Anthropic resolved endpoint to the remote count', async () => {
+    resolveTo(anthropicFirstModel(), chatDefaultProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(999)
+
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]), undefined, true)
+
+    expect(count).toBe(999)
+    expect(mocks.tryRemoteAnthropicCount).toHaveBeenCalledTimes(1)
+    expect(mocks.tryRemoteAnthropicCount.mock.calls[0][5]).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+  })
+
+  it('external: the Chat default wins, so no remote Anthropic count is attempted', async () => {
+    resolveTo(anthropicFirstModel(), chatDefaultProvider())
+    mocks.tryRemoteAnthropicCount.mockResolvedValue(999)
+
+    const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]))
+
+    expect(count).not.toBe(999)
+    expect(mocks.tryRemoteAnthropicCount).not.toHaveBeenCalled()
+  })
+
   it('#17079: a base64 image nested in tool_result costs its image constant, not its base64 length', async () => {
     resolveTo(textModel)
     const messages = [
@@ -176,5 +224,22 @@ describe('estimateAnthropicRequestTokens', () => {
     const count = await estimateAnthropicRequestTokens(body([{ role: 'user', content: [null] }], [null]))
     expect(Number.isFinite(count)).toBe(true)
     expect(count).toBeGreaterThan(0)
+  })
+
+  it('prices a mixed-case data URL as media when malformed blocks trigger the raw-body fallback', async () => {
+    resolveTo(textModel)
+    const url = `DATA:IMAGE/PNG;BASE64,${'A'.repeat(100_000)}`
+    const messages = [{ role: 'user', content: [null, { type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBeLessThan(3000)
+  })
+
+  it('measures a mixed-case data URL image by its real dimensions instead of the fallback constant', async () => {
+    resolveTo(visionModel)
+    const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const url = `DATA:IMAGE/PNG;BASE64,${png1x1}`
+    const messages = [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBe(4)
   })
 })
