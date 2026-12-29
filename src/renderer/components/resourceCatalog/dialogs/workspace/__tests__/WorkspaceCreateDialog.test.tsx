@@ -311,6 +311,7 @@ it('preserves the Git URL and branch when switching project sources', async () =
   })
 
   const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
+  await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:test.version-control')).toBe(true))
   const dialog = (open: boolean) => (
     <CherryPluginUiHostProvider registry={registry}>
@@ -391,6 +392,7 @@ it.each(['qa-release', 'qa-annotated', 'missing'])(
       throw new Error(`Unexpected IPC route: ${route}`)
     })
     const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
+    await act(() => vi.dynamicImportSettled())
     await waitFor(() => expect(i18n.hasResourceBundle('zh-CN', 'plugin:test.version-control')).toBe(true))
     view.rerender(
       <CherryPluginUiHostProvider registry={registry}>
@@ -452,6 +454,7 @@ it('restores the failed GitHub task repository after switching sources while rep
   })
 
   const view = render(<CherryPluginUiHostProvider registry={registry}>{null}</CherryPluginUiHostProvider>)
+  await act(() => vi.dynamicImportSettled())
   await waitFor(() => expect(i18n.hasResourceBundle('en-US', 'plugin:cherry.github')).toBe(true))
   const source = registry.getExtensions(agentWorkspaceSourceSlot)[0]
   view.rerender(
