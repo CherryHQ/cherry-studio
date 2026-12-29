@@ -40,6 +40,7 @@ vi.mock('../../CodeToolbar', () => ({
   useDialogTool: () => {},
   useDownloadTool: () => {},
   useExpandTool: () => {},
+  useRunInTerminalTool: () => {},
   useRunTool: () => {},
   useSaveTool: () => {},
   useViewSourceTool: () => {},
