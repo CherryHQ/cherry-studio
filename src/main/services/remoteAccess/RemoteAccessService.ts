@@ -21,7 +21,6 @@ import {
   RemoteSocketStream
 } from '@cherrystudio/remote-transport'
 import { p2pBudgetMs, p2pStun, P2pSignalError, type P2pNegotiation } from '@cherrystudio/remote-transport/p2p'
-import { agentSessionService } from '@data/services/AgentSessionService'
 import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
@@ -45,6 +44,7 @@ import { RemoteAdvertisement } from './RemoteAdvertisement'
 import { RemoteConnection } from './RemoteConnection'
 import { RemotePairing } from './RemotePairing'
 import { RemoteTokens, sameAuthorization } from './RemoteTokens'
+import { attachSessionSyncBridge } from './sessionSyncBridge'
 
 type P2pUpgrade = {
   association: string
@@ -183,11 +183,7 @@ export class RemoteAccessService extends BaseService {
     }
     this.refreshRelay()
     remoteCommandService.interruptPending()
-    this.registerDisposable(
-      agentSessionService.onSessionUpdated(({ sessionId, messagesChanged }) =>
-        this.hub.publishSession(sessionId, messagesChanged)
-      )
-    )
+    this.registerDisposable(attachSessionSyncBridge(this.hub))
     powerMonitor.on('resume', this.refreshAdvertisement)
     this.registerDisposable(() => powerMonitor.removeListener('resume', this.refreshAdvertisement))
     this.registerDisposable(() => {
@@ -335,7 +331,12 @@ export class RemoteAccessService extends BaseService {
       this.endpoint.identity = deviceIdentityId(identity)
       this.advertisement.update(this.endpoint.identity, this.endpoint.port, this.endpoint.ipv6)
     }
-    return { ...this.pairing.create(), desktopIdentity: deviceIdentityId(identity), protocolVersions: [1] }
+    const invitation = this.pairing.create()
+    // One pairing slot: other mounted pairing panels must drop the QR code this replaces.
+    application.get('IpcApiService').broadcast('api_gateway.remote.invitation_created', {
+      invitationId: invitation.invitationId
+    })
+    return { ...invitation, desktopIdentity: deviceIdentityId(identity), protocolVersions: [1] }
   }
 
   pendingClaims() {

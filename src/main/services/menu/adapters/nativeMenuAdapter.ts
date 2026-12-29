@@ -40,6 +40,7 @@ export type NativeMenuItem =
     }
 
 export interface NativeMenuTemplateOptions {
+  platform?: NodeJS.Platform
   registerAccelerator?: boolean
   executeCommand: (command: CommandId, context: NativeMenuCommandExecutionContext) => void
 }
@@ -52,11 +53,23 @@ const registerAcceleratorOption = (
 const enabledOption = (enabled: boolean | undefined): Pick<MenuItemConstructorOptions, 'enabled'> =>
   enabled === undefined ? {} : { enabled }
 
+const formatNativeMenuLabel = (
+  label: string,
+  enabled: boolean | undefined,
+  disabledReason: string | undefined,
+  platform: NodeJS.Platform
+): string => {
+  // Electron only shows menu tooltips on macOS. Escape mnemonic markers in the appended reason.
+  if (platform === 'darwin' || enabled !== false) return label
+  const reason = disabledReason?.trim()
+  return reason ? `${label} — ${reason.replaceAll('&', '&&')}` : label
+}
+
 export const toElectronMenuTemplate = (
   items: readonly NativeMenuItem[],
   options: NativeMenuTemplateOptions
 ): MenuItemConstructorOptions[] => {
-  const registerAccelerator = options.registerAccelerator ?? true
+  const { registerAccelerator = true, platform = process.platform } = options
 
   return items.map((item) => {
     if (item.type === 'separator') {
@@ -72,9 +85,11 @@ export const toElectronMenuTemplate = (
       }
     }
 
+    const label = formatNativeMenuLabel(item.label, item.enabled, item.disabledReason, platform)
+
     if (item.type === 'custom') {
       return {
-        label: item.label,
+        label,
         toolTip: item.disabledReason,
         type: item.checked === undefined ? 'normal' : 'checkbox',
         checked: item.checked,
@@ -87,7 +102,7 @@ export const toElectronMenuTemplate = (
 
     if (item.type === 'submenu') {
       return {
-        label: item.label,
+        label,
         ...enabledOption(item.enabled),
         toolTip: item.disabledReason,
         submenu: toElectronMenuTemplate(item.children, options)
@@ -95,7 +110,7 @@ export const toElectronMenuTemplate = (
     }
 
     return {
-      label: item.label,
+      label,
       enabled: item.enabled,
       toolTip: item.disabledReason,
       type: item.checked === undefined ? 'normal' : 'checkbox',

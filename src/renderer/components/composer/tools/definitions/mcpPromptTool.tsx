@@ -188,6 +188,7 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
     }))
   }, [handleSelect, prompts, t])
 
+  const isCatalogLoading = prompts === undefined
   const promptLauncher = useMemo<ComposerToolLauncher>(
     () => ({
       id: MCP_PROMPTS_LAUNCHER_ID,
@@ -198,24 +199,28 @@ const McpPromptComposerRuntime = ({ context }: { context: McpPromptToolContext }
       description: t('chat.input.mcp_prompts.description'),
       icon: <McpLogo aria-hidden />,
       rootSearchItems: items,
+      rootSearchLoading: isCatalogLoading,
       action: ({ inputAdapter, parentPanel, queryAnchor, quickPanel, triggerInfo }) => {
         quickPanel.open({
           title: t('chat.input.mcp_prompts.title'),
           list: items,
+          isLoading: isCatalogLoading,
           symbol: ComposerPanelSymbol.McpPrompts,
           parentPanel,
           ...prepareComposerQuickPanelSearch({ inputAdapter, queryAnchor, triggerInfo })
         })
       }
     }),
-    [items, t]
+    [isCatalogLoading, items, t]
   )
 
   useEffect(() => launcher.registerLaunchers([promptLauncher]), [launcher, promptLauncher])
 
   useEffect(() => {
-    if (isOpen) updateList(items)
-  }, [isOpen, items, updateList])
+    if (!isOpen) return
+    if (isCatalogLoading) updateList(items, { isLoading: true })
+    else updateList(items)
+  }, [isCatalogLoading, isOpen, items, updateList])
 
   return (
     <McpPromptArgumentDialog

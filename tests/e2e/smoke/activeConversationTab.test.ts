@@ -254,6 +254,7 @@ for (const style of ['opaque', 'transparent'] as const) {
             'app.onboarding.provider_setup.status': 'skipped',
             'app.language': 'en-US',
             'menu.presentation_mode': 'cherry',
+            'ui.tabs.connected': true,
             'ui.window_style': windowStyle,
             'ui.theme_mode': themeMode
           })

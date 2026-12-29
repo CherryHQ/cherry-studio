@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 
 import { HelpTooltip, Switch } from '@cherrystudio/ui'
 import { SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
+import { TimeOfDayInput } from '@renderer/components/TimeOfDayInput'
 
 import { DataSettingsSelect } from './DataSettingsSelect'
 
@@ -65,6 +66,30 @@ export function BackupIntervalRow({
     <SettingRow id={id} className="scroll-mt-6">
       <SettingRowTitle className={disabled ? 'text-foreground-disabled' : undefined}>{label}</SettingRowTitle>
       <DataSettingsSelect label={label} value={value} onChange={onChange} disabled={disabled} options={options} />
+    </SettingRow>
+  )
+}
+
+export function BackupSyncStartRow({
+  id,
+  value,
+  onChange,
+  disabled
+}: {
+  id?: string
+  value: number | null
+  onChange: (value: number | null) => void
+  disabled?: boolean
+}) {
+  const { t } = useTranslation()
+  const label = t('settings.data.backup.syncStart.label')
+  return (
+    <SettingRow id={id} className="scroll-mt-6">
+      <SettingRowTitle className={disabled ? 'text-foreground-disabled' : undefined}>
+        {label}
+        <HelpTooltip content={t('settings.data.backup.syncStart.help')} />
+      </SettingRowTitle>
+      <TimeOfDayInput aria-label={label} value={value} onChange={onChange} disabled={disabled} />
     </SettingRow>
   )
 }

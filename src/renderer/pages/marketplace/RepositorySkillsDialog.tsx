@@ -1,11 +1,12 @@
-import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox, Dialog, Input, Skeleton } from '@cherrystudio/ui'
-import { useSkillRepository, type useSkillInstall } from '@renderer/hooks/useSkills'
+import { Button, Dialog, Input } from '@cherrystudio/ui'
+import { useSkillMemberSelection, useSkillRepository, type useSkillInstall } from '@renderer/hooks/useSkills'
 
 import {
+  SkillMemberRow,
   MarketplaceDetailBody,
   MarketplaceDetailContent,
   MarketplaceDetailFooter,
@@ -33,9 +34,9 @@ export function RepositorySkillsDialog({
   open,
   onReturnFocus
 }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState(new Set<string>())
+  const { selected, toggle } = useSkillMemberSelection()
   const [completed, setCompleted] = useState(new Set<string>())
   const [failures, setFailures] = useState(new Map<string, string>())
   const [busy, setBusy] = useState(false)
@@ -50,16 +51,6 @@ export function RepositorySkillsDialog({
   const available = visible.filter((m) => !added(m.key) && !isInstalling(m.installSource))
   const all = available.length > 0 && available.every((m) => selected.has(m.installSource))
   const picks = members.filter((m) => selected.has(m.installSource) && !added(m.key) && !isInstalling(m.installSource))
-  function toggle(ids: string[], checked: boolean) {
-    setSelected((previous) => {
-      const next = new Set(previous)
-      for (const id of ids) {
-        if (checked) next.add(id)
-        else next.delete(id)
-      }
-      return next
-    })
-  }
   async function submit() {
     if (busy || unavailable || !picks.length) return
     setBusy(true)
@@ -135,71 +126,23 @@ export function RepositorySkillsDialog({
               </p>
             )}
             {visible.map(({ key, installSource: id, name, downloads, directory, description }) => (
-              <div
+              <SkillMemberRow
                 key={id}
-                className="rounded-lg hover:bg-accent/50 data-[expanded=true]:bg-background-subtle"
-                data-expanded={expanded === id}>
-                <div className="flex min-h-10 items-center gap-3 px-2">
-                  {added(key) ? (
-                    <Check className="size-4 text-muted-foreground" />
-                  ) : (
-                    <Checkbox
-                      aria-label={directory ? name + ' · ' + directory : name}
-                      checked={selected.has(id)}
-                      disabled={busy || unavailable || isInstalling(id)}
-                      onCheckedChange={(checked) => toggle([id], checked === true)}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    aria-expanded={expanded === id}
-                    onClick={() => setExpanded(expanded === id ? null : id)}
-                    className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="min-w-0 flex-1 break-words text-sm">
-                      {name}
-                      {directory && <span className="block break-all text-xs text-muted-foreground">{directory}</span>}
-                      {failures.has(id) && (
-                        <span role="alert" className="block text-xs text-error">
-                          {failures.get(id)}
-                        </span>
-                      )}
-                    </span>
-                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                      {added(key) ? (
-                        t('settings.skills.installed')
-                      ) : isInstalling(id) ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : downloads > 0 ? (
-                        <>
-                          <Download className="size-3" />
-                          {downloads.toLocaleString(i18n.language)}
-                        </>
-                      ) : null}
-                    </span>
-                    <ChevronRight
-                      aria-hidden
-                      className="size-4 shrink-0 text-muted-foreground in-aria-expanded:rotate-90"
-                    />
-                  </button>
-                </div>
-                {expanded === id &&
-                  (description ? (
-                    <p className="pr-6 pb-3 pl-9 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-                      {description}
-                    </p>
-                  ) : isValidating ? (
-                    <div role="status" aria-label={t('common.loading')} className="space-y-2 pr-6 pb-3 pl-9">
-                      <Skeleton className="h-3 w-full" />
-                      <Skeleton className="h-3 w-2/3" />
-                    </div>
-                  ) : (
-                    !error && (
-                      <p className="pb-3 pl-9 text-xs text-muted-foreground">
-                        {t('library.skill_detail.no_description')}
-                      </p>
-                    )
-                  ))}
-              </div>
+                name={name}
+                directory={directory}
+                downloads={downloads}
+                description={description}
+                installed={added(key)}
+                checked={selected.has(id)}
+                disabled={busy || unavailable || isInstalling(id)}
+                onCheck={(checked) => toggle([id], checked)}
+                expanded={expanded === id}
+                onExpand={() => setExpanded(expanded === id ? null : id)}
+                failure={failures.get(id)}
+                installing={isInstalling(id)}
+                loading={isValidating}
+                failed={Boolean(error)}
+              />
             ))}
           </div>
         </MarketplaceDetailBody>

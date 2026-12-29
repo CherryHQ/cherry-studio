@@ -5,6 +5,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ComputerUseAppIcons } from '@renderer/components/chat/messages/tools/automation/ComputerUseAppIcons'
+import enUsCatalog from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 
 import type { AgentRightPaneStatus, AgentRunTask } from '../agentRightPaneProjection'
@@ -16,8 +17,22 @@ function render(ui: ReactElement) {
   return renderView(ui, { wrapper: AgentRunTaskStopsProvider })
 }
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-afterEach(() => vi.restoreAllMocks())
+const requestedI18nKeys = new Set<string>()
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) => {
+      requestedI18nKeys.add(key)
+      if (!params) return key
+      return `${key}:${Object.entries(params)
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .join(',')}`
+    }
+  })
+}))
+afterEach(() => {
+  requestedI18nKeys.clear()
+  vi.restoreAllMocks()
+})
 
 function status(runTasks: AgentRunTask[]): AgentRightPaneStatus {
   return { runTasks, tasks: [], completedTaskCount: 0, totalTaskCount: 0, isTaskPlanActive: false, artifacts: [] }
@@ -57,21 +72,39 @@ it('orders running, failed and pending tasks first and keeps finished tasks behi
     />
   )
   expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent'
+    'Running review',
+    'Failed review',
+    'Pending review'
   ])
   fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByRole('button', { name: /review/ }).map((task) => task.textContent)).toEqual([
-    'Running reviewsubagent',
-    'Failed reviewsubagent',
-    'Pending reviewsubagent',
-    'Completed reviewsubagent',
-    'Stopped reviewsubagent'
+    'Running review',
+    'Failed review',
+    'Pending review',
+    'Completed review',
+    'Stopped review'
   ])
+  const catalog = enUsCatalog as Record<string, string>
+  const missingKeys = [...requestedI18nKeys].filter(
+    (key) => !catalog[key]?.trim() && !catalog[`${key}_one`]?.trim() && !catalog[`${key}_other`]?.trim()
+  )
+  expect(missingKeys).toEqual([])
 })
 
-it('shows distinct subagent summaries without duplicating primary titles', () => {
+it('shows the project name and worktree environment name on separate rows', () => {
+  render(
+    <AgentSessionDetailsSections
+      workspaceName="Project"
+      environmentName="cherry/worktree-f9a4e4"
+      workspacePath="/worktrees/cherry-worktree-f9a4e4"
+      status={status([])}
+    />
+  )
+  expect(screen.getByText('Project')).toBeVisible()
+  expect(screen.getByText('cherry/worktree-f9a4e4')).toBeVisible()
+})
+
+it('keeps subagent details off the row and exposes the summary on keyboard focus', async () => {
   render(
     <AgentSessionDetailsSections
       status={status([
@@ -94,7 +127,11 @@ it('shows distinct subagent summaries without duplicating primary titles', () =>
   )
   fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByText('Same text')).toHaveLength(1)
-  expect(screen.getByText('Found 3 protocol gaps')).toBeInTheDocument()
+  expect(screen.queryByText('Found 3 protocol gaps')).toBeNull()
+  const user = userEvent.setup()
+  screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }).focus()
+  await user.tab()
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Found 3 protocol gaps')
 })
 
 describe('runtime-owned task settlement', () => {
@@ -109,6 +146,7 @@ describe('runtime-owned task settlement', () => {
     expect(screen.getByRole('img', { name: 'message.tools.status.running' })).toBeInTheDocument()
     view.rerender(<AgentSessionDetailsSections sessionId="session" status={status([{ ...task, status: 'stopped' }])} />)
     expect(screen.queryByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeNull()
+    fireEvent.click(screen.getByText('agent.right_pane.info.subagents'))
     expect(screen.getByText('Review')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'message.tools.cancelled' })).toBeInTheDocument()
   })
@@ -221,7 +259,8 @@ it('shares native app icons between session details and the tool card', async ()
     addEventListener() {}
     removeEventListener() {}
   }
-  vi.stubGlobal('Image', LoadedImage)
+  const originalImage = globalThis.Image
+  globalThis.Image = LoadedImage as unknown as typeof Image
   let queries = 0
   const app = { id: 'finder', name: 'Finder', identity: 'com.apple.finder' }
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
@@ -255,47 +294,62 @@ it('shares native app icons between session details and the tool card', async ()
     })
     expect(queries).toBe(1)
   } finally {
-    vi.unstubAllGlobals()
+    globalThis.Image = originalImage
   }
 })
 
-it('renders the plan progress card with preview truncation and show-all toggle', () => {
-  const tasks = [1, 2, 3, 4, 5].map((n) => ({
+it('shows plan completion ratio in the section header and keeps the active step visible in preview', () => {
+  const tasks = [1, 2, 3, 4, 5, 6].map((n) => ({
     id: String(n),
     title: `Step ${n}`,
-    status: n <= 2 ? ('completed' as const) : n === 3 ? ('in_progress' as const) : ('pending' as const)
+    status: n <= 4 ? ('completed' as const) : n === 5 ? ('in_progress' as const) : ('pending' as const)
   }))
   render(
     <AgentSessionDetailsSections
       status={{
         tasks,
-        completedTaskCount: 2,
-        totalTaskCount: 5,
+        completedTaskCount: 4,
+        totalTaskCount: 6,
         isTaskPlanActive: true,
         runTasks: [],
         artifacts: []
       }}
     />
   )
-  expect(screen.getByText('agent.right_pane.overview.in_progress')).toBeInTheDocument()
-  expect(screen.getByText('Step 4')).toBeInTheDocument()
-  expect(screen.queryByText('Step 5')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))
+  const trigger = screen.getByRole('button', { name: /agent\.right_pane\.info\.plan/ })
+  expect(trigger).toHaveTextContent('agent.right_pane.status.task_count:completed=4,total=6')
   expect(screen.getByText('Step 5')).toBeInTheDocument()
+  expect(screen.queryByText('Step 1')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all (6)' }))
+  expect(screen.getByText('Step 1')).toBeInTheDocument()
+  expect(screen.getByText('Step 6')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_less' }))
-  expect(screen.queryByText('Step 5')).toBeNull()
+  expect(screen.queryByText('Step 1')).toBeNull()
 })
 
-it('shows finished tasks inline with show-all toggle when no tasks are active', () => {
+it('shows finished shell commands newest-first without raw taskType noise and exposes full command on focus', async () => {
   const finishedTasks: AgentRunTask[] = [1, 2, 3, 4, 5].map((n) => ({
     id: `shell-${n}`,
-    title: `Command ${n}`,
+    title: n === 5 ? "node -e '\nconsole.log(5)\n'" : `Command ${n}`,
+    summary: n === 5 ? 'Exited cleanly' : undefined,
     status: 'completed',
-    taskType: 'background_shell'
+    taskType: 'local_bash'
   }))
   render(<AgentSessionDetailsSections status={status(finishedTasks)} />)
-  expect(screen.getByText('Command 4')).toBeInTheDocument()
-  expect(screen.queryByText('Command 5')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all' }))
-  expect(screen.getByText('Command 5')).toBeInTheDocument()
+  expect(screen.queryByText('Command 2')).toBeNull()
+  fireEvent.click(screen.getByText('agent.right_pane.info.shell_tasks'))
+  expect(screen.getByText("node -e ' console.log(5) '")).toBeInTheDocument()
+  expect(screen.getByText('Command 2')).toBeInTheDocument()
+  expect(screen.queryByText('Command 1')).toBeNull()
+  expect(screen.queryByText('local_bash')).toBeNull()
+
+  const user = userEvent.setup()
+  screen.getByRole('button', { name: /agent\.right_pane\.info\.shell_tasks/ }).focus()
+  await user.tab()
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip).toHaveTextContent("node -e ' console.log(5) '")
+  expect(tooltip).toHaveTextContent('Exited cleanly')
+
+  fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.overview.show_all (5)' }))
+  expect(screen.getByText('Command 1')).toBeInTheDocument()
 })

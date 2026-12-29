@@ -87,6 +87,46 @@ it.each([
   expect(await screen.findByText(longDescription.en || longDescription.zh!)).toBeVisible()
 })
 
+it('expands a collection description independently from the selected install paths', async () => {
+  const user = userEvent.setup()
+  const onInstall = vi.fn()
+  const item = {
+    ...skill,
+    isCollection: true,
+    membersKnown: true,
+    members: [
+      { name: 'One', path: 'a', description: 'First tool' },
+      { name: 'Two', path: 'b' }
+    ],
+    longDescription: skill.description
+  }
+  vi.mocked(ipcApi.request).mockResolvedValue(item)
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <MarketplaceSkillDialog
+        skill={item}
+        open
+        onOpenChange={() => {}}
+        onReturnFocus={() => {}}
+        installedCount={0}
+        installing={false}
+        installedLoading={false}
+        failures={[]}
+        onInstall={onInstall}
+      />
+    </SWRConfig>
+  )
+  await user.click(await screen.findByRole('button', { name: 'One' }))
+  expect(screen.getByText('First tool')).toBeVisible()
+  expect(screen.getByRole('button', { name: /Install now/ })).toBeDisabled()
+  await user.type(screen.getByRole('searchbox'), 'One')
+  await user.click(screen.getByRole('button', { name: 'Select All' }))
+  await user.clear(screen.getByRole('searchbox'))
+  expect(screen.getByRole('checkbox', { name: 'Two' })).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  expect(onInstall).toHaveBeenCalledWith(expect.objectContaining({ id: item.id }), ['a'])
+})
+
 it('can uninstall local members while the refreshed remote ZIP manifest is unknown', async () => {
   const user = userEvent.setup()
   const subscribed: MarketplaceSkill = {
@@ -637,4 +677,33 @@ it('prevents concurrent plugin previews from replacing an active review dialog',
 
   await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByTestId('plugin-install-review-dialog')).not.toBeInTheDocument())
+})
+
+it('groups curated packages by category and repository without changing the selected package id', async () => {
+  const user = userEvent.setup()
+  const first = { ...skill, githubRepoUrl: 'https://github.com/Team/Tools' }
+  const second = {
+    ...first,
+    id: 'editing',
+    name: { en: 'Editing', zh: null },
+    githubRepoUrl: 'https://github.com/team/tools.git'
+  }
+  const other = { ...first, id: 'code', name: { en: 'Coding', zh: null }, domain: 'Development' }
+  const mutateSkill = vi.fn()
+  const market = {
+    catalog: { data: [first, second, other], isLoading: false },
+    installed: { loading: false, error: null },
+    installedCount: () => 0,
+    installedMembers: () => [],
+    mutating: new Set(),
+    failures: {},
+    skipped: 0,
+    mutateSkill
+  } as unknown as ReturnType<typeof useMarketplace>
+  render(<MarketplaceSkills market={market} query="" active />)
+  expect(screen.getByText('Coding')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Install: Editing' })).toBeNull()
+  await user.click(screen.getByText('Team/Tools'))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Install: Editing' }))
+  expect(mutateSkill).toHaveBeenCalledWith(second, 'install')
 })

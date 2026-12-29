@@ -19,5 +19,10 @@ for (const extension of extensions) {
  */
 export function getAiSdkProviderId(provider: Provider, model: Model): AppProviderId {
   const endpointType = resolveEffectiveEndpoint(provider, model).endpointType ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  /**
+   * @quirk anthropic-optional-usage-patch: Rely on patches/@ai-sdk__anthropic@3.0.150.patch to make usage/counts optional and preserve TypeValidationError on first SSE event
+   * @why Upstream @ai-sdk/anthropic rejects compatible proxies that omit usage counts and wraps first-event schema validation failures as HTTP 500
+   * @revisit Drop patch when upstream @ai-sdk/anthropic tolerates missing/null usage fields and preserves TypeValidationError
+   */
   return resolveAiSdkProviderId(provider, endpointType)
 }

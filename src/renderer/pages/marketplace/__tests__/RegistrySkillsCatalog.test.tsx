@@ -11,7 +11,7 @@ import { ipcApi } from '@renderer/ipc'
 
 import type { SkillRegistrySource } from '../registrySkills'
 import { RegistrySkillsCatalog } from '../RegistrySkillsCatalog'
-import { SkillSubscriptionBar } from '../SkillSubscriptionBar'
+import { SkillSourceMenu } from '../SkillSourceMenu'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
@@ -30,7 +30,7 @@ function Catalog() {
   const [query, setQuery] = useState('')
   return (
     <>
-      <SkillSubscriptionBar
+      <SkillSourceMenu
         sourceId={source}
         onSelect={(id) => setSource(id as SkillRegistrySource)}
         active
@@ -86,7 +86,9 @@ it('switches registries, browses subsequent raw offsets, searches and installs t
     </SWRConfig>
   )
   expect(await screen.findByText('React patterns')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'claude-plugins' }))
+  await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'claude-plugins' }))
+  expect(screen.getByRole('button', { name: 'Skill source: claude-plugins' })).toBeVisible()
   expect(await screen.findByText('PDF tools')).toBeVisible()
   expect(screen.queryByText('React patterns')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /remove subscription/i })).not.toBeInTheDocument()

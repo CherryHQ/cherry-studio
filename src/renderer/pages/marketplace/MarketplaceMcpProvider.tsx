@@ -185,7 +185,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
             <CollapsibleSearchBar
               onSearch={setSearchText}
               placeholder={t('settings.mcp.search.placeholder', 'Search servers...')}
-              tooltip={t('settings.mcp.search.tooltip', 'Search servers')}
+              label={t('settings.mcp.search.tooltip', 'Search servers')}
               maxWidth={200}
               style={{ borderRadius: 20 }}
             />

@@ -8,6 +8,8 @@ export type ComposerOverrideRenderInput = {
 export type ComposerOverride = {
   id: string
   priority?: number
+  /** Follow the centered conversation column width (`chat.narrow_mode` and the resizable width). */
+  composerWidth?: boolean
   render: (input: ComposerOverrideRenderInput) => ReactNode
 }
 

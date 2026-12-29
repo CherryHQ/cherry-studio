@@ -11,6 +11,8 @@
  *   context. The filename is intentionally `LegacyBackupManager.ts` while the
  *   class stays `BackupManager`, so this file remains a drop-in mirror of v1.
  * - When re-syncing from v1, re-apply this banner and the v2 integrations.
+ * - Retention order is a deliberate v1 divergence: `cleanupOldBackups` sorts
+ *   by file-name timestamp, then mtime, then name. Re-apply it on a re-sync.
  * - Keep S3Storage, WebDav, and archiver behind `await import()`: this file
  *   loads at startup, and those bundled libraries are only needed by backup.
  * --------------------------------------------------------------------------
@@ -52,6 +54,7 @@ import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
   BACKUP_DISK_FULL_ERROR_CODE,
+  BACKUP_FILENAME_TIMESTAMP_FORMAT,
   BACKUP_NEWER_VERSION_ERROR_CODE,
   BACKUP_OPERATION_BUSY_ERROR_CODE,
   type LocalBackupConfig,
@@ -293,7 +296,7 @@ class BackupManager {
   }
 
   private createBackupFileName(): string {
-    return `cherry-studio.${dayjs().format('YYYYMMDDHHmmssSSS')}.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
+    return `cherry-studio.${dayjs().format(BACKUP_FILENAME_TIMESTAMP_FORMAT)}.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
   }
 
   private createRemoteCleanupSignal(signal?: AbortSignal): AbortSignal {
@@ -320,6 +323,18 @@ class BackupManager {
         const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
         if (timestamp.length !== 14 && timestamp.length !== 17) return false
         return [...timestamp].every((char) => char >= '0' && char <= '9')
+      })
+      // Order by the file-name timestamp: mtime can be rewritten by external copies or a bad clock,
+      // and equal mtimes have no tie-breaker. mtime and name only settle equal timestamps.
+      const fileNameTimestamp = (file: BackupFileInfo) => {
+        const timestamp = file.fileName.slice(prefix.length, -deviceSuffix.length)
+        return timestamp.length === 14 ? `${timestamp}000` : timestamp
+      }
+      files.sort((a, b) => {
+        const byTimestamp = fileNameTimestamp(b).localeCompare(fileNameTimestamp(a))
+        if (byTimestamp !== 0) return byTimestamp
+        const byModifiedTime = (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0)
+        return byModifiedTime !== 0 ? byModifiedTime : b.fileName.localeCompare(a.fileName)
       })
       for (const file of files.slice(maxBackups)) {
         await this.deleteWithRetry(file.fileName, deleteFile, signal, deleteAttempts)
@@ -363,7 +378,8 @@ class BackupManager {
     }
 
     const outputDirectory = destinationPath ?? this.backupDir
-    const outputFileName = destinationPath ? fileName : `${randomUUID()}-${path.basename(fileName)}`
+    // A remote object name can contain characters the local filesystem rejects.
+    const outputFileName = destinationPath ? fileName : `${randomUUID()}-backup.zip`
     const backupedFilePath = resolveAndValidatePath(outputDirectory, outputFileName)
     const onProgress = this.onProgress(IpcChannel.BackupProgress, true)
     const workDir = await this.createOperationDir('create')
@@ -1354,7 +1370,7 @@ class BackupManager {
       const filename = webdavConfig.fileName || 'cherry-studio.backup.zip'
       const webdavClient = await this.getWebDavInstance(webdavConfig)
       const downloadDir = await this.createOperationDir('webdav-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
         await pipeline(webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
         await this.restoreUnlocked(backupedFilePath)
@@ -1390,7 +1406,7 @@ class BackupManager {
 
       const s3Client = await this.getS3Storage(s3Config)
       const downloadDir = await this.createOperationDir('s3-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
         await pipeline(await s3Client.getFileStream(filename), fs.createWriteStream(backupedFilePath))
 
@@ -1952,9 +1968,14 @@ class BackupManager {
       for (const file of files) {
         signal?.throwIfAborted()
         const filePath = path.join(localBackupDir, file)
-        const stat = await fs.stat(filePath)
+        // lstat: a link must not borrow its target's mtime, and one unreadable entry (removed after
+        // readdir, locked) must not fail the whole listing.
+        const stat = await fs.lstat(filePath).catch((error: Error) => {
+          logger.warn('[BackupManager] Skipping unreadable backup entry', { filePath, error })
+          return null
+        })
 
-        if (stat.isFile() && file.endsWith('.zip')) {
+        if (stat?.isFile() && file.endsWith('.zip')) {
           result.push({
             fileName: file,
             modifiedTime: stat.mtime.toISOString(),

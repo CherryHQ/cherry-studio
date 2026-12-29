@@ -80,7 +80,6 @@ export class FileObservationService extends BaseService {
           title: 'Workspace File Changed',
           description: 'Emitted when an observed file or directory under a workspace changes on disk.',
           delivery: ['push'],
-          heartbeatMs: 30_000,
           inputSchema: {
             type: 'object',
             properties: {
