@@ -25,6 +25,7 @@ import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
 import type { AgentRuntimeEvent } from '../runtime/types'
@@ -294,6 +295,13 @@ export function createPiInteractionPorts(
     if (presentation === 'unavailable') return undefined
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
     const id = `behavior:${randomUUID()}`
+    const projectedCanonical = projectPiCanonicalToolCall(name, args)
+    const canonicalToolJson = z.json().parse(projectedCanonical)
+    const commandPolicyJson = details === undefined ? undefined : z.json().parse(details)
+    const typedCommandPolicy =
+      details && typeof details === 'object' && !Array.isArray(details)
+        ? (details as unknown as CommandApprovalDetails)
+        : undefined
     const decision = await new Promise<DispatchDecision>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId: id,
@@ -302,6 +310,8 @@ export function createPiInteractionPorts(
         toolCallId,
         toolName: name,
         originalInput: args,
+        canonicalTool: projectedCanonical,
+        ...(typedCommandPolicy ? { commandPolicy: typedCommandPolicy } : {}),
         presentation,
         ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
         signal,
@@ -320,9 +330,9 @@ export function createPiInteractionPorts(
               cherry: {
                 transport: PI_TRANSPORT,
                 toolName: name,
-                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
+                canonicalTool: canonicalToolJson,
                 ...(parentToolCallId ? { parentToolCallId } : {}),
-                ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
+                ...(commandPolicyJson === undefined ? {} : { commandPolicy: commandPolicyJson })
               }
             }
           }
@@ -450,7 +460,15 @@ export function createPiInteractionPorts(
                 binding,
                 ...(response.updatedInput && { args: recordSchema.parse(response.updatedInput) })
               }
-            : { kind: 'denied', feedback: response.reasonSource === 'user' ? response.reason : undefined }
+            : {
+                kind: 'denied',
+                feedback:
+                  response.reasonSource === 'user'
+                    ? response.reason
+                    : response.reasonSource === 'delegation-parent' && response.reason
+                      ? `Denied by delegating parent agent: ${response.reason}`
+                      : undefined
+              }
         })
         if (answer.kind === 'denied' || answer.kind === 'unavailable') return answer
         if (answer.kind === 'granted' && answer.binding !== binding) return changed()

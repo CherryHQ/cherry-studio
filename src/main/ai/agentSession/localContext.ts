@@ -9,13 +9,20 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
+  type AgentSubagentDelegation,
+  normalizeSubagentDelegation,
+  subagentDelegationEquals
+} from '@shared/ai/agentSubagentDelegation'
+import {
   getLocalAgentModelSelection,
+  getLocalAgentPreset,
   localAgentModelConfig,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
 
+import { type ResolvedSubagentMember, resolveConfiguredSubagentsFromConfig } from './subagentDelegation'
 import {
   inspectTurnBranchTx,
   planSessionTransitionTx,
@@ -30,6 +37,8 @@ export type LocalLaunchTarget = {
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
   encryptedEnv: string | null
+  subagentDelegation?: AgentSubagentDelegation
+  subagentRoster?: ResolvedSubagentMember[]
 } & (
   | {
       kind: 'new'
@@ -74,13 +83,24 @@ export function resolveLocalLaunch(
   const db = application.get('DbService').getDb()
   const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
   const model = sessionModel ?? getLocalAgentModelSelection(binding)
+  const canMountSubagents =
+    !options?.headless &&
+    Boolean(sessionId) &&
+    getLocalAgentPreset(provider.presetId)?.sessionMcp !== 'unsupported' &&
+    !agentSessionService.isDelegatedSubagentSession(sessionId)
+  const subagentDelegation = canMountSubagents
+    ? normalizeSubagentDelegation(agentSessionService.getSubagentDelegationTx(db, sessionId), agentId)
+    : undefined
+  const subagentRoster = canMountSubagents ? resolveConfiguredSubagentsFromConfig(subagentDelegation, agentId) : []
   const identity = {
     providerId,
     model,
     sessionModelOverride: Boolean(sessionModel),
     env: provider.env,
     account: provider.account,
-    encryptedEnv: provider.encryptedEnv
+    encryptedEnv: provider.encryptedEnv,
+    subagentRoster,
+    ...(subagentDelegation ? { subagentDelegation } : {})
   }
   const anchor = sessionId ? (head ?? getAgentSessionHead(db, sessionId)) : undefined
   const transition = anchor
@@ -142,6 +162,34 @@ export function localBindingMatches(
   }
   if (Boolean(target.sessionModelOverride) !== Boolean(sessionModel)) return false
   return isDeepStrictEqual(target.model, sessionModel ?? getLocalAgentModelSelection(binding))
+}
+
+/** Verify that a live local connection's launch subagent snapshot still matches DB config and member availability. */
+export function subagentDelegationMatchesTarget(
+  target: Pick<LocalLaunchTarget, 'subagentDelegation' | 'subagentRoster'>,
+  sessionId: string,
+  agentId: string
+): boolean {
+  let currentSubagentDelegation = target.subagentDelegation
+  let loadedCurrentDelegation = false
+  try {
+    currentSubagentDelegation = agentSessionService.getSubagentDelegation(sessionId)
+    loadedCurrentDelegation = true
+  } catch {
+    // Keep launch snapshot when session row is unavailable in isolated unit tests.
+  }
+  if (!subagentDelegationEquals(target.subagentDelegation, currentSubagentDelegation, agentId)) {
+    return false
+  }
+  if (loadedCurrentDelegation && (target.subagentDelegation || currentSubagentDelegation)) {
+    const expectedRoster =
+      target.subagentRoster ?? resolveConfiguredSubagentsFromConfig(target.subagentDelegation, agentId)
+    const currentRoster = resolveConfiguredSubagentsFromConfig(currentSubagentDelegation, agentId)
+    if (!isDeepStrictEqual(expectedRoster, currentRoster)) {
+      return false
+    }
+  }
+  return true
 }
 
 export function localContext(

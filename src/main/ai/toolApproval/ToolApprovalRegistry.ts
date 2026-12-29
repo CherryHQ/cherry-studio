@@ -1,5 +1,7 @@
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
+import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 const logger = loggerService.withContext('ToolApprovalRegistry')
 
@@ -12,9 +14,8 @@ export type DispatchDecision = {
   applicationScope?: 'always' | 'session' | 'reject'
   approved: boolean
   reason?: string
-  /** Marks a reason the user actually supplied, so drivers can attribute it to the user rather
-   *  than to the host (registry/abort strings must stay unattributed). */
-  reasonSource?: 'user'
+  /** Marks who supplied `reason`, distinguishing direct human feedback from delegating parent-agent arbitration. */
+  reasonSource?: 'user' | 'delegation-parent'
   /** Set when a policy/permission-mode re-evaluation settled the pending approval instead of a user click. */
   reevaluated?: boolean
   updatedInput?: Record<string, unknown>
@@ -27,6 +28,9 @@ type PendingApproval = {
   toolCallId: string
   toolName: string
   originalInput: Record<string, unknown>
+  canonicalTool?: CanonicalToolCall
+  commandPolicy?: CommandApprovalDetails
+  anchorMessageId?: string
   presentation: 'stream' | 'message' | 'application'
   resolve: (decision: DispatchDecision) => void
   reevaluate?: () => Promise<DispatchDecision | undefined>
@@ -35,8 +39,20 @@ type PendingApproval = {
 }
 
 type ApprovalRegistration = Pick<PendingApproval, 'sessionId' | 'contextId' | 'toolCallId' | 'presentation'>
-type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation'> & {
+type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'presentation' | 'anchorMessageId'> & {
   presentation?: PendingApproval['presentation']
+}
+
+export type RegisteredApproval = {
+  approvalId: string
+  sessionId: string
+  contextId?: string
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+  canonicalTool?: CanonicalToolCall
+  commandPolicy?: CommandApprovalDetails
+  presentation: PendingApproval['presentation']
 }
 
 /** An approval killed without a user decision — see `ToolApprovalRegistry.onAborted`. */
@@ -60,9 +76,13 @@ export type ResolvedApproval = ApprovalRegistration & {
  */
 class ToolApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>()
+  private readonly _onRegistered = new Emitter<RegisteredApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
   private readonly _onSessionChanged = new Emitter<string>()
+  private readonly _onDispatched = new Emitter<ResolvedApproval>()
+
+  public readonly onRegistered: Event<RegisteredApproval> = this._onRegistered.event
 
   /**
    * Fired once for each pending approval cancelled by its signal or registry cleanup.
@@ -78,6 +98,12 @@ class ToolApprovalRegistry {
 
   /** Fired whenever a session gains or loses a pending approval. */
   public readonly onSessionChanged: Event<string> = this._onSessionChanged.event
+
+  /**
+   * Fired once whenever a pending approval is settled via `dispatch()`, including direct user
+   * responses from side panes or remote access.
+   */
+  public readonly onDispatched: Event<ResolvedApproval> = this._onDispatched.event
 
   /**
    * Register a pending approval. Returns `true` when the request is now pending a
@@ -107,8 +133,29 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+    this._onRegistered.fire({
+      approvalId,
+      sessionId: stored.sessionId,
+      contextId: stored.contextId,
+      toolCallId: stored.toolCallId,
+      toolName: stored.toolName,
+      input: stored.originalInput,
+      ...(stored.canonicalTool ? { canonicalTool: stored.canonicalTool } : {}),
+      ...(stored.commandPolicy ? { commandPolicy: stored.commandPolicy } : {}),
+      presentation: stored.presentation
+    })
     this._onSessionChanged.fire(entry.sessionId)
     return true
+  }
+
+  /** Record the persisted assistant anchor message ID for a `presentation: 'message'` approval. */
+  setAnchorMessageId(approvalId: string, anchorMessageId: string): void {
+    const entry = this.pending.get(approvalId)
+    if (entry) entry.anchorMessageId = anchorMessageId
+  }
+
+  getAnchorMessageId(approvalId: string): string | undefined {
+    return this.pending.get(approvalId)?.anchorMessageId
   }
 
   /** The pending call itself, so main can preview what approving it would do. */
@@ -137,7 +184,9 @@ class ToolApprovalRegistry {
         approvalId: entry.approvalId,
         toolCallId: entry.toolCallId,
         toolName: entry.toolName,
-        input: entry.originalInput
+        input: entry.originalInput,
+        presentation: entry.presentation,
+        ...(entry.canonicalTool ? { canonicalTool: entry.canonicalTool } : {})
       }))
   }
 
@@ -149,12 +198,14 @@ class ToolApprovalRegistry {
     this.detachAbort(entry)
     this._onSessionChanged.fire(entry.sessionId)
     entry.resolve(decision)
-    return {
+    const registration: ApprovalRegistration = {
       sessionId: entry.sessionId,
       contextId: entry.contextId,
       toolCallId: entry.toolCallId,
       presentation: entry.presentation
     }
+    this._onDispatched.fire({ ...registration, approvalId, decision })
+    return registration
   }
 
   abort(sessionId: string, reason = 'session-aborted', contextId?: string): number {

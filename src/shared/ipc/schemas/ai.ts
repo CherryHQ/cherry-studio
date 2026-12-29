@@ -6,7 +6,7 @@ import { imageParamsSchema } from '@cherrystudio/provider-registry'
 import type { AgentAttachmentSelection } from '@cherrystudio/remote-protocol/agent'
 import { AgentConfigChangePreviewSchema } from '@shared/ai/agentConfigToolOutput'
 import { agentImportSnapshotSchema, type AgentImportSnapshot } from '@shared/ai/agentImport'
-import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
+import type { AgentDelegationListItem, AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { ClaudeCodeBinaryStatus } from '@shared/ai/claudeCodeBinary'
 import type { ComposerFollowupQueueItem } from '@shared/ai/composerFollowups'
 import {
@@ -341,6 +341,10 @@ export const AgentSessionTransitionPreviewSchema = z.strictObject({
 export type AgentSessionTransitionPreview = z.infer<typeof AgentSessionTransitionPreviewSchema>
 
 export const aiRequestSchemas = {
+  'ai.agent.delegation.list': defineRoute({
+    input: z.strictObject({ originSessionId: z.string().min(1) }),
+    output: z.custom<AgentDelegationListItem[]>()
+  }),
   'ai.agent.delegation.read': defineRoute({
     input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
     output: z.custom<AgentDelegationSnapshot>()

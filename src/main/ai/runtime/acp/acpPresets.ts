@@ -158,6 +158,7 @@ type DesktopAcpPreset = {
   catalogId?(model: string, available: readonly string[]): string
   defaultEnv?(): Record<string, string>
   automationName?(name: string, input: unknown): string | undefined
+  sessionMeta?(mcpServerNames: readonly string[]): Record<string, unknown> | undefined
   hostBinary?: AcpHostBinary
   prepareCommand?: PrepareCliCommand
   prepareLoginCommand?: (command: AcpLaunch & { executable: string }) => AcpLaunch & { executable: string }
@@ -213,7 +214,11 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
             ),
           reviewPlan: (target, input, signal) =>
             decide(target, 'ExitPlanMode', input, signal, (reply) => ({
-              reply,
+              reply: {
+                approved: reply.approved,
+                reason: reply.reason,
+                ...(reply.reasonSource === 'user' ? { reasonSource: 'user' as const } : {})
+              },
               output: { approved: reply.approved, reason: reply.reason }
             }))
         })
@@ -326,6 +331,9 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     antigravityPreset.id,
     {
       selectModel: antigravityPreset.selectModel,
+      // Antigravity 1.5.26+ lazy-loads ACP MCP tools unless the server opts in.
+      sessionMeta: (mcpServerNames) =>
+        mcpServerNames.length > 0 ? { antigravity: { eagerMcpServers: [...mcpServerNames] } } : undefined,
       protocol: (_decide, launch) => {
         const home = application.getPath('sys.home')
         if (
@@ -583,8 +591,13 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     {
       // Maki titles an MCP approval `<server>.<tool>: <input JSON>`, and a subagent's `<its name>: <tool>: <input>`.
       automationName(name) {
-        const tool = /^automation\.(js|reset): \{/.exec(name)?.[1]
-        return tool && 'mcp__automation__' + tool
+        const automationTool = /^automation(?:_[0-9a-f]{12})?\.(js|reset): \{/.exec(name)?.[1]
+        if (automationTool) return 'mcp__automation__' + automationTool
+        const subagentTool =
+          /^cherry[-_]subagents(?:_[0-9a-f]{12})?\.(agent_list|agent_delegate|delegation_cancel|delegation_respond_approval): \{/i.exec(
+            name
+          )?.[1]
+        return subagentTool && 'mcp__cherry-subagents__' + subagentTool.toLowerCase()
       },
       protocol: {
         bind: () => ({

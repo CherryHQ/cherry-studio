@@ -19,6 +19,10 @@ export function decisionToPermissionResult(
         message:
           decision.reasonSource === 'user'
             ? withUserDenialFeedback(decision.reason)
-            : (decision.reason ?? 'User denied permission for this tool')
+            : decision.reasonSource === 'delegation-parent'
+              ? decision.reason
+                ? `The delegating parent agent denied this tool call: ${decision.reason}`
+                : 'The delegating parent agent denied permission for this tool'
+              : (decision.reason ?? 'User denied permission for this tool')
       }
 }

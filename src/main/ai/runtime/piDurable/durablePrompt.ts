@@ -16,6 +16,7 @@ import {
   isBuiltinEnabled
 } from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -59,6 +60,8 @@ interface DurablePromptOptions {
   mcpInstructions?: string
   /** Preview only; see `BuildAgentPromptOptions.instructionsSlot`. */
   instructionsSlot?: string
+  /** Session-level delegated subagent roster and per-subagent overrides. */
+  subagentDelegation?: AgentSubagentDelegation | null
 }
 
 /** Cherry's part of a Pi Durable system prompt, shared by the runtime and the prompt preview. */
@@ -78,7 +81,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
     knowledgeBaseScope: options.knowledgeBaseScope,
-    pluginContext: null
+    pluginContext: null,
+    subagentDelegation: options.subagentDelegation
   })
   const agentDir = application.getPath('feature.agents.pi.root')
   const capabilities = resolveAgentCapabilities(agent)

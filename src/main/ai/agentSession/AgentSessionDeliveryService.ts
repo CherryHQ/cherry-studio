@@ -6,12 +6,19 @@ import type { CreateAgentSessionInput } from '@data/services/AgentSessionService
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
+import type {
+  AgentSessionDeliveryApprovalReview,
+  AgentSessionScheduledRun,
+  DeliveryPayload
+} from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { UniqueModelId } from '@shared/data/types/model'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import {
   agentChatContextProvider,
@@ -45,6 +52,7 @@ class AgentSessionDeliverySubscriber implements StreamListener {
 }
 
 export type AcceptSessionDeliveryInput = {
+  delegation?: true
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
@@ -53,6 +61,7 @@ export type AcceptSessionDeliveryInput = {
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
+  approvalReview?: AgentSessionDeliveryApprovalReview
   beforePersist?: (tx: DbOrTx) => void
   onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
   /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
@@ -67,6 +76,9 @@ export type CreateSessionDeliveryInput = {
   sessionName: string
   workspace: CreateAgentSessionInput['workspace']
   environmentId?: string | null
+  model?: UniqueModelId | null
+  localModel?: LocalAgentModelSelection | null
+  reasoningEffort?: ReasoningEffortOption
   replyPolicy?: 'none' | 'completion'
   scheduledRun?: AgentSessionScheduledRun
 } & DeliveryPayload
@@ -74,6 +86,13 @@ export type CreateSessionDeliveryInput = {
 interface SessionIdleWork {
   pendingSessions(): readonly string[]
   dispatch(sessionId: string): Promise<'idle' | 'blocked' | 'started' | 'continue'>
+}
+
+export interface SessionDeliveryObserver {
+  validateBeforeDispatch?(
+    message: AgentSessionMessageEntity
+  ): { ok: true } | { ok: false; error: { code: string; message: string } }
+  onDeliverySettled?(message: AgentSessionMessageEntity): void
 }
 
 @Injectable('AgentSessionDeliveryService')
@@ -85,9 +104,19 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
+  private readonly observers = new Set<SessionDeliveryObserver>()
   private idleWork?: SessionIdleWork
   private readonly shutdownUnsubscribers: Disposable[] = []
   private isShuttingDown = false
+
+  registerDeliveryObserver(observer: SessionDeliveryObserver): Disposable {
+    this.observers.add(observer)
+    return {
+      dispose: () => {
+        this.observers.delete(observer)
+      }
+    }
+  }
 
   registerIdleWork(work: SessionIdleWork): Disposable {
     if (this.idleWork) throw new Error('Session idle work already registered')
@@ -329,18 +358,36 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         current = agentSessionMessageService.getSessionMessage(message.sessionId, message.id)
       } catch (error) {
-        if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return
+        if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
+          outcome = 'settled'
+          return
+        }
         throw error
       }
-      if (current.delivery?.status !== 'accepted') return
+      if (current.delivery?.status !== 'accepted') {
+        outcome = 'settled'
+        return
+      }
 
+      for (const observer of this.observers) {
+        const verdict = observer.validateBeforeDispatch?.(current)
+        if (verdict && !verdict.ok) {
+          agentSessionMessageService.failSessionDelivery(current, verdict.error)
+          this.notifyDeliverySettled(current)
+          outcome = 'settled'
+          return
+        }
+      }
+
+      const isDelegationTurn = Boolean(current.delivery?.delegation)
       let validated
       try {
         validated = await agentChatContextProvider.validateDispatch({
           trigger: 'submit-message',
           topicId,
           userMessageParts: current.data.parts ?? [],
-          headless: true,
+          headless: !isDelegationTurn,
+          ...(current.delivery?.reasoningEffort ? { reasoningEffort: current.delivery.reasoningEffort } : {}),
           agentDeliveryMessage: current
         })
       } catch (error) {
@@ -421,7 +468,19 @@ export class AgentSessionDeliveryService extends BaseService {
           return prepared
         })
       } catch (error) {
-        if (error instanceof DeliveryClaimLostError) return
+        if (error instanceof DeliveryClaimLostError) {
+          try {
+            const latest = agentSessionMessageService.getSessionMessage(current.sessionId, current.id)
+            if (latest.delivery?.status === 'failed' || latest.delivery?.status === 'consumed') {
+              outcome = 'settled'
+            }
+          } catch (lookupError) {
+            if (isDataApiError(lookupError) && lookupError.code === ErrorCode.NOT_FOUND) {
+              outcome = 'settled'
+            }
+          }
+          return
+        }
         if (isDataApiError(error) && error.code === ErrorCode.CONCURRENT_MODIFICATION) {
           outcome = 'revalidate'
           return
@@ -508,6 +567,16 @@ export class AgentSessionDeliveryService extends BaseService {
     })
   }
 
+  private notifyDeliverySettled(message: AgentSessionMessageEntity): void {
+    for (const observer of this.observers) {
+      try {
+        observer.onDeliverySettled?.(message)
+      } catch (error) {
+        logger.warn('Session delivery observer settlement callback failed', { deliveryId: message.id, error })
+      }
+    }
+  }
+
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {
     const deliveryError =
       error instanceof AgentSessionDeliveryRoutingError
@@ -521,6 +590,7 @@ export class AgentSessionDeliveryService extends BaseService {
                 message: error instanceof Error ? error.message : 'Internal Session delivery error'
               }
     const result = agentSessionMessageService.failSessionDelivery(message, deliveryError)
+    this.notifyDeliverySettled(message)
     logger.warn('Agent Session delivery admission failed', {
       deliveryId: message.id,
       code: deliveryError.code,
@@ -542,6 +612,7 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: event.assistantMessageId,
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
+    this.notifyDeliverySettled(request)
     if (result) this.kick(result.sessionId)
   }
 
@@ -594,6 +665,7 @@ export class AgentSessionDeliveryService extends BaseService {
       assistantMessageId: assistant.id,
       outcome: assistant.status === 'success' ? 'success' : assistant.status === 'paused' ? 'interrupted' : 'failed'
     })
+    this.notifyDeliverySettled(delivering)
     if (result) this.kick(result.sessionId)
     return false
   }

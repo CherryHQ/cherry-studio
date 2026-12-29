@@ -655,22 +655,26 @@ export class WorkspaceEnvironmentService {
     return validateProvisionerInput(provider.stateSchema, stored)
   }
 
-  /** Owned cascade descendants are deleted with `excludeSessionId`, so they do not keep the environment in use. */
+  /** Owned cascade descendants and delegated subagent children do not keep the environment in use past their origin. */
   private isInUse(environmentId: string, excludeSessionId?: string): boolean {
     const usage = agentWorkspaceEnvironmentService.listSessionUsage(environmentId)
-    if (!excludeSessionId) return usage.length > 0
+    const activeUsage = usage.filter((row) => !(row.isDelegatedSubagent && row.delegatedBySessionId === null))
+    if (!excludeSessionId) return activeUsage.length > 0
     const excludedIds = new Set([excludeSessionId])
     let added = true
     while (added) {
       added = false
-      for (const row of usage) {
-        if (row.ownerSessionId && excludedIds.has(row.ownerSessionId) && !excludedIds.has(row.id)) {
+      for (const row of activeUsage) {
+        const ownedByExcluded =
+          (row.ownerSessionId !== null && excludedIds.has(row.ownerSessionId)) ||
+          (row.isDelegatedSubagent && row.delegatedBySessionId !== null && excludedIds.has(row.delegatedBySessionId))
+        if (ownedByExcluded && !excludedIds.has(row.id)) {
           excludedIds.add(row.id)
           added = true
         }
       }
     }
-    return usage.some(({ id }) => !excludedIds.has(id))
+    return activeUsage.some(({ id }) => !excludedIds.has(id))
   }
 
   private notifyReleased(environmentId: string, workspaceId: string | null): void {
