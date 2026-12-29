@@ -47,17 +47,28 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
     }
   )
   useEffect(() => {
-    if (isAgentDeliveryMissing(error)) setIsMissingData(true)
-  }, [error])
+    if (isAgentDeliveryMissing(error)) {
+      setIsMissingData(true)
+      return
+    }
+    // A later successful read (focus revalidation, or a matching data-change
+    // notification after an archived target was restored) clears the missing
+    // state instead of leaving the mounted card stuck on it forever.
+    if (data && isMissingData) setIsMissingData(false)
+  }, [data, error, isMissingData])
   const liveData = isMissingData ? undefined : data
   // Targeted revalidation: delivery mutations publish messages effects naming
   // the exact message ids they changed, so only this delegation (or the
   // follow-up its snapshot resolved to) revalidates the card.
   useDataChange('/agent-sessions/:sessionId/messages', (effects) => {
     if (!originSessionId || !requestId) return
-    if (data === null || isMissingData) return
+    if (data === null) return
     if (data && !shouldPollSessionDelivery(data.delivery)) return
-    const liveSessionId = data?.targetSessionId
+    // A card latched missing from an earlier NOT_FOUND read still revalidates
+    // on a notification naming this delegation: the match below (origin
+    // session + receipt/request id from props) is precise enough to recover
+    // it if the read succeeds now, e.g. after the target was restored.
+    const liveSessionId = data?.targetSessionId ?? receipt?.sessionId
     const knownIds = new Set([requestId, data?.requestId].filter((id): id is string => Boolean(id)))
     const relevant = effects.some((effect) => {
       const sid = effect.routeParams?.sessionId

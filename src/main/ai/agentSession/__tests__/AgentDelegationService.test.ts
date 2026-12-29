@@ -285,6 +285,19 @@ describe('delegation ownership and terminal results', () => {
     expect(resolved).toBe(false)
   })
 
+  it('reads a delegation whose target was trashed, and resolves its workspace again after restore', () => {
+    const task = create()
+    agentSessionService.delete(task.session.id)
+
+    const trashed = service.read(owner, task.message.id)
+    expect(trashed.targetSessionId).toBe(task.session.id)
+    expect(trashed.workspacePath).toBe('')
+    expect(trashed.delivery.error?.code).toBe('TARGET_SESSION_DELETED')
+
+    agentSessionService.restore(task.session.id)
+    expect(service.read(owner, task.message.id).workspacePath).toContain('delegation-control-test')
+  })
+
   it('reports a deleted delegation row as not found instead of a generic error', () => {
     let error: unknown
     try {

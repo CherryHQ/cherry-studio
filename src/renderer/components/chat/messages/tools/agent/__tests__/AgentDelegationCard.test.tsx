@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentDelegationSnapshot } from '@shared/ai/agentSessionDelivery'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { AgentDelegationCard } from '../../AgentDelegationCard'
 
@@ -162,6 +164,40 @@ describe('delegated task card', () => {
     expect(read).toHaveBeenCalledTimes(1)
   })
 
+  it('recovers from a missing read when a matching notification revalidates successfully', async () => {
+    dataChange.listener = null
+    const current = snapshot()
+    current.approvals = []
+    let missing = true
+    vi.spyOn(ipcApi, 'request').mockImplementation(async () => {
+      if (missing) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_DELIVERY_NOT_FOUND, 'Agent delegation not found: request')
+      }
+      // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
+      return structuredClone(current) as never
+    })
+    mount()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('/project')).not.toBeInTheDocument()
+    expect(dataChange.listener).not.toBeNull()
+
+    // The target was restored in another window: a notification naming this
+    // delegation in the target session revalidates the latched-missing card.
+    missing = false
+    act(() =>
+      dataChange.listener?.([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId: 'target' },
+          entityIds: ['request']
+        }
+      ])
+    )
+    expect(await screen.findByText('/project')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('revalidates only on delivery mutations naming this delegation in the target session', async () => {
     dataChange.listener = null
     const current = snapshot()
@@ -183,15 +219,29 @@ describe('delegated task card', () => {
     const notify = (effects: DataApiDataChangeEffect[]) => act(() => dataChange.listener?.(effects))
 
     const callsAfterMount = read.mock.calls.length
-    // A target-session write naming a different message must not refetch this
-    // delegation; the snapshot's targetSessionId is what makes the
-    // target-only notification match in the first place.
-    notify([effect('target', ['someone-else']), effect('origin', ['another'])])
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(read.mock.calls.length).toBe(callsAfterMount)
+    // Freeze timers so SWR's 1s refreshInterval cannot fire inside the
+    // assertion window: only the notification itself may refetch. With real
+    // timers the poll would satisfy the final assertion even if the
+    // target-session match were removed, masking exactly that regression.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      // A target-session write naming a different message must not refetch this
+      // delegation; the snapshot's targetSessionId is what makes the
+      // target-only notification match in the first place.
+      notify([effect('target', ['someone-else']), effect('origin', ['another'])])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      expect(read.mock.calls.length).toBe(callsAfterMount)
 
-    notify([effect('target', ['request'])])
-    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(callsAfterMount))
+      notify([effect('target', ['request'])])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(read.mock.calls.length).toBeGreaterThan(callsAfterMount)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps polling a retryable failure so a detached retry un-stales the card', async () => {

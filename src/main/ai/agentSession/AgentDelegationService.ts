@@ -83,7 +83,18 @@ export class AgentDelegationService extends BaseService {
   read(originSessionId: string, requestId: string): AgentDelegationSnapshot {
     const request = this.request(originSessionId, requestId)
     const delivery = request.delivery!
-    const target = agentSessionService.getById(request.sessionId)
+    // A trashed target is not a missing delivery: the envelope still carries
+    // the receiver identity, and restoring the session makes later reads
+    // resolve its workspace again. Only the workspace path is unavailable
+    // while the target is trashed, so report the delivery with it empty
+    // instead of failing the read as NOT_FOUND (which latches sender cards
+    // into their missing state).
+    let workspacePath = ''
+    try {
+      workspacePath = getSessionWorkingDirectory(agentSessionService.getById(request.sessionId))
+    } catch (error) {
+      if (!isDataApiError(error) || error.code !== ErrorCode.NOT_FOUND) throw error
+    }
     const terminal = delivery.status === 'consumed' || delivery.status === 'failed'
     return {
       // Report the resolved attempt: after a retry this is the follow-up
@@ -93,7 +104,7 @@ export class AgentDelegationService extends BaseService {
       originSessionId,
       targetSessionId: request.sessionId,
       agentName: delivery.receiverSnapshot?.agentName ?? '',
-      workspacePath: getSessionWorkingDirectory(target),
+      workspacePath,
       delivery,
       approvals:
         !terminal &&
