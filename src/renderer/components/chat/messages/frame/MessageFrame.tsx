@@ -535,9 +535,14 @@ const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) =>
         <ul className="space-y-1.5">
           {tasks.map((task) => {
             const outcome = backgroundTaskOutcome(task)
+            const headline = task.command ?? task.executionId
             return (
               <li key={task.executionId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <code className="min-w-0 truncate font-mono text-xs text-foreground">{task.executionId}</code>
+                <code
+                  className="min-w-0 max-w-full truncate font-mono text-xs text-foreground"
+                  title={task.command ? `${task.command} (${task.executionId})` : task.executionId}>
+                  {headline}
+                </code>
                 {outcome && (
                   <span className="text-xs text-muted-foreground">
                     {t(outcome.key, outcome.code !== undefined ? { code: outcome.code } : undefined)}

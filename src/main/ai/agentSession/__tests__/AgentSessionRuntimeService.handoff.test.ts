@@ -138,8 +138,10 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
   runtimeDriverRegistry.register({
     type: 'pi-durable',
     validateSession: () => {},
+    supportsShellTaskContinuation: true,
     connect: async () => ({
       contextId: context.id,
+      durableThreadId: context.nativeThreadId as string,
       events: {
         async *[Symbol.asyncIterator]() {
           for await (const next of queue) {
@@ -173,6 +175,8 @@ async function fixture(opts: { headless?: boolean; redirect?: boolean; recovery?
         queue.close()
       },
       reconcile: async () => 'current',
+      submitShellTaskContinuation: async () => ({ status: 'admitted' as const, nativeSubmissionId: 'native-sub-1' }),
+      lookupShellTaskContinuation: async () => ({ status: 'not_found' as const }),
       retainWhileIdle: true
     })
   })
@@ -596,6 +600,68 @@ sub-1`,
     kind: 'background-work',
     tasks: [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
   })
+})
+
+it('records the bounded command each completed task ran, for the divider', async () => {
+  const f = await fixture()
+  const finish = f.openB()
+  await vi.waitFor(() => expect(f.sent).toEqual([f.user.id]))
+  // The background shell call lived in an earlier assistant reply on the branch.
+  messages.saveMessage({
+    sessionId: 'root',
+    parentId: f.user.id,
+    message: {
+      role: 'assistant',
+      status: 'success',
+      messageSnapshot: snapshot,
+      data: {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'bash',
+            toolCallId: 'shell-call',
+            state: 'output-available',
+            input: { command: 'sleep 60;\n  echo   E2E_BG_OK', run_in_background: true },
+            output: 'started'
+          }
+        ]
+      }
+    }
+  })
+  await f.emit({ type: 'turn-complete' })
+  await finish()
+
+  const nativeThreadId = f.context.nativeThreadId as string
+  const result = await f.service.admitShellTaskContinuation({
+    token: { conversationId: 'root', route: 'idle', batchId: 'batch-1', attempt: 1, nonce: 'nonce-1' },
+    owner: { sessionId: 'root', contextId: f.context.id, nativeThreadId, replyId: f.replyB.id },
+    batchId: 'batch-1',
+    submissionId: 'shell-task:batch-1',
+    attempt: 1,
+    maxAttempts: 3,
+    tasks: [
+      {
+        executionId: 'exec-1',
+        toolCallId: 'shell-call',
+        outputCursor: 0,
+        stopReason: 'root_exited',
+        cleanup: 'confirmed',
+        process: { kind: 'exited', exitCode: 0, signal: null }
+      }
+    ]
+  } as never)
+
+  expect(result.status).toBe('admitted')
+  expect(f.service['shellWakeTasks'].get('root\nshell-task:batch-1')).toEqual([
+    expect.objectContaining({
+      executionId: 'exec-1',
+      toolCallId: 'shell-call',
+      command: 'sleep 60; echo E2E_BG_OK',
+      exitCode: 0,
+      stopReason: 'root_exited',
+      cleanup: 'confirmed'
+    })
+  ])
 })
 
 it('does not adopt an unrelated failed assistant reply as a shell wake retry', async () => {

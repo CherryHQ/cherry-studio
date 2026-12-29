@@ -31,7 +31,8 @@ import {
 import {
   type IdleShellWakeupClaim,
   type ShellCompletionItem,
-  type ShellWakeupOwner
+  type ShellWakeupOwner,
+  toolCallCommand
 } from '@main/ai/agentSession/shellCompletion'
 import {
   createToolMediaBackfillJobHandler,
@@ -1458,7 +1459,12 @@ export class AgentSessionRuntimeService extends BaseService {
     // Record before awaiting: the runtime may emit its `autonomous-turn-state started` event while the
     // submission is still in flight, and that path resolves the submission from this map.
     this.shellWakeSubmissions.set(shellWakeKey(owner.sessionId, owner.replyId), claim.submissionId)
-    this.shellWakeTasks.set(shellWakeKey(owner.sessionId, claim.submissionId), claim.tasks.map(backgroundWorkTask))
+    this.shellWakeTasks.set(
+      shellWakeKey(owner.sessionId, claim.submissionId),
+      claim.tasks.map((task) =>
+        backgroundWorkTask(task, this.shellTaskCommand(entry, connection.contextId, task.toolCallId))
+      )
+    )
     const result = await connection.submitShellTaskContinuation({
       submissionId: claim.submissionId,
       batchId: claim.batchId,
@@ -6082,6 +6088,27 @@ export class AgentSessionRuntimeService extends BaseService {
     return projection
   }
 
+  /** The bounded command text a completed background shell task ran, for the divider the user opens. */
+  private shellTaskCommand(
+    entry: AgentSessionRuntimeEntry,
+    contextId: string,
+    toolCallId: string | undefined
+  ): string | undefined {
+    if (!toolCallId) return undefined
+    try {
+      const messageId =
+        this.rootProjection(entry, contextId).toolCallMessageId(toolCallId) ??
+        agentSessionMessageService.findStoredToolOwners(entry.sessionId, toolCallId)[0]?.messageId
+      if (!messageId) return undefined
+      const parts = agentSessionMessageService
+        .getStoredMessageParts(entry.sessionId, messageId)
+        .map((part) => part.payload)
+      return toolCallCommand(parts, toolCallId)
+    } catch {
+      return undefined
+    }
+  }
+
   private unsettledReply(entry: AgentSessionRuntimeEntry, inputId: string): string | undefined {
     if (entry.stopping?.input?.ids.includes(inputId)) return entry.stopping.input.replyId
     const reply = agentSessionMessageService.replyTo(entry.sessionId, inputId)
@@ -7529,11 +7556,12 @@ function runInputOutcome(inputs: readonly NativeInputState[]): NativeInputState 
 }
 
 /** The summary the background-work divider shows when it is expanded. */
-function backgroundWorkTask(task: ShellCompletionItem): BackgroundWorkTask {
+function backgroundWorkTask(task: ShellCompletionItem, command?: string): BackgroundWorkTask {
   const process = task.process
   return {
     executionId: task.executionId,
     ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
+    ...(command ? { command } : {}),
     ...(process.kind === 'exited'
       ? { exitCode: process.exitCode, ...(process.signal !== null ? { signal: process.signal } : {}) }
       : { processKind: process.kind }),

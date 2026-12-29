@@ -9,6 +9,8 @@ import * as z from 'zod'
 export const BackgroundWorkTaskSchema = z.strictObject({
   executionId: z.string(),
   toolCallId: z.string().optional(),
+  /** One-line bounded command the task ran, as the divider shows it to the user. */
+  command: z.string().optional(),
   exitCode: z.number().nullable().optional(),
   signal: z.number().nullable().optional(),
   stopReason: z.string().optional(),

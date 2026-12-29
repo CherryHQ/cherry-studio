@@ -70,20 +70,32 @@ it('opens the background-work divider to list the tasks the turn continued', () 
     turnOrigin: {
       kind: 'background-work',
       tasks: [
-        { executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' },
-        { executionId: 'exec-2', stopReason: 'task_stop' },
+        {
+          executionId: 'exec-1',
+          command: 'sleep 60; echo E2E_BG_OK',
+          exitCode: 0,
+          stopReason: 'root_exited',
+          cleanup: 'confirmed'
+        },
+        { executionId: 'exec-2', command: 'npm run build', stopReason: 'task_stop' },
         { executionId: 'exec-3', exitCode: 1, cleanup: 'confirmed' }
       ]
     }
   })
 
   expect(screen.getByText('agent.session_turn_origin.background_work')).toBeInTheDocument()
-  expect(screen.queryByText('exec-1')).toBeNull()
+  expect(screen.queryByText('sleep 60; echo E2E_BG_OK')).toBeNull()
 
   const divider = document.querySelector('[data-ui="chat.background-work-divider"]')
   fireEvent.click(divider!.querySelector('button')!)
 
-  expect(screen.getByText('exec-1')).toBeInTheDocument()
+  // The row reads the command the task ran; the execution id stays in the tooltip.
+  expect(screen.getByText('sleep 60; echo E2E_BG_OK')).toBeInTheDocument()
+  expect(screen.getByText('sleep 60; echo E2E_BG_OK').getAttribute('title')).toBe('sleep 60; echo E2E_BG_OK (exec-1)')
+  expect(screen.getByText('npm run build')).toBeInTheDocument()
+  expect(screen.queryByText('exec-1')).toBeNull()
+  // Without a recorded command the row falls back to the execution id.
+  expect(screen.getByText('exec-3')).toBeInTheDocument()
   expect(screen.getByText('agent.background_work.exit_success 0')).toBeInTheDocument()
   expect(screen.getByText('agent.background_work.stopped')).toBeInTheDocument()
   expect(screen.getByText('agent.background_work.exit_failure 1')).toBeInTheDocument()

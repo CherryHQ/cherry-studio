@@ -132,3 +132,29 @@ export function formatShellTaskCompletionNotice(tasks: readonly ShellCompletionI
     `[Background Bash task updates] ${JSON.stringify(payload)}`
   ].join('\n')
 }
+
+export const SHELL_TASK_COMMAND_MAX_LENGTH = 120
+
+/**
+ * Collapses a shell command to one bounded line for the background-work divider. Only the transcript
+ * UI shows command text this way — the runtime completion notice still carries ids only.
+ */
+export function summarizeShellCommand(command: string): string | undefined {
+  const line = command.replace(/\s+/g, ' ').trim()
+  if (!line) return undefined
+  return line.length > SHELL_TASK_COMMAND_MAX_LENGTH ? `${line.slice(0, SHELL_TASK_COMMAND_MAX_LENGTH - 1)}…` : line
+}
+
+/** The bounded command a tool-call part ran, when its input carries one. */
+export function toolCallCommand(parts: readonly unknown[], toolCallId: string): string | undefined {
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue
+    const tool = part as { type?: unknown; toolCallId?: unknown; input?: unknown }
+    if (tool.toolCallId !== toolCallId) continue
+    if (typeof tool.type !== 'string' || (tool.type !== 'dynamic-tool' && !tool.type.startsWith('tool-'))) continue
+    const input = tool.input
+    const command = input && typeof input === 'object' ? (input as { command?: unknown }).command : undefined
+    return typeof command === 'string' ? summarizeShellCommand(command) : undefined
+  }
+  return undefined
+}
