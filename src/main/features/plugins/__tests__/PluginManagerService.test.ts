@@ -3,6 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { app } from 'electron'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
 
@@ -2149,6 +2150,21 @@ describe('PluginManagerService (SQLite integration)', () => {
     const afterFailure = await pluginHandlers['plugin.settings.get']({ pluginId }, ctx)
     await pluginHandlers['plugin.settings.set']({ ...edit, generation: afterFailure.generation }, ctx)
     expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('old')
+  })
+
+  it('explains a concurrent install in Chinese and requires a fresh upgrade preview', async () => {
+    const target = path.join(tempRoot, 'concurrent-install')
+    createSamplePackage(target)
+    const source = { kind: 'local_dir', target } as const
+    const first = await manager.previewInstall(source, 'win-1')
+    const second = await manager.previewInstall(source, 'win-2')
+    await manager.confirmInstall(first.previewId, 'win-1')
+
+    vi.mocked(app.getLocale).mockReturnValueOnce('zh-CN')
+    await expect(manager.confirmInstall(second.previewId, 'win-2')).rejects.toThrow(
+      '插件“acme-tools”已在预览后安装。请重新预览以确认升级。'
+    )
+    expect(await manager.previewInstall(source, 'win-2')).toMatchObject({ isUpgrade: true, existingVersion: '1.0.0' })
   })
 
   it('rejects confirmInstall when staged files are modified after preview (digest pin)', async () => {
