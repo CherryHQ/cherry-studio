@@ -99,26 +99,64 @@ describe('PRESET_MCP_SERVERS', () => {
     expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
   })
 
-  it('keeps Famulor opt-in on the hosted endpoint and prompts before every tool call', () => {
-    const server = preset(BuiltinMcpServerNames.famulor)!
-    expect(server).toMatchObject({
-      type: 'streamableHttp',
-      baseUrl: 'https://app.famulor.io/mcp',
-      isActive: false
-    })
+  it('keeps SupaBird opt-in and prompts before publishing, scheduling, deleting or spending credits', () => {
+    const server = preset(BuiltinMcpServerNames.supabird)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://api.supabird.io/mcp', isActive: false })
     // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
-    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
-    const installed = { ...server, id: 'famulor', isActive: true }
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'supabird', isActive: true }
     for (const tool of [
-      'list_assistants',
-      'get_call',
-      'make_call',
-      'send_sms',
-      'launch_campaign',
-      'delete_assistant'
+      'schedule_post',
+      'schedule_saved_post',
+      'cross_post',
+      'unschedule_post',
+      'edit_post',
+      'save_draft',
+      'reply_to_comment',
+      'reply_to_discover_post',
+      'set_comment_rules',
+      'remove_posting_slot',
+      'delete_content_machine_search',
+      'generate_ideas',
+      'search_tweets'
     ]) {
       expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
     }
+    for (const tool of [
+      'get_drafts',
+      'get_scheduled_posts',
+      'get_connected_socials',
+      'get_posting_slots',
+      'check_job_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps Famulor opt-in and prompts before calls, messages, campaign launches, billing changes or deletions', () => {
+    const server = preset(BuiltinMcpServerNames.famulor)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://app.famulor.io/mcp', isActive: false })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'famulor', isActive: true }
+    for (const tool of [
+      'make_call',
+      'send_sms',
+      'send_whatsapp_template',
+      'start_whatsapp_outbound_call',
+      'launch_campaign',
+      'delete_assistant',
+      'cancel_addon_subscription',
+      'ask_milian'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['list_assistants', 'get_assistant', 'list_calls', 'get_call', 'get_balance']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+    // A per-tool choice in MCP Settings still wins over the preset default.
+    const overridden = { ...installed, toolSettings: { ...installed.toolSettings, make_call: { autoApprove: true } } }
+    expect(resolveMcpSourceToolAccess(overridden, { name: 'make_call' })).toEqual({ enabled: true, approval: 'auto' })
   })
 
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {

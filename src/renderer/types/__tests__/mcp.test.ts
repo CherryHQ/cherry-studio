@@ -9,7 +9,7 @@ describe('safeValidateMcpConfig', () => {
       return safeValidateMcpConfig({ mcpServers: { [name]: server } })
     }
 
-    it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/famulor'])(
+    it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird', '@cherry/famulor'])(
       'reports the required HTTP transport for %s',
       (name) => {
         const result = validate(name)
@@ -42,7 +42,7 @@ describe('safeValidateMcpConfig', () => {
     })
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/famulor'])(
+  it.each(['@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird', '@cherry/famulor'])(
     'accepts %s over streamable HTTP',
     (name) => {
       const server = { name, type: 'streamableHttp', url: 'https://example.org/mcp' }
