@@ -47,6 +47,18 @@ const localStorageCategoryUsageSchema = z.object({
   bytes: z.number().int().nonnegative().nullable(),
   completeness: localStorageCompletenessSchema
 })
+const localStorageClonedRepoSchema = z.object({
+  providerId: z.string().min(1),
+  pluginId: z.string(),
+  name: z.string(),
+  displayPath: z.string(),
+  path: z.string(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  sizeCompleteness: localStorageCompletenessSchema,
+  inUse: z.boolean(),
+  hasLocalWork: z.boolean(),
+  hasActiveCloneLock: z.boolean()
+})
 const localStorageOverviewSchema = z.object({
   disk: z.object({
     freeBytes: z.number().int().nonnegative().nullable()
@@ -176,6 +188,10 @@ export const appRequestSchemas = {
   'app.local_storage.inspect_overview': defineRoute({
     input: z.void(),
     output: localStorageOverviewSchema
+  }),
+  'app.local_storage.list_repos': defineRoute({
+    input: z.void(),
+    output: z.object({ completeness: localStorageCompletenessSchema, repos: z.array(localStorageClonedRepoSchema) })
   }),
   'app.local_storage.list_environments': defineRoute({
     input: z.void(),
