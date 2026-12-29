@@ -1,4 +1,4 @@
-import { CircleAlert, Loader2 } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
@@ -66,12 +66,13 @@ export function ConversationRowStatus({ status, testId, inline }: ConversationRo
       className={inline ? 'flex size-5 shrink-0 items-center justify-center' : CONVERSATION_ROW_STREAM_INDICATOR_CLASS}
       data-testid={testId}
       role="img">
-      {status === 'pending' ? (
-        <Loader2 aria-hidden="true" className="size-3 animate-spin text-foreground-tertiary" />
-      ) : status === 'error' ? (
+      {status === 'error' ? (
         <CircleAlert aria-hidden="true" className="size-3 text-error" />
       ) : (
-        <span aria-hidden="true" className="size-1.25 rounded-full bg-success" />
+        <span
+          aria-hidden="true"
+          className={cn('size-1.25 rounded-full', status === 'pending' ? 'bg-info' : 'bg-success')}
+        />
       )}
     </span>
   )

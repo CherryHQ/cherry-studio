@@ -8,17 +8,24 @@ import {
   Label,
   NormalTooltip,
   PortalContainerProvider,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Slider,
   usePortalContainer
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useModelMutations } from '@renderer/hooks/useModel'
+import { localMemoryModeKeys } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import {
   LOCAL_LLM_PROVIDER_ID,
   localChatSettingsPatchSchema,
+  localMemoryModeSchema,
   localLlmUniqueModelId
 } from '@shared/data/presets/localLlm'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
@@ -33,6 +40,7 @@ import { drawerClasses } from './primitives/ProviderSettingsPrimitives'
 interface Props {
   modelId: LocalModelBundleId
   name: string
+  installed?: boolean
   onClose: () => void
 }
 
@@ -229,7 +237,7 @@ function ParameterField({
 
 type Details = { name: string; group: string; supportsStreaming: boolean }
 
-export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
+export function LocalModelSettingsDrawer({ modelId, name, installed = true, onClose }: Props) {
   const { t } = useTranslation()
   const { updateModel } = useModelMutations()
   const [config, setConfig] = useState<OutputFor<'local_model.get_chat_settings'>>()
@@ -248,10 +256,12 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
     let active = true
     void Promise.all([
       ipcApi.request('local_model.get_chat_settings', { id: modelId }),
-      dataApiService.get(`/models/${localLlmUniqueModelId(modelId)}`)
+      installed && dataApiService.get(`/models/${localLlmUniqueModelId(modelId)}`)
     ])
       .then(([data, model]) => {
         if (!active) return
+        setConfig(data)
+        if (!model) return
         const initial = {
           name: model.name,
           group: model.group ?? '',
@@ -260,7 +270,6 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
         saved.current = initial
         requested.current = initial
         setDetails(initial)
-        setConfig(data)
       })
       .catch(() => {
         if (active) setLoadFailed(true)
@@ -268,7 +277,7 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
     return () => {
       active = false
     }
-  }, [modelId])
+  }, [modelId, installed])
 
   function persist(write: () => Promise<unknown>): Promise<boolean> {
     const result = pending.current.then(async () => {
@@ -299,6 +308,18 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
     }
   }
 
+  async function setMemoryMode(value: string) {
+    const memoryMode = localMemoryModeSchema.parse(value)
+    const ok = await persist(() =>
+      ipcApi.request('local_model.set_chat_settings', { id: modelId, settings: { memoryMode } })
+    )
+    if (ok)
+      setConfig(
+        (current) =>
+          current && { ...current, settings: { ...current.settings, memoryMode }, effectiveContextSize: undefined }
+      )
+  }
+
   async function close() {
     if (removing) return
     const focused = document.activeElement
@@ -314,16 +335,18 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
   return (
     <ProviderSettingsDrawer
       open
-      title={t('models.edit')}
+      title={installed ? t('models.edit') : name}
       contentClassName="max-w-[calc(100%-1.5rem)]"
       onClose={() => void close()}
       footer={
-        <Button type="button" variant="ghost" className="text-destructive" disabled={removing} onClick={remove}>
-          <Trash2 className="size-4" />
-          {t('settings.dependencies.localModels.uninstall')}
-        </Button>
+        installed && (
+          <Button type="button" variant="ghost" className="text-destructive" disabled={removing} onClick={remove}>
+            <Trash2 className="size-4" />
+            {t('settings.dependencies.localModels.uninstall')}
+          </Button>
+        )
       }>
-      {config && details && (
+      {config && (
         <form
           ref={bindForm}
           className={drawerClasses.form}
@@ -334,17 +357,45 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
               event.target.blur()
             }
           }}>
-          <div className={drawerClasses.fieldList}>
-            <ModelIdentityFields
-              values={{ modelId, name: details.name, group: details.group }}
-              modelIdDisabled
-              onNameChange={(value) => setDetails({ ...details, name: value })}
-              onNameBlur={() => void commitDetail('name', details.name.trim() || requested.current?.name || name)}
-              onGroupChange={(value) => setDetails({ ...details, group: value })}
-              onGroupBlur={() => void commitDetail('group', details.group.trim())}
-            />
-          </div>
+          {details && (
+            <div className={drawerClasses.fieldList}>
+              <ModelIdentityFields
+                values={{ modelId, name: details.name, group: details.group }}
+                modelIdDisabled
+                onNameChange={(value) => setDetails({ ...details, name: value })}
+                onNameBlur={() => void commitDetail('name', details.name.trim() || requested.current?.name || name)}
+                onGroupChange={(value) => setDetails({ ...details, group: value })}
+                onGroupBlur={() => void commitDetail('group', details.group.trim())}
+              />
+            </div>
+          )}
           <PortalContainerProvider container={panel}>
+            <div className={cn(drawerClasses.sectionCard, 'space-y-2')}>
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="local-model-memory-mode">{t('settings.dependencies.localModels.mode.label')}</Label>
+                <Select
+                  value={config.settings.memoryMode ?? 'balanced'}
+                  onValueChange={(value) => void setMemoryMode(value)}>
+                  <SelectTrigger id="local-model-memory-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {localMemoryModeSchema.options
+                      .filter(
+                        (mode) => mode !== 'cpu' || (config.engine !== 'mlx' && config.engine !== 'ryzen-hybrid-bridge')
+                      )
+                      .map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {t(localMemoryModeKeys[mode].label)}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t(localMemoryModeKeys[config.settings.memoryMode ?? 'balanced'].hint)}
+              </p>
+            </div>
             {fieldGroups.map((group) => (
               <div key={group[0].key} className={cn(drawerClasses.sectionCard, 'space-y-6')}>
                 {group.map((field) => (
@@ -370,10 +421,12 @@ export function LocalModelSettingsDrawer({ modelId, name, onClose }: Props) {
                 ))}
               </div>
             ))}
-            <ModelStreamingField
-              checked={details.supportsStreaming}
-              onChange={(value) => void commitDetail('supportsStreaming', value)}
-            />
+            {details && (
+              <ModelStreamingField
+                checked={details.supportsStreaming}
+                onChange={(value) => void commitDetail('supportsStreaming', value)}
+              />
+            )}
           </PortalContainerProvider>
         </form>
       )}

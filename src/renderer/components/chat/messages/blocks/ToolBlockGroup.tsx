@@ -1,4 +1,4 @@
-import { FileSearch, FileText, Globe, Search, Terminal } from 'lucide-react'
+import { FileSearch, FileText, Globe, Search, Terminal, Wrench } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -168,6 +168,59 @@ function renderToolFold(fold: ToolDisplayFold): React.ReactNode {
     <ToolSubFold key={fold.key} summary={fold.summary} firstItem={fold.items[0]} items={fold.items} />
   )
 }
+
+/** Folds a multi-tool stretch between commentary paragraphs while keeping expanded rows flat. */
+export const ToolStretchFold = React.memo(function ToolStretchFold({ items }: { items: readonly ToolRenderItem[] }) {
+  const { t } = useTranslation()
+  const folds = useFoldedToolItems(items)
+  const summary = React.useMemo(() => {
+    const subfoldDisplays = folds.flatMap((fold) =>
+      fold.kind === 'subfold' ? [formatToolSubFoldDisplay(fold.summary, t, fold.items[0])] : []
+    )
+    if (subfoldDisplays.length === folds.length && folds.length > 0) {
+      const separator = t('message.tools.digest.separator')
+      return {
+        primary: subfoldDisplays.map((display) => display.primary).join(separator),
+        preview:
+          subfoldDisplays
+            .map((display) => display.preview)
+            .filter((preview): preview is string => Boolean(preview))
+            .join(separator) || undefined
+      }
+    }
+    return { primary: t('message.tools.groupHeader', { count: items.length }) }
+  }, [folds, items.length, t])
+
+  const firstItem = items[0]
+  const stableId = firstItem ? firstItem.view.identity.toolCallId || firstItem.id : ''
+  const containsChild = React.useCallback(
+    (leafKey: string) => {
+      const colon = leafKey.indexOf(':')
+      return colon >= 0 && containsToolLeaf(items, leafKey.slice(colon + 1))
+    },
+    [items]
+  )
+  if (!firstItem) return null
+
+  return (
+    <ProcessDisclosure
+      variant="stretch"
+      disclosureKey={`tool-stretch:${stableId}`}
+      defaultExpanded={false}
+      containsChild={containsChild}
+      header={() => (
+        <span
+          data-testid="tool-stretch-header"
+          className="flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-muted-foreground">
+          <Wrench aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          <span className="min-w-0 truncate">{summary.primary}</span>
+          {summary.preview && <span className="min-w-0 truncate text-foreground-tertiary">{summary.preview}</span>}
+        </span>
+      )}>
+      {() => <div className="flex min-w-0 flex-col gap-2">{items.map(renderToolRow)}</div>}
+    </ProcessDisclosure>
+  )
+})
 
 /**
  * Classifies and folds a contiguous run of 2+ completed single-line shell tools

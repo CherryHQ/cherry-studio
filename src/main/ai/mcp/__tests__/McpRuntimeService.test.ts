@@ -1129,6 +1129,78 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
+  it('reuses legacy stdio discovery until a restart or a modern-only upgrade', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-prior-'))
+    const trace = path.join(dir, 'methods')
+    const script = `
+      const fs = require('node:fs')
+      const record = method => fs.appendFileSync(process.argv[1], method + '\\n')
+      record('spawn')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { method, id } = JSON.parse(line)
+        if (id == null) return
+        record(method)
+        const result = method === 'initialize'
+          ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'prior', version: '1' } }
+          : { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] }
+        const upgraded = fs.existsSync(process.argv[1] + '.modern')
+        const unsupported = { error: { code: -32601, message: 'Method not found' } }
+        let response = { result: upgraded ? { ...result, resultType: 'complete', ttlMs: 0, cacheScope: 'private' } : result }
+        if (method === 'server/discover') {
+          response = upgraded ? { result: { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } } } : unsupported
+        } else if (upgraded && method === 'initialize') {
+          response = unsupported
+        }
+        console.log(JSON.stringify({ jsonrpc: '2.0', id, ...response }))
+      })
+    `
+    const stdio: McpServer = {
+      id: 'stdio-prior',
+      name: 'prior',
+      type: 'stdio',
+      command: process.execPath,
+      args: ['-e', script, trace],
+      isActive: true
+    }
+    getByIdMock.mockReturnValue(stdio)
+    const actual = await vi.importActual<typeof ExternalMcpConnectionModule>('../connections/ExternalMcpConnection')
+    connectionFactoryMocks.createExternal.mockImplementation(actual.createExternalMcpConnection)
+    const methods = () => fs.readFileSync(trace, 'utf8').trim().split('\n')
+    const cold = ['spawn', 'server/discover', 'spawn', 'initialize', 'tools/list']
+    const warm = ['spawn', 'initialize', 'tools/list']
+    const first = new McpRuntimeService()
+    try {
+      await expect(first.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+      expect(methods()).toEqual(cold)
+      await first._doStop()
+      BaseService.resetInstances()
+      const second = new McpRuntimeService()
+      try {
+        await expect(second.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual([...cold, ...warm])
+        await second.restartServer(stdio.id)
+        await second.listTools(stdio.id)
+        expect(methods().filter((m) => m !== 'ping')).toEqual([...cold, ...warm, ...cold])
+      } finally {
+        await second._doStop()
+      }
+
+      fs.writeFileSync(trace + '.modern', '')
+      fs.writeFileSync(trace, '')
+      BaseService.resetInstances()
+      const upgraded = new McpRuntimeService()
+      try {
+        await expect(upgraded.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual(['spawn', 'initialize', 'spawn', 'server/discover', 'spawn', 'tools/list'])
+      } finally {
+        await upgraded._doStop()
+      }
+    } finally {
+      if (!first.isStopped) await first._doStop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
   it.each([true, false])('lists and calls tools over HTTP (malformed modern list: %s)', async (malformed) => {
     const service = new McpRuntimeService()
     const methods: string[] = []
@@ -2173,6 +2245,13 @@ describe('redactSensitive (mcp-services-3)', () => {
     expect(out.keep).toBe('ok')
   })
 
+  it('preserves surrogate pairs when truncating long values', () => {
+    const truncated = redactSensitive(`${'a'.repeat(299)}😀b`) as string
+
+    expect(truncated.isWellFormed()).toBe(true)
+    expect(truncated).toBe(`${'a'.repeat(299)}…<3 more>`)
+  })
+
   it('does not stack-overflow on a circular enumerable graph', () => {
     const a: Record<string, unknown> = { name: 'a' }
     const b: Record<string, unknown> = { name: 'b', a }
@@ -2516,13 +2595,13 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       name: 'demo-pkg',
       command: 'node',
       args: ['index.js'],
-      env: { USER_ONLY: '1' },
+      env: { USER_ONLY: '1', PLATFORM: 'default' },
       dxtPath: pkgDir
     } as unknown as McpServer)
     const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
       command: 'bun',
       args: [path.join(pkgDir, 'win.js')],
-      env: { PLATFORM: 'win' }
+      env: { platform: 'win' }
     })
 
     try {
@@ -2530,7 +2609,10 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
         command: 'bun',
         args: [path.join(pkgDir, 'win.js')],
-        env: { USER_ONLY: '1', PLATFORM: 'win' }
+        env:
+          process.platform === 'win32'
+            ? { USER_ONLY: '1', PLATFORM: 'win' }
+            : { USER_ONLY: '1', PLATFORM: 'default', platform: 'win' }
       })
     } finally {
       resolveSpy.mockRestore()

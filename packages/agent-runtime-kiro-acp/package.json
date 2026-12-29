@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/agent-runtime-kiro-acp",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "kiro ACP integration for Cherry Studio.",
   "license": "MIT",
   "repository": {

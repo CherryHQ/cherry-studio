@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 
 import {
   catalogSchema,
+  communityExtensionSchema,
+  communityFieldsSchema,
   extensionId,
   extensionSchema,
   namespace,
@@ -28,35 +30,45 @@ const engineRangeSyntax = {
   }
 }
 
-const baseExtension = {
-  $schema: extensionId,
-  engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
-  native: { ui: nativeEntries.ui },
-  hostAccess: []
-}
-const sample = {
-  $schema: rootSchema.$id,
-  name: 'cherry.sample',
-  version: '1.0.0',
-  extensions: { [namespace]: baseExtension }
-}
-
-export function generateSchemas(): Map<string, string> {
+export function generateSchemas(community = false): Map<string, string> {
+  const sample = {
+    $schema: rootSchema.$id,
+    name: community ? 'alice.notes' : 'cherry.sample',
+    version: '1.0.0',
+    extensions: {
+      [namespace]: {
+        $schema: extensionId,
+        engines: { sdk: '^1.0.0', cherry: community ? '>=2.3.0 <3' : '>=2.2.12 <3' },
+        native: community ? { ui: nativeEntries.ui } : { server: nativeEntries.server },
+        hostAccess: []
+      }
+    }
+  }
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
-  const generatedExtension = { ...extensionSchema, allOf: [engineRangeSyntax] }
+  const generatedExtension = { ...(community ? communityExtensionSchema : extensionSchema), allOf: [engineRangeSyntax] }
   const embedded = { ...generatedExtension }
-  const fields = { ...officialFieldsSchema }
+  const fields = { ...(community ? communityFieldsSchema : officialFieldsSchema) }
   delete fields.$schema
   delete embedded.$schema
   delete embedded.$id
   const plugin = {
     ...rootSchema,
     $id: `${schemaBase}/plugin.schema.json`,
-    title: 'Cherry Studio official plugin',
+    title: community ? 'Cherry Studio community plugin' : 'Cherry Studio official plugin',
     allOf: [
       fields,
       { type: 'object', properties: { extensions: { type: 'object', properties: { [namespace]: embedded } } } }
     ]
+  }
+  if (community) {
+    const example = JSON.stringify(sample, null, 2) + '\n'
+    return new Map([
+      [
+        'community.schema.json',
+        JSON.stringify({ ...plugin, $id: `${schemaBase}/community.schema.json` }, null, 2) + '\n'
+      ],
+      ['examples/community.json', example]
+    ])
   }
   const files = {
     'extension.schema.json': generatedExtension,

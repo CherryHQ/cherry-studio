@@ -38,6 +38,7 @@ import { TraceMethod, withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import { mergeEnvironment } from '@main/utils/env'
 import { clampImageForModel } from '@main/utils/image'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
@@ -51,6 +52,7 @@ import type { McpSkillEntry } from '@shared/types/mcpSkills'
 import type { BuiltinMcpServerName } from '@shared/utils/mcp'
 import { isSensitiveKey, REDACTED, redactSecretText } from '@shared/utils/redaction'
 import { safeSerialize } from '@shared/utils/serialize'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   authorizeExternalMcpScope,
@@ -79,6 +81,7 @@ import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
 import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
 import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
+import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
 type CallToolArgs = {
   serverId: string
@@ -215,9 +218,9 @@ export function redactSensitive(input: unknown): unknown {
     if (value == null) return value
     if (typeof value === 'string') {
       const text = redactSecretText(value)
-      return text.length > maxStringLength
-        ? `${text.slice(0, maxStringLength)}…<${text.length - maxStringLength} more>`
-        : text
+      if (text.length <= maxStringLength) return text
+      const end = clampSurrogateBoundary(text, maxStringLength)
+      return `${text.slice(0, end)}…<${text.length - end} more>`
     }
     if (typeof value !== 'object') return value
     if (seen.has(value)) return '[Circular]'
@@ -387,7 +390,7 @@ export class McpRuntimeService extends BaseService {
     return {
       command: resolved.command,
       args: resolved.args,
-      env: { ...server.env, ...resolved.env }
+      env: mergeEnvironment(server.env, resolved.env)
     }
   }
 
@@ -590,6 +593,14 @@ export class McpRuntimeService extends BaseService {
 
     return createExternalMcpConnection({
       server: resolveBuiltinExternalMcpServer(server),
+      stdioServerKey:
+        mcpTransportKind(server) === 'stdio' &&
+        !server.sourcePluginId &&
+        !server.dxtPath &&
+        !legacyCandidateGeneration &&
+        !this.connectionVersionModes.has(serverKey)
+          ? serverKey
+          : undefined,
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
@@ -872,6 +883,11 @@ export class McpRuntimeService extends BaseService {
     return this.listToolsWithContext(serverId, null, cacheMode)
   }
 
+  /**
+   * @quirk mcp-tools-list-invalid-result-legacy-fallback: Fall back once to legacy initialize when modern tools/list throws InvalidResult
+   * @why @modelcontextprotocol/client@2.4.0 defaults missing discovery fields via .catch() but rejects 2026-07-28 tools/list missing resultType/ttlMs/cacheScope
+   * @revisit When @modelcontextprotocol/client handles partially compliant 2026-07-28 servers or servers conform
+   */
   private async tryLegacyTools(
     server: McpServer,
     connection: McpConnection,
@@ -2011,6 +2027,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
+    forgetStdioLegacyHint(serverId)
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {

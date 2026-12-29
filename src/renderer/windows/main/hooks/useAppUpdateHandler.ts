@@ -101,7 +101,7 @@ export function useAppUpdateHandler() {
       lastErrorKey: null
     })
     // Auto show update dialog when download completes (only if user manually triggered the check).
-    // Dynamic import (S6c): the dialog drags the streamdown/remark markdown stack
+    // Dynamic import (S6c): the dialog drags the remark markdown stack
     // (~0.84 MB) along — imperative, rarely shown, so it must not sit in main's first paint.
     if (manualCheckRef.current) {
       import('@renderer/components/UpdateDialogPopup')

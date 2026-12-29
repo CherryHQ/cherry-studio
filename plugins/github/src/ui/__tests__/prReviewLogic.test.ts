@@ -365,4 +365,12 @@ describe('groupChecksByWorkflow', () => {
     expect(groups[0].skippedOnly).toBe(false)
     expect(groups[3].skippedOnly).toBe(true)
   })
+
+  it('keeps a workflow literally named __other__ separate from unnamed checks', () => {
+    const groups = groupChecksByWorkflow([check('unnamed', 'SUCCESS', null), check('named', 'FAILURE', '__other__')])
+
+    expect(groups).toHaveLength(2)
+    expect(groups.find((group) => group.workflowName === '__other__')?.checks.map((c) => c.name)).toEqual(['named'])
+    expect(groups.find((group) => group.workflowName === null)?.checks.map((c) => c.name)).toEqual(['unnamed'])
+  })
 })
