@@ -175,6 +175,8 @@ describe('AgentService', () => {
   const SUBSCRIPTION_MODEL_2_ID = 'claude-code::claude-opus-4-5'
   const SUBSCRIPTION_TIER_ID = 'claude-code::claude-haiku-4-5'
   const GATEWAY_MODEL_ID = 'openai::gpt-5'
+  const GATEWAY_MODEL_2_ID = 'openai::gpt-5-mini'
+  const GATEWAY_MODEL_3_ID = 'openai::gpt-5-nano'
 
   async function seedTierModels() {
     await dbh.db
@@ -229,6 +231,24 @@ describe('AgentService', () => {
           providerId: 'openai',
           modelId: 'gpt-5',
           name: 'GPT-5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_2_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5-mini',
+          name: 'GPT-5 mini',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_3_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5-nano',
+          name: 'GPT-5 nano',
           capabilities: [],
           supportsStreaming: true,
           orderKey: generateOrderKeyBetween(null, null)
@@ -695,6 +715,36 @@ describe('AgentService', () => {
       agentService.updateAgent(agent.id, { planModel: null, smallModel: null })
 
       const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    // A derived auto-clear only drops tiers the new primary cannot route, so an
+    // explicit `null` bundled with a compatible (gateway → gateway) primary
+    // change is a deliberate clear batched into the same PATCH — it must survive
+    // even when another conversation could still route the stored tier.
+    it('honours a deliberate clear bundled with a compatible primary change even when another session routes the tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: TEST_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: GATEWAY_MODEL_2_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: GATEWAY_MODEL_3_ID,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(GATEWAY_MODEL_3_ID)
       expect(row.planModel).toBeNull()
       expect(row.smallModel).toBeNull()
     })

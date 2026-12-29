@@ -1099,8 +1099,12 @@ export class AgentService {
           // The composer switch mentions no tier, while the edit dialog and the
           // config tool encode their derived auto-clear as an explicit `null` in
           // the same PATCH as the primary change — both are the primary change
-          // dropping the tier, not a standalone clear, so both preserve. A newly
-          // chosen tier, and a clear with no primary change, stay caller intent.
+          // dropping the tier, not a standalone clear, so both preserve. A derived
+          // auto-clear only fires when the new primary cannot route the tier,
+          // though: an explicit `null` bundled with a primary that could still
+          // route it is a deliberate clear batched into the same PATCH, not a
+          // derived one. A newly chosen tier, and a clear with no primary change,
+          // likewise stay caller intent.
           const modelChangedForTiers = updates.model !== undefined && updates.model !== current.model
           const tierScope = {
             planModel: modelChangedForTiers || updates.planModel !== undefined,
@@ -1118,10 +1122,19 @@ export class AgentService {
             const preservedForOtherSession = (field: 'planModel' | 'smallModel'): boolean => {
               // A chosen pin is the caller's intent; an omitted tier (composer
               // switch) or a `null` riding along with the primary change (the
-              // dialog/tool derived auto-clear) is not.
+              // dialog/tool derived auto-clear) is not — unless the new primary
+              // could still route the tier. Derived clears only drop tiers the
+              // new primary cannot honor, so a `null` for a tier the new primary
+              // routes fine can only be a deliberate clear batched with the
+              // primary edit, and must survive.
               if (!modelChangedForTiers || (updates[field] !== undefined && updates[field] !== null)) return false
               const tier = current[field]
               if (!tier) return false
+              if (
+                updates[field] === null &&
+                routableTiersTx(tx, current.type, updates.model ?? current.model, tier, tier)[field] === tier
+              )
+                return false
               if (otherSessionModels === null) {
                 const newModel = updates.model ?? current.model
                 const sessions = tx
