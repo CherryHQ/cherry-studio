@@ -157,36 +157,52 @@ describe('prepareLocalAgentSkillMount', () => {
     )
   })
 
-  it('withdraws Claude skill files on replacement and detach without invalidating a concurrent session', async () => {
-    const review = { id: 's1', name: 'Review', folderName: 'react-review', description: '', directory: cherrySkillDir }
-    const other = { id: 's2', name: 'Shared', folderName: 'shared-skill', description: '', directory: overrideSkillDir }
-    const mount = (sessionId: string, skills: (typeof review)[]) =>
-      prepareLocalAgentSkillMount({
-        agentId: 'dispatch',
-        presetId: 'claude',
-        sessionId,
-        skills,
-        baseEnv: {},
-        agentsDataRoot,
-        homeDir
-      })
-    const file = async (sessionId: string, skill: typeof review) => {
-      const result = await mount(sessionId, [skill])
-      if (result.mode !== 'claude-plugin') throw new Error('Expected a Claude plugin')
-      return path.join(result.pluginPath, 'skills', skill.folderName, 'SKILL.md')
-    }
-    const oldFile = await file('first', review)
-    const concurrentFile = await file('second', review)
-    await expect(fs.readFile(oldFile, 'utf8')).resolves.toBe('# Cherry React Review')
+  it.each(['claude', 'opencode', 'kilo'])(
+    'withdraws %s skill files on replacement and detach without invalidating a concurrent session',
+    async (presetId) => {
+      const review = {
+        id: 's1',
+        name: 'Review',
+        folderName: 'react-review',
+        description: '',
+        directory: cherrySkillDir
+      }
+      const other = {
+        id: 's2',
+        name: 'Shared',
+        folderName: 'shared-skill',
+        description: '',
+        directory: overrideSkillDir
+      }
+      const mount = (sessionId: string, skills: (typeof review)[]) =>
+        prepareLocalAgentSkillMount({
+          agentId: 'dispatch',
+          presetId,
+          sessionId,
+          skills,
+          baseEnv: {},
+          agentsDataRoot,
+          homeDir
+        })
+      const file = async (sessionId: string, skill: typeof review) => {
+        const result = await mount(sessionId, [skill])
+        const directory = mountedSkillsDirectory(result)
+        if (!directory) throw new Error('Expected a native skill mount')
+        return path.join(directory, skill.folderName, 'SKILL.md')
+      }
+      const oldFile = await file('first', review)
+      const concurrentFile = await file('second', review)
+      await expect(fs.readFile(oldFile, 'utf8')).resolves.toBe('# Cherry React Review')
 
-    const newFile = await file('first', other)
-    await expect(fs.readFile(oldFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(fs.readFile(newFile, 'utf8')).resolves.toBe('# Cherry Override')
-    await expect(mount('first', [])).resolves.toEqual({ mode: 'none' })
-    await expect(fs.readFile(newFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(fs.readFile(concurrentFile, 'utf8')).resolves.toBe('# Cherry React Review')
-    await expect(fs.readFile(await file('first', review), 'utf8')).resolves.toBe('# Cherry React Review')
-  })
+      const newFile = await file('first', other)
+      await expect(fs.readFile(oldFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(newFile, 'utf8')).resolves.toBe('# Cherry Override')
+      await expect(mount('first', [])).resolves.toEqual({ mode: 'none' })
+      await expect(fs.readFile(newFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(fs.readFile(concurrentFile, 'utf8')).resolves.toBe('# Cherry React Review')
+      await expect(fs.readFile(await file('first', review), 'utf8')).resolves.toBe('# Cherry React Review')
+    }
+  )
 
   it('produces declarative CODEX_HOME overlay links that materialize cleanly via buildLaunchOverlay with Cherry override precedence', async () => {
     const realCodexHome = path.join(homeDir, '.codex')
@@ -384,6 +400,7 @@ describe('prepareLocalAgentSkillMount', () => {
     async ({ presetId, envVar }) => {
       const first = await prepareLocalAgentSkillMount({
         agentId: `agent-${presetId}`,
+        sessionId: 'first',
         presetId,
         baseEnv: {
           [envVar]:
@@ -419,6 +436,7 @@ describe('prepareLocalAgentSkillMount', () => {
       // Idempotent merge avoids duplicating skillsDir, while a different skill set gets a distinct digest directory.
       const repeated = await prepareLocalAgentSkillMount({
         agentId: `agent-${presetId}`,
+        sessionId: 'first',
         presetId,
         baseEnv: first.envOverrides,
         skills: [
@@ -440,6 +458,7 @@ describe('prepareLocalAgentSkillMount', () => {
 
       const distinct = await prepareLocalAgentSkillMount({
         agentId: `agent-${presetId}`,
+        sessionId: 'second',
         presetId,
         baseEnv: {},
         skills: [
@@ -465,6 +484,7 @@ describe('prepareLocalAgentSkillMount', () => {
   it('falls back cleanly when existing OPENCODE_CONFIG_CONTENT is invalid JSON', async () => {
     const result = await prepareLocalAgentSkillMount({
       agentId: 'agent-oc-bad',
+      sessionId: 'invalid',
       presetId: 'opencode',
       baseEnv: { OPENCODE_CONFIG_CONTENT: '{not valid json' },
       skills: [
@@ -510,6 +530,7 @@ describe('prepareLocalAgentSkillMount', () => {
 
       const result = await prepareLocalAgentSkillMount({
         agentId: `agent-${presetId}-${platform}`,
+        sessionId: 'home',
         presetId,
         baseEnv: {},
         skills: [
@@ -548,6 +569,7 @@ describe('prepareLocalAgentSkillMount', () => {
   it('falls back when OMP uses a named profile and honors PI_CONFIG_DIR when default profile is active', async () => {
     const ompNamed = await prepareLocalAgentSkillMount({
       agentId: 'agent-omp-named',
+      sessionId: 'named',
       presetId: 'omp',
       baseEnv: { OMP_PROFILE: 'work' },
       skills: [
@@ -567,6 +589,7 @@ describe('prepareLocalAgentSkillMount', () => {
     const customPiRoot = path.join(root, 'custom-pi-config')
     const ompParentDir = await prepareLocalAgentSkillMount({
       agentId: 'agent-omp-config-dir',
+      sessionId: 'config',
       presetId: 'omp',
       baseEnv: { OMP_PROFILE: 'default', PI_CONFIG_DIR: customPiRoot },
       skills: [

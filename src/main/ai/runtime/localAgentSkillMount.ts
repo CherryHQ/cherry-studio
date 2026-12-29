@@ -315,6 +315,8 @@ export async function prepareLocalAgentSkillMount({
     }
 
     if (spec.kind === 'config-content') {
+      const skillsDir = await prepareSessionMountDirectory(dataRoot, agentId, sessionId, 'config', skills)
+      if (!skillsDir) return { mode: 'none' }
       let existing: Record<string, unknown> = {}
       const raw = getEnvironmentValue(baseEnv, spec.envVar)?.trim()
       if (raw) {
@@ -330,9 +332,6 @@ export async function prepareLocalAgentSkillMount({
         }
         existing = parsed as Record<string, unknown>
       }
-
-      const digest = computeMountedSkillsDigest(skills)
-      const skillsDir = path.join(dataRoot, agentId, 'skill-mounts', `config-${digest}`)
 
       let nextSkills: unknown
       if (existing.skills === undefined) {
