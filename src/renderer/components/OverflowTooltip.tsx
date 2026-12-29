@@ -1,4 +1,4 @@
-import { Slot } from '@radix-ui/react-slot'
+import { Slot } from 'radix-ui/slot'
 import type { ReactElement } from 'react'
 
 import { Tooltip, type TooltipProps } from '@cherrystudio/ui'
