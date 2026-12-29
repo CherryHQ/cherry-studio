@@ -61,6 +61,11 @@ export function isHostedMcpServer(server: Pick<McpServer, 'type' | 'installSourc
   return server.type === 'inMemory' && (server.installSource === 'plugin' || !!server.sourcePluginId)
 }
 
+// A hosted tool needs a workspace and an explicit Agent binding. Auto-configuration cannot choose one.
+export function canSelectMcpServer(server: McpServer, target: 'agent' | 'assistant' | 'auto'): boolean {
+  return !isBrowserMcpServer(server) && (target === 'agent' || !isHostedMcpServer(server))
+}
+
 export const isInMemoryBuiltinMcpServer = (server: McpServer): server is BuiltinMcpServer & { type: 'inMemory' } => {
   return !isHostedMcpServer(server) && server.type === 'inMemory' && isInMemoryBuiltinMcpServerName(server.name)
 }

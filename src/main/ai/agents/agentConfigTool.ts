@@ -65,7 +65,7 @@ import {
   pickRandomCherryIpAvatar
 } from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 
 import { createAgent } from './createAgent'
@@ -177,10 +177,10 @@ function listKnowledgeBaseCatalog(): CatalogItem[] {
   return [...knowledgeBaseService.listAllIds()].map((id) => ({ id, name: knowledgeBaseService.getById(id).name }))
 }
 
-function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
+function listMcpServerCatalog(target: 'assistant' | 'agent', current: readonly string[] = []): CatalogItem[] {
   return mcpServerService
     .list({})
-    .items.filter((server) => (server.isActive && !isBrowserMcpServer(server)) || current.includes(server.id))
+    .items.filter((server) => (server.isActive && canSelectMcpServer(server, target)) || current.includes(server.id))
     .map(({ id, name }) => ({ id, name }))
 }
 
@@ -242,7 +242,7 @@ function applySettingsInput(
   }
   if (input.mcpServerIds !== undefined) {
     requireCapability(caps.mcp, 'mcpServerIds', agentType)
-    assertKnownIds('MCP server', input.mcpServerIds, listMcpServerCatalog(base.mcps))
+    assertKnownIds('MCP server', input.mcpServerIds, listMcpServerCatalog('agent', base.mcps))
     patch.mcps = unique(input.mcpServerIds)
   }
   if (input.disabledTools !== undefined) {
@@ -655,7 +655,7 @@ function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchem
   const knowledgeBaseIds = unique(input.knowledgeBaseIds ?? [])
   const mcpServerIds = unique(input.mcpServerIds ?? [])
   assertKnownIds('knowledge base', knowledgeBaseIds, listKnowledgeBaseCatalog())
-  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog([]))
+  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
   const replyLanguage = input.language === undefined ? undefined : parseLanguage(input.language)
   const modelId = input.model ? resolveModel(input.model, 'assistant') : resolveDefaultModel(fallbackModel, 'assistant')
   const emoji = (input.emoji && toAvatarEmoji(input.emoji)) || DEFAULT_ASSISTANT_CREATE_AVATAR

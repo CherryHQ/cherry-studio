@@ -156,6 +156,26 @@ describe('mcpStatusTool', () => {
     mocks.updateAssistant.mockResolvedValue({})
   })
 
+  it('offers installed review tools to Agent sessions but never to manual or auto chats', () => {
+    const options = {
+      mcpServers: [
+        server({ id: 'review', name: 'GitHub', type: 'inMemory', sourcePluginId: 'cherry.github', isActive: true }),
+        server({ id: 'local', name: 'GitHub', type: 'stdio', sourcePluginId: 'local', isActive: true })
+      ],
+      mcpStatuses: {},
+      t
+    }
+    expect(buildMcpStatusItems({ ...options, scope: TopicType.Session }).map((item) => item.id)).toEqual([
+      'mcp-status:review',
+      'mcp-status:local'
+    ])
+    for (const mcpMode of ['auto', 'manual'] as const) {
+      const assistant = { settings: { mcpMode }, mcpServerIds: ['review'] } as Assistant
+      const items = buildMcpStatusItems({ ...options, scope: TopicType.Chat, assistant })
+      expect(items.map((item) => item.id)).toEqual(['mcp-status:local'])
+    }
+  })
+
   it('builds chat manual mode rows from all installed servers and marks assistant bindings', () => {
     const onToggleBinding = vi.fn()
     const items = buildMcpStatusItems({
