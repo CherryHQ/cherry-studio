@@ -308,13 +308,19 @@ export abstract class ClaudeSdkConnection<
   private async prepareSdkUserMessage({
     message,
     context,
+    contextPlacement,
     systemReminder
   }: AgentRuntimeCommand): Promise<SDKUserMessage> {
     const promptMessage = await this.preparePromptMessage(message)
-    return toSdkUserMessage(withAgentContext(promptMessage, context), this.resumeToken, systemReminder, {
-      supportsAttachmentReads: this.assistantFileToolsEnabled,
-      supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
-    })
+    return toSdkUserMessage(
+      withAgentContext(promptMessage, context, contextPlacement),
+      this.resumeToken,
+      systemReminder,
+      {
+        supportsAttachmentReads: this.assistantFileToolsEnabled,
+        supportsImages: !isUniqueModelId(this.input.modelId) || resolveModelImageSupport(this.input.modelId)
+      }
+    )
   }
 
   protected get isTurnActive(): boolean {

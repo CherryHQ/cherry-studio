@@ -2583,13 +2583,24 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     .where(eq(agentSessionTable.id, 'roll-session'))
     .run()
 
-  // 3. Switch to Claude and send a maintenance command `/compact`: inline handoff and data-handoff are suppressed (AC5).
+  // 3. Switch to Claude (brand-new pending full handoff) and send `/compact`: full handoff is NOT silently dropped;
+  // it stays at byte 0 (`contextPlacement: 'append'`) with defanged history so `handoffStatus: 'delivered'` stays truthful (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
-  const compactTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
-  expect(sentInputs[2].input.context).toBeUndefined()
+  const compactFullTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
+  expect(sentInputs[2].input.context).toBeDefined()
+  expect(sentInputs[2].input.contextMode).toBe('seed')
+  expect(sentInputs[2].input.contextPlacement).toBe('append')
+  const fullCompactContextText = JSON.stringify(sentInputs[2].input.context)
+  expect(fullCompactContextText).toContain('/\u2060compact')
+  expect(fullCompactContextText).toContain('/usr/bin/node')
+  expect(fullCompactContextText).toContain('/tmp')
+  expect(fullCompactContextText).not.toContain('/\u2060tmp')
   expect(
-    getContextHandoffPart(messages.getSessionMessage('roll-session', compactTurn.user.id).data.parts ?? [])
-  ).toBeUndefined()
+    getContextHandoffPart(messages.getSessionMessage('roll-session', compactFullTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-pi-roll' }, toAgent: { id: 'ag-cc-roll' } }
+  })
 
   // 4. Switch back to Pi (hPi1 is still 56K / 64K -> deltaHeadroom=0 < 1,024 while freshHeadroom > 0):
   // pre-admission rollover uses one-shot excludeContextId to allocate fresh hPi2 without detaching hPi1 (AC4).
@@ -2616,13 +2627,14 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     data: { mode: 'full', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
   })
 
-  // 5. Switch back to Claude and send `/review src/app.ts` (unrecognized by builtin catalog or recognized prompt):
-  // inline handoff is delivered cleanly with `/\u2060compact` defanged and `/tmp` + `/usr/bin/node` untouched (AC5).
+  // 5. Switch back to Claude and send `/review src/app.ts` (unrecognized by builtin catalog):
+  // inline handoff is delivered with explicit `contextPlacement: 'prepend'` and defanged history (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
   await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
   const reviewContextText = JSON.stringify(sentInputs[4].input.context)
   expect(reviewContextText).toContain('Resume on Pi after Claude turn')
   expect(sentInputs[4].input.contextMode).toBe('delta')
+  expect(sentInputs[4].input.contextPlacement).toBe('prepend')
 
   // 6. Switch back to Pi (hPi2 at moderate 38K / 64K) with two 48KB workspace file:// text attachments:
   // path-manifest costing keeps headroom high so delta is delivered on hPi2 without dropping or rolling over (AC2).
@@ -2669,9 +2681,19 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
   expect(keyB).toBe('pi-durable:ws-roll-other')
   expect(keyA).not.toBe(keyB)
 
-  // 8. Unrecognized `/model` text on Claude (not in Claude's builtin catalog) does NOT suppress inline handoff.
+  // 8. Switch back to Claude and run delta `/compact focus`: inline delta is suppressed cleanly (no extra prose in
+  // `/compact` args, no data-handoff), AND `handoffSuppressed` keeps Claude's delta position before Pi's Step 6 turn
+  // so the very next turn (`/model compare logs`, unrecognized slash chat) STILL receives Pi's undelivered delta!
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const deltaCompactTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact focus')
+  expect(sentInputs[6].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', deltaCompactTurn.user.id).data.parts ?? [])
+  ).toBeUndefined()
+
   await runTurn('ag-cc-roll', 'claude-code', '/model compare logs')
-  expect(sentInputs[6].input.context).toBeDefined()
-  expect(JSON.stringify(sentInputs[6].input.context)).toContain('Compare both workspace logs')
+  expect(sentInputs[7].input.context).toBeDefined()
+  expect(sentInputs[7].input.contextMode).toBe('delta')
+  expect(sentInputs[7].input.contextPlacement).toBe('prepend')
+  expect(JSON.stringify(sentInputs[7].input.context)).toContain('Compare both workspace logs')
 })

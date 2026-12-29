@@ -50,8 +50,12 @@ export async function buildLocalPromptContent(
   capabilities: LocalPromptCapabilities
 ): Promise<LocalPromptBlock[]> {
   const contextCount = input.context?.length ?? 0
-  const appendedContext = contextCount > 0 && classifyInlineSlashCommand(input.message.data?.parts) === 'prompt'
-  const message = withAgentContext(input.message, input.context)
+  const appendedContext =
+    contextCount > 0 &&
+    (input.contextPlacement !== undefined
+      ? input.contextPlacement === 'append'
+      : classifyInlineSlashCommand(input.message.data?.parts) === 'prompt')
+  const message = withAgentContext(input.message, input.context, input.contextPlacement)
   const totalParts = message.data.parts?.length ?? 0
   const textParts: string[] = []
   const mediaBlocks: Array<Exclude<LocalPromptBlock, { type: 'text' }>> = []

@@ -12,12 +12,13 @@ import { classifyInlineSlashCommand } from '../agentSession/inlineHandoffGuard'
 
 export function withAgentContext(
   message: AgentSessionMessageEntity,
-  context?: CherryMessagePart[]
+  context?: CherryMessagePart[],
+  placement?: 'prepend' | 'append'
 ): AgentSessionMessageEntity {
   if (!context?.length) return message
   const existing = message.data.parts ?? []
-  const parts =
-    classifyInlineSlashCommand(existing) === 'prompt' ? [...existing, ...context] : [...context, ...existing]
+  const append = placement !== undefined ? placement === 'append' : classifyInlineSlashCommand(existing) === 'prompt'
+  const parts = append ? [...existing, ...context] : [...context, ...existing]
   return { ...message, data: { ...message.data, parts } }
 }
 
@@ -28,8 +29,12 @@ export function withAgentContext(
  * to the text — the agent reads them with its own tools. Driver-neutral: shared
  * by the agent drivers to keep attachment handling consistent.
  */
-export function buildAgentUserContent(message: AgentSessionMessageEntity, context?: CherryMessagePart[]): string {
-  message = withAgentContext(message, context)
+export function buildAgentUserContent(
+  message: AgentSessionMessageEntity,
+  context?: CherryMessagePart[],
+  placement?: 'prepend' | 'append'
+): string {
+  message = withAgentContext(message, context, placement)
   const text = extractAgentMessageText(message.data?.parts)
   const { attachments, unavailable } = extractAttachments(message)
   let content = appendAgentAttachmentPaths(text, attachments)

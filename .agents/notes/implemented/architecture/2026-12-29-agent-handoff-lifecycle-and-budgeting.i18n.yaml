@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-29-agent-handoff-lifecycle-and-budgeting.md
-2026-12-29-agent-handoff-lifecycle-and-budgeting.md: 84bb464e850352ec67351a5bb5fed911595d58e3
-2026-12-29-agent-handoff-lifecycle-and-budgeting.zh.md: 81ec059c4a63728f8c55592c1f2a13fbc12dff97
+2026-12-29-agent-handoff-lifecycle-and-budgeting.md: 162688dd04feb9e4e933faaa5984a160b83c5a73
+2026-12-29-agent-handoff-lifecycle-and-budgeting.zh.md: 9c3a4a6ab7b42fe7655aeaf798a887f168f45025

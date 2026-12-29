@@ -6198,21 +6198,29 @@ export class AgentSessionRuntimeService extends BaseService {
     )
       return
 
+    const isDeltaHandoff = resolvedHandover?.history.kind === 'delta'
     const inlineGuard =
       entry.agentType !== 'pi-durable'
         ? applyInlineHandoffGuard(outboundMessage.data?.parts, historyResult?.parts, {
-            supportedCommands: this.supportedSlashCommandNames(entry)
+            supportedCommands: this.supportedSlashCommandNames(entry),
+            allowCompactSuppress: isDeltaHandoff
           })
         : undefined
     const outboundContext = inlineGuard ? inlineGuard.context : historyResult?.parts
     const handoffSuppressedByGuard = inlineGuard?.suppressed === true
+    if (handoffSuppressedByGuard && isDeltaHandoff && inlineGuard?.command === 'compact') {
+      agentSessionMessageService.markHandoffSuppressed?.(entry.sessionId, [turn.userMessage.id, turn.runId])
+    }
 
     const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
       ...(outboundContext && {
         context: outboundContext,
-        contextMode: resolvedHandover?.history.kind === 'delta' ? ('delta' as const) : ('seed' as const)
+        contextMode: isDeltaHandoff ? ('delta' as const) : ('seed' as const),
+        ...(inlineGuard && {
+          contextPlacement: inlineGuard.placement === 'append' ? ('append' as const) : ('prepend' as const)
+        })
       })
     })
     if (
