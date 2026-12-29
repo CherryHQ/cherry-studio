@@ -126,7 +126,7 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
                   </div>
                   {valid ? (
                     <div className="truncate text-muted-foreground text-xs">
-                      {channelSummary(t, channel, permissionMode)}
+                      {channelSummary(t, channel, caps.permissionModes.length > 0 ? permissionMode : undefined)}
                     </div>
                   ) : (
                     <div role="alert" className="truncate text-warning text-xs">

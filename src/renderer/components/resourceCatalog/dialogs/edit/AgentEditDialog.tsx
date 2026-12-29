@@ -7,6 +7,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { AgentChannels } from '@renderer/components/channel/AgentChannels'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
+import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { PermissionModeSelect } from '@renderer/components/PermissionModeOption'
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
@@ -23,6 +24,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getPermissionModeCards } from '@renderer/utils/agent'
+import { filterWizardSkillsForAgent } from '@renderer/utils/resourceCatalog'
 import {
   type AgentFormState,
   type AgentLanguageMode,
@@ -31,8 +33,12 @@ import {
   diffAgentSaveIntent
 } from '@shared/ai/agentForm'
 import type { AgentPromptOverrides } from '@shared/ai/agentPromptSections'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE, isSealedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { getLocalAgentPreset, isBaseLocalAgent } from '@shared/ai/localAgent'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -43,8 +49,7 @@ import { canSelectMcpServer } from '@shared/utils/mcp'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
-import { getAgentBuiltinTools } from '../components/builtinTools'
-import { BuiltinToolsField } from '../components/BuiltinToolsField'
+import { BuiltinToolsField, useAgentBuiltinToolsSummary } from '../components/BuiltinToolsField'
 import {
   EditDialogPageShell,
   EditIdentityHeader,
@@ -97,17 +102,20 @@ const logger = loggerService.withContext('AgentEditDialog')
 
 /** Sub-pages this Agent offers; capabilities its runtime lacks (or a sealed role locks) have none. */
 function agentSubPages(resource: AgentDetail): Set<EditSubPage> {
-  const caps = AGENT_RUNTIME_CAPABILITIES[resource.type]
+  const baseCaps = AGENT_RUNTIME_CAPABILITIES[resource.type]
+  const localCaps =
+    resource.type === 'local' ? resolveEffectiveLocalRuntimeCapabilities(resource.localRuntime) : undefined
+  const supportsSessionMcp = localCaps?.supportsSessionMcp ?? true
   const sealedSkills = isSealedBuiltinAgentRole(resource.configuration?.builtin_role)
   return new Set<EditSubPage>([
     'prompt',
-    'tools',
+    ...(supportsSessionMcp ? (['tools'] as const) : []),
     'memory',
     'channels',
     'tasks',
-    ...(caps.skills && !sealedSkills ? (['skills'] as const) : []),
-    ...(caps.knowledgeBases ? (['knowledge'] as const) : []),
-    ...(caps.mcp ? (['mcp'] as const) : [])
+    ...(baseCaps.skills && supportsSessionMcp && !sealedSkills ? (['skills'] as const) : []),
+    ...(baseCaps.knowledgeBases && supportsSessionMcp ? (['knowledge'] as const) : []),
+    ...(baseCaps.mcp && supportsSessionMcp ? (['mcp'] as const) : [])
   ])
 }
 
@@ -577,44 +585,58 @@ function AgentEditDialogContent({
             form={form}
             avatar={
               open ? (
-                <AgentAvatarPicker
-                  agentId={resource.id}
-                  emoji={getAgentAvatarFromConfiguration(
-                    { ...resource.configuration, avatar: values.avatar },
-                    undefined,
-                    resource.id
-                  )}
-                  avatarSrc={avatarSrc}
-                  onChanged={(next) => {
-                    setAvatarSrc(next.avatarSrc)
-                    form.setValue('avatar', next.emoji)
-                    replaceFormBaseline({ ...formBaselineRef.current, avatar: next.emoji })
-                  }}
-                  ariaLabel={t('library.config.dialogs.create.avatar_aria')}
-                  portalContainer={dialogContentElement}
-                  size="lg"
-                  eyeTrackMouse
-                />
+                isBaseLocalAgent(resource) && !avatarSrc ? (
+                  <LocalAgentIcon presetId={resource.localRuntime?.presetId} size={64} variant="card" />
+                ) : (
+                  <AgentAvatarPicker
+                    agentId={resource.id}
+                    emoji={getAgentAvatarFromConfiguration(
+                      { ...resource.configuration, avatar: values.avatar },
+                      undefined,
+                      resource.id
+                    )}
+                    avatarSrc={avatarSrc}
+                    onChanged={(next) => {
+                      setAvatarSrc(next.avatarSrc)
+                      form.setValue('avatar', next.emoji)
+                      replaceFormBaseline({ ...formBaselineRef.current, avatar: next.emoji })
+                    }}
+                    ariaLabel={t('library.config.dialogs.create.avatar_aria')}
+                    portalContainer={dialogContentElement}
+                    size="lg"
+                    eyeTrackMouse
+                  />
+                )
               ) : null
             }
             namePlaceholder={t('library.config.agent.field.name.placeholder')}
             descriptionPlaceholder={t('library.config.agent.field.description.placeholder')}
             model={
-              <CompactModelField
-                form={form}
-                name="modelId"
-                includeAgentOnlyModels
-                label={t('library.config.agent.field.model.label')}
-                filter={modelFilter}
-                isModelDisabled={isModelDisabled}
-                portalContainer={dialogContentElement}
-                modelLabels={modelLabels}
-                setModelLabels={setModelLabels}
-                onModelChange={(modelId) => patchAgentForm({ model: modelId ?? '' })}
-                onSettingsNavigate={closeBeforeAction}
-                layout="chip"
-                triggerClassName="w-auto max-w-56"
-              />
+              resource.type === 'local' ? (
+                <div className="inline-flex h-8 max-w-56 items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 text-[13px] text-foreground">
+                  <LocalAgentIcon presetId={resource.localRuntime?.presetId} size={16} />
+                  <span className="truncate">
+                    {getLocalAgentPreset(resource.localRuntime?.presetId)?.name ??
+                      t(AGENT_RUNTIME_CAPABILITIES.local.labelKey, AGENT_RUNTIME_CAPABILITIES.local.labelFallback)}
+                  </span>
+                </div>
+              ) : (
+                <CompactModelField
+                  form={form}
+                  name="modelId"
+                  includeAgentOnlyModels
+                  label={t('library.config.agent.field.model.label')}
+                  filter={modelFilter}
+                  isModelDisabled={isModelDisabled}
+                  portalContainer={dialogContentElement}
+                  modelLabels={modelLabels}
+                  setModelLabels={setModelLabels}
+                  onModelChange={(modelId) => patchAgentForm({ model: modelId ?? '' })}
+                  onSettingsNavigate={closeBeforeAction}
+                  layout="chip"
+                  triggerClassName="w-auto max-w-56"
+                />
+              )
             }
           />
           <AgentSettingsCards
@@ -664,23 +686,31 @@ function AgentEditDialogContent({
           disabledTools={values.disabledTools}
           onDisabledToolsChange={(next) => form.setValue('disabledTools', next, { shouldDirty: true })}
           hasKnowledgeScope={values.knowledgeBaseIds.length > 0}
+          localRuntime={resource.localRuntime}
         />
       ) : null}
       {page === 'skills' ? (
-        <SkillCatalogPicker
-          mode="edit"
-          skills={skills}
-          loading={skillsLoading}
-          selectedIds={values.skillIds}
-          disabled={!resource.id || baselineSkillAgentId !== resource.id}
-          onSelectedIdsChange={(ids) => form.setValue('skillIds', ids, { shouldDirty: true })}
-          emptyLabel={
-            resource.id
-              ? t('library.config.agent.section.tools.no_skills_enabled')
-              : t('library.config.agent.section.tools.skills_require_save')
-          }
-          portalContainer={dialogContentElement}
-        />
+        <div className="flex flex-col gap-3">
+          {resource.type === 'local' ? (
+            <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+              {t('library.config.dialogs.create.local.skills_inherit_hint')}
+            </div>
+          ) : null}
+          <SkillCatalogPicker
+            mode="edit"
+            skills={filterWizardSkillsForAgent(skills, resource.type, values.disabledTools, resource.localRuntime)}
+            loading={skillsLoading}
+            selectedIds={values.skillIds}
+            disabled={!resource.id || baselineSkillAgentId !== resource.id}
+            onSelectedIdsChange={(ids) => form.setValue('skillIds', ids, { shouldDirty: true })}
+            emptyLabel={
+              resource.id
+                ? t('library.config.agent.section.tools.no_skills_enabled')
+                : t('library.config.agent.section.tools.skills_require_save')
+            }
+            portalContainer={dialogContentElement}
+          />
+        </div>
       ) : null}
       {page === 'knowledge' ? (
         <KnowledgeCapabilityList
@@ -689,7 +719,16 @@ function AgentEditDialogContent({
           portalContainer={dialogContentElement}
         />
       ) : null}
-      {page === 'mcp' ? <AgentMcpPage form={form} portalContainer={dialogContentElement} /> : null}
+      {page === 'mcp' ? (
+        <div className="flex flex-col gap-3">
+          {resource.type === 'local' ? (
+            <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+              {t('library.config.dialogs.create.local.mcp_inherit_hint')}
+            </div>
+          ) : null}
+          <AgentMcpPage form={form} portalContainer={dialogContentElement} />
+        </div>
+      ) : null}
       {page === 'channels' ? (
         <AgentChannels
           agentId={resource.id}
@@ -751,14 +790,22 @@ function AgentSettingsCards({
   const { channels } = useChannels({ agentId: agent.id })
   const { total: taskTotal = 0, activeTotal: activeTaskTotal = 0 } = useAgentTasks(agent.id)
 
-  const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
-  const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
+  const toolsSummary = useAgentBuiltinToolsSummary(
+    agent.type,
+    knowledgeBaseIds.length > 0,
+    disabledTools,
+    agent.localRuntime
+  )
+  const visibleSkills = filterWizardSkillsForAgent(skills, agent.type, disabledTools, agent.localRuntime)
+  const availableSkills = visibleSkills.filter((skill) => skill.isGlobalEnabled)
   const servers = mcpServers.filter((server) => canSelectMcpServer(server, 'agent'))
+  const showEnvVars =
+    agent.type !== 'local' || resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsTurnEnvVars
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {
       page: 'tools',
       label: t('library.config.agent.section.tools.tab.tools'),
-      summary: countSummary(t, 'enabled', tools.filter((tool) => !disabledTools.includes(tool.id)).length, tools.length)
+      summary: countSummary(t, 'enabled', toolsSummary.enabled, toolsSummary.total)
     },
     {
       page: 'skills',
@@ -820,32 +867,38 @@ function AgentSettingsCards({
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.section.run')}>
-        {/* Invalidate only the pending permission dialog when authoritative identity/mode changes. */}
-        <PermissionModeRow
-          key={permissionAuthorityKey}
-          form={form}
-          portalContainer={portalContainer}
-          patchAgentForm={patchAgentForm}
-          permissionModeCards={getPermissionModeCards(agent.type)}
-        />
-        {agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.SUPPORT ? (
-          <p className="text-muted-foreground text-xs">
-            {t(
-              'library.config.agent.field.permission_mode.support_headless_hint',
-              "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
-            )}
-          </p>
+        {agent.type !== 'local' ? (
+          <>
+            {/* Invalidate only the pending permission dialog when authoritative identity/mode changes. */}
+            <PermissionModeRow
+              key={permissionAuthorityKey}
+              form={form}
+              portalContainer={portalContainer}
+              patchAgentForm={patchAgentForm}
+              permissionModeCards={getPermissionModeCards(agent.type)}
+            />
+            {agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.SUPPORT ? (
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  'library.config.agent.field.permission_mode.support_headless_hint',
+                  "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
+                )}
+              </p>
+            ) : null}
+          </>
         ) : null}
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
-        <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>
-          <FormField
-            control={form.control}
-            name="bootstrapDisabled"
-            render={({ field }) => (
-              <Switch size="sm" checked={field.value} onCheckedChange={field.onChange} aria-label={bootstrapLabel} />
-            )}
-          />
-        </SettingsRow>
+        {agent.type !== 'local' ? (
+          <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>
+            <FormField
+              control={form.control}
+              name="bootstrapDisabled"
+              render={({ field }) => (
+                <Switch size="sm" checked={field.value} onCheckedChange={field.onChange} aria-label={bootstrapLabel} />
+              )}
+            />
+          </SettingsRow>
+        ) : null}
       </SettingsSection>
 
       <SettingsSection title={t('library.config.dialogs.edit.advanced_tab')}>
@@ -863,7 +916,7 @@ function AgentSettingsCards({
         <SettingsRow label={memoryLabel}>
           <SettingsLinkButton label={memoryLabel} onClick={() => onOpen('memory')} />
         </SettingsRow>
-        <EnvVarsRow form={form} />
+        {showEnvVars ? <EnvVarsRow form={form} /> : null}
       </SettingsSection>
     </div>
   )
