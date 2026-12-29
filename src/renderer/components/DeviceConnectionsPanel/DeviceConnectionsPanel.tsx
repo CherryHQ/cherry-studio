@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
+import { Monitor, ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -62,6 +62,7 @@ import { DeviceOnboardingStepper } from './DeviceOnboardingStepper'
 import { MobileAppDownload } from './MobileAppDownload'
 import { MobileAppShowcase } from './MobileAppShowcase'
 import { RemoteConnectionSettings } from './RemoteConnectionSettings'
+import { RemoteDesktops } from './RemoteDesktops'
 import { RemoteEndpointSettings } from './RemoteEndpointSettings'
 import { RemoteRelaySettings } from './RemoteRelaySettings'
 import { type PairingPath, useRelayPreferences } from './useRelayPreferences'
@@ -603,7 +604,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
       </DialogContent>
     </Dialog>
   )
-  const pairingContent =
+  const pairingBody =
     claims.length > 0 ? (
       claims.map((claim) => {
         const selected = selectedCapabilities[claim.claimId] ?? claim.capabilities
@@ -615,7 +616,15 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
             className="flex flex-col gap-3 rounded-lg border border-border p-3">
             <div className="min-w-0">
               <div className="truncate font-medium text-sm">{claim.deviceName}</div>
-              <div className="text-muted-foreground text-xs">{claim.platform}</div>
+              <div className="text-muted-foreground text-xs">
+                {claim.platform === 'desktop' ? (
+                  <>
+                    <Monitor className="inline size-4" /> {t('remoteDesktop.computer')}
+                  </>
+                ) : (
+                  claim.platform
+                )}
+              </div>
             </div>
             <div className="font-mono text-2xl tracking-[0.3em]">{claim.verificationCode}</div>
             <div className="text-foreground-tertiary text-xs leading-5">{t('deviceConnections.claims.codeHint')}</div>
@@ -730,13 +739,32 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
         )}
       </div>
     )
+  const pairingContent = (
+    <>
+      {pairingBody}
+      {qrPayload && !claims.length && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="mx-auto"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(qrPayload)
+              .then(() => toast.success(t('common.copied')))
+              .catch(() => toast.error(t('common.copy_failed')))
+          }>
+          {t('remoteDesktop.copy')}
+        </Button>
+      )}
+    </>
+  )
   const renderDevices = (entries: typeof devices, retired = false) => {
     const label = t(retired ? 'common.delete' : 'deviceConnections.devices.revoke')
     return (
       <div role="list">
         {entries.map((device) => {
           const details = [
-            device.platform,
+            device.platform === 'desktop' ? t('remoteDesktop.computer') : device.platform,
             ...(retired
               ? []
               : [t('deviceConnections.devices.paired_on', { date: new Date(device.createdAt).toLocaleDateString() })]),
@@ -748,7 +776,9 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               role="listitem"
               className="flex-nowrap gap-3 border-b border-border/70 py-2 last:border-b-0">
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{device.name}</div>
+                <div className="truncate text-sm font-medium">
+                  {device.platform === 'desktop' && <Monitor className="inline size-4" />} {device.name}
+                </div>
                 <div className="text-xs leading-4 text-muted-foreground">{details}</div>
               </div>
               <Tooltip content={label} asChild>
@@ -808,6 +838,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
         action={isOnboardingComplete ? downloadDialog : undefined}
       />
 
+      <RemoteDesktops />
       {identityFailure && (
         <Alert
           type="warning"

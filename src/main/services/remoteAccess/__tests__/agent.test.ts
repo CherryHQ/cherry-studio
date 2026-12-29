@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -12,10 +12,12 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import type { UIMessageChunk } from 'ai'
 import { eq } from 'drizzle-orm'
+import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket, WebSocketServer } from 'ws'
 
 import { application } from '@application'
+import type * as RelayClient from '@cherrystudio/relay-client'
 import type * as RemoteProtocol from '@cherrystudio/remote-protocol'
 import { jsonRpcResponseSchema, remoteLimits } from '@cherrystudio/remote-protocol'
 import {
@@ -92,6 +94,9 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
+import { loopback } from '../../remoteClient/__tests__/loopback'
+import { ClientStore } from '../../remoteClient/clientStore'
+import { RemoteDesktopClientService } from '../../remoteClient/RemoteDesktopClientService'
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
 import { inputDigest, sha256, sliceContent, toMessageModel, wireToolCallId, wireToolPartId } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
@@ -103,6 +108,7 @@ import { RemoteConnection } from '../RemoteConnection'
 import { RemotePairing } from '../RemotePairing'
 import { RemoteTokens } from '../RemoteTokens'
 
+vi.mock('@cherrystudio/relay-client', async (original) => ({ ...(await original<typeof RelayClient>()) }))
 vi.mock('../localAgentAvatars', { spy: true })
 
 const fake = vi.hoisted(() => {
@@ -284,6 +290,308 @@ describe('remote agent access', () => {
   let connection: RemoteConnection
   let sessionId: string
   let hello: { agentInteractionFormsVersion?: number; agentAvatarsVersion?: number }
+  it.each(['direct', 'lan', 'relay', 'fallback', 'retire', 'recovery', 'resume', 'repeat'])(
+    'pairs a desktop over %s and restores the authenticated session',
+    async (mode) => {
+      const root = await mkdtemp(path.join(tmpdir(), 'desktop-client-'))
+      const paths = vi.spyOn(application, 'getPath').mockImplementation((key, file) => path.join(root, key, file ?? ''))
+      MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+        'feature.api_gateway.enabled': true,
+        'feature.api_gateway.host': '0.0.0.0'
+      })
+      service['identity'] = createDeviceIdentity()
+      const network = await loopback(service)
+      const intake = new FileIntakeService()
+      MockFileIntakeUtils.setImplementation(intake)
+      const files = new FileManager()
+      Object.assign(application.get('FileManager'), { intakes: files.intakes })
+      fake.files.publishIntake.mockImplementation((input) => files.publishIntake(input))
+      fake.files.getById.mockImplementation((id) => files.getById(id))
+      await mkdir(application.getPath('feature.files.data'), { recursive: true })
+      let client = new RemoteDesktopClientService()
+      await client._doInit()
+      try {
+        const invitation = await service.createInvitation()
+        const qr = {
+          ...invitation,
+          t: 'cherry-studio-pair',
+          name: 'Workstation',
+          ...(mode === 'lan'
+            ? { v: 2, ips: ['127.0.0.1'], port: network.port }
+            : {
+                v: mode === 'direct' ? 3 : 4,
+                endpoints:
+                  mode === 'relay'
+                    ? []
+                    : [{ host: '127.0.0.1', port: mode === 'fallback' ? 1 : network.port, security: 'ws' }],
+                relay: mode === 'direct' ? undefined : network.relay
+              })
+        }
+        if (mode === 'direct') {
+          const desktopIdentity = deviceIdentityId(await createDeviceIdentity())
+          await expect(client.pair({ code: JSON.stringify({ ...qr, desktopIdentity }) })).rejects.toThrow()
+          expect(service.pendingClaims()).toEqual([])
+        }
+        const direct = mode !== 'relay' && mode !== 'fallback'
+        const advertised = { host: '127.0.0.1', port: 2, security: 'ws' as const }
+        vi.spyOn(service, 'getConnectionEndpoints').mockResolvedValue({
+          desktopIdentity: invitation.desktopIdentity,
+          endpoints: direct ? [advertised] : [],
+          relay: direct ? null : network.relay
+        })
+        const claim = await client.pair({ code: JSON.stringify(qr), deviceName: 'Laptop' })
+        expect(service.pendingClaims()).toMatchObject([
+          { platform: 'desktop', deviceName: 'Laptop', verificationCode: claim.verificationCode }
+        ])
+        expect(claim.verificationCode).toMatch(/^\d{6}$/)
+        service.decidePairing(claim.claimId, ['agent'])
+        const status = direct ? 'direct' : 'relay'
+        await vi.waitFor(async () => expect(await client.list()).toMatchObject([{ status, name: 'Workstation' }]), {
+          timeout: 5000
+        })
+        const [profile] = await client.list()
+        expect(profile).not.toHaveProperty('accessToken')
+        const { connectionId } = profile
+        await client._doStop()
+        BaseService.resetInstances()
+        client = new RemoteDesktopClientService()
+        await client._doInit()
+        const store = new ClientStore()
+        const [saved] = (await store.load()).profiles
+        const original = { commandId: randomUUID(), agentId: 'agent-1', workspace: { kind: 'system' as const } }
+        if (mode === 'resume') {
+          vi.spyOn(service, 'accept').mockImplementationOnce((ws) => ws.close())
+          // Simulate shutdown between persisting the request and host admission.
+          await store.update(([row]) => {
+            row.pending = [{ method: 'agent.sessions.create', params: original }]
+          })
+        }
+        if (mode === 'retire') {
+          expect(saved.relay).toBeUndefined()
+          network.closeDirect()
+          client.connect(connectionId)
+          await vi.waitFor(() => expect(client['links'].get(connectionId)?.timer).toBeDefined(), { timeout: 5000 })
+          expect(network.relayDial).not.toHaveBeenCalled()
+          return
+        }
+        if (direct) expect(saved.endpoints).toEqual([{ host: '127.0.0.1', port: network.port, security: 'ws' }])
+        client.connect(connectionId)
+        await vi.waitFor(async () => expect(await client.list()).toMatchObject([{ status }]), { timeout: 5000 })
+        const agent = client.agent(connectionId)
+        const rpc = agent.rpc
+        const agentId = 'agent-1'
+        expect((await rpc.request('agent.agents.list', {})).items).toContainEqual(expect.objectContaining({ agentId }))
+        expect((await rpc.request('agent.workspaces.list', { agentId })).systemWorkspace).toBe(true)
+        await rpc.request('agent.models.list', { agentId })
+        if (mode === 'resume') {
+          await vi.waitFor(async () => expect((await new ClientStore().load()).profiles[0].pending).toEqual([]))
+          const result = await client.command(connectionId, 'agent.sessions.create', {
+            ...original,
+            model: undefined
+          })
+          expect(result).toMatchObject({ commandId: original.commandId, status: 'applied' })
+          expect(await client.receipt(connectionId, original.commandId)).toEqual(result)
+          await expect(
+            client.command(connectionId, 'agent.sessions.create', { ...original, agentId: 'other' })
+          ).rejects.toThrow('IDEMPOTENCY_CONFLICT')
+          expect((await new ClientStore().load()).profiles[0].pending).toEqual([])
+          return
+        }
+        if (mode === 'recovery') {
+          const before = dbh.db.select().from(agentSessionTable).all().length
+          const persisted: unknown[] = []
+          const drop = new Set(['agent.sessions.create', 'agent.messages.send'])
+          const send = RemoteConnection.prototype.sendWithGraceGuard
+          const intercept = vi
+            .spyOn(RemoteConnection.prototype, 'sendWithGraceGuard')
+            .mockImplementation(async function (this: RemoteConnection, value, guard) {
+              const receipt = (value as { result?: { method: string; status: string } }).result
+              if (receipt?.status === 'applied' && drop.delete(receipt.method)) {
+                persisted.push((await new ClientStore().load()).profiles[0].pending)
+                network.drop()
+                return
+              }
+              return send.call(this, value, guard)
+            })
+          try {
+            const create = { commandId: randomUUID(), agentId, workspace: { kind: 'system' as const } }
+            const created = await client.command(connectionId, 'agent.sessions.create', create)
+            expect(created).toMatchObject({ commandId: create.commandId, status: 'applied' })
+            expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(before + 1)
+            const sessionId = created.sessionId!
+            const current = client.agent(connectionId)
+            const { session } = await current.rpc.request('agent.sessions.get', { sessionId })
+            const filename = path.join(root, 'attachment.txt')
+            await writeFile(filename, 'file contents')
+            vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ filePaths: [filename], canceled: false })
+            const upload = await current.upload()
+            const params = {
+              sessionId,
+              commandId: randomUUID(),
+              text: 'Read attachment',
+              expectedIdleRevision: session.idleRevision!,
+              attachments: [{ uploadId: upload!.uploadId }]
+            }
+            const sent = await client.command(connectionId, 'agent.messages.send', params)
+            expect(sent).toMatchObject({ commandId: params.commandId, status: 'applied' })
+            expect(drop.size).toBe(0)
+            expect(persisted).toEqual([
+              [{ method: 'agent.sessions.create', params: create }],
+              [{ method: 'agent.messages.send', params }]
+            ])
+            const restored = client.agent(connectionId)
+            const latest = await restored.rpc.request('agent.sessions.get', { sessionId })
+            const history = await restored.messages({ sessionId, historyRevision: latest.session.historyRevision })
+            expect(history.items.filter((m) => m.role === 'user')).toHaveLength(1)
+            expect((await new ClientStore().load()).profiles[0].pending).toEqual([])
+          } finally {
+            intercept.mockRestore()
+          }
+          return
+        }
+        const created = await client.command(connectionId, 'agent.sessions.create', {
+          commandId: randomUUID(),
+          agentId,
+          workspace: { kind: 'system' }
+        })
+        expect(created.status).toBe('applied')
+        sessionId = created.sessionId!
+        if (mode === 'repeat') {
+          const { session } = await rpc.request('agent.sessions.get', { sessionId })
+          const first = {
+            sessionId,
+            text: 'continue',
+            commandId: randomUUID(),
+            expectedIdleRevision: session.idleRevision!
+          }
+          const applied = await client.command(connectionId, 'agent.messages.send', first)
+          expect(applied.status).toBe('applied')
+          await finish(randomUUID(), [{ type: 'text', text: 'done' }])
+          await tick()
+          const latest = await rpc.request('agent.sessions.get', { sessionId })
+          const expectedIdleRevision = latest.session.idleRevision!
+          expect(expectedIdleRevision).toBeDefined()
+          // The host committed the first turn but the client lost the reply.
+          await client['store'].update(([row]) => {
+            row.pending = [{ method: 'agent.messages.send', params: first }]
+          })
+          const second = { ...first, commandId: randomUUID(), expectedIdleRevision }
+          const sent = await client.command(connectionId, 'agent.messages.send', second)
+          expect(sent).toMatchObject({ commandId: second.commandId, status: 'applied' })
+          const after = await rpc.request('agent.sessions.get', { sessionId })
+          const history = await agent.messages({ sessionId, historyRevision: after.session.historyRevision })
+          expect(history.items.filter((m) => m.role === 'user')).toHaveLength(2)
+          await expect(
+            client.command(connectionId, 'agent.messages.send', { ...first, expectedIdleRevision })
+          ).rejects.toThrow('IDEMPOTENCY_CONFLICT')
+          expect(await client.command(connectionId, 'agent.messages.send', first)).toEqual(applied)
+          expect((await new ClientStore().load()).profiles[0].pending).toEqual([])
+          return
+        }
+        const views: AgentProjection[] = []
+        const win = new EventEmitter()
+        vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(win as never)
+        const viewId = randomUUID()
+        const pushed = vi.mocked(application.get('IpcApiService').send)
+        pushed.mockImplementation((_sender, event, value) => {
+          if (event === 'remote_desktop.session_updated')
+            views.push((value as { projection: AgentProjection }).projection)
+        })
+        await client.subscribe({ connectionId, sessionId, viewId }, 'laptop')
+        const request = vi.spyOn(rpc, 'request')
+        if (mode === 'direct') {
+          const [subscriptionId, deliver] = [...rpc.events.entries()][0]
+          deliver({
+            subscriptionId,
+            sessionId,
+            streamEpoch: randomUUID(),
+            events: [{ kind: 'session.updated', seq: '1', payload: { ...views[0].session, title: 'Stale' } }]
+          })
+          await vi.waitFor(() => expect(views.length).toBeGreaterThan(1))
+          expect(views.at(-1)?.session.title).not.toBe('Stale')
+          expect(request).toHaveBeenCalledWith('agent.sessions.subscribe', { sessionId })
+        }
+        const sent = await client.command(connectionId, 'agent.messages.send', {
+          sessionId,
+          text: 'Read',
+          expectedIdleRevision: views[0].session.idleRevision!,
+          commandId: randomUUID()
+        })
+        expect(sent.status).toBe('applied')
+        const anchor = randomUUID()
+        emit({ type: 'text-start', id: 'text' }, anchor)
+        emit({ type: 'text-delta', id: 'text', delta: 'Streaming' }, anchor)
+        await vi.waitFor(() => expect(JSON.stringify(views.at(-1)?.parts)).toContain('Streaming'))
+        expect(request).toHaveBeenCalledWith(
+          'agent.subscriptions.ack',
+          expect.objectContaining({ cursor: views.at(-1)?.cursor })
+        )
+        emit({ type: 'tool-input-available', toolCallId: 'read-call', toolName: 'read', input: { path: 'a' } }, anchor)
+        emit({ type: 'tool-approval-request', toolCallId: 'read-call', approvalId: 'read-approval' }, anchor)
+        const { interaction } = await rpc.request('agent.interactions.get', {
+          sessionId,
+          interactionId: 'read-approval'
+        })
+        expect(
+          (
+            await client.command(connectionId, 'agent.interactions.respond', {
+              sessionId,
+              interactionId: interaction.interactionId,
+              expectedRevision: interaction.revision,
+              expectedExecutionId: interaction.executionId,
+              inputDigest: interaction.inputDigest,
+              commandId: randomUUID(),
+              response: { kind: 'deny' }
+            })
+          ).status
+        ).toBe('applied')
+        expect(
+          (
+            await client.command(connectionId, 'agent.executions.cancel', {
+              sessionId,
+              expectedExecutionId: interaction.executionId,
+              commandId: randomUUID()
+            })
+          ).status
+        ).toBe('applied')
+        const filename = path.join(root, 'report.txt')
+        const content = Buffer.alloc(1050000, 65)
+        await writeFile(filename, content)
+        vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ filePaths: [filename], canceled: false })
+        const upload = await agent.upload()
+        expect(await rpc.request('agent.uploads.get', { uploadId: upload!.uploadId })).toMatchObject({
+          state: 'ready',
+          sha256: sha256(content)
+        })
+        network.drop()
+        await vi.waitFor(() => expect(rpc.closed).toBe(true))
+        const previous = views.length
+        await vi.waitFor(async () => expect(await client.list()).toMatchObject([{ status }]), { timeout: 5000 })
+        expect(
+          (await client.agent(connectionId).rpc.request('agent.sessions.get', { sessionId })).session.sessionId
+        ).toBe(sessionId)
+        await vi.waitFor(() => expect(views.length).toBeGreaterThan(previous))
+        win.emit('closed')
+        expect(client.agent(connectionId).rpc.events.size).toBe(0)
+        pushed.mockReset()
+        const live = client.agent(connectionId).rpc
+        client.disconnect(connectionId)
+        expect(live.closed).toBe(true)
+        expect(await client.list()).toMatchObject([{ status: 'offline' }])
+        await client.rename(connectionId, 'Renamed')
+        expect(await client.list()).toMatchObject([{ name: 'Renamed' }])
+        await client.remove(connectionId)
+        expect(await client.list()).toEqual([])
+      } finally {
+        await intake.drain()
+        await client._doStop()
+        await network.close()
+        paths.mockRestore()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+    20000
+  )
 
   const call = async (method: string, params: unknown): Promise<any> => {
     const response = (await connection.rpc.receive(

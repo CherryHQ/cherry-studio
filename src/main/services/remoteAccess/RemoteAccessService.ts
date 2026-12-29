@@ -250,6 +250,12 @@ export class RemoteAccessService extends BaseService {
     return this.relayReady ? this.relayEndpoint : null
   }
 
+  async clientRelayGrant(origin: string, signal: AbortSignal) {
+    const route = this.officialRelayRoute
+    if (!route || route.origin !== origin) throw new Error('Official relay unavailable')
+    return route.getAccessGrant(signal)
+  }
+
   setOfficialRelayRoute(route: OfficialRelayRoute | null, unavailable: RelayAdmissionFailure = 'sign_in_required') {
     this.officialRelayRoute = route
     this.officialRelayUnavailable = unavailable

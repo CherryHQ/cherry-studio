@@ -19,7 +19,7 @@ export const Route = createFileRoute('/app/agents')({
     ]
   },
   beforeLoad: async ({ search }) => {
-    if (search.sessionId || search.intent) return
+    if (search.computer || search.sessionId || search.intent) return
 
     if (search.agentId) {
       const sessionId = await resolveAgentEntrySessionIdForAgent(search.agentId)

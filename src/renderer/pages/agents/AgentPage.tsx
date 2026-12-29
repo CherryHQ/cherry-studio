@@ -1,7 +1,8 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import type { PropsWithChildren } from 'react'
+import type { PropsWithChildren, ReactNode } from 'react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SWRConfig } from 'swr'
 
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
@@ -35,6 +36,7 @@ import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
+import { useRemoteDesktops } from '@renderer/hooks/useRemoteDesktops'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
@@ -66,6 +68,7 @@ import {
   type FeedbackComposerLaunch,
   getFeedbackIntentGuardCacheKey
 } from './feedbackComposerLaunch'
+import { RemoteAgents } from './RemoteAgents'
 import {
   createSkillComposerLaunch,
   getSkillIntentGuardCacheKey,
@@ -97,6 +100,40 @@ function isSystemWorkspaceSession(session: AgentSessionEntity | null | undefined
 }
 
 const AgentPage = () => {
+  const list = useRemoteDesktops()
+  const hosts = list ?? []
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const search = agentsRouteApi.useSearch<AppRouter>()
+  if (search.computer && !list) return null
+  const remote = hosts.find((item) => item.connectionId === search.computer)
+  const switcher =
+    hosts.length > 0 ? (
+      <select
+        className="m-2 h-8 rounded-md border border-input bg-background px-2 text-sm"
+        aria-label={t('remoteDesktop.computer')}
+        value={remote?.connectionId ?? ''}
+        onChange={(event) =>
+          void navigate({ to: '/app/agents', search: { ...search, computer: event.target.value || undefined } })
+        }>
+        <option value="">{t('remoteDesktop.local')}</option>
+        {hosts.map((item) => (
+          <option key={item.connectionId} value={item.connectionId}>
+            {item.name}
+          </option>
+        ))}
+      </select>
+    ) : null
+  if (remote)
+    return (
+      <SWRConfig key={remote.connectionId} value={{ provider: () => new Map() }}>
+        <RemoteAgents host={remote} switcher={switcher} />
+      </SWRConfig>
+    )
+  return <LocalAgentPage switcher={switcher} />
+}
+
+const LocalAgentPage = ({ switcher }: { switcher: ReactNode }) => {
   const minimalMode = useIsMinimalHome()
   const [minimalPaneOpen, setMinimalPaneOpen] = useState(true)
   const [showSidebar, setShowSidebar] = usePreference('topic.tab.show')
@@ -1108,7 +1145,16 @@ const AgentPage = () => {
           <AgentChat
             centerSurface={historyRecordsCenter}
             conversationBootstrap={conversationBootstrap}
-            pane={pane}
+            pane={
+              switcher ? (
+                <div className="flex h-full min-h-0 flex-col">
+                  {switcher}
+                  <div className="min-h-0 flex-1">{pane}</div>
+                </div>
+              ) : (
+                pane
+              )
+            }
             paneOpen={shellPaneOpen}
             panePosition="left"
             onPaneCollapse={() => setShellPaneOpenManually(false)}

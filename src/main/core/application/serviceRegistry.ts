@@ -102,6 +102,7 @@ import { ProxyService } from '@main/services/proxy/ProxyService'
 import { PythonService } from '@main/services/PythonService'
 import { QuickAssistantService } from '@main/services/QuickAssistantService'
 import { AttachmentPresenceService, OfficialRelayAccessService, RemoteAccessService } from '@main/services/remoteAccess'
+import { RemoteDesktopClientService } from '@main/services/remoteClient/RemoteDesktopClientService'
 import { RuntimeQuitConfirmationService } from '@main/services/RuntimeQuitConfirmationService'
 import { SandboxService } from '@main/services/SandboxService'
 import { ScreenshotOverlayService } from '@main/services/screenshot'
@@ -146,6 +147,7 @@ export const services = {
   ComputerUseService,
   AutomationReplService,
   RemoteAccessService,
+  RemoteDesktopClientService,
   MainNetworkDevtoolsService,
   WindowManager,
   UtilityProcessManager,

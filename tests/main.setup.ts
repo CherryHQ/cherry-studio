@@ -132,6 +132,13 @@ vi.mock('electron', async () => {
       removeListener: vi.fn(),
       removeAllListeners: vi.fn()
     },
+    safeStorage: {
+      isEncryptionAvailable: vi.fn(() => false),
+      isAsyncEncryptionAvailable: vi.fn(async () => false),
+      getSelectedStorageBackend: vi.fn(),
+      encryptStringAsync: vi.fn(),
+      decryptStringAsync: vi.fn()
+    },
     powerMonitor: {
       on: vi.fn(),
       removeListener: vi.fn()
