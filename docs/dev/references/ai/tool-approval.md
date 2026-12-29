@@ -501,7 +501,7 @@ server settings.
 
 ### MCP approval contract
 
-[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main checks the same live registration, mount, session workspace and tool switches before dispatch, including after approval. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
+[Official plugin tools](../plugin/README.md#mount-a-plugins-mcp-tools) require a mount on the calling Agent. Main rechecks the registration, mount, session, tool name, arguments and switches after approval and before dispatch. Only a request for roots needs a worktree. Skill reads and event watches retain the selected server’s identity across their own approval prompts. Removing and reselecting a server invalidates outstanding approvals. A plugin's own read-only annotation cannot grant automatic approval.
 
 Pi and [Claude Code subagents](https://code.claude.com/docs/en/sub-agents#available-tools) inherit their Agent's mounts and tool restrictions by default, just as they do for other MCP servers. Each call needs its own approval decision. In Claude Code, `PreToolUse` covers automatic approvals and `canUseTool` handles requests that need confirmation. The bridge consumes a matching, single-use grant before dispatch.
 

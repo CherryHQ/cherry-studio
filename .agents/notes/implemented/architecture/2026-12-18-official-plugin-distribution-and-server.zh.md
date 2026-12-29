@@ -169,34 +169,25 @@ Calls
 
 ### MCP 能力贡献
 
-官方包仍拒绝托管 MCP 声明。[按智能体挂载的决策](./2026-12-29-official-plugin-hosted-mcp.md)涵盖运行时注册和 Tools。GitHub 注册 `review`，提供只读 PR 查询。其他包格式的独立服务保留已有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
+官方包在代码中注册各个服务。[挂载决策](./2026-12-29-official-plugin-hosted-mcp.md)规定激活与智能体访问规则。[标准 Server 决策](./2026-12-30-official-plugin-mcp-server.md)规定协商、公共业务类型与投递规则。GitHub 注册 `review`，提供只读 PR 查询。其他包格式保留现有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
 
-宿主按需创建和关闭连接，无需开放公共监听。拒绝重复的组件键。共享服务不能保存可变的当前会话。安装服务不会自动为任何智能体挂载。
-
-下图和表格记录后续设想。官方包目前只支持通过智能体桥调用 Tools，资源、提示词、应用、任务和事件仍待实现。
+宿主按需建立和关闭连接，不监听公共端口。拒绝重复的组件键。共享服务不得保存可变的当前会话。安装服务不会自动为智能体挂载。
 
 ```text
-PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
-                                         |                          ^
-                                  commit draft                      |
-                                         |                  scoped tool call
-                              notify -> re-read                     |
-                                         |                          |
-                                      PR page           Agent bridge / MCP App
+PR page -> plugin RPC -> GitHub domain service <- review tool
+                                                     ^
+verified activation -> registered factory -> one server per connection
+                                                     |
+              +----------------------+---------------+-----------------+
+      Tools, Resources, Prompts    Skills          Tasks             Events
+             Agent bridge      verified reads  job coordinator  approved watches
 ```
 
-| 能力 | 执行与降级 |
-| --- | --- |
-| Tools、Resources、Prompts | 逐连接协商。通过[智能体桥](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)让每个操作只有一个模型可见入口，支持读取 PR、限定范围的差异资源和按需模板。分别核验用户、模型和 App 调用范围。能力缺失不得自动扩权。 |
-| [Apps](../feature/2026-11-24-desktop-mcp-apps.md) | 隔离 HTML 绑定已记录调用、对话、服务身份与声明资源。限制 App 专用操作及网络来源。重开只读取 UI，不重复写入。停用后保留普通摘要。原生页面与 App 编辑同一份草稿。 |
-| [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) | 长扫描跟踪任务句柄，短暂等待或转入后台，处理输入、到期、取消与唤醒。只保存句柄无法恢复内存服务端任务。仅重新连接可验证的执行。首版返回 `reviewId`，用只读 `open_review` 打开 App。异步直接展示 App 需持久保存调用来源。 |
-| [Events](../feature/2026-12-16-mcp-events-agent-native.md) | 只发布选定事实，定义筛选与载荷 Schema、账号范围和稳定事件 ID。通过流或轮询提供一次性、限时及常驻订阅。去重、记录检查点、限流并将载荷视为不可信。桌面投递无需 webhook。身份变化时暂停。 |
+服务分别声明支持的能力。只有需要工作区的处理器才请求根目录。[智能体桥接层](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)提供已发布的资源和提示词。技能需要资源能力，读取文件前校验清单。[任务](../feature/2026-12-16-mcp-tasks-agent-native.md)通过原连接处理输入、过期、取消和唤醒。[事件](../feature/2026-12-16-mcp-events-agent-native.md)使用经审批的流或轮询，记录检查点、去重并限流。无需公共端口、Webhook 或向其他客户端授权。
 
-MCP 任务跟踪已提交的操作，事件报告随后可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业调度或跟踪工作。通过标识关联，避免重复调度同一操作。插件停用关闭 App 交互并停止新投递。区分远端继续、已确认取消和结果未知。不能因断连而重发写入。
+MCP 任务跟踪已提交的操作。事件报告未来可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业负责调度或监控。关联各自的标识，避免重复提交同一操作。停用插件会阻止新投递。区分远端仍在执行、已确认取消和结果未知。连接关闭后不能直接重提写入。
 
-早期设想把类型化提供方绑定到清单生成的组件引用，以便宿主拒绝清单外的工厂。这条路径没有落地。新提案将工厂绑定到已验证的激活代次，仍为每条连接创建一个服务实例，共用 GitHub 领域服务。
-
-[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)、[Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) 和 [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) 协议细节由适配器处理。缺少扩展时保留普通工具输出或报告不支持的操作。禁止自动开放公共端口、远端回调或向其他桌面客户端授权。
+[Apps](../feature/2026-11-24-desktop-mcp-apps.md)留待独立接入。隔离的 HTML 需绑定已记录的调用、对话、服务和声明的资源。限制 App 专用操作和网络来源。重新打开评审时应读取同一份草稿，不重复写入。停用后保留纯文本摘要。初期使用 `reviewId` 和只读的 `open_review`。直接绑定异步 App 需要持久的调用来源记录。
 
 ### 合并、总结和归档
 

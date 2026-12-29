@@ -46,7 +46,7 @@ Both runtimes use the same three tools. Pi exposes the builtin skills server dir
 
 Manifest admission checks names, roots, containment, uniqueness, at most 512 files including `SKILL.md`, and a total of 16 MiB. Before fetching a file, the tool checks its root and membership in the current manifest. Responses must contain exactly the requested resource, with the declared byte length and SHA-256. Entry-file YAML must equal all advertised frontmatter fields, including unknown ones. Reads always use the selected originating MCP connection, never a direct HTTP or filesystem fetch.
 
-Verification is scoped to one call. Separate reads can return different valid versions; discovery or another read does not cancel earlier calls or retract earlier text. Ordinary request cancellation and selected-server checks remain in force. There is no generic-resource interceptor.
+Verification is scoped to one call. Separate reads can return different valid versions; discovery or another read does not cancel earlier calls or retract earlier text. Ordinary request cancellation and selected-server checks remain in force. For [official plugins](../plugin/README.md#mount-a-plugins-mcp-tools), discovery and reads require a live Agent mount. Settings without that scope cannot list hosted Skills. The Agent bridge excludes Skill URIs and advertised Skill roots from ordinary resource reads. Only a validated Skill request can read a listed attachment.
 
 ## Permissions and limitations
 

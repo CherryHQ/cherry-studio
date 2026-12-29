@@ -86,6 +86,8 @@ Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcp
 
 Enable GitHub and Git, sign in with `gh` and select `cherry.github / review` for one Agent. It and its subagents can [read a PR by number](../../../../plugins/github/src/server/reviewMcp.ts) in that workspace with the page closed. [Registration](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server) grants no mount. See [approval rules](../ai/tool-approval.md#mcp-approval-contract).
 
+One connection serves Tools, Events, Skills, Tasks, Resources and Prompts. Main verifies the Agent’s mount for delivery, Skill selection, prompt insertion and bounded resource previews. Handlers request roots only when needed. [Shared MCP types](../../../../packages/protocol/src/domain/mcp.ts) describe catalogs and ownership without credentials.
+
 ### Interactive plugin slots
 
 For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/build.mjs) bundles TSX, React, its matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Cherry draws business buttons from the document and requires matching IDs, labels and `actionRef` values.
