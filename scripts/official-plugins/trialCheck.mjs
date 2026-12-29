@@ -612,9 +612,11 @@ async function gitControls({ api, data, open }, sessionId) {
         GIT_CONFIG_NOSYSTEM: '1'
       }
     }).trim()
+  const { generation } = await gitState(api)
   const changes = async (method, input) => {
     const result = await api('plugin.rpc.call', {
       pluginId: 'cherry.git',
+      generation,
       path: ['changes', method],
       input: { workspacePath, ...input }
     })

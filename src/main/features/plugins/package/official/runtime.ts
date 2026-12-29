@@ -49,7 +49,7 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
   }
   const access = officialAccess(pluginId, extension.hostAccess)
   let workers: SurfaceWorkers | undefined
-  if (extension.workers && pkg.approval?.worker && access.allows('ui.worker')) {
+  if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
     for (const slot of ['summary', 'header'] as const) {
       const worker = extension.workers[slot]

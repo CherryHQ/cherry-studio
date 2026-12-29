@@ -112,7 +112,11 @@ export interface VerifiedPackage extends OfficialPayload {
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
-  private session: { stop: AbortController; refreshing?: Promise<Release[]>; approvals?: ExecutionApprovals } = {
+  private session: {
+    stop: AbortController
+    refreshing?: Promise<Release[]>
+    approvals?: ExecutionApprovals & { expiresAt: number }
+  } = {
     stop: new AbortController()
   }
   constructor(
@@ -123,6 +127,15 @@ export class OfficialPluginClient {
 
   get signal() {
     return this.session.stop.signal
+  }
+
+  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
+    const { approvals } = this.session
+    if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
+    const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
+    return approvals.entries.some(
+      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
+    )
   }
 
   close() {
@@ -174,7 +187,7 @@ export class OfficialPluginClient {
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
       lifetime.throwIfAborted()
-      this.session.approvals = approvals ?? undefined
+      this.session.approvals = approvals ? { ...approvals, expiresAt: catalog.expiresAt } : undefined
       return catalog.releases.filter(
         (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
       )

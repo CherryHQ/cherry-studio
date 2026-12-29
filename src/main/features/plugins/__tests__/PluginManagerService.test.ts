@@ -203,7 +203,9 @@ describe('PluginManagerService (SQLite integration)', () => {
 
             return undefined
           },
-          set: vi.fn()
+          set: (key: string, value: Record<string, string[]>) => {
+            if (key === 'plugin.official.denied_access') deniedAccess = value
+          }
         }
       }
       return container.get(name)
@@ -523,9 +525,35 @@ describe('PluginManagerService (SQLite integration)', () => {
           workers: { protocol: 1, digest: preview.digest, summary: { id: 'list', source: worker } }
         })
         expect(reading.viewProps?.summary).toEqual({ items: [42] })
+        const setAccess = (allowed: boolean, key = 'ui.worker') =>
+          pluginHandlers['plugin.official.set_access'](
+            { pluginId: id, version: preview.version, digest: preview.digest, key, allowed },
+            { senderId: 'first' }
+          )
+        await expect(setAccess(true, 'workspace.register')).rejects.toThrow('declared')
+        await setAccess(false)
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
+        expect(broadcastSpy).toHaveBeenCalledWith('plugin.surface.reset', {
+          pluginId: id,
+          generation,
+          documentsOnly: true
+        })
+        await setAccess(true)
+        expect(await manager.readUiManifest(id)).toHaveProperty('workers.summary')
+        await approve(1, [])
+        await manager.refreshOfficialCatalog()
+        expect(await manager.readUiManifest(id)).not.toHaveProperty('workers.summary')
       } else {
         expect(manifest).not.toHaveProperty('workers.summary')
         expect(reading.viewProps).toBeUndefined()
+        if (!approval) {
+          await approve(1, [grant])
+          await manager.refreshOfficialCatalog()
+          expect(await manager.readUiManifest(id)).toMatchObject({
+            generation,
+            workers: { summary: { id: 'list', source: worker } }
+          })
+        }
       }
       await manager.setEnabled(id, false)
       expect(await manager.readUiManifest(id)).toBeNull()
@@ -969,6 +997,185 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
     return { ...fixture, root, file, update, restart }
   }
+
+  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer) {
+    const fixture = await officialFixture({
+      server: (version) => `
+        import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'${version}', setup(ctx) {
+          ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
+        } })
+      `
+    })
+    const { client, id, approve, releases } = fixture
+    const entries = releases.map(({ pluginId, version, integrity }) => ({
+      pluginId,
+      version,
+      integrity,
+      worker: false,
+      live: true
+    }))
+    await approve(1, entries)
+    manager.configureOfficialPlugins(client(), prepare)
+    await manager.refreshOfficialCatalog()
+    const first = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(first.previewId, 'first', first.capabilityDigest)
+    await manager.setEnabled(id, true)
+    const base = { version: first.version, digest: first.digest }
+    const preview = (version = '1.1.0', expected = base) =>
+      manager.previewOfficialInstall(id, version, 'first', { base: expected })
+    const confirm = (item: Awaited<ReturnType<typeof preview>>) =>
+      manager.confirmOfficialInstall(item.previewId, 'first', item.capabilityDigest, false)
+    const retry = () =>
+      pluginHandlers['plugin.official.retry_update']({ pluginId: id, version: '1.1.0', base }, { senderId: 'second' })
+    return { ...fixture, entries, preview, confirm, retry }
+  }
+
+  it('waits for a managed operation, rechecks on retry and retires each previous generation before publication', async () => {
+    const { id, preview, confirm, retry } = await liveUpdate()
+    const call = (generation: number) =>
+      pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, generation, path: ['release'], input: undefined },
+        { senderId: 'first' }
+      )
+    expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    const update = await preview()
+    expect(update.update?.timing).toBe('live')
+    const running = Promise.withResolvers<void>()
+    const task = registry.runPluginOperation(id, async ({ signal }) => {
+      await running.promise
+      signal.throwIfAborted()
+    })
+    try {
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
+      expect((await manager.getCatalogItem(id))?.official?.pending).toMatchObject({ version: '1.1.0', timing: 'busy' })
+      expect(await call(1)).toEqual({ ok: true, data: '1.0.0' })
+    } finally {
+      running.resolve()
+      await task
+    }
+    expect(await retry()).toMatchObject({ version: '1.1.0', runtimeState: 'active', generation: 2 })
+    expect(await call(1)).toMatchObject({ ok: false, error: { outcome: 'not-dispatched' } })
+    expect(await call(2)).toEqual({ ok: true, data: '1.1.0' })
+    await expect(retry()).rejects.toThrow()
+    const third = await preview('1.2.0', { version: update.version, digest: update.digest })
+    expect(await confirm(third)).toMatchObject({ version: '1.2.0', runtimeState: 'active', generation: 3 })
+    expect(await call(2)).toMatchObject({ ok: false })
+    expect(await call(3)).toEqual({ ok: true, data: '1.2.0' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it.each([0, 1])(
+    'requires signed live approval of both archives even after disable and re-enable (missing %i)',
+    async (index) => {
+      const { id, approve, entries, preview, confirm } = await liveUpdate()
+      const update = await preview()
+      await approve(
+        1,
+        entries.filter((_, i) => i !== index)
+      )
+      await manager.refreshOfficialCatalog()
+      expect(await confirm(update)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('restart')
+      await manager.setEnabled(id, false)
+      expect(await manager.setEnabled(id, true)).toMatchObject({ version: '1.0.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await manager.setEnabled(id, false)
+    }
+  )
+
+  it('admits an approved disabled update on its first explicit enable in the same process', async () => {
+    const { id, update } = await approvedUpdate(false)
+    expect(await manager.setEnabled(id, true)).toMatchObject({ version: update.version, runtimeState: 'active' })
+    expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    await manager.setEnabled(id, false)
+  })
+
+  it('closes dispatch on failed live cleanup, preserving the approval for a clean process', async () => {
+    const dispose = vi.fn(async () => {}).mockRejectedValueOnce(new Error('cleanup failed'))
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose, switchState: () => 'live' as const }))
+    const { id, preview, confirm } = await liveUpdate(prepare)
+    await expect(confirm(await preview())).rejects.toThrow('cleanup failed')
+    expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    await manager.setEnabled(id, false)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(prepare).toHaveBeenCalledOnce()
+  })
+
+  it('uses the updated server RPC only after a clean restart without approval for live replacement', async () => {
+    const { id, approve, preview, confirm, client } = await liveUpdate()
+    await approve(1, [])
+    await manager.refreshOfficialCatalog()
+    const before = await preview()
+    expect(before.update?.timing).toBe('restart')
+    await confirm(before)
+    const read = async () => {
+      const { generation } = registry.getRuntime(id)
+      return pluginHandlers['plugin.rpc.call'](
+        { pluginId: id, path: ['release'], generation, input: undefined },
+        { senderId: 'first' }
+      )
+    }
+    expect(await read()).toMatchObject({ ok: true, data: '1.0.0' })
+    await manager._doStop()
+    BaseService.resetInstances()
+    manager = new PluginManagerService()
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager._doInit()
+    try {
+      expect(await read()).toMatchObject({ ok: true, data: '1.1.0' })
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('never publishes a candidate that failed the installation commit or retries it in the same process', async () => {
+    const publish = vi.fn()
+    const { id, preview, confirm } = await liveUpdate(async (pkg) => ({
+      publish: () => publish(pkg.release.version),
+      dispose: async () => {},
+      switchState: () => 'live'
+    }))
+    const candidate = await preview()
+    vi.spyOn(pluginInstallationService, 'upsertTx').mockImplementationOnce(() => {
+      throw new Error('database full')
+    })
+    await expect(confirm(candidate)).rejects.toThrow('database full')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+    expect(await manager.getCatalogItem(id)).toMatchObject({ runtimeState: 'faulted', version: '1.0.0' })
+    expect(publish.mock.calls).toEqual([['1.0.0']])
+  })
+
+  it('fences a slow live drain, leaving the committed version and one pending approval', async () => {
+    const slow = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const dispose = vi.fn(() => {
+      started.resolve()
+      return slow.promise
+    })
+    const { id, preview, confirm } = await liveUpdate(async () => ({
+      publish: vi.fn(),
+      dispose,
+      switchState: () => 'live'
+    }))
+    const update = await preview()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const failed = expect(confirm(update)).rejects.toThrow(/timed out/)
+      await started.promise
+      await vi.advanceTimersByTimeAsync(10_001)
+      await failed
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).rejects.toThrow(/restart/i)
+      expect(dispose).toHaveBeenCalledOnce()
+    } finally {
+      slow.resolve()
+      vi.useRealTimers()
+    }
+  })
 
   it('prepares one candidate on restart and publishes only after the row switches, then drains on revocation', async () => {
     const { restart, id, root, preview, update, publish, releases } = await approvedUpdate()

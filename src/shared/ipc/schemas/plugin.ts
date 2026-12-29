@@ -86,8 +86,17 @@ export const pluginDiagnosticSchema = z.object({
   path: z.string().optional()
 })
 
+const updateTiming = z.enum(['disabled', 'restart', 'live', 'busy'])
 export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   source: z.enum(['builtin', 'remote', 'local', 'archive']),
+  official: z
+    .strictObject({
+      digest: officialPackageDigestSchema,
+      hostAccess: z.array(z.string()),
+      denied: z.array(z.string()),
+      pending: z.strictObject({ version: z.string(), timing: updateTiming.or(z.literal('expired')) }).optional()
+    })
+    .optional(),
   sourceUrl: z.string().nullable().optional(),
   manifestSource: z.string().optional(),
   display: pluginDisplayMetadataSchema,
@@ -147,7 +156,7 @@ const officialPreview = officialConsent.extend({
       base: officialBase,
       added: z.array(z.string()),
       removed: z.array(z.string()),
-      timing: z.enum(['disabled', 'restart', 'live', 'busy'])
+      timing: updateTiming
     })
     .optional()
 })
@@ -222,6 +231,7 @@ export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
       .object({
+        generation: z.int().positive().optional(),
         pluginId: z.string().min(1).max(128),
         path: z.array(z.string().min(1).max(128)).min(1).max(16),
         input: z.unknown(),
@@ -332,6 +342,18 @@ export const pluginRequestSchemas = {
     input: officialTarget.extend({ base: officialBase }),
     output: officialPreview
   }),
+  'plugin.official.set_access': defineRoute({
+    input: officialBase.extend({
+      pluginId: officialTarget.shape.pluginId,
+      key: z.string().min(1).max(128),
+      allowed: z.boolean()
+    }),
+    output: z.void()
+  }),
+  'plugin.official.retry_update': defineRoute({
+    input: officialTarget.extend({ base: officialBase }),
+    output: pluginDescriptorSummarySchema
+  }),
   'plugin.official.confirm_update': defineRoute({
     input: officialConsent.extend({ acceptAdditionalAccess: z.boolean() }),
     output: pluginDescriptorSummarySchema
@@ -410,7 +432,7 @@ export type PluginEventSchemas = {
   'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
-  'plugin.surface.reset': { pluginId: string; generation: number }
+  'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent
