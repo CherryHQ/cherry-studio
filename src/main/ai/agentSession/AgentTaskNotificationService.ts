@@ -240,6 +240,7 @@ export class AgentTaskNotificationService extends BaseService {
         .readText(ref, from, 64 * 1024)
         .output
         // strip ANSI escape sequences
+        // oxlint-disable-next-line no-control-regex -- ESC (0x1b) starts every ANSI escape sequence.
         .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
         .replace(/\r/g, '')
       const lines = raw
