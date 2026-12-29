@@ -106,8 +106,7 @@ export function ErrorNotice({
             stop(event)
             onDismiss()
           }}
-          aria-label={t('common.close')}
-          title={t('common.close')}>
+          aria-label={t('common.close')}>
           <X size={14} />
         </button>
       ) : null}

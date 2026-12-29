@@ -98,7 +98,7 @@ it('checks an npm tarball and publishes a catalog that the host can renew and re
       platform: 'darwin-arm64',
       channel: 'stable',
       cherry: '2.3.0',
-      sdk: '1.3.0'
+      sdk: '1.0.0'
     }
   } as const
   expect((await verifyOfficialRelease(input)).integrity).toBe(archive.integrity)
