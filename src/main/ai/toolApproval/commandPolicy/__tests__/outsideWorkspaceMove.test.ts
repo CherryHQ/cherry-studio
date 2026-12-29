@@ -143,6 +143,34 @@ describe('outside-workspace-move', () => {
       ]
     ],
     [
+      'a directory change that may follow a symlink or not happen as written',
+      [
+        'cd escape && cd -P .. && mv a.txt b.txt',
+        'cd -P escape/.. && mv a.txt b.txt',
+        'set -P; cd escape; cd ..; mv a.txt b.txt',
+        'pushd -n sub; mv ../a.txt b.txt',
+        'cd -e sub; mv ../a.txt b.txt'
+      ]
+    ],
+    [
+      'an edited value that may be empty or a dot segment',
+      [
+        'f=a; mv a.txt "${f%a}../b.txt"',
+        'f=a; mv a.txt "${f#a}../b.txt"',
+        'f=a; mv a.txt "${f:1}../b.txt"',
+        'f=a; mv a.txt "${f/a/}../b.txt"',
+        'f=a; mv a.txt ".${f%a}./b.txt"',
+        'f=a; mv a.txt "${f/a/..}/b.txt"',
+        'f=a; mv a.txt "${f:+..}/b.txt"',
+        'f=...x; mv a.txt "${f%.x}/b.txt"',
+        'mv a.txt "$(basename \'\')../b.txt"',
+        'mv a.txt "$(basename "$PWD/..")/b.txt"',
+        'mv a.txt "$(basename /)tmp/b.txt"',
+        'mv a.txt {,x}../b.txt',
+        'mv ..*/Downloads/a.txt sub/'
+      ]
+    ],
+    [
       'paths held in variables or options',
       [
         'D="$HOME/Downloads"; mv "$D/a.txt" sub/',
@@ -208,7 +236,10 @@ describe('outside-workspace-move', () => {
     'Set-Location ../Downloads; Move-Item a.txt b.txt',
     'cd ..; Rename-Item Downloads other',
     'Get-ChildItem ../Downloads | Move-Item -Destination sub',
-    'Move-Item escape/a.txt sub'
+    'Move-Item escape/a.txt sub',
+    'Move-Item -Path:../Downloads/a.txt -Destination:sub',
+    'Move-Item a.txt -Destination:..\\Downloads',
+    'Set-Location -Path:..; Move-Item a.txt b.txt'
   ])('asks in PowerShell: %s', async (command) => {
     expect(await ruleIds(command, 'powershell')).toContain('outside-workspace-move')
   })
@@ -244,6 +275,13 @@ describe('outside-workspace-move', () => {
     ['ls && (cd sub; mv ../a.txt .)'],
     ['cd sub && \\\n mv ../a.txt .'],
     ['cd sub && mv x.txt y.txt && cd - && mv a.txt b.txt'],
+    ['cd -P sub && mv ../a.txt .'],
+    ['cd inner && mv ../deep/y.txt z.txt'],
+    ['for f in *.txt; do mv "$f" "new_${f#old_}"; done'],
+    ['for f in *.txt; do mv "$f" "${f// /_}.md"; done'],
+    ['mv sub/*.{txt,md} nested/'],
+    ['mv file_{1..3}.txt sub/'],
+    ['Move-Item -Path:a.txt -Destination:sub', 'powershell'],
     ['mv a.txt sub/; cd sub; mv a.txt b.txt'],
     ['if [ -f a.txt ]; then mv a.txt b.txt; else mv x.txt b.txt; fi'],
     ['cd "WS/sub" && mv x.txt y.txt'],
@@ -302,6 +340,15 @@ describe('outside-workspace-move', () => {
     expect(await ruleIds('mv a.txt b.txt', 'bash', { cwd: path.join(home, 'Downloads') })).toContain(
       'outside-workspace-move'
     )
+  })
+
+  it('follows the name the shell may know its directory by', async () => {
+    const alias = path.join(home, 'Downloads', 'alias')
+    directoryLink(workspace, alias)
+    const name = path.basename(workspace)
+    expect((await check('mv a.txt b.txt', 'bash', { cwd: alias })).effect).toBe('allow')
+    expect((await check(`cd ../${name}; mv a.txt b.txt`, 'bash', { cwd: alias })).effect).toBe('ask')
+    rmSync(alias)
   })
 
   // Catches a cached "allow" outliving the directory it was computed for.

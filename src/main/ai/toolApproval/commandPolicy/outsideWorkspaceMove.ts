@@ -28,8 +28,13 @@ export interface MoveScope {
   workspacePath?: string
 }
 
-/** Stands for text without a path separator that is only known at run time, such as a glob match. */
+/**
+ * Stands for text only known at run time, such as a glob match. It holds no path separator, and where it
+ * starts a name it is neither empty nor a dot segment.
+ */
 const ANY = '\uE000'
+/** Every kind of text without a path separator. */
+const ANY_TEXT = ['', '.', '..', ANY]
 const MAX_VALUES = 1024
 const MAX_VARIABLE_DEPTH = 8
 const MAX_PATH_STEPS = 20_000
@@ -68,7 +73,7 @@ const isIn = (use: Placed, block: CommandBlock) =>
 /** The blocks entered since the innermost subshell, which keeps its own directory. */
 const localBlocks = ({ blocks = [] }: Placed) => blocks.slice(blocks.findLastIndex(isBlock(SUBSHELLS)) + 1)
 const contains = (outer: CommandRange, inner: CommandRange) => outer.start <= inner.start && inner.end <= outer.end
-const hasGlob = (text: string) => /[*?[]/.test(text)
+const replaceGlobs = (text: string) => text.replace(/[*?]|\[[^\]/]*\]/g, ANY)
 
 function union(left: Texts, right: Texts): Texts {
   return left && right && [...new Set([...left, ...right])]
@@ -124,10 +129,10 @@ async function staysInside(absolute: string, root: string, budget: { steps: numb
         continue
       }
       if (component.includes(ANY)) {
-        // Older shells also match `..` with a leading-dot pattern.
-        if (component.startsWith(`.${ANY}`)) return false
         const rest = components.slice(index + 1)
         const literals = component.toLowerCase().split(ANY)
+        // Older shells also match `..` with a leading-dot pattern.
+        if (component.startsWith('.') && matchesInOrder('..', literals)) return false
         const entries = await readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) =>
           error.code === 'ENOENT' ? [] : undefined
         )
@@ -210,7 +215,7 @@ function expandBash(raw: string, lookup: (name: string) => Texts): Texts {
       if (!quoted) {
         // Unquoted values are split into words and matched as patterns.
         if (values.some((value) => /\s/.test(value))) return undefined
-        values = values.map((value) => (hasGlob(value) ? value.replace(/[*?]|\[[^\]/]*\]/g, ANY) : value))
+        values = values.map(replaceGlobs)
       }
       if (!append(values)) return undefined
       index += expansion.length
@@ -220,12 +225,11 @@ function expandBash(raw: string, lookup: (name: string) => Texts): Texts {
     } else if (!quoted && char === '{') {
       const body = /^\{([^{}/\\'"$`]*)\}/.exec(rest)?.[1]
       if (body === undefined) return undefined
-      const alternatives = body.split(',')
-      const expands = alternatives.length > 1 || body.includes('..')
-      const next = raw[index + body.length + 2]
-      if (expands && alternatives.some((part) => /^\.{1,2}$/.test(part) || (part === '' && next === '/')))
-        return undefined
-      append([expands ? ANY : `{${body}}`])
+      if (body.includes(',')) {
+        if (!append(body.split(',').map(replaceGlobs))) return undefined
+      } else if (/^(?:-?\d+\.\.-?\d+|[a-z]\.\.[a-z]|[A-Z]\.\.[A-Z])(?:\.\.-?\d+)?$/.test(body)) append([ANY])
+      else if (body.includes('..')) return undefined
+      else append([`{${body}}`])
       index += body.length + 2
     } else if (!quoted && '()<>|&;'.includes(char)) {
       return undefined
@@ -254,22 +258,42 @@ function expandBashExpression(
   }
   const arithmetic = /^\$\(\([^()`]*\)\)/.exec(text)
   if (arithmetic) return { values: [ANY], length: arithmetic[0].length }
-  // The remaining forms may produce an empty string, which would turn `${x%y}/z` into `/z`.
-  const fragment = (match: RegExpExecArray, values: Texts) =>
-    values && text[match[0].length] !== '/' ? { values, length: match[0].length } : undefined
-  const basename = /^\$\(\s*basename\s[^()`;|&<>\n]*\)/.exec(text)
-  if (basename) return fragment(basename, [ANY])
-  const edited =
-    /^\$\{(\w+)(?:(%%?[^{}*?[/$`]*)|(##\*\/)|[%#][^{}]*|\/[/#%]?[^/{}]*(?:\/[^/{}$`]*)?|\^\^?|,,?|:\d[\d:]*)\}/.exec(
+  const basename =
+    /^\$\(\s*basename\s+(?:--\s+)?("[^"()`]*"|'[^'()]*'|[^\s"'()`;|&<>-][^\s"'()`;|&<>]*)(\s+[^()`;|&<>\n]*)?\)/.exec(
       text
     )
-  if (!edited || edited[0].includes('..')) return undefined
-  const [, name, suffix, base] = edited
-  const values = lookup(name)?.map((value) => {
-    if (base || !value.includes('/')) return ANY
-    return suffix ? value.slice(0, value.lastIndexOf('/') + 1) + ANY : undefined
-  })
-  return values?.every((value) => value !== undefined) ? fragment(edited, [...new Set(values)]) : undefined
+  if (basename) {
+    const values = expandBash(basename[1], lookup)?.map((value) => path.posix.basename(value) || value.slice(0, 1))
+    const suffix = basename[2]?.trim() ?? ''
+    if (!values || suffix.startsWith('-')) return undefined
+    return { values: suffix ? [...values, ...ANY_TEXT] : values, length: basename[0].length }
+  }
+  const edited = /^\$\{(\w+)([%/^,#][^{}]*|:\d[\d:]*)\}/.exec(text)
+  const edits = edited && lookup(edited[1])?.map((value) => editValue(value, edited[2]))
+  if (!edited || !edits?.every((values) => values !== undefined)) return undefined
+  return { values: [...new Set(edits.flat())], length: edited[0].length }
+}
+
+const baseName = (value: string) => value.slice(value.lastIndexOf('/') + 1)
+
+/** What `${name<operation>}` can produce from `value`; undefined when it could lead anywhere. */
+function editValue(value: string, operation: string): string[] | undefined {
+  const base = baseName(value)
+  const directory = value.slice(0, value.length - base.length)
+  if (operation === '##*/') return [base]
+  // Only removing a literal suffix is certain to leave the directory part alone.
+  if (directory && !/^%[^*?[/$`]*$/.test(operation)) return undefined
+  // These cannot turn an ordinary name into a dot segment, though a removed suffix may be all of it.
+  if (base && !base.startsWith('.')) {
+    if (operation.startsWith('%')) return [directory, directory + ANY]
+    if (/^(?:\^\^?|,,?)$/.test(operation)) return [ANY]
+    const replacement = /^\/[/#%]?[^/]+\/([\w .-]+)$/.exec(operation)?.[1]
+    if (replacement && /[^.]/.test(replacement)) return [value, ANY + replacement + ANY]
+  }
+  // Substitutions may also insert a separator.
+  return /^\/|[$`]/.test(operation) && !/^\/[/#%]?[^/$`]*\/?$/.test(operation)
+    ? undefined
+    : ANY_TEXT.map((text) => directory + text)
 }
 
 /** Expand a PowerShell argument; its cmdlets resolve `~` and wildcards even inside quotes. */
@@ -353,11 +377,13 @@ export async function findOutsideWorkspaceMove(
   const { dialect } = firstMove.node
   const variables = analysis.variables?.filter(({ range }) => range.source === 0) ?? []
   const directoryChanges = commands.filter((command) => CHANGE_DIRECTORY.has(nameOf(command)))
-  const states = new Map<string, ShellState>([['', { directories: [start], succeeds: true, end: 0 }]])
+  // The shell may know its directory by a name that goes through a symlink.
+  const initial = [...new Set([start, path.resolve(cwd!)])]
+  const states = new Map<string, ShellState>([['', { directories: initial, succeeds: true, end: 0 }]])
   // These variables redirect `cd` itself.
   const redirectsChanges = /\b(?:CDPATH|OLDPWD)\b/.test(source)
   const budget = { steps: MAX_PATH_STEPS }
-  let visited: Texts = [start]
+  let visited: Texts = initial
   // Once files moved, a directory that exists now may be gone by the time `cd` runs.
   let relocated = false
 
@@ -411,7 +437,9 @@ export async function findOutsideWorkspaceMove(
     for (const text of texts ?? ['']) {
       const target = toHostPath(text, dialect)
       if (!target) return true
-      const bases = path.isAbsolute(target) ? [''] : directories?.map((directory) => directory + path.sep)
+      const bases = path.isAbsolute(target)
+        ? ['']
+        : directories && (await Promise.all(directories.map(async (name) => (await physical(name)) + path.sep)))
       if (!bases) return true
       for (const base of bases) if (!(await staysInside(base + target, root, budget))) return true
     }
@@ -454,7 +482,7 @@ export async function findOutsideWorkspaceMove(
       const next =
         repeats || redirectsChanges || (!tookEffect && command.args.some(({ value }) => value === '-'))
           ? undefined
-          : changedDirectories(command, state.directories, visited, (word) => expand(word, node), dialect)
+          : await changedDirectories(command, state.directories, visited, (word) => expand(word, node), dialect)
       const previous = state.unchanged === 'unknown' ? undefined : union(state.directories, state.unchanged ?? [])
       state.unchanged = previous ?? 'unknown'
       state.succeeds = !relocated && (await allDirectories(next))
@@ -500,6 +528,8 @@ function operandTexts(
     const values = expand(word)
     texts.push(
       values?.flatMap((text) => {
+        // An empty operand names no file.
+        if (!text) return []
         if (nameOf(command) === 'rsync' && text.includes(':')) return ['']
         if (literal || powershell || !text.startsWith('-')) return [text]
         return /^(?:--[\w-]+=|-[a-zA-Z]*?t)(.+)$/s.exec(text)?.[1] ?? []
@@ -571,16 +601,26 @@ function isAlwaysSet(binding: CommandVariable, use: Placed, source: string): boo
   return !uncertain.length || (followsSuccess(binding, use) && !/[;|\n]/.test(between))
 }
 
-/** Directories after a `cd`-like command. Shells resolve its `..` by name, without following links. */
-function changedDirectories(
+/** The directory a name leads to, as the kernel sees it; the name itself while it does not exist. */
+const physical = (name: string) => realpath(name).catch(() => name)
+
+/**
+ * Directories after a `cd`-like command. Shells resolve its `..` by name or, depending on options and
+ * settings, by following links, so both readings count.
+ */
+async function changedDirectories(
   command: CommandSemantics,
   current: Texts,
   visited: Texts,
   expand: (word: CommandWord) => Texts,
   dialect: CommandDialect
-): Texts {
-  const targets = command.args.filter(({ value }) => value === '-' || value === '+' || !/^-./.test(value ?? ''))
+): Promise<Texts> {
   if (RESTORE_DIRECTORY.has(nameOf(command))) return visited
+  const isOption = ({ value }: CommandWord) => /^-./.test(value ?? '')
+  // Other options can keep the shell where it is or take a value of their own.
+  if (command.args.some((word) => isOption(word) && !/^-(?:-|[LP]+|(?:literal)?path|passthru)$/i.test(word.value!)))
+    return undefined
+  const targets = command.args.filter((word) => !isOption(word))
   // zsh and `cd` go home without a target; Bash swaps the top of the directory stack.
   if (!targets.length)
     return union([application.getPath('sys.home')], nameOf(command).startsWith('push') ? visited : [])
@@ -590,9 +630,9 @@ function changedDirectories(
   for (const text of expand(targets[0]) ?? ['']) {
     const target = toHostPath(text, dialect)
     if (!target) return undefined
-    if (path.isAbsolute(target)) next.push(path.resolve(target))
-    else if (current) next.push(...current.map((directory) => path.resolve(directory, target)))
-    else return undefined
+    const names = path.isAbsolute(target) ? [target] : current?.map((directory) => directory + path.sep + target)
+    if (!names) return undefined
+    for (const name of names) next.push(path.resolve(name), path.resolve(await physical(name)))
   }
   return [...new Set(next)]
 }
