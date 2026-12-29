@@ -49,7 +49,7 @@ const request = {
   version,
   channel: 'stable',
   platform: 'linux-x64',
-  sdk: '1.3.0',
+  sdk: '1.0.0',
   cherry: '2.3.0'
 } as const
 async function sign(text: string, key = catalog.privateKey) {
@@ -77,7 +77,7 @@ it('binds the package to its signed catalog and host engines before execution', 
   bytes[42] ^= 1
   await expect(verifyOfficialRelease({ ...input, bytes })).rejects.toThrow('integrity')
   await expect(verifyOfficialRelease({ ...input, bytes: bytes.subarray(1) })).rejects.toThrow('length')
-  for (const sdk of ['1.2.0', '2.0.0'])
+  for (const sdk of ['0.9.0', '2.0.0'])
     await expect(verifyOfficialRelease({ ...input, request: { ...request, sdk } })).rejects.toThrow('compatibility')
   for (const change of [
     { channel: 'preview' as const },

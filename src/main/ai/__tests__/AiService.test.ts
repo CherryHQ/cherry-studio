@@ -1303,6 +1303,20 @@ describe('AiService', () => {
     expect(mockApplicationGet).not.toHaveBeenCalled()
   })
 
+  it.each(['parts', 'content'])('checks only audio still present in the replayed %s', (field) => {
+    const messages = [
+      {
+        [field]: [
+          { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
+          { type: 'file', mediaType: 'audio/wav' }
+        ]
+      }
+    ]
+    expect(
+      resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
+    ).toMatchObject({ audio: true, audioMediaTypes: ['audio/wav'] })
+  })
+
   it('detects only native attachment shapes that the primary model preserves', () => {
     const primarySupport = { image: true, pdf: true, audio: false, video: true }
     const messages = [

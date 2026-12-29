@@ -115,7 +115,7 @@ it('builds a TSX server producer that links and runs without React or a compiler
     })
   ].flat()
   if (!('output' in bundle)) throw new Error('Expected a Vite bundle')
-  const linked = linkPluginEntry(bundle.output[0].code, 'server')
+  const linked = linkPluginEntry(bundle.output[0].code)
   const produce = instantiatePluginModule(linked, new Map(Object.entries(serverHostModules))) as (
     label: string
   ) => unknown

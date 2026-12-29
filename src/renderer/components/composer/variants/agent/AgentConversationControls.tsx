@@ -57,7 +57,6 @@ export interface AgentConversationControlsProps {
   selectWorkspaceLabel: string
   agentChanging?: boolean
   agentDisabled?: boolean
-  agentDisabledTooltip?: string
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
@@ -78,7 +77,6 @@ function AgentControl({
   selectAgentLabel,
   agentChanging,
   agentDisabled,
-  agentDisabledTooltip,
   shouldAutoSelectCreatedAgent,
   side,
   iconOnly = false,
@@ -92,7 +90,6 @@ function AgentControl({
   | 'selectAgentLabel'
   | 'agentChanging'
   | 'agentDisabled'
-  | 'agentDisabledTooltip'
   | 'shouldAutoSelectCreatedAgent'
   | 'side'
   | 'iconOnly'
@@ -116,7 +113,10 @@ function AgentControl({
     <Button
       variant="ghost"
       size="sm"
-      className={triggerClassName}
+      className={cn(
+        triggerClassName,
+        agentDisabled && 'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent'
+      )}
       disabled={isDisabled}
       onClick={
         agentTriggerMode === 'edit' && agent
@@ -147,17 +147,9 @@ function AgentControl({
   )
 
   if (agentTriggerMode !== 'selector') {
-    const editTriggerNode =
-      agentTriggerMode === 'edit' ? (
-        agentDisabled && agentDisabledTooltip ? (
-          <Tooltip content={agentDisabledTooltip}>{agentTrigger}</Tooltip>
-        ) : (
-          agentTrigger
-        )
-      ) : null
     return (
       <>
-        {editTriggerNode}
+        {agentTriggerMode === 'edit' ? agentTrigger : null}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -175,7 +167,7 @@ function AgentControl({
     )
   }
 
-  const selectorNode = (
+  return (
     <AgentSelector
       value={agent?.id ?? null}
       onChange={onAgentChange}
@@ -186,16 +178,6 @@ function AgentControl({
       onDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
       trigger={agentTrigger}
     />
-  )
-
-  return (
-    <>
-      {agentDisabled && agentDisabledTooltip ? (
-        <Tooltip content={agentDisabledTooltip}>{selectorNode}</Tooltip>
-      ) : (
-        selectorNode
-      )}
-    </>
   )
 }
 
