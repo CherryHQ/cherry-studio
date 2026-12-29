@@ -6,7 +6,7 @@ English | [中文](2026-12-29-single-cherry-assistant.zh.md)
 
 ## Problem
 
-Every profile starts with two built-in Agents, Cherry Assistant and Cherry Support. They share the same bundled skills and can both prepare a diagnostic report, so a new user meets two similar entries and has to guess which one to ask. Neither can be deleted in the UI. Some main-process paths also recreate a missing built-in Agent without telling the user, so exposing deletion alone would not make it last.
+Every profile starts with two built-in Agents, Cherry Assistant and Cherry Support. They share the same support and feedback skills and can both prepare a diagnostic report, so a new user meets two similar entries and has to guess which one to ask. Neither can be deleted in the UI. Some main-process paths also recreate a missing built-in Agent without telling the user, so exposing deletion alone would not make it last.
 
 The product direction is one Cherry Assistant that also handles feedback and troubleshooting. Users may delete it, and may add it back from the marketplace.
 
@@ -63,12 +63,12 @@ New users will have feedback conversations in a wider environment than Support p
 
 | Boundary | Cherry Support | Cherry Assistant |
 | --- | --- | --- |
-| Shell commands | Sandboxed where the runtime supports it, which excludes native Windows. Every call the sandbox does not cover asks. | No sandbox. Normal permission rules apply. |
+| Shell commands | Sandboxed where the runtime supports it, which excludes native Windows. Every call the sandbox does not cover asks, except in Full Access. | No sandbox. Normal permission rules apply. |
 | User-installed skills, workspace plugins | Ignored | Loaded |
 | Knowledge Bases | Only those bound to the Agent | All |
 | App tools | Five support tools | The default Assistant set, including creating and updating Agents. In channel sessions, the same five as Support |
 | Shell commands in channel turns | Always denied | New channels deny them by default, with the exception described below. Existing channels keep running what the command policy allows in **Approve for Me**. |
-| Submitting feedback externally | Covered by the shell approval above | `assistant-feedback` asks on recognized submission commands and denies them in headless turns. A submission hidden inside a script is not recognized. |
+| Submitting feedback externally | Covered by the shell approval above | `assistant-feedback` asks on recognized submission commands, except in Full Access, and denies them in headless turns in every mode. A submission hidden inside a script is not recognized. |
 | Diagnostic report | The user reviews it before anything is sent | Same |
 | Destructive commands | Denied by `builtin-destructive` | Same |
 
@@ -86,7 +86,7 @@ In channel sessions the Assistant exposes the same five app tools as Support. To
 | `apply_setting` | Denied | Runs. The theme is the only setting it can change |
 | `prepare_diagnostic_report` | Denied | Denied |
 
-**Ask Before Acting** and **Approve for Me** give the same results in the middle column. With default settings, other people in the channel gain nothing beyond product facts and a link. Once the owner has loosened the settings, they can reach more than today:
+**Ask Before Acting** and **Approve for Me** give the same results in the middle column. Plan Mode, which only the Claude Agent runtime supports, denies all five tools, even with Auto Approve. With default settings, other people in the channel gain nothing beyond product facts and a link. Once the owner has loosened the settings, they can reach more than today:
 
 - `diagnose` returns recent application logs, app settings, provider names and hosts, MCP server commands, local paths and the computer's name. It reports whether a provider has an API key, never the key. Anyone the channel admits can ask for this, and an empty allowlist admits everyone who can message the bot.
 - Auto Approve is stored per tool, not per Agent. A user who turned it on earlier, for Support or for desktop use, also has it in the Assistant's channels after upgrading, without being asked again.
@@ -119,7 +119,7 @@ The default is written only at the moment of binding. Channels already bound to 
 
 Not keeping Inherit from Agent across a move is deliberate. The user chose to follow the previous Agent, not the Assistant. If the choice survived, the channel would start following the Assistant's **Approve for Me** without anyone deciding that. The user can choose it again after the move.
 
-Nobody can approve during a channel turn, so Ask Before Acting denies whatever needs approval. On Pi Durable, the Assistant's default runtime, that covers every shell command, file writes, and reads outside the workspace and the Agent's own files. It does not affect the five app tools, whose approval is set per tool. `product_info` and `navigate` still run, and so do Knowledge Base and web search. Skills that need commands or write files do not work in such a channel until the user loosens it.
+Nobody can approve during a channel turn, so Ask Before Acting denies whatever needs approval. On Pi Durable, the Assistant's default runtime, that covers every shell command, file writes, and most reads outside the workspace and the Agent's own files. Enabled skills, the output directory shared by all Agents and files attached to the current turn stay readable. It does not affect the five app tools, whose approval is set per tool. `product_info` and `navigate` still run, and so do Knowledge Base and web search. Skills that need commands or write files do not work in such a channel until the user loosens it.
 
 The Claude Agent runtime is less strict. Assistants created before [#25621](https://github.com/CherryHQ/cherry-studio/pull/25621) changed the default may still use it. There, Claude Code runs some read-only commands such as `ls`, `git status` and `whoami` without asking, and file edits inside the workspace run in unattended turns. This is how Ask Before Acting already works there for every Agent. Tightening it would also change existing channels, so this Spec does not.
 
@@ -182,7 +182,7 @@ Deletion makes it possible to have no Agent at all. If no session is open, the W
 
 ## Alternatives considered
 
-**Keep two Agents.** [#18498](https://github.com/CherryHQ/cherry-studio/pull/18498) rejected expanding Cherry Assistant so that general assistance would stay independent from product support and feedback. Today both load the same bundled skills, and the Assistant has the same diagnostic tools and report review. The separation now mainly costs users a choice between two entries. What it still provides is Support's narrower environment, listed above, and existing users keep that.
+**Keep two Agents.** [#18498](https://github.com/CherryHQ/cherry-studio/pull/18498) rejected expanding Cherry Assistant so that general assistance would stay independent from product support and feedback. Today both load the same support and feedback skills, and the Assistant has the same diagnostic tools and report review. The separation now mainly costs users a choice between two entries. What it still provides is Support's narrower environment, listed above, and existing users keep that.
 
 **Merge or remove Support during upgrade.** Sessions, bound channels and schedules belong to a specific Agent. Moving or deleting them without being asked risks user data to tidy a list.
 
@@ -284,11 +284,11 @@ A downgrade is safe for data. An older version may recreate Support when feedbac
 - AC21 — Moving a channel to the Assistant keeps a stored mode. Null becomes Ask Before Acting, including when the user had picked Inherit from Agent for the previous Agent, and so does a mode the Assistant's runtime does not support. Moving it to another Agent keeps the stored mode, as today. (verification: unit)
 - AC22 — In a channel turn with Ask Before Acting, `product_info` and `navigate` run on both runtimes. Every shell command is denied on Pi Durable, and every one that asks for approval is denied on the Claude Agent runtime. (verification: unit)
 - AC23 — While a channel is bound to the Assistant, its permission setting shows one line saying who can have it run commands on this computer. The line follows the allowlist and does not appear for other Agents. (verification: renderer)
-- AC24 — An Auto Approve choice stored for `diagnose` or `apply_setting` before the upgrade is kept, and applies in the Assistant's channels as it does in Support's. Without it, both tools are denied there outside Full Access. (verification: unit)
+- AC24 — An Auto Approve choice stored for `diagnose` or `apply_setting` before the upgrade is kept, and applies in the Assistant's channels as it does in Support's. Without it, both tools are denied there outside Full Access. Plan Mode denies both even with it. (verification: unit)
 
 ## Risks
 
-- Feedback from new users runs without a shell sandbox and alongside user-installed skills. Approval of recognized submission commands and report review remain, but neither detects a submission hidden in a script. An Assistant sandbox would close this gap and needs its own Spec.
+- Feedback from new users runs without a shell sandbox and alongside user-installed skills. Report review remains, and so does approval of recognized submission commands outside Full Access, but neither detects a submission hidden in a script. An Assistant sandbox would close this gap and needs its own Spec.
 - In existing Assistant channels, and in new ones whose owner loosens the permission, anyone the channel admits can have the Assistant run commands the policy allows, without a sandbox. Support would refuse them. This already holds today and does not come from the five tools. The line under the permission setting makes it visible.
 - A channel moved to the Assistant keeps a looser mode chosen for its previous Agent. Under Support that mode never allowed shell commands, and under the Assistant it does. The same line appears as soon as the Assistant is selected.
 - Ask Before Acting is not read-only on the Claude Agent runtime. An Assistant there can still edit workspace files and run some read-only commands in a new channel.
