@@ -4,7 +4,13 @@ import type { CatalogDomain } from '@cherrystudio/remote-protocol/agent'
 
 const DEFAULT_HISTORY_CAPACITY = 256
 const MAX_CHANGED_SESSION_IDS = 256
+const MAX_CACHED_ATTENTION_SUMMARIES = 256
 const ALL_DOMAINS: readonly CatalogDomain[] = ['agents', 'sessions', 'attention']
+
+export interface AttentionCountSummary {
+  readonly pendingInteractionCount: number
+  readonly activeExecutionCount: number
+}
 
 interface CatalogDeltaEntry {
   readonly revision: number
@@ -37,6 +43,7 @@ export class RemoteCatalogTracker {
   private size = 0
   private revision = 0
   private attentionRev = 0
+  private readonly attentionSummaryCache = new Map<string, AttentionCountSummary>()
 
   constructor(options?: { capacity?: number; epoch?: string }) {
     this.capacity = Math.max(1, options?.capacity ?? DEFAULT_HISTORY_CAPACITY)
@@ -58,7 +65,10 @@ export class RemoteCatalogTracker {
 
     const sessionIds = change.sessionIds?.length ? [...new Set(change.sessionIds.filter(Boolean))] : []
     this.revision += 1
-    if (domains.includes('attention')) this.attentionRev += 1
+    if (domains.includes('attention')) {
+      this.attentionRev += 1
+      this.attentionSummaryCache.clear()
+    }
 
     const entry: CatalogDeltaEntry = { revision: this.revision, domains, sessionIds }
     if (this.size < this.capacity) {
@@ -69,6 +79,19 @@ export class RemoteCatalogTracker {
       this.head = (this.head + 1) % this.capacity
     }
     return this.revision
+  }
+
+  getCachedAttentionSummary(agentId?: string): AttentionCountSummary | undefined {
+    return this.attentionSummaryCache.get(agentId ?? '')
+  }
+
+  setCachedAttentionSummary(agentId: string | undefined, summary: AttentionCountSummary): void {
+    const key = agentId ?? ''
+    if (!this.attentionSummaryCache.has(key) && this.attentionSummaryCache.size >= MAX_CACHED_ATTENTION_SUMMARIES) {
+      const oldest = this.attentionSummaryCache.keys().next().value
+      if (oldest !== undefined) this.attentionSummaryCache.delete(oldest)
+    }
+    this.attentionSummaryCache.set(key, summary)
   }
 
   diff(sinceEpoch: string | undefined, sinceRevision: string | undefined): CatalogDiff {

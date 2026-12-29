@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { pinService } from '@data/services/PinService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { Disposable } from '@main/core/lifecycle'
 import { extractAgentContextId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
@@ -39,6 +40,13 @@ export function attachSessionSyncBridge(
       catalogTracker.record({
         domains: kind === 'membership' ? ['agents', 'sessions', 'attention'] : ['agents']
       })
+    }),
+    pinService.onPinsChanged(({ entityType, entityIds }) => {
+      if (entityType === 'agent') {
+        catalogTracker.record({ domains: ['agents'] })
+      } else if (entityType === 'session') {
+        catalogTracker.record({ domains: ['sessions'], sessionIds: entityIds })
+      }
     }),
     toolApprovalRegistry.onSessionChanged(publishAttentionChange),
     toolApprovalRegistry.onAborted(({ sessionId }) => publishAttentionChange(sessionId)),

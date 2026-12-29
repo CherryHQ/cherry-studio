@@ -342,7 +342,8 @@ export class SessionJournal {
       return
     }
     if (this.listener?.current) return
-    const listener = new RemoteAgentListener(this, randomUUID())
+    const executionId = manager.getActiveStreamRunId?.(this.topicId) ?? randomUUID()
+    const listener = new RemoteAgentListener(this, executionId)
     this.listener = listener
     let attached = false
     try {
@@ -411,6 +412,7 @@ export class SessionJournal {
     try {
       const result = await startAgentSessionRun({
         sessionId: this.sessionId,
+        runId: listener.executionId,
         userParts: [...(text.trim() ? [{ type: 'text' as const, text }] : []), ...attachments],
         listeners: [listener],
         requireIdle: { expectedAgentId },

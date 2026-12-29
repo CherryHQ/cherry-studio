@@ -29,6 +29,7 @@ import { type PinRow, pinTable } from '@data/db/schemas/pin'
 import { classifySqliteError } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter, type Event } from '@main/core/lifecycle'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { CreatePinDto } from '@shared/data/api/schemas/pins'
@@ -79,9 +80,36 @@ function notifyPinReadModelChange(pins: readonly Pin[], kind: 'membership' | 'or
   notifyDataApiDataChange(effects)
 }
 
+export type PinChangedEvent = {
+  kind: 'membership' | 'order'
+  entityType: EntityType
+  entityIds: readonly string[]
+}
+
 export class PinService {
+  private readonly pinsChanged = new Emitter<PinChangedEvent>()
+  readonly onPinsChanged: Event<PinChangedEvent> = this.pinsChanged.event
+
   private get db() {
     return application.get('DbService').getDb()
+  }
+
+  private notifyPinsChanged(pins: readonly Pin[], kind: 'membership' | 'order'): void {
+    notifyPinReadModelChange(pins, kind)
+    if (pins.length === 0) return
+
+    const byType = new Map<EntityType, string[]>()
+    for (const pin of pins) {
+      let ids = byType.get(pin.entityType)
+      if (!ids) {
+        ids = []
+        byType.set(pin.entityType, ids)
+      }
+      if (!ids.includes(pin.entityId)) ids.push(pin.entityId)
+    }
+    for (const [entityType, entityIds] of byType) {
+      this.pinsChanged.fire({ kind, entityType, entityIds })
+    }
   }
 
   /**
@@ -165,7 +193,7 @@ export class PinService {
         return { pin: rowToPin(winner), created: false }
       }
     })
-    if (result.created) notifyPinReadModelChange([result.pin], 'membership')
+    if (result.created) this.notifyPinsChanged([result.pin], 'membership')
     return result.pin
   }
 
@@ -179,7 +207,7 @@ export class PinService {
       throw DataApiErrorFactory.notFound('Pin', id)
     }
 
-    notifyPinReadModelChange([rowToPin(row)], 'membership')
+    this.notifyPinsChanged([rowToPin(row)], 'membership')
     logger.info('Deleted pin', { id })
   }
 
@@ -195,7 +223,7 @@ export class PinService {
       })
       return tx.select().from(pinTable).where(eq(pinTable.id, id)).all().map(rowToPin)
     })
-    notifyPinReadModelChange(pins, 'order')
+    this.notifyPinsChanged(pins, 'order')
   }
 
   /**
@@ -212,7 +240,7 @@ export class PinService {
       })
       return tx.select().from(pinTable).where(inArray(pinTable.id, ids)).all().map(rowToPin)
     })
-    notifyPinReadModelChange(pins, 'order')
+    this.notifyPinsChanged(pins, 'order')
   }
 
   /** Publish after a caller-owned transaction purges pins through the Tx helpers below. */

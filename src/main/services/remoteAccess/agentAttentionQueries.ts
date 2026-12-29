@@ -2,6 +2,7 @@ import { application } from '@application'
 import type { AgentInteraction, AgentParams, AgentResult, AttentionItem } from '@cherrystudio/remote-protocol/agent'
 import { agentSessionMessageService, type PendingApprovalPartRow } from '@data/services/AgentSessionMessageService'
 import { agentSessionService, type EligibleAgentSessionMetadata } from '@data/services/AgentSessionService'
+import type { ActiveAgentExecution } from '@main/ai/streamManager'
 import { type PendingApprovalItem, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 
 import type { RemoteAgentHub } from './agentJournal'
@@ -14,10 +15,6 @@ const EXCLUDED_PRESENTATIONS = ['application'] as const
 
 export function registryInteractionExecutionId(entry: Pick<PendingApprovalItem, 'approvalId'>): string {
   return `pending:${entry.approvalId}`
-}
-
-function activeExecutionFallbackId(sessionId: string): string {
-  return `active:${sessionId}`
 }
 
 export function describeRegistryInteraction(entry: PendingApprovalItem, executionId: string) {
@@ -51,20 +48,20 @@ export function projectRegistryInteraction(
   )
 }
 
-function listActiveForegroundSessionIds(): string[] {
+function listActiveForegroundExecutions(): ActiveAgentExecution[] {
   const manager = application.get('AiStreamManager')
-  return manager.listActiveAgentSessionIds?.() ?? []
+  return manager.listActiveAgentExecutions?.() ?? []
 }
 
 function collectEligibleAttentionSources(agentId?: string): {
   persistedParts: PendingApprovalPartRow[]
   liveApprovals: PendingApprovalItem[]
-  activeSessionIds: string[]
+  activeExecutions: ActiveAgentExecution[]
   sessions: Map<string, EligibleAgentSessionMetadata>
 } {
   const persistedParts = agentSessionMessageService.listPendingApprovalParts({ agentId })
   const liveApprovals = toolApprovalRegistry.listPending({ excludePresentations: EXCLUDED_PRESENTATIONS })
-  const activeSessionIds = listActiveForegroundSessionIds()
+  const activeExecutions = listActiveForegroundExecutions()
 
   const sessions = new Map<string, EligibleAgentSessionMetadata>()
   for (const row of persistedParts) {
@@ -82,8 +79,8 @@ function collectEligibleAttentionSources(agentId?: string): {
   for (const entry of liveApprovals) {
     if (!sessions.has(entry.sessionId)) unverifiedIds.push(entry.sessionId)
   }
-  for (const sessionId of activeSessionIds) {
-    if (!sessions.has(sessionId)) unverifiedIds.push(sessionId)
+  for (const active of activeExecutions) {
+    if (!sessions.has(active.sessionId)) unverifiedIds.push(active.sessionId)
   }
   if (unverifiedIds.length > 0) {
     for (const [id, meta] of agentSessionService.listEligibleSessionMetadataByIds(unverifiedIds, agentId)) {
@@ -91,10 +88,18 @@ function collectEligibleAttentionSources(agentId?: string): {
     }
   }
 
+  const seenActiveSessions = new Set<string>()
+  const eligibleActiveExecutions: ActiveAgentExecution[] = []
+  for (const active of activeExecutions) {
+    if (!sessions.has(active.sessionId) || seenActiveSessions.has(active.sessionId)) continue
+    seenActiveSessions.add(active.sessionId)
+    eligibleActiveExecutions.push(active)
+  }
+
   return {
     persistedParts,
     liveApprovals: liveApprovals.filter((entry) => sessions.has(entry.sessionId)),
-    activeSessionIds: [...new Set(activeSessionIds)].filter((sessionId) => sessions.has(sessionId)),
+    activeExecutions: eligibleActiveExecutions,
     sessions
   }
 }
@@ -103,13 +108,13 @@ export function countAttentionSummary(agentId?: string): {
   pendingInteractionCount: number
   activeExecutionCount: number
 } {
-  const { persistedParts, liveApprovals, activeSessionIds } = collectEligibleAttentionSources(agentId)
+  const { persistedParts, liveApprovals, activeExecutions } = collectEligibleAttentionSources(agentId)
   const approvalIds = new Set<string>()
   for (const row of persistedParts) approvalIds.add(row.approvalId)
   for (const entry of liveApprovals) approvalIds.add(entry.approvalId)
   return {
     pendingInteractionCount: approvalIds.size,
-    activeExecutionCount: activeSessionIds.length
+    activeExecutionCount: activeExecutions.length
   }
 }
 
@@ -119,7 +124,7 @@ export function listAttention(
   params: AgentParams<'agent.attention.list'>
 ): AgentResult<'agent.attention.list'> {
   const snapshot = catalogTracker.snapshot()
-  const { persistedParts, liveApprovals, activeSessionIds, sessions } = collectEligibleAttentionSources(params.agentId)
+  const { persistedParts, liveApprovals, activeExecutions, sessions } = collectEligibleAttentionSources(params.agentId)
 
   const persistedByApprovalId = new Map<string, PendingApprovalPartRow>()
   for (const row of persistedParts) {
@@ -191,12 +196,12 @@ export function listAttention(
   )
 
   const executionEntries: Array<{ updatedAtMs: number; item: Extract<AttentionItem, { kind: 'execution' }> }> = []
-  for (const sessionId of activeSessionIds) {
-    const sessionMeta = sessions.get(sessionId)
+  for (const active of activeExecutions) {
+    const sessionMeta = sessions.get(active.sessionId)
     if (!sessionMeta) continue
-    const journal = hub.peekJournal(sessionId)
-    const pendingCount = pendingCountBySession.get(sessionId) ?? 0
-    const status = journal?.activeExecutionStatus ?? (pendingCount > 0 ? 'awaiting-approval' : 'running')
+    const journal = hub.peekJournal(active.sessionId)
+    const pendingCount = pendingCountBySession.get(active.sessionId) ?? 0
+    const status = journal?.activeExecutionStatus ?? (active.awaitingApproval ? 'awaiting-approval' : 'running')
     executionEntries.push({
       updatedAtMs: sessionMeta.updatedAt,
       item: {
@@ -205,7 +210,7 @@ export function listAttention(
         agentId: sessionMeta.agentId,
         sessionTitle: sessionMeta.name,
         updatedAt: new Date(sessionMeta.updatedAt).toISOString(),
-        executionId: journal?.activeExecutionId ?? activeExecutionFallbackId(sessionId),
+        executionId: journal?.activeExecutionId ?? active.executionId,
         status,
         ...(pendingCount > 0 ? { pendingInteractionCount: pendingCount } : {})
       }
@@ -222,6 +227,7 @@ export function listAttention(
     pendingInteractionCount: interactionEntries.length,
     activeExecutionCount: executionEntries.length
   }
+  catalogTracker.setCachedAttentionSummary(params.agentId, summary)
   const allowedKinds = params.kinds ? new Set(params.kinds) : undefined
   const items: AttentionItem[] = [
     ...(!allowedKinds || allowedKinds.has('interaction') ? interactionEntries.map((entry) => entry.item) : []),
@@ -241,7 +247,11 @@ export function syncCatalog(
   params: AgentParams<'agent.catalog.sync'>
 ): AgentResult<'agent.catalog.sync'> {
   const diff = catalogTracker.diff(params.catalogEpoch, params.sinceRevision)
-  const counts = countAttentionSummary(params.agentId)
+  let counts = catalogTracker.getCachedAttentionSummary(params.agentId)
+  if (!counts) {
+    counts = countAttentionSummary(params.agentId)
+    catalogTracker.setCachedAttentionSummary(params.agentId, counts)
+  }
   return {
     catalogEpoch: diff.catalogEpoch,
     catalogRevision: diff.catalogRevision,

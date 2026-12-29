@@ -24,6 +24,8 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { apiGatewayPairedDeviceService } from '@data/services/ApiGatewayPairedDeviceService'
+import { pinService } from '@data/services/PinService'
+import type { StreamListener } from '@main/ai/streamManager'
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 
@@ -37,28 +39,61 @@ import { RemoteTokens } from '../RemoteTokens'
 import { attachSessionSyncBridge } from '../sessionSyncBridge'
 
 const fake = vi.hoisted(() => {
-  const activeSessionIds = new Set<string>()
+  type ActiveFakeStream = {
+    runId: string
+    awaitingApproval: boolean
+    listeners: StreamListener[]
+  }
+  const activeStreams = new Map<string, ActiveFakeStream>()
   const activityListeners = new Set<(event: { topicId: string; active: boolean }) => void>()
+  const abortedTopics: Array<{ topicId: string; reason: string; runId?: string }> = []
   return {
-    activeSessionIds,
+    activeStreams,
+    abortedTopics,
     reset() {
-      activeSessionIds.clear()
+      activeStreams.clear()
       activityListeners.clear()
+      abortedTopics.length = 0
     },
-    fireTopicActivity(topicId: string, active: boolean) {
+    fireTopicActivity(topicId: string, active: boolean, options?: { runId?: string; awaitingApproval?: boolean }) {
       const sessionId = topicId.startsWith('agent-session:') ? topicId.slice('agent-session:'.length) : undefined
+      let runId: string | undefined
       if (sessionId && !sessionId.includes('/context/')) {
-        if (active) activeSessionIds.add(sessionId)
-        else activeSessionIds.delete(sessionId)
+        if (active) {
+          const existing = activeStreams.get(sessionId)
+          runId = options?.runId ?? existing?.runId ?? randomUUID()
+          activeStreams.set(sessionId, {
+            runId,
+            awaitingApproval: options?.awaitingApproval ?? existing?.awaitingApproval ?? false,
+            listeners: existing?.listeners ?? []
+          })
+        } else {
+          activeStreams.delete(sessionId)
+        }
       }
       for (const listener of [...activityListeners]) listener({ topicId, active })
+      return runId
+    },
+    setAwaitingApproval(sessionId: string, awaitingApproval: boolean) {
+      const stream = activeStreams.get(sessionId)
+      if (stream) stream.awaitingApproval = awaitingApproval
     },
     manager: {
       hasLiveStream: (topicId: string) =>
-        topicId.startsWith('agent-session:') && activeSessionIds.has(topicId.slice('agent-session:'.length)),
+        topicId.startsWith('agent-session:') && activeStreams.has(topicId.slice('agent-session:'.length)),
       hasUnsettledTopicWork: (topicId: string) =>
-        topicId.startsWith('agent-session:') && activeSessionIds.has(topicId.slice('agent-session:'.length)),
-      listActiveAgentSessionIds: () => [...activeSessionIds],
+        topicId.startsWith('agent-session:') && activeStreams.has(topicId.slice('agent-session:'.length)),
+      getActiveStreamRunId: (topicId: string) =>
+        topicId.startsWith('agent-session:')
+          ? activeStreams.get(topicId.slice('agent-session:'.length))?.runId
+          : undefined,
+      listActiveAgentExecutions: () =>
+        [...activeStreams.entries()].map(([sessionId, stream]) => ({
+          sessionId,
+          executionId: stream.runId,
+          awaitingApproval: stream.awaitingApproval
+        })),
+      listActiveAgentSessionIds: () => [...activeStreams.keys()],
       onTopicActivityChanged: (listener: (event: { topicId: string; active: boolean }) => void) => {
         activityListeners.add(listener)
         return {
@@ -67,7 +102,26 @@ const fake = vi.hoisted(() => {
           }
         }
       },
-      addListener: () => false
+      addListener: (topicId: string, listener: StreamListener) => {
+        const sessionId = topicId.startsWith('agent-session:') ? topicId.slice('agent-session:'.length) : undefined
+        const stream = sessionId ? activeStreams.get(sessionId) : undefined
+        if (!stream) return false
+        stream.listeners.push(listener)
+        return true
+      },
+      abortAndDrain: async (topicId: string, reason: string, beforeAbort?: () => void) => {
+        beforeAbort?.()
+        const sessionId = topicId.startsWith('agent-session:') ? topicId.slice('agent-session:'.length) : undefined
+        const stream = sessionId ? activeStreams.get(sessionId) : undefined
+        abortedTopics.push({ topicId, reason, runId: stream?.runId })
+        if (sessionId && stream) {
+          activeStreams.delete(sessionId)
+          for (const listener of [...stream.listeners]) {
+            await listener.onPaused({ status: 'paused', reason })
+          }
+          for (const listener of [...activityListeners]) listener({ topicId, active: false })
+        }
+      }
     },
     runtime: {
       getSessionBusyState: () => ({ busy: false }),
@@ -642,6 +696,322 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
       domains: ['agents', 'sessions', 'attention']
     })
     expect(overflow.changedSessionIds).toBeUndefined()
+  })
+
+  it('exposes a real attempt-unique executionId for desktop-started runs, cancels it via agent.executions.cancel, and rejects stale IDs on replacement runs', async () => {
+    const firstRunId = fake.fireTopicActivity(`agent-session:${sessionId}`, true)
+    expect(firstRunId).toBeDefined()
+    expect(hub.peekJournal(sessionId)).toBeUndefined()
+
+    const list = await call('agent.attention.list', { kinds: ['execution'] })
+    // Listing must still not allocate a session journal.
+    expect(hub.peekJournal(sessionId)).toBeUndefined()
+    expect(list.items).toHaveLength(1)
+    expect(list.items[0]).toMatchObject({
+      kind: 'execution',
+      sessionId,
+      executionId: firstRunId,
+      status: 'running'
+    })
+    expect(list.items[0].executionId).not.toBe(`active:${sessionId}`)
+
+    // Cancel the Desktop-started execution directly using the ID returned by agent.attention.list.
+    const cancelReceipt = await call('agent.executions.cancel', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedExecutionId: list.items[0].executionId
+    })
+    expect(cancelReceipt).toMatchObject({
+      status: 'applied',
+      executionId: firstRunId,
+      result: { executionId: firstRunId, disposition: 'cancelled' }
+    })
+    expect(fake.abortedTopics).toEqual([
+      { topicId: `agent-session:${sessionId}`, reason: 'remote-cancel', runId: firstRunId }
+    ])
+
+    // A replacement Desktop execution on the same session receives a distinct executionId; cancelling
+    // with the previous executionId must return CONFLICT without aborting the replacement.
+    const secondRunId = fake.fireTopicActivity(`agent-session:${sessionId}`, true)
+    expect(secondRunId).toBeDefined()
+    expect(secondRunId).not.toBe(firstRunId)
+
+    const staleCancel = await call('agent.executions.cancel', {
+      commandId: randomUUID(),
+      sessionId,
+      expectedExecutionId: firstRunId
+    })
+    expect(staleCancel).toMatchObject({
+      status: 'rejected',
+      error: { reason: 'CONFLICT' }
+    })
+    expect(fake.abortedTopics).toHaveLength(1)
+    expect(fake.activeStreams.get(sessionId)?.runId).toBe(secondRunId)
+  })
+
+  it('does not mark an unsubscribed foreground execution awaiting-approval for unrelated subagent/background approvals', async () => {
+    // Subagent/background persisted message approval in the same session while foreground stream runs.
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1f009',
+        role: 'assistant',
+        status: 'paused',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'bash',
+              toolCallId: 'tc-subagent-bg',
+              state: 'approval-requested',
+              input: { command: 'echo subagent' },
+              approval: { id: 'subagent-ap-1' }
+            }
+          ]
+        }
+      }
+    })
+    toolApprovalRegistry.register({
+      approvalId: 'subagent-ap-1',
+      sessionId,
+      contextId: 'ctx-subagent-1',
+      toolCallId: 'tc-subagent-bg',
+      toolName: 'bash',
+      originalInput: { command: 'echo subagent' },
+      presentation: 'message',
+      resolve: () => {}
+    })
+
+    const runId = fake.fireTopicActivity(`agent-session:${sessionId}`, true, { awaitingApproval: false })
+    expect(hub.peekJournal(sessionId)).toBeUndefined()
+
+    const runningList = await call('agent.attention.list', {})
+    expect(runningList.summary).toEqual({ pendingInteractionCount: 1, activeExecutionCount: 1 })
+    const runningExec = runningList.items.find((item: { kind: string }) => item.kind === 'execution')
+    expect(runningExec).toMatchObject({
+      kind: 'execution',
+      sessionId,
+      executionId: runId,
+      status: 'running',
+      pendingInteractionCount: 1
+    })
+
+    // Once the foreground execution itself is blocked on its own approval, status flips to awaiting-approval.
+    fake.setAwaitingApproval(sessionId, true)
+    const awaitingList = await call('agent.attention.list', { kinds: ['execution'] })
+    expect(awaitingList.items).toEqual([
+      expect.objectContaining({
+        kind: 'execution',
+        sessionId,
+        executionId: runId,
+        status: 'awaiting-approval'
+      })
+    ])
+  })
+
+  it('reuses cached attention counts on unchanged agent.catalog.sync polls without rescanning SQLite, registry, or streams', async () => {
+    const persistedSpy = vi.spyOn(agentSessionMessageService, 'listPendingApprovalParts')
+    const registrySpy = vi.spyOn(toolApprovalRegistry, 'listPending')
+    const streamSpy = vi.spyOn(fake.manager, 'listActiveAgentExecutions')
+
+    const initial = await call('agent.catalog.sync', {})
+    expect(initial.pendingInteractionCount).toBe(0)
+    expect(initial.activeExecutionCount).toBe(0)
+    expect(persistedSpy).toHaveBeenCalledTimes(1)
+    expect(registrySpy).toHaveBeenCalledTimes(1)
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+
+    persistedSpy.mockClear()
+    registrySpy.mockClear()
+    streamSpy.mockClear()
+
+    // Repeated unchanged polls must hit the revision-invalidated cache with zero rescans.
+    for (let i = 0; i < 3; i++) {
+      const unchanged = await call('agent.catalog.sync', {
+        catalogEpoch: initial.catalogEpoch,
+        sinceRevision: initial.catalogRevision
+      })
+      expect(unchanged).toEqual({
+        catalogEpoch: initial.catalogEpoch,
+        catalogRevision: initial.catalogRevision,
+        attentionRevision: initial.attentionRevision,
+        changed: false,
+        domains: [],
+        pendingInteractionCount: 0,
+        activeExecutionCount: 0
+      })
+    }
+    expect(persistedSpy).not.toHaveBeenCalled()
+    expect(registrySpy).not.toHaveBeenCalled()
+    expect(streamSpy).not.toHaveBeenCalled()
+
+    // Non-attention catalog change (session pin) advances catalogRevision without invalidating attention counts.
+    pinService.pin({ entityType: 'session', entityId: sessionId })
+    const afterPin = await call('agent.catalog.sync', {
+      catalogEpoch: initial.catalogEpoch,
+      sinceRevision: initial.catalogRevision
+    })
+    expect(afterPin).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [sessionId],
+      attentionRevision: initial.attentionRevision,
+      pendingInteractionCount: 0,
+      activeExecutionCount: 0
+    })
+    expect(persistedSpy).not.toHaveBeenCalled()
+    expect(registrySpy).not.toHaveBeenCalled()
+    expect(streamSpy).not.toHaveBeenCalled()
+
+    // Attention-domain mutation invalidates the cache so the next sync recomputes fresh counts.
+    toolApprovalRegistry.register({
+      approvalId: 'cache-inv-ap-1',
+      sessionId,
+      toolCallId: 'tc-cache-1',
+      toolName: 'bash',
+      originalInput: { command: 'ls' },
+      resolve: () => {}
+    })
+    const afterAttention = await call('agent.catalog.sync', {
+      catalogEpoch: afterPin.catalogEpoch,
+      sinceRevision: afterPin.catalogRevision
+    })
+    expect(afterAttention).toMatchObject({
+      changed: true,
+      domains: ['sessions', 'attention'],
+      pendingInteractionCount: 1,
+      activeExecutionCount: 0
+    })
+    expect(persistedSpy).toHaveBeenCalledTimes(1)
+    expect(registrySpy).toHaveBeenCalledTimes(1)
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('advances agent.catalog.sync domains on agent and session pin, unpin, reorder, and reorderBatch mutations', async () => {
+    const secondAgentId = `agent-pin-${randomUUID()}`
+    dbh.db
+      .insert(agentTable)
+      .values({ id: secondAgentId, type: 'claude-code', name: 'Second Agent', instructions: 'help', orderKey: 'a1' })
+      .run()
+    const secondSessionId = agentSessionService.create({
+      agentId,
+      name: 'Second Session',
+      workspace: { type: 'user', workspaceId }
+    }).id
+
+    let cursor = await call('agent.catalog.sync', {})
+
+    // Pin agents -> agents domain.
+    const agentPin1 = pinService.pin({ entityType: 'agent', entityId: agentId })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({ changed: true, domains: ['agents'] })
+
+    // Idempotent repeat pin produces no catalog bump.
+    pinService.pin({ entityType: 'agent', entityId: agentId })
+    const afterDuplicatePin = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(afterDuplicatePin).toMatchObject({ changed: false, domains: [] })
+
+    const agentPin2 = pinService.pin({ entityType: 'agent', entityId: secondAgentId })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({ changed: true, domains: ['agents'] })
+
+    // Reorder agent pins (single + batch) -> agents domain.
+    pinService.reorder(agentPin2.id, { before: agentPin1.id })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({ changed: true, domains: ['agents'] })
+
+    pinService.reorderBatch([{ id: agentPin1.id, anchor: { before: agentPin2.id } }])
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({ changed: true, domains: ['agents'] })
+
+    // Unpin agent -> agents domain.
+    pinService.unpin(agentPin2.id)
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({ changed: true, domains: ['agents'] })
+
+    // Pin sessions -> sessions domain with changedSessionIds.
+    const sessionPin1 = pinService.pin({ entityType: 'session', entityId: sessionId })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [sessionId]
+    })
+
+    const sessionPin2 = pinService.pin({ entityType: 'session', entityId: secondSessionId })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [secondSessionId]
+    })
+
+    // Reorder session pins (single + batch) -> sessions domain.
+    pinService.reorder(sessionPin2.id, { before: sessionPin1.id })
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [secondSessionId]
+    })
+
+    pinService.reorderBatch([{ id: sessionPin1.id, anchor: { before: sessionPin2.id } }])
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [sessionId]
+    })
+
+    // Unpin session -> sessions domain.
+    pinService.unpin(sessionPin1.id)
+    cursor = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(cursor).toMatchObject({
+      changed: true,
+      domains: ['sessions'],
+      changedSessionIds: [sessionId]
+    })
+
+    // Unrelated entity types (e.g. topic pins) do not bump agent/session catalog revisions.
+    pinService.pin({ entityType: 'topic', entityId: randomUUID() })
+    const afterTopicPin = await call('agent.catalog.sync', {
+      catalogEpoch: cursor.catalogEpoch,
+      sinceRevision: cursor.catalogRevision
+    })
+    expect(afterTopicPin).toMatchObject({ changed: false, domains: [] })
   })
 
   it('rejects agent.attention.list and agent.catalog.sync with GRANT_REVOKED after device revocation', async () => {

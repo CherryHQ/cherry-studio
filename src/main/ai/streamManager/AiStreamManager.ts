@@ -91,6 +91,7 @@ import { projectStreamChunkPayloadForRenderer, projectStreamMessageForRenderer }
 import { TopicMessageProjection } from './TopicMessageProjection'
 import type { AiStreamSource } from './types'
 import type {
+  ActiveAgentExecution,
   ActiveStream,
   AiStreamManagerConfig,
   CherryUIMessage,
@@ -212,6 +213,8 @@ type LiveExecutionChange =
 
 export interface SendInput {
   topicId: string
+  /** Optional caller-reserved attempt UUID (e.g., remote command executionId); defaults to a fresh UUID. */
+  runId?: string
   resumeApproval?: boolean
   /** `models.length > 1` → multi-model topic. */
   models: ReadonlyArray<SendModelSpec>
@@ -1118,6 +1121,7 @@ export class AiStreamManager extends BaseService {
       // Surfaced into the topic status snapshot and the main-only completion event as this turn's
       // stable identity.
       turnId: `${Date.now()}:${++this.nextStreamTurnSequence}`,
+      runId: input.runId ?? randomUUID(),
       executions,
       listeners: new Map(input.listeners.map((l) => [l.id, l])),
       // `pending` → `streaming` on first chunk.
@@ -1366,20 +1370,37 @@ export class AiStreamManager extends BaseService {
     return false
   }
 
-  /** Foreground agent session IDs that currently have a live (`pending` or `streaming`) stream. */
-  listActiveAgentSessionIds(): string[] {
-    const sessionIds: string[] = []
+  /** Stable per-attempt UUID for a currently live stream on `topicId`, if any. */
+  getActiveStreamRunId(topicId: string): string | undefined {
+    const stream = this.activeStreams.get(topicId)
+    return stream && isLiveStatus(stream.status) ? stream.runId : undefined
+  }
+
+  /** Live foreground agent-session streams with attempt-unique execution IDs and foreground approval state. */
+  listActiveAgentExecutions(): ActiveAgentExecution[] {
+    const executions: ActiveAgentExecution[] = []
     const seen = new Set<string>()
     for (const [topicId, stream] of this.activeStreams) {
       if (!isLiveStatus(stream.status) || !isAgentSessionTopic(topicId) || extractAgentContextId(topicId) !== undefined)
         continue
       const sessionId = extractAgentSessionId(topicId)
-      if (!seen.has(sessionId)) {
-        seen.add(sessionId)
-        sessionIds.push(sessionId)
-      }
+      if (seen.has(sessionId)) continue
+      seen.add(sessionId)
+      const awaitingApproval = [...stream.executions.values()].some(
+        (exec) => (exec.pendingApprovalToolCallIds?.size ?? 0) > 0
+      )
+      executions.push({
+        sessionId,
+        executionId: stream.runId,
+        awaitingApproval
+      })
     }
-    return sessionIds
+    return executions
+  }
+
+  /** Foreground agent session IDs that currently have a live (`pending` or `streaming`) stream. */
+  listActiveAgentSessionIds(): string[] {
+    return this.listActiveAgentExecutions().map((execution) => execution.sessionId)
   }
 
   pauseRuntimeTurn(topicId: string, reason: string): boolean {
