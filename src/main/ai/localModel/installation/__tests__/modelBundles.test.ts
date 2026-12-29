@@ -111,7 +111,7 @@ describe('model bundles', () => {
       )
     }
 
-    for (const bundleId of ['qwen3-embedding-0.6b', 'pp-ocrv6-medium'] as const) {
+    for (const bundleId of ['qwen3-embedding-0.6b', 'harrier-oss-v1-270m', 'pp-ocrv6-medium'] as const) {
       for (const file of LOCAL_MODEL_BUNDLES[bundleId].files) {
         expect('sizeBytes' in file ? file.sizeBytes : undefined).toBeGreaterThan(0)
       }

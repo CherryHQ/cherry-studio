@@ -5,7 +5,7 @@ import { gt } from 'semver'
 import type { LocalModelRelease, BundleFile, ModelProvenance } from '@cherrystudio/provider-registry'
 import { bundledModelAssets } from '@cherrystudio/provider-registry/data'
 import type { PathKey } from '@main/core/paths/pathRegistry'
-import { LOCAL_EMBEDDING_DIMENSIONS } from '@shared/data/presets/localEmbedding'
+import { LOCAL_EMBEDDING_DIMENSIONS, localEmbeddingPresetForBundleId } from '@shared/data/presets/localEmbedding'
 import { type LocalLlmModel, localLlmModelFromRelease } from '@shared/data/presets/localLlm'
 import {
   type BuiltinLocalModelBundleId,
@@ -57,7 +57,9 @@ function builtinDisplay(bundle: (typeof LOCAL_MODEL_BUNDLES)[BuiltinLocalModelBu
           : undefined
   return {
     ...display,
-    ...(bundle.task === 'embedding' && { dimensions: LOCAL_EMBEDDING_DIMENSIONS }),
+    ...(bundle.task === 'embedding' && {
+      dimensions: localEmbeddingPresetForBundleId(bundle.id)?.dimensions ?? LOCAL_EMBEDDING_DIMENSIONS
+    }),
     engine: runtime.engine,
     repository,
     revision,
@@ -118,6 +120,14 @@ export const LOCAL_MODEL_BUNDLES = {
     ...bundledModelAssets['qwen3-tts-0.6b-customvoice-8bit'],
     installDirKey: 'feature.tts.qwen3',
     runtime: { engine: 'mlx', architecture: 'qwen3-tts' }
+  },
+  'harrier-oss-v1-270m': {
+    ...bundledModelAssets['harrier-oss-v1-270m'],
+    installDirKey: 'feature.embedding.harrier',
+    // transformers.js loads a model from the directory holding its config.json, and
+    // names that directory after the repo — mirroring the qwen3-embedding layout.
+    installSubdir: 'onnx-community/harrier-oss-v1-270m-ONNX',
+    runtime: { engine: 'transformers', dtype: 'q8' }
   },
   'qwen3-embedding-0.6b': {
     ...bundledModelAssets['qwen3-embedding-0.6b'],

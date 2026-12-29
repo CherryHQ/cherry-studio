@@ -6,12 +6,10 @@ import type { InsertUserProviderRow } from '@data/db/schemas/userProvider'
 import { providerService } from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
 import {
-  LOCAL_EMBEDDING_MODEL_GROUP,
-  LOCAL_EMBEDDING_MODEL_ID,
-  LOCAL_EMBEDDING_MODEL_NAME,
+  LOCAL_EMBEDDING_MODELS,
   LOCAL_EMBEDDING_PROVIDER_ID,
   LOCAL_EMBEDDING_PROVIDER_NAME,
-  LOCAL_EMBEDDING_UNIQUE_MODEL_ID
+  type LocalEmbeddingModelPreset
 } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID, LOCAL_LLM_PROVIDER_NAME } from '@shared/data/presets/localLlm'
 import { MODEL_CAPABILITY, type ModelCapability } from '@shared/data/types/model'
@@ -35,15 +33,15 @@ function createLocalEmbeddingProviderRow(): LocalProviderRow {
   }
 }
 
-function createLocalEmbeddingModelRow(): LocalModelRow {
+function createLocalEmbeddingModelRow(preset: LocalEmbeddingModelPreset): LocalModelRow {
   return {
-    id: LOCAL_EMBEDDING_UNIQUE_MODEL_ID,
+    id: preset.uniqueModelId,
     providerId: LOCAL_EMBEDDING_PROVIDER_ID,
-    modelId: LOCAL_EMBEDDING_MODEL_ID,
+    modelId: preset.modelId,
     presetModelId: null,
-    name: LOCAL_EMBEDDING_MODEL_NAME,
+    name: preset.name,
     description: null,
-    group: LOCAL_EMBEDDING_MODEL_GROUP,
+    group: preset.group,
     capabilities: [MODEL_CAPABILITY.EMBEDDING] as ModelCapability[],
     inputModalities: null,
     outputModalities: null,
@@ -62,6 +60,10 @@ function createLocalEmbeddingModelRow(): LocalModelRow {
   }
 }
 
+function createLocalEmbeddingModelRows(): LocalModelRow[] {
+  return LOCAL_EMBEDDING_MODELS.map((preset) => createLocalEmbeddingModelRow(preset))
+}
+
 function createLocalLlmProviderRow(): LocalProviderRow {
   return {
     ...createLocalEmbeddingProviderRow(),
@@ -72,26 +74,43 @@ function createLocalLlmProviderRow(): LocalProviderRow {
 }
 
 const providers = [createLocalEmbeddingProviderRow(), createLocalLlmProviderRow()]
-const embedding = createLocalEmbeddingModelRow()
+const embeddings = createLocalEmbeddingModelRows()
 
 export class LocalModelSeeder implements ISeeder {
   readonly name = 'localModel'
-  readonly description = 'Ensure local providers and the built-in embedding model'
-  readonly version = hashObject({ providers, embedding })
+  readonly description = 'Ensure local providers and the built-in embedding models'
+  readonly version = hashObject({ providers, embeddings })
 
   run(db: DbType): void {
     db.transaction((tx) => {
       providerService.batchUpsertTx(tx, providers)
-      const key = eq(userModelTable.id, embedding.id)
-      if (tx.select({ id: userModelTable.id }).from(userModelTable).where(key).get()) {
-        const { name, capabilities, reasoning, contextWindow } = embedding
-        tx.update(userModelTable).set({ name, capabilities, reasoning, contextWindow }).where(key).run()
-      } else {
-        insertManyWithOrderKey(tx, userModelTable, [embedding], {
-          pkColumn: userModelTable.id,
-          scope: eq(userModelTable.providerId, embedding.providerId)
-        })
+
+      const existingIds = new Set(
+        tx
+          .select({ id: userModelTable.id })
+          .from(userModelTable)
+          .where(eq(userModelTable.providerId, LOCAL_EMBEDDING_PROVIDER_ID))
+          .all()
+          .map((row) => row.id)
+      )
+      // Refresh builtin fields so a renamed preset propagates to existing installs.
+      for (const row of embeddings) {
+        if (existingIds.has(row.id)) {
+          const { name, capabilities, reasoning, contextWindow } = row
+          tx.update(userModelTable)
+            .set({ name, capabilities, reasoning, contextWindow })
+            .where(eq(userModelTable.id, row.id))
+            .run()
+        }
       }
+
+      const missing = embeddings.filter((row) => !existingIds.has(row.id))
+      if (missing.length === 0) return
+
+      insertManyWithOrderKey(tx, userModelTable, missing, {
+        pkColumn: userModelTable.id,
+        scope: eq(userModelTable.providerId, LOCAL_EMBEDDING_PROVIDER_ID)
+      })
     })
   }
 }

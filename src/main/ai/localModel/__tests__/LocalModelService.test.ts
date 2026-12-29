@@ -477,7 +477,15 @@ describe('lifecycle', () => {
 it('exposes native bundle files and regional model sources through the catalog IPC schema', async () => {
   const { models } = localModelRequestSchemas['local_model.list'].output.parse(await localModelService.listModels())
   const builtins = models.filter((model) => model.task !== 'llm')
-  expect(builtins.map((model) => model.task).sort()).toEqual(['asr', 'asr', 'embedding', 'ocr', 'tts', 'tts'])
+  expect(builtins.map((model) => model.task).sort()).toEqual([
+    'asr',
+    'asr',
+    'embedding',
+    'embedding',
+    'ocr',
+    'tts',
+    'tts'
+  ])
   for (const { display, weightBytes } of builtins) {
     expect(display?.engine).toBeTruthy()
     expect(display?.format).toBeTruthy()
@@ -485,6 +493,8 @@ it('exposes native bundle files and regional model sources through the catalog I
     expect(display?.modelScope?.repo).toBeTruthy()
     expect(display?.files?.reduce((sum, file) => sum + file.sizeBytes, 0)).toBe(weightBytes)
   }
+  expect(models.find((model) => model.id === 'harrier-oss-v1-270m')?.display?.dimensions).toBe(640)
+  expect(models.find((model) => model.id === 'qwen3-embedding-0.6b')?.display?.dimensions).toBe(1024)
   expect(builtins.find((model) => model.task === 'ocr')?.display?.repoLinks).toEqual([
     'PaddlePaddle/PP-OCRv6_medium_det_onnx',
     'PaddlePaddle/PP-OCRv6_medium_rec_onnx'

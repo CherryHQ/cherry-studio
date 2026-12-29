@@ -570,6 +570,35 @@ describe('model-scoped removal', () => {
     await service.terminate()
   })
 
+  it('waits out a resident removal instead of failing another model request', async () => {
+    const { service, adapter } = await createService()
+    await service.ping()
+
+    const deletionStarted = Promise.withResolvers<void>()
+    const finishDeletion = Promise.withResolvers<void>()
+    const removal = service.removeModelThen('qwen3-embedding-0.6b', async () => {
+      deletionStarted.resolve()
+      await finishDeletion.promise
+    })
+    await deletionStarted.promise
+
+    let harrierSettled = false
+    const harrier = service.ping(undefined, 'harrier-oss-v1-270m').then((result) => {
+      harrierSettled = true
+      return result
+    })
+    await flushMicrotasks()
+    expect(harrierSettled).toBe(false)
+    expect(adapter.spawns).toHaveLength(1)
+
+    finishDeletion.resolve()
+    await expect(removal).resolves.toBeUndefined()
+    await expect(harrier).resolves.toBe('pong')
+    expect(adapter.spawns).toHaveLength(2)
+    expect(adapter.spawns[0].child.exited).toBe(true)
+    await service.terminate()
+  })
+
   it('does not relaunch a removed resident after a blocked call and queued offload', async () => {
     const { service, adapter } = await createService()
     const id = 'qwen3-embedding-0.6b'

@@ -38,6 +38,8 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
+  /** Barriers for resident removals in flight; other models' requests wait on these instead of failing PROCESS_BLOCKED. */
+  private readonly pendingRemovals = new Map<LocalModelBundleId, Promise<void>>()
   protected launchedProfileId: string | null = null
   private launchedConfig?: string
 
@@ -169,6 +171,9 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       async () => {
         dispatchSignal.throwIfAborted()
         this.assertModelAvailable(modelId, generation)
+        await this.waitForOtherModelRemovals(modelId)
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
         const profile = await this.runtimeProfileId(modelId)
         dispatchSignal.throwIfAborted()
         this.assertModelAvailable(modelId, generation)
@@ -182,6 +187,10 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
           this.assertModelAvailable(modelId, generation)
         }
         if (replace) await this.terminate()
+        dispatchSignal.throwIfAborted()
+        this.assertModelAvailable(modelId, generation)
+        // A resident removal may have begun during the awaits above; wait it out before launching.
+        await this.waitForOtherModelRemovals(modelId)
         dispatchSignal.throwIfAborted()
         this.assertModelAvailable(modelId, generation)
         this.launchedProfileId = profile
@@ -288,12 +297,28 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     }
   }
 
+  /** Other models wait out a resident removal: `withStopped` blocks the shared host, so launching now would fail PROCESS_BLOCKED. */
+  private async waitForOtherModelRemovals(modelId: LocalModelBundleId): Promise<void> {
+    const pending = [...this.pendingRemovals.entries()]
+      .filter(([removingId]) => removingId !== modelId)
+      .map(([, barrier]) => barrier)
+    if (pending.length > 0) await Promise.all(pending)
+  }
+
   async removeModelThen<T>(modelId: LocalModelBundleId, after: () => Promise<T>): Promise<T> {
     this.assertModelAvailable(modelId)
     this.removingModels.add(modelId)
     this.modelGenerations.set(modelId, (this.modelGenerations.get(modelId) ?? 0) + 1)
+    const resident = this.residentModelId === modelId
+    let releaseRemoval: (() => void) | undefined
+    if (resident) {
+      const barrier = new Promise<void>((resolve) => {
+        releaseRemoval = resolve
+      })
+      this.pendingRemovals.set(modelId, barrier)
+    }
     try {
-      if (this.residentModelId === modelId) {
+      if (resident) {
         return await this.client.withStopped(async () => {
           this.residentModelId = null
           this.onWorkerStopped()
@@ -303,6 +328,10 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
       return await after()
     } finally {
       this.removingModels.delete(modelId)
+      if (releaseRemoval) {
+        this.pendingRemovals.delete(modelId)
+        releaseRemoval()
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ChunkedKnowledgeContent } from '../chunk'
 import { refineChunksByTokenLimit } from '../tokenLimit'
@@ -33,6 +33,33 @@ describe('refineChunksByTokenLimit', () => {
       { unitIndex: 1, charStart: 7, charEnd: 11, text: 'beta' }
     ])
     expectVerbatimSlices(refined)
+  })
+
+  it('counts every chunk in one batch when a batch counter is provided', async () => {
+    const chunked: ChunkedKnowledgeContent = {
+      contentText: 'alpha\n\nbeta',
+      chunks: [
+        { unitIndex: 4, charStart: 0, charEnd: 5, text: 'alpha' },
+        { unitIndex: 9, charStart: 7, charEnd: 11, text: 'beta' }
+      ]
+    }
+    const countTokensBatch = vi.fn(async (texts: string[]) => texts.map((text) => text.length))
+    const countTokens = vi.fn(countChars)
+
+    const refined = await refineChunksByTokenLimit(chunked, {
+      maxTokens: 5,
+      overlapTokens: 1,
+      countTokens,
+      countTokensBatch
+    })
+
+    expect(countTokensBatch).toHaveBeenCalledTimes(1)
+    expect(countTokensBatch).toHaveBeenCalledWith(['alpha', 'beta'])
+    expect(countTokens).not.toHaveBeenCalled()
+    expect(refined.chunks).toEqual([
+      { unitIndex: 0, charStart: 0, charEnd: 5, text: 'alpha' },
+      { unitIndex: 1, charStart: 7, charEnd: 11, text: 'beta' }
+    ])
   })
 
   it('splits oversized chunks and keeps every emitted chunk under the token limit', async () => {

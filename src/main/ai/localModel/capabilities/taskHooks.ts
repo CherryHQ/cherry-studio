@@ -3,8 +3,9 @@ import type { ModelTask } from '@cherrystudio/provider-registry'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { loggerService } from '@logger'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
-import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
+import { LOCAL_EMBEDDING_PROVIDER_ID, localEmbeddingPresetForBundleId } from '@shared/data/presets/localEmbedding'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 interface TaskHooks {
   acquireRemovalGuard?: () => (() => void) | undefined
@@ -16,7 +17,13 @@ const logger = loggerService.withContext('localModelTaskHooks')
 
 const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> = {
   embedding: (modelId) => ({
-    acquireRemovalGuard: () => knowledgeBaseService.acquireEmbeddingModelRemovalGuard(LOCAL_EMBEDDING_UNIQUE_MODEL_ID),
+    acquireRemovalGuard: () =>
+      knowledgeBaseService.acquireEmbeddingModelRemovalGuard(
+        // The preset's seeded `user_model` id, not the bundle id: the two match today
+        // but only the former is what knowledge bases reference.
+        localEmbeddingPresetForBundleId(modelId)?.uniqueModelId ??
+          createUniqueModelId(LOCAL_EMBEDDING_PROVIDER_ID, modelId)
+      ),
     terminateRuntimeThen: (after) => application.get('EmbeddingInferenceService').removeModelThen(modelId, after)
   }),
   ocr: (modelId) => ({
