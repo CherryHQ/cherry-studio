@@ -92,7 +92,10 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   const { workspace, surfaces, pass } = fixture()
   const summary = await surfaces.read(scope, signal)
   expect(workspace).toHaveBeenCalledTimes(1)
-  expect(summary.badge).toMatchObject({ tone: 'error' })
+  expect(summary.badge).toMatchObject({ tone: 'error', label: '#42 · 2 checks failed' })
+  expect(summary.badge?.content?.elements).toContainEqual(
+    expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: '#42' }) })
+  )
   const button = summary.summary?.elements.find((node) => node.type === 'Button')
   expect(button?.props).toMatchObject({ actionRef: summary.actions[0].ref })
   expect(summary.actions[0].target).toEqual(selected)
@@ -229,7 +232,10 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
     checksSummary: { total: 1001, passed: 1000, pending: 0, failed: 1, truncated: true, state: 'FAILURE' }
   })
   const reading = await surfaces.read({ ...scope, workspacePath: null }, signal)
-  expect(reading.badge).toEqual({ tone: 'error', label: en['details.pr.checks_failed'].replace('{{count}}', '1') })
+  expect(reading.badge).toMatchObject({
+    tone: 'error',
+    label: '#42 · ' + en['details.pr.checks_failed'].replace('{{count}}', '1')
+  })
   expect(reading.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
   expect(reading.summary?.elements.find((node) => node.type === 'Button')?.props.label).toContain(
     en['pr.checks.state.failure']
@@ -416,7 +422,15 @@ it('lists only current account repositories and pins preflight and clone to the 
   const listing = {
     host: 'github.com',
     viewerLogin: 'Alice',
-    items: [{ ...repo, nameWithOwner: 'CherryHQ/studio', localPath: '/studio' }],
+    items: [
+      {
+        ...repo,
+        nameWithOwner: 'CherryHQ/studio',
+        localPath: '/studio',
+        ownerAvatarUrl: 'https://example.com/avatar',
+        isPrivate: true
+      }
+    ],
     hasMore: true,
     endCursor: 'next',
     stale: false
@@ -428,7 +442,13 @@ it('lists only current account repositories and pins preflight and clone to the 
   const { items, next } = await surfaces.workspace!.list('before', signal)
   expect(next).toBe('next')
   expect(listAccountRepos).toHaveBeenCalledWith({ limit: 100, cursor: 'before', force: true }, signal)
-  expect(items[0]).toMatchObject({ label: 'CherryHQ/studio', path: '/studio' })
+  expect(items[0]).toMatchObject({
+    label: 'CherryHQ/studio',
+    path: '/studio',
+    avatarUrl: 'https://example.com/avatar',
+    badgeKey: 'workspace.source.github_repo.private',
+    suggestAvatarAsIcon: true
+  })
   await expect(items[0].preflight(signal)).resolves.toEqual({ status: 'background' })
   expect(preflightCloneRepo).toHaveBeenCalledWith('CherryHQ', 'studio', signal, 'github.com')
   expect(cloneRepo).not.toHaveBeenCalled()
@@ -443,4 +463,18 @@ it('lists only current account repositories and pins preflight and clone to the 
   listing.stale = false
   listing.viewerLogin = 'bob'
   await expect(surfaces.workspace!.list(undefined, signal)).rejects.toThrow()
+})
+
+it('distinguishes installation, login and temporary failures without exposing CLI diagnostics', async () => {
+  const { surfaces, auth } = fixture()
+  const status = () => surfaces.readStatus!('en-us', signal)
+  await expect(status()).resolves.toMatchObject({ ready: true, label: expect.stringContaining('alice') })
+  Object.assign(auth, { installed: false, authenticated: false, binaryPath: null, username: null })
+  await expect(status()).resolves.toMatchObject({ ready: false, label: en['setup.install_title'] })
+  Object.assign(auth, { installed: true, binaryPath: '/bin/gh', error: 'Not logged into GitHub CLI' })
+  const login = await status()
+  expect(login).toMatchObject({ ready: false, label: en['setup.login_title'] })
+  expect(JSON.stringify(login.content)).toContain('gh auth login')
+  Object.assign(auth, { error: 'CLI timed out: private diagnostics' })
+  await expect(status()).rejects.toThrow('GitHub CLI unavailable')
 })

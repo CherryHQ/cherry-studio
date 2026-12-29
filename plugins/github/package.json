@@ -16,8 +16,9 @@
   },
   "scripts": {
     "build": "vite build --mode server",
+    "build:live": "node buildLive.mjs",
     "test": "pnpm --workspace-root test:plugins",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p plugins/github/tsconfig.worker.json"
   },
   "dependencies": {
     "@cherrystudio/plugin-vcs": "workspace:*",
@@ -29,7 +30,8 @@
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
     "@typescript/native": "npm:typescript@7.1.2",
-    "react": "^19.3.1",
+    "react": "19.3.1",
+    "react-reconciler": "0.34.0",
     "typescript": "7.1.2",
     "vite": "8.4.1",
     "vitest": "^5.1.2"

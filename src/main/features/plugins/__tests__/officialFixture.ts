@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import type { Catalog, Release } from '../package/official/contracts'
+import { type Catalog, type Release, workerEntries } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture(entries?: { server: string; ui?: string }, extraId?: string) {
+export async function officialFixture(entries?: { server: string; worker?: string }, extraId?: string) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
@@ -20,21 +20,29 @@ export async function officialFixture(entries?: { server: string; ui?: string },
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
   const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  if (!entries || entries.ui)
-    manifest.extensions['com.cherryai.studio'].native.ui = './com.cherryai.studio/ui/index.mjs'
+  const extra = new Map<string, Buffer>()
+  if (entries?.worker) {
+    const extension = manifest.extensions['com.cherryai.studio']
+    extension.hostAccess.push('ui.worker')
+    extension.workers = { protocol: 1, summary: { id: 'list', entry: workerEntries.summary } }
+    extra.set(
+      'com.cherryai.studio/assets/icon.svg',
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>')
+    )
+    extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
+    extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
+  }
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
     const archive = packFixture(
       new Map([
+        ...extra,
         ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
-        ...Object.keys(manifest.extensions['com.cherryai.studio'].native).map(
-          (side) =>
-            [
-              `com.cherryai.studio/${side}/index.mjs`,
-              Buffer.from(entries?.[side as keyof typeof entries] ?? 'throw new Error("unexpected execution")')
-            ] as const
-        )
+        [
+          'com.cherryai.studio/server/index.mjs',
+          Buffer.from(entries?.server ?? 'throw new Error("unexpected execution")')
+        ]
       ])
     )
     const sourceSha = 'b'.repeat(40)

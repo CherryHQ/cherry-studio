@@ -34,12 +34,12 @@ export class WorkspaceChoices {
     // A visible row or failed task may outlive many pages. Reuse its handle only within this window and login.
     const pending = new Map<string, Choice>()
     const entries = items.map((value) => {
-      const { label, description, name, path } = value
+      const { label, description, name, path, avatarUrl, suggestAvatarAsIcon, badgeKey } = value
       const key = JSON.stringify([path, name, label])
       if (pending.has(key)) throw new Error('Duplicate workspace choice')
       const token = choices.get(key)?.token ?? randomUUID()
       pending.set(key, { token, value })
-      return workspaceChoice.parse({ token, label, description, name, path })
+      return workspaceChoice.parse({ token, label, description, name, path, avatarUrl, suggestAvatarAsIcon, badgeKey })
     })
     for (const [key, choice] of pending) choices.set(key, choice)
     return { items: entries, next }

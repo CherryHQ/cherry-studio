@@ -579,15 +579,28 @@ describe('listModels — Ollama capabilities', () => {
     })
   })
 
-  it('still lists a model whose /api/show call fails', async () => {
+  it('keeps vision from /api/show alongside tools from /api/tags without enabling it for text models', async () => {
     aiSdkGetFromApiMock.mockResolvedValueOnce({
-      value: { models: [{ name: 'qwen3:32b', capabilities: ['completion'] }] }
+      value: { models: [{ name: 'photo-review:latest', capabilities: ['tools'] }, { name: 'writer:latest' }] }
+    })
+    aiSdkPostJsonToApiMock.mockResolvedValueOnce({ value: { capabilities: ['completion', 'vision'] } })
+
+    const { models } = await listModels(makeOllamaProvider())
+
+    expect(models[0].capabilities).toEqual([MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.IMAGE_RECOGNITION])
+    expect(models[1].capabilities).not.toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
+  })
+
+  it('keeps vision from /api/tags when /api/show fails', async () => {
+    aiSdkGetFromApiMock.mockResolvedValueOnce({
+      value: { models: [{ name: 'gemma4:latest', capabilities: ['completion', 'vision'] }] }
     })
     aiSdkPostJsonToApiMock.mockRejectedValueOnce(new Error('connection refused'))
 
     const { models } = await listModels(makeOllamaProvider())
 
     expect(models).toHaveLength(1)
+    expect(models[0].capabilities).toContain(MODEL_CAPABILITY.IMAGE_RECOGNITION)
     expect(models[0].contextWindow).toBeUndefined()
   })
 
@@ -1008,6 +1021,10 @@ describe('listModels — ppioFetcher capability mapping', () => {
     expect(rerankerModel?.name).toBe('ppio-reranker')
     expect(rerankerModel?.description).toBeUndefined()
     expect(rerankerModel?.group).toBe('ppio')
+
+    const copy = await listModels({ ...provider, id: 'ppio-copy', presetProviderId: 'ppio' })
+    expect(copy.models.map((m) => m.apiModelId)).toEqual(models.map((m) => m.apiModelId))
+    expect(copy.models.find((m) => m.apiModelId === 'ppio-reranker')?.capabilities).toContain(MODEL_CAPABILITY.RERANK)
   })
 })
 
@@ -1034,6 +1051,26 @@ describe('listModels — openRouterFetcher image models', () => {
       }
     })
   }
+
+  it('uses the extra catalogs on a copied OpenRouter provider until its base URL changes', async () => {
+    const provider = { ...makeOpenRouterProvider(), id: 'openrouter-copy', presetProviderId: 'openrouter' }
+    const config = provider.endpointConfigs![ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]!
+    config.baseUrl = 'https://openrouter.example/v1/'
+    config.modelsApiUrls = {
+      default: 'https://openrouter.example/v1/models',
+      embedding: 'https://openrouter.example/v1/embeddings/models',
+      image: 'https://openrouter.example/v1/images/models',
+      reranker: 'https://openrouter.example/v1/models?output_modalities=rerank'
+    }
+    aiSdkGetFromApiMock.mockResolvedValue({ value: { data: [] } })
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(Object.values(config.modelsApiUrls))
+
+    aiSdkGetFromApiMock.mockClear()
+    config.baseUrl = 'https://relay.example/v1'
+    await listModels(provider)
+    expect(aiSdkGetFromApiMock.mock.calls.map(([request]) => request.url)).toEqual(['https://relay.example/v1/models'])
+  })
 
   it('unions the dedicated image catalog and marks duplicate image models for image routing', async () => {
     const provider = makeOpenRouterProvider()
@@ -1587,6 +1624,14 @@ describe('listModels — Radeon Cloud source header', () => {
 })
 
 describe('listModels — newApiFetcher endpoint types', () => {
+  it.each(['cherryin', 'aionly'])('keeps declared endpoints for a copied %s provider', async (presetProviderId) => {
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: { data: [{ id: 'gemini-4-neon', supported_endpoint_types: ['gemini'] }] }
+    })
+    const { models } = await listModels(makeProvider({ id: 'provider-copy', presetProviderId }))
+    expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT])
+  })
+
   it('maps supported_endpoint_types from NewAPI model responses', async () => {
     const provider = makeProvider({
       id: 'new-api',
@@ -1730,9 +1775,10 @@ describe('listModels — gatewayFetcher (Vercel AI Gateway /v3/ai/config)', () =
 })
 
 describe('listModels — aiHubMixFetcher (configured base URL)', () => {
-  it('builds the models URL from the configured base URL, stripping a trailing /v1', async () => {
+  it.each(['aihubmix', 'aihubmix-copy'])('uses the configured AiHubMix catalog for %s', async (id) => {
     const provider = makeProvider({
-      id: 'aihubmix',
+      id,
+      presetProviderId: 'aihubmix',
       defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       endpointConfigs: {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://custom.example.com/v1' }
@@ -2054,7 +2100,7 @@ describe('listModels — ovmsFetcher config endpoint', () => {
 
   // All models registered in OVMS config are listed regardless of their server-side
   // loading state, so users see every downloaded model in the model manager.
-  it('lists all configured servables regardless of loading state', async () => {
+  it.each(['ovms', 'ovms-copy'])('lists all configured servables for %s regardless of loading state', async (id) => {
     aiSdkGetFromApiMock.mockResolvedValue({
       value: {
         'Qwen3-4B-int4-ov': { model_version_status: [{ state: 'AVAILABLE' }] },
@@ -2065,7 +2111,11 @@ describe('listModels — ovmsFetcher config endpoint', () => {
       }
     })
 
-    const { models } = await listModels(makeOvmsProvider('http://localhost:8000/v3/'))
+    const { models } = await listModels({
+      ...makeOvmsProvider('http://localhost:8000/v3/'),
+      id,
+      presetProviderId: 'ovms'
+    })
 
     expect(models.map((m) => m.apiModelId)).toEqual([
       'Qwen3-4B-int4-ov',

@@ -105,8 +105,7 @@ describe('PluginRegistryService', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
-  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
-    const id = 'cherry.demo'
+  function mockSurfaceWindows() {
     const destroyed = new Emitter<{ id: string }>()
     const reset = new Emitter<{ id: string }>()
     const pooled = new Emitter<{ id: string }>()
@@ -121,6 +120,63 @@ describe('PluginRegistryService', () => {
         } as never
       return baseGet(name)
     })
+    return { reset, pooled }
+  }
+
+  it('rejects version controls without a router and disposes the incomplete activation', async () => {
+    mockSurfaceWindows()
+    const teardown = vi.fn()
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+        return teardown
+      }
+    })
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(
+      'Missing version control RPC router'
+    )
+    expect(teardown).toHaveBeenCalledOnce()
+  })
+
+  it('keeps staged version controls private when the router is released before publication', async () => {
+    mockSurfaceWindows()
+    const activated = vi.fn()
+    service.onDidActivate(activated)
+    let release: () => void
+    const mod = defineServerPlugin({
+      id: 'cherry.example',
+      setup(ctx) {
+        const contract = implement({ ping: pingContract.ping }).$context<CallContext>()
+        const router = ctx.registerRpcRouter(
+          contract.router({ ping: contract.ping.handler(async () => ({ reply: 'ready' })) })
+        )
+        release = () => router.dispose()
+        ctx.registerSurfaces({
+          declaration: { versionControl: { version: 1, branch: { id: 'status' } } },
+          identity: async () => 'local',
+          read: async () => ({ actions: [] })
+        })
+      }
+    })
+    const prepared = await service.preparePlugin(mod, 1, new AbortController().signal)
+    try {
+      release!()
+      expect(prepared.publish).toThrow('Missing version control RPC router')
+      expect(activated).not.toHaveBeenCalled()
+      expect(service.getSurfaces(mod.id, 1)).toBeUndefined()
+    } finally {
+      await prepared.dispose()
+    }
+  })
+
+  it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
+    const id = 'cherry.demo'
+    const { reset, pooled } = mockSurfaceWindows()
     const document = {
       summary: { elements: [{ type: 'Button' as const, id: 'first', props: { label: 'Open', actionRef: 'open' } }] },
       actions: [{ ref: 'open', route: 'detail', target: { number: 42 } }]
@@ -130,7 +186,11 @@ describe('PluginRegistryService', () => {
       id,
       setup(ctx) {
         ctx.registerSurfaces({
-          declaration: { summary: { id: 'list', label: 'Rows' }, routes: [{ id: 'detail', label: 'Detail' }] },
+          declaration: {
+            summary: { id: 'list', labelKey: 'Rows' },
+            routes: [{ id: 'detail' }],
+            panel: { id: 'page', titleKey: 'Review' }
+          },
           identity: async () => 'alice',
           read
         })
@@ -785,6 +845,33 @@ describe('PluginRegistryService', () => {
       await expect(current).resolves.toMatchObject(cancelled)
       expect(fixture.calls()).toBe(2)
     })
+  })
+
+  it('keeps existing worktrees and repositories separate from ordinary plugin assets', async () => {
+    const paths = new Map<string, ServerPluginContext['paths']>()
+    const capture = (id: string) =>
+      defineServerPlugin({
+        id,
+        setup(ctx) {
+          paths.set(id, ctx.paths)
+        }
+      })
+    for (const id of ['cherry.git', 'cherry.github', 'cherry.other']) {
+      const prepared = await service.preparePlugin(capture(id), 1, new AbortController().signal)
+      await prepared.dispose()
+    }
+    expect(paths.get('cherry.git')).toMatchObject({
+      userAssets: application.getPath('feature.plugins.user_assets.worktrees'),
+      repositories: application.getPath('feature.plugins.user_assets.repos'),
+      legacyWorktrees: application.getPath('feature.plugins.legacy_worktrees'),
+      data: application.getPath('feature.plugins.data', 'cherry.git')
+    })
+    expect(paths.get('cherry.github')?.userAssets).toBe(paths.get('cherry.git')?.repositories)
+    expect(paths.get('cherry.other')?.userAssets).toBe(
+      application.getPath('feature.plugins.user_assets', 'cherry.other')
+    )
+    expect(paths.get('cherry.other')).not.toHaveProperty('repositories')
+    expect(paths.get('cherry.other')).not.toHaveProperty('legacyWorktrees')
   })
 
   it('separates cache, private data, and userAssets directories during clearPluginCache and clearPluginData', async () => {
@@ -1620,7 +1707,8 @@ describe('PluginRegistryService', () => {
 
   it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
     const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
-    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+    const ids = builtins.map((mod) => mod.id)
+    for (const id of ['builtin.vcs', 'builtin.github', 'cherry.git', 'cherry.github']) expect(ids).not.toContain(id)
 
     for (const mod of builtins) {
       const summary = await service.registerPlugin(mod)

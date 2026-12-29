@@ -1,10 +1,24 @@
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Badge } from '@cherrystudio/ui'
+import { Badge, Button } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
-import type { SurfaceViews, SurfaceGesture } from '@renderer/services/SurfaceViews'
+import { ipcApi } from '@renderer/ipc'
+import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
+import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
+import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
 interface Props {
   views: SurfaceViews
@@ -28,10 +42,76 @@ function useReading({ views, scope }: Props) {
   return { reading, current, source }
 }
 
+export function useSurfaceSetup(
+  pluginId: string,
+  generation: number,
+  setup: PublishedDeclaration['setup'],
+  settingsRevision?: number
+) {
+  const { t, i18n } = useTranslation(getPluginI18nNamespace(pluginId))
+  const { t: local } = useTranslation()
+  const locale = i18n.language || 'en-us'
+  const { data, error, isValidating, mutate } = useSWR(
+    setup ? ['plugin.surface.status', pluginId, generation, locale] : null,
+    () => ipcApi.request('plugin.surface.status', { pluginId, generation, locale }),
+    { shouldRetryOnError: false, revalidateOnFocus: false, revalidateOnReconnect: false }
+  )
+  const previous = useRef(settingsRevision)
+  useEffect(() => {
+    if (setup && previous.current !== settingsRevision) void mutate()
+    previous.current = settingsRevision
+  }, [settingsRevision, mutate, setup])
+  useEffect(() => {
+    if (!setup) return
+    return ipcApi.on('plugin.surface.reset', (event) => {
+      if (event.pluginId === pluginId && event.generation === generation) void mutate(undefined, { revalidate: true })
+    })
+  }, [pluginId, generation, setup, mutate])
+  if (!setup) return { ready: true, content: null }
+  const ready = !isValidating && !error && !!data?.ready
+  const text = isValidating
+    ? local('common.loading')
+    : error || !data
+      ? local('sidebar.resource_unavailable')
+      : data.label
+  return {
+    ready,
+    content: (
+      <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3">
+        <div role="status" className="min-w-0 flex-1 basis-52 text-sm wrap-anywhere">
+          {!isValidating && !error && data?.content ? (
+            <GenUiRenderer interactive={false} input={data.content} fallback={text} />
+          ) : (
+            text
+          )}
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={isValidating} onClick={() => void mutate()}>
+          {t(setup.recheckKey)}
+        </Button>
+      </div>
+    )
+  }
+}
+
 export function SurfaceBadge(props: Props) {
   const { reading } = useReading(props)
   const badge = reading?.badge
   if (!badge) return null
+  if (badge.content)
+    return (
+      <div
+        role="img"
+        aria-label={badge.label}
+        title={badge.label}
+        className="inline-flex h-4 max-w-28 shrink-0 items-center overflow-hidden rounded bg-secondary px-1 text-secondary-foreground tabular-nums">
+        <GenUiRenderer
+          input={badge.content}
+          interactive={false}
+          fallback={badge.label}
+          className="w-auto [&_svg]:size-3"
+        />
+      </div>
+    )
   return (
     <Badge
       variant={badge.tone === 'neutral' || badge.tone === 'success' ? 'secondary' : badge.tone}
@@ -54,15 +134,73 @@ export function SurfaceContent({
 }) {
   const { reading, current, source } = useReading({ views, scope })
   if (!reading?.[slot]) return null
-  const actions = new Map(
-    reading.refs.map((ref) => [
-      ref,
-      () => {
-        if (current() === reading)
-          void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
-      }
-    ])
+  const body = (
+    <SurfaceDocument
+      key={reading.owner.instance + ':' + slot}
+      reading={reading}
+      slot={slot}
+      code={views.workers?.[slot]?.source}
+      current={current}
+      select={(ref) => {
+        void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
+      }}
+    />
   )
-  const body = <GenUiRenderer key={reading.owner.instance} input={reading[slot]} interactive actions={actions} />
   return renderSection ? renderSection(body, reading.summaryCount) : body
+}
+
+function SurfaceDocument({
+  reading,
+  slot,
+  code,
+  current,
+  select
+}: {
+  reading: SurfaceReading
+  slot: 'summary' | 'header'
+  code?: string
+  current: () => SurfaceReading | undefined
+  select: (ref: string) => void
+}) {
+  const [frame, setFrame] = useState<SurfaceFrame>()
+  const channel = useRef<SurfaceWorker | undefined>(undefined)
+  const props = reading.viewProps?.[slot]
+  const fallback = reading[slot]!
+  useLayoutEffect(() => {
+    if (!code || !props) {
+      channel.current?.dispose()
+      channel.current = undefined
+      return
+    }
+    channel.current ??= new SurfaceWorker(setFrame)
+    channel.current.update(code, { revision: reading.revision, refs: reading.refs, props, fallback })
+  }, [code, reading, props, fallback])
+  useLayoutEffect(
+    () => () => {
+      channel.current?.dispose()
+      channel.current = undefined
+    },
+    [code]
+  )
+
+  const view = code && props && frame?.revision === reading.revision ? frame : undefined
+  const displayed = useRef<SurfaceReading | SurfaceFrame | undefined>(undefined)
+  const visible = view ?? reading
+  useLayoutEffect(() => {
+    displayed.current = visible
+    return () => {
+      displayed.current = undefined
+    }
+  }, [visible])
+  const active = () => current() === reading && displayed.current === visible && (!view || view.current())
+  const actions = new Map<string, () => void>()
+  for (const ref of reading.refs)
+    actions.set(ref, () => {
+      if (active()) select(ref)
+    })
+  for (const [ref, eventId] of view?.local ?? [])
+    actions.set(ref, () => {
+      if (active()) view?.click(eventId)
+    })
+  return <GenUiRenderer input={view?.input ?? fallback} interactive={!reading.failed} actions={actions} />
 }

@@ -46,6 +46,8 @@ export function connectionMethods<A extends z.ZodType>(authorization: A) {
   return {
     'connection.hello': method(
       protocolSupportSchema,
+      // Legacy per-feature flags only; do not add new *Version/boolean keys for additive methods or optional fields.
+      // Reserve hello flags for wire-framing or existing-channel semantic changes (see packages/remote-protocol/README.md).
       z.looseObject({
         protocolVersion: z.number().int().positive(),
         agentSessionModelSelection: z.boolean().optional(),

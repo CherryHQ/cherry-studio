@@ -23,6 +23,9 @@ describe('findCaseOnlyStemCollisions', () => {
         'src/renderer/pages/settings/UsageSettings/__tests__/UsageSettings.test.tsx'
       ])
     ).toEqual([])
+    expect(
+      findCaseOnlyStemCollisions(['src/Feature/UsageSettings.test.ts', 'src/feature/UsageSettings.test.tsx'])
+    ).toEqual([])
   })
 
   test('ignores non-resolvable companions such as stylesheets', () => {
@@ -36,6 +39,18 @@ describe('findCaseOnlyStemCollisions', () => {
 
   test('ignores identical stems in different directories', () => {
     expect(findCaseOnlyStemCollisions(['src/a/planModeHint.ts', 'src/b/PlanModeHint.ts'])).toEqual([])
+  })
+
+  test('flags case-only directory differences on case-insensitive filesystems', () => {
+    expect(findCaseOnlyStemCollisions(['src/Feature/PlanModeHint.ts', 'src/feature/planModeHint.tsx'])).toEqual([
+      ['src/Feature/PlanModeHint.ts', 'src/feature/planModeHint.tsx']
+    ])
+  })
+
+  test('flags identical filenames in case-only directories', () => {
+    expect(findCaseOnlyStemCollisions(['src/Feature/PlanModeHint.ts', 'src/feature/PlanModeHint.ts'])).toEqual([
+      ['src/Feature/PlanModeHint.ts', 'src/feature/PlanModeHint.ts']
+    ])
   })
 
   test('flags declaration files that collide with a differently-cased source stem', () => {

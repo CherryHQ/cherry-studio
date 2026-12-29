@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
@@ -11,6 +14,9 @@ import {
   resolveRouterProcedure
 } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+
+import type { ReviewSummaryProps } from '../src/reviewSummary'
+
 async function load() {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
   const path = join(output, manifest.extensions['com.cherryai.studio'].native.server)
@@ -40,7 +46,10 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   const root = join(output, 'com.cherryai.studio')
   expect(Object.keys(extensions['com.cherryai.studio'].native)).toEqual(['server'])
   expect(extensions['com.cherryai.studio'].hostAccess).toEqual(['agent.context.provide'])
-  expect(readdirSync(root).sort()).toEqual(['apps', 'server'])
+  expect(readdirSync(root).sort()).toEqual(['apps', 'assets', 'server'])
+  const artwork = readdirSync(join(root, 'assets')).sort()
+  expect(artwork).toEqual(['icon.svg', 'issues.svg', 'pr-review.svg'])
+  expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
   const server = readFileSync(join(root, 'server/index.mjs'), 'utf8')
   expect(server).not.toContain('builtin.github')
   expect(server).toContain(name)
@@ -65,7 +74,9 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
   expect(Object.keys(declaration.i18n)).toHaveLength(sources.length)
   for (const file of sources) {
     const resolved = declaration.i18n[file.slice(0, -5)]
-    expect(resolved[declaration.header.label]).toBeTruthy()
+    expect(resolved[declaration.header.labelKey]).toBeTruthy()
+    expect(resolved[declaration.settings.descriptionKey]).toBeTruthy()
+    expect(resolved['setup.install_hint']).toBeTruthy()
     expect(resolved['header.quick.create_pr']).toBeTruthy()
     expect(resolved['header.quick.view_pr']).toBeTruthy()
     expect(resolved['details.pr.show_all']).toBeTruthy()
@@ -74,6 +85,69 @@ it('ships one server and only isolated HTML for the GitHub pages', async () => {
     expect(JSON.parse(readFileSync(join(locales, file), 'utf8'))).toMatchObject(resolved)
   }
 })
+
+it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(process.cwd(), '.plugin-test-'))
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+  execFileSync(process.execPath, ['--run', 'build:live'], {
+    cwd: 'plugins/github',
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: folder, NODE_ENV: 'production' }
+  })
+  const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
+  const { workers } = manifest.extensions['com.cherryai.studio']
+  const entry = pathToFileURL(join(folder, workers.summary.entry))
+  // Supply the two Web Worker endpoints to the unmodified production bundle.
+  function mount(mountId: string) {
+    const bridge = `
+      import {parentPort} from 'node:worker_threads'
+      globalThis.postMessage = message => parentPort.postMessage(message)
+      await import(${JSON.stringify(entry.href)})
+      parentPort.on('message', data => globalThis.onmessage({data}))
+    `
+    const worker = new Worker(new URL('data:text/javascript,' + encodeURIComponent(bridge)))
+    onTestFinished(async () => {
+      await worker.terminate()
+    })
+    return async (...messages: object[]) => {
+      const result = once(worker, 'message')
+      for (const message of messages) worker.postMessage({ mountId, ...message })
+      const [data] = await result
+      const frame = JSON.parse(data)
+      expect(frame.mountId).toBe(mountId)
+      return {
+        click: { kind: 'click', revision: frame.revision, frame: frame.frame, eventId: frame.events[0].eventId },
+        labels: frame.elements
+          .filter((node: { type: string }) => node.type === 'Button')
+          .map((node: { props: { label: string } }) => node.props.label)
+      }
+    }
+  }
+  const item = (n: number, failed: boolean) => ({ id: 'review-' + n, openRef: 'open-' + n, label: '#' + n, failed })
+  const render = (revision: number, ...items: ReviewSummaryProps['items']) => ({
+    kind: 'render',
+    revision,
+    props: {
+      items,
+      showAll: 'All',
+      showFailed: 'Failed',
+      resetFilter: 'Reset',
+      showLess: 'Less',
+      empty: 'None'
+    } satisfies ReviewSummaryProps
+  })
+  const a = mount('first')
+  const b = mount('second')
+  const start = render(1, item(42, true), item(7, false))
+  const first = await a(start)
+  expect(first.labels).toEqual(['Failed', '#42', '#7'])
+  expect((await a(first.click)).labels).toEqual(['Reset', '#42'])
+  expect((await b(start)).labels).toEqual(first.labels)
+  const next = render(2, item(7, false), item(17, true))
+  const filtered = await a(first.click, next)
+  expect(filtered.labels).toEqual(['Reset', '#17'])
+  expect((await b(next)).labels).toEqual(['Failed', '#7', '#17'])
+  expect((await a(first.click, filtered.click)).labels).toEqual(['Failed', '#7', '#17'])
+}, 60000)
 
 it('preserves GitHub actions and Agent context preferences in the built server', async () => {
   const server = await load()

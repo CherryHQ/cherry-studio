@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto'
 
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
-import type {
-  SurfaceAction,
-  SurfaceDeclaration,
-  SurfaceProvider,
-  SurfaceScope,
-  SurfacePageRequest,
-  SurfaceSnapshot
-} from '@cherrystudio/plugin-sdk/server'
+import type { SurfaceAction, SurfaceProvider, SurfaceScope, SurfacePageRequest } from '@cherrystudio/plugin-sdk/server'
 import type { WindowId } from '@shared/ipc/types'
-import { type PageRoute, surfaceSnapshot, surfaceDeclaration, surfaceSelectionKey } from '@shared/utils/pluginSurfaces'
+import {
+  type PublishedDeclaration,
+  type PageRoute,
+  type SurfaceWorkers,
+  matchesWorkerSlots,
+  surfaceSnapshot,
+  surfaceStatus,
+  surfaceDeclaration,
+  surfaceSelectionKey
+} from '@shared/utils/pluginSurfaces'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
 
@@ -43,9 +45,12 @@ export class SurfacePublication {
   constructor(
     private readonly provider: SurfaceProvider,
     private readonly pages: ReadonlyMap<string, string> = new Map(),
-    private readonly onReset = () => {}
+    private readonly onReset = () => {},
+    readonly workers?: SurfaceWorkers
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
+    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+    if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
     if (provider.workspace)
@@ -77,6 +82,18 @@ export class SurfacePublication {
       }
       this.onReset()
     }
+  }
+
+  async readStatus(locale: string, signal: AbortSignal) {
+    if (!this.provider.readStatus) throw new Error('No setup provider')
+    signal = AbortSignal.any([signal, this.lifetime.signal])
+    await this.identify(signal, undefined, true)
+    signal = AbortSignal.any([signal, this.accountLifetime.signal])
+    signal.throwIfAborted()
+    const status = await this.provider.readStatus(locale, signal)
+    await this.identify(signal)
+    signal.throwIfAborted()
+    return surfaceStatus.parse(status)
   }
 
   async read(owner: Owner, scope: SurfaceScope, signal: AbortSignal) {
@@ -112,10 +129,17 @@ export class SurfacePublication {
       const result = await this.provider.read(view.scope, signal)
       await this.identify(signal)
       signal.throwIfAborted()
-      const { actions, ...reading } = parseSurfaceSnapshot(this.declaration, result)
+      const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
+      const props =
+        viewProps && this.workers
+          ? {
+              summary: this.workers.summary && viewProps.summary,
+              header: this.workers.header && viewProps.header
+            }
+          : undefined
       view.bindings = new Map(actions.map((action) => [action.ref, action]))
       view.revision = ++this.sequence
-      return { ...reading, revision: view.revision, refs: [...view.bindings.keys()] }
+      return { ...reading, viewProps: props, revision: view.revision, refs: [...view.bindings.keys()] }
     } catch (error) {
       if (this.views.get(instance) === view && view.pending === request) this.release(owner)
       throw error
@@ -168,6 +192,8 @@ export class SurfacePublication {
   async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
     await this.identify(AbortSignal.any([signal, this.lifetime.signal]))
     let request: SurfacePageRequest
+    if (source.kind !== 'launchpad' && this.declaration.panel?.requiresWorkspace && !source.scope.workspacePath)
+      throw new Error('Workspace required')
     if (source.kind === 'selection') {
       const { scope, token } = source
       const selection = this.selections.get(surfaceSelectionKey(scope, windowId))
@@ -179,7 +205,7 @@ export class SurfacePublication {
       if (!header?.route) throw new Error('Missing header')
       request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
     } else {
-      if (!this.declaration.routes.some((item) => item.id === source.route && item.launchpad))
+      if (!this.declaration.launchpad.some((item) => item.route === source.route))
         throw new Error('Unknown launchpad route')
       request = { route: source.route, locale: source.locale, target: {} }
     }
@@ -231,8 +257,8 @@ export class SurfacePublication {
   }
 }
 
-function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) {
-  const snapshot: SurfaceSnapshot = surfaceSnapshot.parse(source)
+function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown) {
+  const snapshot = surfaceSnapshot.parse(source)
   const { header, summary, summaryCount, badge, actions } = snapshot
   if (
     (header && (!declaration.header || declaration.header.route)) ||
@@ -244,6 +270,7 @@ function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) 
   const refs = new Set<string>()
   for (const slot of ['header', 'summary'] as const) {
     const document = snapshot[slot]
+    if (!document && snapshot.viewProps?.[slot]) throw new Error('Worker requires a fallback')
     if (!document) continue
     if (collectGenUiIssues(document, { localImages: false }).length) throw new Error('Invalid ' + slot)
     for (const node of document.elements) {
@@ -255,6 +282,7 @@ function parseSurfaceSnapshot(declaration: SurfaceDeclaration, source: unknown) 
   const bound = new Set<string>()
   for (const action of actions) {
     if (
+      !declaration.panel ||
       !refs.has(action.ref) ||
       bound.has(action.ref) ||
       !declaration.routes.some((route) => route.id === action.route)

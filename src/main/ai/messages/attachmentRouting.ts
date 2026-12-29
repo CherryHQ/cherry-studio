@@ -34,7 +34,7 @@ import type { FileAttachmentRef } from '@main/ai/messages/attachmentTypes'
 import type { NativeFileSupport } from '@main/ai/runtime/aiSdk'
 import { surrogateSafeEnd } from '@main/ai/utils/textPaging'
 import { READ_FILE_PAGE_SIZE } from '@shared/ai/builtinTools'
-import { openAIResponsesAudioRejection } from '@shared/ai/nativeAudio'
+import { openAIResponsesAudioRejection, unsupportedOpenAIChatAudio } from '@shared/ai/nativeAudio'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { FILE_TYPE, type FileType } from '@shared/types/file'
@@ -214,8 +214,13 @@ function rejectedMediaKind(mediaType: string, ns: NativeFileSupport): 'image' | 
 }
 
 function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 'text'; text: string } | undefined {
-  if (support.audioInputPolicy !== 'openai-responses' || !part.mediaType.startsWith('audio/')) return
-  const reason = openAIResponsesAudioRejection(part.mediaType, /^data:/i.test(part.url) ? part.url.length : 0)
+  if (!support.audioInputPolicy || !part.mediaType.startsWith('audio/')) return
+  const reason =
+    support.audioInputPolicy === 'openai-responses'
+      ? openAIResponsesAudioRejection(part.mediaType, /^data:/i.test(part.url) ? part.url.length : 0)
+      : unsupportedOpenAIChatAudio(part.mediaType)
+        ? `unsupported audio format ${part.mediaType}`
+        : undefined
   if (reason) return { type: 'text', text: `[audio attachment "${part.filename ?? 'file'}" omitted: ${reason}]` }
   return undefined
 }
