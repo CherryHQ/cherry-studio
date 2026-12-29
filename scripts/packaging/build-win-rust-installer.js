@@ -283,7 +283,7 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
     throw new Error(`Expected unpacked Electron directory not found: ${unpackedDir}`)
   }
 
-  // Build host packager first so ephemeral preview keys can be generated before compiling `cherry-setup`.
+  // Build host packager first so ephemeral preview keys can be generated before compiling `cherry-updater`.
   execFileSync('cargo', ['build', '--release', '--bin', 'cherry-packager'], {
     cwd: workspaceDir,
     stdio: 'inherit'
@@ -293,21 +293,10 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
 
   const { publicKeyB64, privateKeyB64, keyId } = resolveSigningKeys({ preview, packagerBin })
 
-  // Build target Windows static-CRT installer binaries with the trusted verification public key baked in.
+  // Build target Windows static-CRT stub launcher and unified installer/updater with the verification key baked in.
   execFileSync(
     'cargo',
-    [
-      'build',
-      '--release',
-      '--target',
-      target,
-      '--bin',
-      'cherry-launcher',
-      '--bin',
-      'cherry-updater',
-      '--bin',
-      'cherry-setup'
-    ],
+    ['build', '--release', '--target', target, '--bin', 'cherry-launcher', '--bin', 'cherry-updater'],
     {
       cwd: workspaceDir,
       stdio: 'inherit',
@@ -321,10 +310,9 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
   const targetReleaseDir = path.join(workspaceDir, 'target', target, 'release')
   const launcherBin = path.join(targetReleaseDir, 'cherry-launcher.exe')
   const updaterBin = path.join(targetReleaseDir, 'cherry-updater.exe')
-  const setupStubBin = path.join(targetReleaseDir, 'cherry-setup.exe')
 
   // Enforce static CRT and zero legacy VC++ 8.0 imports across Rust binaries and unpacked payload.
-  for (const bin of [launcherBin, updaterBin, setupStubBin]) {
+  for (const bin of [launcherBin, updaterBin]) {
     auditPeRuntimeHygiene(bin, { requireStaticCrt: true })
   }
   bundleAppLocalMsvcRuntime(unpackedDir, defaultMsvcRedistSearchDirs(arch), {
@@ -336,7 +324,6 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
 
   await signIfEnabled(launcherBin)
   await signIfEnabled(updaterBin)
-  await signIfEnabled(setupStubBin)
 
   const baseName = `Cherry-Studio-${version}-win-${arch}`
   const bundlePath = path.join(distDir, `${baseName}-update.csbundle`)
@@ -371,12 +358,13 @@ async function buildWindowsRustInstallerForArch({ repoRoot, distDir, arch, versi
     { stdio: 'inherit' }
   )
 
+  // Reuse the unified `cherry-updater.exe` binary as the offline setup stub (Setup mode when invoked without subcommand).
   execFileSync(
     packagerBin,
     [
       'build-setup',
       '--setup-stub',
-      setupStubBin,
+      updaterBin,
       '--bundle',
       bundlePath,
       '--manifest',
