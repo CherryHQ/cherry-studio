@@ -13,8 +13,15 @@ const METADATA_MARKER = /\uE200(?:cite|filecite|genui|image_group)\uE202[^\uE201
 const normalizeExportText = (text: string): string =>
   text
     .replace(ENTITY_MARKER, (_, payload: string) => {
-      const [, label] = JSON.parse(payload) as [string, string, string]
-      return label
+      try {
+        const parsed: unknown = JSON.parse(payload)
+        if (Array.isArray(parsed) && typeof parsed[1] === 'string') {
+          return parsed[1]
+        }
+      } catch {
+        // Strip malformed entity markers instead of failing the conversation import
+      }
+      return ''
     })
     .replace(URL_MARKER, (_, label: string, target: string) =>
       target.startsWith('https://') || target.startsWith('http://') ? `[${label}](${target})` : label

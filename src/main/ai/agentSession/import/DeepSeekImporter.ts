@@ -42,7 +42,13 @@ export class DeepSeekImporter implements ConversationImporter {
         const now = Date.now()
         for (const message of source.messages) {
           context.signal.throwIfAborted()
-          const content = await deepseekContent(message, archive.read, context.files, context.saveFile)
+          const content = await deepseekContent(
+            message,
+            archive.openStream,
+            context.files,
+            context.saveFile,
+            context.signal
+          )
           const missingFiles = message.fragments.flatMap((part) =>
             part.type === 'FILE' && 'files' in part && Array.isArray((part as { files?: unknown }).files)
               ? (

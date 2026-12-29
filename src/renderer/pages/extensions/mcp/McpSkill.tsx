@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Switch } from '@cherrystudio/ui'
+import { Alert } from '@cherrystudio/ui'
 import type { useMcpServer } from '@renderer/hooks/useMcpServer'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { toast } from '@renderer/services/toast'
@@ -42,17 +42,14 @@ export default function McpSkillsSection({
       enableLabel={t('common.enabled')}
       emptyText={t('settings.mcp.skills.empty')}
       disabled={saving}
-      isEnabled={(skill) => server.skillPermissions?.[skill.id] !== 'disabled'}
-      onToggleEnabled={(skill, enabled) => void changePermission(skill.id, enabled ? 'prompt' : 'disabled')}
-      renderAutoApprove={(skill) => (
-        <Switch
-          size="xs"
-          aria-label={`${t('settings.mcp.tools.autoApprove.label')}: ${skill.name}`}
-          checked={server.skillPermissions?.[skill.id] === 'auto'}
-          disabled={saving || server.skillPermissions?.[skill.id] === 'disabled'}
-          onCheckedChange={(autoApprove) => void changePermission(skill.id, autoApprove ? 'auto' : 'prompt')}
-        />
-      )}
+      getSettings={(skill) => ({
+        enabled: server.skillPermissions?.[skill.id] !== 'disabled',
+        autoApprove: server.skillPermissions?.[skill.id] === 'auto'
+      })}
+      onChange={(skill, field, checked) => {
+        if (field === 'enabled') void changePermission(skill.id, checked ? 'prompt' : 'disabled')
+        else void changePermission(skill.id, checked ? 'auto' : 'prompt')
+      }}
     />
   )
 }

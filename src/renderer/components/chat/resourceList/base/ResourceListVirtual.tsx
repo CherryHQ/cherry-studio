@@ -1,5 +1,13 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import type {
+  CSSProperties,
+  FocusEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  Ref,
+  RefObject,
+  UIEvent
+} from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
@@ -29,6 +37,14 @@ import {
 } from './ResourceListContext'
 import { GroupEmpty, GroupHeader, GroupShowMore, SectionHeader } from './ResourceListGroups'
 import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } from './resourceListLayout'
+
+import './ResourceListVirtual.css'
+
+// The virtualizer ignores CSS scroll-padding. Match the 1.5rem top fade in ResourceListVirtual.css and the focus halo.
+const LIST_TOP_FADE_PX = 24
+const LIST_FOCUS_HALO_PX = 3
+const LIST_SCROLL_PADDING_START = LIST_TOP_FADE_PX + LIST_FOCUS_HALO_PX
+const LIST_SCROLL_PADDING_END = LIST_FOCUS_HALO_PX
 
 const ITEM_ROW_BASE_CLASS = 'flex w-full items-center py-[2px]'
 const FIXED_ROW_CONTAINER_STYLE: CSSProperties = { height: RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size }
@@ -107,28 +123,13 @@ function isSectionVirtualGroup(group: ResourceListVirtualGroupData) {
   return group.__resourceListKind === 'section'
 }
 
-// Only the scrolling content runs behind the header. Keep the 12px track below it and clear of rows.
-const listScrollAreaClassName =
-  'mt-[calc(-1*var(--list-overlap,0px))] min-h-0 flex-1 [&>[data-slot=scroll-area-scrollbar]]:mt-[var(--list-overlap,0px)]'
-
-// Reserve the header overlap while letting the fade extend over the first visible row.
-const listHeaderFade = (
-  <div
-    aria-hidden
-    className={cn(
-      'pointer-events-none sticky top-0 z-10 -mr-3 -mb-6 -ml-1.5 h-[calc(var(--list-overlap,0px)+1.5rem)]',
-      'bg-linear-to-b from-background via-background/80 via-50% to-transparent',
-      'opacity-0 motion-safe:transition-opacity motion-safe:duration-75 [@container_scroll-state(scrollable:top)]:opacity-100',
-      'backdrop-blur-[0.3px]'
-    )}
-  />
-)
+const listScrollAreaClassName = 'min-h-0 flex-1'
 
 function getListViewportClassName() {
   return cn(
     // The active option shows focus for the listbox. Without one, such as when its group is collapsed,
     // the listbox draws its own halo.
-    'rounded-lg -outline-offset-3 scroll-pt-[calc(var(--list-overlap,0px)+3px)] [contain:layout_paint] [container-type:scroll-state] [&[aria-activedescendant]]:outline-none',
+    'resource-list-top-fade rounded-lg -outline-offset-3 [contain:layout_paint] [&[aria-activedescendant]]:outline-none',
     // Sortable row shells take focus, so their halo follows the row radius.
     '[&_[aria-roledescription=draggable]]:rounded-lg',
     '[&>div>div>[data-index]]:transition-transform [&>div>div>[data-index]]:duration-200 [&>div>div>[data-index]]:ease-out',
@@ -141,6 +142,10 @@ function getListViewportClassName() {
 function handleVirtualizerChange(virtualizer: Virtualizer<HTMLDivElement, Element>) {
   if (!virtualizer.scrollElement) return
   virtualizer.scrollElement.dataset.virtualScrolling = virtualizer.isScrolling ? 'true' : 'false'
+}
+
+function handleListScroll({ currentTarget }: UIEvent<HTMLDivElement>) {
+  currentTarget.toggleAttribute('data-resource-list-at-top', currentTarget.scrollTop <= 0)
 }
 
 function VirtualItemRow({
@@ -196,10 +201,8 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
   }
 
   if (view.sections.length > 0) {
-    const showSectionHeaders = view.sections.length > 1
-
     for (const section of view.sections) {
-      if (showSectionHeaders) {
+      if (section.showHeader) {
         groups.push({
           group: toSectionVirtualGroup(section.section),
           header: { type: 'section', section: section.section },
@@ -210,7 +213,7 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
       }
 
       for (const group of section.groups) {
-        appendGroup(group, showSectionHeaders ? section.section.id : undefined)
+        appendGroup(group, section.showHeader ? section.section.id : undefined)
       }
     }
     return groups
@@ -332,9 +335,10 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
       if (!item) return
       const itemId = getItemId(item.item)
       actions.setActiveItem(itemId)
+      listboxRef.current?.focus({ preventScroll: true })
       scrollItemIntoView(itemId)
     },
-    [actions, getItemId, scrollItemIntoView, virtualItems]
+    [actions, getItemId, listboxRef, scrollItemIntoView, virtualItems]
   )
 
   const handleListboxFocus = useCallback(
@@ -348,7 +352,12 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
 
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing) return
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return
+      const fromOption =
+        event.target instanceof HTMLElement &&
+        event.target.matches('[role="option"]') &&
+        event.target.closest('[role="listbox"]') === event.currentTarget
+      if (event.target !== event.currentTarget && !fromOption) return
       if (virtualItems.length === 0) return
       const currentIndex = getCurrentVirtualItemIndex()
 
@@ -375,7 +384,11 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
           const activeId = getActiveItemId()
           if (!activeId) return
           event.preventDefault()
-          actions.selectItem(activeId)
+          const option = event.currentTarget.querySelector<HTMLElement>(
+            `[role="option"][id="${getResourceListOptionDomId(activeId)}"]`
+          )
+          if (option?.closest('[role="listbox"]') === event.currentTarget) option.click()
+          else actions.selectItem(activeId)
       }
     },
     [actions, getActiveItemId, getCurrentVirtualItemIndex, moveActiveItem, virtualItems.length]
@@ -559,7 +572,6 @@ export function VirtualItems<T extends ResourceListItemBase>({
       groups={groups}
       className={getListViewportClassName()}
       contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
-      header={listHeaderFade}
       scrollerProps={{
         'aria-label': ariaLabel,
         onFocus: handleListboxFocus,
@@ -567,14 +579,14 @@ export function VirtualItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs room for the header and focus halo.
-      scrollPaddingStart={32 + 3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       estimateGroupHeaderSize={estimateResourceListChromeSize}
       estimateItemSize={estimateVirtualItemSize}
@@ -820,7 +832,6 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
       groups={groups}
       className={getListViewportClassName()}
       contentProps={{ className: cn('pt-0.5 pr-3 pb-1.5 pl-1.5', className) }}
-      header={listHeaderFade}
       scrollerProps={{
         'aria-label': ariaLabel,
         onFocus: handleListboxFocus,
@@ -828,14 +839,14 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
         tabIndex: 0
       }}
       scrollAreaClassName={listScrollAreaClassName}
-      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs room for the header and focus halo.
-      scrollPaddingStart={32 + 3}
-      scrollPaddingEnd={3}
+      scrollPaddingStart={LIST_SCROLL_PADDING_START}
+      scrollPaddingEnd={LIST_SCROLL_PADDING_END}
       autoHideScrollbar
       scrollHideDelay={1200}
       getItemKey={getVirtualRowKey}
       itemContainerStyle={itemContainerStyle}
       onChange={handleVirtualizerChange}
+      onScroll={handleListScroll}
       overscan={6}
       getGroupId={getGroupId}
       getGroupBoundaryId={getGroupBoundaryId}

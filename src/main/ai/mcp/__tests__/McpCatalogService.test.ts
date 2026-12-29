@@ -74,8 +74,7 @@ function server(overrides: Record<string, unknown> = {}) {
     id: 'server-1',
     name: 'docs',
     isActive: true,
-    disabledTools: [],
-    disabledAutoApproveTools: [],
+    toolSettings: {},
     ...overrides
   }
 }
@@ -109,7 +108,7 @@ describe('McpCatalogService', () => {
   })
 
   it('refreshTools fetches live and writes the raw catalog to the shared cache', async () => {
-    getById.mockReturnValue(server({ disabledTools: ['blocked'] }))
+    getById.mockReturnValue(server({ toolSettings: { blocked: { enabled: false } } }))
     listTools.mockResolvedValue([sdkTool('search'), sdkTool('blocked')])
 
     const service = new McpCatalogService()
@@ -149,7 +148,7 @@ describe('McpCatalogService', () => {
   })
 
   it('preserves the source catalog while separating model and App visibility', async () => {
-    getById.mockReturnValue(server({ disabledTools: ['disabled'] }))
+    getById.mockReturnValue(server({ toolSettings: { disabled: { enabled: false } } }))
     listTools.mockResolvedValue([
       sdkTool('ordinary'),
       { ...sdkTool('launch'), _meta: { ui: { resourceUri: 'ui://tools/app' } } },
@@ -251,6 +250,54 @@ describe('McpCatalogService', () => {
     expect(runtimeService.setServerStatus).not.toHaveBeenCalledWith('server-1', 'error', expect.anything())
   })
 
+  it('starts the next prewarm as soon as a slot frees up, even after a failed server', async () => {
+    const items = ['slow', 'failed', 'other', 'next'].map((id) => server({ id }))
+    listServers.mockReturnValue({ items, total: items.length, page: 1 })
+    const slow = Promise.withResolvers<never[]>()
+    listTools.mockImplementation((id: string) => {
+      if (id === 'failed') return Promise.reject(new Error('offline'))
+      if (id === 'next') return Promise.resolve([sdkTool('ready')])
+      return slow.promise
+    })
+
+    const service = new McpCatalogService()
+    const done = (service as unknown as { prewarmActiveServerTools(): Promise<void> }).prewarmActiveServerTools()
+    try {
+      await vi.waitFor(() => expect(cacheStore.get('mcp.tools.next')).toMatchObject([{ name: 'ready' }]))
+      expect(cacheStore.has('mcp.tools.slow')).toBe(false)
+    } finally {
+      slow.resolve([])
+      await done
+    }
+    expect(listTools).toHaveBeenCalledTimes(4)
+  })
+
+  it.each([
+    ['1', 1],
+    ['4', 4],
+    ['0', 3],
+    ['2.5', 3],
+    ['bogus', 3],
+    ['999', 16]
+  ] as const)('bounds prewarm concurrency for %s and stops scheduling on shutdown', async (setting, expected) => {
+    vi.stubEnv('CHERRY_MCP_PREWARM_CONCURRENCY', setting)
+    const items = Array.from({ length: 18 }, (_, i) => server({ id: String(i) }))
+    listServers.mockReturnValue({ items, total: items.length, page: 1 })
+    const gate = Promise.withResolvers<never[]>()
+    listTools.mockReturnValue(gate.promise)
+    const service = new McpCatalogService()
+    const done = (service as unknown as { prewarmActiveServerTools(): Promise<void> }).prewarmActiveServerTools()
+    try {
+      await vi.waitFor(() => expect(listTools).toHaveBeenCalledTimes(expected))
+    } finally {
+      await service._doStop()
+      gate.resolve([])
+      await done
+      vi.unstubAllEnvs()
+    }
+    expect(listTools).toHaveBeenCalledTimes(expected)
+  })
+
   it('prewarms active server tools into shared cache', async () => {
     listServers.mockReturnValue({ items: [server()], total: 1, page: 1 })
     listTools.mockResolvedValue([sdkTool('search')])
@@ -268,7 +315,7 @@ describe('McpCatalogService', () => {
 
   it('listTools reads enabled tools from the shared cache without connecting', async () => {
     cacheStore.set('mcp.tools.server-1', [{ name: 'search' }, { name: 'blocked' }])
-    getById.mockReturnValue(server({ disabledTools: ['blocked'] }))
+    getById.mockReturnValue(server({ toolSettings: { blocked: { enabled: false } } }))
 
     const service = new McpCatalogService()
     const tools = service.listTools('server-1')

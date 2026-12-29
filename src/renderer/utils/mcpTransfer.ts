@@ -57,8 +57,7 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             reference: server.reference,
             searchKey: server.searchKey,
             configSample: server.configSample,
-            disabledTools: server.disabledTools,
-            disabledAutoApproveTools: server.disabledAutoApproveTools,
+            toolSettings: server.toolSettings,
             shouldConfig: server.shouldConfig
           }).filter(([, value]) => value !== undefined)
         )

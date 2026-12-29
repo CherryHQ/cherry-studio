@@ -166,11 +166,11 @@ test('MiniMax DeepSeek-Flash sends reasoning_effort none when Chat effort is Off
     if (!address || typeof address === 'string') throw new Error('Missing loopback server address')
     const composer = await prepareChat(page, `http://127.0.0.1:${address.port}/v1`)
     await composer.getByRole('button', { name: 'Response settings', exact: true }).click()
-    const effort = page.getByRole('radiogroup', { name: 'Effort', exact: true })
+    const effort = page.getByRole('radiogroup', { name: 'Reasoning effort', exact: true })
     await expect(effort).toBeVisible()
     const off = effort.getByRole('radio', { name: 'Off', exact: true })
     await expect(off).toBeVisible()
-    await off.click()
+    await off.locator('xpath=ancestor::label[1]').click()
     await expect(off).toHaveAttribute('aria-checked', 'true')
 
     const path = testInfo.outputPath('minimax-deepseek-flash-off.png')

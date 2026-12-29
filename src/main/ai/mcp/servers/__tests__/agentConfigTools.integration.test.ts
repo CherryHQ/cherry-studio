@@ -23,13 +23,17 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { prepareAgentConfigApproval, previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { WORKSPACE_HOST_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { parseCherryIpAvatarSpec, pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
-import { createAssistantServer } from '../assistant'
-import { type AutonomyToolsContext, registerAutonomyTools } from '../cherryAutonomyTools'
+import { registerAgentCollaboration } from '../agentCollaboration'
+import { registerAgentManagement } from '../agentManagement'
+import { registerWorkspaceHostTools } from '../assistant'
+import type { AutonomyToolsContext } from '../cherryAutonomyTools'
 import { callBuiltinTool, listBuiltinTools, toolText } from './builtinMcpClient'
 
 const DEFAULT_MODEL = 'wire::default-model'
@@ -42,7 +46,11 @@ describe('Agent create and configure tools', () => {
   const dbh = setupTestDatabase()
   let agentsDataDir: string
 
-  const assistantServer = () => createAssistantServer(DEFAULT_MODEL)
+  const assistantServer = () => {
+    const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+    registerWorkspaceHostTools(server, DEFAULT_MODEL, WORKSPACE_HOST_TOOL_NAMES)
+    return server
+  }
 
   function cherryToolsServer(agentId: string, sessionId = 'session-unused') {
     const agent = agentService.getAgent(agentId)
@@ -57,8 +65,9 @@ describe('Agent create and configure tools', () => {
       selfConfigEnabled: !isProtectedBuiltinAgentRole(agent?.configuration?.builtin_role)
     }
     return () => {
-      const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-      registerAutonomyTools(server, context)
+      const server = new McpServer({ name: 'workspace', version: '1.0.0' })
+      registerAgentCollaboration(server, context)
+      registerAgentManagement(server, context)
       return server
     }
   }
@@ -279,7 +288,7 @@ describe('Agent create and configure tools', () => {
       expect(liveAgents().map((agent) => agent.id)).toEqual([agentId, 'older'])
     })
 
-    it('uses the default model when none is given and falls back to ✨ for an invalid emoji', async () => {
+    it('uses the default model when none is given and a random Cherry IP avatar for an invalid emoji', async () => {
       const result = await callBuiltinTool(assistantServer, 'create_agent', {
         name: 'Helper',
         emoji: 'not an emoji',
@@ -289,7 +298,20 @@ describe('Agent create and configure tools', () => {
       expect(result.isError, toolText(result)).not.toBe(true)
       const agent = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
       expect(agent.model).toBe(DEFAULT_MODEL)
-      expect(agent.configuration?.avatar).toBe('✨')
+      expect(parseCherryIpAvatarSpec(agent.configuration?.avatar)).toBeDefined()
+      expect(agent.configuration?.avatar).not.toBe('cherry-ip:sprout')
+    })
+
+    it('gives an Agent created without an emoji a random Cherry IP avatar', async () => {
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      const expected = pickRandomCherryIpAvatar()
+      const result = await callBuiltinTool(assistantServer, 'create_agent', { name: 'Helper', instructions: 'Help.' })
+      random.mockRestore()
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const output = result.structuredContent as { agentId: string; emoji: string }
+      expect(agentService.getAgent(output.agentId)?.configuration?.avatar).toBe(expected)
+      expect(output.emoji).toBe(expected)
     })
 
     it.each([
@@ -307,6 +329,18 @@ describe('Agent create and configure tools', () => {
       expect(result.isError).toBe(true)
       expect(toolText(result)).toContain(message)
       expect(liveAgents()).toEqual([])
+    })
+
+    it('accepts built-in plugin tool ids in disabledTools', async () => {
+      const result = await callBuiltinTool(assistantServer, 'create_agent', {
+        name: 'Reviewer',
+        instructions: 'Review.',
+        disabledTools: ['mcp__gen-ui__render_ui', 'mcp__web-search__web_search']
+      })
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      const agent = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
+      expect(agent.disabledTools).toEqual(['mcp__gen-ui__render_ui', 'mcp__web-search__web_search'])
     })
 
     it('refuses bypassPermissions', async () => {
@@ -548,6 +582,21 @@ describe('Agent create and configure tools', () => {
       expect(agentService.getAgent(id)?.description).toBe('Original description')
     })
 
+    it.each(['create_agent', 'update_agent'])('explains missing skills in the %s approval', (tool) => {
+      seedAgent('target')
+      seedAgent('caller')
+      const session = createSession('caller')
+      const input = tool === 'create_agent' ? { name: 'Reviewer', instructions: 'Review.' } : { agentId: 'target' }
+      const approvalId = pendingApproval(
+        `mcp__assistant__${tool}`,
+        { ...input, skillIds: [USER_SKILL, 'missing-skill'] },
+        session.id
+      )
+
+      expect(previewAgentConfigChange(approvalId)).toEqual({ ok: false, unknownSkillIds: ['missing-skill'] })
+      expect(prepareAgentConfigApproval(approvalId, { approved: true }).decision.approved).toBe(false)
+    })
+
     it('previews the approval summary without writing', () => {
       seedAgent('target')
 
@@ -769,6 +818,23 @@ describe('Agent create and configure tools', () => {
       const created = agentService.getAgent((result.structuredContent as { agentId: string }).agentId)!
       expect(created).toMatchObject({ type: 'pi-durable', name: 'Note Taker', model: OTHER_MODEL })
       expect(liveAgents().map((agent) => agent.id)).toContain(created.id)
+    })
+
+    it('publishes the configuration fields through both MCP discovery paths', async () => {
+      seedAgent('plain')
+      for (const server of [cherryToolsServer('plain'), assistantServer]) {
+        const tools = await listBuiltinTools(server)
+        const schema = (...names: string[]) => tools.find((tool) => names.includes(tool.name))?.inputSchema
+        expect(schema('agent_create', 'create_agent')?.required).toEqual(
+          expect.arrayContaining(['name', 'instructions'])
+        )
+        expect(schema('assistant_create', 'create_assistant')?.required).toEqual(
+          expect.arrayContaining(['name', 'prompt'])
+        )
+        expect(Object.keys(schema('config_update', 'update_agent')?.properties ?? {})).toEqual(
+          expect.arrayContaining(['permissionMode', 'language', 'instructions'])
+        )
+      }
     })
 
     it('lets a plain Agent create an Assistant', async () => {

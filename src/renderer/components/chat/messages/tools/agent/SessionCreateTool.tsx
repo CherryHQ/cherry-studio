@@ -1,7 +1,8 @@
 import { Check, Copy, GitBranchPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 
@@ -76,7 +77,7 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
 
 function SessionCreateBody({ input, output, hasError = false }: SessionCreateProps) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [copied, setCopied] = useTemporaryValue(false)
   const sessionInput = getInput(input)
   const result = parseSessionCreateResult(output)
@@ -114,24 +115,22 @@ function SessionCreateBody({ input, output, hasError = false }: SessionCreatePro
           <span className="shrink-0 text-foreground-tertiary text-xs">
             {t('message.tools.sessionCreate.sessionId')}
           </span>
-          <code className="selectable min-w-0 flex-1 truncate text-foreground text-xs" title={result.sessionId}>
-            {result.sessionId}
-          </code>
+          <OverflowTitle title={result.sessionId}>
+            <code className="selectable min-w-0 flex-1 truncate text-foreground text-xs">{result.sessionId}</code>
+          </OverflowTitle>
           {actions?.copyText ? (
-            <Tooltip content={copied ? t('common.copied') : t('common.copy')}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={copied ? t('common.copied') : t('common.copy')}
-                onClick={copySessionId}>
-                {copied ? (
-                  <Check aria-hidden="true" size={13} className="text-success" />
-                ) : (
-                  <Copy aria-hidden="true" size={13} />
-                )}
-              </Button>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={copied ? t('common.copied') : t('common.copy')}
+              onClick={copySessionId}>
+              {copied ? (
+                <Check aria-hidden="true" size={13} className="text-success" />
+              ) : (
+                <Copy aria-hidden="true" size={13} />
+              )}
+            </Button>
           ) : null}
         </div>
       ) : null}

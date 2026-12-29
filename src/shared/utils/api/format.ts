@@ -26,14 +26,32 @@ export function formatApiKeys(value: string): string {
 /**
  * Splits an API key string into non-empty keys.
  *
- * Commas may be escaped as `\,` when they are part of a key value.
+ * Commas may be escaped as `\,` and backslashes as `\\` when they are part of a key value.
  */
 export function splitApiKeyString(keyStr: string): string[] {
-  return keyStr
-    .split(/(?<!\\),/)
-    .map((key) => key.trim())
-    .map((key) => key.replace(/\\,/g, ','))
-    .filter(Boolean)
+  const keys: string[] = []
+  let current = ''
+
+  for (let index = 0; index < keyStr.length; index++) {
+    const char = keyStr[index]
+    if (char === '\\' && index + 1 < keyStr.length) {
+      const next = keyStr[index + 1]
+      if (next === ',' || next === '\\') {
+        current += next
+        index++
+        continue
+      }
+    }
+    if (char === ',') {
+      keys.push(current)
+      current = ''
+      continue
+    }
+    current += char
+  }
+  keys.push(current)
+
+  return keys.map((key) => key.trim()).filter(Boolean)
 }
 
 /**
@@ -50,7 +68,7 @@ export function maskApiKey(key: string): string {
  * Joins API keys into the comma-separated input format accepted by splitApiKeyString.
  */
 export function joinApiKeyString(apiKeys: readonly string[]): string {
-  return apiKeys.map((key) => key.replaceAll(',', '\\,')).join(', ')
+  return apiKeys.map((key) => key.replaceAll('\\', '\\\\').replaceAll(',', '\\,')).join(', ')
 }
 
 /**

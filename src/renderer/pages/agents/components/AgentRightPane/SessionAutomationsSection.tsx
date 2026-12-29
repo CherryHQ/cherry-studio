@@ -1,8 +1,13 @@
 import type { TFunction } from 'i18next'
-import { AlarmClock, Clock3, LoaderCircle, Pause, Radio } from 'lucide-react'
+import { AlarmClock, CircleDot, Clock3, Pause, Radio } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
+import {
+  type ScheduledTaskFormat,
+  useScheduledTaskFormat
+} from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { isTaskRunQueued, isTaskRunRunning, type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { cn } from '@renderer/utils/style'
 import {
@@ -11,7 +16,7 @@ import {
   type McpEventSubscriptionSummary
 } from '@shared/types/mcpEvents'
 
-import { formatRunWhen, useMinuteTick } from '../ScheduledTaskRuns'
+import { useMinuteTick } from '../ScheduledTaskRuns'
 import { WATCH_STATUS_LABEL_KEYS } from './SessionMcpConnectorsSection'
 
 export function getAutomationsIndicator(
@@ -41,7 +46,11 @@ export function getAutomationsSummary(
   return parts.length > 0 ? parts.join(' · ') : String(scheduledTasks.length + watches.length)
 }
 
-function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): string | null {
+function scheduledTaskSubtitle(
+  { task, run }: TaskConversation,
+  t: TFunction,
+  format: ScheduledTaskFormat
+): string | null {
   if (isTaskRunQueued(run)) return t('scheduledTasks.conversation.queued')
   if (isTaskRunRunning(run)) {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
@@ -50,12 +59,11 @@ function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): s
   if (task.status === 'paused') return t('agent.tasks.status.paused')
   if (task.status === 'missed') return t('scheduledTasks.missedTime')
   if (task.status === 'completed') return t('scheduledTasks.conversation.ended')
-  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${formatRunWhen(task.nextRun, t)}` : null
+  return task.nextRun ? `${t('scheduledTasks.detail.nextRun')} ${format.runWhen(task.nextRun)}` : null
 }
 
 function renderScheduledTaskIcon({ task, run }: TaskConversation) {
-  if (isTaskRunRunning(run))
-    return <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 text-info motion-safe:animate-spin" />
+  if (isTaskRunRunning(run)) return <CircleDot aria-hidden="true" className="size-3.5 shrink-0 text-info" />
   if (isTaskRunQueued(run)) return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -105,20 +113,21 @@ export function SessionAutomationsList({
   onDeleteWatch?: (subscriptionId: string) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   useMinuteTick(scheduledTasks.some(({ task, run }) => Boolean(task.nextRun) || isTaskRunRunning(run)))
 
   return (
     <div className="space-y-2">
       {scheduledTasks.map((binding) => {
-        const subtitle = scheduledTaskSubtitle(binding, t)
+        const subtitle = scheduledTaskSubtitle(binding, t, format)
         return (
           <div key={binding.task.id} className="space-y-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderScheduledTaskIcon(binding)}
-                <span className="truncate font-normal" title={binding.task.name}>
-                  {binding.task.name}
-                </span>
+                <OverflowTitle title={binding.task.name}>
+                  <span className="truncate font-normal">{binding.task.name}</span>
+                </OverflowTitle>
               </div>
               <Button
                 type="button"
@@ -130,14 +139,15 @@ export function SessionAutomationsList({
               </Button>
             </div>
             {subtitle && (
-              <p
-                className={cn(
-                  'truncate pl-5 text-[11px]',
-                  binding.task.status === 'missed' ? 'text-warning' : 'text-muted-foreground'
-                )}
-                title={subtitle}>
-                {subtitle}
-              </p>
+              <OverflowTitle title={subtitle}>
+                <p
+                  className={cn(
+                    'truncate pl-5 text-[11px]',
+                    binding.task.status === 'missed' ? 'text-warning' : 'text-muted-foreground'
+                  )}>
+                  {subtitle}
+                </p>
+              </OverflowTitle>
             )}
           </div>
         )
@@ -153,9 +163,9 @@ export function SessionAutomationsList({
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 {renderWatchIcon(watch, errorReason)}
-                <span className="truncate font-normal" title={watch.eventName}>
-                  {watch.eventName}
-                </span>
+                <OverflowTitle title={watch.eventName}>
+                  <span className="truncate font-normal">{watch.eventName}</span>
+                </OverflowTitle>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {watch.status === 'active' ? (
@@ -196,19 +206,20 @@ export function SessionAutomationsList({
                   {t('settings.mcp.events.detail.scope_agent')}
                 </span>
               )}
-              <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
-                {subtitle}
-              </p>
+              <OverflowTitle title={subtitle}>
+                <p className="min-w-0 truncate text-[11px] text-muted-foreground">{subtitle}</p>
+              </OverflowTitle>
             </div>
             {errorReason && (
-              <p
-                className={cn(
-                  'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
-                  watch.status === 'error' ? 'text-error' : 'text-warning'
-                )}
-                title={errorReason}>
-                {errorReason}
-              </p>
+              <OverflowTitle title={errorReason}>
+                <p
+                  className={cn(
+                    'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
+                    watch.status === 'error' ? 'text-error' : 'text-warning'
+                  )}>
+                  {errorReason}
+                </p>
+              </OverflowTitle>
             )}
           </div>
         )

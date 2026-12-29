@@ -235,24 +235,23 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
       port
     )
     expect(await devices()).toEqual([])
-    await openSettingsSection(page, 'Device Connections')
+    await openSettingsSection(page, 'Phone Remote')
     const settings = () => page.locator('[data-ui~="settings.view"]:visible')
     const connectionHelp =
       'Connect mobile devices over a local, company or VPN network. Connections are encrypted and bound to each paired device.'
     // #26278 renders the settings description as body text; the help icon and its tooltip are gone.
     await expect(settings().getByText(connectionHelp, { exact: true })).toBeVisible()
-    const continueButton = () =>
-      page.getByRole('button', { name: 'Already installed? Connect your device', exact: true })
-    if (!(await continueButton().isVisible())) {
-      await page.getByRole('button', { name: 'Download mobile app', exact: true }).click()
-    }
-    await expect(continueButton()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'iOS · App Store', exact: true })).toBeVisible()
+    const continueButton = settings().getByRole('button', { name: 'Already installed, pair device', exact: true })
+    const downloadButton = settings().getByRole('button', { name: 'Download mobile app', exact: true })
+    await expect(continueButton.or(downloadButton)).toBeVisible()
+    if (await downloadButton.isVisible()) await downloadButton.click()
+    await expect(continueButton).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open App Store', exact: true })).toBeVisible()
     await page.getByRole('tab', { name: 'Android', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Get it on Google Play', exact: true })).toBeVisible()
     await screenshot('MP-141 mobile download guide')
-    await continueButton().click()
-    await expect(page.getByRole('button', { name: 'Download mobile app', exact: true })).toBeVisible()
+    await continueButton.click()
+    await expect(downloadButton).toBeVisible()
     await page.getByRole('combobox', { name: 'Connection method', exact: true }).click()
     await page.getByRole('option', { name: 'Custom', exact: true }).click()
     await page.getByRole('radio', { name: 'LAN / VPN connection', exact: true }).click()
@@ -346,7 +345,7 @@ test(...caseDefinition('MP-141'), async ({ app, mainWindow: page }, testInfo) =>
     expect(savedHost).toBe('127.0.0.1')
     await screenshot('MP-141 network access disabled and no paired devices')
     page = await app.restart()
-    await openSettingsSection(page, 'Device Connections')
+    await openSettingsSection(page, 'Phone Remote')
     expect(await page.evaluate(() => window.api.preference.get('feature.api_gateway.lan_http_enabled'))).toBe(false)
     await expect(settings().getByText('Paired devices', { exact: true })).toHaveCount(0)
     expect(await devices()).toEqual([])

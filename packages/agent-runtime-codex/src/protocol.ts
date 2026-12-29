@@ -490,6 +490,10 @@ export type ThreadResumeParams = {
   initialTurnsPage?: ThreadResumeInitialTurnsPageParams | null
 }
 
+export type ThreadUnsubscribeParams = {
+  threadId: string
+}
+
 export type ThreadForkParams = {
   threadId: string
   experimentalPredictionMode?: boolean
@@ -1382,6 +1386,7 @@ export interface CodexRequestParams {
   'thread/start': ThreadStartParams
   'thread/read': ThreadReadParams
   'thread/resume': ThreadResumeParams
+  'thread/unsubscribe': ThreadUnsubscribeParams
   'thread/fork': ThreadForkParams
   'thread/name/set': ThreadSetNameParams
   'thread/compact/start': ThreadCompactStartParams

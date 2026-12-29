@@ -1,5 +1,6 @@
 import { getToolName, isToolUIPart } from 'ai'
 
+import { CHERRY_MCP_SERVER, LEGACY_CHERRY_MCP_SERVER, matchesCherryServer } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
@@ -11,7 +12,10 @@ import {
 import { projectToolCall } from './projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
-const PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME = 'mcp__assistant__prepare_diagnostic_report'
+const PREPARE_DIAGNOSTIC_REPORT_TOOL_NAMES = new Set([
+  'mcp__app__prepare_diagnostic_report',
+  'mcp__assistant__prepare_diagnostic_report'
+])
 
 export interface PrepareDiagnosticReportResult {
   readonly ok: true
@@ -67,10 +71,13 @@ export function parsePrepareDiagnosticReportResult(value: unknown): PrepareDiagn
 
 export function isPrepareDiagnosticReportToolResponse(view: ToolCallView): boolean {
   const { wireName, displayName, mcp } = view.identity
-  if (wireName === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME || displayName === PREPARE_DIAGNOSTIC_REPORT_TOOL_NAME) {
+  if (PREPARE_DIAGNOSTIC_REPORT_TOOL_NAMES.has(wireName) || PREPARE_DIAGNOSTIC_REPORT_TOOL_NAMES.has(displayName)) {
     return true
   }
-  return mcp?.serverId === 'assistant' && mcp.toolName === 'prepare_diagnostic_report'
+  return (
+    matchesCherryServer(mcp?.serverId, CHERRY_MCP_SERVER.APP, [LEGACY_CHERRY_MCP_SERVER.ASSISTANT]) &&
+    mcp?.toolName === 'prepare_diagnostic_report'
+  )
 }
 
 export function getPrepareDiagnosticReportResult(view: ToolCallView): PrepareDiagnosticReportResult | undefined {

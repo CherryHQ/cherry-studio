@@ -447,6 +447,28 @@ describe('deriveSessionListView', () => {
     { id: 'b1', agentId: 'agent-b', orderKey: 'a1', lastActivityAt: '2026-01-07T09:00:00Z' }
   ] as SessionListItem[]
 
+  it('combines source, live status and workspace filters before grouping, including pinned sessions', () => {
+    const sessions = [
+      createSession({ id: 'task', pinned: true, linkedSource: 'scheduled' }),
+      createSession({ id: 'channel', linkedSource: 'channel' }),
+      createSession({ id: 'done', completedAt: localIso(2026, 1, 1) }),
+      createSession({ id: 'system', workspace: makeWorkspace('system', { type: 'system' }) }),
+      createSession({ id: 'approval' }),
+      createSession({ id: 'idle' }),
+      createSession({ id: 'visible' })
+    ]
+    const view = deriveSessionListView(sessions, {
+      ...options,
+      hiddenFilters: ['scheduled', 'channel', 'system', 'done', 'idle', 'needs-you'],
+      streamStateBySessionId: new Map([
+        ['visible', { isPending: true, isAwaitingApproval: false, status: 'streaming' }],
+        ['approval', { isAwaitingApproval: true, isPending: true, status: 'awaiting-approval' }]
+      ])
+    })
+    expect(view.items.map((session) => session.id)).toEqual(['visible'])
+    expect(deriveSessionListView(sessions, { ...options, hiddenFilters: [] }).items).toHaveLength(7)
+  })
+
   it('orders sessions by agent rank and groups them by agent', () => {
     const view = deriveSessionListView(items, options)
 
@@ -664,7 +686,7 @@ describe('deriveSessionListView', () => {
         { completedAt: null },
         { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'done' }
       )
-    ).toBe('active')
+    ).toBe('idle')
 
     const statusItems = [
       createSession({ id: 'pinned', pinned: true, lastActivityAt: '2026-01-01T00:00:00.000Z' }),
@@ -673,6 +695,7 @@ describe('deriveSessionListView', () => {
       createSession({ id: 'error-one', lastActivityAt: '2026-01-03T00:00:00.000Z' })
     ]
     const streamStateBySessionId = new Map([
+      ['active-one', { isPending: true, isStreaming: true, isAwaitingApproval: false, status: 'streaming' as const }],
       ['error-one', { isPending: false, isStreaming: false, isAwaitingApproval: false, status: 'error' as const }]
     ])
 
@@ -684,7 +707,7 @@ describe('deriveSessionListView', () => {
         time: { today: 'Today', yesterday: 'Yesterday', 'this-week': 'This week', earlier: 'Earlier' },
         agent: { unknown: 'Unknown' },
         workdir: { none: 'No project' },
-        status: { 'needs-you': 'Needs you', active: 'Active', done: 'Done' }
+        status: { 'needs-you': 'Needs you', active: 'Active', idle: 'Idle', done: 'Done' }
       },
       mode: 'status',
       now: new Date('2026-01-06T00:00:00.000Z'),

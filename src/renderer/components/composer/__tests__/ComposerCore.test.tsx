@@ -1,6 +1,9 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 
 import { ComposerContextProvider, type ComposerOverride } from '../ComposerContext'
 import ComposerCore from '../ComposerCore'
@@ -53,11 +56,14 @@ function renderComposer(overrides: readonly ComposerOverride[], onMount: () => v
 }
 
 describe('ComposerCore', () => {
-  it('keeps both groups of normal tools inert only during a decision and restores the send action', () => {
+  it.each([true, false])('only shows inert tools for a decision with text input (input: %s)', (withInput) => {
     const decision: ComposerOverride = {
       id: 'permission',
       render: () => (
-        <DecisionDock title="Permission" actions={<button type="button">Deny</button>}>
+        <DecisionDock
+          title="Permission"
+          input={withInput ? { 'aria-label': 'Feedback' } : undefined}
+          actions={<button type="button">Deny</button>}>
           Run command?
         </DecisionDock>
       )
@@ -80,12 +86,20 @@ describe('ComposerCore', () => {
       )
     }
     const view = render(composer([decision]))
-    for (const label of ['Attach', 'Model']) {
-      const tool = screen.getByText(label)
-      expect(tool.closest('[inert]')).toHaveAttribute('aria-disabled', 'true')
-      expect(tool.closest('[aria-hidden=true]')).toBeNull()
+    if (withInput) {
+      for (const label of ['Attach', 'Model']) {
+        const tool = screen.getByText(label)
+        expect(tool.closest('[inert]')).toHaveAttribute('aria-disabled', 'true')
+        expect(tool.closest('[aria-hidden=true]')).toBeNull()
+      }
+      expect(screen.queryByText('Send')).toBeNull()
+    } else {
+      for (const label of ['Attach', 'Model', 'Send']) {
+        expect(screen.getByText(label).closest('[aria-hidden=true]')).not.toBeNull()
+      }
+      fireEvent.click(screen.getByRole('button', { expanded: true }))
+      expect(screen.getByRole('button', { name: 'Deny' })).toBeVisible()
     }
-    expect(screen.queryByText('Send')).toBeNull()
     expect(screen.getByText('Deny').closest('[inert]')).toBeNull()
     view.rerender(composer([]))
     for (const label of ['Attach', 'Model', 'Send']) expect(screen.getByText(label).closest('[inert]')).toBeNull()
@@ -131,5 +145,74 @@ describe('ComposerCore', () => {
     expect(document.activeElement).toBe(input)
     expect(primaryLayer).not.toHaveAttribute('inert')
     expect(primaryLayer).not.toHaveAttribute('aria-hidden')
+  })
+
+  it('keeps composer-width overrides inside the narrow conversation column', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', true)
+    const override: ComposerOverride = {
+      id: 'tool-permission:approval-3',
+      priority: 90,
+      composerWidth: true,
+      render: () => <button type="button">width-bound card</button>
+    }
+
+    render(
+      <ChatSidePaddingProvider sidePaddingPx={12}>
+        {renderComposer(
+          [override],
+          () => {},
+          () => {}
+        )}
+      </ChatSidePaddingProvider>
+    )
+
+    const column = screen.getByRole('button', { name: 'width-bound card' }).closest('.narrow-mode')
+    expect(column).not.toBeNull()
+    expect(column).toHaveClass('max-w-[calc(var(--chat-narrow-width,800px)+3rem)]')
+    expect(column).toHaveStyle({ paddingLeft: '12px', paddingRight: '12px' })
+  })
+
+  it('lets a composer-width override span the stage when wide mode is preferred', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', false)
+    const override: ComposerOverride = {
+      id: 'tool-permission:approval-4',
+      priority: 90,
+      composerWidth: true,
+      render: () => <button type="button">wide card</button>
+    }
+
+    render(
+      renderComposer(
+        [override],
+        () => {},
+        () => {}
+      )
+    )
+
+    const column = screen.getByRole('button', { name: 'wide card' }).closest('.narrow-mode')
+    expect(column).toHaveClass('max-w-full')
+    expect(column).not.toHaveClass('max-w-[calc(var(--chat-narrow-width,800px)+3rem)]')
+  })
+
+  it('leaves overrides unmarked for composer width unconstrained', () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.narrow_mode', true)
+    const override: ComposerOverride = {
+      id: 'plain-override',
+      render: () => <button type="button">plain override</button>
+    }
+
+    render(
+      renderComposer(
+        [override],
+        () => {},
+        () => {}
+      )
+    )
+
+    expect(screen.getByRole('button', { name: 'plain override' }).closest('.narrow-mode')).toBeNull()
+  })
+
+  afterEach(() => {
+    MockUsePreferenceUtils.resetMocks()
   })
 })

@@ -63,6 +63,13 @@ restore is not a DataApi mutation: it coordinates timers and Channel connections
 as well as SQLite state. Session reassignment is not one either: it closes live
 runtime connections, so `PATCH /agent-sessions/:sessionId` rejects `agentId`.
 
+The project selector and the session sidebar both query
+`/agent-workspaces/:workspaceId/references` before confirming project deletion.
+They show which sessions will be deleted and which channels and scheduled tasks
+will lose the project binding. Confirmation stays disabled while the preview
+loads or fails. After deletion, the returned session IDs drive tab cleanup and
+selection changes, including for sessions outside the visible list.
+
 An Agent archive or restore commits the Agent, optional Session archive changes,
 and schedule lifecycle changes in one synchronous `withWriteTx` transaction.
 Only after commit does the command synchronize timers, request Channel

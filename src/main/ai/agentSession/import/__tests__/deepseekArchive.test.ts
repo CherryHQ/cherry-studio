@@ -214,6 +214,41 @@ it('preserves unknown fragments through ZIP loading for inert provenance', async
   }
 })
 
+it('accepts conversations whose attachments exceed 64 MiB and streams entries in chunks', async () => {
+  const source = conversation()
+  const entrySize = 22 * 1024 * 1024
+  const payload = 'a'.repeat(entrySize)
+  const files = ['one', 'two', 'three'].map((name) => ({
+    id: `att-${name}`,
+    file_name: `${name}.bin`,
+    file_size: entrySize,
+    export_path: `files/${name}.bin`,
+    is_image: false
+  }))
+  source.messages[0].fragments.push({ type: 'FILE', files })
+  const archive = await openDeepseekArchive(
+    await archiveFixture(
+      files.map((item) => [item.export_path, payload]),
+      3,
+      source
+    )
+  )
+  try {
+    const loaded = await archive.load('sample')
+    expect(loaded.messages[0].fragments).toContainEqual({ type: 'FILE', files })
+    let chunks = 0
+    let streamedBytes = 0
+    for await (const chunk of archive.openStream('files/one.bin')) {
+      chunks++
+      streamedBytes += chunk.length
+    }
+    expect(chunks).toBeGreaterThan(1)
+    expect(streamedBytes).toBe(entrySize)
+  } finally {
+    await archive.close()
+  }
+})
+
 it('rejects object-valued ids at the archive boundary before publication', async () => {
   const source = conversation() as unknown as Record<string, unknown>
   source['messages'] = [
@@ -223,6 +258,34 @@ it('rejects object-valued ids at the archive boundary before publication', async
   const archive = await openDeepseekArchive(await archiveFixture([], 3, source as never))
   try {
     await expect(archive.load('sample')).rejects.toThrow()
+  } finally {
+    await archive.close()
+  }
+})
+
+it('rejects in-place ZIP changes detected after opening a streamed entry', async () => {
+  const source = conversation()
+  const payload = 'b'.repeat(256 * 1024)
+  source.messages[0].fragments.push({
+    type: 'FILE',
+    files: [
+      { id: 'doc', file_name: 'doc.txt', file_size: payload.length, export_path: 'files/doc.txt', is_image: false }
+    ]
+  })
+  const file = await archiveFixture([['files/doc.txt', payload]], 3, source)
+  const archive = await openDeepseekArchive(file)
+  try {
+    const iterator = archive.openStream('files/doc.txt')[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    expect(first.done).toBe(false)
+    await writeFile(file, 'mutated in place')
+    await expect(
+      (async () => {
+        while (!(await iterator.next()).done) {
+          // drain remaining chunks until EOF check runs
+        }
+      })()
+    ).rejects.toThrow('Import file changed')
   } finally {
     await archive.close()
   }

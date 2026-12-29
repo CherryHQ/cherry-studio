@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
 import upstream from './agentPlugins.schema.json'
+import distribution from './distribution.json'
 
 export const namespace = 'com.cherryai.studio'
-export const schemaBase = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/schema-v1.0.0'
+export const distributionRepo = distribution.repository
+export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -47,11 +49,11 @@ export const nativeEntries = {
   ui: `./${namespace}/ui/index.mjs`
 } as const
 
-const extension = z
+// Community preview inspects entries and hosted declarations without loading them.
+const communityExtension = z
   .strictObject({
     $schema: z.literal(extensionId),
     engines,
-    contracts: z.record(key, range).optional(),
     native: z
       .strictObject({
         server: z.literal(nativeEntries.server).optional(),
@@ -66,15 +68,43 @@ const extension = z
       .optional()
   })
   .meta({
-    $id: extensionId,
     dependentSchemas: {
       contributes: { properties: { native: { type: 'object', required: ['server'] } } }
     }
   })
 
-export type OfficialExtension = z.infer<typeof extension>
+export const workerEntries = {
+  summary: `./${namespace}/workers/summary.mjs`,
+  header: `./${namespace}/workers/header.mjs`
+} as const
+export const maxWorkerBytes = 512 * 1024
+const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+const extension = z
+  .strictObject({
+    $schema: z.literal(extensionId),
+    engines,
+    native: z.strictObject({ server: z.literal(nativeEntries.server) }),
+    hostAccess: z.array(z.enum([...hostCapability.options, 'ui.worker'])).meta({ uniqueItems: true }),
+    workers: z
+      .strictObject({
+        protocol: z.literal(1),
+        summary: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.summary) }).optional(),
+        header: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.header) }).optional()
+      })
+      .meta({ minProperties: 2 })
+      .optional()
+  })
+  .meta({
+    $id: extensionId,
+    if: { properties: { hostAccess: { type: 'array', contains: { const: 'ui.worker' } } } },
+    then: { required: ['workers'] },
+    else: { properties: { workers: false } }
+  })
 
+export type OfficialExtension = z.infer<typeof extension>
+export type CommunityExtension = z.infer<typeof communityExtension>
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
+export const communityExtensionSchema = z.toJSONSchema(communityExtension, { io: 'input' })
 export const rootSchema = upstream
 
 const domainLabel = '[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
@@ -88,5 +118,53 @@ const officialFields = z.object({
   })
 })
 
+export const communityName = z
+  .string()
+  .max(64)
+  .regex(/^(?!(?:cherry|cherrystudio|builtin)\.)[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*$/)
+export const communityFieldsSchema = z.toJSONSchema(officialFields.extend({ name: communityName }), { io: 'input' })
+
 export type OfficialFields = z.infer<typeof officialFields>
 export const officialFieldsSchema = z.toJSONSchema(officialFields, { io: 'input' })
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const integrity = z.string().regex(/^sha512-[a-zA-Z0-9+/]{86}==$/)
+const id = pluginName.meta({ allOf: [rootSchema.properties.name] })
+
+// The catalog describes the signed payload. Key selection and signature verification belong to the release verifier.
+export const catalog = z.strictObject({
+  sequence: z.int().positive(),
+  expiresAt: z.int().positive().describe('UTC Unix time in seconds'),
+  releases: z.array(
+    z.strictObject({
+      pluginId: id,
+      version: releaseVersion,
+      channel: z.enum(['stable', 'preview']),
+      sourceSha: z.string().regex(/^[0-9a-f]{40}$/),
+      platform: z.enum([
+        'universal',
+        'darwin-arm64',
+        'darwin-x64',
+        'linux-x64',
+        'linux-arm64',
+        'win32-x64',
+        'win32-arm64'
+      ]),
+      engines,
+      capabilityDigest: digest,
+      assetUrl: z
+        .string()
+        .regex(
+          /^https:\/\/registry\.npmjs\.org\/@cherrystudio\/official-[a-z0-9.-]+\/-\/official-[a-zA-Z0-9.-]+\.tgz$/
+        ),
+      integrity,
+      tarballLength: z.int().positive()
+    })
+  ),
+  minimumSafeVersions: z.record(id, releaseVersion),
+  revocations: z.array(z.strictObject({ pluginId: id, integrity }))
+})
+
+export type Catalog = z.infer<typeof catalog>
+export type Release = Catalog['releases'][number]
+export const catalogSchema = z.toJSONSchema(catalog, { io: 'input' })

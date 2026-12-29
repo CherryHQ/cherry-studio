@@ -31,6 +31,7 @@ interface SessionListBodyProps {
   defaultModelId?: string | null
   displayMode: AgentSessionDisplayMode
   effectiveShow?: EffectiveSessionShow
+  groupNow: number
   enabledSidebarBadgeEntries?: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
   error?: unknown
   isDraggable: boolean
@@ -67,6 +68,7 @@ export function SessionListBody({
   defaultModelId,
   displayMode,
   effectiveShow,
+  groupNow,
   enabledSidebarBadgeEntries,
   error,
   isDraggable,
@@ -121,6 +123,7 @@ export function SessionListBody({
           showAgentAvatar={showAgentAvatar}
           showProject={showProject}
           showTime={showTime}
+          timeGroupDay={displayMode === 'time' && showTime ? groupNow : undefined}
           showModel={showModel}
           modelLabel={modelLabel}
           timeValue={timeValue}
@@ -166,6 +169,7 @@ export function SessionListBody({
       deletingSessionId,
       displayMode,
       enabledSidebarBadgeEntries,
+      groupNow,
       modelNameById,
       onCreateCustomGroup,
       onDeletePermanently,

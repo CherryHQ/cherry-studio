@@ -1,6 +1,8 @@
+import { createReadStream } from 'node:fs'
 import { extname } from 'node:path'
+import { Readable } from 'node:stream'
 
-import { fileTypeFromBuffer } from 'file-type'
+import { type AnyWebReadableStream, fileTypeFromBuffer, fileTypeFromStream } from 'file-type'
 import { v7 as uuid } from 'uuid'
 
 import { application } from '@application'
@@ -8,17 +10,101 @@ import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 
-import type { DeepseekMessage } from './deepseek'
+import type { DeepseekFile, DeepseekMessage } from './deepseek'
 
 export interface ImportedContent {
   parts: CherryMessagePart[]
 }
 
+const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+// Enough leading bytes to sniff supported image headers before streaming to disk.
+const HEADER_SNIFF_BYTES = 4100
+
+// Stream-based detection avoids fileTypeFromFile's non-literal import('strtok3'),
+// which fails to resolve when file-type is bundled into the packaged main process.
+async function detectFileMediaType(filePath: string, signal?: AbortSignal): Promise<string> {
+  const stream = createReadStream(filePath)
+  try {
+    const detected = await fileTypeFromStream(Readable.toWeb(stream) as AnyWebReadableStream<Uint8Array>, { signal })
+    return detected?.mime ?? 'application/octet-stream'
+  } finally {
+    stream.destroy()
+  }
+}
+
+async function importAttachmentStream(
+  file: DeepseekFile,
+  exportPath: string,
+  openStream: (name: string) => AsyncIterable<Buffer>,
+  signal?: AbortSignal
+): Promise<{ entryId: string; mediaType: string } | null> {
+  const iterator = openStream(exportPath)[Symbol.asyncIterator]()
+  try {
+    const headChunks: Buffer[] = []
+    let headLength = 0
+    let done = false
+    while (headLength < HEADER_SNIFF_BYTES) {
+      signal?.throwIfAborted()
+      const next = await iterator.next()
+      if (next.done) {
+        done = true
+        break
+      }
+      const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value)
+      headChunks.push(chunk)
+      headLength += chunk.length
+    }
+    const header = headChunks.length === 1 ? headChunks[0] : Buffer.concat(headChunks)
+    const headerType = await fileTypeFromBuffer(header)
+    if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(headerType?.mime ?? '')) {
+      // Isolate the failure: caller surfaces this file as missing instead
+      // of aborting the whole conversation import.
+      return null
+    }
+    const stream = Readable.from(
+      (async function* () {
+        for (const chunk of headChunks) yield chunk
+        if (!done) {
+          while (true) {
+            const next = await iterator.next()
+            if (next.done) break
+            yield next.value
+          }
+        }
+      })()
+    )
+    const manager = application.get('FileManager')
+    const ext = extname(file.file_name).slice(1)
+    const entry = await manager.createInternalEntry({
+      source: 'stream',
+      stream,
+      name: file.file_name.replace(/[\\/]/g, '_'),
+      ext: ext || null,
+      cleanupPolicy: 'manual',
+      signal
+    })
+    try {
+      const mediaType = await detectFileMediaType(manager.getPhysicalPath(entry.id), signal)
+      if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
+        await manager.permanentDelete(entry.id).catch(() => undefined)
+        return null
+      }
+      return { entryId: entry.id, mediaType }
+    } catch (error) {
+      await manager.permanentDelete(entry.id).catch(() => undefined)
+      throw error
+    }
+  } finally {
+    await iterator.return?.()
+  }
+}
+
 export async function deepseekContent(
   source: DeepseekMessage,
-  read: (name: string) => Promise<Buffer>,
+  openStream: (name: string) => AsyncIterable<Buffer>,
   files: Record<string, string>,
-  saveFile: (sourceId: string, entryId: string) => void
+  saveFile: (sourceId: string, entryId: string) => void,
+  signal?: AbortSignal
 ): Promise<ImportedContent> {
   const parts: CherryMessagePart[] = []
   const text = (value: string) => {
@@ -99,6 +185,8 @@ export async function deepseekContent(
       case 'FILE': {
         const attachments = Array.isArray(asRecord.files) ? (asRecord.files as Array<Record<string, unknown>>) : []
         for (const raw of attachments) {
+          signal?.throwIfAborted()
+          if (!raw || typeof raw !== 'object') continue
           const attachmentId =
             typeof raw.id === 'string' || (typeof raw.id === 'number' && Number.isFinite(raw.id)) ? String(raw.id) : ''
           const attachmentName =
@@ -114,24 +202,34 @@ export async function deepseekContent(
             text(t('agent.import.missing_file', { name: attachmentName }))
             continue
           }
-          const bytes = await read(exportPath)
-          const mediaType = (await fileTypeFromBuffer(bytes))?.mime ?? 'application/octet-stream'
-          if (attachmentIsImage && !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mediaType)) {
-            text(t('agent.import.missing_file', { name: attachmentName }))
-            continue
-          }
           const manager = application.get('FileManager')
           let entryId = Object.hasOwn(files, attachmentId) ? files[attachmentId] : undefined
-          if (!entryId) {
-            const ext = extname(attachmentName).slice(1)
-            const entry = await manager.createInternalEntry({
-              source: 'bytes',
-              data: bytes,
-              name: attachmentName.replace(/[\\/]/g, '_'),
-              ext: ext || null,
-              cleanupPolicy: 'manual'
-            })
-            entryId = entry.id
+          let mediaType: string
+          if (entryId) {
+            mediaType = await detectFileMediaType(manager.getPhysicalPath(entryId), signal)
+            if (attachmentIsImage && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
+              text(t('agent.import.missing_file', { name: attachmentName }))
+              continue
+            }
+          } else {
+            const imported = await importAttachmentStream(
+              {
+                id: attachmentId,
+                file_name: attachmentName,
+                file_size: typeof raw.file_size === 'number' && Number.isFinite(raw.file_size) ? raw.file_size : 0,
+                export_path: exportPath,
+                is_image: attachmentIsImage
+              },
+              exportPath,
+              openStream,
+              signal
+            )
+            if (!imported) {
+              text(t('agent.import.missing_file', { name: attachmentName }))
+              continue
+            }
+            entryId = imported.entryId
+            mediaType = imported.mediaType
             saveFile(attachmentId, entryId)
           }
           const url = manager.getUrl(entryId)
