@@ -66,6 +66,13 @@ describe('searchSnippet', () => {
     expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
   })
 
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
+  })
+
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
 
