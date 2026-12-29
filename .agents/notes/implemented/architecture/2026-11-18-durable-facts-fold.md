@@ -8,7 +8,7 @@ English | [中文](2026-11-18-durable-facts-fold.zh.md)
 
 Pi Durable consumers derived current state by recomputing it from the committed log, and Cherry repeated this at several layers. The #24500 workload (one session with about 5,500 history entries, more than 12 subagents and inline images) made each recompute expensive and frequent:
 
-- **Behavior facts.** [`agent-behavior`](../../proposed/architecture/2026-10-18-agent-behavior-package.md) defines facts as the full-lineage history, the keys already seen and the direct children's facts. The Durable adapter built them on every read. Since #24714 it read only newer entries, but each read still:
+- **Behavior facts.** [`agent-behavior`](../../rejected/architecture/2026-10-18-agent-behavior-package.md) defines facts as the full-lineage history, the keys already seen and the direct children's facts. The Durable adapter built them on every read. Since #24714 it read only newer entries, but each read still:
   - scanned every task of the conversation and of each child;
   - recomputed the history from all cached entries;
   - for each child, looked up a submission per reserved run and summed the child's whole history.

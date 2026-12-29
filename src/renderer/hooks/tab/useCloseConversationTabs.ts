@@ -6,6 +6,24 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 export type CloseConversationTabs = (appId: ConversationAppId, keys: readonly string[]) => void
 
+const closeConversationTabsListeners = new Set<CloseConversationTabs>()
+
+/** Register the active window's tab-closing handler for non-React callers. */
+export function subscribeCloseConversationTabs(listener: CloseConversationTabs): () => void {
+  closeConversationTabsListeners.add(listener)
+  return () => {
+    closeConversationTabsListeners.delete(listener)
+  }
+}
+
+/** Close matching conversation tabs across active subscribed tab providers. */
+export function requestCloseConversationTabs(appId: ConversationAppId, keys: readonly string[]): void {
+  if (keys.length === 0) return
+  for (const listener of [...closeConversationTabsListeners]) {
+    listener(appId, keys)
+  }
+}
+
 const closeNoConversationTabs: CloseConversationTabs = () => {}
 
 export const CloseConversationTabsContext = createContext<CloseConversationTabs | null>(null)

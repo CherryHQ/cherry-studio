@@ -85,11 +85,8 @@ beforeEach(() => {
     refetch: vi.fn().mockResolvedValue(undefined),
     mutate: vi.fn()
   }))
-  vi.mocked(ipcApi.request).mockImplementation(
-    async (route) =>
-      (route === 'deepseek_harness.start'
-        ? { success: true, url: 'http://127.0.0.1:43123' }
-        : { success: true }) as never
+  vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+    route === 'deepseek_harness.start' ? { success: true, url: 'http://127.0.0.1:43123' } : { success: true }
   )
 })
 
@@ -135,7 +132,11 @@ describe('managed local Agent details', () => {
       status: { scopeId: 'openclaw-default-model' },
       models: {
         freshness: 'fresh',
-        value: { entitledModelIds: [cloudId], availableModelIds: { agent: [], general: [] } }
+        value: {
+          entitledModelIds: [cloudId],
+          gatewayAvailableModelIds: [cloudId],
+          availableModelIds: { agent: [], general: [] }
+        }
       }
     })
     await waitFor(() => expect(result.current.webUi.canLaunch).toBe(true))
@@ -243,7 +244,11 @@ describe('managed local Agent details', () => {
               status: { scopeId: `cloud-${tool}` },
               models: {
                 freshness: 'fresh',
-                value: { entitledModelIds: [availableId], availableModelIds: { agent: [], general: [] } }
+                value: {
+                  entitledModelIds: [availableId],
+                  gatewayAvailableModelIds: [availableId],
+                  availableModelIds: { agent: [], general: [] }
+                }
               }
             }
           : { success: true }
@@ -275,19 +280,18 @@ describe('managed local Agent details', () => {
       const target = tool === CodeCli.OPENCLAW ? 'openclaw-config' : 'dsh-settings'
       const path = tool === CodeCli.OPENCLAW ? '/home/test/.openclaw/openclaw.json' : '/home/test/.dsh/settings.yaml'
       const content = tool === CodeCli.OPENCLAW ? '{"gateway":{"port":18790}}' : 'agent-presets:\n  default: standard\n'
-      vi.mocked(ipcApi.request).mockImplementation(
-        async (route) =>
-          (route === 'code_cli.read_config'
-            ? {
-                files: [
-                  {
-                    target,
-                    path,
-                    content
-                  }
-                ]
-              }
-            : { success: true }) as never
+      vi.mocked(ipcApi.request).mockImplementation(async (route) =>
+        route === 'code_cli.read_config'
+          ? {
+              files: [
+                {
+                  target,
+                  path,
+                  content
+                }
+              ]
+            }
+          : { success: true }
       )
       render(
         <ManagedLocalAgentDetails

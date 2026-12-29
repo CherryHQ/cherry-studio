@@ -540,6 +540,7 @@ export function useChatRuntimeState({
 
   return {
     messages: displayMessages,
+    activeLiveReply: liveAssistants.find((reply) => reply.id === activeNodeId),
     partsByMessageId,
     streamingLayers,
     isTurnBusy,

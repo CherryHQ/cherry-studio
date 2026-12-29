@@ -204,6 +204,38 @@ required service tier.`,
       expect(result.category).toBe('unknown')
     })
 
+    it('treats an invalid inline image as a request error, not a rate limit', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'bad_request', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          message:
+            'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64: string argument should contain only ASCII characters)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context).toContain('inline image')
+      expect(context.toLowerCase()).not.toContain('rate limit')
+      expect(context.toLowerCase()).not.toContain('too many requests')
+    })
+
+    it('keeps rate-limit context for a real HTTP 429 with the same wording', async () => {
+      respondWith(JSON.stringify({ summary: 'x', category: 'rate_limit', explanation: 'x', steps: [] }))
+
+      await diagnoseError(
+        makeError({
+          statusCode: 429,
+          message: 'Too many requests, please wait a moment (image/jpeg inlineData is not valid base64)'
+        }),
+        'en'
+      )
+
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0] ?? ''
+      expect(context.toLowerCase()).toContain('rate limit')
+    })
+
     it('forwards responseBody and uses its quota signal in the prompt', async () => {
       respondWith(JSON.stringify({ summary: 'x', category: 'quota', explanation: 'x', steps: [] }))
       const providerJson = '{"error":{"type":"insufficient_quota","code":"billing_hard_limit_reached"}}'
@@ -299,6 +331,22 @@ required service tier.`,
       expect(callArgs.prompt).toContain('anthropic')
       expect(callArgs.prompt).toContain('claude-sonnet-4-5')
     })
+  })
+
+  it('routes a truncated edit diagnostic to malformed tool-argument context through classifyErrorByAI (#26543)', async () => {
+    respondWith('The model emitted malformed tool-call JSON')
+    const message =
+      '响应传输中断，请检查网络稳定性或重试 (Invalid input for tool edit: JSON parsing failed: Text: {"edits": [{"newText": "x", "oldText": "y")'
+
+    await expect(classifyErrorByAI(makeError({ message }), 'en')).resolves.toBe(
+      'The model emitted malformed tool-call JSON'
+    )
+
+    const callArgs = requestInput()
+    expect(callArgs.system).toContain('malformed tool-call JSON')
+    expect(callArgs.system).toContain('This is not a network interruption')
+    expect(callArgs.system).not.toContain('Network or proxy error')
+    expect(callArgs.prompt).toBe(`Error: Error: ${message}`)
   })
 
   it('blocks both diagnosis entry points when data collection is off', async () => {

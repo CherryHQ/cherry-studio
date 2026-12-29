@@ -5,10 +5,12 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { SerializedError } from '@renderer/types/error'
 import { readDefaultModel } from '@renderer/utils/model'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
 import type { DiagnosisResult } from '@shared/data/types/uiParts'
 import {
   classifyErrorCategory,
   isGroqServiceTierPermissionErrorMessage,
+  isInvalidInlineImageMessage,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
@@ -86,6 +88,10 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   const finishReason = String(errorInfo.finishReason ?? '').toLowerCase()
   const source = context?.errorSource || String(errorInfo.source || '')
 
+  if (isCompactionContentFilterError(errorInfo)) {
+    return `## Context\nThe provider's content filter blocked the automatic context compaction summarization request, NOT necessarily the user's message itself. Suggest retrying, editing and trimming the triggering message, switching to another model, or using /clear to start a fresh context. DO NOT suggest checking the API key or billing.\n`
+  }
+
   if (['content-filter', 'content_filter', 'safety', 'recitation'].includes(finishReason)) {
     return `## Context\nThe provider's safety system blocked this response (finishReason=${finishReason}). Suggest rephrasing the prompt or removing sensitive content. DO NOT suggest checking the API key or billing.\n`
   }
@@ -139,6 +145,12 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 403 || msg.includes('forbidden')) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\n${provider} refused this request with HTTP 403. The API key was NOT rejected as invalid, so this is usually an account plan, key permission, or resource-access restriction rather than a wrong key. Read the provider's own error text in the error data before concluding. DO NOT tell the user their API key is invalid or suggest regenerating it unless the provider's error text says so.\n`
+  }
+
+  // A malformed inline image is a request error; "too many requests" in the same text is not a 429 (#25923).
+  if (isInvalidInlineImageMessage(msg, status)) {
+    const provider = errorInfo.provider || context?.providerId || 'the provider'
+    return `## Context\n${provider} could not decode the inline image in this request: its data is not valid base64, often because it holds non-ASCII characters. This is a request error, so suggest checking the attachment and re-attaching or re-encoding the image. Do not suggest waiting out throttling, slowing requests, or switching models for higher limits.\n`
   }
 
   if (status === 429 || msg.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {
@@ -372,5 +384,24 @@ export async function classifyErrorByAI(error: SerializedError, language: string
   const prompt = `You are an error diagnosis assistant for Cherry Studio. Summarize this error in one sentence (max 30 words) in ${language}. Return ONLY the summary text, no JSON, no markdown, no quotes.`
   const content = `Error: ${error.name}: ${error.message}`
 
-  return generateDiagnosis(prompt, content)
+  // The inline AI-summary button is the production caller for this path, so route it through the
+  // same context hints as `diagnoseError` instead of sending the bare message. The hint is a
+  // static string selected locally from the error fields; the sent content stays name + message.
+  const errorBag = error as Record<string, unknown>
+  const errorInfo: Record<string, unknown> = { name: error.name, message: error.message }
+  const status = errorBag.statusCode ?? errorBag.status
+  if (status) errorInfo.status = status
+  if (typeof errorBag.finishReason === 'string') errorInfo.finishReason = errorBag.finishReason
+  if (typeof errorBag.responseBody === 'string') errorInfo.responseBody = errorBag.responseBody.slice(0, 800)
+  if (errorBag.data !== undefined && errorBag.data !== null) {
+    try {
+      const dataString = typeof errorBag.data === 'string' ? errorBag.data : JSON.stringify(errorBag.data)
+      if (dataString) errorInfo.data = dataString.slice(0, 400)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const contextHint = buildContextHint(errorInfo)
+
+  return generateDiagnosis(`${prompt}\n\n${contextHint}`, content)
 }

@@ -3,18 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'util'
 
-import { app } from 'electron'
-
 import { application } from '@application'
 import { antigravityTerminalArgs } from '@cherrystudio/agent-runtime-antigravity-acp/terminal'
 import { loggerService } from '@logger'
 import { getClaudeSdkFallback } from '@main/ai/runtime/cli/installedCli'
-import { skillService } from '@main/ai/skills/SkillService'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isMac, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { prepareAntigravityLaunch } from '@main/services/localRuntime'
-import { toAsarUnpackedPath } from '@main/utils/asar'
+import { installCliSkill, reconcileCliSkill, reconcileCliSkills } from '@main/services/plugins/codeMateSkills'
 import { appendBundledGitPathTail, mergeBinaryExecutionEnv } from '@main/utils/binaryEnv'
 import { findAllCommandsInEnv } from '@main/utils/commandResolver'
 import { removeEnvProxy } from '@main/utils/processRunner'
@@ -23,17 +20,11 @@ import type { CliConfigTarget } from '@shared/cliConfig'
 import {
   CODE_CLI_TOOL_PRESET_BY_EXECUTABLE,
   CODE_CLI_TOOL_PRESET_MAP,
-  CODE_CLI_TOOL_PRESETS,
   type CodeCliToolPreset
 } from '@shared/data/presets/codeCliTools'
 import type { CodeCliRunInput } from '@shared/ipc/schemas/codeCli'
 import type { InputFor } from '@shared/ipc/types'
-import type {
-  BinaryInstallByNameRequest,
-  BinaryRemoveRequest,
-  BinaryRemoveResult,
-  BinaryToolSnapshot
-} from '@shared/types/binary'
+import type { BinaryInstallByNameRequest, BinaryRemoveRequest, BinaryRemoveResult } from '@shared/types/binary'
 import {
   CodeCli,
   LOGIN_CAPABLE_CLI_TOOLS,
@@ -84,7 +75,7 @@ export class CodeCliService extends BaseService {
   }
 
   protected override async onAllReady(): Promise<void> {
-    await this.reconcileCliSkills().catch((error) => {
+    await reconcileCliSkills().catch((error) => {
       logger.error('Failed to reconcile Code CLI skills', error as Error)
     })
   }
@@ -97,7 +88,7 @@ export class CodeCliService extends BaseService {
     if (!snapshot || snapshot.availability.source === 'none') {
       throw new Error(`${preset.executable} is unavailable after installation`)
     }
-    await this.installCliSkill(preset)
+    await installCliSkill(preset)
   }
 
   async removeCli(request: BinaryRemoveRequest): Promise<BinaryRemoveResult> {
@@ -124,63 +115,14 @@ export class CodeCliService extends BaseService {
     }
 
     const snapshot = (await application.get('BinaryManager').getToolSnapshots([preset.executable]))[preset.executable]
-    if (snapshot) await this.reconcileCliSkill(preset, snapshot)
+    if (snapshot) await reconcileCliSkill(preset, snapshot)
     return { status: 'removed' }
-  }
-
-  async reconcileCliSkills(): Promise<void> {
-    for (const [folder, namespace] of [
-      ['code-mate-gemini', 'code-cli:gemini-cli'],
-      ['code-mate-claude-code', 'code-cli:claude-code'],
-      ['code-mate-codex', 'code-cli:openai-codex'],
-      ['code-mate-opencode', 'code-cli:opencode']
-    ]) {
-      await skillService.uninstallBuiltinSkill(folder, namespace).catch((error) => {
-        logger.warn('Failed to remove retired Code CLI skill', { folder, error })
-      })
-    }
-    const snapshots = await application
-      .get('BinaryManager')
-      .getToolSnapshots(CODE_CLI_TOOL_PRESETS.map((preset) => preset.executable))
-
-    for (const preset of CODE_CLI_TOOL_PRESETS) {
-      const snapshot = snapshots[preset.executable]
-      if (!snapshot) continue
-      try {
-        await this.reconcileCliSkill(preset, snapshot)
-      } catch (error) {
-        logger.warn('Failed to reconcile Code CLI skill', {
-          cliTool: preset.id,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
-    }
   }
 
   private requirePreset(executable: string): CodeCliToolPreset {
     const preset = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[executable]
     if (!preset) throw new Error(`Unknown Code CLI: ${executable}`)
     return preset
-  }
-
-  private async installCliSkill(preset: CodeCliToolPreset): Promise<void> {
-    if (!preset.skillFolderName || !preset.skillNamespace) return
-    const sourcePath = path.join(
-      toAsarUnpackedPath(application.getPath('feature.code_cli.skills.builtin')),
-      preset.skillFolderName
-    )
-    await skillService.syncBuiltinSkill(preset.skillFolderName, sourcePath, app.getVersion(), preset.skillNamespace)
-  }
-
-  private async reconcileCliSkill(preset: CodeCliToolPreset, snapshot: BinaryToolSnapshot): Promise<void> {
-    if (!preset.skillFolderName || !preset.skillNamespace) return
-    if (snapshot.availability.source !== 'none') {
-      await this.installCliSkill(preset)
-      return
-    }
-    if (snapshot.application?.status === 'absent') {
-      await skillService.uninstallBuiltinSkill(preset.skillFolderName, preset.skillNamespace)
-    }
   }
 
   /**
@@ -598,7 +540,7 @@ export class CodeCliService extends BaseService {
       }
     } else {
       try {
-        await this.installCliSkill(preset)
+        await installCliSkill(preset)
       } catch (error) {
         logger.warn('Failed to sync an available Code CLI skill before launch', {
           cliTool,

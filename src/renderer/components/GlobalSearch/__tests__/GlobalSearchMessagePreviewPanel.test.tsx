@@ -23,9 +23,7 @@ const mocks = vi.hoisted(() => ({
   onClose: vi.fn(),
   onOpenMessage: vi.fn(),
   virtualRangeEnd: Number.MAX_SAFE_INTEGER,
-  virtualScrollToIndex: vi.fn(),
-  renderAsMarkdown: true as boolean,
-  lastRenderConfig: undefined as any
+  virtualScrollToIndex: vi.fn()
 }))
 const flatItemsCache = vi.hoisted(() => new WeakMap<any[], Map<string, any[]>>())
 
@@ -78,15 +76,8 @@ function mockPreviewInfiniteQuery(path: string) {
   }
 }
 
-vi.mock('@data/hooks/usePreference', () => ({
-  usePreference: () => [mocks.renderAsMarkdown, vi.fn()]
-}))
-
 vi.mock('@renderer/components/chat/messages/MessageContentProvider', () => ({
-  MessageContentProvider: ({ children, renderConfig }: { children: ReactNode; renderConfig?: any }) => {
-    mocks.lastRenderConfig = renderConfig
-    return <div>{children}</div>
-  }
+  MessageContentProvider: ({ children }: { children: ReactNode }) => <div>{children}</div>
 }))
 
 vi.mock('@renderer/components/chat/messages/frame/MessageContent', () => ({
@@ -98,9 +89,16 @@ vi.mock('@renderer/components/chat/messages/frame/MessageContent', () => ({
   )
 }))
 
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
-  toMessageListItem: (message: any) => message
-}))
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async () => {
+  const { scheduledRunFromParts } = await import('@renderer/components/chat/messages/utils/scheduledRunReport')
+  return {
+    toMessageListItem: (message: any) => ({
+      ...message,
+      delivery: message.metadata?.delivery,
+      scheduledRunReport: scheduledRunFromParts(message.parts)
+    })
+  }
+})
 
 vi.mock('@renderer/components/VirtualList', async () => {
   const { useImperativeHandle } = await import('react')
@@ -148,6 +146,7 @@ vi.mock('react-i18next', () => ({
         'common.no_results': 'No results',
         'common.open': 'Open',
         'common.unnamed': 'Unnamed',
+        'agent.session_delivery.scheduled_run.label': 'Scheduled task',
         'globalSearch.error': 'Search failed',
         'globalSearch.messageSearch.roles.assistant': 'Assistant',
         'globalSearch.messageSearch.roles.system': 'System',
@@ -177,6 +176,8 @@ const SESSION_TARGET = {
   title: 'Session A',
   messageId: 'session-message-1'
 } satisfies GlobalSearchMessagePreviewTarget
+
+const REPORT_RUN = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
 
 function createTopicMessage(overrides: Record<string, unknown> = {}) {
   return {
@@ -234,8 +235,6 @@ function setScrollGeometry(scroller: HTMLElement, geometry: { scrollTop: number;
 describe('GlobalSearchMessagePreviewPanel', () => {
   beforeEach(() => {
     scrollTargets = []
-    mocks.renderAsMarkdown = true
-    mocks.lastRenderConfig = undefined
     Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
       value: function scrollIntoView(this: Element) {
@@ -517,6 +516,38 @@ describe('GlobalSearchMessagePreviewPanel', () => {
     expect(screen.queryByText('User')).not.toBeInTheDocument()
   })
 
+  // The conversation collapses a report behind its marker, so the preview shows only its marker too.
+  it.each([
+    ['delivered report', { delivery: { scheduledRun: REPORT_RUN } }],
+    [
+      'forked copy of a report',
+      { data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] } }
+    ]
+  ])('previews a %s as its marker instead of its text', async (_case, fields) => {
+    mocks.topicPages = []
+    mocks.sessionPages = [
+      {
+        items: [
+          {
+            ...createSessionMessage(),
+            id: 'report-message',
+            role: 'user',
+            data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] },
+            ...fields
+          },
+          createSessionMessage()
+        ]
+      }
+    ]
+
+    renderPreview(SESSION_TARGET)
+
+    expect(await screen.findByTestId('global-search-preview-report')).toHaveTextContent('Scheduled task Digest')
+    expect(screen.queryByText('message-content:report-message')).not.toBeInTheDocument()
+    expect(screen.queryByText('User')).not.toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-1')).toBeInTheDocument()
+  })
+
   it('uses the tool role label for tool preview messages', async () => {
     mocks.topicPages = [
       {
@@ -534,18 +565,5 @@ describe('GlobalSearchMessagePreviewPanel', () => {
 
     expect(await screen.findByText('Tool')).toBeInTheDocument()
     expect(screen.queryByText('User')).not.toBeInTheDocument()
-  })
-
-  it.each([true, false])('passes the saved markdown preference (%s) to the preview provider', async (value) => {
-    mocks.renderAsMarkdown = value
-
-    renderPreview()
-
-    expect(await screen.findByText('message-content:topic-message-1')).toBeInTheDocument()
-    expect(mocks.lastRenderConfig).toMatchObject({
-      narrowMode: false,
-      showMessageOutline: false,
-      renderInputMessageAsMarkdown: value
-    })
   })
 })

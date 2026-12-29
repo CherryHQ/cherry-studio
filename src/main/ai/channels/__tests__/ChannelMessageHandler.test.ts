@@ -626,6 +626,9 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
+    const [run] = mockStartAgentSessionRun.mock.calls[0]
+    expect(run).toMatchObject({ headless: true, permissionModeOverride: undefined })
+    expect(run).not.toHaveProperty('autoApproveHeadlessTools')
     // The handler-level 4096-char chunking was dead code (post-hoc path never ran)
     // and has been removed; ChannelAdapterListener delivers the full text once and
     // each adapter splits per its own platform limit.

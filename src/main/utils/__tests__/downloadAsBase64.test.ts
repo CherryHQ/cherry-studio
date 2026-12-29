@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,9 +9,36 @@ import { fetchRemoteBytesWithUrl } from '../remoteFetch'
 vi.mock('../remoteFetch', () => ({ fetchRemoteBytesWithUrl: vi.fn() }))
 
 const mockNetFetch = vi.mocked(net.fetch)
+const mockNetRequest = vi.mocked(net.request)
 
 const { downloadImageAsBase64, downloadPublicImageAsBase64, MAX_FILE_SIZE_BYTES, readResponseBytes } =
   await import('../downloadAsBase64')
+
+function mockProviderImageResponses(
+  responses: Array<{ status: number; bytes?: Uint8Array; headers?: Record<string, string> }>
+) {
+  let index = 0
+  mockNetRequest.mockImplementation(() => {
+    const request = new EventEmitter()
+    return Object.assign(request, {
+      abort: () => {
+        queueMicrotask(() => {
+          request.emit('error', new Error('Request aborted'))
+          request.emit('close')
+        })
+      },
+      end: () => {
+        const next = responses[Math.min(index++, responses.length - 1)]
+        const stream = Readable.from(next.bytes ? [Buffer.from(next.bytes)] : [])
+        const response = Object.assign(stream, {
+          statusCode: next.status,
+          headers: next.headers ?? (next.bytes ? { 'content-type': 'image/webp' } : {})
+        })
+        request.emit('response', response)
+      }
+    }) as unknown as Electron.ClientRequest
+  })
+}
 
 function binaryResponse(bytes: Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}): Response {
   return new Response(bytes, { status: 200, headers })
@@ -71,6 +101,7 @@ describe('readResponseBytes', () => {
 describe('downloadImageAsBase64', () => {
   beforeEach(() => {
     mockNetFetch.mockReset()
+    mockNetRequest.mockReset()
   })
 
   it('uses file-type detection ahead of a generic response header', async () => {
@@ -144,10 +175,124 @@ describe('downloadImageAsBase64', () => {
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
   })
 
+  it('ignores inherited object property names as image extensions', async () => {
+    mockNetFetch
+      .mockResolvedValueOnce(binaryResponse(UNKNOWN_BYTES, { 'content-type': 'application/octet-stream' }))
+      .mockResolvedValueOnce(
+        binaryResponse(UNKNOWN_BYTES, {
+          'content-disposition': 'attachment; filename="generated.constructor"',
+          'content-type': 'application/octet-stream'
+        })
+      )
+
+    await expect(downloadImageAsBase64('https://example.com/result.constructor')).resolves.toBeNull()
+    await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
+  })
+
   it('rejects non-image file types detected from bytes', async () => {
     mockNetFetch.mockResolvedValue(binaryResponse(PDF_BYTES, { 'content-type': 'image/png' }))
 
     await expect(downloadImageAsBase64('https://example.com/download')).resolves.toBeNull()
+  })
+
+  it('does not retry HTTP 404 by default when retryOnNotFoundDelaysMs is omitted', async () => {
+    mockProviderImageResponses([{ status: 404 }, { status: 200, bytes: WEBP_BYTES }])
+    const onHttpError = vi.fn()
+
+    await expect(downloadImageAsBase64('https://mfile.z.ai/result.webp', { onHttpError })).resolves.toBeNull()
+
+    expect(mockNetRequest).toHaveBeenCalledTimes(1)
+    expect(onHttpError).toHaveBeenCalledTimes(1)
+    expect(onHttpError).toHaveBeenCalledWith('mfile.z.ai', 404)
+  })
+
+  it('retries HTTP 404 responses with bounded delays and succeeds once the image is ready', async () => {
+    vi.useFakeTimers()
+    try {
+      mockProviderImageResponses([{ status: 404 }, { status: 404 }, { status: 200, bytes: WEBP_BYTES }])
+      const onHttpError = vi.fn()
+
+      const pending = downloadImageAsBase64('https://mfile.z.ai/result.webp', {
+        retryOnNotFoundDelaysMs: [1000, 2000, 3000],
+        onHttpError
+      })
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockNetRequest).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2000)
+
+      await expect(pending).resolves.toEqual({
+        data: Buffer.from(WEBP_BYTES).toString('base64'),
+        media_type: 'image/webp'
+      })
+      expect(mockNetRequest).toHaveBeenCalledTimes(3)
+      expect(onHttpError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not retry non-404 HTTP errors even when 404 retry delays are configured', async () => {
+    mockProviderImageResponses([{ status: 403 }, { status: 200, bytes: WEBP_BYTES }])
+    const onHttpError = vi.fn()
+
+    await expect(
+      downloadImageAsBase64('https://mfile.z.ai/result.webp', {
+        retryOnNotFoundDelaysMs: [1000, 2000],
+        onHttpError
+      })
+    ).resolves.toBeNull()
+
+    expect(mockNetRequest).toHaveBeenCalledTimes(1)
+    expect(onHttpError).toHaveBeenCalledTimes(1)
+    expect(onHttpError).toHaveBeenCalledWith('mfile.z.ai', 403)
+  })
+
+  it('reports HTTP 404 via onHttpError once all 404 retries are exhausted', async () => {
+    vi.useFakeTimers()
+    try {
+      mockProviderImageResponses([{ status: 404 }])
+      const onHttpError = vi.fn()
+
+      const pending = downloadImageAsBase64('https://mfile.z.ai/result.webp', {
+        retryOnNotFoundDelaysMs: [500, 1000],
+        onHttpError
+      })
+
+      await vi.advanceTimersByTimeAsync(1500)
+
+      await expect(pending).resolves.toBeNull()
+      expect(mockNetRequest).toHaveBeenCalledTimes(3)
+      expect(onHttpError).toHaveBeenCalledTimes(1)
+      expect(onHttpError).toHaveBeenCalledWith('mfile.z.ai', 404)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('aborts promptly while waiting between HTTP 404 retries without issuing another request', async () => {
+    vi.useFakeTimers()
+    try {
+      mockProviderImageResponses([{ status: 404 }, { status: 200, bytes: WEBP_BYTES }])
+      const controller = new AbortController()
+      const onHttpError = vi.fn()
+
+      const pending = downloadImageAsBase64('https://mfile.z.ai/result.webp', {
+        signal: controller.signal,
+        retryOnNotFoundDelaysMs: [5000, 5000],
+        onHttpError
+      })
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+
+      controller.abort()
+      await expect(pending).resolves.toBeNull()
+      expect(mockNetRequest).toHaveBeenCalledTimes(1)
+      expect(onHttpError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

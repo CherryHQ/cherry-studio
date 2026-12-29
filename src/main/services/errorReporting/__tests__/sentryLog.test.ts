@@ -86,7 +86,7 @@ vi.mock('@application', async () => {
 
 import { loggerService } from '@logger'
 
-import { AnalyticsService } from '../../AnalyticsService'
+import { AnalyticsService } from '../../analytics/AnalyticsService'
 import { ErrorReportingService } from '../ErrorReportingService'
 
 // LoggerService registers this handler when @logger is imported; clearMocks wipes that call before each test.

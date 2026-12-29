@@ -161,8 +161,8 @@ function BrowserImportContent({
 
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.import')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.import')}</DialogTitle>
         <DialogDescription className="leading-relaxed">
           {t(
             result
@@ -274,7 +274,7 @@ function BrowserImportContent({
                   })}
                 </p>
                 <details className="group">
-                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm outline-none focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
                     <ChevronRight aria-hidden="true" className="size-4 transition-transform group-open:rotate-90" />
                     {t('settings.browser.importOptions')}
                   </summary>

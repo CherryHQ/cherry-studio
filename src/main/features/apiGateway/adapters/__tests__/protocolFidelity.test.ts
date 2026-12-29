@@ -1,7 +1,10 @@
 import { convertToModelMessages, type UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { toModelMessages } from '@main/ai/messages/messageRules'
+
 import { OpenAiMessageConverter } from '../converters/OpenAiMessageConverter'
+import { type InputParamsMap, MessageConverterFactory } from '../factory/MessageConverterFactory'
 import type { IStreamAdapter } from '../interfaces'
 import { AiSdkToAnthropicSse } from '../stream/AiSdkToAnthropicSse'
 import { AiSdkToOpenAiResponsesSse } from '../stream/AiSdkToOpenAiResponsesSse'
@@ -19,6 +22,62 @@ const call: UIMessageChunk = {
 }
 
 describe('gateway protocol fidelity', () => {
+  it.each(['openai', 'openai-responses', 'anthropic', 'gemini'] as const)(
+    'keeps both completed calls when a later %s turn reuses an ID',
+    async (format) => {
+      const id = 'call_0'
+      const name = 'get_stock'
+      const model = 'test:model'
+      const turns = [
+        { sku: 'A', stock: 4 },
+        { sku: 'B', stock: 9 }
+      ]
+      const requests: InputParamsMap = {
+        openai: {
+          model,
+          messages: turns.flatMap(({ sku, stock }) => [
+            {
+              role: 'assistant',
+              tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify({ sku }) } }]
+            },
+            { role: 'tool', tool_call_id: id, content: String(stock) }
+          ])
+        },
+        'openai-responses': {
+          model,
+          input: turns.flatMap(({ sku, stock }) => [
+            { type: 'function_call', call_id: id, name, arguments: JSON.stringify({ sku }) },
+            { type: 'function_call_output', call_id: id, output: String(stock) }
+          ])
+        },
+        anthropic: {
+          model,
+          max_tokens: 50,
+          messages: turns.flatMap(({ sku, stock }) => [
+            { role: 'assistant', content: [{ type: 'tool_use', id, name, input: { sku } }] },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: String(stock) }] }
+          ])
+        },
+        gemini: {
+          contents: turns.flatMap(({ sku, stock }) => [
+            { role: 'model', parts: [{ functionCall: { id, name, args: { sku } } }] },
+            { role: 'user', parts: [{ functionResponse: { id, name, response: { stock } } }] }
+          ])
+        }
+      }
+      const history = MessageConverterFactory.create(format).toUIMessages(requests[format])
+      const parts = (await toModelMessages(history)).flatMap((m) => (Array.isArray(m.content) ? [...m.content] : []))
+      const calls = parts.filter((p) => p.type === 'tool-call')
+      const results = parts.filter((p) => p.type === 'tool-result')
+      expect(calls.map((p) => p.input)).toEqual([{ sku: 'A' }, { sku: 'B' }])
+      expect(new Set(calls.map((p) => p.toolCallId)).size).toBe(2)
+      expect(results.map((p) => p.toolCallId)).toEqual(calls.map((p) => p.toolCallId))
+      expect(results.map((p) => p.output)).toMatchObject(
+        format === 'gemini' ? [{ value: '{"stock":4}' }, { value: '{"stock":9}' }] : [{ value: '4' }, { value: '9' }]
+      )
+    }
+  )
+
   it('preserves native Anthropic stop sequences in SSE and JSON without overriding truncation', () => {
     const metadata = { rawFinishReason: 'stop_sequence', providerMetadata: { anthropic: { stopSequence: 'END' } } }
     for (const [finishReason, stop_reason, stop_sequence] of [
@@ -239,7 +298,7 @@ describe('gateway protocol fidelity', () => {
     })
   })
 
-  it('preserves a reported zero cache write without inventing a cache-read breakdown', () => {
+  it('preserves a reported zero cache write and keeps the Responses details complete', () => {
     const chunks: UIMessageChunk[] = [
       {
         type: 'message-metadata',
@@ -251,7 +310,10 @@ describe('gateway protocol fidelity', () => {
     expect(chat?.usage?.prompt_tokens_details).toEqual({ cache_write_tokens: 0 })
     const response = new AiSdkToOpenAiResponsesSse({ model: 'test' })
     events(response, chunks)
-    expect(response.buildNonStreamingResponse().usage?.input_tokens_details).toEqual({ cache_write_tokens: 0 })
+    expect(response.buildNonStreamingResponse().usage?.input_tokens_details).toEqual({
+      cached_tokens: 0,
+      cache_write_tokens: 0
+    })
   })
 
   it.each([
