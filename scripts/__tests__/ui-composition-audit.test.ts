@@ -271,6 +271,9 @@ export function Overlays({ open }: { open: boolean }) {
       <PopoverContent className={POPOVER_SURFACE} />
       <PopoverContent className="w-80 max-h-96" />
       <PopoverContent surface="bare" className="bg-card p-0" />
+      <PopoverContent surface={'bare'} className="bg-card p-0" />
+      <PopoverContent surface={\`bare\`} className="bg-card p-0" />
+      <PopoverContent surface={'bare' as const} className="bg-card p-0" />
 
       <Tooltip className="max-w-sm px-2" content="a"><span /></Tooltip>
       <Tooltip classNames={{ content: 'text-[10px]' }} content="b"><span /></Tooltip>
@@ -396,6 +399,22 @@ export function ConfirmActionPopup() {
 }
 `
     )
+    await writeFile(
+      rootDir,
+      'src/renderer/components/chat/primitives/index.ts',
+      `export { ContextMenu } from './ContextMenu'
+export { EmptyState } from './EmptyState'
+export * from './Toolbar'
+`
+    )
+    await writeFile(
+      rootDir,
+      'src/renderer/components/chat/primitives/Panel.tsx',
+      `import { Toolbar } from './Toolbar'
+import { EmptyState } from '@renderer/components/chat/primitives'
+export const Panel = () => [Toolbar, EmptyState]
+`
+    )
 
     const report = await auditUiComposition({ rootDir })
     expect(report.counts.duplicatedRecipes).toEqual({
@@ -438,12 +457,26 @@ export function ConfirmActionPopup() {
     await writeFile(fixtureDir, 'src/renderer/G.stories.tsx', excludedContent)
     await writeFile(fixtureDir, 'src/renderer/H.d.ts', excludedContent)
     await writeFile(fixtureDir, 'src/renderer/routeTree.gen.ts', excludedContent)
+    const generatedAvatarContent = `import { Avatar, AvatarFallback } from '@cherrystudio/ui/components/primitives/avatar'\nimport { cn } from '@cherrystudio/ui/lib/utils'\nexport const IconAvatar = () => ({ Avatar, AvatarFallback, cn })\n`
+    await writeFile(fixtureDir, 'packages/ui/src/components/icons/models/openai/avatar.tsx', generatedAvatarContent)
+    await writeFile(fixtureDir, 'packages/ui/src/components/icons/providers/openai/avatar.tsx', generatedAvatarContent)
+    await writeFile(fixtureDir, 'packages/ui/src/components/icons/general/foo.tsx', generatedAvatarContent)
 
     const excludedReport = await auditUiComposition({ rootDir: fixtureDir })
     expect(excludedReport.scannedFiles.total).toBe(0)
     expect(excludedReport.counts.rawButton.total).toBe(0)
     expect(excludedReport.counts.undeclaredUiDeepImport.total).toBe(0)
     expect(excludedReport.counts.rendererDirectRadixImport.total).toBe(0)
+
+    const handwrittenContent = `import { cn } from '@cherrystudio/ui/lib/utils'\nexport const ok = cn\n`
+    await writeFile(fixtureDir, 'packages/ui/src/components/primitives/avatar.tsx', handwrittenContent)
+    await writeFile(fixtureDir, 'packages/ui/src/components/icons/loader.ts', handwrittenContent)
+
+    const handwrittenReport = await auditUiComposition({ rootDir: fixtureDir })
+    expect(handwrittenReport.scannedFiles.total).toBe(2)
+    expect(handwrittenReport.scannedFiles.byScope.packagesUi).toBe(2)
+    expect(handwrittenReport.counts.undeclaredUiDeepImport.byScope.packagesUi).toBe(2)
+    expect(handwrittenReport.counts.undeclaredUiDeepImport.total).toBe(2)
   })
 
   it('produces byte-for-byte deterministic JSON across repeated runs and supports --details / error handling', async () => {
@@ -476,13 +509,42 @@ export function ConfirmActionPopup() {
     expect(parsed.rules).toBeDefined()
     expect(parsed.findings).toBeUndefined()
 
-    const detailsReport = await auditUiCompositionWithDetails({ rootDir })
-    expect(detailsReport.findings.map((f) => `${f.file}:${f.line}:${f.ruleId}`)).toEqual([
+    const jsonDetailsOut = createMemoryWriter()
+    const jsonDetailsCode = await runCli(['--json', '--details', '--root', rootDir], {
+      stdout: jsonDetailsOut,
+      stderr: errWriter
+    })
+    expect(jsonDetailsCode).toBe(0)
+    expect(errWriter.output()).toBe('')
+    const parsedDetails = JSON.parse(jsonDetailsOut.output())
+    expect(
+      parsedDetails.findings.map(
+        (f: { file: string; line: number; ruleId: string }) => `${f.file}:${f.line}:${f.ruleId}`
+      )
+    ).toEqual([
       'src/renderer/a.tsx:1:rendererDirectRadixImport',
       'src/renderer/a.tsx:2:rawButton',
       'src/renderer/b.tsx:1:undeclaredUiDeepImport',
       'src/renderer/b.tsx:2:rawButton'
     ])
+
+    const textDetailsOut = createMemoryWriter()
+    const textDetailsCode = await runCli(['--details', '--root', rootDir], {
+      stdout: textDetailsOut,
+      stderr: errWriter
+    })
+    expect(textDetailsCode).toBe(0)
+    expect(errWriter.output()).toBe('')
+    expect(textDetailsOut.output()).toContain('Findings (4):')
+    expect(textDetailsOut.output()).toContain(
+      'src/renderer/a.tsx:1:1 [rendererDirectRadixImport/rendererDirectRadixImport]'
+    )
+    expect(textDetailsOut.output()).toContain('src/renderer/a.tsx:2:')
+    expect(textDetailsOut.output()).toContain('src/renderer/b.tsx:1:')
+    expect(textDetailsOut.output()).toContain('src/renderer/b.tsx:2:')
+
+    const detailsReport = await auditUiCompositionWithDetails({ rootDir })
+    expect(detailsReport.findings).toEqual(parsedDetails.findings)
 
     const badOut = createMemoryWriter()
     const badErr = createMemoryWriter()

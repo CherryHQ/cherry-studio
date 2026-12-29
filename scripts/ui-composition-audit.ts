@@ -7,6 +7,10 @@
  * repeated runs on the same commit emit byte-for-byte identical output.
  *
  * Known boundaries:
+ * - Generated icon directories `packages/ui/src/components/icons/{general,models,providers}`
+ *   (emitted by `packages/ui/scripts/icons-generate.ts`) and `*.gen.*` files are excluded from
+ *   scanning, while handwritten `packages/ui/src/components/icons/*.ts` and
+ *   `packages/ui/src/components/primitives/avatar.tsx` remain scanned.
  * - Only single-file `const` bindings are resolved for dynamic className/classNames;
  *   cross-file variables and arbitrary runtime helpers are not traced.
  * - `packages/ui/package.json` `exports` is loaded dynamically at runtime.
@@ -35,6 +39,12 @@ const EXCLUDED_DIRS = new Set([
   '__mocks__',
   '__snapshots__',
   'stories'
+])
+// Mirrors OUTPUT_DIR_MAP in packages/ui/scripts/icons-generate.ts
+const EXCLUDED_RELATIVE_DIRS = new Set([
+  'packages/ui/src/components/icons/general',
+  'packages/ui/src/components/icons/models',
+  'packages/ui/src/components/icons/providers'
 ])
 const EXCLUDED_FILE_RE = /(?:\.(?:test|spec|stories)\.[^.]+|\.d\.ts|\.gen\.[^.]+)$/i
 const CLASS_HELPER_NAMES = new Set(['cn', 'clsx', 'twMerge', 'classNames'])
@@ -70,7 +80,7 @@ export const AUDIT_RULES = {
     title: 'Undeclared @cherrystudio/ui/* deep imports',
     scopes: ['renderer', 'packagesUi'],
     criterion:
-      'Static/re-export/static dynamic import()/require() targeting @cherrystudio/ui/* not matched by packages/ui/package.json exports. Primary metric is byScope.renderer.'
+      'Static/re-export/static dynamic import()/require() targeting @cherrystudio/ui/* not matched by packages/ui/package.json exports (excluding generated icon directories packages/ui/src/components/icons/{general,models,providers}). Primary metric is byScope.renderer.'
   },
   rendererDirectRadixImport: {
     id: 'rendererDirectRadixImport',
@@ -98,7 +108,7 @@ export const AUDIT_RULES = {
     title: 'Key duplicated UI recipes in renderer',
     scopes: ['renderer'],
     criterion:
-      'Deterministic 8 sub-items: 6 runtime local component imports (Selector, CopyButton, ActionIconButton, HorizontalScrollContainer, Sidebar/Tooltip + OverflowTooltip, chat/primitives) plus 2 JSX compositions (inlineConfirmDialogRecipe excluding ConfirmPopupItem/ConfirmActionPopup, inlineSearchInputRecipe minimal container with direct Input and Search within depth 2 outside buttons).'
+      'Deterministic 8 sub-items: 6 runtime local component consumer imports only (Selector, CopyButton, ActionIconButton, HorizontalScrollContainer, Sidebar/Tooltip + OverflowTooltip, chat/primitives; excluding type-only imports, barrel re-exports, and self-imports within components/chat/primitives/) plus 2 JSX compositions (inlineConfirmDialogRecipe excluding ConfirmPopupItem/ConfirmActionPopup, inlineSearchInputRecipe minimal container with direct Input and Search within depth 2 outside buttons).'
   }
 } as const
 
@@ -290,7 +300,10 @@ function unwrapExpression(node: AstNode | undefined): AstNode | undefined {
 }
 
 function getStaticString(node: unknown): string | undefined {
-  const unwrapped = isAstNode(node) ? unwrapExpression(node) : undefined
+  if (!isAstNode(node)) return undefined
+  const target =
+    node.type === 'JSXExpressionContainer' ? (isAstNode(node.expression) ? node.expression : undefined) : node
+  const unwrapped = unwrapExpression(target)
   if (!unwrapped) return undefined
   if (unwrapped.type === 'Literal' && typeof unwrapped.value === 'string') {
     return unwrapped.value
@@ -948,6 +961,16 @@ export function isDeclaredUiSpecifier(specifier: string, matchers: readonly UiEx
   return false
 }
 
+function isExcludedRelativePath(relPosix: string): boolean {
+  const normalized = relPosix.replace(/^\.\/+/, '').replace(/\/+$/, '')
+  for (const excluded of EXCLUDED_RELATIVE_DIRS) {
+    if (normalized === excluded || normalized.startsWith(`${excluded}/`)) {
+      return true
+    }
+  }
+  return false
+}
+
 async function listScopeFiles(rootDir: string, relativeScope: string): Promise<string[]> {
   const scopeDir = path.resolve(rootDir, relativeScope)
   try {
@@ -959,6 +982,8 @@ async function listScopeFiles(rootDir: string, relativeScope: string): Promise<s
     throw error
   }
 
+  if (isExcludedRelativePath(toPosix(path.relative(rootDir, scopeDir)))) return []
+
   const collected: string[] = []
   const walk = async (dir: string): Promise<void> => {
     const entries = await fs.readdir(dir, { withFileTypes: true })
@@ -966,7 +991,8 @@ async function listScopeFiles(rootDir: string, relativeScope: string): Promise<s
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (!EXCLUDED_DIRS.has(entry.name)) {
+        const relDir = toPosix(path.relative(rootDir, fullPath))
+        if (!EXCLUDED_DIRS.has(entry.name) && !isExcludedRelativePath(relDir)) {
           await walk(fullPath)
         }
         continue
@@ -1133,10 +1159,21 @@ async function auditUiCompositionInternal(options: AuditOptions, includeDetails:
               incrementRecord(radixByPackage, pkg)
               recordFinding(ctx, node, 'rendererDirectRadixImport', 'rendererDirectRadixImport', specifier)
             }
-            if (isRenderer && !isTypeOnlyImport(node)) {
+            if (
+              isRenderer &&
+              node.type !== 'ExportNamedDeclaration' &&
+              node.type !== 'ExportAllDeclaration' &&
+              !isTypeOnlyImport(node)
+            ) {
               const target = resolveRendererRelativeTarget(relFile, specifier)
               const recipeKey = target ? duplicatedRecipeKeyForTarget(target) : undefined
-              if (recipeKey) {
+              if (
+                recipeKey &&
+                !(
+                  recipeKey === 'chatLocalPrimitivesImport' &&
+                  relFile.startsWith('src/renderer/components/chat/primitives/')
+                )
+              ) {
                 recipeBreakdown[recipeKey] += 1
                 recordFinding(ctx, node, 'duplicatedRecipes', recipeKey, specifier)
               }
