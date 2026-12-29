@@ -69,6 +69,7 @@ type VerificationStepStatus = 'pending' | 'active' | 'complete' | 'error' | 'war
 
 interface SetupError {
   kind: SetupErrorKind
+  statusCode?: number
   message: string
   /** Serialized failure with known key literals masked. */
   diagnostic?: SerializedError
@@ -205,6 +206,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
       const details = getProviderSetupErrorDetails(cause, providerRequestSecrets(apiKeySecrets, extraHeaders))
       return {
         kind,
+        statusCode: details.statusCode,
         message: t(details.i18nKey ?? fallbackKey),
         diagnostic: canSafelyShowDiagnostic ? details.diagnostic : undefined
       }
@@ -603,9 +605,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                   </div>
                 ) : null}
               </div>
-              {error?.kind === 'api-key' ? (
-                <SetupErrorMessage diagnostic={error.diagnostic} message={error.message} providerId={providerId} />
-              ) : null}
+              {error?.kind === 'api-key' ? <SetupErrorMessage error={error} providerId={providerId} /> : null}
             </div>
           ) : step === 'models' ? (
             <div className="flex min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
@@ -628,7 +628,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     onClick={openManualModelDialog}>
                     {t('settings.provider.api_setup.add_model_manually')}
                   </Button>
-                  <SetupErrorMessage diagnostic={error.diagnostic} message={error.message} providerId={providerId} />
+                  <SetupErrorMessage error={error} providerId={providerId} />
                 </div>
               ) : (
                 <ModelListSyncContent
@@ -655,9 +655,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                 />
               )}
 
-              {error && !hasBlockingModelError ? (
-                <SetupErrorMessage diagnostic={error.diagnostic} message={error.message} providerId={providerId} />
-              ) : null}
+              {error && !hasBlockingModelError ? <SetupErrorMessage error={error} providerId={providerId} /> : null}
             </div>
           ) : (
             <div className="space-y-3">
@@ -699,9 +697,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                   )
                 })}
               </ol>
-              {error ? (
-                <SetupErrorMessage diagnostic={error.diagnostic} message={error.message} providerId={providerId} />
-              ) : null}
+              {error ? <SetupErrorMessage error={error} providerId={providerId} /> : null}
             </div>
           )}
 
@@ -847,19 +843,13 @@ function VerificationProgressRow({
   )
 }
 
-function SetupErrorMessage({
-  diagnostic,
-  message,
-  providerId
-}: {
-  diagnostic?: SerializedError
-  message: string
-  providerId: string
-}) {
+function SetupErrorMessage({ error, providerId }: { error: SetupError; providerId: string }) {
+  const { diagnostic, message, statusCode } = error
   return (
     <ErrorNotice
       variant="inline"
-      title={message}
+      // Details can be withheld when a key cannot be masked; the status still tells the refusals apart.
+      title={statusCode === undefined ? message : `HTTP ${statusCode}: ${message}`}
       detail={
         diagnostic ? (
           <ErrorDetailAction

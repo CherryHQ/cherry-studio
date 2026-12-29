@@ -378,6 +378,17 @@ function uriSpellings(secret: string): string[] {
   return spellings
 }
 
+// A shorter remainder is indistinguishable from ordinary text before an ellipsis.
+const MIN_TRUNCATED_SECRET_LENGTH = 4
+
+// Error text is cut at a fixed length and marked with `…`, which can leave only the start of a secret.
+function truncatedSecretLength(text: string, cut: number, secret: string): number {
+  for (let length = Math.min(secret.length - 1, cut); length >= MIN_TRUNCATED_SECRET_LENGTH; length--) {
+    if (text.startsWith(secret.slice(0, length), cut - length)) return length
+  }
+  return 0
+}
+
 // A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL
 // (encoded, decoded, any hex case). Each spelling is searched in the text and in each JSON-unescaped layer,
 // and hits map back to original spans.
@@ -391,6 +402,10 @@ function literalSpans(text: string, secrets: readonly string[]): Array<[number, 
     for (const needle of needles) {
       for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
         spans.push(toSpan(at, needle.length))
+      }
+      for (let cut = haystack.indexOf('…'); cut !== -1; cut = haystack.indexOf('…', cut + 1)) {
+        const length = truncatedSecretLength(haystack, cut, needle)
+        if (length > 0) spans.push(toSpan(cut - length, length))
       }
     }
   }
@@ -431,7 +446,7 @@ function maskLiteralSpans(text: string, secrets: readonly string[], replacement:
   return masked + text.slice(cursor, start) + replacement + text.slice(end)
 }
 
-/** Redact exact runtime-known secret literals from every string nested in a JSON-like value. */
+/** Redact exact runtime-known secret literals, and their start before a `…` cut, from every string nested in a JSON-like value. */
 export function redactSecretLiterals<T>(value: T, secrets: readonly string[], replacement: string = REDACTED): T {
   const redact = (val: unknown): unknown => {
     if (typeof val === 'string') return maskLiteralSpans(val, secrets, replacement)
