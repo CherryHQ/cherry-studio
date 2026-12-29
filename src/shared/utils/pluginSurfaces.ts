@@ -28,22 +28,35 @@ const location = {
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
-const workspaceLabels = { search: label, empty: label, more: label }
-const shared = {
-  i18n: pluginResources.optional(),
-  settings: pluginSettings
-    .extend({
-      descriptionKey: label.optional(),
-      schema: z
-        .array(field)
-        .max(64)
-        .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
-    })
-    .optional()
-}
-const slots = z
+const control = z.strictObject({ id, order })
+const labeledControl = control.extend({ labelKey: label })
+const versionControl = z
   .strictObject({
-    ...shared,
+    version: z.literal(1),
+    branch: control.optional(),
+    header: labeledControl.optional(),
+    summary: labeledControl.optional(),
+    clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
+    projectSettings: control.optional(),
+    options: control.extend({ provisionerId: id }).optional(),
+    badge: labeledControl.extend({ provisionerId: id, defaultVisible: z.boolean().optional() }).optional(),
+    diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
+    statusTitleKey: label.optional()
+  })
+  .refine(({ version: _version, ...controls }) => Object.values(controls).some(Boolean), 'No version controls')
+export const surfaceDeclaration = z
+  .strictObject({
+    i18n: pluginResources.optional(),
+    settings: pluginSettings
+      .extend({
+        descriptionKey: label.optional(),
+        schema: z
+          .array(field)
+          .max(64)
+          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+      })
+      .optional(),
+    versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
     routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
@@ -61,10 +74,27 @@ const slots = z
     badge: contribution.optional(),
     summary: contribution.optional(),
     workspace: z
-      .strictObject({ ...location, labelKey: label, descriptionKey: label.optional(), ...workspaceLabels })
+      .strictObject({
+        ...location,
+        labelKey: label,
+        descriptionKey: label.optional(),
+        search: label,
+        empty: label,
+        more: label
+      })
       .optional(),
     header: contribution.extend({ route: id.optional() }).optional()
   })
+  .refine(
+    ({ versionControl: vcs, badge, header, summary, workspace, settings, setup }) =>
+      !vcs ||
+      (!(vcs.header && header) &&
+        !(vcs.summary && summary) &&
+        !(vcs.badge && badge) &&
+        !(vcs.clone && workspace) &&
+        (!vcs.statusTitleKey || (settings && !setup))),
+    'Conflicting controls or missing settings'
+  )
   .refine(({ routes, header, panel, summary, launchpad }) => {
     const ids = new Set(routes.map((route) => route.id))
     return (
@@ -76,39 +106,6 @@ const slots = z
     )
   }, 'Ambiguous or missing route')
 
-// The original ABI coupled a page to every summary/header and used route ids for launchers.
-const legacy = z.strictObject({ id, label, icon: z.enum(GEN_UI_ICON_NAMES).optional() })
-const legacySlots = z
-  .strictObject({
-    ...shared,
-    routes: z
-      .array(legacy.extend({ launchpad: z.boolean().optional() }))
-      .min(1)
-      .max(16),
-    badge: legacy.optional(),
-    summary: legacy.optional(),
-    workspace: legacy.extend(workspaceLabels).optional(),
-    header: legacy.extend({ route: id.optional() }).optional()
-  })
-  .transform(({ routes, badge, summary, header, workspace, ...group }): z.input<typeof slots> => {
-    const panel = summary ?? header
-    function named<T extends { label: string }>({ label, ...rest }: T) {
-      return { ...rest, labelKey: label }
-    }
-    return {
-      ...group,
-      routes: routes.map(({ id }) => ({ id })),
-      launchpad: routes
-        .filter((r) => r.launchpad)
-        .map(({ id, label, icon }) => ({ id, route: id, titleKey: label, icon })),
-      badge: badge && named(badge),
-      summary: summary && named(summary),
-      workspace: workspace && named(workspace),
-      header: header && named(header),
-      panel: panel && { id: 'page', titleKey: panel.label, icon: panel.icon }
-    }
-  })
-export const surfaceDeclaration = z.union([slots, legacySlots.pipe(slots)])
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
 export const surfaceScope = z.strictObject({

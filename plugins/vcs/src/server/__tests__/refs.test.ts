@@ -9,9 +9,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
 
 import { type VcsProvider, vcsProviderToken } from '../../contract'
-import { REF_LIST_LIMIT } from '../../shared/refList'
+import { REF_LIST_LIMIT } from '../../contract/refList'
 import { createGit, GitCommandError } from '../git'
-import { vcsServerPlugin } from '../index'
+import vcsServerPlugin from '../index'
 import {
   getWorkspaceCurrentBranch,
   groupGitRefs,
@@ -327,7 +327,8 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     let provider!: VcsProvider
     await vcsServerPlugin.setup!({
       system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
-      paths: { data: tmp },
+      paths: { data: tmp, userAssets: tmp, repositories: tmp },
+      registerSurfaces: () => {},
       storage: { kv: { list: async () => [] } },
       memoryCache: new Map<string, unknown>(),
       registerProvider: (token: typeof vcsProviderToken, value: VcsProvider) => {

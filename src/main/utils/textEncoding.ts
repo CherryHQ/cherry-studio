@@ -1,4 +1,7 @@
+import { isUtf8 } from 'node:buffer'
+
 import chardet from 'chardet'
+import { ResultType, Sniffer } from 'encoding-sniffer/sniffer'
 import iconv from 'iconv-lite'
 import { isBinaryFileSync } from 'isbinaryfile'
 
@@ -40,18 +43,35 @@ function decodeWithoutSuspiciousCharacters(data: Buffer, encoding: string): stri
   }
 }
 
+/** A saved page can still advertise its old encoding after an editor converted it to UTF-8. */
+export function decodeDeclaredHtml(data: Buffer, extension = ''): string | null {
+  const ext = extension.toLowerCase()
+  if ((ext !== '.html' && ext !== '.htm') || isUtf8(data)) return null
+
+  const sniffer = new Sniffer()
+  sniffer.write(data)
+  // Never apply the browser's default Windows-1252 guess to an undeclared local file.
+  if (sniffer.resultType !== ResultType.META_TAG) return null
+  return decodeWithoutSuspiciousCharacters(data, sniffer.encoding)
+}
+
 /**
  * Decode text bytes while preserving support for high-confidence legacy
  * encodings that UTF-8-oriented binary sniffers reject. Returns `null` when
  * the bytes are binary or their encoding is too ambiguous to decode safely.
  */
 export function decodeTextBufferIfText(data: Buffer): string | null {
+  return decodeTextBufferWithEncoding(data)?.text ?? null
+}
+
+/** Keep the accepted encoding for readers that decode more than the probe. */
+export function decodeTextBufferWithEncoding(data: Buffer): { text: string; encoding: string } | null {
   const sample = data.length > MB ? data.subarray(0, MB) : data
   const isBinary = isBinaryFileSync(sample, sample.byteLength)
 
   if (!isBinary) {
     const utf8Text = decodeWithoutSuspiciousCharacters(data, 'UTF-8')
-    if (utf8Text !== null) return utf8Text
+    if (utf8Text !== null) return { text: utf8Text, encoding: 'UTF-8' }
   }
 
   const match = chardet.analyse(sample)[0]
@@ -63,7 +83,8 @@ export function decodeTextBufferIfText(data: Buffer): string | null {
     return null
   }
 
-  return decodeWithoutSuspiciousCharacters(data, match.name)
+  const text = decodeWithoutSuspiciousCharacters(data, match.name)
+  return text === null ? null : { text, encoding: match.name }
 }
 
 export function decodeTextWithAutoEncoding(data: Buffer, logger: TextDecodingLogger): string {
@@ -72,7 +93,11 @@ export function decodeTextWithAutoEncoding(data: Buffer, logger: TextDecodingLog
 
   for (const encoding of [detected, 'UTF-8']) {
     try {
-      const content = iconv.decode(data, encoding)
+      // chardet can identify ISO-2022-JP, but iconv-lite cannot decode its escape sequences.
+      const content =
+        encoding.toLowerCase() === 'iso-2022-jp'
+          ? new TextDecoder(encoding, { fatal: true }).decode(data)
+          : iconv.decode(data, encoding)
       if (!content.includes('�')) return content
       logger.warn(`Auto-detected ${encoding} but content has invalid characters; trying other encodings`)
     } catch (error) {

@@ -1303,6 +1303,20 @@ describe('AiService', () => {
     expect(mockApplicationGet).not.toHaveBeenCalled()
   })
 
+  it.each(['parts', 'content'])('checks only audio still present in the replayed %s', (field) => {
+    const messages = [
+      {
+        [field]: [
+          { type: 'text', text: '[audio attachment "old.ogg" omitted]' },
+          { type: 'file', mediaType: 'audio/wav' }
+        ]
+      }
+    ]
+    expect(
+      resolveRequiredNativeFileSupport(messages, { image: false, pdf: false, audio: true, video: false })
+    ).toMatchObject({ audio: true, audioMediaTypes: ['audio/wav'] })
+  })
+
   it('detects only native attachment shapes that the primary model preserves', () => {
     const primarySupport = { image: true, pdf: true, audio: false, video: true }
     const messages = [
@@ -2779,6 +2793,41 @@ describe('AiService', () => {
         { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: source } }] }
       ])
       expect(requests[0].body.generationConfig.imageConfig).toEqual({ imageSize: '8K', task: 'UPSCALE' })
+    })
+
+    it.each([
+      ['upscale', [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }]],
+      ['edit', [{ text: 'a banana' }, { inlineData: { mimeType: 'image/png', data: pngBase64 } }]]
+    ] as const)('sends the Vertex %s request through the image adapter', async (mode, expectedParts) => {
+      const server = await startAimockServer({
+        wireTap: () =>
+          Response.json({
+            candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: pngBase64 } }] } }]
+          })
+      })
+      onTestFinished(() => server.close())
+      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      mockGenerateImage.mockImplementation(core.generateImage)
+      const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
+      resolveTransport.mockResolvedValue({
+        sdkConfig: {
+          providerId: 'google-vertex',
+          providerOptionsKey: 'vertex',
+          providerSettings: { apiKey: 'test-key', baseURL: server.url, fetch: globalThis.fetch },
+          modelId: 'gemini-nano-banana-3'
+        }
+      })
+
+      await expect(
+        generate({ mode, inputImages: [dataUrl], paramValues: { aspectRatio: '16:9', imageResolution: '2K' } })
+      ).resolves.toEqual({ files: [fileEntry] })
+
+      expect(server.wireRequests).toHaveLength(1)
+      expect(server.wireRequests[0].method).toBe('POST')
+      expect(server.wireRequests[0].body.contents).toEqual([{ role: 'user', parts: expectedParts }])
+      expect((server.wireRequests[0].body.generationConfig as Record<string, unknown>).imageConfig).toEqual(
+        mode === 'upscale' ? { imageSize: '2K', task: 'UPSCALE' } : { aspectRatio: '16:9', imageSize: '2K' }
+      )
     })
 
     it.each([

@@ -262,8 +262,11 @@ class PpioTransport implements ImageGenerationTransport {
       case 'z-image-turbo-lora':
         return this.buildZImageLoraParams(input, painting)
       case 'seedream-5.0-lite':
+      case 'seedream-5-0-lite':
       case 'seedream-4.5':
+      case 'seedream-4-5':
       case 'seedream-4.0':
+      case 'seedream-4-0':
         return descriptor.mode === 'edit'
           ? this.buildSeedreamEditParams(input, painting, modelId)
           : this.buildSeedreamDrawParams(input, painting)
@@ -378,7 +381,7 @@ class PpioTransport implements ImageGenerationTransport {
   ): Record<string, unknown> {
     const firstFile = input.files?.[0]
     const rawImage = firstFile ? fileToDataUrl(firstFile) : ''
-    if (modelId === 'seedream-4.0' || modelId === 'seedream-4.0-edit') {
+    if (modelId === 'seedream-4.0' || modelId === 'seedream-4.0-edit' || modelId === 'seedream-4-0') {
       return {
         prompt: input.prompt,
         images: rawImage ? [rawImage] : [],

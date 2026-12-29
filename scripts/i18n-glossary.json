@@ -20,7 +20,7 @@
       "note": "A user-configured chat persona (system prompt + model settings). Distinct from Agent.",
       "ja-jp": "アシスタント",
       "zh-cn": "助手",
-      "zh-tw": "助手",
+      "zh-tw": "助理",
       "tr-tr": "asistan",
       "pl-pl": "asystent",
       "th-th": "ผู้ช่วย",
@@ -61,12 +61,14 @@
     "Workspace": {
       "note": "An agent workspace containing its working files; distinguish it from a generic work area.",
       "ko-kr": "워크스페이스",
-      "zh-cn": "工作区"
+      "zh-cn": "工作区",
+      "zh-tw": "工作區"
     },
     "Context": {
       "note": "Information supplied to an LLM, not a generic situational context.",
       "ko-kr": "컨텍스트",
-      "zh-cn": "上下文"
+      "zh-cn": "上下文",
+      "zh-tw": "上下文"
     }
   }
 }

@@ -11,8 +11,10 @@ const hostImports = {
     'node:crypto',
     'node:fs',
     'node:fs/promises',
+    'node:os',
     'node:path',
-    'node:string_decoder'
+    'node:string_decoder',
+    'node:util'
   ],
   ui: [
     ...shared,
@@ -31,9 +33,4 @@ export type HostModules<Side extends PluginSide> = Record<(typeof hostImports)[S
 /** Build tools and the artifact linker check the same host module names without loading their implementations. */
 export function allowedImports(side: PluginSide): ReadonlySet<string> {
   return new Set(hostImports[side])
-}
-
-/** Prefix document-wide CSS names. Plugin IDs cannot contain underscores. */
-export function pluginCssPrefix(pluginId: string) {
-  return pluginId.replaceAll('.', '_') + '__'
 }

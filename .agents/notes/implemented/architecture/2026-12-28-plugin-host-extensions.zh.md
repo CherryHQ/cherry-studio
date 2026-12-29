@@ -4,6 +4,10 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)移除隐式面板与启动项。宿主仍负责展示位置和用户偏好覆盖。
+
+[Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
+
 ## 问题
 
 在最初的独立包中，用户安装并启用 GitHub 后打开“创建项目”，看到 GitHub 排在 Git 前面，图标变成了拼图。用户尚未选择显示 PR 徽标，侧栏就已经显示了它。独立包应能还原预期布局，无需桌面端再随附一套 GitHub 实现。
@@ -47,15 +51,15 @@ Status: implemented
 
 ```mermaid
 flowchart TD
-  Builtin[Built-in Git] --> Registry[Host slot registry]
+  Resume[Authorized installed release] -->|Offline restart| Server
   Browse[Open official catalog] --> Check[Host verifies and selects compatible offers]
-  Check -->|Unavailable or invalid| Retry[No offer. Git remains available]
+  Check -->|Unavailable or invalid| Retry[No new offer]
   Retry -->|Retry| Check
   Check -->|User confirms download| Package[Verify archive and preview permissions]
   Package -->|Cancelled or expired| Discard[Discard preview]
   Package -->|User confirms installation| Catalog[Installed disabled with identity and artwork]
   Catalog -->|User enables| Server[Active server publication]
-  Server -->|Validated contributions| Registry
+  Server -->|Validated contributions| Registry[Host slot registry]
   Registry -->|Availability and preferences| Entry[Visible entry]
   Catalog -->|Default artwork| Entry
   Entry -->|Compact content| View[Host control or GenUI]
@@ -109,19 +113,19 @@ ctx.registerSurfaces({
 
 ## 兼容性与迁移
 
-[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。Git 保留内置。桌面端移除 GitHub 的服务端和界面注册、宿主别名与样式扫描。只有安装的 `cherry.github` 包能提供 GitHub 功能。旧包声明仅在入口转换一次，新增字段要求兼容的宿主版本范围。
+[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。桌面端不注册或打包这两个插件的实现。激活的插件包发布各自的入口。宿主拒绝旧式插槽标签和路由标记。面板和启动入口分别由 `panel` 和 `launchpad` 显式声明。新增字段必须声明兼容的宿主范围。
 
 固定入口、徽标开关和概览布局按原插件与贡献 ID 保存。新地址使用自己的默认值。保留原有数据，不复制偏好、凭据、授权或存储。用户仓库留在宿主管理的原路径。本次收窄[分发迁移方案](2026-12-18-official-plugin-distribution-and-server.md)，并仅替换 [Git 集成决策](../feature/2026-12-03-git-github-plugins.md)中的 GitHub 启动方式。
 
 ### 用户主动安装
 
-用户在插件设置中打开[官方目录](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx)时，主进程使用宿主固定的公钥验证签名索引。只展示与桌面端、SDK、平台、渠道兼容且未撤销的版本。目录为空或不可用时 Git 仍可使用。启动应用和普通设置浏览均不下载插件包。
+打开[官方目录](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
 
 用户确认下载前展示 ID、版本和下载大小。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 后果
 
-Git 离线可用。桌面版发布前，公共目录需要先提供兼容且经过签名的 GitHub 版本。用户主动安装并启用 GitHub，再选择需要的快捷入口和徽标。桌面端不再随附第二套 GitHub 实现，图标和翻译随插件版本发布。
+发布桌面版前，公开目录必须提供两个插件各自的兼容签名版本。用户分别安装、启用，再选择快捷入口和徽标。各插件包维护自己的图标和翻译。
 
 ## 验证
 
@@ -132,6 +136,6 @@ Git 离线可用。桌面版发布前，公共目录需要先提供兼容且经�
 - AC3 — `PluginSurfaceSlots.test.tsx` 验证徽标的默认值、面板标题、工作区条件和独立的概览排序。补充测试中未选中目标时面板显示摘要，页面打开次数为零。用户打开徽标后，同一次读取显示 PR 42 和两项失败的检查。
 - AC4 — 试跑构建阻止桌面端导入 GitHub。`PluginRegistryService.test.ts` 验证注册的服务端、仓库和工作树的独立目录。新用户目录只有 Git，没有 GitHub。偏好仍归原所有者。
 - AC5 — GitHub 的 `surfaces.test.ts` 区分缺少 CLI、未登录和暂时失败。登录后重新检查可见私有仓库和头像。`WorkspaceSelector.test.tsx` 验证手选图标不会被覆盖，`PluginSurfaceSlots.test.tsx` 验证账号重置后清除选择。
-- AC6 — 旧路由样例仍可打开已声明页面。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
+- AC6 — 宿主打开明确声明的页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
 - AC7 — `PluginManagerService.test.ts` 拒绝已取消、过期和来自其他窗口的预览。[安装记录](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1)显示，点击下载前只有目录请求。确认安装后开关保持关闭，直到用户主动启用。
 - AC8 — 下载前过滤不兼容版本。目录缺失或无效时没有可下载的包。恢复已签名的测试目录后重试成功。停用后重启没有恢复 GitHub。

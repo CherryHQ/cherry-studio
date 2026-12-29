@@ -8,7 +8,7 @@ import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 import { catalog, namespace } from './contracts'
-import { linkPluginEntry, serverHostModules } from './link'
+import { linkOfficialServer, serverHostModules } from './link'
 import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
 import { pinnedCatalogKey } from './trust'
 
@@ -21,7 +21,7 @@ export function officialHost(): OfficialHost | undefined {
     platform: platform.data,
     channel: 'stable',
     cherry: app.getVersion(),
-    sdk: '1.2.0'
+    sdk: '1.0.0'
   }
 }
 
@@ -39,11 +39,9 @@ export async function prepareOfficialServer(
 ) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
-  if (!extension.native.server || extension.native.ui) throw new Error('Expected server-only package')
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
   const files = pkg.archive.files
-  const source = new TextDecoder().decode(files[extension.native.server.slice(2)])
-  const entry = linkPluginEntry(source, 'server')
+  const entry = linkOfficialServer(pkg.archive)
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
