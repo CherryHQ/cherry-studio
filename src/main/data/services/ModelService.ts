@@ -663,11 +663,13 @@ class ModelService {
     // When the id/capabilities say the model reasons, infer the controls from the
     // registry heuristics so custom rows are descriptor-driven like catalog rows
     // (#16598). Unknown ids with an explicitly declared REASONING capability fall
-    // back to the default low/medium/high ladder inside inferCustomModelReasoning
-    // (#25203), derived at read time so removing the capability clears it. Ollama
-    // keeps its richer toggle + effort descriptor so thinking can be disabled.
-    // Recognized family vocabularies always win over the Ollama fallback, and
-    // PROFILE matches with no knobs (e.g. `step-3`) stay knob-less.
+    // back to the default ladder inside inferCustomModelReasoning (#25203),
+    // derived at read time so removing the capability clears it. Ollama keeps
+    // its richer toggle + effort descriptor so thinking can be disabled —
+    // including for knob-less PROFILE families (e.g. `magistral`), whose local
+    // endpoint can still toggle thinking. Recognized family vocabularies
+    // otherwise win over the Ollama fallback, and PROFILE matches with no
+    // knobs (e.g. `step-3`) stay knob-less on non-Ollama endpoints.
     if (dtoValues.reasoning == null) {
       const declaredReasoning = (dtoValues.capabilities ?? []).includes(MODEL_CAPABILITY.REASONING)
       const familyControls = inferReasoningControls(dto.modelId)
@@ -676,20 +678,18 @@ class ModelService {
           declaredReasoning
         })
         if (inferred) dtoValues.reasoning = inferred
-      } else if (declaredReasoning && !matchesReasoningFamilyProfile(dto.modelId)) {
-        if (registryData?.reasoningProfile.format === 'ollama') {
-          dtoValues.reasoning = projectRuntimeReasoning(
-            {
-              controls: [{ kind: 'toggle' }, { kind: 'effort', values: ['low', 'medium', 'high'] }]
-            },
-            registryData.reasoningProfile.wire
-          )
-        }
-        // Non-Ollama synthetic fallback is intentionally NOT persisted here:
-        // it is derived during enrichment from the current capability so that
-        // removing REASONING clears the picker instead of leaving a stale
-        // stored ladder behind (#25203).
+      } else if (declaredReasoning && registryData?.reasoningProfile.format === 'ollama') {
+        dtoValues.reasoning = projectRuntimeReasoning(
+          {
+            controls: [{ kind: 'toggle' }, { kind: 'effort', values: ['low', 'medium', 'high'] }]
+          },
+          registryData.reasoningProfile.wire
+        )
       }
+      // Non-Ollama synthetic fallback is intentionally NOT persisted here:
+      // it is derived during enrichment from the current capability so that
+      // removing REASONING clears the picker instead of leaving a stale
+      // stored ladder behind (#25203).
     }
 
     dtoValues.reasoning = mergeUserReasoning(dtoValues.reasoning, dto.reasoning)
@@ -999,23 +999,21 @@ class ModelService {
         if (registryModel) {
           reasoning = registryModel.reasoning
         } else {
-          // Custom row with no catalog match: preserve stored intrinsic
-          // controls (e.g. a custom `ultra` ladder) and synthesize the
-          // default fallback only when intrinsic controls are absent
-          // (#25203). Removing REASONING clears a synthetic ladder from a
-          // truly unmatched id. Recognized family vocabularies win over the
-          // Ollama fallback, and PROFILE matches with no knobs
-          // (e.g. `step-3`) stay knob-less.
+          // Custom row with no catalog match. Stored intrinsic controls
+          // (provider-declared or family-inferred at create) outrank every
+          // heuristic below and are not gated on the current REASONING
+          // capability — a manual add may carry provider controls without
+          // the capability ticked, and a knob-less PROFILE match must not
+          // discard them. The synthetic fallback is never persisted (see
+          // buildCreateValues), so removing REASONING still clears it.
+          // Recognized family vocabularies win over the Ollama fallback;
+          // Ollama knob-less PROFILE families (e.g. `magistral`) keep the
+          // toggle so thinking can be disabled locally, while other
+          // PROFILE matches with no knobs (e.g. `step-3`) stay knob-less.
           const declaredReasoning = model.capabilities.includes(MODEL_CAPABILITY.REASONING)
           const familyControls = inferReasoningControls(modelId)
-          const isFixedReasoner = !familyControls && matchesReasoningFamilyProfile(modelId)
-          if (isFixedReasoner) {
-            reasoning = undefined
-          } else if (model.reasoning?.controls?.length) {
-            reasoning =
-              !declaredReasoning && !familyControls
-                ? undefined
-                : projectRuntimeReasoning(model.reasoning, reasoningProfile.wire)
+          if (model.reasoning?.controls?.length) {
+            reasoning = projectRuntimeReasoning(model.reasoning, reasoningProfile.wire)
           } else if (familyControls) {
             reasoning = inferCustomModelReasoning(modelId, reasoningProfile.wire, { declaredReasoning })
           } else if (!declaredReasoning) {
@@ -1027,6 +1025,8 @@ class ModelService {
               },
               reasoningProfile.wire
             )
+          } else if (matchesReasoningFamilyProfile(modelId)) {
+            reasoning = undefined
           } else {
             reasoning = inferCustomModelReasoning(modelId, reasoningProfile.wire, {
               declaredReasoning: true

@@ -2168,7 +2168,7 @@ describe('ModelService — reasoning descriptor enrichment', () => {
     })
   })
 
-  it('falls back to low/medium/high for an unknown custom id with declared reasoning (#25203)', async () => {
+  it('falls back to the default ladder for an unknown custom id with declared reasoning (#25203)', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('my-compat', 'My Compat'))
 
     const [created] = modelService.create([
@@ -2181,11 +2181,15 @@ describe('ModelService — reasoning descriptor enrichment', () => {
       }
     ])
 
-    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high'] }])
-    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+    // `none` is appended last (index-0 fallbacks stay on `low`) and the
+    // OpenAI-chat wire can encode "off", so it stays selectable — a user's
+    // custom `reasoning_effort: 'none'` opt-out is then not stripped as
+    // unsupported by buildAgentParams.
+    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'none'] }])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
 
     const [listed] = modelService.list({ providerId: 'my-compat' })
-    expect(listed.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+    expect(listed.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
   })
 
   it('leaves an unknown custom id without declared reasoning untouched (#25203)', async () => {
@@ -2229,7 +2233,7 @@ describe('ModelService — reasoning descriptor enrichment', () => {
         }
       }
     ])
-    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
 
     const updated = modelService.update('my-compat', 'acme-custom-reasoner-xyz', { capabilities: [] })
     expect(updated.reasoning).toBeUndefined()
@@ -2262,6 +2266,81 @@ describe('ModelService — reasoning descriptor enrichment', () => {
 
     const [listed] = modelService.list({ providerId: 'ollama' })
     expect(listed.reasoning?.controls).toEqual([{ kind: 'effort', values: ['none', 'low', 'high', 'max'] }])
+  })
+
+  it('preserves provider-declared controls on a knob-less PROFILE match (#25203)', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('my-compat', 'My Compat'))
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'my-compat',
+          modelId: 'step-3-5-flash-custom',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          providerReasoning: { controls: [{ kind: 'effort', values: ['low', 'high'] }] }
+        }
+      }
+    ])
+
+    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'high'] }])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'high'])
+
+    const [listed] = modelService.list({ providerId: 'my-compat' })
+    expect(listed.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'high'] }])
+  })
+
+  it('preserves provider-declared controls when REASONING is not declared (#25203)', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('my-compat', 'My Compat'))
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'my-compat',
+          modelId: 'acme-custom-reasoner-xyz',
+          capabilities: [],
+          providerReasoning: { controls: [{ kind: 'effort', values: ['low', 'high'] }] }
+        }
+      }
+    ])
+
+    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'high'] }])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'high'])
+
+    const [listed] = modelService.list({ providerId: 'my-compat' })
+    expect(listed.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'high'] }])
+  })
+
+  it('keeps the Ollama toggle for a knob-less PROFILE family (magistral, #25203)', async () => {
+    await dbh.db.insert(userProviderTable).values(providerRow('ollama', 'Ollama'))
+    const registryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OLLAMA_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'ollama',
+          modelId: 'magistral:24b',
+          capabilities: [MODEL_CAPABILITY.REASONING]
+        },
+        registryData
+      }
+    ])
+
+    expect(created.reasoning?.controls).toEqual([
+      { kind: 'toggle' },
+      { kind: 'effort', values: ['low', 'medium', 'high'] }
+    ])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
+
+    const [listed] = modelService.list({ providerId: 'ollama' })
+    expect(listed.reasoning?.controls).toEqual([
+      { kind: 'toggle' },
+      { kind: 'effort', values: ['low', 'medium', 'high'] }
+    ])
   })
 })
 

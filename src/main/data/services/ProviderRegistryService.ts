@@ -346,10 +346,15 @@ export function applyCapabilityOverride(
  *
  * When the id matches no family rule but the model explicitly declares the
  * REASONING capability (e.g. a manually added custom model, #25203), fall
- * back to the default effort ladder (low/medium/high) so custom models get
- * the same Reasoning Effort options as built-ins instead of no options.
- * The wire profile still filters the ladder, so endpoints without an effort
- * mode correctly resolve to no selectable efforts.
+ * back to the default effort ladder (low/medium/high, plus an appended
+ * `none`) so custom models get the same Reasoning Effort options as
+ * built-ins instead of no options. `none` is appended last so legacy
+ * index-0 fallbacks stay on `low`; the wire profile filters it out of the
+ * selectable efforts when the endpoint cannot encode "off", and keeps it
+ * when it can — which also stops `buildAgentParams` from stripping a
+ * user's custom `reasoning_effort: 'none'` opt-out as unsupported. The
+ * wire profile likewise filters the whole ladder, so endpoints without an
+ * effort mode correctly resolve to no selectable efforts.
  */
 export function inferCustomModelReasoning(
   modelId: string,
@@ -364,7 +369,12 @@ export function inferCustomModelReasoning(
     // (e.g. `step-3`): respect the empty vocabulary instead of synthesizing
     // an adjustable ladder. Only truly unmatched ids fall back (#25203).
     if (matchesReasoningFamilyProfile(modelId)) return undefined
-    controls = [{ kind: 'effort', values: [REASONING_EFFORT.LOW, REASONING_EFFORT.MEDIUM, REASONING_EFFORT.HIGH] }]
+    controls = [
+      {
+        kind: 'effort',
+        values: [REASONING_EFFORT.LOW, REASONING_EFFORT.MEDIUM, REASONING_EFFORT.HIGH, REASONING_EFFORT.NONE]
+      }
+    ]
   }
   const proto: ProtoReasoningSupport = { controls, ...deriveLegacyReasoningFields(controls) }
   return projectRuntimeReasoning(proto, profile)
