@@ -182,6 +182,15 @@ The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on flo
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
 
+## Table ownership boundary
+
+`table-ownership.mjs` enforces single-owner write boundaries across production `src/main/**` modules for the seven protected core SQLite tables (`agentWorkspaceTable`, `agentSessionTable`, `agentSessionMessageTable`, `agentTable`, `jobScheduleTable`, `agentTaskConversationTable`, `pinTable`), excluding database seeding (`src/main/data/db/seeding/**`), restore (`src/main/data/db/restore/**`), and tests/mocks:
+
+- `table-ownership/owner-only-write` rejects direct `.insert(...)`, `.update(...)`, `.delete(...)`, and order-key helper writes (`insertWithOrderKey`, `applyMoves`) against a protected table outside its sole owning data service, including aliased and namespace imports. Read queries (`.select().from(...)`, joins, predicates) remain allowed.
+- Pre-existing legacy occurrences are tracked per file and per table in `table-ownership-baseline.mjs`; each entry exempts exactly one existing write so any new write fails immediately. Remove baseline entries as callers migrate to owning `*Tx` methods.
+
+Run `pnpm test:scripts scripts/lint/__tests__/table-ownership.test.ts` to verify the rule fixtures.
+
 ## Tool media persistence boundary
 
 `tool-media-boundary.mjs` keeps agent-session message persistence behind `AgentSessionMessageWriter` so tool-media externalization cannot be forgotten on a new write path:

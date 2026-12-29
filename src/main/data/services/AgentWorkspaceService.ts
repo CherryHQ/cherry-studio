@@ -230,9 +230,14 @@ export class AgentWorkspaceService {
     const workspacePath = this.normalizeWorkspacePath(rawPath)
     const result = withSqliteErrors(
       () =>
-        application
-          .get('DbService')
-          .withWriteTx((tx) => this.findOrCreateRowByNormalizedPathTx(tx, workspacePath, options)),
+        application.get('DbService').withDomainTx((tx) => {
+          const outcome = this.findOrCreateRowByNormalizedPathTx(tx, workspacePath, options)
+          return {
+            result: outcome,
+            events: outcome.created ? [{ type: 'workspace.created', workspaceId: outcome.row.id }] : [],
+            silentReason: outcome.created ? undefined : 'existing-workspace'
+          }
+        }),
       {
         ...defaultHandlersFor('Workspace', workspacePath),
         unique: () => DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
@@ -327,7 +332,7 @@ export class AgentWorkspaceService {
     }
     const { updated, affectedSessionIds } = withSqliteErrors(
       () =>
-        application.get('DbService').withWriteTx((tx) => {
+        application.get('DbService').withDomainTx((tx) => {
           this.getRowByIdTx(tx, id)
           const [row] = tx
             .update(agentWorkspaceTable)
@@ -335,19 +340,20 @@ export class AgentWorkspaceService {
             .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
             .returning()
             .all()
-          const sessionIds = row
-            ? tx
-                .select({ id: sessionsTable.id })
-                .from(sessionsTable)
-                .where(eq(sessionsTable.workspaceId, row.id))
-                .all()
-                .map((session) => session.id)
-            : []
-          return { updated: row, affectedSessionIds: sessionIds }
+          if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
+          const sessionIds = tx
+            .select({ id: sessionsTable.id })
+            .from(sessionsTable)
+            .where(eq(sessionsTable.workspaceId, row.id))
+            .all()
+            .map((session) => session.id)
+          return {
+            result: { updated: row, affectedSessionIds: sessionIds },
+            events: [{ type: 'workspace.updated', workspaceId: row.id, affectedSessionIds: sessionIds }]
+          }
         }),
       defaultHandlersFor('Workspace', id)
     )
-    if (!updated) throw DataApiErrorFactory.notFound('Workspace', id)
     notifyDataApiDataChange([
       { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [updated.id] },
       { endpoint: '/agent-workspaces/:workspaceId', entityIds: [updated.id] },
@@ -375,7 +381,13 @@ export class AgentWorkspaceService {
   }
 
   reorder(id: string, anchor: OrderRequest): void {
-    application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
+    application.get('DbService').withDomainTx((tx) => {
+      this.reorderTx(tx, id, anchor)
+      return {
+        result: undefined,
+        events: [{ type: 'workspace.reordered', workspaceIds: [id] }]
+      }
+    })
   }
 
   reorderTx(tx: DbOrTx, id: string, anchor: OrderRequest): void {
@@ -386,7 +398,13 @@ export class AgentWorkspaceService {
 
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
-    application.get('DbService').withWriteTx((tx) => this.reorderBatchTx(tx, moves))
+    application.get('DbService').withDomainTx((tx) => {
+      this.reorderBatchTx(tx, moves)
+      return {
+        result: undefined,
+        events: [{ type: 'workspace.reordered', workspaceIds: moves.map((move) => move.id) }]
+      }
+    })
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {

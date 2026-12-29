@@ -10,6 +10,7 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 import { application } from '@application'
+import { type DomainEvent, domainEventBus } from '@data/db/domainEvents'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -35,6 +36,7 @@ describe('AgentWorkspaceService', () => {
 
   beforeEach(() => {
     notifyDataApiDataChangeMock.mockClear()
+    domainEventBus.clearForTests()
   })
 
   afterEach(async () => {
@@ -343,5 +345,61 @@ describe('AgentWorkspaceService', () => {
     const clearedIcon = agentWorkspaceService.update(created.id, { icon: null })
     expect(clearedIcon.name).toBe('Renamed')
     expect(clearedIcon.icon).toBeNull()
+  })
+
+  it('publishes post-commit domain events for create, update, and reorder, and stays silent on no-ops or errors', async () => {
+    const events: DomainEvent[] = []
+    domainEventBus.subscribe((event) => events.push(event))
+
+    const first = agentWorkspaceService.findOrCreateByPathResult(workspacePath('event-first'), { name: 'First' })
+    expect(first.created).toBe(true)
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+    expect(events).toEqual([{ type: 'workspace.created', workspaceId: first.workspace.id }])
+
+    // Idempotent find hit emits neither a domain event nor a DataApi broadcast.
+    events.length = 0
+    notifyDataApiDataChangeMock.mockClear()
+    const existing = agentWorkspaceService.findOrCreateByPathResult(workspacePath('event-first'), { name: 'Ignored' })
+    expect(existing.created).toBe(false)
+    expect(events).toEqual([])
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+    // Update emits workspace.updated with affected session IDs.
+    const second = agentWorkspaceService.findOrCreateByPathResult(workspacePath('event-second')).workspace
+    await dbh.db.insert(agentSessionTable).values({
+      id: 'session-domain-event',
+      name: 'Domain Event Session',
+      workspaceId: first.workspace.id,
+      orderKey: 'a0'
+    })
+    events.length = 0
+    agentWorkspaceService.update(first.workspace.id, { name: 'First Renamed' })
+    expect(events).toEqual([
+      {
+        type: 'workspace.updated',
+        workspaceId: first.workspace.id,
+        affectedSessionIds: ['session-domain-event']
+      }
+    ])
+
+    // Reorder and reorderBatch emit workspace.reordered; empty batch is silent.
+    events.length = 0
+    agentWorkspaceService.reorder(first.workspace.id, { position: 'first' })
+    agentWorkspaceService.reorderBatch([{ id: second.id, anchor: { before: first.workspace.id } }])
+    agentWorkspaceService.reorderBatch([])
+    expect(events).toEqual([
+      { type: 'workspace.reordered', workspaceIds: [first.workspace.id] },
+      { type: 'workspace.reordered', workspaceIds: [second.id] }
+    ])
+
+    // Failed mutations roll back without emitting domain events.
+    events.length = 0
+    expect(captureError(() => agentWorkspaceService.update('missing-ws', { name: 'Nope' }))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    expect(captureError(() => agentWorkspaceService.reorder('missing-ws', { position: 'first' }))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    expect(events).toEqual([])
   })
 })
