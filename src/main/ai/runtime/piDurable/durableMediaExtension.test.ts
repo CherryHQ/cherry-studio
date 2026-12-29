@@ -13,19 +13,22 @@ import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { makeModel } from '@main/ai/__tests__/fixtures/model'
 import {
   clearOutboundMediaVariantCacheForTest,
   DEFAULT_UPSTREAM_BODY_LIMIT,
   outboundMediaBudgetFor,
   RADEON_CLOUD_BODY_LIMIT
 } from '@main/ai/messages/outboundMediaBudget'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import {
   createDurableMediaExtension,
   createDurableMediaTasksExtension,
   IMAGE_OFFLOAD_TASK_NAME,
   planPiDurableImageOffloadEdits,
-  projectPiDurableRequestMessages
+  projectPiDurableRequestMessages,
+  resolvePiDurableMediaPolicy
 } from './durableMediaExtension'
 import { PI_TOOL_IMAGE_RESIZE } from './gatewayModelBinding'
 
@@ -108,6 +111,28 @@ function makeImageToolResult(callId: string, data: string): ToolResultMessage {
 
 afterEach(() => {
   clearOutboundMediaVariantCacheForTest()
+})
+
+describe('resolvePiDurableMediaPolicy', () => {
+  const model = makeModel()
+  const customProviderAt = (baseUrl: string) => ({
+    id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl } }
+  })
+
+  it('gives a custom provider on the Radeon upstream the 5 MiB hard cap and 3 -> 1.5 MiB budget', () => {
+    const policy = resolvePiDurableMediaPolicy(customProviderAt('https://developer.amd.com.cn/radeon/api/v1'), model)
+    expect(policy.bodyLimit).toBe(RADEON_CLOUD_BODY_LIMIT)
+    expect(policy.hardBodyLimit).toBe(RADEON_CLOUD_BODY_LIMIT)
+    expect(policy.budget).toEqual(outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT, model))
+  })
+
+  it('keeps the default planning budget without a hard cap for an unrelated custom provider', () => {
+    const policy = resolvePiDurableMediaPolicy(customProviderAt('https://api.example.com/v1'), model)
+    expect(policy.bodyLimit).toBe(DEFAULT_UPSTREAM_BODY_LIMIT)
+    expect(policy).not.toHaveProperty('hardBodyLimit')
+    expect(policy.budget).toEqual(outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT, model))
+  })
 })
 
 describe('planPiDurableImageOffloadEdits', () => {
