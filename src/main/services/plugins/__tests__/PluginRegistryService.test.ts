@@ -188,7 +188,6 @@ describe('PluginRegistryService', () => {
         ctx.registerSurfaces({
           declaration: {
             summary: { id: 'list', labelKey: 'Rows' },
-            routes: [{ id: 'detail' }],
             panel: { id: 'page', titleKey: 'Review' }
           },
           identity: async () => 'alice',
@@ -197,7 +196,7 @@ describe('PluginRegistryService', () => {
       }
     })
     const signal = new AbortController().signal
-    const stage = await service.preparePlugin(mod, 4, signal, new Map([['detail', 'test']]))
+    const stage = await service.preparePlugin(mod, 4, signal, 'test')
     const input = {
       pluginId: id,
       generation: 4,
@@ -247,7 +246,7 @@ describe('PluginRegistryService', () => {
     await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
-    const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
+    const replacement = await service.preparePlugin(mod, 6, signal, 'test')
     replacement.publish(new Map())
     await expect(load('primary')).rejects.toThrow()
     await expect(

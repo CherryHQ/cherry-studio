@@ -17,7 +17,12 @@ import {
 import { packFixture } from './npmFixture'
 
 export async function officialFixture(
-  entries?: { server: string | ((version: string) => string); worker?: string; access?: (version: string) => string[] },
+  entries?: {
+    server: string | ((version: string) => string)
+    worker?: string
+    page?: string
+    access?: (version: string) => string[]
+  },
   extraId?: string
 ) {
   const catalog = generateKeyPairSync('ed25519')
@@ -40,8 +45,8 @@ export async function officialFixture(
       Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>')
     )
     extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
-    extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
   }
+  if (entries?.page) extra.set('com.cherryai.studio/apps/index.html', Buffer.from(entries.page))
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
