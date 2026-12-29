@@ -7,6 +7,7 @@ import { useCache } from '@renderer/data/hooks/useCache'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import { isIdleUserTerminal, type TerminalResourceState, type TerminalResourceView } from '@shared/types/terminal'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
@@ -329,10 +330,17 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         shell: 'default',
         operationId: crypto.randomUUID()
       })
-      if (receipt.kind === 'rejected' && receipt.reason === 'admission_unavailable') {
+      if (
+        receipt.kind === 'rejected' &&
+        (receipt.reason === 'admission_unavailable' || receipt.reason === 'shell_unavailable')
+      ) {
         if (currentSession.current === sessionId) {
           setError(null)
-          toast.error(t('terminal.error.start_unavailable'))
+          toast.error(
+            receipt.reason === 'shell_unavailable'
+              ? t('terminal.error.shell_unavailable')
+              : t('terminal.error.start_unavailable')
+          )
         }
         return
       }
@@ -350,8 +358,10 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
       return receipt.resource.id
     } catch (cause) {
       if (currentSession.current === sessionId) {
-        setError(String(cause))
-        toast.error(String(cause))
+        const message =
+          cause instanceof Error && !(cause instanceof IpcError) ? cause.message : t('terminal.error.start_unavailable')
+        setError(message)
+        toast.error(message)
       }
       return undefined
     } finally {
