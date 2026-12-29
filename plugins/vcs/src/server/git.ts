@@ -128,9 +128,9 @@ export interface CreateGitOptions {
 }
 
 /**
- * Git runner over the host's shell environment. Resolution is cached once it
- * succeeds; on macOS the `/usr/bin/git` shim is used only when Command Line
- * Tools are installed, so a missing install never opens the OS install dialog.
+ * Git runner over the host's shell environment. Auto-detection is cached until
+ * the executable disappears. On macOS the `/usr/bin/git` shim is used only when
+ * Command Line Tools are installed, so a missing install never opens the OS install dialog.
  */
 export function createGit(system: System, platform: NodeJS.Platform = process.platform, opts?: CreateGitOptions): Git {
   // In-flight discovery belongs to the caller and carries its cancellation signal.
@@ -165,11 +165,60 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
     if (options.skipHooks) finalArgs.unshift('-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`)
     const baseEnv = sanitizeGitEnv(shellEnv)
-    return { executable, finalArgs, env: options.env ? { ...baseEnv, ...options.env } : baseEnv }
+    return { executable, override, finalArgs, env: options.env ? { ...baseEnv, ...options.env } : baseEnv }
   }
 
-  async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
-    const { executable, finalArgs, env } = await prepareExec(args, options)
+  type PreparedExec = Awaited<ReturnType<typeof prepareExec>>
+
+  async function retryMissingExecutable<T>(
+    executable: string,
+    canRetry: boolean,
+    signal: AbortSignal | undefined,
+    execute: (executable: string) => Promise<T>
+  ): Promise<T> {
+    try {
+      return await execute(executable)
+    } catch (error) {
+      const cause = (error instanceof GitCommandError ? error.cause : error) as NodeJS.ErrnoException | undefined
+      if (!canRetry || signal?.aborted || cause?.code !== 'ENOENT' || cause.syscall !== `spawn ${executable}`) {
+        throw error
+      }
+
+      // A missing cwd also produces spawn ENOENT. Confirm that the executable itself is gone.
+      const missing = await realpath(executable).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || error.code === 'ENOTDIR'
+      )
+      if (!missing) throw error
+      signal?.throwIfAborted()
+      if (resolved === executable) resolved = undefined
+      const replacement = resolved ?? (await resolveExecutable(signal))
+      signal?.throwIfAborted()
+      resolved ??= replacement
+      return execute(replacement)
+    }
+  }
+
+  async function runPrepared<T>(
+    args: readonly string[],
+    options: GitExecOptions,
+    execute: (prepared: PreparedExec) => Promise<T>
+  ): Promise<T> {
+    const prepared = await prepareExec(args, options)
+    return retryMissingExecutable(prepared.executable, !prepared.override, options.signal, (executable) =>
+      execute({ ...prepared, executable })
+    )
+  }
+
+  function run(args: readonly string[], options: GitExecOptions): Promise<string> {
+    return runPrepared(args, options, (prepared) => runOnce(args, options, prepared))
+  }
+
+  async function runOnce(
+    args: readonly string[],
+    options: GitExecOptions,
+    { executable, finalArgs, env }: PreparedExec
+  ): Promise<string> {
     try {
       const execution = execFileAsync(executable, finalArgs, {
         cwd: options.cwd,
@@ -222,9 +271,15 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     }
   }
 
-  async function runStreaming(args: readonly string[], options: GitStreamOptions): Promise<string> {
-    const { executable, finalArgs, env } = await prepareExec(args, options)
+  function runStreaming(args: readonly string[], options: GitStreamOptions): Promise<string> {
+    return runPrepared(args, options, (prepared) => runStreamingOnce(args, options, prepared))
+  }
 
+  async function runStreamingOnce(
+    args: readonly string[],
+    options: GitStreamOptions,
+    { executable, finalArgs, env }: PreparedExec
+  ): Promise<string> {
     return await new Promise<string>((resolve, reject) => {
       options.signal?.throwIfAborted()
 
@@ -474,13 +529,20 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     })
   }
 
-  async function forEachNulRecord(
+  function forEachNulRecord(
     args: readonly string[],
     options: GitExecOptions,
     onRecord: (record: string) => void
   ): Promise<void> {
-    const { executable, finalArgs, env } = await prepareExec(args, options)
+    return runPrepared(args, options, (prepared) => forEachNulRecordOnce(args, options, onRecord, prepared))
+  }
 
+  async function forEachNulRecordOnce(
+    args: readonly string[],
+    options: GitExecOptions,
+    onRecord: (record: string) => void,
+    { executable, finalArgs, env }: PreparedExec
+  ): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const child = spawn(executable, finalArgs, {
         cwd: options.cwd,
@@ -650,13 +712,17 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     }
 
     try {
+      const canRetry = !override && executable === resolved
       const shellEnv = await system.shellEnv(signal)
-      const { stdout } = await execFileAsync(executable, ['--version'], {
-        env: { ...shellEnv, LC_ALL: 'C' },
-        timeout: 5000,
-        signal,
-        windowsHide: true,
-        encoding: 'utf8'
+      const { stdout } = await retryMissingExecutable(executable, canRetry, signal, (candidate) => {
+        executable = candidate
+        return execFileAsync(candidate, ['--version'], {
+          env: { ...shellEnv, LC_ALL: 'C' },
+          timeout: 5000,
+          signal,
+          windowsHide: true,
+          encoding: 'utf8'
+        })
       })
       const match = /git version\s+([^\s]+)/i.exec(stdout)
       return {
@@ -666,6 +732,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
       }
     } catch (error) {
       if (signal?.aborted) throw error
+      if (error instanceof GitUnavailableError && error.reason === 'macos_clt_missing') {
+        return { installed: false, reason: error.reason, binaryPath: null, version: null }
+      }
       return { installed: false, reason: 'not_found', binaryPath: executable, version: null }
     }
   }
