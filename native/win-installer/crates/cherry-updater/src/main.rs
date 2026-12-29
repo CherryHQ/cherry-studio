@@ -15,7 +15,7 @@ use installer_core::staging::stage_version;
 use installer_core::state::InstallScope;
 use installer_core::switch::{
     apply_staged_version, gc_stale_versions, migrate_nsis_install, perform_fresh_install,
-    uninstall_installation,
+    uninstall_installation_with_ui,
 };
 use installer_core::ui_contract::{
     InstallChoice, InstallDefaults, JsonProgressUiHost, ProgressEvent, ProgressPhase, UiHost,
@@ -554,7 +554,7 @@ fn main() -> ExitCode {
             remove_user_data,
         } => {
             let root_for_worker = install_dir.clone();
-            match run_uninstall_flow(install_dir, silent, move |choice, _ui| {
+            match run_uninstall_flow(install_dir, silent, move |choice, ui| {
                 if !choice.confirmed {
                     return Ok(());
                 }
@@ -571,7 +571,7 @@ fn main() -> ExitCode {
                     }
                     return relaunch_elevated(&args);
                 }
-                uninstall_installation(&root_for_worker, delete_data)?;
+                uninstall_installation_with_ui(&root_for_worker, delete_data, ui)?;
                 Ok(())
             }) {
                 Ok(()) => ExitCode::SUCCESS,

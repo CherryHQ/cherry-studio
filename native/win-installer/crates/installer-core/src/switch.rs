@@ -7,10 +7,11 @@ use crate::bundle::{BundleSource, decompress_and_verify};
 use crate::error::{InstallerError, Result};
 use crate::manifest::{ReleaseManifest, RootBinaryEntry, verify_manifest};
 use crate::staging::{
-    installed_version_dir, stage_version, staging_version_dir, verify_directory_against_manifest,
+    installed_version_dir, stage_version_with_progress_range, staging_version_dir,
+    verify_directory_against_manifest_with_progress,
 };
 use crate::state::{InstallScope, InstallState, atomic_replace};
-use crate::ui_contract::{LockAction, ProgressEvent, ProgressPhase, UiHost};
+use crate::ui_contract::{HeadlessUiHost, LockAction, ProgressEvent, ProgressPhase, UiHost};
 use crate::win_shell::{
     ShellRegistrar, ShellRegistrationOptions, SystemShellRegistrar, find_blocking_processes,
     launcher_exe_path, schedule_delete_on_reboot, terminate_processes, updater_exe_path,
@@ -217,13 +218,36 @@ pub fn apply_staged_version_with_shell(
 
     ui.on_progress(ProgressEvent {
         phase: ProgressPhase::Verifying,
-        fraction: Some(0.25),
+        fraction: Some(0.10),
         message: format!("Verifying Cherry Studio {}...", manifest.version),
         detail: None,
         transferred_bytes: None,
         total_bytes: None,
     });
-    verify_directory_against_manifest(&stage_dir, manifest)?;
+    let last_verify_pct = std::sync::atomic::AtomicUsize::new(10);
+    verify_directory_against_manifest_with_progress(&stage_dir, manifest, |done, total| {
+        let pct = 10 + (done * 45) / total.max(1);
+        let prev = last_verify_pct.load(std::sync::atomic::Ordering::Relaxed);
+        if pct >= prev + 2 || done == total {
+            last_verify_pct.store(pct, std::sync::atomic::Ordering::Relaxed);
+            ui.on_progress(ProgressEvent {
+                phase: ProgressPhase::Verifying,
+                fraction: Some((pct as f32 / 100.0).clamp(0.10, 0.55)),
+                message: format!("Verifying Cherry Studio {}...", manifest.version),
+                detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
+            });
+        }
+    })?;
+
+    ensure_no_blocking_processes(
+        &[
+            launcher_exe_path(install_root),
+            installed_version_dir(install_root, &manifest.version).join(crate::LAUNCHER_EXE_NAME),
+        ],
+        ui,
+    )?;
 
     let target_dir = installed_version_dir(install_root, &manifest.version);
     // Restart Manager only accepts file resources (passing a directory fails with ERROR_ACCESS_DENIED).
@@ -381,7 +405,23 @@ pub fn perform_fresh_install_with_shell(
     let (launcher_entry, updater_entry) = require_root_binaries(manifest)?;
     let _lock = ActivationLock::acquire(install_root)?;
 
-    stage_version(install_root, manifest, trusted_public_key_b64, bundle_source, ui)?;
+    stage_version_with_progress_range(
+        install_root,
+        manifest,
+        trusted_public_key_b64,
+        bundle_source,
+        ui,
+        0.05,
+        0.80,
+    )?;
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::Activating,
+        fraction: Some(0.84),
+        message: format!("Activating Cherry Studio {}...", manifest.version),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
     // Verify and extract both root binaries before promoting any files.
     let launcher_raw =
         extract_root_binary(launcher_entry, bundle_source, "Cherry Studio.exe (launcher)")?;
@@ -425,12 +465,28 @@ fn promote_verified_fresh_install(
     fs::rename(&stage_dir, &target_dir).map_err(|e| InstallerError::io(&target_dir, e))?;
     let _ = fs::remove_file(target_dir.join(READY_MARKER_NAME));
 
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::Activating,
+        fraction: Some(0.89),
+        message: format!("Installing Cherry Studio {}...", manifest.version),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
     install_root_binary_bytes(&launcher_exe_path(install_root), launcher.0, launcher.1)?;
     install_root_binary_bytes(&updater_exe_path(install_root), updater.0, updater.1)?;
 
     state.pending_verification = false;
     state.save_atomic(install_root)?;
 
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::RegisteringShell,
+        fraction: Some(0.94),
+        message: "Configuring Windows shortcuts...".to_string(),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
     shell.register(&ShellRegistrationOptions {
         install_root: install_root.to_path_buf(),
         version: manifest.version.clone(),
@@ -542,7 +598,15 @@ pub fn migrate_nsis_install_with_shell(
     let _lock = ActivationLock::acquire(install_root)?;
 
     // Stage and verify the full replacement (app files + both root binaries) BEFORE moving anything.
-    stage_version(install_root, manifest, trusted_public_key_b64, bundle_source, ui)?;
+    stage_version_with_progress_range(
+        install_root,
+        manifest,
+        trusted_public_key_b64,
+        bundle_source,
+        ui,
+        0.05,
+        0.80,
+    )?;
     ensure_no_blocking_processes(&[launcher_exe_path(install_root)], ui)?;
     let launcher_raw =
         extract_root_binary(launcher_entry, bundle_source, "Cherry Studio.exe (launcher)")?;
@@ -626,17 +690,96 @@ pub struct UninstallReport {
     pub deferred_paths: Vec<PathBuf>,
 }
 
+fn clear_readonly_recursive(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            clear_readonly_recursive(&entry.path());
+        }
+    }
+}
+
+/// Remove a directory tree with read-only attribute cleanup and brief retries for transient
+/// Windows Defender / exiting-process file locks. Returns `Ok(true)` if fully removed, or
+/// `Ok(false)` when a locked subtree was renamed aside and scheduled for delete-on-reboot.
+fn remove_dir_all_resilient(dir: &Path, deferred_paths: &mut Vec<PathBuf>) -> Result<bool> {
+    if !dir.exists() {
+        return Ok(true);
+    }
+    clear_readonly_recursive(dir);
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(true),
+            Err(err) => {
+                if err.kind() == std::io::ErrorKind::PermissionDenied {
+                    clear_readonly_recursive(dir);
+                }
+                last_err = Some(err);
+                if attempt < 5 {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+    }
+
+    let aside = dir.with_extension(format!("removing.{}", std::process::id()));
+    let _ = fs::remove_dir_all(&aside);
+    if fs::rename(dir, &aside).is_ok() {
+        schedule_delete_on_reboot(&aside);
+        deferred_paths.push(aside);
+        return Ok(false);
+    }
+    Err(InstallerError::io(
+        dir,
+        last_err.unwrap_or_else(|| std::io::Error::other("failed to remove directory")),
+    ))
+}
+
+fn collect_uninstall_lock_targets(install_root: &Path) -> Vec<PathBuf> {
+    let mut targets = Vec::new();
+    let stub = launcher_exe_path(install_root);
+    if stub.is_file() {
+        targets.push(stub);
+    }
+    let versions_dir = install_root.join(VERSIONS_DIR_NAME);
+    if let Ok(entries) = fs::read_dir(&versions_dir) {
+        for entry in entries.flatten() {
+            let exe = entry.path().join(crate::LAUNCHER_EXE_NAME);
+            if exe.is_file() {
+                targets.push(exe);
+            }
+        }
+    }
+    targets
+}
+
 /// Safely uninstall a verified Cherry Studio installation without deleting unrelated files.
 /// Requires a valid `state.json` inside `install_root` to prove ownership before touching disk.
 pub fn uninstall_installation(
     install_root: &Path,
     remove_user_data: bool,
 ) -> Result<UninstallReport> {
-    uninstall_installation_with_options(
+    uninstall_installation_with_ui(install_root, remove_user_data, &HeadlessUiHost::default())
+}
+
+pub fn uninstall_installation_with_ui(
+    install_root: &Path,
+    remove_user_data: bool,
+    ui: &dyn UiHost,
+) -> Result<UninstallReport> {
+    uninstall_installation_with_options_and_ui(
         install_root,
         remove_user_data,
         crate::win_shell::default_electron_user_data_dir().as_deref(),
         &SystemShellRegistrar,
+        ui,
     )
 }
 
@@ -654,18 +797,73 @@ pub fn uninstall_installation_with_options(
     user_data_dir: Option<&Path>,
     shell: &dyn ShellRegistrar,
 ) -> Result<UninstallReport> {
+    uninstall_installation_with_options_and_ui(
+        install_root,
+        remove_user_data,
+        user_data_dir,
+        shell,
+        &HeadlessUiHost::default(),
+    )
+}
+
+pub fn uninstall_installation_with_options_and_ui(
+    install_root: &Path,
+    remove_user_data: bool,
+    user_data_dir: Option<&Path>,
+    shell: &dyn ShellRegistrar,
+    ui: &dyn UiHost,
+) -> Result<UninstallReport> {
     let state = InstallState::load(install_root)?;
     let _lock = ActivationLock::acquire(install_root)?;
+
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::WaitingForExit,
+        fraction: Some(0.18),
+        message: "Checking running Cherry Studio processes...".to_string(),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
+    let lock_targets = collect_uninstall_lock_targets(install_root);
+    ensure_no_blocking_processes(&lock_targets, ui)?;
+
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::RegisteringShell,
+        fraction: Some(0.35),
+        message: "Removing Windows shortcuts and registry entries...".to_string(),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
     shell.unregister(install_root, state.install_scope)?;
 
     let mut deferred_paths = Vec::new();
-    for dir_name in [VERSIONS_DIR_NAME, STAGING_DIR_NAME, NSIS_BACKUP_DIR_NAME] {
+    let dir_steps = [
+        (VERSIONS_DIR_NAME, 0.55_f32),
+        (STAGING_DIR_NAME, 0.72_f32),
+        (NSIS_BACKUP_DIR_NAME, 0.80_f32),
+    ];
+    for (dir_name, frac) in dir_steps {
+        ui.on_progress(ProgressEvent {
+            phase: ProgressPhase::Staging,
+            fraction: Some(frac),
+            message: format!("Removing {dir_name}..."),
+            detail: None,
+            transferred_bytes: None,
+            total_bytes: None,
+        });
         let dir = install_root.join(dir_name);
-        if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(|e| InstallerError::io(&dir, e))?;
-        }
+        remove_dir_all_resilient(&dir, &mut deferred_paths)?;
     }
 
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::Activating,
+        fraction: Some(0.88),
+        message: "Cleaning up application files...".to_string(),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
     for file_name in [
         "Cherry Studio.exe",
         "Cherry Studio.old",
@@ -674,7 +872,17 @@ pub fn uninstall_installation_with_options(
     ] {
         let file = install_root.join(file_name);
         if file.exists() {
-            fs::remove_file(&file).map_err(|e| InstallerError::io(&file, e))?;
+            clear_readonly_recursive(&file);
+            if let Err(err) = fs::remove_file(&file) {
+                schedule_delete_on_reboot(&file);
+                deferred_paths.push(file);
+                if file_name == STATE_FILE_NAME {
+                    return Err(InstallerError::io(
+                        install_root.join(STATE_FILE_NAME),
+                        err,
+                    ));
+                }
+            }
         }
     }
 
@@ -693,7 +901,15 @@ pub fn uninstall_installation_with_options(
         && let Some(data_dir) = user_data_dir
         && data_dir.is_dir()
     {
-        fs::remove_dir_all(data_dir).map_err(|e| InstallerError::io(data_dir, e))?;
+        ui.on_progress(ProgressEvent {
+            phase: ProgressPhase::Staging,
+            fraction: Some(0.93),
+            message: "Removing user data...".to_string(),
+            detail: None,
+            transferred_bytes: None,
+            total_bytes: None,
+        });
+        remove_dir_all_resilient(data_dir, &mut deferred_paths)?;
         removed_user_data = true;
     }
 
@@ -710,6 +926,15 @@ pub fn uninstall_installation_with_options(
     if !removed_root && !deferred_paths.is_empty() {
         schedule_delete_on_reboot(install_root);
     }
+
+    ui.on_progress(ProgressEvent {
+        phase: ProgressPhase::Completed,
+        fraction: Some(1.0),
+        message: "Uninstall complete".to_string(),
+        detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
+    });
 
     Ok(UninstallReport {
         removed_root,
@@ -748,6 +973,8 @@ pub fn gc_stale_versions(install_root: &Path) {
 #[cfg(test)]
 mod tests {
     use tempfile::tempdir;
+
+    use crate::staging::stage_version;
 
     use super::*;
     use crate::bundle::{LocalBundleSource, pack_directory};
