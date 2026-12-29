@@ -32,6 +32,7 @@ import { extractLegacyDocText } from '@main/utils/legacyDoc'
 import { checkName, getName, readTextFileWithAutoEncoding } from '@main/utils/legacyFile'
 import { tryExtractLegacyXlsText } from '@main/utils/legacyXls'
 import type { FileMetadata } from '@shared/data/types/legacyFile'
+import { FILE_IPC_MAX_BYTES_PER_ENTRY, toMiB } from '@shared/ipc/limits'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { parseDataUrl } from '@shared/utils/dataUrl'
 import { documentExts } from '@shared/utils/file'
@@ -328,12 +329,55 @@ class FileStorage {
     return path.join(tempDir, `temp_file_${uuidv4()}_${path.basename(fileName)}`)
   }
 
+  /**
+   * True only for writes aimed at a clipboard-owned temp file: a
+   * `createTempFile` destination (inside `tempDir` with the `temp_file_`
+   * prefix). Basename alone is not enough — a Notes document can legitimately
+   * be named `temp_file_archive.md` while living in the Notes directory, and
+   * configured-directory Export writes (Markdown and its folder-mode image
+   * assets) target user files outside `tempDir` entirely.
+   */
+  private isClipboardTempWrite(filePath: string): boolean {
+    if (!path.basename(filePath).startsWith('temp_file_')) return false
+    try {
+      const tempDir = path.resolve(this.tempDir)
+      const dir = path.resolve(path.dirname(filePath))
+      return dir === tempDir || dir.startsWith(tempDir + path.sep)
+    } catch {
+      // Path registry not ready — fall back to the basename (conservative
+      // for memory; the renderer pre-check remains the load-bearing layer).
+      return true
+    }
+  }
+
   public writeFile = async (
     _: Electron.IpcMainInvokeEvent,
     filePath: string,
     data: Uint8Array | string
   ): Promise<void> => {
     await assertOutsideManagedStorageMutation(filePath)
+    // The clipboard-paste path (`createTempFile` + `write`) carries whole
+    // file bytes over IPC with no schema validation on this legacy channel,
+    // so writes aimed at clipboard temp files (pasted images, translated
+    // images, long-text pastes) are capped for binary and string payloads
+    // alike. Writes elsewhere are user files and legitimately exceed
+    // 50 MiB: Notes imports and configured-directory Export writes
+    // (strings), and folder-mode Markdown export image assets (binary) —
+    // inline images such as MCP `generate_image` data URLs whose bytes are
+    // written next to the exported .md. Capping those would silently drop
+    // a supported export (the asset write fails per image and its link is
+    // stripped) instead of bounding the clipboard peak. Renderer clipboard
+    // callers pre-check `file.size` / UTF-8 bytes to avoid the
+    // structured-clone peak entirely; this is the backstop for temp
+    // destinations.
+    if (this.isClipboardTempWrite(filePath)) {
+      const byteLength = typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
+      if (byteLength > FILE_IPC_MAX_BYTES_PER_ENTRY) {
+        throw new Error(
+          `File write exceeds the ${toMiB(FILE_IPC_MAX_BYTES_PER_ENTRY)} MiB size limit (${byteLength} bytes)`
+        )
+      }
+    }
     await fs.promises.writeFile(filePath, data)
   }
 
