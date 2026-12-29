@@ -77,6 +77,25 @@ describe('classifyError', () => {
     })
   })
 
+  it('routes a serialized plain-Error 403 quota rejection to provider quota recovery (#30757)', () => {
+    const error = serializeError(
+      Object.assign(
+        new Error(
+          '403: {"error":{"type":"new_api_error","message":"用户额度不足, 剩余额度: ＄0.000000 (request id: 0000000000000000000000000000000000000000)"},"type":"error"}'
+        ),
+        { reason: 'model_error' }
+      )
+    )
+
+    expect(error).toMatchObject({ message: expect.stringContaining('用户额度不足'), reason: 'model_error' })
+    expect(error.statusCode).toBeUndefined()
+    expect(classifyError(error, 'cherryin')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=cherryin'
+    })
+  })
+
   describe.each(['cherryai-subscription', 'cherryai'])('managed provider %s', (providerId) => {
     it.each([400, 401, 403, 404, 429])('omits provider settings for HTTP %i', (statusCode) => {
       expect(classifyError(makeApiCallAttempt({ statusCode }), providerId).navTarget).toBeNull()
