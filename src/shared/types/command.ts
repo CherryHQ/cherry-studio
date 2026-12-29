@@ -1,3 +1,4 @@
+import type { MenuId } from '@cherrystudio/protocol/ui/menu'
 import type { PreferenceKeyType } from '@shared/data/preference/preferenceTypes'
 import type { ShortcutBinding } from '@shared/utils/shortcut'
 
@@ -76,57 +77,7 @@ export interface RegisteredKeybindingRule<TCommand extends string = string> exte
 
 export type MenuPresentationMode = 'native' | 'cherry'
 
-export type MenuLocation =
-  | 'app.menu'
-  | 'tray.menu'
-  | 'webcontents.context'
-  | 'chat.input.toolbar'
-  | 'chat.input.tools.context'
-  | 'chat.message.context'
-  | 'topic.context'
-  | 'command.palette'
-
-export interface MenuContribution<TCommand extends string = string> {
-  location: MenuLocation
-  command: TCommand
-  group: string
-  order: number
-  when?: ContextExprSource
-}
-
-export interface RegisteredMenuContribution<TCommand extends string = string> extends Omit<
-  MenuContribution<TCommand>,
-  'when'
-> {
-  when?: ContextExpr
-  whenSource?: ContextExprSource
-}
-
-export type ResolvedMenuItem<TCommand extends string = string> =
-  | { type: 'separator' }
-  | {
-      type: 'command'
-      command: TCommand
-      label: string
-      enabled: boolean
-      checked?: boolean
-      destructive?: boolean
-      iconKey?: string
-      shortcutLabel: string
-      accelerator?: string
-    }
-  | {
-      type: 'submenu'
-      label: string
-      enabled: boolean
-      iconKey?: string
-      children: ResolvedMenuItem<TCommand>[]
-    }
-
-export interface ResolvedMenuModel<TCommand extends string = string> {
-  location: MenuLocation
-  items: ResolvedMenuItem<TCommand>[]
-}
+export type MenuLocation = MenuId
 
 export type NativePopupMenuItem<TCommand extends string = string> =
   | { type: 'separator' }
@@ -135,6 +86,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       command: TCommand
       label: string
       enabled: boolean
+      disabledReason?: string
       checked?: boolean
       destructive?: boolean
       iconKey?: string
@@ -145,6 +97,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       type: 'submenu'
       label: string
       enabled: boolean
+      disabledReason?: string
       iconKey?: string
       children: NativePopupMenuItem<TCommand>[]
     }
@@ -153,6 +106,7 @@ export type NativePopupMenuItem<TCommand extends string = string> =
       id: string
       label: string
       enabled?: boolean
+      disabledReason?: string
       checked?: boolean
       shortcutLabel?: string
       accelerator?: string

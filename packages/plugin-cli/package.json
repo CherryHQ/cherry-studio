@@ -1,0 +1,28 @@
+{
+  "name": "@cherrystudio/plugin-cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./vite": {
+      "types": "./src/vite.ts",
+      "default": "./src/vite.ts"
+    }
+  },
+  "dependencies": {
+    "@cherrystudio/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.4",
+    "vite": "8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.1"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  }
+}

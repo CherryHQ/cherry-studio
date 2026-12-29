@@ -13,22 +13,25 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { loggerService } from '@logger'
 import { unavailableNativeContext } from '@main/ai/runtime/types'
 
+import {
+  DurableStoreIdentityMismatchError,
+  DurableStoreMigrationRequiredError,
+  inspectDurableStoreSchema,
+  migrateDurableStoreIfNeeded,
+  type DurableStoreMigrationPolicy
+} from './durableStoreMigration'
+
+export { DurableStoreMigrationRequiredError, type DurableStoreMigrationPolicy }
+
 const PRODUCT_CONTEXT_KIND = 'cherry.product-context'
 const DURABLE_STORAGE_ERROR_I18N_KEY = 'durable_storage_failed'
+const DURABLE_DATABASE_ERROR_I18N_KEY = 'durable_database_failed'
+const DURABLE_SQLITE_ERROR_I18N_KEY = 'durable_sqlite_failed'
+// SQLite primary codes for PERM, BUSY, LOCKED, READONLY, IOERR, FULL and CANTOPEN.
+const SQLITE_ACCESS_CODES = new Set([3, 5, 6, 8, 10, 13, 14])
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000
-const REQUIRED_DURABLE_TABLES = [
-  'durable_schema',
-  'durable_metadata',
-  'record_ids',
-  'conversations',
-  'entries',
-  'tasks',
-  'submissions',
-  'documents',
-  'document_revisions'
-] as const
 const STORE_DEFECT_MESSAGE_RE =
-  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is invalid|Native backend identity does not match|Durable context identity does not match/i
+  /database disk image is malformed|file is not a database|no such table:|Durable SQLite schema requires explicit migration|Durable SQLite metadata is (?:invalid|missing)|Native backend identity does not match|Durable context identity does not match|Document .* (?:is missing a required base|crosses a stored version boundary without a base)|Fork source document .* (?:cannot be read|does not match the copied record)|unresolvable path:|unsafe path segment:/i
 const logger = loggerService.withContext('durableNativeContext')
 
 export async function durableContextIdentity() {
@@ -45,11 +48,12 @@ export async function durableContextIdentity() {
 }
 
 async function loadDurableStorage() {
-  const [native, sqlite, node, { BACKGROUND_CONTEXT }] = await Promise.all([
+  const [native, sqlite, node, { BACKGROUND_CONTEXT }, { apply }] = await Promise.all([
     import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/storage/sqlite'),
     import('@earendil-works/pi-durable/storage/sqlite/node'),
-    import('@earendil-works/chord/context')
+    import('@earendil-works/chord/context'),
+    import('@earendil-works/chord/delta')
   ])
   const backendDocument = native.defineDoc({
     kind: 'cherry.runtime-backend',
@@ -58,11 +62,15 @@ async function loadDurableStorage() {
     checkpointWhen: () => false,
     initial: () => ({ backendId: '' })
   })
-  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, backendDocument }
+  return { ...native, ...sqlite, ...node, nativeContext: BACKGROUND_CONTEXT, applyDelta: apply, backendDocument }
 }
 
 function durablePath(store: AgentDurableStoreRow): string {
   return application.getPath('feature.agents.durable.stores', store.fileName)
+}
+
+function isDocumentValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
 export type DurableStoreFileState = 'present' | 'missing' | 'non-file' | 'inaccessible'
@@ -90,7 +98,7 @@ function hasDurableTargetOrSidecar(path: string): boolean {
 function durableStorageError(message: string, cause: unknown): Error {
   const detail = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : ''
   const fullMessage = detail && !message.includes(detail) ? `${message}: ${detail}` : message
-  return Object.assign(new Error(fullMessage, { cause }), { i18nKey: DURABLE_STORAGE_ERROR_I18N_KEY })
+  return Object.assign(new Error(fullMessage, { cause }), { i18nKey: resolveDurableErrorI18nKey(cause) })
 }
 
 function matchesStoreDefect(candidate: unknown): boolean {
@@ -106,6 +114,71 @@ function isStoreDefectError(error: unknown): boolean {
     return matchesStoreDefect((error as { cause?: unknown }).cause)
   }
   return false
+}
+
+/** Whether an error proves the durable SQLite file is unreadable as native history. */
+export function isDurableStoreDefect(error: unknown): boolean {
+  if (isStoreDefectError(error)) return true
+  for (let depth = 0; error instanceof Error && depth < 4; depth += 1) {
+    if ((error as Error & { i18nKey?: unknown }).i18nKey === DURABLE_DATABASE_ERROR_I18N_KEY) return true
+    error = error.cause
+  }
+  return false
+}
+
+function resolveDurableErrorI18nKey(cause: unknown): string {
+  if (isStoreDefectError(cause)) return DURABLE_DATABASE_ERROR_I18N_KEY
+  let databaseError = false
+  for (let depth = 0; cause instanceof Error && depth < 5; depth++, cause = cause.cause) {
+    const { code, errcode } = cause as NodeJS.ErrnoException & { errcode?: number }
+    if (
+      (errcode !== undefined && SQLITE_ACCESS_CODES.has(errcode & 0xff)) ||
+      /^(EACCES|EPERM|ENOSPC|EROFS|EBUSY|EMFILE|ENFILE|SQLITE_(CANTOPEN|FULL|READONLY|IOERR|PERM|BUSY|LOCKED)(_|$))/.test(
+        code ?? ''
+      ) ||
+      /unable to open database file|database or disk is full|readonly database|disk I\/O error|database is locked/i.test(
+        cause.message
+      )
+    )
+      return DURABLE_STORAGE_ERROR_I18N_KEY
+    if (matchesStoreDefect(cause)) return DURABLE_DATABASE_ERROR_I18N_KEY
+    if (code === 'ERR_SQLITE_ERROR' || code?.startsWith('SQLITE_')) databaseError = true
+  }
+  return databaseError ? DURABLE_SQLITE_ERROR_I18N_KEY : DURABLE_STORAGE_ERROR_I18N_KEY
+}
+
+function collectDurableInitDiagnostics(path: string) {
+  const diagnostics: Record<string, unknown> = {}
+  try {
+    const file = lstatSync(path, { throwIfNoEntry: false })
+    diagnostics.files = {
+      database: file?.size ?? null,
+      wal: lstatSync(path + '-wal', { throwIfNoEntry: false })?.size ?? null,
+      shm: lstatSync(path + '-shm', { throwIfNoEntry: false })?.size ?? null,
+      journal: lstatSync(path + '-journal', { throwIfNoEntry: false })?.size ?? null
+    }
+    if (file?.isFile()) {
+      const db = new DatabaseSync(path, { readOnly: true })
+      try {
+        diagnostics.journalMode = db.prepare('PRAGMA journal_mode').get()?.journal_mode
+        const tables = db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all()
+          .map((row) => row.name)
+        diagnostics.tables = tables
+        if (tables.includes('durable_schema')) {
+          diagnostics.schemaVersion = db
+            .prepare('SELECT version FROM durable_schema WHERE singleton = 1')
+            .get()?.version
+        }
+      } finally {
+        db.close()
+      }
+    }
+  } catch (error) {
+    diagnostics.error = String(error)
+  }
+  return diagnostics
 }
 
 /** Initialize a durable backend database directly at its unique target path without overwriting residues. */
@@ -139,7 +212,8 @@ export async function createDurableBackend(backendId: string) {
     }
     initialized = true
   } catch (cause) {
-    logger.error('Failed to initialize durable store', { backendId, path, error: cause })
+    const diagnostics = isStoreDefectError(cause) ? collectDurableInitDiagnostics(path) : undefined
+    logger.error('Failed to initialize durable store', { backendId, path, diagnostics, error: cause })
     throw durableStorageError(`Could not initialize the work session database at "${path}"`, cause)
   } finally {
     if (created && !initialized) {
@@ -156,31 +230,71 @@ export async function createDurableBackend(backendId: string) {
   return contexts.durableStore(store.id)
 }
 
-export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro' | 'rw' = 'rw'): Promise<Storage> {
-  const { SqliteStorage, NodeSqliteDatabase, openNodeSqliteDatabase, backendDocument, nativeContext } =
-    await loadDurableStorage()
+export interface OpenDurableStorageOptions {
+  /**
+   * Controls whether an owned legacy SQLite store (`1 <= version < CURRENT_SQLITE_SCHEMA_VERSION`)
+   * may be migrated via `durableStoreMigration.ts` before opening. Pass `'forbid'` for strict
+   * zero-write probes such as closed-store compaction.
+   */
+  readonly migration?: DurableStoreMigrationPolicy
+}
+
+export async function openDurableStorage(
+  store: AgentDurableStoreRow,
+  mode: 'ro' | 'rw' = 'rw',
+  options?: OpenDurableStorageOptions
+): Promise<Storage> {
+  const {
+    SqliteStorage,
+    CURRENT_SQLITE_SCHEMA_VERSION,
+    NodeSqliteDatabase,
+    openNodeSqliteDatabase,
+    applyDelta,
+    backendDocument,
+    nativeContext
+  } = await loadDurableStorage()
   const path = durablePath(store)
-  const uri = pathToFileURL(path)
-  uri.searchParams.set('mode', mode)
+  const openRawDb = () => {
+    if (mode === 'ro') return openNodeSqliteDatabase(path, { mode: 'read-only' })
+    const uri = pathToFileURL(path)
+    uri.searchParams.set('mode', 'rw')
+    return Promise.resolve(new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS })))
+  }
   let storage: Storage
   try {
-    const db =
-      mode === 'ro'
-        ? await openNodeSqliteDatabase(path, { mode: 'read-only' })
-        : new NodeSqliteDatabase(new DatabaseSync(uri, { timeout: DEFAULT_BUSY_TIMEOUT_MS }))
+    let db = await openRawDb()
+    let inspection: Awaited<ReturnType<typeof inspectDurableStoreSchema>>
     try {
-      const tables = new Set(
-        (await db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name)
-      )
-      for (const table of REQUIRED_DURABLE_TABLES) {
-        if (!tables.has(table)) throw new Error(`no such table: ${table}`)
-      }
+      inspection = await inspectDurableStoreSchema(db, CURRENT_SQLITE_SCHEMA_VERSION)
     } catch (error) {
       await db.close().catch(() => undefined)
       throw error
     }
+    if (inspection.status === 'migratable') {
+      await db.close().catch(() => undefined)
+      await migrateDurableStoreIfNeeded({
+        path,
+        expectedBackendId: store.id,
+        inspection,
+        policy: options?.migration ?? 'allow',
+        deps: {
+          SqliteStorage,
+          currentSchemaVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+          NodeSqliteDatabase,
+          openNodeSqliteDatabase,
+          applyDelta,
+          backendKind: backendDocument.definition.kind,
+          nativeContext,
+          busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS
+        }
+      })
+      db = await openRawDb()
+    }
     storage = await SqliteStorage.openExisting(db)
   } catch (cause) {
+    if (cause instanceof DurableStoreIdentityMismatchError || cause instanceof DurableStoreMigrationRequiredError) {
+      throw cause
+    }
     throw durableStorageError(`Could not open the work session database at "${path}"`, cause)
   }
   try {
@@ -193,7 +307,8 @@ export async function openDurableStorage(store: AgentDurableStoreRow, mode: 'ro'
       nativeContext
     )
     const doc = marker && (await storage.document(marker.id, 'current', nativeContext))
-    if (doc?.version !== 1 || doc.value.backendId !== store.id)
+    const value = doc?.value
+    if (doc?.version !== 1 || !isDocumentValue(value) || value.backendId !== store.id)
       throw new Error('Native backend identity does not match')
     return storage
   } catch (error) {
@@ -240,7 +355,8 @@ export async function matchesDurableContext(
     ctx
   )
   const doc = address && (await storage.document(address.id, 'current', ctx))
-  return doc?.version === 1 && doc.value.contextId === contextId
+  const value = doc?.value
+  return doc?.version === 1 && isDocumentValue(value) && value.contextId === contextId
 }
 
 /** Recover the native identity from the same commit that created the root conversation. */
@@ -268,7 +384,7 @@ export async function prepareDurableRoot(contextId: string) {
   if (store.state === 'bound' && !stat) return unavailableNativeContext(context, 'Durable store is missing')
 
   let storage: Storage
-  if (store.state === 'creating') {
+  if (store.state === 'creating' && (stat || hasSidecars)) {
     if (stat?.isFile()) {
       try {
         storage = await openDurableStorage(store)
@@ -278,9 +394,10 @@ export async function prepareDurableRoot(contextId: string) {
           contextId,
           durableStoreId: store.id,
           path,
+          diagnostics: collectDurableInitDiagnostics(path),
           error
         })
-        return unavailableNativeContext(context, 'Durable store path has unusable residue')
+        return unavailableNativeContext(context, 'Durable store path has unusable residue', error)
       }
       try {
         contexts.bindDurableStore(store.id)
@@ -289,18 +406,25 @@ export async function prepareDurableRoot(contextId: string) {
         await storage.close(nativeContext)
         throw error
       }
-    } else if (hasSidecars) {
+    } else {
       logger.warn('Durable store path has stale sidecars; rebuilding context with a new store', {
         contextId,
         durableStoreId: store.id,
         path
       })
       return unavailableNativeContext(context, 'Durable store path has stale sidecars')
-    } else {
-      await createDurableBackend(store.id)
-      storage = await reconcileDurableBackend(store.id)
     }
   } else {
+    if (store.state === 'creating') {
+      try {
+        await createDurableBackend(store.id)
+      } catch (error) {
+        const cause = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined) : undefined
+        if (cause?.code !== 'EEXIST' || cause.path !== path) throw error
+        logger.warn('Durable store path became occupied', { contextId, durableStoreId: store.id, path, error })
+        return unavailableNativeContext(context, 'Durable store path became occupied', error)
+      }
+    }
     try {
       storage = await reconcileDurableBackend(store.id)
     } catch (error) {
@@ -309,9 +433,10 @@ export async function prepareDurableRoot(contextId: string) {
           contextId,
           durableStoreId: store.id,
           path,
+          diagnostics: collectDurableInitDiagnostics(path),
           error
         })
-        return unavailableNativeContext(context, 'Durable store is corrupted or invalid')
+        return unavailableNativeContext(context, 'Durable store is corrupted or invalid', error)
       }
       throw error
     }
@@ -354,9 +479,10 @@ export async function prepareDurableRoot(contextId: string) {
         contextId,
         durableStoreId: store.id,
         path,
+        diagnostics: collectDurableInitDiagnostics(path),
         error
       })
-      return unavailableNativeContext(context, 'Durable context is corrupted or mismatched')
+      return unavailableNativeContext(context, 'Durable context is corrupted or mismatched', error)
     }
     throw error
   }

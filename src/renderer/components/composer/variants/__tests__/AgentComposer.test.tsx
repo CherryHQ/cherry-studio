@@ -11,24 +11,35 @@ import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
 import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui/components/primitives/popover'
 import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui/components/primitives/radio-group'
-import { Slider } from '@cherrystudio/ui/components/primitives/slider'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
+import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
+import SendMessageButton from '@renderer/components/SendMessageButton'
+import { TabIdContext } from '@renderer/hooks/tab'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
-import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
+import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
+import {
+  AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
+  type AgentSessionRuntimeControls
+} from '@shared/ai/agentSessionRuntimeControls'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { LocalAgentSelection } from '@shared/ai/localAgent'
@@ -38,7 +49,7 @@ import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
 import { installSyncRafMock } from '../../../../../../tests/__mocks__/requestAnimationFrame'
@@ -48,6 +59,11 @@ import { COMPOSER_TOKEN_NODE_NAME } from '../../ComposerTokenNode'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolLauncher } from '../../toolLauncher'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
+import {
+  ComposerToolProvider,
+  useComposerToolProviderDispatch,
+  useComposerToolProviderState
+} from '../../tools/ComposerToolProvider'
 import { useAgentResourceMentionSource } from '../agent/useAgentResourceMentionSource'
 import AgentComposerImpl, {
   AgentHomeComposer as AgentHomeComposerImpl,
@@ -70,8 +86,9 @@ const mocks = vi.hoisted(() => ({
   promptSuggestionsEnabled: false,
   screenshotListeners: new Map<string, (payload: any) => void>(),
   draftText: 'hello',
+  useRealToolState: false,
   draftTokens: undefined as ComposerSerializedToken[] | undefined,
-  files: [] as FileMetadata[],
+  files: [] as (FileMetadata | ComposerAttachment)[],
   selectedKnowledgeBases: [] as KnowledgeBase[],
   knowledgeBases: [] as KnowledgeBase[],
   knowledgeBasesLoading: false,
@@ -88,6 +105,8 @@ const mocks = vi.hoisted(() => ({
   updateAgent: vi.fn(),
   updateModel: vi.fn(),
   updateSession: vi.fn(),
+  reassignSessionAgent: vi.fn(),
+  executeCommand: vi.fn(),
   setFiles: vi.fn(),
   setSelectedKnowledgeBases: vi.fn(),
   inputAdapterFocus: vi.fn(),
@@ -441,19 +460,13 @@ vi.mock('@renderer/components/composer/tools/definitions/mcpStatusTool', () => {
 })
 
 vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
-  ComposerToolRuntimeProvider: ({
-    children,
-    initialState
-  }: {
-    children: ReactNode
-    initialState?: { files?: FileMetadata[]; selectedKnowledgeBases?: KnowledgeBase[] }
-  }) => {
+  ComposerToolRuntimeProvider: ({ children, initialState, actions }: ComponentProps<typeof ComposerToolProvider>) => {
     // The real provider seeds its selection state from `initialState` before children render, which is
     // what lets a cached knowledge chip survive the surface's managed-token sync. Mirror that here or
     // the seed is invisible to these tests. An EMPTY seed has to reset too — the real `useState` does,
     // and treating it as a no-op would let one agent's selection survive a switch to another.
     const seededRef = useRef(false)
-    if (!seededRef.current) {
+    if (!seededRef.current && !mocks.useRealToolState) {
       seededRef.current = true
       mocks.selectedKnowledgeBases = initialState?.selectedKnowledgeBases ?? []
       if ((initialState?.files?.length ?? 0) > 0 || mocks.runtimeProviderMounts > 0) {
@@ -466,7 +479,11 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
         mocks.runtimeProviderUnmounts += 1
       }
     }, [])
-    return <>{children}</>
+    return (
+      <ComposerToolProvider initialState={initialState} actions={actions}>
+        {children}
+      </ComposerToolProvider>
+    )
   },
   ComposerToolDerivedStateProvider: ({
     children,
@@ -496,36 +513,46 @@ vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
     mocks.pinnedLauncherIds = value
     return children
   },
-  useComposerToolState: () => ({
-    files: mocks.files,
-    mentionedModels: [],
-    selectedKnowledgeBases: mocks.selectedKnowledgeBases,
-    isExpanded: false,
-    couldAddImageFile: false,
-    extensions: []
-  }),
-  useComposerToolDispatch: () => ({
-    setFiles: mocks.setFiles,
-    setSelectedKnowledgeBases: mocks.setSelectedKnowledgeBases,
-    setIsExpanded: vi.fn(),
-    addNewTopic: vi.fn(),
-    onTextChange: vi.fn(),
-    toolsRegistry: {
-      registerLaunchers: (
-        key: string,
-        entries: ComposerToolLauncher[],
-        footerActions: ComposerToolFooterAction[] = []
-      ) => {
-        mocks.registeredLaunchers.set(key, entries)
-        mocks.registeredFooterActions.set(key, footerActions)
-        return vi.fn()
+  useComposerToolState: () => {
+    const real = useComposerToolProviderState()
+    return mocks.useRealToolState
+      ? real
+      : {
+          files: mocks.files,
+          mentionedModels: [],
+          selectedKnowledgeBases: mocks.selectedKnowledgeBases,
+          isExpanded: false,
+          couldAddImageFile: false,
+          extensions: []
+        }
+  },
+  useComposerToolDispatch: () => {
+    const real = useComposerToolProviderDispatch()
+    return {
+      setFiles: mocks.useRealToolState ? real.setFiles : mocks.setFiles,
+      setSelectedKnowledgeBases: mocks.useRealToolState
+        ? real.setSelectedKnowledgeBases
+        : mocks.setSelectedKnowledgeBases,
+      setIsExpanded: vi.fn(),
+      addNewTopic: vi.fn(),
+      onTextChange: vi.fn(),
+      toolsRegistry: {
+        registerLaunchers: (
+          key: string,
+          entries: ComposerToolLauncher[],
+          footerActions: ComposerToolFooterAction[] = []
+        ) => {
+          mocks.registeredLaunchers.set(key, entries)
+          mocks.registeredFooterActions.set(key, footerActions)
+          return vi.fn()
+        }
+      },
+      triggers: {
+        getLaunchers: vi.fn(() => mocks.toolLaunchers),
+        version: mocks.toolLaunchersVersion
       }
-    },
-    triggers: {
-      getLaunchers: vi.fn(() => mocks.toolLaunchers),
-      version: mocks.toolLaunchersVersion
     }
-  }),
+  },
   useComposerToolLauncherController: () => ({
     getLaunchers: vi.fn(() => mocks.toolLaunchers),
     dispatchLauncher: vi.fn()
@@ -567,7 +594,7 @@ vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
-  useUpdateSession: () => ({ updateSession: mocks.updateSession })
+  useUpdateSession: () => ({ updateSession: mocks.updateSession, reassignSessionAgent: mocks.reassignSessionAgent })
 }))
 
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
@@ -611,12 +638,16 @@ vi.mock('../../ProviderQuotaNotice', () => ({
   ProviderQuotaNotice: () => <div data-testid="provider-quota-notice" />
 }))
 
+vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
+  useCherryCloudPlans: () => ({ plansQuery: { data: undefined } })
+}))
+
 vi.mock('@renderer/hooks/useCherryCloudQuotaExhaustion', () => ({
   useCherryCloudQuotaExhaustion: () => mocks.quotaExhaustion
 }))
 
 vi.mock('@renderer/hooks/command', () => ({
-  useCommandRuntime: () => ({ execute: vi.fn() }),
+  useCommandRuntime: () => ({ execute: mocks.executeCommand }),
   useCommandHandler: (key: string, handler: () => void, options?: Record<string, unknown>) => {
     mocks.shortcutHandlers.set(key, handler)
     mocks.shortcutOptions.set(key, options)
@@ -628,6 +659,10 @@ vi.mock('@renderer/components/Avatar/ModelAvatar', () => ({
   ModelAvatar: ({ size }: { size?: number }) => <span data-testid="model-avatar" data-size={size} />
 }))
 
+vi.mock('@renderer/hooks/cherryCloud/useHasCurrentPaidPlan', () => ({
+  useHasCurrentPaidPlan: (enabled: boolean) => enabled
+}))
+
 vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () => {
   const selector = await import('@renderer/components/ModelSelector')
   return {
@@ -636,7 +671,7 @@ vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', async () =>
 })
 
 vi.mock('@renderer/components/ModelSelector', () => ({
-  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut, reasoning }: any) => (
+  ModelSelector: ({ onSelect, trigger, open, onOpenChange, shortcut }: any) => (
     <div data-testid="agent-model-selector" data-open={String(Boolean(open))} data-shortcut={shortcut ?? ''}>
       {trigger}
       {onOpenChange ? (
@@ -685,31 +720,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
         }>
         select reasoning model
       </button>
-      {reasoning ? (
-        <button
-          type="button"
-          onClick={() =>
-            reasoning.onSelect(
-              {
-                id: 'anthropic::claude-reasoning',
-                providerId: 'anthropic',
-                apiModelId: 'claude-reasoning',
-                name: 'Claude Reasoning',
-                capabilities: ['reasoning'],
-                supportsStreaming: true,
-                isEnabled: true,
-                isHidden: false,
-                reasoning: {
-                  controls: [{ kind: 'effort', values: ['low', 'high'] }],
-                  selectableEfforts: ['low', 'high']
-                }
-              },
-              'high'
-            )
-          }>
-          select reasoning model with high effort
-        </button>
-      ) : null}
     </div>
   )
 }))
@@ -799,7 +809,8 @@ vi.mock('@renderer/components/composer/composerDraft', async (importOriginal) =>
 
 // AgentComposer reads the quick panel to refresh an open skills submenu; drive it from the mock.
 vi.mock('@renderer/components/QuickPanel/useQuickPanel', () => ({
-  useOptionalQuickPanel: () => mocks.optionalQuickPanel,
+  useOptionalQuickPanelSession: () =>
+    mocks.optionalQuickPanel && { ...mocks.optionalQuickPanel, getSnapshot: () => mocks.optionalQuickPanel },
   useQuickPanel: () => mocks.optionalQuickPanel
 }))
 
@@ -908,6 +919,7 @@ describe('AgentComposer', () => {
       }
     })
 
+    mocks.useRealToolState = false
     mocks.draftText = 'hello'
     mocks.draftTokens = undefined
     mocks.files = []
@@ -930,7 +942,6 @@ describe('AgentComposer', () => {
     vi.mocked(ComposerDraftModule.serializeComposerDocument).mockReset()
     vi.mocked(ComposerDraftModule.serializeComposerDocument).mockReturnValue({ text: '', tokens: [] })
     vi.mocked(cacheService.get).mockReset()
-    vi.mocked(cacheService.get).mockReturnValue(undefined)
     vi.mocked(cacheService.has).mockReset()
     vi.mocked(cacheService.has).mockReturnValue(false)
     vi.mocked(cacheService.set).mockReset()
@@ -982,6 +993,8 @@ describe('AgentComposer', () => {
     })
     mocks.updateSession.mockReset()
     mocks.updateSession.mockResolvedValue({ id: 'session-1' })
+    mocks.reassignSessionAgent.mockReset()
+    mocks.reassignSessionAgent.mockResolvedValue({ id: 'session-1' })
     mocks.setFiles.mockReset()
     mocks.setSelectedKnowledgeBases.mockReset()
     mocks.inputAdapterFocus.mockReset()
@@ -1101,6 +1114,289 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  it('does not flash the quota notice banner while Cherry Cloud availability is unknown or stale', () => {
+    mocks.quotaExhaustion = { reason: 'unknown', state: 'loading', isFreeModel: false, isSubscribed: undefined }
+
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    act(() => {
+      mocks.surfaceProps?.onTextChange('hello')
+    })
+
+    expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('switches the session model from the notice offered for a failed reply', async () => {
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeModel
+        isStreaming={false}
+        suggestSubscriptionModel
+      />
+    )
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = screen.getByRole('status')
+    fireEvent.click(within(notice).getByRole('button', { name: 'chat.input.subscription_notice.switch' }))
+    fireEvent.click(await within(notice).findByText('select model 2'))
+
+    expect(mocks.updateSession).toHaveBeenCalledWith(
+      { id: 'session-1', model: 'anthropic::claude-opus-4' },
+      { showSuccessToast: false }
+    )
+  })
+
+  it('hides the subscription notice while the session cannot change models', () => {
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeModel={false}
+        isStreaming={false}
+        suggestSubscriptionModel
+      />
+    )
+    render(<>{mocks.surfaceProps?.queueContent}</>)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  describe('Work image input', () => {
+    const image = {
+      ...file,
+      id: 'png',
+      fileTokenSourceId: 'png',
+      name: 'photo.png',
+      origin_name: 'photo.png',
+      path: '/tmp/photo.png',
+      ext: '.png',
+      type: FILE_TYPE.IMAGE
+    }
+    const composer = (props: Partial<TestComposerProps> = {}) => (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+        resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }}
+        {...props}
+      />
+    )
+    const send = async (steer = false) => {
+      const { text, tokens, onSendDraft } = mocks.surfaceProps!
+      await act(async () => {
+        await onSendDraft(
+          { text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) },
+          { steer }
+        )
+      })
+    }
+    const notice = () => <>{mocks.surfaceProps?.queueContent}</>
+    const noticeText = 'agent.input.non_vision_image.blocked'
+    const switchModel = 'chat.input.quota_notice.switch_model'
+    const remove = 'agent.input.non_vision_image.remove_image'
+
+    beforeEach(() => {
+      mocks.files = [image]
+      const request = mocks.ipcApiRequest.getMockImplementation()!
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'file.get_metadata' && input.path === '/p/fe-1.png'
+          ? Promise.resolve({ kind: 'file', mime: 'image/png', size: 42, mtime: 0 })
+          : request(route, input)
+      )
+      mocks.executeCommand.mockClear()
+    })
+
+    it('sends a workspace PNG selected through @ for a checksum', async () => {
+      mocks.files = []
+      const path = '/workspace/probe.png'
+      mocks.listDirectoryEntries.mockResolvedValue([{ path, isDirectory: false }])
+      const request = mocks.ipcApiRequest.getMockImplementation()!
+      mocks.ipcApiRequest.mockImplementation((route, input) =>
+        route === 'file.batch_get_metadata'
+          ? Promise.resolve({ [path]: { kind: 'file', mime: 'image/png', size: 42, mtime: 0 } })
+          : request(route, input)
+      )
+      const view = render(composer())
+      const source = mocks.surfaceProps!.suggestionSources![0]
+      const { editor } = buildComposerEditorMock()
+      const items = await source.items({ query: 'probe', editor })
+      const item = items.find((candidate) => candidate.label === 'probe.png')
+      if (!item?.id) throw new Error('Expected a PNG suggestion')
+      item.command?.({ editor, range: { from: 0, to: 0 }, item, query: 'probe' })
+      view.rerender(composer())
+      const text = 'Compute the SHA-256 checksum of this file'
+      act(() => mocks.surfaceProps?.onTextChange(text))
+      render(notice())
+      expect(mocks.surfaceProps?.tokens).toMatchObject([
+        { kind: 'file', label: 'probe.png', payload: { type: FILE_TYPE.IMAGE } }
+      ])
+      expect(screen.getByText(noticeText)).toBeVisible()
+      expect.soft(mocks.surfaceProps?.sendDisabled).toBe(false)
+      expect.soft(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text }),
+          expect.objectContaining({
+            type: 'file',
+            url: 'file:///workspace/probe.png',
+            filename: 'probe.png',
+            mediaType: 'image/png'
+          })
+        ])
+      )
+      expect(mocks.createInternalEntry).not.toHaveBeenCalled()
+    })
+
+    it('offers model selection and sends an uploaded image by managed path', async () => {
+      render(composer())
+      act(() => mocks.surfaceProps?.onTextChange('hello'))
+      render(<SendMessageButton disabled={mocks.surfaceProps!.sendDisabled} sendMessage={send} shortcutLabel="Enter" />)
+      expect(screen.getByRole('button', { name: 'chat.input.send' })).toHaveAttribute('aria-disabled', 'false')
+      expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
+      render(notice())
+      expect(screen.getByText(noticeText).closest('[role="status"]')).toHaveAttribute(
+        'data-ui',
+        'agent.composer.non-vision-image-notice'
+      )
+      fireEvent.click(screen.getByRole('button', { name: switchModel }))
+      expect(mocks.executeCommand).toHaveBeenCalledWith('chat.model.select')
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({
+          type: 'file',
+          url: 'file:///p/fe-1.png',
+          filename: 'photo.png',
+          mediaType: 'image/png'
+        })
+      )
+    })
+
+    it.each([
+      { text: 'hello', mixed: false },
+      { text: 'hello', mixed: true },
+      { text: '', mixed: false }
+    ])(
+      'removes only images when model selection is unavailable (text "$text", mixed $mixed)',
+      async ({ text, mixed }) => {
+        const notes = { ...file, type: FILE_TYPE.TEXT, path: '/workspace/notes.md' }
+        if (mixed) {
+          mocks.files = [image, notes, { ...image, id: 'second', fileTokenSourceId: 'second', path: '/tmp/second.png' }]
+        }
+        const props = {
+          canChangeModel: false,
+          launchOptions: {
+            initialDraft: { text, tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          }
+        }
+        const view = render(composer(props))
+        act(() => mocks.surfaceProps?.onTextChange(text))
+        const slot = render(notice())
+        expect(screen.queryByRole('button', { name: switchModel })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: remove }))
+        view.rerender(composer(props))
+        slot.rerender(notice())
+        expect(screen.queryByText(noticeText)).toBeNull()
+        expect(mocks.surfaceProps?.tokens.map((token) => token.label)).toEqual(mixed ? ['notes.md'] : [])
+        expect(mocks.surfaceProps?.text).toBe(text)
+        expect(mocks.surfaceProps?.sendDisabled).toBe(!text)
+        if (text) {
+          await send()
+          expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+          if (mixed) {
+            expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+              expect.objectContaining({ filename: 'notes.md' })
+            )
+          }
+        }
+      }
+    )
+
+    it.each([
+      { capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
+      { capabilities: [], inputModalities: [MODALITY.IMAGE] }
+    ])('keeps the image when switching to a vision model %j', async (vision) => {
+      const view = render(composer())
+      const slot = render(notice())
+      expect(screen.getByText(noticeText)).toBeInTheDocument()
+      view.rerender(composer({ resolvedModel: { ...model, ...vision } }))
+      slot.rerender(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({ filename: 'photo.png', mediaType: 'image/png' })
+      )
+    })
+
+    it('allows text alone on the same non-vision model', async () => {
+      mocks.files = []
+      render(composer())
+      act(() => mocks.surfaceProps?.onTextChange('hello'))
+      render(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('queues a busy image draft', async () => {
+      render(composer({ isStreaming: true }))
+      await send()
+      expect(mocks.sendMessage).not.toHaveBeenCalled()
+      expect(getQueueDock()?.props.items).toHaveLength(1)
+    })
+
+    it('steers a busy image draft immediately', async () => {
+      render(composer({ isStreaming: true }))
+      await send(true)
+      expect(getQueueDock()).toBeFalsy()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual(
+        expect.objectContaining({ filename: 'photo.png', mediaType: 'image/png' })
+      )
+    })
+
+    it.each(['claude-code', 'local'] as const)('allows images for %s', async (type) => {
+      render(
+        composer({
+          resolvedAgent: {
+            ...createControlledAgent(),
+            type,
+            localRuntime:
+              type === 'local'
+                ? { presetId: 'cursor', enabled: true, args: [], env: {}, providerId: 'cursor' }
+                : undefined
+          }
+        })
+      )
+      render(notice())
+      expect(screen.queryByText(noticeText)).toBeNull()
+      expect(mocks.surfaceProps?.sendDisabled).toBe(false)
+      await send()
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('suggests a subscription after a provider ran out of quota, until the user sends or moves to Cherry Cloud', () => {
@@ -1366,8 +1662,7 @@ describe('AgentComposer', () => {
       vi.spyOn(ui, 'PopoverContent').mockImplementation(PopoverContent),
       vi.spyOn(ui, 'PopoverTrigger').mockImplementation(PopoverTrigger),
       vi.spyOn(ui, 'RadioGroup').mockImplementation(RadioGroup),
-      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem),
-      vi.spyOn(ui, 'Slider').mockImplementation(Slider)
+      vi.spyOn(ui, 'RadioGroupItem').mockImplementation(RadioGroupItem)
     ]
     mocks.useRealSpeedControl = true
     mocks.agentConfiguration = { reasoning_effort: 'low' }
@@ -1402,7 +1697,7 @@ describe('AgentComposer', () => {
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
-      await user.click(screen.getByRole('button', { name: 'agent.speed.fast' }))
+      await user.click(screen.getByRole('radio', { name: 'agent.speed.fast' }))
       await user.click(screen.getByRole('button', { name: 'send' }))
 
       expect(mocks.sendMessage).toHaveBeenCalledWith(
@@ -1452,6 +1747,47 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+    mocks.modelResult = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
+        selectableEfforts: ['none', 'low', 'high']
+      }
+    }
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getQueueDock()
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    mocks.updateAgent.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAgent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ reasoning_effort: expect.anything() }) }),
+      expect.anything()
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getQueueDock().props.items[0].payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+  })
+
   it('restores queued reasoning and Fast controls when editing the item', async () => {
     mocks.updateAgent.mockReturnValue(new Promise(() => undefined))
     mocks.modelResult = {
@@ -1498,7 +1834,7 @@ describe('AgentComposer', () => {
     expect(mocks.speedControlProps?.fastMode).toBe(true)
   })
 
-  it('preserves Default when a multi-tier model has no declared default effort', async () => {
+  it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.modelResult = {
       ...model,
       capabilities: [MODEL_CAPABILITY.REASONING],
@@ -1523,7 +1859,7 @@ describe('AgentComposer', () => {
 
     expect(mocks.sendMessage).toHaveBeenCalledWith(
       { text: 'match the UI' },
-      { body: expect.objectContaining({ reasoningEffort: 'default' }) }
+      { body: expect.objectContaining({ reasoningEffort: 'low' }) }
     )
   })
 
@@ -1641,6 +1977,34 @@ describe('AgentComposer', () => {
     expect(getQueueDock()).toBeFalsy()
   })
 
+  it('clears the originating session on acceptance even after the submitting editor closes', async () => {
+    const pending = createDeferred<boolean>()
+    mocks.sendMessage.mockReturnValueOnce(pending.promise)
+    const composer = (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const view = render(composer)
+    act(() => mocks.surfaceProps?.onTextChange('sent once'))
+    let submitted!: Promise<void>
+    act(() => {
+      submitted = mocks.surfaceProps!.onSendDraft({ text: 'sent once', tokens: [] }) as Promise<void>
+    })
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+    view.unmount()
+    await act(async () => {
+      pending.resolve(true)
+      await submitted
+    })
+    render(composer)
+    expect(mocks.surfaceProps?.text).toBe('')
+  })
+
   it('keeps the draft and leaves the queue empty when a steer send fails while streaming', async () => {
     mocks.sendMessage.mockRejectedValueOnce(new Error('send failed'))
     render(
@@ -1669,7 +2033,7 @@ describe('AgentComposer', () => {
     expect(vi.mocked(cacheService.set)).toHaveBeenLastCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ text: 'hello' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -2701,25 +3065,40 @@ describe('AgentComposer', () => {
     expect(modelLabel).toHaveTextContent('Custom Model')
   })
 
-  it('routes the new session shortcut and slash action through the empty session handler', () => {
+  it.each([
+    { enabled: true, label: 'chat.add.topic.title' },
+    { enabled: false, label: 'agent.session.new' }
+  ])('routes the shortcut and $label action through the empty session handler', ({ enabled, label }) => {
     const onCreateEmptySession = vi.fn()
 
     render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        onCreateEmptySession={onCreateEmptySession}
-        isStreaming={false}
-      />
+      <MinimalModeContext value={{ enabled, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            onCreateEmptySession={onCreateEmptySession}
+            isStreaming={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
     )
+
+    if (enabled) {
+      expect(mocks.pinnedLauncherIds).toEqual([])
+      expect(mocks.registeredFooterActions.has('composer-toolbar-settings')).toBe(false)
+    } else {
+      expect(mocks.pinnedLauncherIds).toContain('composer:new-session')
+      expect(mocks.registeredFooterActions.get('composer-toolbar-settings')).toHaveLength(1)
+    }
 
     mocks.shortcutHandlers.get('topic.create')?.()
 
     expect(onCreateEmptySession).toHaveBeenCalledTimes(1)
 
-    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === 'agent.session.new')
+    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === label)
     sessionItem?.action?.({ context: {} as any, action: 'enter', item: sessionItem })
     expect(onCreateEmptySession).toHaveBeenCalledTimes(2)
   })
@@ -2780,11 +3159,56 @@ describe('AgentComposer', () => {
       />
     )
 
+    expect(mocks.runtimeHostProps?.session).toMatchObject({ mcpServerIds: ['server-1'] })
     expect(within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })).toHaveAttribute(
       'data-active',
       'true'
     )
   })
+
+  it.each(['keep open', 'close'] as const)(
+    'restores the cancelled turn alongside new edits during workspace creation (%s)',
+    async (action) => {
+      const acceptance = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+      agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+        pluginId: 'example',
+        provisionerId: 'example',
+        labelKey: 'label',
+        options: {}
+      })
+      try {
+        const composer = (
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+        const view = render(composer)
+        act(() => mocks.surfaceProps?.onTextChange('first'))
+        let submitted!: Promise<void>
+        act(() => {
+          submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+        })
+        await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+        expect(mocks.surfaceProps?.editable).toBe(true)
+        expect(mocks.surfaceProps?.text).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange('new edits'))
+        if (action === 'close') view.unmount()
+        await act(async () => {
+          acceptance.resolve(false)
+          await submitted
+        })
+        if (action === 'close') render(composer)
+        expect(mocks.surfaceProps?.text).toBe('new edits\nfirst')
+      } finally {
+        agentWorkspaceProvisioningService.reset()
+      }
+    }
+  )
 
   it('wires input history navigation into the composer surface', async () => {
     seedInputHistory(['previous agent prompt'])
@@ -3125,6 +3549,56 @@ describe('AgentComposer', () => {
     expect(MockUseCacheUtils.getPersistCacheValue('ui.composer.input_history')).toEqual(['previous message'])
   })
 
+  it('refreshes a cached /compact generation after the runtime reconnects', async () => {
+    const controls: AgentSessionRuntimeControls = {
+      generation: 'generation-1',
+      compact: true,
+      compactionSummary: 'available',
+      promptSuggestion: { source: 'sdk' },
+      durableFollowUp: true
+    }
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session-1'), controls)
+    mocks.ipcApiRequest.mockResolvedValue({
+      accepted: false,
+      notice: { severity: 'warning', title: 'Try again.' }
+    })
+    const props = {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false
+    }
+    render(<AgentComposer {...props} resolvedAgent={{ ...createControlledAgent(), type: 'pi-durable' }} />)
+
+    act(() => mocks.surfaceProps?.onTextChange('/compact'))
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: '/compact', tokens: [] })
+    })
+    expect(mocks.ipcApiRequest).toHaveBeenLastCalledWith('ai.agent.session.run_slash_command', {
+      sessionId: 'session-1',
+      text: '/compact',
+      commandName: 'compact',
+      generation: 'generation-1'
+    })
+
+    await act(async () => {
+      MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('session-1'), {
+        ...controls,
+        generation: 'generation-2'
+      })
+    })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: '/compact', tokens: [] })
+    })
+    expect(mocks.ipcApiRequest).toHaveBeenLastCalledWith('ai.agent.session.run_slash_command', {
+      sessionId: 'session-1',
+      text: '/compact',
+      commandName: 'compact',
+      generation: 'generation-2'
+    })
+  })
+
   it('strips the knowledge sentence from input history but keeps a skill sentence', async () => {
     // Input history is the one composer path backed by localStorage, so it is the only place a
     // knowledge token's prompt text could outlive its `data-knowledge-scope` part across a restart —
@@ -3276,16 +3750,11 @@ describe('AgentComposer', () => {
 
     const inProgressSkillToken = {
       id: 'skill:pdf',
-      kind: 'skill',
+      kind: 'skill' as const,
       label: 'pdf',
       index: 0,
       textOffset: 0
     }
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: [inProgressSkillToken]
-    }))
-
     render(
       <AgentComposer
         agentId="agent-1"
@@ -3296,8 +3765,7 @@ describe('AgentComposer', () => {
       />
     )
 
-    // Pre-condition: no skill tokens yet.
-    expect(mocks.surfaceProps?.tokens ?? []).toEqual([])
+    act(() => mocks.surfaceProps?.onDraftChange?.({ text: '', tokens: [inProgressSkillToken] }))
 
     // Enter history.
     act(() => {
@@ -3309,8 +3777,6 @@ describe('AgentComposer', () => {
     act(() => {
       expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true)
     })
-    // applyHistoryDraft rebuilds skill tokens via getCachedSkillTokens(historyDraft.tokens).
-    // The entry draft had tokens: [skill:pdf], so on ArrowDown that token should reappear.
     await waitFor(() => {
       const tokens = mocks.surfaceProps?.tokens ?? []
       expect(tokens).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'skill:pdf' })]))
@@ -3372,7 +3838,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       draftCacheKey,
       expect.objectContaining({ text: 'history entry' }),
-      expect.any(Number)
+      undefined
     )
 
     act(() => {
@@ -3409,25 +3875,21 @@ describe('AgentComposer', () => {
       ],
       knowledgeBaseIds: []
     }
-    let drafts: Map<string, unknown>
-
     beforeEach(() => {
-      drafts = new Map<string, unknown>([
-        [
-          draftCacheKey,
-          {
-            text: 'Already here',
-            tokens: [],
-            files: [],
-            knowledgeBaseIds: [],
-            workspaceKey: 'workspace-1\0/workspace',
-            agentId: 'agent-1'
-          }
+      MockCacheUtils.setInitialState({
+        memory: [
+          [
+            draftCacheKey,
+            {
+              text: 'Already here',
+              tokens: [],
+              files: [],
+              knowledgeBaseIds: [],
+              workspaceKey: 'workspace-1\0/workspace',
+              agentId: 'agent-1'
+            }
+          ]
         ]
-      ])
-      vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-      vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-        drafts.set(key, value)
       })
       mocks.getDraft.mockImplementation(() => ({ text: mocks.surfaceProps?.text ?? '', tokens: [] }))
     })
@@ -3444,7 +3906,7 @@ describe('AgentComposer', () => {
       )
 
     it('appends it after the draft already in an open composer', async () => {
-      renderComposer()
+      const view = renderComposer()
 
       act(() => handOffAgentDraft('session-1', handedOver))
 
@@ -3453,9 +3915,64 @@ describe('AgentComposer', () => {
         expect.arrayContaining([expect.objectContaining({ id: 'quote:1', textOffset: 'Already here\n'.length })])
       )
       expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'file:pasted-1' })])
-      const saved = drafts.get(draftCacheKey) as { text: string; files: { blob?: Blob }[] }
+      const saved = cacheService.get(draftCacheKey)!
       expect(saved.text).toBe(`Already here\n${handedOver.text}`)
       expect(saved.files[0].blob).toMatchObject({ size: 3, type: 'image/png' })
+
+      act(() => mocks.surfaceProps?.onTextChange('final draft after handoff'))
+      view.unmount()
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'final draft after handoff' })
+    })
+
+    it('sends the knowledge scope from a handoff that arrives before the catalog loads', async () => {
+      mocks.useRealToolState = true
+      mocks.knowledgeBasesLoading = true
+      const view = renderComposer()
+      const token = knowledgeBaseToken(knowledgeBaseOne)
+      act(() =>
+        handOffAgentDraft('session-1', {
+          text: 'Look this up',
+          tokens: [token],
+          files: [],
+          knowledgeBaseIds: [knowledgeBaseOne.id]
+        })
+      )
+
+      expect(mocks.surfaceProps?.draftTokens).toMatchObject([{ id: token.id }])
+      expect(mocks.surfaceProps?.managedTokenKinds).not.toContain('knowledge')
+      mocks.knowledgeBases = [knowledgeBaseOne]
+      mocks.knowledgeBasesLoading = false
+      view.rerender(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      expect(mocks.surfaceProps?.tokens).toMatchObject([{ id: token.id }])
+      const { text, draftTokens, onSendDraft } = mocks.surfaceProps!
+      await act(async () => {
+        await onSendDraft({ text, tokens: [...draftTokens!] })
+      })
+      expect(mocks.sendMessage.mock.calls[0][1].body.userMessageParts).toContainEqual({
+        type: 'data-knowledge-scope',
+        data: { baseIds: [knowledgeBaseOne.id] }
+      })
+    })
+
+    it('waits for committed IME text before appending a handoff', () => {
+      renderComposer()
+      act(() => mocks.surfaceProps?.onCompositionChange?.(true))
+      act(() => handOffAgentDraft('session-1', handedOver))
+      expect(mocks.surfaceProps?.text).toBe('Already here')
+      act(() => {
+        mocks.surfaceProps?.onTextChange('Already here 输入')
+        mocks.surfaceProps?.onCompositionChange?.(false)
+      })
+      expect(mocks.surfaceProps?.text).toBe(`Already here 输入\n${handedOver.text}`)
+      expect(mocks.surfaceProps?.draftTokens?.[0].textOffset).toBe('Already here 输入\n'.length)
     })
 
     it('takes one that arrived before the composer mounted', async () => {
@@ -3488,7 +4005,7 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.tokens).toEqual([expect.objectContaining({ id: 'file:source-file-1' })])
 
     act(() => {
-      mocks.surfaceProps?.onTextChange('agent draft')
+      mocks.surfaceProps?.onDraftChange?.({ ...mocks.getDraft(), text: 'agent draft' })
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent draft'))
 
@@ -3512,11 +4029,6 @@ describe('AgentComposer', () => {
     // skills and files already step aside for exactly this reason.
     seedInputHistory(['history entry'])
     mocks.knowledgeBases = [knowledgeBaseOne]
-    mocks.getDraft.mockImplementation(() => ({
-      text: mocks.surfaceProps?.text ?? '',
-      tokens: mocks.surfaceProps?.tokens.map((token, index) => ({ ...token, index, textOffset: 0 })) ?? []
-    }))
-
     render(
       <AgentComposer
         agentId="agent-1"
@@ -3529,7 +4041,7 @@ describe('AgentComposer', () => {
 
     void act(() => mocks.setSelectedKnowledgeBases([knowledgeBaseOne]))
     act(() => {
-      mocks.surfaceProps?.onTextChange('agent draft')
+      mocks.surfaceProps?.onDraftChange?.({ text: 'agent draft', tokens: [knowledgeBaseToken(knowledgeBaseOne)] })
     })
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('agent draft'))
     expect(mocks.surfaceProps?.tokens).toEqual([
@@ -4487,13 +4999,20 @@ describe('AgentComposer', () => {
       textOffset: pdfSkillToken.promptText.length + 1
     }
     const cachedText = `${pdfSkillToken.promptText} ${staleSkillPrompt} ${folderPrompt} keep this`
-    vi.mocked(cacheService.get).mockReturnValue({
-      text: cachedText,
-      tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFolderToken, cachedFileToken],
-      files: [file],
-      knowledgeBaseIds: [],
-      workspaceKey: 'workspace-old\0/old-workspace',
-      agentId: 'agent-1'
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-1',
+          {
+            text: cachedText,
+            tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFolderToken, cachedFileToken],
+            files: [file],
+            knowledgeBaseIds: [],
+            workspaceKey: 'workspace-old\0/old-workspace',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
     })
     mocks.availableSkills = [pdfSkill]
     mocks.availableSkillsLoading = true
@@ -4558,11 +5077,9 @@ describe('AgentComposer', () => {
       index: 0,
       textOffset: 0
     }
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'agent.composer_draft.session_feedback-session'
-        ? { text: 'preserved ordinary draft', tokens: [] }
-        : undefined
-    )
+    MockCacheUtils.setInitialState({
+      memory: [['agent.composer_draft.session_feedback-session', { text: 'preserved ordinary draft', tokens: [] }]]
+    })
 
     const view = render(
       <AgentComposer
@@ -4580,7 +5097,9 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(cacheService.get).not.toHaveBeenCalledWith('agent.composer_draft.session_feedback-session')
+    expect(cacheService.get('agent.composer_draft.session_feedback-session')).toMatchObject({
+      text: 'preserved ordinary draft'
+    })
     expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill.')
     expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: 'skill:issue-reporter' }))
     expect(mocks.surfaceProps?.draftTokens).toEqual([issueReporterToken])
@@ -4595,7 +5114,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -4701,7 +5220,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -4737,7 +5256,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.objectContaining({ text: 'a follow-up question' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -4764,7 +5283,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
 
     await act(async () => {
@@ -4782,7 +5301,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.objectContaining({ text: 'a follow-up question' }),
-      expect.anything()
+      undefined
     )
   })
 
@@ -4791,9 +5310,11 @@ describe('AgentComposer', () => {
     async ({ evictAcceptance }) => {
       const onSent = vi.fn()
       let observedQueuedItemId = ''
-      vi.mocked(cacheService.get).mockImplementation((key: string) =>
-        key === 'agent.composer_draft.session_feedback-session'
-          ? {
+      MockCacheUtils.setInitialState({
+        memory: [
+          [
+            'agent.composer_draft.session_feedback-session',
+            {
               text: 'ordinary draft',
               tokens: [],
               files: [],
@@ -4801,8 +5322,9 @@ describe('AgentComposer', () => {
               workspaceKey: '',
               agentId: 'agent-1'
             }
-          : undefined
-      )
+          ]
+        ]
+      })
       const initialDraft = { text: 'Use the issue-reporter skill.', tokens: [] }
       const Harness = ({ sessionId }: { sessionId: string }) => {
         const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
@@ -4867,12 +5389,12 @@ describe('AgentComposer', () => {
       expect(cacheService.set).toHaveBeenCalledWith(
         'agent.composer_draft.session_feedback-session',
         expect.objectContaining({ text: 'a follow-up question' }),
-        expect.anything()
+        undefined
       )
       expect(cacheService.set).not.toHaveBeenCalledWith(
         'agent.composer_draft.session_feedback-session',
         expect.objectContaining({ text: 'Use the issue-reporter skill.' }),
-        expect.anything()
+        undefined
       )
     }
   )
@@ -5291,7 +5813,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_feedback-session',
       expect.anything(),
-      expect.anything()
+      undefined
     )
   })
 
@@ -5372,28 +5894,26 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ knowledgeBaseIds: [] }),
-      expect.any(Number)
+      undefined
     )
   })
 
   it('persists the latest agent draft when the session changes before knowledge bases finish loading', async () => {
     const draftCacheKey = 'agent.composer_draft.session_session-1'
-    const drafts = new Map<string, unknown>([
-      [
-        draftCacheKey,
-        {
-          text: 'cached agent draft',
-          tokens: [],
-          files: [],
-          knowledgeBaseIds: ['pending-kb'],
-          workspaceKey: 'workspace-1\0/workspace',
-          agentId: 'agent-1'
-        }
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          draftCacheKey,
+          {
+            text: 'cached agent draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: ['pending-kb'],
+            workspaceKey: 'workspace-1\0/workspace',
+            agentId: 'agent-1'
+          }
+        ]
       ]
-    ])
-    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
-    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
-      drafts.set(key, value)
     })
     mocks.knowledgeBasesLoading = true
 
@@ -5420,13 +5940,13 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(drafts.get(draftCacheKey)).toMatchObject({
+    expect(cacheService.get(draftCacheKey)).toMatchObject({
       text: 'latest agent draft',
       knowledgeBaseIds: ['pending-kb']
     })
   })
 
-  it('persists the surface-serialized draft on unmount, not the shadow token state', async () => {
+  it('publishes managed chips before unmount and preserves them on release', async () => {
     // A managed-sync dispatch (panel pick / hydration) inserts the chip while onTokensChange is
     // suppressed, so persisting the shadow token state would strand its sentence as visible prose.
     const draftCacheKey = 'agent.composer_draft.session_session-1'
@@ -5458,13 +5978,10 @@ describe('AgentComposer', () => {
       />
     )
 
-    // The managed-sync upward propagation: editor text changes, tokens never reported.
     await act(async () => {
-      mocks.surfaceProps?.onTextChange(`hello ${knowledgePrompt}`)
+      mocks.surfaceProps?.onDraftChange?.({ text: serializedText, tokens: [chipToken] })
     })
 
-    // Every writer — periodic and unmount — must store the serialized pair, even where the text
-    // state has fallen behind the editor serialization the pair was captured from.
     expect(drafts.get(draftCacheKey)).toEqual(
       expect.objectContaining({
         text: serializedText,
@@ -5481,6 +5998,120 @@ describe('AgentComposer', () => {
       })
     )
   })
+
+  it.each(['close', 'switch-agent', 'edit'] as const)(
+    'preserves newer drafts across a stale tab refresh followed by %s',
+    async (action) => {
+      mocks.useRealToolState = true
+      const draftCacheKey = 'agent.composer_draft.session_session-1'
+      const renderComposer = () =>
+        render(
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+
+      const work = renderComposer()
+      const workSurface = mocks.surfaceProps
+      act(() => workSurface?.onTextChange('draft A'))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+
+      const scheduled = renderComposer()
+      await waitFor(() => expect(mocks.surfaceProps?.text).toBe('draft A'))
+      const scheduledSurface = mocks.surfaceProps
+      act(() => scheduledSurface?.onTextChange('draft B'))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+
+      work.rerender(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      if (action === 'switch-agent') {
+        work.rerender(
+          <AgentComposer
+            agentId="agent-2"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        )
+        expect(mocks.surfaceProps?.text).toBe('draft B')
+      }
+      if (action === 'edit') {
+        act(() => workSurface?.onTextChange('draft C'))
+        await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft C' }))
+      }
+      work.unmount()
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: action === 'edit' ? 'draft C' : 'draft B' })
+
+      act(() => scheduledSurface?.onTextChange('draft B final'))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B final' }))
+      scheduled.unmount()
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B final' })
+
+      const reopened = renderComposer()
+      expect(mocks.surfaceProps?.text).toBe('draft B final')
+      reopened.unmount()
+    }
+  )
+
+  it.each(['close', 'switch-agent', 'edit'] as const)(
+    'keeps a newer shared draft when a hidden tab resumes before %s',
+    async (action) => {
+      mocks.useRealToolState = true
+      const draftCacheKey = 'agent.composer_draft.session_session-1'
+      const composer = (mode: 'visible' | 'hidden', agentId = 'agent-1') => (
+        <KeepAliveActivity mode={mode}>
+          <AgentComposer
+            agentId={agentId}
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            isStreaming={false}
+          />
+        </KeepAliveActivity>
+      )
+
+      const work = render(composer('visible'))
+      const workSurface = mocks.surfaceProps
+      act(() => workSurface?.onTextChange('draft A'))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft A' }))
+      work.rerender(composer('hidden'))
+
+      const scheduled = render(composer('visible'))
+      act(() => mocks.surfaceProps?.onTextChange('draft B'))
+      await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' }))
+      scheduled.rerender(composer('hidden'))
+
+      work.rerender(composer('visible'))
+      expect(mocks.surfaceProps?.text).toBe('draft B')
+      expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B' })
+      if (action === 'switch-agent') {
+        work.rerender(composer('visible', 'agent-2'))
+        expect(mocks.surfaceProps?.text).toBe('draft B')
+      }
+      if (action === 'edit') {
+        act(() => mocks.surfaceProps?.onTextChange(`${mocks.surfaceProps.text} extended`))
+        await waitFor(() => expect(cacheService.get(draftCacheKey)).toMatchObject({ text: 'draft B extended' }))
+      }
+      work.unmount()
+      expect(cacheService.get(draftCacheKey)).toMatchObject({
+        text: action === 'edit' ? 'draft B extended' : 'draft B'
+      })
+      scheduled.unmount()
+    }
+  )
 
   it('seeds cached files before managed file tokens reconcile', () => {
     const cachedFileToken = {
@@ -5535,7 +6166,7 @@ describe('AgentComposer', () => {
     const cachedToken = { ...knowledgeBaseToken(knowledgeBaseOne), promptText }
     mocks.selectedKnowledgeBases = [knowledgeBaseOne]
     act(() => {
-      mocks.surfaceProps?.onTextChange(`${promptText} keep this`)
+      mocks.surfaceProps?.onDraftChange?.({ text: `${promptText} keep this`, tokens: [cachedToken] })
       mocks.surfaceProps?.onTokensChange?.([cachedToken])
     })
 
@@ -5550,7 +6181,7 @@ describe('AgentComposer', () => {
           workspaceKey: 'workspace-1\0/workspace',
           agentId: 'agent-1'
         },
-        expect.any(Number)
+        undefined
       )
     })
   })
@@ -5623,18 +6254,14 @@ describe('AgentComposer', () => {
     await waitFor(() => expect(mocks.surfaceProps?.text).toBe('session two draft'))
     expect(mocks.selectedKnowledgeBases).toEqual([])
     expect(mocks.files).toEqual([])
-    expect(cacheService.set).toHaveBeenCalledWith(
-      'agent.composer_draft.session_session-1',
-      {
-        text: 'session one draft',
-        tokens: [knowledgeBaseToken(knowledgeBaseOne), cachedFileToken, pdfSkillToken],
-        files: [file],
-        knowledgeBaseIds: [knowledgeBaseOne.id],
-        workspaceKey: 'workspace-1\0/workspace',
-        agentId: 'agent-1'
-      },
-      expect.any(Number)
-    )
+    expect(cacheService.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'session one draft',
+      tokens: [knowledgeBaseToken(knowledgeBaseOne), cachedFileToken, pdfSkillToken],
+      files: [file],
+      knowledgeBaseIds: [knowledgeBaseOne.id],
+      workspaceKey: 'workspace-1\0/workspace',
+      agentId: 'agent-1'
+    })
     view.rerender(
       <AgentComposer
         agentId="agent-1"
@@ -6277,7 +6904,7 @@ describe('AgentComposer', () => {
     expect(mocks.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('queues a follow-up while the agent session is streaming (does not send directly)', async () => {
+  it.each(['claude-code', 'local'] as const)('queues a follow-up in a busy %s session', async (type) => {
     render(
       <AgentComposer
         agentId="agent-1"
@@ -6285,12 +6912,19 @@ describe('AgentComposer', () => {
         sendMessage={mocks.sendMessage}
         stop={mocks.stop}
         isStreaming
+        resolvedAgent={{
+          ...createControlledAgent(),
+          type,
+          localRuntime:
+            type === 'local'
+              ? { providerId: 'claude', presetId: 'claude', enabled: true, args: [], env: {} }
+              : undefined
+        }}
       />
     )
 
     fireEvent.click(screen.getByText('send'))
 
-    // Busy → the message is queued, not sent; the dock surfaces through `queueContent`.
     expect(mocks.sendMessage).not.toHaveBeenCalled()
     await waitFor(() => expect(getQueueDock()).toBeTruthy())
   })
@@ -6430,7 +7064,7 @@ describe('AgentComposer', () => {
     expect(cacheService.set).not.toHaveBeenCalledWith(
       'agent.composer_draft.session_session-1',
       expect.objectContaining({ text: 'queued agent draft' }),
-      expect.anything()
+      undefined
     )
 
     act(() => {
@@ -6546,7 +7180,7 @@ describe('AgentComposer', () => {
     )
 
     act(() => {
-      mocks.surfaceProps?.onTextChange('draft message')
+      mocks.surfaceProps?.onDraftChange?.({ text: 'draft message', tokens: mocks.draftTokens ?? [] })
       mocks.surfaceProps?.onTokensChange(mocks.draftTokens ?? [])
     })
 
@@ -6582,7 +7216,7 @@ describe('AgentComposer', () => {
         workspaceKey: 'workspace-1\0/workspace',
         agentId: 'agent-1'
       },
-      86400000
+      undefined
     )
     expect(toast.errorFromException).not.toHaveBeenCalled()
   })
@@ -6690,8 +7324,128 @@ describe('AgentComposer', () => {
 
     mocks.getDraft.mockReturnValue({ text: '', tokens: [] })
     await restore(false)
-    expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'Queued question', tokens: [] })
+    expect(mocks.surfaceProps?.text).toBe('Queued question')
+    expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const failed = async () => {
+      throw new Error('capture failed')
+    }
+    for (let i = 0; i < 128; i++) {
+      expect(
+        await attachGeneratedText({
+          intentId: String(i),
+          topicId: 'agent-session:session-1',
+          name: 'output.txt',
+          capture: failed
+        })
+      ).toEqual({ kind: 'failed' })
+    }
+    let text = 'original output'
+    const capture = vi.fn(async () => text)
+    expect(
+      await attachGeneratedText({ intentId: 'other', topicId: 'agent-session:other', name: 'output.txt', capture })
+    ).toEqual({ kind: 'unavailable' })
+    expect(capture).not.toHaveBeenCalled()
+    let result
+    await act(async () => {
+      result = await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(result).toMatchObject({ kind: 'attached' })
+    text = 'replaced output'
+    await act(async () => {
+      await attachGeneratedText({
+        intentId: 'capture',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture
+      })
+    })
+    expect(mocks.files).toHaveLength(1)
+    const attachment = mocks.files[0]
+    if (!('blob' in attachment) || !(attachment.blob instanceof Blob)) throw new Error('Missing captured text')
+    const capturedBlob = attachment.blob
+    const captured = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(capturedBlob)
+    })
+    expect(captured).toBe('original output')
+    expect(mocks.sendMessage).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('stores terminal output with its chip before another edit or an immediate close', async () => {
+    const view = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    // The editor publishes the inserted token synchronously, before the tools render the new file.
+    mocks.insertToken.mockImplementationOnce((token) => {
+      mocks.surfaceProps?.onDraftChange?.({ text: '', tokens: [{ ...token, index: 0, textOffset: 0 }] })
+    })
+    await act(async () => {
+      await attachGeneratedText({
+        intentId: 'terminal',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture: async () => 'terminal output'
+      })
+    })
+    view.unmount()
+    const saved = cacheService.get('agent.composer_draft.session_session-1')
+    expect(saved?.files).toMatchObject([{ origin_name: 'output.txt', blob: { size: 15 } }])
+    expect(saved?.tokens).toMatchObject([{ id: `file:${saved?.files[0].fileTokenSourceId}` }])
+  })
+
+  it('cancels an unfinished generated attachment when its Composer disappears', async () => {
+    const { unmount } = render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const pending = Promise.withResolvers<string>()
+    const result = attachGeneratedText({
+      intentId: 'late',
+      topicId: 'agent-session:session-1',
+      name: 'output.txt',
+      capture: () => pending.promise
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    unmount()
+    expect(await result).toEqual({ kind: 'cancelled' })
+    pending.resolve('late output')
+    await Promise.resolve()
+    expect(mocks.files).toEqual([])
   })
 
   it('attaches a file or folder from the file pane once, and only in its own session', async () => {
@@ -6775,25 +7529,49 @@ describe('AgentComposer', () => {
 
     fireEvent.click(screen.getByText('select agent 2'))
 
-    expect(mocks.updateSession).toHaveBeenCalledWith(
-      { id: 'session-1', agentId: 'agent-2' },
-      { showSuccessToast: false }
-    )
+    expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
   })
 
-  it('resets the agent-scoped draft and tool runtime after switching agents', async () => {
-    vi.mocked(cacheService.get).mockImplementation((key: string) =>
-      key === 'agent.composer_draft.session_session-1'
-        ? {
-            text: 'draft for agent one',
-            tokens: [{ ...pdfSkillToken, index: 0, textOffset: 0 }],
-            files: [],
-            knowledgeBaseIds: [],
-            workspaceKey: 'workspace-1\0/workspace',
-            agentId: 'agent-1'
-          }
-        : ''
-    )
+  it('preserves the session draft across an agent switch and revalidates skills against the new agent', async () => {
+    const staleSkill = { name: 'stale', filename: 'stale' } satisfies LocalSkill
+    const staleSkillPrompt = 'Use the stale skill.'
+    const cachedPdfSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
+    const cachedStaleSkillToken = {
+      id: 'skill:stale',
+      kind: 'skill' as const,
+      label: staleSkill.name,
+      promptText: staleSkillPrompt,
+      payload: staleSkill,
+      index: 1,
+      textOffset: pdfSkillToken.promptText.length + 1
+    }
+    const cachedFileToken = {
+      id: `file:${file.fileTokenSourceId}`,
+      kind: 'file' as const,
+      label: file.name,
+      payload: file,
+      index: 2,
+      textOffset: 0
+    }
+    const draftText = `${pdfSkillToken.promptText} ${staleSkillPrompt} draft for agent one`
+    const drafts = new Map<string, unknown>([
+      [
+        'agent.composer_draft.session_session-1',
+        {
+          text: draftText,
+          tokens: [cachedPdfSkillToken, cachedStaleSkillToken, cachedFileToken],
+          files: [file],
+          knowledgeBaseIds: [],
+          workspaceKey: 'workspace-1\0/workspace',
+          agentId: 'agent-1'
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.availableSkills = [pdfSkill, staleSkill]
 
     const { rerender } = render(
       <AgentComposer
@@ -6806,17 +7584,17 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(mocks.surfaceProps?.text).toBe('draft for agent one')
+    expect(mocks.surfaceProps?.text).toBe(draftText)
     expect(mocks.surfaceProps?.tokens).toContainEqual(pdfSkillToken)
 
     fireEvent.click(screen.getByText('select agent 2'))
     await waitFor(() => {
-      expect(mocks.updateSession).toHaveBeenCalledWith(
-        { id: 'session-1', agentId: 'agent-2' },
-        { showSuccessToast: false }
-      )
+      expect(mocks.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2')
     })
 
+    // Agent 2 only enables pdfSkill; staleSkill must be removed after Agent 2's skills load.
+    mocks.availableSkills = [pdfSkill]
+    mocks.availableSkillsLoading = true
     rerender(
       <AgentComposer
         agentId="agent-2"
@@ -6828,9 +7606,126 @@ describe('AgentComposer', () => {
       />
     )
 
-    expect(mocks.surfaceProps?.text).toBe('')
-    expect(mocks.surfaceProps?.tokens).toEqual([])
-    expect(mocks.surfaceProps?.draftTokens).toEqual([])
+    expect(mocks.surfaceProps?.text).toBe(draftText)
+    expect(mocks.files).toEqual([file])
+
+    mocks.availableSkillsLoading = false
+    rerender(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        canChangeAgent
+        isStreaming={false}
+      />
+    )
+
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.text).toBe(`${pdfSkillToken.promptText} draft for agent one`)
+    })
+    expect(mocks.files).toEqual([file])
+    expect(mocks.surfaceProps?.tokens).toContainEqual(expect.objectContaining({ id: 'skill:pdf' }))
+    expect(mocks.surfaceProps?.tokens).not.toContainEqual(expect.objectContaining({ id: 'skill:stale' }))
+  })
+
+  it('carries an edited launch draft across an agent switch instead of re-seeding the template', () => {
+    const defaultProps = {
+      agentId: 'agent-1',
+      sessionId: 'feedback-session',
+      sendMessage: mocks.sendMessage,
+      stop: mocks.stop,
+      isStreaming: false,
+      launchOptions: { initialDraft: { text: 'Use the issue-reporter skill.', tokens: [] } }
+    }
+    const view = render(<AgentComposer {...defaultProps} />)
+
+    expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill.')
+    act(() => {
+      mocks.surfaceProps?.onTextChange('Use the issue-reporter skill. Settings is unresponsive.')
+    })
+
+    view.rerender(<AgentComposer {...defaultProps} agentId="agent-2" />)
+
+    expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill. Settings is unresponsive.')
+  })
+
+  it('preserves text and files while stripping unsupported tokens when switching to a local agent that resolves after mount', async () => {
+    const knowledgePrompt =
+      'The user attached knowledge base "Knowledge One" (id: kb-1). Include "kb-1" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.'
+    const cachedSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
+    const cachedKnowledgeToken = {
+      ...knowledgeBaseToken(knowledgeBaseOne),
+      promptText: knowledgePrompt,
+      index: 1,
+      textOffset: pdfSkillToken.promptText.length + 1
+    }
+    const cachedFileToken = {
+      id: `file:${file.fileTokenSourceId}`,
+      kind: 'file' as const,
+      label: file.name,
+      payload: file,
+      index: 2,
+      textOffset: 0
+    }
+    const cachedText = `${pdfSkillToken.promptText} ${knowledgePrompt} keep local text`
+    const drafts = new Map<string, unknown>([
+      [
+        'agent.composer_draft.session_session-1',
+        {
+          text: cachedText,
+          tokens: [cachedSkillToken, cachedKnowledgeToken, cachedFileToken],
+          files: [file],
+          knowledgeBaseIds: [knowledgeBaseOne.id],
+          workspaceKey: 'workspace-1\0/workspace',
+          agentId: 'agent-1'
+        }
+      ]
+    ])
+    vi.mocked(cacheService.get).mockImplementation((key: string) => drafts.get(key))
+    vi.mocked(cacheService.set).mockImplementation((key: string, value: unknown) => {
+      drafts.set(key, value)
+    })
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    mocks.availableSkills = [pdfSkill]
+
+    const view = render(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        resolvedAgent={undefined}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    view.rerender(
+      <AgentComposer
+        agentId="agent-2"
+        sessionId="session-1"
+        resolvedAgent={{
+          ...createControlledAgent(),
+          id: 'agent-2',
+          type: 'local'
+        }}
+        resolvedModel={undefined}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    await waitFor(() => {
+      expect(mocks.surfaceProps?.text).toBe('keep local text')
+    })
+    expect(mocks.files).toEqual([file])
+    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([`file:${file.fileTokenSourceId}`])
+    expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'keep local text',
+      knowledgeBaseIds: [],
+      agentId: 'agent-2'
+    })
   })
 
   it('restores composer focus after closing the active session agent edit dialog', async () => {
@@ -6964,6 +7859,200 @@ describe('AgentComposer', () => {
       }
       return { dock, originals, edit, view, component, send }
     }
+
+    it.each(['send', 'clear'])('keeps typing after a submitted queue edit until the next %s', async (action) => {
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      let pending!: Promise<void>
+      act(() => {
+        pending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'queued', tokens: [] }))
+      })
+      act(() => mocks.surfaceProps?.onTextChange('new text'))
+      await act(async () => pending)
+      expect(mocks.surfaceProps?.text).toBe('new text')
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('unsent')
+      if (action === 'send') {
+        await act(async () => mocks.surfaceProps?.onSendDraft({ text: 'new text', tokens: [] }))
+        expect(dock().items).toMatchObject([{ draft: { text: 'queued' } }, { draft: { text: 'new text' } }])
+      } else {
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(dock().items).toMatchObject([{ draft: { text: 'queued' } }])
+      }
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+    })
+
+    it('consumes only the edited row when a paused queue slash command succeeds on retry', async () => {
+      const { originals, edit, dock, view, component, send } = await setup()
+      await act(async () => dock().onTogglePause())
+      view.rerender(component(false))
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      const command = { text: '/context', tokens: [] }
+      act(() => mocks.surfaceProps?.onTextChange(command.text))
+
+      mocks.ipcApiRequest.mockResolvedValueOnce({ accepted: false })
+      await act(async () => mocks.surfaceProps?.onSendDraft(command))
+      expect(dock().items[0]).toMatchObject({ id: originals[0].id, editing: true })
+      expect(mocks.surfaceProps?.text).toBe(command.text)
+
+      mocks.ipcApiRequest.mockResolvedValueOnce({ accepted: true })
+      await act(async () => mocks.surfaceProps?.onSendDraft(command))
+      expect(dock().items).toEqual([originals[1]])
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('submits a retained edit only once when Enter repeats before the enqueue resolves', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      await edit(originals[0].id)
+      const draft = { text: 'revised', tokens: [] }
+      await act(async () => {
+        await Promise.all([mocks.surfaceProps?.onSendDraft(draft), mocks.surfaceProps?.onSendDraft(draft)])
+      })
+      expect(mocks.surfaceProps?.text).toBe('unsent')
+      expect(dock().items).toMatchObject([{ draft: { text: 'revised' } }])
+    })
+
+    it('keeps a newer history preview when the previous preview finishes enqueueing', async () => {
+      seedInputHistory(['first', 'second'])
+      await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe('first')
+      let pending!: Promise<void>
+      act(() => {
+        pending = Promise.resolve(mocks.surfaceProps?.onSendDraft({ text: 'first', tokens: [] }))
+      })
+      act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      await act(async () => pending)
+      expect(mocks.surfaceProps?.text).toBe('second')
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('unsent')
+    })
+
+    async function prefillSuggestion() {
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+          topicId: 'agent-session:session-1',
+          text: 'suggestion'
+        })
+      })
+    }
+
+    it.each(['ArrowDown', 'queue removal', 'prefill'])('cancels pending terminal output on %s', async (exit) => {
+      seedInputHistory(['previous'])
+      const { originals, edit, dock } = await setup(['queued'])
+      act(() => mocks.surfaceProps?.onTextChange('unsent'))
+      if (exit === 'queue removal') await edit(originals[0].id)
+      else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('up')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe(exit === 'queue removal' ? 'queued' : 'previous')
+
+      const pending = Promise.withResolvers<string>()
+      const started = Promise.withResolvers<void>()
+      const result = attachGeneratedText({
+        intentId: 'terminal',
+        topicId: 'agent-session:session-1',
+        name: 'output.txt',
+        capture: () => {
+          started.resolve()
+          return pending.promise
+        }
+      })
+      await started.promise
+      if (exit === 'queue removal') await act(async () => dock().onRemove(originals[0].id))
+      else if (exit === 'prefill') await prefillSuggestion()
+      else act(() => expect(mocks.surfaceProps?.onInputHistoryNavigate?.('down')).toBe(true))
+      expect(mocks.surfaceProps?.text).toBe(exit === 'prefill' ? 'suggestion' : 'unsent')
+      pending.resolve('late output')
+      expect(await result).toEqual({ kind: 'cancelled' })
+      expect(mocks.files).toEqual([])
+    })
+
+    it('keeps a cold knowledge handoff out of a queued edit until the ordinary draft returns', async () => {
+      mocks.useRealToolState = true
+      const { originals, edit, dock, view, component } = await setup(['queued'])
+      await edit(originals[0].id)
+      mocks.knowledgeBasesLoading = true
+      act(() =>
+        handOffAgentDraft('session-1', {
+          text: 'Look this up',
+          tokens: [knowledgeBaseToken(knowledgeBaseOne)],
+          files: [],
+          knowledgeBaseIds: [knowledgeBaseOne.id]
+        })
+      )
+      mocks.knowledgeBases = [knowledgeBaseOne]
+      mocks.knowledgeBasesLoading = false
+      view.rerender(component())
+      expect(mocks.surfaceProps?.text).toBe('queued')
+      expect(mocks.surfaceProps?.tokens).toEqual([])
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('Look this up')
+      expect(mocks.surfaceProps?.tokens).toMatchObject([{ id: `knowledge:${knowledgeBaseOne.id}` }])
+    })
+
+    it('asks before a prefill replaces a handoff behind an empty queue edit', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      act(() => handOffAgentDraft('session-1', { text: 'from selection', tokens: [], files: [], knowledgeBaseIds: [] }))
+      vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(false)
+      await prefillSuggestion()
+
+      expect(popup.confirm).toHaveBeenCalledOnce()
+      expect(dock().items[0].editing).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('from selection')
+    })
+
+    it('keeps a handoff behind an empty queue edit when editing a withdrawn message', async () => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      act(() => mocks.surfaceProps?.onTextChange(''))
+      act(() => handOffAgentDraft('session-1', { text: 'from selection', tokens: [], files: [], knowledgeBaseIds: [] }))
+
+      await act(async () => {
+        await EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
+          topicId: 'agent-session:session-1',
+          messageId: 'unsent-1',
+          parts: [{ type: 'text', text: 'withdrawn' }],
+          send: false
+        })
+      })
+
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('from selection')
+      expect(toast.warning).toHaveBeenCalledWith('agent.unsent_message.input_not_empty')
+      expect(dock().items[0].editing).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      await act(async () => dock().onRemove(originals[0].id))
+      expect(mocks.surfaceProps?.text).toBe('from selection')
+    })
+
+    it.each(['idle', 'rejected'])('keeps a confirmed prefill after releasing a queued edit (%s)', async (mode) => {
+      const { originals, edit, dock } = await setup(['queued'])
+      await edit(originals[0].id)
+      expect(mocks.surfaceProps?.text).toBe('queued')
+      const enqueue = Promise.withResolvers<never>()
+      let pending: Promise<void> | void
+      if (mode === 'rejected') {
+        mocks.ipcApiRequest.mockReturnValueOnce(enqueue.promise)
+        await act(async () => {
+          pending = mocks.surfaceProps?.onSendDraft({ text: 'revised', tokens: [] })
+        })
+      }
+      await prefillSuggestion()
+      if (mode === 'rejected') {
+        await act(async () => {
+          enqueue.reject(new Error('enqueue rejected'))
+          await pending
+        })
+      }
+      expect(mocks.surfaceProps?.text).toBe('suggestion')
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('suggestion')
+      expect(dock().items).toEqual(originals)
+    })
 
     it('rebuilds live controls without reviving removed Fast mode', async () => {
       mocks.modelResult = { ...model, supportsFastMode: true }
@@ -7260,7 +8349,7 @@ describe('AgentComposer', () => {
             sendMessage={mocks.sendMessage}
             stop={mocks.stop}
             isStreaming={false}
-            messages={[completedReply]}
+            promptSuggestionMessages={[completedReply]}
             resolvedAgent={{
               ...createControlledAgent(),
               id: 'agent-codex',
@@ -7298,14 +8387,14 @@ describe('AgentComposer', () => {
           }
           return undefined
         })
-        const { rerender } = render(
+        const composer = () => (
           <AgentComposer
             agentId="agent-grok"
             sessionId="session-grok"
             sendMessage={mocks.sendMessage}
             stop={mocks.stop}
             isStreaming={false}
-            messages={[completedReply]}
+            promptSuggestionMessages={[completedReply]}
             resolvedAgent={{
               ...createControlledAgent(),
               id: 'agent-grok',
@@ -7315,13 +8404,23 @@ describe('AgentComposer', () => {
             resolvedModel={undefined}
           />
         )
+        const { rerender } = render(composer())
         await waitFor(() =>
           expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
             'ai.agent.session.predict_prompt',
             expect.objectContaining({ sessionId: 'session-grok', replyId: 'reply-1', localModelId: 'grok-4' })
           )
         )
+        // The shared test double for useCache stores writes without subscribing the component.
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests'))
+        act(() => mocks.surfaceProps?.onTextChange('x'))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests')
+        expect(
+          mocks.ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.predict_prompt')
+        ).toHaveLength(1)
 
         MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-grok', {
           generation: 'gen-1',
@@ -7330,23 +8429,7 @@ describe('AgentComposer', () => {
           promptSuggestion: { source: 'unavailable', reason: 'No predictPrompt' },
           durableFollowUp: false
         })
-        rerender(
-          <AgentComposer
-            agentId="agent-grok"
-            sessionId="session-grok"
-            sendMessage={mocks.sendMessage}
-            stop={mocks.stop}
-            isStreaming={false}
-            messages={[completedReply]}
-            resolvedAgent={{
-              ...createControlledAgent(),
-              id: 'agent-grok',
-              type: 'local',
-              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
-            }}
-            resolvedModel={undefined}
-          />
-        )
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(''))
       } finally {
         mocks.promptSuggestionsEnabled = false
@@ -7354,7 +8437,7 @@ describe('AgentComposer', () => {
     })
   })
 
-  it('keeps the model selector in sendAccessory with externalContextControls and forwards model + reasoning effort', async () => {
+  it('keeps the model selector in sendAccessory with externalContextControls and forwards only the selected model', async () => {
     const user = userEvent.setup()
     const onModelSelect = vi.fn()
     render(
@@ -7380,11 +8463,11 @@ describe('AgentComposer', () => {
     expect(within(sendAccessory).getByTestId('agent-model-selector')).toBeInTheDocument()
     expect(within(sendAccessory).getByTitle(/^Claude Sonnet 4.5 \|/)).toBeInTheDocument()
 
-    await user.click(within(sendAccessory).getByText('select reasoning model with high effort'))
-    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }), 'high')
+    await user.click(within(sendAccessory).getByText('select reasoning model'))
+    expect(onModelSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'anthropic::claude-reasoning' }))
   })
 
-  it('skips delayed agent reasoning update from a superseded model switch once a newer effort edit occurs', async () => {
+  it('preserves a newer effort edit while the model switch is pending', async () => {
     let resolveSession!: (value: { id: string }) => void
     mocks.updateSession.mockImplementationOnce(
       () =>
@@ -7405,7 +8488,7 @@ describe('AgentComposer', () => {
     )
 
     const sendAccessory = screen.getByTestId('composer-send-accessory')
-    fireEvent.click(within(sendAccessory).getByText('select reasoning model with high effort'))
+    fireEvent.click(within(sendAccessory).getByText('select reasoning model'))
 
     await waitFor(() =>
       expect(mocks.updateSession).toHaveBeenCalledWith(
@@ -7429,7 +8512,271 @@ describe('AgentComposer', () => {
       resolveSession({ id: 'session-1' })
     })
 
-    // The superseded model switch's delayed updateAgent({ reasoning_effort: 'high' }) must not run.
     expect(mocks.updateAgent).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears selected knowledge bases when profile prefill replaces an ordinary Agent draft', async () => {
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-1',
+          {
+            text: 'old agent draft',
+            tokens: [knowledgeBaseToken(knowledgeBaseOne)],
+            files: [],
+            knowledgeBaseIds: [knowledgeBaseOne.id],
+            workspaceKey: '',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    await waitFor(() => expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne]))
+
+    vi.mocked(popup.confirm).mockClear().mockResolvedValueOnce(true)
+    await act(async () => {
+      await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+        topicId: 'agent-session:session-1',
+        text: 'prefilled agent prompt'
+      })
+    })
+
+    expect(mocks.surfaceProps?.text).toBe('prefilled agent prompt')
+    expect(mocks.selectedKnowledgeBases).toEqual([])
+    expect(cacheService.get('agent.composer_draft.session_session-1')).toMatchObject({
+      text: 'prefilled agent prompt',
+      tokens: [],
+      knowledgeBaseIds: []
+    })
+  })
+
+  it('does not duplicate knowledge base tokens or peer IME text on workspace provisioning rollback', async () => {
+    mocks.knowledgeBases = [knowledgeBaseOne]
+    const kbPrompt = 'KB1_PROMPT'
+    const kbTok = { ...knowledgeBaseToken(knowledgeBaseOne), promptText: kbPrompt, textOffset: 0, index: 0 }
+
+    // Case A: Untouched after optimistic clear where runtime re-materializes the retained KB chip.
+    const acceptanceA = createDeferred<boolean>()
+    mocks.sendMessage.mockImplementationOnce(() => acceptanceA.promise)
+    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+      pluginId: 'example',
+      provisionerId: 'example',
+      labelKey: 'label',
+      options: {}
+    })
+    try {
+      const view = render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      act(() => {
+        mocks.setSelectedKnowledgeBases([knowledgeBaseOne])
+        mocks.surfaceProps?.onDraftChange?.({ text: `${kbPrompt} first`, tokens: [kbTok] })
+      })
+
+      let submitted!: Promise<void>
+      act(() => {
+        submitted = mocks.surfaceProps!.onSendDraft({ text: `${kbPrompt} first`, tokens: [kbTok] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+
+      // Simulate ComposerSurfaceRuntime re-inserting the retained KB chip into the cleared editor.
+      act(() => {
+        mocks.surfaceProps?.onDraftChange?.({ text: kbPrompt, tokens: [kbTok] })
+      })
+
+      await act(async () => {
+        acceptanceA.resolve(false)
+        await submitted
+      })
+
+      expect(mocks.surfaceProps?.text).toBe(`${kbPrompt} first`)
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.tokens).toHaveLength(1)
+
+      // Case B: User types new text alongside the retained KB chip during provisioning failure.
+      const acceptanceB = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptanceB.promise)
+      let submittedB!: Promise<void>
+      act(() => {
+        submittedB = mocks.surfaceProps!.onSendDraft({ text: `${kbPrompt} first`, tokens: [kbTok] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(2))
+      act(() => {
+        mocks.surfaceProps?.onDraftChange?.({ text: `${kbPrompt} new edits`, tokens: [kbTok] })
+      })
+      await act(async () => {
+        acceptanceB.resolve(false)
+        await submittedB
+      })
+
+      expect(mocks.surfaceProps?.text).toBe(`${kbPrompt} new edits\nfirst`)
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.tokens).toHaveLength(1)
+
+      // Case C: Peer tab IME-composing defers optimistic clear and commits newer text; failure must not duplicate.
+      const acceptanceC = createDeferred<boolean>()
+      mocks.sendMessage.mockImplementationOnce(() => acceptanceC.promise)
+      act(() => {
+        mocks.setSelectedKnowledgeBases([])
+        mocks.surfaceProps?.onDraftChange?.({ text: 'orig', tokens: [] })
+      })
+      const endPeerComposition = composerDraftService.beginComposition('agent.composer_draft.session_session-1')
+      let submittedC!: Promise<void>
+      act(() => {
+        submittedC = mocks.surfaceProps!.onSendDraft({ text: 'orig', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(3))
+      act(() => {
+        composerDraftService.write('agent.composer_draft.session_session-1', {
+          text: 'orig peer',
+          tokens: [],
+          files: [],
+          knowledgeBaseIds: [],
+          workspaceKey: '',
+          agentId: 'agent-1'
+        })
+        endPeerComposition()
+      })
+      await act(async () => {
+        acceptanceC.resolve(false)
+        await submittedC
+      })
+      expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('orig peer')
+      view.unmount()
+    } finally {
+      agentWorkspaceProvisioningService.reset()
+    }
+  })
+
+  it('reveals ordinary draft and preserves typing when a non-editing launch is queued while streaming', async () => {
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_feedback-session',
+          {
+            text: 'existing ordinary draft',
+            tokens: [],
+            files: [],
+            knowledgeBaseIds: [],
+            workspaceKey: '',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+    const initialDraft = { text: 'Launch instruction', tokens: [] }
+    const onSent = vi.fn()
+    const Harness = () => {
+      const [queuedItemId, setQueuedItemId] = useState<string | undefined>()
+      const [sent, setSent] = useState(false)
+      return (
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="feedback-session"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={!sent}
+          launchOptions={
+            !sent
+              ? {
+                  initialDraft,
+                  queuedItemId,
+                  onQueued: setQueuedItemId,
+                  onSent: () => {
+                    onSent()
+                    setSent(true)
+                  }
+                }
+              : undefined
+          }
+        />
+      )
+    }
+
+    render(<Harness />)
+    expect(mocks.surfaceProps?.text).toBe('Launch instruction')
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'Launch instruction', tokens: [] })
+    })
+
+    // Ordinary draft is revealed immediately after queuing the launch.
+    expect(mocks.surfaceProps?.text).toBe('existing ordinary draft')
+
+    // User types while launch is still queued; typing must persist and survive drain/onSent.
+    act(() => {
+      mocks.surfaceProps?.onTextChange('existing ordinary draft + follow-up typing')
+    })
+    expect(cacheService.get('agent.composer_draft.session_feedback-session')?.text).toBe(
+      'existing ordinary draft + follow-up typing'
+    )
+
+    await act(async () => {
+      await followupQueue.drain('agent-session:feedback-session')
+    })
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1))
+    expect(mocks.surfaceProps?.text).toBe('existing ordinary draft + follow-up typing')
+  })
+
+  it('exits input history when editing a recalled entry inside a queued edit after a peer ordinary update', async () => {
+    seedInputHistory(['history entry'])
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued row', tokens: [] })
+    })
+    const dock = getQueueDock()
+    await act(async () => {
+      await dock.props.onEdit(dock.props.items[0].id)
+    })
+    expect(mocks.surfaceProps?.text).toBe('queued row')
+
+    act(() => {
+      composerDraftService.write('agent.composer_draft.session_session-1', {
+        text: 'peer ordinary draft',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        workspaceKey: '',
+        agentId: 'agent-1'
+      })
+    })
+
+    act(() => {
+      mocks.surfaceProps?.onInputHistoryNavigate?.('up')
+    })
+    expect(mocks.surfaceProps?.text).toBe('history entry')
+
+    act(() => {
+      mocks.surfaceProps?.onTextChange('history entry edited')
+    })
+    let navigated = true
+    act(() => {
+      navigated = mocks.surfaceProps?.onInputHistoryNavigate?.('down') ?? false
+    })
+    expect(navigated).toBe(false)
+    expect(mocks.surfaceProps?.text).toBe('history entry edited')
   })
 })

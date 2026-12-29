@@ -8,10 +8,10 @@ vi.mock('react-i18next', () => ({
 import { SkillSourceBadge } from '../SkillSourceBadge'
 
 describe('SkillSourceBadge', () => {
-  it('derives the registry label from an exact marketplace Skill URL', () => {
+  it('renders only the localized marketplace category label without registry hostnames', () => {
     render(<SkillSourceBadge source="marketplace" sourceUrl="https://skills.sh/owner/repo/writer" />)
 
-    expect(screen.getByText('settings.skills.source.marketplace · skills.sh')).toBeInTheDocument()
+    expect(screen.getByText('settings.skills.source.marketplace')).toBeInTheDocument()
   })
 
   it('does not guess a registry from a repository-root legacy URL', () => {

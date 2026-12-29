@@ -22,17 +22,19 @@ import {
   type Tx
 } from '@earendil-works/pi-durable'
 
+import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+
+import { decodeEntry } from './core/entryCodec'
 import {
   callKeyOf,
-  decodeEntry,
   type ConversationFacts,
+  type GoalOwner,
   type HistoryEntry,
   type PlanState,
   type SubagentOrigin,
   type UsageFact
-} from '@cherrystudio/agent-behavior'
-import type { GoalOwner } from '@cherrystudio/agent-behavior'
-import { runtimeId, type JsonValue, type ThreadId } from '@cherrystudio/agent-runtime'
+} from './core/facts'
+import { roundOf } from './core/goal/goalHistory'
 
 export const threadId = (id: ConversationId): ThreadId => runtimeId(String(id))
 
@@ -100,6 +102,19 @@ export function taskRun(task: Task): TaskId {
   return (task.input as GenerationInput).runId ?? task.id
 }
 
+const HISTORY_DETAIL_TOOLS = new Set([
+  'AskUserQuestion',
+  'update_goal',
+  'subagent',
+  'subagent_fork',
+  'message_subagent',
+  'stop_subagent'
+])
+
+function projectHistoryToolDetails(toolName: string, details: JsonValue | undefined): JsonValue | undefined {
+  return HISTORY_DETAIL_TOOLS.has(toolName) ? details : undefined
+}
+
 /**
  * One conversation's lineage history and what behavior reads from it, folded one record at a time. Entries fold in ID
  * order and tasks in ID order per conversation; a row at or below what was already folded is ignored. Tasks may
@@ -139,6 +154,16 @@ export class HistoryFold {
 
   constructor(readonly owner: ConversationId) {
     this.newestTasks.set(owner, undefined)
+  }
+
+  get currentGoalRound() {
+    const input = this.history[this.turn]
+    return input && roundOf(input)
+  }
+
+  get currentShellTaskNotification() {
+    const input = this.history[this.turn]
+    return input?.kind === 'marker' && input.marker.type === 'shell-task-notification' ? input.marker : undefined
   }
 
   /** Run IDs by run number; a number reserved past the runs before it leaves gaps. */
@@ -251,6 +276,7 @@ export class HistoryFold {
           if (entry.byTaskId === undefined)
             this.#fallbacks.set(message.toolCallId, [...(this.#fallbacks.get(message.toolCallId) ?? []), at])
           const blocked = blockedReason(entry)
+          const details = projectHistoryToolDetails(message.toolName, message.details)
           this.#push({
             kind: 'tool-result',
             id,
@@ -259,7 +285,7 @@ export class HistoryFold {
             tool: message.toolName,
             text,
             isError: message.isError,
-            details: message.details,
+            ...(details !== undefined && { details }),
             ...(blocked === undefined ? {} : { blocked })
           })
         }
@@ -402,16 +428,39 @@ export class DurableFolds {
   }
 }
 
+type ReadDocument = <T extends JsonObject>(token: ConversationDocToken<T>, id: ConversationId) => Promise<T | Draft<T>>
+
+export async function readLive(fold: HistoryFold, readDocument: ReadDocument): Promise<ConversationFacts['live']> {
+  const id = fold.owner
+  const live = await readDocument(LiveDoc, id)
+  const inbox = await readDocument(InboxDoc, id)
+  const outcome = fold.generation?.state.outcome
+  return {
+    idle: !live.run && inbox.items.length === 0,
+    leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,
+    queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
+    ...(!live.run && outcome
+      ? {
+          runEnd: {
+            outcome:
+              outcome.status === 'aborted'
+                ? ('aborted' as const)
+                : outcome.status === 'completed'
+                  ? ('completed' as const)
+                  : ('error' as const)
+          }
+        }
+      : {})
+  }
+}
+
 export async function readFacts(
   tx: Tx,
   folds: DurableFolds,
   id: ConversationId,
   abandoned: ReadonlySet<TaskId> = new Set(),
   at?: EntryId,
-  readDocument: <T extends JsonObject>(token: ConversationDocToken<T>, id: ConversationId) => Promise<T | Draft<T>> = (
-    token,
-    id
-  ) => tx.doc(token, id)
+  readDocument: ReadDocument = (token, id) => tx.doc(token, id)
 ): Promise<ConversationFacts> {
   const fold = await folds.advance(tx, id)
   const end = at === undefined ? fold.history.length : (fold.ends.findLast((item) => item.entry <= at)?.end ?? 0)
@@ -424,8 +473,6 @@ export async function readFacts(
       record: { type: 'summary-usage', value: { ...value.owner, usage: { ...value.usage } } }
     })
   }
-  const live = await readDocument(LiveDoc, id)
-  const inbox = await readDocument(InboxDoc, id)
   const record = (await tx.conversation(id))!
   const origin = fold.origins.findLast((item) => item.at < end)?.value
   const children = new Map<
@@ -459,7 +506,6 @@ export async function readFacts(
     const input = task.input as { key?: string }
     if (task.abortReason !== 'restart' && !abandoned.has(task.id) && input.key) keysSeen.add(input.key)
   }
-  const outcome = fold.generation?.state.outcome
   return {
     thread: threadId(id),
     lineage:
@@ -469,23 +515,6 @@ export async function readFacts(
     history,
     children,
     keysSeen,
-    live: {
-      idle: !live.run && inbox.items.length === 0,
-      leftoverInputs: live.run ? 0 : inbox.items.filter((item) => item.mode !== 'write').length,
-      queuedUserInput: inbox.items.some((item) => item.mode !== 'write' && !item.entry),
-      hostCallInFlight: false,
-      ...(!live.run && outcome
-        ? {
-            runEnd: {
-              outcome:
-                outcome.status === 'aborted'
-                  ? ('aborted' as const)
-                  : outcome.status === 'completed'
-                    ? ('completed' as const)
-                    : ('error' as const)
-            }
-          }
-        : {})
-    }
+    live: await readLive(fold, readDocument)
   }
 }

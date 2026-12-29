@@ -43,6 +43,7 @@ staged ──gate passed──▶ promoting ──▶ completed (work promoted, 
 | `restore-staging/` tree content (`feature.backup.restore.staging`) | BackupService |
 | Terminal-journal deletion (after the stranded-DB check) | Preboot gate shell |
 | Quarantined corrupt journals (`restore-journal.json.corrupt-<epoch>`) GC | BackupService (kept for forensics, alongside terminal journals) |
+| Quarantined staging roots (`restore-staging.corrupt-<epoch>`) | Promotion gate (on a corrupt journal the staging root is renamed beside `restore-staging/`, never removed, so an undo aside parked inside survives — if the rename fails the root is left in place); no GC yet — kept for manual recovery until a full data reset wipes it |
 | Undo-aside retention/GC | BackupService |
 
 ## Writer requirements (staging side)

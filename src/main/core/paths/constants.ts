@@ -39,38 +39,7 @@ export const CHERRY_HOME = DEV_PROFILE_ROOT
   : path.join(os.homedir(), CHERRY_HOME_DIRNAME)
 export const BOOT_CONFIG_PATH = path.join(CHERRY_HOME, 'boot-config.json')
 
-const DEFAULT_DEV_USER_DATA_SUFFIX = 'Dev'
-
-// The suffix is concatenated into directory names, so it must stay a single
-// path component: separators, drive colons, and control/Windows-forbidden
-// characters could normalize the dev directories back onto the packaged ones
-// (e.g. `/../CherryStudio`). Trailing dots are rejected separately — Windows
-// strips them, aliasing `CherryStudio.` (from suffix `.`) onto the packaged
-// `CherryStudio` directory. Anything a filesystem accepts inside a single
-// component — spaces, non-ASCII — stays valid.
-const FORBIDDEN_DEV_USER_DATA_SUFFIX = /[\\/:*?"<>|]|\p{Cc}/u
-
-/**
- * Dev-instance directory suffix (`CherryStudio` → `CherryStudioDev`),
- * overridable via CS_DEV_USER_DATA_SUFFIX.
- *
- * Blank values fall back to the default; a value that is not a single path
- * component aborts startup instead, because falling back would silently merge
- * a profile meant to be isolated into the shared `Dev` one. Throwing is also
- * the only way to report this: @logger is unavailable here, since
- * LoggerService consumes LOGS_DIR from this file.
- */
-function resolveDevUserDataSuffix(): string {
-  const configured = process.env.CS_DEV_USER_DATA_SUFFIX?.trim()
-  if (!configured) return DEFAULT_DEV_USER_DATA_SUFFIX
-  if (FORBIDDEN_DEV_USER_DATA_SUFFIX.test(configured) || configured.endsWith('.')) {
-    throw new Error(
-      `CS_DEV_USER_DATA_SUFFIX ${JSON.stringify(configured)} must be a single path component ` +
-        '(no path separator, drive colon, Windows-reserved character or trailing dot).'
-    )
-  }
-  return configured
-}
+const DEV_USER_DATA_SUFFIX = 'Dev'
 
 /**
  * Dev-instance userData directory (`…/CherryStudio` → `…/CherryStudioDev`).
@@ -80,7 +49,7 @@ function resolveDevUserDataSuffix(): string {
  */
 export function resolveDevUserDataPath(): string {
   if (DEV_PROFILE_ROOT) return path.join(DEV_PROFILE_ROOT, 'userData')
-  return app.getPath('userData') + resolveDevUserDataSuffix()
+  return app.getPath('userData') + DEV_USER_DATA_SUFFIX
 }
 
 // Divert dev logs BEFORE the app.getPath('logs') call below caches Electron's
@@ -93,7 +62,7 @@ if (!app.isPackaged) {
     DEV_PROFILE_ROOT
       ? path.join(DEV_PROFILE_ROOT, 'logs')
       : process.platform === 'darwin'
-        ? app.getPath('logs') + resolveDevUserDataSuffix()
+        ? app.getPath('logs') + DEV_USER_DATA_SUFFIX
         : path.join(resolveDevUserDataPath(), 'logs')
   )
 }

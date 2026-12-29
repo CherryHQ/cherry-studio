@@ -18,7 +18,9 @@
  * - data-compaction-anchor (timeline anchor for completed runtime compaction)
  * - data-agent-task-event (Claude Agent SDK task lifecycle event)
  * - data-knowledge-scope (knowledge bases available to this user turn)
+ * - data-handoff (context handoff divider on the triggering user message)
  * - data-clear (context boundary marker)
+ * - data-scheduled-run-report (scheduled task run report delivered for relay & collapsed UI disclosure)
  * - data-code (code blocks)
  * - data-retry (transient model-retry/fallback status; shown live, never persisted)
  */
@@ -32,12 +34,15 @@ import {
   ToolApprovalPromptSchema,
   type ToolApprovalPrompt
 } from '@cherrystudio/agent-runtime/tools'
+import { AgentSessionScheduledRunSchema } from '@shared/ai/agentSessionDelivery'
 import type { CompactionAnchorData } from '@shared/ai/compaction'
 import type { LocalAgentPlan } from '@shared/ai/localAgent'
+import type { MessagePhase } from '@shared/ai/messagePhase'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType, FileTypeSchema } from '@shared/types/file'
 
 import type { SerializedError } from '../../types/error'
-import type { CherryMessagePart } from './message'
+import { AgentTypeSchema } from '../api/schemas/agents'
+import { type CherryMessagePart, MessageSnapshotSchema } from './message'
 
 // ============================================================================
 // Custom DataUIPart data shapes
@@ -107,6 +112,34 @@ export interface KnowledgeScopePartData {
   baseIds: string[]
 }
 
+/** Handoff strategy recorded when switching agents within a session. */
+export const ContextHandoffModeSchema = z.enum(['full', 'delta', 'native_reuse'])
+export type ContextHandoffMode = z.infer<typeof ContextHandoffModeSchema>
+
+/** Minimal agent identity snapshot carried in transition previews and handoff markers. */
+export const ContextHandoffAgentSchema = MessageSnapshotSchema.pick({
+  id: true,
+  name: true,
+  emoji: true,
+  avatarFileId: true
+}).extend({
+  type: AgentTypeSchema.optional()
+})
+export type ContextHandoffAgent = z.infer<typeof ContextHandoffAgentSchema>
+
+/** Source agent identity snapshot (allows fallback display entries when the original agent row is gone). */
+export const ContextHandoffFromAgentSchema = ContextHandoffAgentSchema.partial({ id: true })
+export type ContextHandoffFromAgent = z.infer<typeof ContextHandoffFromAgentSchema>
+
+/** Context handoff metadata persisted on the triggering user message when switching agents. */
+export const ContextHandoffPartDataSchema = z.strictObject({
+  mode: ContextHandoffModeSchema,
+  fromAgent: ContextHandoffFromAgentSchema,
+  toAgent: ContextHandoffAgentSchema,
+  deltaMessageCount: z.number().int().nonnegative().optional()
+})
+export type ContextHandoffPartData = z.infer<typeof ContextHandoffPartDataSchema>
+
 /** Context boundary marker. Hidden from both the transcript and the model. */
 export type ClearPartData = Record<string, never>
 
@@ -118,6 +151,12 @@ export interface CodePartData {
   content: string
   language: string
 }
+
+/** Scheduled task run report delivered into a conversation for relay and collapsed UI inspection. */
+export const ScheduledRunReportPartDataSchema = AgentSessionScheduledRunSchema.extend({
+  report: z.string().min(1)
+})
+export type ScheduledRunReportPartData = z.infer<typeof ScheduledRunReportPartDataSchema>
 
 /**
  * Model retry/fallback status. Transient: emitted live while a chat model call
@@ -132,7 +171,11 @@ export const RetryPartDataSchema = z.discriminatedUnion('state', [
     /** 1-based number of the upcoming attempt, including the original call. */
     attempt: z.number(),
     /** Short human reason, e.g. http 429: rate limit exceeded. */
-    reason: z.string()
+    reason: z.string(),
+    /** Epoch ms when the retry backoff window began. */
+    retryFrom: z.number().optional(),
+    /** Epoch ms when the upcoming retry attempt is scheduled. */
+    retryAt: z.number().optional()
   }),
   z.object({ state: z.literal('settled') })
 ])
@@ -146,7 +189,20 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  * All custom DataUIPart types for Cherry Studio.
  * Used with `useChat({ dataPartSchemas })` to enable type-safe custom parts.
  */
+export type PromptProgressPartData = { percent: number; etaMs: number } | null
+
+export type RuntimeStatusPhase = 'launching' | 'handshaking' | 'resuming' | 'rebuilding' | 'creating' | 'configuring'
+
+export type RuntimeStatusPartData = {
+  phase: RuntimeStatusPhase
+  startedAt: number
+  agentName?: string
+  restoreMode?: 'resume' | 'load'
+} | null
+
 export type CherryDataPartTypes = {
+  'prompt-progress': PromptProgressPartData
+  'runtime-status': RuntimeStatusPartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -158,6 +214,8 @@ export type CherryDataPartTypes = {
   'agent-task-event': AgentTaskEventPartData
   'agent-session-fork': { sourceSessionId: string }
   'knowledge-scope': KnowledgeScopePartData
+  handoff: ContextHandoffPartData
+  'scheduled-run-report': ScheduledRunReportPartData
   clear: ClearPartData
   code: CodePartData
   retry: RetryPartData
@@ -187,6 +245,8 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Normalized assistant text phase when explicitly classified by a runtime. */
+  phase?: MessagePhase
 }
 
 /** Cherry metadata on a ReasoningUIPart. */
@@ -319,6 +379,7 @@ export const ComposerMessageTokenKindSchema = z.enum([
   'knowledge',
   'reference',
   'quote',
+  'reply',
   'webviewAnnotation'
 ])
 
@@ -428,9 +489,133 @@ function schemaForPartType(type: string): z.ZodTypeAny | null {
 }
 
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
-const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+const CONTEXT_HANDOFF_PART_TYPE = 'data-handoff'
+export const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+export const SCHEDULED_RUN_REPORT_PART_TYPE = 'data-scheduled-run-report' as const
+
+export type ContextHandoffPart = Extract<CherryMessagePart, { type: typeof CONTEXT_HANDOFF_PART_TYPE }>
+
+/** Create a validated `data-handoff` DataUIPart for a user message. */
+export function createContextHandoffPart(data: ContextHandoffPartData): ContextHandoffPart {
+  return {
+    type: CONTEXT_HANDOFF_PART_TYPE,
+    data: ContextHandoffPartDataSchema.parse(data)
+  }
+}
+
+/** Read and validate the `data-handoff` DataUIPart from a message's parts, if present. */
+export function getContextHandoffPart(parts: readonly CherryMessagePart[] | undefined): ContextHandoffPart | undefined {
+  if (!parts) return undefined
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]
+    if (part.type !== CONTEXT_HANDOFF_PART_TYPE || !('data' in part)) continue
+    const result = ContextHandoffPartDataSchema.safeParse(part.data)
+    if (result.success) return { ...part, data: result.data }
+  }
+  return undefined
+}
+
+/** Remove all `data-handoff` parts while preserving every other part in order. */
+export function stripContextHandoffPart<T extends { type: string }>(parts: readonly T[]): T[] {
+  return parts.filter((part) => part.type !== CONTEXT_HANDOFF_PART_TYPE)
+}
+
+/** Remove persisted provenance markers that are not part of an editable draft. */
+export function stripEditDraftMetadata<T extends { type: string }>(parts: readonly T[]): T[] {
+  return parts.filter((part) => part.type !== 'data-agent-session-fork')
+}
 
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
+export type ScheduledRunReportPart = Extract<CherryMessagePart, { type: typeof SCHEDULED_RUN_REPORT_PART_TYPE }>
+
+/** Create the hidden DataUIPart that carries a scheduled task run's report and snapshot. */
+export function createScheduledRunReportPart(data: ScheduledRunReportPartData): ScheduledRunReportPart {
+  return {
+    type: SCHEDULED_RUN_REPORT_PART_TYPE,
+    data
+  }
+}
+
+/** Type guard for a scheduled task run report part. */
+export function isScheduledRunReportPart(part: CherryMessagePart): part is ScheduledRunReportPart {
+  return part.type === SCHEDULED_RUN_REPORT_PART_TYPE
+}
+
+/** Read the first scheduled task run report part from a message's parts, if valid. */
+export function getScheduledRunReportPart(
+  parts: readonly CherryMessagePart[] | undefined
+): ScheduledRunReportPart | undefined {
+  for (const part of parts ?? []) {
+    if (part.type !== SCHEDULED_RUN_REPORT_PART_TYPE || !('data' in part)) continue
+    if (ScheduledRunReportPartDataSchema.safeParse(part.data).success) return part
+  }
+  return undefined
+}
+
+type StaticMessagePartType = Exclude<CherryMessagePart['type'], `tool-${string}`>
+
+/**
+ * Exhaustive hidden-from-body classification for every non-tool `CherryMessagePart`.
+ * Adding, renaming, or removing a part type fails typecheck until classified here.
+ */
+const STATIC_PART_HIDDEN = {
+  text: false,
+  reasoning: false,
+  file: false,
+  'dynamic-tool': false,
+  'step-start': true,
+  'source-url': true,
+  'source-document': true,
+  'data-agent-plan': false,
+  'data-imported-status': false,
+  'data-error': false,
+  'data-translation': false,
+  'data-video': false,
+  'data-compact': false,
+  'data-compaction-anchor': false,
+  'data-conversation-reset': false,
+  'data-agent-task-event': true,
+  'data-agent-session-fork': false,
+  'data-knowledge-scope': true,
+  'data-scheduled-run-report': true,
+  'data-handoff': true,
+  'data-clear': true,
+  'data-code': false,
+  'data-retry': false,
+  'data-prompt-progress': true,
+  'data-runtime-status': true
+} as const satisfies Record<StaticMessagePartType, boolean>
+
+// Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.
+const LEGACY_HIDDEN_PART_TYPE = 'data-citation'
+
+/** Whether a part type is hidden from generic body rendering by static type classification. */
+export function isStaticHiddenPart(part: CherryMessagePart): boolean {
+  if (part.type.startsWith('tool-')) return false
+  if ((part.type as string) === LEGACY_HIDDEN_PART_TYPE) return true
+  return STATIC_PART_HIDDEN[part.type as StaticMessagePartType] ?? false
+}
+
+/** Whether a part renders as a standalone timeline marker row. */
+export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
+  switch (part.type) {
+    case 'data-compaction-anchor':
+      return part.data.phase !== 'in-loop'
+    case SCHEDULED_RUN_REPORT_PART_TYPE:
+      return true
+    default:
+      return false
+  }
+}
+
+/** True when a message carries only hidden metadata/marker parts and no user-facing content to export. */
+export function isNonExportablePartsOnly(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return (
+    parts !== undefined &&
+    parts.length > 0 &&
+    parts.every((part) => isStaticHiddenPart(part) || isTimelineMarkerPart(part))
+  )
+}
 
 /** Create the hidden DataUIPart that marks a model-context boundary. */
 export function createClearContextPart(): ClearContextPart {
@@ -529,8 +714,7 @@ export function readCherryMeta<P extends CherryMessagePart>(part: P): CherryMeta
   const schema = schemaForPartType(part.type)
   if (!schema) return undefined
   const result = schema.safeParse(raw)
-  if (!result.success) return undefined
-  return result.data as CherryMetaForPartType<P['type']>
+  return result.success ? (result.data as CherryMetaForPartType<P['type']>) : undefined
 }
 
 /**

@@ -25,10 +25,16 @@ export function buildAnnotation(
     case 'arrow':
       return { type: 'arrow', color, strokeWidth, start, end }
     case 'brush':
+    case 'mosaic': {
       // Copied: the caller keeps pushing into the live array after this returns.
-      return { type: 'brush', color, strokeWidth, points: [...points] }
-    case 'mosaic':
-      return { type: 'mosaic', strokeWidth, points: [...points] }
+      const path = [...points]
+      // A pointerup can land beyond the last pointermove. A stationary tap stays a single point.
+      const last = path.at(-1)
+      if (last && (last.x !== end.x || last.y !== end.y)) path.push(end)
+      return tool === 'brush'
+        ? { type: tool, color, strokeWidth, points: path }
+        : { type: tool, strokeWidth, points: path }
+    }
     case 'text':
       // Text comes from the floating textarea, not from pointer drags.
       return null

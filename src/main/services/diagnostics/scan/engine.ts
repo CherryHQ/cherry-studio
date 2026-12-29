@@ -1,4 +1,5 @@
 import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { DiagnosticTimeRange } from '../types'
 import { SCAN_RULES } from './rules/registry'
@@ -33,10 +34,14 @@ function matches(rule: ScanRule, record: LogRecord, text: string): boolean {
   return true
 }
 
+function truncateExcerpt(text: string, max: number): string {
+  return text.slice(0, clampSurrogateBoundary(text, max))
+}
+
 function toEvidence(record: LogRecord): FindingEvidence {
   const stackFirstLine = record.stack?.split('\n', 1)[0]
   const safeExcerpt = (text: string, limit: number): string =>
-    redactSecretTokens(redactSecretText(text)).slice(0, limit)
+    truncateExcerpt(redactSecretTokens(redactSecretText(text)), limit)
   const excerpt = [
     safeExcerpt(record.message, EXCERPT_MESSAGE_CHARS),
     stackFirstLine && safeExcerpt(stackFirstLine, EXCERPT_STACK_CHARS)

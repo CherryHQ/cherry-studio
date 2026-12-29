@@ -510,8 +510,9 @@ const codexAdapter: CliConfigAdapter = {
   }
 }
 
-function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo'): CliConfigAdapter {
-  const target: CliConfigTarget = tool === 'kilo' ? 'kilo-config' : 'opencode-config'
+function createOpenCodeAdapter(tool: CodeCli.OPEN_CODE | 'kilo' | 'mimocode'): CliConfigAdapter {
+  const target: CliConfigTarget =
+    tool === 'kilo' ? 'kilo-config' : tool === 'mimocode' ? 'mimocode-config' : 'opencode-config'
   return {
     targets: getCliConfigTargets(tool),
     providerBaseUrls: (provider) =>
@@ -1094,6 +1095,7 @@ export const CLI_CONFIG_ADAPTERS: Record<ModelConfiguredCli, CliConfigAdapter> =
   [CodeCli.OPENAI_CODEX]: codexAdapter,
   [CodeCli.OPEN_CODE]: createOpenCodeAdapter(CodeCli.OPEN_CODE),
   kilo: createOpenCodeAdapter('kilo'),
+  mimocode: createOpenCodeAdapter('mimocode'),
   [CodeCli.GITHUB_COPILOT_CLI]: copilotAdapter,
   'factory-droid': factoryAdapter,
   'mistral-vibe': vibeAdapter,

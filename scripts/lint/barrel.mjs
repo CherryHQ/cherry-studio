@@ -30,7 +30,7 @@ const collectIndexTs = (dir, out = []) => {
   }
   return out
 }
-const RUNTIME_PACKAGES = ['agent-runtime', 'agent-behavior', 'agent-runtime-pi-durable', 'agent-runtime-claude-code']
+const RUNTIME_PACKAGES = ['agent-runtime', 'agent-runtime-pi-durable', 'agent-runtime-claude-code']
 const RUNTIME_SOURCE_DIRS = RUNTIME_PACKAGES.map((name) => path.join(ROOT_DIR, 'packages', name, 'src'))
 const RUNTIME_PACKAGE_ENTRIES = new Set(
   RUNTIME_PACKAGES.flatMap((name) => {

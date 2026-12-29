@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildToolResponseFromPart } from '@renderer/components/chat/messages/tools/toolResponse'
+import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { getScheduledTaskResult, isScheduledTaskResultPart, parseScheduledTaskResult } from '../scheduledTaskResult'
+import {
+  getScheduledTaskResult,
+  isScheduledTaskResultPart,
+  parseScheduledTaskResult
+} from '../../model/scheduledTaskResult'
 
 const TASK_JSON = JSON.stringify({ id: 'task-1', agentId: 'agent-1', name: 'Gold price', status: 'active' }, null, 2)
 const CHERRY_TOOLS_METADATA = { type: 'mcp', name: 'cron', serverName: 'cherry-tools', serverId: 'cherry-tools' }
@@ -24,7 +28,10 @@ describe('parseScheduledTaskResult', () => {
   it.each([
     ['plain text', `Job created:\n${TASK_JSON}`],
     ['an MCP text content list', { content: [{ type: 'text', text: `Job updated:\n${TASK_JSON}` }] }],
-    ['a content string', { content: `Job created:\n${TASK_JSON}` }]
+    ['a content string', { content: `Job created:\n${TASK_JSON}` }],
+    ['a result followed by a note', `Job created:\n${TASK_JSON}\n\nNote: this task is not bound here.`],
+    ['a pause', `Job paused:\n${TASK_JSON}`],
+    ['a resume', `Job resumed:\n${TASK_JSON}`]
   ])('reads the written task from %s', (_label, output) => {
     expect(parseScheduledTaskResult(output)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })
@@ -41,10 +48,20 @@ describe('parseScheduledTaskResult', () => {
 
 describe('scheduled task tool results', () => {
   it('turns a completed cherry-tools cron write into a scheduled task result', () => {
-    const toolResponse = buildToolResponseFromPart(cronPart())
+    const view = projectToolCall(cronPart())
 
     expect(isScheduledTaskResultPart(cronPart())).toBe(true)
-    expect(getScheduledTaskResult(toolResponse!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
+    expect(getScheduledTaskResult(view!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
+  })
+
+  it.each(['pause', 'resume'])('shows the task card after a cron %s', (action) => {
+    const part = cronPart({
+      input: { action, id: 'task-1' },
+      output: { content: `Job ${action}d:\n${TASK_JSON}`, metadata: CHERRY_TOOLS_METADATA }
+    })
+
+    expect(isScheduledTaskResultPart(part)).toBe(true)
+    expect(getScheduledTaskResult(projectToolCall(part)!)).toEqual({ taskId: 'task-1', name: 'Gold price' })
   })
 
   it('keeps a write in the result lane before its deferred output has loaded', () => {
@@ -67,9 +84,9 @@ describe('scheduled task tool results', () => {
       })
     ]
   ])('does not treat %s as a scheduled task card', (_label, part) => {
-    const toolResponse = buildToolResponseFromPart(part)
+    const view = projectToolCall(part)
 
     expect(isScheduledTaskResultPart(part)).toBe(false)
-    expect(toolResponse && getScheduledTaskResult(toolResponse)).toBeFalsy()
+    expect(view && getScheduledTaskResult(view)).toBeFalsy()
   })
 })

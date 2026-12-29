@@ -208,6 +208,18 @@ describe('ProviderList', () => {
     )
   })
 
+  it('shows the local provider when a chat model is installed and hides it after the last removal', () => {
+    useProvidersMock.mockReturnValue({
+      providers: [{ id: 'local-llm', presetProviderId: 'local-llm', name: 'Local Models', isEnabled: true }]
+    })
+    const view = render(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+    view.rerender(<ProviderList hasInstalledLocalModels onSelectProvider={vi.fn()} />)
+    expect(screen.getByText('Local Models')).toBeInTheDocument()
+    view.rerender(<ProviderList onSelectProvider={vi.fn()} />)
+    expect(screen.queryByText('Local Models')).not.toBeInTheDocument()
+  })
+
   it('loads the provider editor only when the user opens it', async () => {
     const user = userEvent.setup()
 
@@ -223,6 +235,20 @@ describe('ProviderList', () => {
     await user.click(screen.getByRole('button', { name: 'close-provider-editor' }))
 
     expect(screen.getByTestId('provider-editor-drawer')).toHaveAttribute('data-open', 'false')
+  })
+
+  it('keeps providers sharing a preset independently selectable in saved order', async () => {
+    const user = userEvent.setup()
+    const onSelectProvider = vi.fn()
+    const first = { ...providers[0], presetProviderId: 'openai' }
+    useProvidersMock.mockReturnValue({ providers: [first, providers[1], { ...first, id: 'second', name: 'OpenAI 2' }] })
+
+    render(<ProviderList selectedProviderId="anthropic" onSelectProvider={onSelectProvider} />)
+
+    const rows = screen.getAllByRole('button', { name: /^(OpenAI( 2)?|Anthropic)$/ })
+    expect(rows.map((row) => row.textContent)).toEqual(['OpenAI', 'Anthropic', 'OpenAI 2'])
+    for (const row of rows) await user.click(row)
+    expect(onSelectProvider.mock.calls).toEqual([['openai'], ['anthropic'], ['second']])
   })
 
   it('filters providers by search text and forwards selection', () => {

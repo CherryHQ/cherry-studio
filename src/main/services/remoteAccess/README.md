@@ -73,8 +73,18 @@ Deviations from the design doc, kept deliberately small:
 - Legacy files retain metadata-only `data` parts. Remote uploads expose revision-bound file content references.
 
 The desktop identity is sealed with `safeStorage`. Without an OS key store (Linux `basic_text`), it is
-stored unencrypted with mode `0600`. An existing identity is never regenerated: a sealed identity whose
-key store disappears is an error, since replacing it would unpair every device.
+stored unencrypted with mode `0600`. A failed read keeps the existing files and grants. Device Connections offers
+retry and, only for missing or invalid key material with protected storage available, a confirmed reset.
+The profile lock and shared identity promise serialize recovery. Linux requires Chromium's
+protected `v11` tag on a non-secret probe before offering a reset, on the replacement
+and on candidates recovered from the reset journal.
+Windows publishes and retires the journal with write-through moves. Other platforms sync
+the containing directory. A retry repeats the publication barrier before revoking grants.
+If retirement fails after rename, retry syncs the directory before removing the temporary
+file and reopening access. Only the published journal authorizes revocation.
+A pending reset must revoke Noise grants and complete a WAL checkpoint before publishing the verified key.
+If a reader blocks the checkpoint, the journal stays in place. Retry checks durability again even
+if no grants remain. Command receipts survive. Phones must add the desktop again after a reset.
 
 SQLite writes stay in their owning data services. Agent execution stays in the
 existing stream manager and runtime. The Relay runtime remains a separate service with no account database dependency.

@@ -1,3 +1,5 @@
+import { isFileMutationToolName } from './tools/cherryToolIdentity'
+
 export type PermissionRiskEffect = 'destructive' | 'network' | 'irreversible'
 
 // Analyze only the executable command text; the human-readable description
@@ -20,7 +22,7 @@ export function getPermissionRiskEffects(toolName: string, args: unknown): Permi
   const gitText = text.replace(GIT_GLOBAL_OPTIONS, 'git ')
   const lowerText = text.toLowerCase()
 
-  if (toolName === 'Write' || toolName === 'Edit' || toolName === 'MultiEdit' || toolName === 'NotebookEdit') {
+  if (isFileMutationToolName(toolName)) {
     effects.add('destructive')
     effects.add('irreversible')
     return [...effects]
