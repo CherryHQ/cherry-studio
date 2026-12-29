@@ -294,6 +294,15 @@ export function createPiInteractionPorts(
     if (presentation === 'unavailable') return undefined
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
     const id = `behavior:${randomUUID()}`
+    const providerMetadata = {
+      cherry: {
+        transport: PI_TRANSPORT,
+        toolName: name,
+        canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
+        ...(parentToolCallId ? { parentToolCallId } : {}),
+        ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
+      }
+    }
     const decision = await new Promise<DispatchDecision>((resolve) => {
       const pending = toolApprovalRegistry.register({
         approvalId: id,
@@ -303,6 +312,7 @@ export function createPiInteractionPorts(
         toolName: name,
         originalInput: args,
         presentation,
+        providerMetadata,
         ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
         signal,
         resolve
@@ -316,15 +326,7 @@ export function createPiInteractionPorts(
             toolName: name,
             input: args,
             presentation,
-            providerMetadata: {
-              cherry: {
-                transport: PI_TRANSPORT,
-                toolName: name,
-                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
-                ...(parentToolCallId ? { parentToolCallId } : {}),
-                ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
-              }
-            }
+            providerMetadata
           }
         })
     })

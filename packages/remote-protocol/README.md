@@ -252,6 +252,40 @@ They must never replace expired upload references inside an already submitted co
 Uploaded file history uses a revision-bound content reference, never a desktop filesystem path.
 Content pages are read under the current Agent grant and checked against the complete digest.
 
+## Cross-session attention and catalog sync
+
+Cross-session attention discovery and incremental catalog sync extend the existing Agent grant
+through `agent.attention.list`, `agent.catalog.sync`, and optional
+`sessionSchema.pendingInteractionCount`. No new `connection.hello` capability flag is added:
+these methods and any future attention/catalog subscriptions are opt-in, and older hosts return
+JSON-RPC `METHOD_NOT_FOUND` for unsupported methods. This v1 extension is strictly pull-based:
+`agentNotificationSchema` remains closed (`agent.events` and `resetRequired`) and hosts emit
+zero unsolicited catalog or attention notifications. Connection-wide push notifications are
+deferred to protocol v2 (#26918).
+
+`agent.attention.list` accepts optional `agentId`, `kinds` (`interaction` and/or `execution`),
+and standard page parameters. It returns `catalogEpoch`, `catalogRevision`, `attentionRevision`,
+and a byte-budgeted page of discriminated `attentionItemSchema` entries: pending
+`interaction` items carry compact `interactionSummarySchema` snapshots directly answerable via
+`agent.interactions.respond` without subscribing to the session (read full input or form via
+`agent.interactions.get` when needed), followed by active foreground `execution` items. Page one
+(when `cursor` is omitted) includes `summary: { pendingInteractionCount, activeExecutionCount }`.
+
+`agent.catalog.sync` accepts optional `catalogEpoch`, `sinceRevision`, and `agentId`, returning
+current revisions, `changed`, affected `domains` (`agents`, `sessions`, `attention`), live
+`pendingInteractionCount` and `activeExecutionCount`, optional `changedSessionIds` (bounded to
+256 IDs), and `truncated`. Unchanged revisions return `changed: false` and empty `domains` in
+O(1) memory lookups; missing or mismatched `catalogEpoch`, invalid `sinceRevision`, or history
+overflow returns `truncated: true` so clients perform a full refresh.
+
+`sessionSchema.pendingInteractionCount` exposes the per-session deduplicated pending approval
+count without bumping `historyRevision` when approval state changes. Approvals with `'message'`
+presentation present in both the live registry and persisted SQLite parts are deduplicated by
+approval ID so each counts and appears once; desktop-only `'application'`-presentation approvals
+are excluded. Because `pendingInteractionCount` is optional and older hosts return JSON-RPC
+`METHOD_NOT_FOUND` for `agent.attention.list` and `agent.catalog.sync`, v1 clients and hosts
+without these methods retain existing per-session flows unchanged.
+
 ## Session lifecycle and organization
 
 Remote Session lifecycle and organization methods reuse the existing Agent grant without adding
