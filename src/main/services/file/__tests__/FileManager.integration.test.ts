@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { BaseService } from '@main/core/lifecycle'
+import * as fileUtils from '@main/utils/file'
 import { type FileEntryId } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -66,7 +67,7 @@ describe('FileManager (integration)', () => {
       if (key === 'feature.files.intakes') {
         return path.join(tmp, 'intakes', filename ?? '')
       }
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
+      return path.join(tmp, key, filename ?? '')
     })
     electronMocks.ipcMain.handle.mockReset()
     electronMocks.ipcMain.removeHandler.mockReset()
@@ -327,26 +328,40 @@ describe('FileManager (integration)', () => {
     }
   )
 
-  it('INT-3g: open allows non-dangerous file types through shell.openPath', async () => {
-    const id = '019606a0-0000-7000-8000-00000000ff37' as FileEntryId
-    const now = Date.now()
-    await dbh.db.insert(fileEntryTable).values({
-      id,
-      origin: 'internal',
-      name: 'doc',
-      ext: 'pdf',
-      size: 1,
-      externalPath: null,
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now
-    })
+  it.each([{ channel: 'file.open' } as const, undefined])(
+    'INT-3g: open preserves path and context %j',
+    async (context) => {
+      const id = '019606a0-0000-7000-8000-00000000ff37' as FileEntryId
+      const now = Date.now()
+      await dbh.db.insert(fileEntryTable).values({
+        id,
+        origin: 'internal',
+        name: 'doc',
+        ext: 'pdf',
+        size: 1,
+        externalPath: null,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now
+      })
 
-    await writeFile(path.join(internalRoot, `${id}.pdf`), 'doc')
+      await writeFile(path.join(internalRoot, `${id}.pdf`), 'doc')
 
-    await fm.open(id)
-    expect(electronMocks.shell.openPath).toHaveBeenCalledWith(path.join(internalRoot, `${id}.pdf`))
-  })
+      mockMainLoggerService.info.mockClear()
+      await fm.open(id, context)
+      expect(electronMocks.shell.openPath).toHaveBeenCalledExactlyOnceWith(path.join(internalRoot, `${id}.pdf`))
+      expect(mockMainLoggerService.info).toHaveBeenCalledExactlyOnceWith('Default-app open handoff completed', {
+        path: path.join(internalRoot, `${id}.pdf`),
+        extension: 'pdf',
+        platform: process.platform,
+        channel: context?.channel ?? 'unknown',
+        targetKind: 'system_default',
+        targetApplication: 'unknown',
+        outcome: 'accepted',
+        durationMs: expect.any(Number)
+      })
+    }
+  )
 
   it('INT-3h: open refuses an entry whose file is gone instead of handing it to the OS', async () => {
     const id = '019606a0-0000-7000-8000-00000000ff38' as FileEntryId
@@ -794,6 +809,7 @@ describe('FileManager (integration)', () => {
   it('INT-8: batchGetDanglingStates returns "unknown" for ids that have no entry', async () => {
     const known = '019606a0-0000-7000-8000-00000000ff11' as FileEntryId
     const ghost = '019606a0-0000-7000-8000-00000000ff99' as FileEntryId
+    await writeFile(path.join(internalRoot, `${known}.txt`), 'k')
     await dbh.db.insert(fileEntryTable).values({
       id: known,
       origin: 'internal',
@@ -808,5 +824,44 @@ describe('FileManager (integration)', () => {
     const out = await fm.batchGetDanglingStates({ ids: [known, ghost] })
     expect(out[known]).toBe('present')
     expect(out[ghost]).toBe('unknown')
+  })
+
+  it('detects an unlinked internal file and can trash its entry', async () => {
+    const payload = {
+      source: 'bytes',
+      data: new Uint8Array([1]),
+      ext: 'txt',
+      cleanupPolicy: 'manual'
+    } as const
+    const intact = await fm.createInternalEntry({ ...payload, name: 'intact' })
+    const unlinked = await fm.createInternalEntry({ ...payload, name: 'unlinked' })
+    const absentId = '019606a0-0000-7000-8000-00000000ff99' as FileEntryId
+
+    expect(await fm.getDanglingState({ id: unlinked.id })).toBe('present')
+    await unlink(path.join(internalRoot, `${unlinked.id}.txt`))
+
+    expect(await fm.getDanglingState({ id: intact.id })).toBe('present')
+    expect(await fm.getDanglingState({ id: unlinked.id })).toBe('missing')
+    expect(await fm.getDanglingState({ id: absentId })).toBe('unknown')
+    expect(await fm.batchGetDanglingStates({ ids: [intact.id, unlinked.id, absentId] })).toEqual({
+      [intact.id]: 'present',
+      [unlinked.id]: 'missing',
+      [absentId]: 'unknown'
+    })
+
+    const pathStatus = vi.spyOn(fileUtils, 'getPathStatus').mockResolvedValueOnce({
+      ok: false,
+      reason: 'inaccessible',
+      code: 'EACCES'
+    })
+    try {
+      expect(await fm.getDanglingState({ id: intact.id })).toBe('unknown')
+    } finally {
+      pathStatus.mockRestore()
+    }
+
+    expect(fileEntryService.listCursor().items.map(({ id }) => id)).toContain(unlinked.id)
+    expect(await fm.batchTrash([unlinked.id])).toEqual({ succeeded: [unlinked.id], failed: [] })
+    expect(fileEntryService.listCursor().items.map(({ id }) => id)).toEqual([intact.id])
   })
 })

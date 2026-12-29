@@ -4,6 +4,7 @@ import { createContext, lazy, Suspense, use, useCallback, useMemo, useRef, useSt
 import { useTranslation } from 'react-i18next'
 
 import type { TopicMessageFlowLiveState } from '@renderer/components/chat/flow'
+import { AssistantProfilePane, PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import {
   createResourcePaneCapability,
   RESOURCE_PANE_TAB,
@@ -12,6 +13,7 @@ import {
   type RightPanelCapability,
   type RightPanelComponentProps,
   type RightPanelComposition,
+  RightPanelHeaderControls,
   RightPanelProvider,
   RightPanelShortcut,
   RightPanelViewport,
@@ -33,6 +35,10 @@ const TracePane = lazy(() =>
 )
 
 interface TopicRightPaneMeta {
+  /** The conversation's current Assistant, shown by the profile pane. */
+  assistantId?: string
+  /** Opens one of the Assistant's topics from its profile. */
+  onOpenTopic?: (topicId: string) => void
   topicId?: string
   topicName?: string
   /** Container-level trace id. When developer mode is on, the Trace tab renders this trace tree. */
@@ -47,6 +53,7 @@ interface TopicRightPanelScope extends TopicRightPaneMeta {
   browserTitle: string
   branchTitle: string
   developerMode: boolean
+  profileTitle: string
   resourcePane: ResourcePaneConfig | null
   traceTitle: string
 }
@@ -147,6 +154,7 @@ function TopicBranchRightPanel({ active, scope }: RightPanelComponentProps<Topic
 }
 
 function TopicBrowserRightPanel({ active, scope }: RightPanelComponentProps<TopicRightPanelScope>) {
+  const actions = useRightPanelActions()
   if (!scope.topicId) return null
   return (
     <SessionBrowserView
@@ -155,7 +163,8 @@ function TopicBrowserRightPanel({ active, scope }: RightPanelComponentProps<Topi
       securityProfile={WebviewSecurityProfile.AgentBrowser}
       isHostActive={active}
       target={{ id: `topic-browser:${scope.topicId}`, label: scope.browserTitle }}
-      onNavigate={(url) => browserRuntime.ensure(scope.topicId!, url)}
+      toolbarActions={<RightPanelHeaderControls canMaximize />}
+      onEmpty={actions.close}
     />
   )
 }
@@ -178,6 +187,16 @@ function TopicTraceRightPanel({ active, scope }: RightPanelComponentProps<TopicR
   )
 }
 
+function TopicProfileRightPanel({ scope }: RightPanelComponentProps<TopicRightPanelScope>) {
+  return scope.assistantId ? (
+    <AssistantProfilePane
+      assistantId={scope.assistantId}
+      activeTopicId={scope.topicId}
+      onOpenTopic={scope.onOpenTopic}
+    />
+  ) : null
+}
+
 /** Stable capability declarations; catalog order is the fallback order. */
 const TRACE_PANE_ID = 'trace'
 const TOPIC_RESOURCE_PANE_CAPABILITY = createResourcePaneCapability<TopicRightPanelScope>()
@@ -188,6 +207,18 @@ const TOPIC_TRACE_PANE_CAPABILITY = {
     instanceKey: `trace:${scope.topicId ?? 'unavailable'}:${scope.traceId ?? ''}`,
     title: scope.traceTitle,
     readiness: scope.developerMode && scope.topicId ? 'ready' : 'unavailable'
+  })
+} satisfies RightPanelCapability<TopicRightPanelScope>
+/** Stable browser identity keeps width selection independent of catalog order. */
+const TOPIC_BROWSER_PANE_CAPABILITY = {
+  component: TopicBrowserRightPanel,
+  resolve: (scope: TopicRightPanelScope) => ({
+    id: 'browser',
+    instanceKey: `browser:${scope.topicId ?? 'unavailable'}`,
+    title: scope.browserTitle,
+    readiness: scope.topicId ? 'ready' : 'unavailable',
+    headerMode: 'content',
+    canMaximize: true
   })
 } satisfies RightPanelCapability<TopicRightPanelScope>
 const TOPIC_RIGHT_PANEL_CAPABILITIES = [
@@ -202,21 +233,27 @@ const TOPIC_RIGHT_PANEL_CAPABILITIES = [
       canMaximize: true
     })
   },
+  TOPIC_BROWSER_PANE_CAPABILITY,
+  TOPIC_TRACE_PANE_CAPABILITY,
+  // Last, so it never becomes the fallback the sidebar shortcut opens; the avatars are its entry.
   {
-    component: TopicBrowserRightPanel,
+    component: TopicProfileRightPanel,
+    widthPreset: 'profile',
     resolve: (scope) => ({
-      id: 'browser',
-      instanceKey: `browser:${scope.topicId ?? 'unavailable'}`,
-      title: scope.browserTitle,
-      readiness: scope.topicId ? 'ready' : 'unavailable',
-      canMaximize: true
+      id: PROFILE_PANE_ID,
+      instanceKey: `profile:assistant:${scope.assistantId ?? 'unavailable'}`,
+      title: scope.profileTitle,
+      readiness: scope.assistantId ? 'ready' : 'unavailable',
+      headerMode: 'content',
+      canMaximize: false
     })
-  },
-  TOPIC_TRACE_PANE_CAPABILITY
+  }
 ] satisfies readonly RightPanelCapability<TopicRightPanelScope>[]
 
 function TopicRightPaneProvider({
   children,
+  assistantId,
+  onOpenTopic,
   resourcePane,
   topicId,
   topicName,
@@ -237,11 +274,23 @@ function TopicRightPaneProvider({
   }
 >) {
   const { t } = useTranslation()
+  const [openChatLinksInRightPanel] = usePreference('app.browser.open_chat_links_in_right_panel')
+  const capabilities = useMemo(
+    () =>
+      TOPIC_RIGHT_PANEL_CAPABILITIES.map((capability) =>
+        capability === TOPIC_BROWSER_PANE_CAPABILITY
+          ? { ...capability, widthPreset: openChatLinksInRightPanel ? ('browser' as const) : ('inspector' as const) }
+          : capability
+      ),
+    [openChatLinksInRightPanel]
+  )
   const [enableDeveloperMode] = usePreference('app.developer_mode.enabled')
   const storeRef = useRef<TopicBranchLiveStateStore>(undefined as never)
   if (!storeRef.current) storeRef.current = createTopicBranchLiveStateStore()
   const scope = useMemo<TopicRightPanelScope>(
     () => ({
+      assistantId,
+      onOpenTopic,
       topicId,
       topicName,
       traceId,
@@ -249,14 +298,15 @@ function TopicRightPaneProvider({
       developerMode: enableDeveloperMode,
       browserTitle: t('settings.browser.title'),
       branchTitle: t('chat.message.flow.title'),
+      profileTitle: t('chat.profile_pane.title'),
       traceTitle: t('trace.label')
     }),
-    [enableDeveloperMode, resourcePane, t, topicId, topicName, traceId]
+    [assistantId, enableDeveloperMode, onOpenTopic, resourcePane, t, topicId, topicName, traceId]
   )
 
   return (
     <RightPanelProvider
-      capabilities={TOPIC_RIGHT_PANEL_CAPABILITIES}
+      capabilities={capabilities}
       scope={scope}
       defaultPanelId={RESOURCE_PANE_TAB}
       defaultOpen={defaultOpen}
@@ -296,10 +346,11 @@ function TopicRightPaneViewport({ onLocateMessage }: TopicRightPaneViewportCallb
 function TopicRightPaneShortcuts({ browserEnabled = true }: { browserEnabled?: boolean }) {
   const { t } = useTranslation()
   const [browserControlEnabled] = usePreference('app.browser.agent_control.enabled')
+  const [openChatLinksInRightPanel] = usePreference('app.browser.open_chat_links_in_right_panel')
 
   return (
     <>
-      {browserEnabled && browserControlEnabled && (
+      {(openChatLinksInRightPanel || (browserEnabled && browserControlEnabled)) && (
         <RightPanelShortcut tab="browser" label={t('settings.browser.title')} icon={<Globe className="size-3.5" />} />
       )}
       <RightPanelShortcut tab="branch" label={t('chat.message.flow.title')} icon={<GitBranch className="size-3.5" />} />

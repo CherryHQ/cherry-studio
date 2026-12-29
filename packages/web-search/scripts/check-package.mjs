@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'tsdown'
 
+import { nativeTypeScriptCli } from '../../../scripts/typescript-native.mjs'
+
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
-const require = createRequire(import.meta.url)
 const directory = mkdtempSync(join(tmpdir(), 'web-search-package-'))
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
@@ -92,7 +92,7 @@ try {
   run(process.execPath, ['consumer.cjs'])
 
   const types = `
-    import { createWebSearchClient, type WebSearchCall, type WebSearchResult } from '@cherrystudio/web-search'
+    import { createWebSearchClient, type WebSearchCall, type WebSearchImageResult, type WebSearchResult, type WebSearchSearchImagesCall } from '@cherrystudio/web-search'
     import { tavily } from '@cherrystudio/web-search/providers/tavily'
     ${entries.map((entry, index) => `import * as entry${index} from '${entry}'\nvoid entry${index}`).join('\n')}
     const client = createWebSearchClient({ providers: [{ provider: tavily, capabilities: ['searchKeywords'] }],
@@ -102,6 +102,8 @@ try {
       } } })
     const call: WebSearchCall = { providerId: 'tavily', capability: 'searchKeywords', input: 'package', config: { maxResults: 1 } }
     void client.execute(call).then((response) => { response.results satisfies readonly WebSearchResult[] })
+    const imageCall: WebSearchSearchImagesCall = { providerId: 'tavily', capability: 'searchImages', input: 'package', config: { maxResults: 1 } }
+    void client.execute(imageCall).then((response) => { response.results satisfies readonly WebSearchImageResult[] })
     // @ts-expect-error Search calls require a result limit.
     const invalid: WebSearchCall = { providerId: 'tavily', capability: 'searchKeywords', input: 'package', config: {} }
     void invalid
@@ -109,7 +111,7 @@ try {
   writeFileSync(join(directory, 'consumer.mts'), types)
   writeFileSync(join(directory, 'consumer.cts'), types)
   run(process.execPath, [
-    require.resolve('typescript/bin/tsc'),
+    nativeTypeScriptCli,
     '--noEmit',
     '--strict',
     '--module',

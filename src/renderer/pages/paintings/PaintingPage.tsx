@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
+import { useModels } from '@renderer/hooks/useModel'
 
 import Artboard from './components/Artboard'
 import PaintingComposer from './components/PaintingComposer'
@@ -19,6 +21,7 @@ import { usePaintingModelSwitch } from './hooks/usePaintingModelSwitch'
 import { usePaintingProviderOptions } from './hooks/usePaintingProviderOptions'
 import { usePaintingResultSync } from './hooks/usePaintingResultSync'
 import { usePaintingTemplateCatalog } from './hooks/usePaintingTemplateCatalog'
+import { usePromptDockAutoHide } from './hooks/usePromptDockAutoHide'
 import { createDefaultPainting } from './model/paintingPipeline'
 import type { PaintingData } from './model/types/paintingData'
 import { cacheToPaintingGenerationState } from './model/utils/paintingGenerationParams'
@@ -26,6 +29,7 @@ import { paintingClasses } from './paintingPrimitives'
 
 const PaintingPage: FC = () => {
   const { t } = useTranslation()
+  const isActiveTab = useIsActiveTab()
   const { templates: promptPresets } = usePaintingTemplateCatalog()
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
@@ -34,6 +38,10 @@ const PaintingPage: FC = () => {
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
+  const [focusPrompt, setFocusPrompt] = useState<() => boolean>()
+  const handlePromptFocusTargetChange = useCallback((focus: (() => boolean) | undefined) => {
+    setFocusPrompt(() => focus)
+  }, [])
 
   const patchPainting = useCallback((updates: Partial<PaintingData>) => {
     setCurrentPainting((current) => ({ ...current, ...updates }))
@@ -71,6 +79,23 @@ const PaintingPage: FC = () => {
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
 
+  const outputModel = useMemo(() => {
+    if (currentPainting.files.length === 0) return undefined
+    const receipt = history.items.find((item) => item.id === currentPainting.id) ?? currentPainting
+    return receipt.model ? { providerId: receipt.providerId, model: receipt.model } : undefined
+  }, [currentPainting, history.items])
+
+  const { models } = useModels()
+  const model = useMemo(
+    () =>
+      composerPainting.model
+        ? models.find(
+            (entry) => entry.providerId === composerPainting.providerId && entry.apiModelId === composerPainting.model
+          )
+        : undefined,
+    [models, composerPainting.providerId, composerPainting.model]
+  )
+
   const {
     generating,
     submitting,
@@ -79,6 +104,7 @@ const PaintingPage: FC = () => {
     cancel: cancelGeneration
   } = usePaintingGenerationSubmit({
     painting: composerPainting,
+    model,
     onPaintingChange: setCurrentPainting,
     ensureCurrentCatalog: modelCatalog.ensureCurrentCatalog
   })
@@ -114,6 +140,15 @@ const PaintingPage: FC = () => {
   saveCurrentRef.current = list.saveCurrent
   const hasGeneratedImages = composerPainting.files.length > 0
   const canCollapsePromptDock = hasGeneratedImages && !showTemplateShowcase
+  // Dim the expanded dock after idle so it never permanently obscures the
+  // generated image (#20647). Collapsed, generating, and blank-draft states
+  // stay fully visible. The dock keeps its solid strip background — only its
+  // opacity changes, restored on hover/focus.
+  const promptDockAutoHide = usePromptDockAutoHide({
+    enabled: canCollapsePromptDock && !promptDockCollapsed,
+    paused: generating || submitting
+  })
+  const promptDockIdle = promptDockAutoHide.idle
 
   useEffect(() => {
     return () => {
@@ -131,6 +166,11 @@ const PaintingPage: FC = () => {
     }
     setPromptDockCollapsed(true)
   }, [composerPainting.id, generating, hasGeneratedImages, showTemplateShowcase])
+
+  useEffect(() => {
+    if (isActiveTab) setPromptDockCollapsed(false)
+  }, [isActiveTab])
+  useTabInputFocus(focusPrompt)
 
   return (
     <div data-ui="paintings.view" className={paintingClasses.page}>
@@ -152,7 +192,9 @@ const PaintingPage: FC = () => {
 
               <div className={paintingClasses.centerPane} data-composer-stage="">
                 <div className={paintingClasses.centerStage}>
-                  {!showTemplateShowcase && <Artboard painting={composerPainting} isLoading={generating} />}
+                  {!showTemplateShowcase && (
+                    <Artboard painting={composerPainting} isLoading={generating} outputModel={outputModel} />
+                  )}
                 </div>
                 {showTemplateShowcase && (
                   <section
@@ -172,10 +214,10 @@ const PaintingPage: FC = () => {
                             onSelect={(prompt) => patchPainting({ prompt })}
                           />
                         ) : (
-                          <Artboard painting={composerPainting} isLoading={false} />
+                          <Artboard painting={composerPainting} isLoading={false} outputModel={outputModel} />
                         )}
 
-                        <p className="mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5 text-muted-foreground">
+                        <p className="text-muted-foreground mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5">
                           {t('paintings.showcase.caption')}
                         </p>
                       </div>
@@ -196,9 +238,16 @@ const PaintingPage: FC = () => {
                   </div>
                 ) : (
                   <div
-                    className={paintingClasses.promptDock}
+                    ref={promptDockAutoHide.dockRef}
+                    className={`${paintingClasses.promptDock} ${promptDockIdle ? paintingClasses.promptDockIdle : ''}`}
                     data-composer-dock-surface=""
-                    data-testid="painting-prompt-dock">
+                    data-testid="painting-prompt-dock"
+                    data-dock-idle={promptDockIdle ? 'true' : undefined}
+                    onPointerMove={promptDockAutoHide.markActive}
+                    onPointerDown={promptDockAutoHide.markActive}
+                    onPointerEnter={promptDockAutoHide.markActive}
+                    onFocusCapture={promptDockAutoHide.markActive}
+                    onBlurCapture={promptDockAutoHide.scheduleIdle}>
                     {canCollapsePromptDock && (
                       <div className="mx-auto mb-1 flex w-full max-w-5xl justify-center">
                         <button
@@ -216,6 +265,9 @@ const PaintingPage: FC = () => {
                       <QuickPanelProvider>
                         <PaintingComposer
                           painting={composerPainting}
+                          provider={modelCatalog.currentProvider}
+                          disabled={busy}
+                          onFocusTargetChange={handlePromptFocusTargetChange}
                           generating={generating}
                           submitting={submitting}
                           onPromptChange={(prompt) => patchPainting({ prompt })}

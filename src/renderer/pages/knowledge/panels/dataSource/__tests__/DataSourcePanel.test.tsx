@@ -61,7 +61,7 @@ vi.mock('@renderer/components/VirtualList', () => ({
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const React = await import('react')
-  const actual = (await importOriginal()) as Record<string, unknown>
+  const actual = await importOriginal<Record<string, unknown>>()
   const PopoverContext = React.createContext<{ open: boolean; onOpenChange?: (open: boolean) => void }>({
     open: false
   })
@@ -158,14 +158,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 // Each row's actions live behind a whole-row right-click menu (CommandContextMenu). Stub it as a
-// wrapper that opens on contextMenu and renders the `extraItems` as plain buttons so tests can
+// wrapper that opens on contextMenu and renders the `contributions` as plain buttons so tests can
 // right-click a row and click an action.
-type StubExtraItem = {
-  type: 'item' | 'submenu' | 'separator'
+type StubMenuAction = {
+  type: 'command' | 'submenu' | 'separator'
   id?: string
   label?: string
   destructive?: boolean
-  onSelect?: () => void
+  run?: () => void
 }
 
 vi.mock('@renderer/components/command', async () => {
@@ -174,11 +174,11 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = [],
+      contributions = [],
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: StubExtraItem[]
+      contributions?: StubMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -195,14 +195,14 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                       onOpenChange?.(false)
                     }}>
@@ -216,7 +216,7 @@ vi.mock('@renderer/components/command', async () => {
     },
     // The row's hover "more" button opens the same item model on click. Stub it as a toggle on
     // the trigger (mirroring the real asChild) so tests can open the menu and click an action.
-    CommandPopupMenu: ({ children, extraItems = [] }: { children: ReactNode; extraItems?: StubExtraItem[] }) => {
+    CommandPopupMenu: ({ children, contributions = [] }: { children: ReactNode; contributions?: StubMenuAction[] }) => {
       const [open, setOpen] = React.useState(false)
       const trigger = React.isValidElement(children)
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -233,14 +233,14 @@ vi.mock('@renderer/components/command', async () => {
           {trigger}
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                     }}>
                     {item.label}
@@ -337,6 +337,7 @@ vi.mock('react-i18next', () => ({
             'knowledge.data_source.actions.preview_source': '预览原文',
             'knowledge.data_source.actions.view_chunks': '查看 Chunks',
             'knowledge.data_source.actions.reindex': '重新索引',
+            'knowledge.data_source.actions.force_reindex': '强制重新索引',
             'knowledge.data_source.actions.delete': '删除',
             'knowledge.data_source.delete_confirm_description': '删除后将无法恢复该数据源及其索引数据。',
             'knowledge.data_source.delete_confirm_title': '确认删除数据源',
@@ -854,7 +855,8 @@ describe('DataSourcePanel', () => {
     expect(screen.getByText('季度报告.pdf')).toBeInTheDocument()
   })
 
-  it('opens the add dialog when selecting the file source from the header menu', () => {
+  it('opens the add dialog when selecting the file source from the header menu', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -870,13 +872,14 @@ describe('DataSourcePanel', () => {
 
     expect(document.querySelector('input[type="file"]')).toBeNull()
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '文件' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '文件' }))
 
     expect(onAdd).toHaveBeenCalledWith('file')
   })
 
-  it('shows source choices on header add hover and forwards the selected source', () => {
+  it('shows source choices when opening the header add menu and forwards the selected source', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -890,8 +893,8 @@ describe('DataSourcePanel', () => {
       />
     )
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '目录' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '目录' }))
 
     expect(onAdd).toHaveBeenCalledWith('directory')
   })
@@ -1180,11 +1183,12 @@ describe('DataSourcePanel', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('forwards row reindex actions', async () => {
+  it('forwards row reindex and force reindex actions on vector bases', async () => {
     const onReindex = vi.fn()
 
     render(
       <DataSourcePanel
+        embeddingModelId="openai:text-embedding-3-small"
         updatedAt="2026-04-15T09:00:00+08:00"
         items={[createFileItem({ id: 'file-1', originName: '季度报告.pdf' })]}
         isLoading={false}
@@ -1198,8 +1202,33 @@ describe('DataSourcePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
 
     await waitFor(() => {
-      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+      expect(onReindex).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'file-1' }), undefined)
     })
+
+    fireEvent.contextMenu(screen.getByText('季度报告.pdf'))
+    fireEvent.click(screen.getByRole('button', { name: '强制重新索引' }))
+
+    await waitFor(() => {
+      expect(onReindex).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'file-1' }), { force: true })
+    })
+  })
+
+  it('hides force reindex in row menus for BM25-only bases without an embedding model', () => {
+    render(
+      <DataSourcePanel
+        embeddingModelId={null}
+        updatedAt="2026-04-15T09:00:00+08:00"
+        items={[createFileItem({ id: 'file-1', originName: '季度报告.pdf' })]}
+        isLoading={false}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onReindex={vi.fn()}
+      />
+    )
+
+    fireEvent.contextMenu(screen.getByText('季度报告.pdf'))
+    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '强制重新索引' })).not.toBeInTheDocument()
   })
 
   it('shows bulk reindex failure toast and keeps the current selection when reindex rejects', async () => {
@@ -1524,7 +1553,7 @@ describe('DataSourcePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新索引' }))
 
     await waitFor(() => {
-      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+      expect(onReindex).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }), undefined)
     })
     expect(onItemClick).not.toHaveBeenCalled()
   })

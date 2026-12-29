@@ -45,6 +45,35 @@ describe('resolveCompressionModel', () => {
     expect(await resolveCompressionModel('ghost::model-x', CONVERSATION)).toBeNull()
   })
 
+  it('returns null when the compression model explicitly rejects chat', async () => {
+    providerLookup.mockReturnValue(makeProvider({ id: 'openrouter' }))
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'openrouter::typesafe/jev-1.13',
+        providerId: 'openrouter',
+        apiModelId: 'typesafe/jev-1.13',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+        contextWindow: 8_000,
+        supportsChat: false,
+        isEnabled: false
+      })
+    )
+    providerConfig.mockClear()
+
+    expect(await resolveCompressionModel('openrouter::typesafe/jev-1.13', CONVERSATION)).toBeNull()
+    expect(providerConfig).not.toHaveBeenCalled()
+
+    modelLookup.mockReturnValue(
+      makeModel({
+        id: 'openrouter::typesafe/jev-router',
+        providerId: 'openrouter',
+        apiModelId: 'typesafe/jev-router',
+        contextWindow: 8_000
+      })
+    )
+    expect(await resolveCompressionModel('openrouter::typesafe/jev-router', CONVERSATION)).not.toBeNull()
+  })
+
   it('budgets the summary against the compressor own window', async () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })
@@ -103,35 +132,44 @@ describe('resolveCompressionModel', () => {
     expect(descriptor?.languageModel.modelId).toBe('gemini-flash-latest')
   })
 
-  it.each([undefined, 'configured-session'])(
-    'sends a summary with the owning conversation or explicit provider session %j',
-    async (explicitSession) => {
-      const outgoing: Headers[] = []
-      providerConfig.mockResolvedValue({
-        providerId: 'openai-compatible',
-        conversationHeader: explicitSession ? undefined : 'x-opencode-session',
-        providerSettings: {
-          name: 'opencode',
-          baseURL: 'https://provider.test/v1',
-          headers: explicitSession ? { 'X-OpenCode-Session': explicitSession } : {},
-          fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
-            outgoing.push(new Headers(init?.headers))
-            return Response.json({
-              id: 'summary-1',
-              created: 0,
-              model: 'small',
-              choices: [{ index: 0, message: { role: 'assistant', content: 'SUMMARY' }, finish_reason: 'stop' }],
-              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
-            })
-          }
+  it.each([
+    ['x-opencode-session', undefined],
+    ['x-opencode-session', 'configured-session'],
+    ['CommandCode-Session-Id', undefined],
+    ['CommandCode-Session-Id', 'configured-session']
+  ] as const)('sends a summary with %s and explicit provider session %j', async (header, explicitSession) => {
+    const providerId = header === 'CommandCode-Session-Id' ? 'commandcode' : 'opencode'
+    const id = providerId === 'commandcode' ? '会话' : CONVERSATION.id
+    const modelId = `${providerId}::small` as const
+    providerLookup.mockReturnValue(makeProvider({ id: providerId }))
+    modelLookup.mockReturnValue(makeModel({ id: modelId, providerId, apiModelId: 'small' }))
+    const outgoing: Headers[] = []
+    providerConfig.mockResolvedValue({
+      providerId: 'openai-compatible',
+      conversationHeader: explicitSession ? undefined : header,
+      providerSettings: {
+        name: providerId,
+        baseURL: 'https://provider.test/v1',
+        headers: explicitSession ? { [header]: explicitSession } : {},
+        fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+          outgoing.push(new Headers(init?.headers))
+          return Response.json({
+            id: 'summary-1',
+            created: 0,
+            model: 'small',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'SUMMARY' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
+          })
         }
-      })
-      const descriptor = await resolveCompressionModel('opencode::small', CONVERSATION)
-      expect(descriptor).not.toBeNull()
-      const summary = await generateText({ model: descriptor!.languageModel, prompt: 'Summarize this conversation.' })
-      expect(summary.text).toBe('SUMMARY')
-      expect(outgoing).toHaveLength(1)
-      expect(outgoing[0].get('x-opencode-session')).toBe(explicitSession ?? CONVERSATION.id)
-    }
-  )
+      }
+    })
+    const descriptor = await resolveCompressionModel(modelId, { ...CONVERSATION, id })
+    expect(descriptor).not.toBeNull()
+    const summary = await generateText({ model: descriptor!.languageModel, prompt: 'Summarize this conversation.' })
+    expect(summary.text).toBe('SUMMARY')
+    expect(outgoing).toHaveLength(1)
+    if (!explicitSession && header === 'CommandCode-Session-Id')
+      expect(outgoing[0].get(header)).toMatch(/^session-[a-f0-9]{64}$/)
+    else expect(outgoing[0].get(header)).toBe(explicitSession ?? id)
+  })
 })

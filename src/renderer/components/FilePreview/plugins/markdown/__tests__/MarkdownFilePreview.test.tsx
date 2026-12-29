@@ -80,6 +80,22 @@ function renderPreview(
 }
 
 describe('MarkdownFilePreview', () => {
+  it('opens a located artifact as source instead of rendering it', async () => {
+    mocks.readText.mockResolvedValue('# Source')
+    render(
+      <MarkdownFilePreview
+        filePath={filePath}
+        fileName="source.markdown"
+        metadata={{ size: 128, modifiedAt: 1 }}
+        refreshKey={0}
+        type="artifact"
+        location={{ line: 1 }}
+      />
+    )
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('# Source')
+    expect(screen.queryByRole('heading', { name: 'Source' })).not.toBeInTheDocument()
+  })
+
   it('ignores an obsolete read failure while replacement metadata is pending', async () => {
     const obsoleteRead = Promise.withResolvers<string>()
     const metadata = {
@@ -181,7 +197,12 @@ describe('MarkdownFilePreview', () => {
     Object.defineProperty(window, 'api', {
       configurable: true,
       value: {
-        fs: { readText: mocks.readText }
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
       }
     })
   })
@@ -263,6 +284,31 @@ describe('MarkdownFilePreview', () => {
     expect(await screen.findByText('file_preview.markdown.empty.title')).toBeInTheDocument()
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
   })
+
+  it('opens a formula-heavy paper as complete source and lets the reader opt into preview', async () => {
+    const source = '# Paper\n\n' + ('A result $x^2$ ' + 'text '.repeat(42) + '\n\n').repeat(2400)
+    mocks.readText.mockResolvedValueOnce(source)
+    renderPreview({ size: source.length })
+
+    expect((await screen.findByTestId('code-viewer')).textContent).toBe(source)
+    expect(screen.queryByRole('heading', { name: 'Paper' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'file_preview.markdown.mode.preview' }))
+    expect(await screen.findByRole('heading', { name: 'Paper' })).toBeInTheDocument()
+  }, 20_000)
+
+  it('also guards LaTeX math on refresh and returns to preview for ordinary text', async () => {
+    const view = renderPreview()
+    await screen.findByRole('heading', { name: 'File preview' })
+    const source = String.raw`\(x^2\) and \[y^2\]` + '\n\n'
+    const paper = source.repeat(1200)
+    const props = { filePath, fileName: 'README.md', metadata: { size: paper.length, modifiedAt: 2 } }
+    mocks.readText.mockResolvedValueOnce(paper)
+    view.rerender(<MarkdownFilePreview {...props} refreshKey={1} />)
+    expect((await screen.findByTestId('code-viewer')).textContent).toBe(paper)
+    mocks.readText.mockResolvedValueOnce('# Revised')
+    view.rerender(<MarkdownFilePreview {...props} refreshKey={2} />)
+    expect(await screen.findByRole('heading', { name: 'Revised' })).toBeInTheDocument()
+  }, 20_000)
 
   it('renders a document larger than 8 MiB without truncating its contents', async () => {
     const paragraph = `${'ordinary text '.repeat(600)}\n\n`

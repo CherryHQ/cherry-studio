@@ -18,7 +18,6 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await writeFile(path, await captureMaskedScreenshot(page, getSensitiveConfigValues()))
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
-  const server = await startMockChatServer()
   testInfo.annotations.push({
     type: 'data-source',
     description:
@@ -33,6 +32,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     body: 'Local OpenAI HTTP mock; real Pi agent, scheduler, task persistence and run history.',
     contentType: 'text/plain'
   })
+  const server = await startMockChatServer()
   try {
     await screenshot('MP-58 application before setup')
     const seeded = await page.evaluate(
@@ -71,7 +71,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
         window.api.ipcApi.request('ai.agent.create', {
           name,
           model,
-          type: 'pi',
+          type: 'pi-durable',
           configuration: { permission_mode: 'bypassPermissions' }
         }),
       { name: agentName, model: createUniqueModelId(providerId, server.modelId) }
@@ -81,8 +81,12 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     agentId = AgentEntitySchema.parse(created.data).id
     await page.reload()
     await openLaunchpadApp(page, 'Scheduled Tasks')
+    const showSidebar = page.getByRole('button', { name: 'Show Sidebar', exact: true })
+    const addTask = page.getByRole('button', { name: 'Add scheduled task', exact: true })
+    await expect(addTask.or(showSidebar)).toBeVisible()
+    if (await showSidebar.isVisible()) await showSidebar.click()
     await screenshot('MP-58 scheduled tasks before creation')
-    await page.getByRole('button', { name: 'Add scheduled task', exact: true }).click()
+    await addTask.click()
     const dialog = page.getByRole('dialog', { name: 'New scheduled task', exact: true })
     await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
     await dialog.locator('[contenteditable="true"]').fill('输出当前时间')
@@ -97,11 +101,11 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await screenshot('MP-58 invalid cron validation')
     await dialog.getByRole('combobox', { name: 'Execution Frequency', exact: true }).click()
     await page.getByRole('option', { name: 'Custom interval', exact: true }).click()
-    await dialog.getByRole('textbox', { name: 'Interval', exact: true }).fill('5')
+    await dialog.getByRole('spinbutton', { name: 'Interval', exact: true }).fill('1')
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog).toBeHidden()
     const card = page.getByRole('region', { name: 'Active', exact: true }).getByRole('button').filter({ hasText: name })
-    await expect(card).toContainText('Every 5 minutes')
+    await expect(card).toContainText(/\bEvery 1 minutes?\b/)
     await expect(card).toHaveAttribute('aria-pressed', 'true')
     await screenshot('MP-58 saved task in active group')
     const taskId = await page.evaluate(async (name) => {
@@ -127,7 +131,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     }
     task = await readTask()
     expect(task.prompt).toBe('输出当前时间')
-    expect(task.trigger).toMatchObject({ kind: 'interval', ms: 300_000 })
+    expect(task.trigger).toMatchObject({ kind: 'interval', ms: 60_000 })
     expect(task.enabled).toBe(true)
     expect(Date.parse(task.nextRun!)).toBeGreaterThan(Date.now())
     const readLogs = async () => {
@@ -146,23 +150,34 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     const request = await server.nextRequest(60_000)
     expect(JSON.stringify(request.body.messages)).toContain('输出当前时间')
     await expect(page.getByText('Running', { exact: true })).toBeVisible()
-    const running = await readLogs()
-    expect(running).toHaveLength(1)
-    expect(running[0].status).toBe('running')
+    const manualRuns = (await readLogs()).filter((run) => run.trigger === 'manual')
+    expect(manualRuns).toHaveLength(1)
+    const [running] = manualRuns
+    expect(running.status).toBe('running')
     await screenshot('MP-58 immediate run in progress')
     const answer = new Date().toISOString()
-    request.complete(answer)
-    await expect.poll(async () => (await readLogs())[0]?.status, { timeout: 60_000 }).toBe('completed')
-    const completed = await readLogs()
+    request.complete(JSON.stringify({ summary: answer, report: answer }))
+    await expect
+      .poll(async () => (await readLogs()).find((run) => run.id === running.id)?.status, { timeout: 60_000 })
+      .toBe('completed')
+    const relay = await server.nextRequest()
+    expect(JSON.stringify(relay.body.messages)).toContain(answer)
+    relay.complete(answer)
+
+    const runHistory = page.getByRole('button', { name: /View in session/ }).filter({ hasText: answer })
+    await expect(runHistory.getByText('Completed', { exact: true })).toBeVisible()
+    await expect(runHistory.getByText(answer, { exact: true })).toBeVisible()
+    const beforePause = await readTask()
+    const deadline = Date.parse(beforePause.nextRun ?? '')
+    const logsBeforePause = await readLogs()
+    const completed = logsBeforePause.filter((run) => run.trigger === 'manual')
     expect(completed).toHaveLength(1)
-    expect(completed[0].id).toBe(running[0].id)
+    expect(completed[0]).toMatchObject({ id: running.id, status: 'completed' })
     expect(completed[0].durationMs).toBeGreaterThan(0)
     expect(completed[0].result).toContain(answer)
-    await expect(page.getByText(/^Last run succeeded ·/)).toBeVisible()
-    await expect(page.getByRole('combobox', { name: 'Execution conversation', exact: true })).toBeVisible()
-    await expect(page.getByText(answer, { exact: true })).toBeVisible()
-    await screenshot('MP-58 completed execution conversation')
-    const beforePause = await readTask()
+    for (const run of logsBeforePause.filter((run) => run.id !== running.id)) {
+      expect(run).toMatchObject({ trigger: 'schedule', status: 'coalesced', reasonCode: 'run-in-progress' })
+    }
     await openActions()
     await page.getByRole('menuitem', { name: 'Pause', exact: true }).click()
     await expect(
@@ -170,11 +185,10 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     ).toBeVisible()
     await expect.poll(async () => (await readTask()).status).toBe('paused')
     expect((await readTask()).nextRun).toBeNull()
-    // Cross the original five-minute deadline to catch a paused timer that still fires.
-    await expect
-      .poll(() => Date.now(), { timeout: 310_000, intervals: [1_000] })
-      .toBeGreaterThan(Date.parse(beforePause.nextRun!) + 2_000)
-    expect((await readLogs()).map(({ id }) => id)).toEqual([running[0].id])
+    expect(Date.now(), 'The task must be paused before its scheduled deadline').toBeLessThan(deadline)
+    // Cross the original deadline to catch a paused timer that still fires.
+    await expect.poll(() => Date.now(), { timeout: 70_000, intervals: [1_000] }).toBeGreaterThan(deadline + 2_000)
+    expect((await readLogs()).map(({ id }) => id)).toEqual(logsBeforePause.map(({ id }) => id))
     await screenshot('MP-58 paused beyond original deadline')
     await openActions()
     await page.getByRole('menuitem', { name: 'Continue', exact: true }).click()
@@ -182,27 +196,40 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await expect.poll(async () => (await readTask()).status).toBe('active')
     const resumed = await readTask()
     expect(Date.parse(resumed.nextRun!)).toBeGreaterThan(Date.now())
-    expect(Date.parse(resumed.nextRun!)).toBeGreaterThan(Date.parse(beforePause.nextRun!))
+    expect(Date.parse(resumed.nextRun!)).toBeGreaterThan(deadline)
     await expect(card).toHaveAttribute('aria-pressed', 'true')
     await screenshot('MP-58 resumed with refreshed next run')
+    await runHistory.click()
+    const back = page.getByRole('button', { name: 'Back', exact: true })
+    const conversation = page.locator('[data-ui~="part:conversation-main"]:visible').filter({ has: back })
+    await expect(conversation.locator(back)).toBeVisible()
+    await expect(conversation.locator('[data-ui~="chat.message"]').getByText(answer, { exact: true })).toBeVisible()
+    await screenshot('MP-58 completed execution conversation')
   } finally {
-    if (task)
+    try {
+      if (task)
+        await page.evaluate(
+          ({ agentId, id }) => window.api.ipcApi.request('ai.agent.task.delete', { agentId, taskId: id }),
+          task
+        )
+      if (agentId) {
+        const deletedAgent = await page.evaluate(
+          (agentId) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId, deleteSessions: true }),
+          agentId
+        )
+        expect(deletedAgent).toMatchObject({ ok: true, data: { deleted: true } })
+      }
       await page.evaluate(
-        ({ agentId, id }) => window.api.ipcApi.request('ai.agent.task.delete', { agentId, taskId: id }),
-        task
+        (providerId) =>
+          window.api.dataApi.request({
+            id: 'mp58-delete-provider',
+            method: 'DELETE',
+            path: `/providers/${providerId}`
+          }),
+        providerId
       )
-    if (agentId) {
-      const deletedAgent = await page.evaluate(
-        (agentId) => window.api.ipcApi.request('ai.agent.delete_permanently', { agentId, deleteSessions: true }),
-        agentId
-      )
-      expect(deletedAgent).toMatchObject({ ok: true, data: { deleted: true } })
+    } finally {
+      await server.close()
     }
-    await page.evaluate(
-      (providerId) =>
-        window.api.dataApi.request({ id: 'mp58-delete-provider', method: 'DELETE', path: `/providers/${providerId}` }),
-      providerId
-    )
-    await server.close()
   }
 }

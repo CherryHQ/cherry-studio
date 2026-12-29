@@ -20,6 +20,7 @@ import type { KnowledgeIngestionService } from '../ingestion/KnowledgeIngestionS
 import { classifyKnowledgeItemRestoreSource } from '../items'
 import { getKnowledgeBaseFilePath } from '../pathStorage'
 import { cancelActiveKnowledgeJobs } from '../tasks/utils/cancel'
+import { isIndependentDirectoryDocument } from '../tasks/utils/directoryRebuildSafety'
 import { inspectOrphanBaseArtifacts, type OrphanBaseArtifactsInspection } from './orphanBaseArtifacts'
 
 const logger = loggerService.withContext('Knowledge:BaseAdmin')
@@ -75,25 +76,31 @@ export class KnowledgeBaseAdminService {
     })
 
     await this.knowledgeLockManager.runExclusive(baseId, async () => {
+      let artifactCleanup: Promise<void>
       try {
         const vectorStoreService = application.get('KnowledgeVectorStoreService')
-        await vectorStoreService.deleteStore(baseId)
+        artifactCleanup = vectorStoreService.deleteStore(baseId)
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error))
         logger.error('Failed to delete knowledge base vector artifacts', normalizedError, { baseId })
         throw error
       }
 
+      void artifactCleanup.catch((error) => {
+        const normalizedError = error instanceof Error ? error : new Error(String(error))
+        logger.error('Failed to delete knowledge base vector artifacts', normalizedError, { baseId })
+      })
+
       try {
         knowledgeBaseService.delete(baseId)
       } catch (error) {
         const normalizedError = error instanceof Error ? error : new Error(String(error))
-        logger.error('Failed to delete knowledge base SQLite row after artifact cleanup', normalizedError, {
+        logger.error('Failed to delete knowledge base SQLite row after artifact cleanup started', normalizedError, {
           baseId
         })
         throw DataApiErrorFactory.invalidOperation(
           'deleteBase',
-          `Vector artifacts were deleted, but SQLite knowledge base cleanup failed: ${normalizedError.message}`
+          `Vector artifact cleanup started, but SQLite knowledge base cleanup failed: ${normalizedError.message}`
         )
       }
     })
@@ -132,16 +139,17 @@ export class KnowledgeBaseAdminService {
       groupId: sourceBase.groupId ?? undefined
     }
 
-    const rootItems = knowledgeItemService.getRootItemsByBaseId(sourceBase.id)
+    const sources = knowledgeItemService.getRootItemsByBaseId(sourceBase.id)
+    const folderIds = sources.filter((item) => item.type === 'directory').map((item) => item.id)
+    // A rescan only recreates disk entries. Restore independent documents at the new base's root
+    // because folder IDs are assigned later by the background scan, which may never run.
+    for (const item of knowledgeItemService.getSubtreeItems(sourceBase.id, folderIds)) {
+      if (item.status !== 'deleting' && isIndependentDirectoryDocument(item)) sources.push(item)
+    }
 
-    // Partial restore: probe each root's source and skip the ones whose source is genuinely gone, so
-    // a single missing source no longer aborts the entire restore. This is the common case for a
-    // failed base — a v1-migrated directory child has a virtual path with no raw/ file, and a file
-    // whose original was deleted has no material to copy; addItems would throw on the first such
-    // item and roll back the whole batch. An 'unverifiable' source (transient/permission error) is
-    // kept, not skipped — like reindex, we never drop a source we could not confirm is gone.
+    // Skip only confirmed missing sources. An unverifiable source still gets a restore attempt.
     const restorableRootItems: KnowledgeItem[] = []
-    for (const item of rootItems) {
+    for (const item of sources) {
       if ((await classifyKnowledgeItemRestoreSource(sourceBase.id, item)) === 'missing') {
         logger.warn('Skipping knowledge item with a missing source during restore', {
           sourceBaseId: sourceBase.id,
@@ -152,7 +160,7 @@ export class KnowledgeBaseAdminService {
       }
       restorableRootItems.push(item)
     }
-    const skippedMissingSourceCount = rootItems.length - restorableRootItems.length
+    const skippedMissingSourceCount = sources.length - restorableRootItems.length
     if (skippedMissingSourceCount > 0) {
       logger.info('Restore skipped knowledge items whose source no longer exists', {
         sourceBaseId: sourceBase.id,

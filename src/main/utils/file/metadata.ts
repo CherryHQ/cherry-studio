@@ -14,26 +14,28 @@ import path from 'node:path'
 
 import mime from 'mime'
 
-import { decodeTextBufferIfText } from '../textEncoding'
-
-export { decodeTextBufferIfText } from '../textEncoding'
-
 import { type AbsoluteFilePath, FILE_TYPE, type FileType } from '@shared/types/file'
 import { KB } from '@shared/utils/constants'
 import { getFileTypeByExt } from '@shared/utils/file'
 
+import { decodeTextBufferWithEncoding } from '../textEncoding'
+
+export { decodeTextBufferIfText } from '../textEncoding'
+
+export async function isTextByContent(target: AbsoluteFilePath): Promise<boolean> {
+  return (await getTextFileEncoding(target)) !== null
+}
+
 /**
- * Content-based text detection: reads the first 8 KB and delegates to
- * `decodeTextBufferIfText`, so it inherits the same encoding-aware handling
- * (UTF-8 plus high-confidence legacy encodings). Best-effort — returns `false`
- * on any read/detection error.
+ * Probe the first 8 KB for UTF-8 or a high-confidence legacy encoding.
+ * Returns `null` for binary or ambiguous content and on read errors.
  *
  * A fixed byte window can end midway through a UTF-8, GB18030, or other
  * multibyte character, which decodes as invalid and would reject the whole
  * file. Read a few bytes past the window and retry at successive boundaries so
  * text is not rejected solely because the sample split a character.
  */
-export async function isTextByContent(target: AbsoluteFilePath): Promise<boolean> {
+export async function getTextFileEncoding(target: AbsoluteFilePath): Promise<string | null> {
   try {
     const length = 8 * KB
     const maxCharacterBytes = 4
@@ -45,15 +47,16 @@ export async function isTextByContent(target: AbsoluteFilePath): Promise<boolean
       const firstEnd = Math.min(bytesRead, length)
       const lastEnd = Math.min(bytesRead, length + maxCharacterBytes)
       for (let end = firstEnd; end <= lastEnd; end++) {
-        if (decodeTextBufferIfText(buffer.subarray(0, end)) !== null) return true
+        const decoded = decodeTextBufferWithEncoding(buffer.subarray(0, end))
+        if (decoded) return decoded.encoding
       }
-      return false
+      return null
     } finally {
       // Close on every path — a throwing read must not leak the descriptor.
       await fileHandle.close()
     }
   } catch {
-    return false
+    return null
   }
 }
 

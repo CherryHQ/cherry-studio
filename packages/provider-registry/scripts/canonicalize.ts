@@ -1,4 +1,3 @@
-import type { Provider } from '../src/providers/types'
 /**
  * Build-time canonicalization — the id-folding the catalog generator applies to every model id.
  * Shares the runtime resolver's `normalizeModelId` helpers but is INTENTIONALLY different in one way:
@@ -7,8 +6,10 @@ import type { Provider } from '../src/providers/types'
  * Lives in its own module (not inside `generate-catalog.ts`, whose import runs the generation IIFE) so
  * tests can import `canonOf` without triggering a live upstream fetch.
  */
+import type { Provider } from '../src/providers/types'
 import {
   expandKnownPrefixes,
+  foldModelAliases,
   normalizeVersionSeparators,
   stripAggregatorPrefixes,
   stripBedrockRevision,
@@ -25,10 +26,10 @@ const base = (id: string) => stripBedrockVendorPrefix(stripAggregatorPrefixes(id
 // Drop instead of fold so it cannot claim the base model's pricing or `apiModelId`.
 const BATCH_TWIN = /[:-]batch$/
 
-// Vercel lists `openai/*-fast` gateway routes as model SKUs; they are not creator models.
-// Keep real vendor `-fast` SKUs from Vercel and every other upstream source.
+// These Vercel aliases are absent from the desktop's v3 listing. Extract-1's v3 language route is scaledown/scaledown-extract-1.
 export const isModelsDevRoutingAlias = (provider: string, id: string): boolean =>
-  provider === 'vercel' && /^openai\/.+-fast$/i.test(id)
+  provider === 'vercel' &&
+  (/^openai\/.+-fast$/i.test(id) || id === 'reflection/beam-free' || id === 'scaledown/extract-1')
 
 // Minus param-size stripping — the catalog keeps `qwen3-235b` ≠ `qwen3-30b`.
 // Returns `''` for an id that is not a catalog model; every intake point drops those.
@@ -39,10 +40,12 @@ export const canonOf = (id: string): string => {
   s = expandKnownPrefixes(s) // mm- → minimax-
   s = stripVariantQuantDateSuffixes(s) // variant/quant/date suffixes, iterated to a fixpoint
   s = normalizeVersionSeparators(s) // 4.6 → 4-6
-  return s
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
+  return foldModelAliases(
+    s
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+  )
 }
 
 // a `-` OR a digit ends the prefix word, so `qwen` claims both `qwen-max` and `qwen3-30b-a3b`

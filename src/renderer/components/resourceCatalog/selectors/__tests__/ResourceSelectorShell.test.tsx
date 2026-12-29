@@ -103,7 +103,7 @@ function mockSelectorAvailableHeight(availableHeight: number, chromeHeight: numb
 
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
     const style = originalGetComputedStyle(element)
-    const isContent = element instanceof HTMLElement && element.getAttribute('data-selector-shell-content') === 'true'
+    const isContent = element instanceof HTMLElement && element.getAttribute('data-selector-content') === 'true'
     const isPopperWrapper = element instanceof HTMLElement && element.hasAttribute('data-radix-popper-content-wrapper')
 
     if (!isContent && !isPopperWrapper) {
@@ -125,7 +125,7 @@ function mockSelectorAvailableHeight(availableHeight: number, chromeHeight: numb
   })
 
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const isChrome = this.hasAttribute('data-selector-shell-chrome')
+    const isChrome = this.hasAttribute('data-selector-chrome')
     return {
       x: 0,
       y: 0,
@@ -197,7 +197,6 @@ describe('ResourceSelectorShell', () => {
           items={[]}
           pinnedIds={[]}
           onTogglePin={vi.fn()}
-          emptyState={{ preset: 'no-agent' }}
           labels={LABELS}
           value={null}
           onChange={vi.fn()}
@@ -206,7 +205,6 @@ describe('ResourceSelectorShell', () => {
       openPopover()
 
       expect(screen.getByText('Nothing')).toBeInTheDocument()
-      // Presets render the unified empty illustration (an inline SVG), not per-preset lucide icons.
     })
 
     it('lazy keeps content mounted after the first open', async () => {
@@ -223,16 +221,16 @@ describe('ResourceSelectorShell', () => {
         />
       )
 
-      expect(document.querySelector('[data-selector-shell-content]')).toBeNull()
+      expect(document.querySelector('[data-selector-content]')).toBeNull()
 
       openPopover()
-      const content = document.querySelector('[data-selector-shell-content]')
+      const content = document.querySelector('[data-selector-content]')
       expect(content).toBeInTheDocument()
       expect(content).not.toHaveAttribute('hidden')
 
       openPopover()
       await waitFor(() => expect(content).toHaveAttribute('hidden'))
-      expect(document.querySelector('[data-selector-shell-content]')).toBe(content)
+      expect(document.querySelector('[data-selector-content]')).toBe(content)
     })
 
     it('aligns the selected row to the start when a lazy-kept selector opens', async () => {

@@ -6,8 +6,10 @@ import {
   createFilePreviewRegistry,
   filePreviewRegistry,
   hasRenderedFilePreview,
+  isMarkdownFilePreview,
   resolveExtensionPlugin
 } from '../filePreviewRegistry'
+import { markdownFilePreviewPlugin } from '../plugins/markdown/markdownFilePreviewPlugin'
 import type { FilePreviewPlugin, FilePreviewPluginProps } from '../types'
 
 const Preview: ComponentType<FilePreviewPluginProps> = () => null
@@ -27,6 +29,13 @@ describe('file preview registry', () => {
       expect(resolveExtensionPlugin(`/tmp/image.${extension}`, filePreviewRegistry)?.id).toBe('image')
     }
   )
+
+  it.each(['epub', 'EPUB'])('registers EPUB .%s as rendered without selection references', (extension) => {
+    const path = `/tmp/book.${extension}`
+    expect(resolveExtensionPlugin(path, filePreviewRegistry)?.id).toBe('epub')
+    expect(hasRenderedFilePreview(path)).toBe(true)
+    expect(canProduceSelectionReference(path)).toBe(false)
+  })
 
   it('registers the PDF plugin', () => {
     const extension = 'pdf'
@@ -135,4 +144,21 @@ describe('hasRenderedFilePreview', () => {
       expect(hasRenderedFilePreview(path)).toBe(false)
     }
   })
+})
+
+describe('isMarkdownFilePreview', () => {
+  it('recognizes every Markdown extension regardless of case', () => {
+    for (const extension of markdownFilePreviewPlugin.extensions) {
+      expect(isMarkdownFilePreview(`file.${extension}`)).toBe(true)
+      expect(isMarkdownFilePreview(`file.${extension.toUpperCase()}`)).toBe(true)
+    }
+    for (const path of ['README.md', 'notes.markdown', 'component.mdx', '.hidden.md']) {
+      expect(isMarkdownFilePreview(path)).toBe(true)
+    }
+  })
+
+  it.each(['.md', 'README', 'README.', 'notes.md.txt', '/tmp/folder.md/README', '.txt', '.html', '.pdf', '.png'])(
+    'rejects %s',
+    (path) => expect(isMarkdownFilePreview(path)).toBe(false)
+  )
 })

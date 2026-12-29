@@ -1,13 +1,18 @@
-import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdirSync, renameSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import type { TreeMutationEvent } from '@shared/utils/file'
 
-import { createDirectoryTree, type DirectoryTreeBuilder } from '../builder'
+import * as watcherModule from '../../watcher'
+import type { WatcherEvent, WatcherListener } from '../../watcher'
+import type { DirectoryTreeBuilder } from '../builder'
 import { tryTestRipgrepPath } from './ripgrepTestUtils'
+import { createObservedDirectoryTree as createDirectoryTree } from './treeTestUtils'
 
 // Production resolves ripgrep via BinaryManager (`getBinaryPath('rg')`), which
 // reads cherry.bin / mise shims — neither is populated under vitest. Point it
@@ -55,35 +60,31 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
     await rm(tmp, { recursive: true, force: true })
   })
 
-  it('builds a nested tree of files and directories', async () => {
-    await writeFile(path.join(tmp, 'root.md'), 'root')
-    await mkdir(path.join(tmp, 'sub'))
-    await writeFile(path.join(tmp, 'sub', 'inner.md'), 'inner')
+  it('builds and indexes a nested tree restricted to allowed extensions', async () => {
+    const rootFile = path.join(tmp, 'root.md')
+    const ignoredFile = path.join(tmp, 'ignored.txt')
+    const subdir = path.join(tmp, 'sub')
+    await mkdir(subdir)
+    await writeFile(rootFile, 'root')
+    await writeFile(ignoredFile, 'ignored')
+    await writeFile(path.join(subdir, 'inner.md'), 'inner')
 
     const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
     try {
       expect(builder.root.path).toBe(tmp.replace(/\\/g, '/'))
       expect(builder.root.hasChild('root.md')).toBe(true)
-      expect(builder.root.hasChild('sub')).toBe(true)
+      expect(builder.root.hasChild('ignored.txt')).toBe(false)
+      expect(builder.getNode(rootFile)).toBe(builder.root.children['root.md'])
+      expect(builder.getNode(ignoredFile)).toBeNull()
+      expect(builder.getNode(path.join(tmp, 'missing.md'))).toBeNull()
+
       const sub = builder.root.children['sub']
-      expect(sub?.isTreeDir()).toBe(true)
       expect(sub?.isTreeDir() && sub.hasChild('inner.md')).toBe(true)
+      expect(builder.getNode(subdir)).toBe(sub)
     } finally {
       await builder.disposeAsync()
     }
-  })
-
-  it('filters out files that fail the extensions allowlist', async () => {
-    await writeFile(path.join(tmp, 'a.md'), 'md')
-    await writeFile(path.join(tmp, 'b.txt'), 'txt')
-
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
-    try {
-      expect(builder.root.hasChild('a.md')).toBe(true)
-      expect(builder.root.hasChild('b.txt')).toBe(false)
-    } finally {
-      await builder.disposeAsync()
-    }
+    expect(builder.getNode(rootFile)).toBeNull()
   })
 
   it('populates stats when withStats=true and leaves them undefined otherwise', async () => {
@@ -104,22 +105,6 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
       expect(node?.stats).toBeUndefined()
     } finally {
       await withoutStats.disposeAsync()
-    }
-  })
-
-  it('keeps the path→node Map coherent with the tree', async () => {
-    await writeFile(path.join(tmp, 'a.md'), 'a')
-    await mkdir(path.join(tmp, 'sub'))
-    await writeFile(path.join(tmp, 'sub', 'b.md'), 'b')
-
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
-    try {
-      expect(builder.getNode(path.join(tmp, 'a.md'))).toBe(builder.root.children['a.md'])
-      const sub = builder.root.children['sub']
-      expect(builder.getNode(path.join(tmp, 'sub'))).toBe(sub)
-      expect(builder.getNode(path.join(tmp, 'missing.md'))).toBeNull()
-    } finally {
-      await builder.disposeAsync()
     }
   })
 
@@ -146,20 +131,23 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — initial scan', () =>
     }
   })
 
-  it('respectGitignore=false disables both .gitignore parsing and the .git carve-out', async () => {
-    // The Notes data dir opts out of gitignore semantics — surface everything.
-    await writeFile(path.join(tmp, '.gitignore'), 'secret.md\n')
-    await writeFile(path.join(tmp, 'visible.md'), 'ok')
-    await writeFile(path.join(tmp, 'secret.md'), 'shh')
+  it.each([false, true])(
+    'applies respectGitignore=%s on the initial scan of a Git notebook',
+    async (respectGitignore) => {
+      await mkdir(path.join(tmp, '.git'))
+      await writeFile(path.join(tmp, '.gitignore'), 'draft.md\n')
+      await writeFile(path.join(tmp, 'visible.md'), 'ok')
+      await writeFile(path.join(tmp, 'draft.md'), 'meeting notes')
 
-    const builder = await createDirectoryTree(tmp, { respectGitignore: false })
-    try {
-      expect(builder.root.hasChild('visible.md')).toBe(true)
-      expect(builder.root.hasChild('secret.md')).toBe(true)
-    } finally {
-      await builder.disposeAsync()
+      const builder = await createDirectoryTree(tmp, { respectGitignore })
+      try {
+        expect(builder.root.hasChild('visible.md')).toBe(true)
+        expect(builder.root.hasChild('draft.md')).toBe(!respectGitignore)
+      } finally {
+        await builder.disposeAsync()
+      }
     }
-  })
+  )
 })
 
 describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', () => {
@@ -309,7 +297,7 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
     }
   })
 
-  it('rename() mutates the existing node, emits renamed, and suppresses the chokidar pair', async () => {
+  it('rename() preserves node identity and emits renamed without duplicate membership events', async () => {
     await writeFile(path.join(tmp, 'old.md'), 'x')
     const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
     try {
@@ -333,22 +321,143 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
       expect(afterNode).toBe(beforeNode)
       expect(builder.getNode(path.join(tmp, 'old.md'))).toBeNull()
 
-      // Do the actual FS rename and wait long enough for chokidar to have
-      // had a chance to fire. Then assert no removed / added events for
-      // these paths landed (dedup window swallowed them).
+      // Give chokidar time to report the disk rename before checking that
+      // its echoes leave tree membership unchanged.
       await rename(path.join(tmp, 'old.md'), path.join(tmp, 'new.md'))
       await new Promise((resolve) => setTimeout(resolve, 350))
 
-      const suppressed = allEvents.filter(
+      const membershipEvents = allEvents.filter(
         (e) =>
           (e.type === 'removed' && e.path.endsWith('/old.md')) ||
           (e.type === 'added' && 'path' in e && e.path.endsWith('/new.md'))
       )
-      expect(suppressed).toEqual([])
+      expect(membershipEvents).toEqual([])
 
       sub.dispose()
     } finally {
       await builder.disposeAsync()
+    }
+  })
+
+  it("emits an update when a renamed file's mtime changes before its destination add settles", async () => {
+    const controlAbs = path.join(tmp, 'control.md')
+    const olderAbs = path.join(tmp, 'older.md')
+    const renamedAbs = path.join(tmp, 'renamed.md')
+    const olderTime = new Date('2020-01-01T00:00:00Z')
+    const controlTime = new Date('2020-01-02T00:00:00Z')
+    const renamedTime = new Date('2020-01-03T00:00:00Z')
+    await writeFile(controlAbs, 'control')
+    await writeFile(olderAbs, 'older')
+    await utimes(controlAbs, controlTime, controlTime)
+    await utimes(olderAbs, olderTime, olderTime)
+    const { mtimeMs: controlMtime } = await stat(controlAbs)
+
+    const onEvent = vi.fn((listener: WatcherListener) => {
+      listener({ kind: 'ready' })
+      return () => {}
+    })
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher').mockReturnValue({
+      onEvent,
+      close: async () => {}
+    })
+    let builder: DirectoryTreeBuilder | undefined
+    try {
+      const tree = await createDirectoryTree(tmp, { extensions: ['.md'], withStats: true })
+      builder = tree
+      const [[observe]] = onEvent.mock.calls
+      const events: TreeMutationEvent[] = []
+      tree.onMutation((event) => events.push(event))
+
+      renameSync(olderAbs, renamedAbs)
+      expect(tree.rename(olderAbs, renamedAbs)).toBe(true)
+      await utimes(renamedAbs, renamedTime, renamedTime)
+      const { mtimeMs: mtime } = await stat(renamedAbs)
+      const oldPath = olderAbs.replace(/\\/g, '/')
+      const newPath = renamedAbs.replace(/\\/g, '/')
+
+      observe({ kind: 'add', path: AbsoluteFilePathSchema.parse(renamedAbs) })
+      await vi.waitFor(
+        () =>
+          expect(tree.snapshot()).toMatchObject({ children: { 'renamed.md': { path: newPath, stats: { mtime } } } }),
+        { timeout: 4000 }
+      )
+
+      const renameIndex = events.findIndex(
+        (event) => event.type === 'renamed' && event.oldPath === oldPath && event.newPath === newPath
+      )
+      expect(renameIndex).toBeGreaterThanOrEqual(0)
+      expect(events.slice(renameIndex + 1)).toContainEqual(
+        expect.objectContaining({ type: 'updated', path: newPath, stats: expect.objectContaining({ mtime }) })
+      )
+      expect(mtime).toBeGreaterThan(controlMtime)
+    } finally {
+      watcherSpy.mockRestore()
+      await builder?.disposeAsync()
+    }
+  })
+
+  it('adds a directory immediately recreated at the source of an explicit rename', async () => {
+    const oldAbs = path.join(tmp, 'New Folder')
+    const subAbs = path.join(oldAbs, 'Sub')
+    const oldPath = oldAbs.replace(/\\/g, '/')
+    const parentPath = tmp.replace(/\\/g, '/')
+    await mkdir(subAbs, { recursive: true })
+    const rawEvents: WatcherEvent[] = []
+    const createWatcher = watcherModule.createDirectoryWatcher
+    const watcherSpy = vi.spyOn(watcherModule, 'createDirectoryWatcher').mockImplementation((...args) => {
+      const watcher = createWatcher(...args)
+      watcher.onEvent((event) => rawEvents.push(event))
+      return watcher
+    })
+    let builder: DirectoryTreeBuilder | undefined
+    try {
+      builder = await createDirectoryTree(tmp, {
+        extensions: ['.md'],
+        respectGitignore: false,
+        includeHidden: false,
+        withStats: true
+      })
+      const sub = builder.getNode(subAbs)
+      expect(sub?.isTreeDir()).toBe(true)
+
+      for (const name of ['QA Renamed', 'QA Renamed 2']) {
+        const before = builder.getNode(oldAbs)
+        expect(before?.isTreeDir()).toBe(true)
+        const newAbs = path.join(tmp, name)
+
+        const rawStart = rawEvents.length
+        renameSync(oldAbs, newAbs)
+        expect(builder.rename(oldAbs, newAbs)).toBe(true)
+        await vi.waitFor(
+          () =>
+            expect(
+              rawEvents
+                .slice(rawStart)
+                .some((event) => event.kind === 'unlinkDir' && event.path.replace(/\\/g, '/') === oldPath)
+            ).toBe(true),
+          { timeout: 4000 }
+        )
+        const added = waitForEvent(builder, (event) => event.type === 'added' && event.path === oldPath)
+        mkdirSync(oldAbs)
+
+        expect(await added).toMatchObject({ type: 'added', path: oldPath, parentPath, kind: 'directory' })
+        const replacement = builder.getNode(oldAbs)
+        expect(replacement).not.toBe(before)
+        expect(replacement?.isTreeDir() && replacement.children).toEqual({})
+        expect(builder.getNode(newAbs)).toBe(before)
+        expect(builder.getNode(path.join(tmp, 'QA Renamed', 'Sub'))).toBe(sub)
+
+        expect(builder.snapshot()).toMatchObject({
+          children: {
+            'New Folder': { kind: 'directory' },
+            'QA Renamed': { kind: 'directory', children: { Sub: { kind: 'directory' } } }
+          }
+        })
+      }
+      expect(builder.snapshot()).toMatchObject({ children: { 'QA Renamed 2': { kind: 'directory' } } })
+    } finally {
+      watcherSpy.mockRestore()
+      await builder?.disposeAsync()
     }
   })
 
@@ -432,32 +541,6 @@ describe.skipIf(!ripgrepAvailable)('createDirectoryTree — watcher mutations', 
     } finally {
       await builder.disposeAsync()
     }
-  })
-
-  it('dispose() stops the chokidar watcher so post-dispose FS changes emit nothing', async () => {
-    await writeFile(path.join(tmp, 'before.md'), 'x')
-    const builder = await createDirectoryTree(tmp, { extensions: ['.md'] })
-
-    const events: TreeMutationEvent[] = []
-    const sub = builder.onMutation((e) => events.push(e))
-
-    // Quick proof the watcher is alive: a write before dispose lands.
-    const liveEvent = waitForEvent(builder, (e) => e.type === 'added' && e.path.endsWith('/live.md'))
-    await writeFile(path.join(tmp, 'live.md'), 'y')
-    await liveEvent
-    expect(events.some((e) => e.type === 'added' && 'path' in e && e.path.endsWith('/live.md'))).toBe(true)
-
-    sub.dispose()
-    builder.dispose()
-    await builder.disposeAsync()
-    const eventsAtDispose = events.length
-
-    // After dispose, further FS mutations must not surface.
-    await writeFile(path.join(tmp, 'after.md'), 'z')
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(events.length).toBe(eventsAtDispose)
-    // And the internal lookup map is cleared.
-    expect(builder.getNode(path.join(tmp, 'live.md'))).toBeNull()
   })
 
   it('snapshot() returns a JSON tree without parent cycles', async () => {

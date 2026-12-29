@@ -1,16 +1,25 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { agentChatContextProvider, finalizeInterruptedParts, type StreamListener } from '../streamManager'
-import { recoverSessionDeliveries } from './recoverSessionDeliveries'
-import { buildAgentSessionTopicId } from './topic'
+import {
+  agentChatContextProvider,
+  ChannelAdapterListener,
+  finalizeInterruptedParts,
+  type StreamListener
+} from '../streamManager'
+import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
 const logger = loggerService.withContext('AgentSessionDeliveryService')
 // Filesystem availability has no app event (for example, an external workspace volume remount).
@@ -39,17 +48,32 @@ export type AcceptSessionDeliveryInput = {
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
-  content: string
   replyPolicy?: 'none' | 'completion'
-}
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
+  /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
 
 export type CreateSessionDeliveryInput = {
+  delegation?: true
   senderAgentId: string
   senderSessionId: string
   targetAgentId?: string
   sessionName: string
-  workspace: AgentSessionWorkspaceSource
-  content: string
+  workspace: CreateAgentSessionInput['workspace']
+  environmentId?: string | null
+  replyPolicy?: 'none' | 'completion'
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
+
+interface SessionIdleWork {
+  pendingSessions(): readonly string[]
+  dispatch(sessionId: string): Promise<'idle' | 'blocked' | 'started' | 'continue'>
 }
 
 @Injectable('AgentSessionDeliveryService')
@@ -61,25 +85,50 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
+  private idleWork?: SessionIdleWork
+  private readonly shutdownUnsubscribers: Disposable[] = []
   private isShuttingDown = false
+
+  registerIdleWork(work: SessionIdleWork): Disposable {
+    if (this.idleWork) throw new Error('Session idle work already registered')
+    this.idleWork = work
+    for (const id of work.pendingSessions()) this.kick(id)
+    return {
+      dispose: () => {
+        if (this.idleWork === work) this.idleWork = undefined
+      }
+    }
+  }
 
   protected override onInit(): void {
     this.isShuttingDown = false
     const runtime = application.get('AgentSessionRuntimeService')
-    this.registerDisposable(
+    const trackSubscription = (disposable: Disposable | undefined) => {
+      if (!disposable) return
+      this.shutdownUnsubscribers.push(disposable)
+      this.registerDisposable(disposable)
+    }
+    trackSubscription(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
+        if (!event.userCancelled) this.kick(event.sessionId)
       })
     )
-    this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
-    this.recoverDeliveries()
+    trackSubscription(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
+    for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
+  }
+
+  protected override async onAllReady(): Promise<void> {
+    await application.get('AgentSessionRuntimeService').whenStartupRecoverySettles()
+    if (this.isShuttingDown) return
     this.registerInterval(() => this.kick(), DELIVERY_RETRY_SWEEP_MS)
     this.kick()
   }
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    for (const disposable of this.shutdownUnsubscribers.splice(0)) disposable.dispose()
     await this.waitForInFlight()
   }
 
@@ -114,14 +163,19 @@ export class AgentSessionDeliveryService extends BaseService {
         for (const message of agentSessionMessageService.listRecoverableSessionDeliveries()) {
           this.suppressedSessionIds.add(message.sessionId)
         }
+        for (const pendingId of this.idleWork?.pendingSessions() ?? []) {
+          this.suppressedSessionIds.add(pendingId)
+        }
       }
       return
     }
 
     if (!sessionId) {
-      for (const targetSessionId of new Set(
-        agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
-      )) {
+      const targets = new Set<string>([
+        ...agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId),
+        ...(this.idleWork?.pendingSessions() ?? [])
+      ])
+      for (const targetSessionId of targets) {
         this.kick(targetSessionId)
       }
       return
@@ -159,9 +213,9 @@ export class AgentSessionDeliveryService extends BaseService {
           holds: this.pauseHolds.size
         })
         if (this.pauseHolds.size > 0 || this.isShuttingDown) return
-        const sessionIds = [...this.suppressedSessionIds]
+        const sessionIds = new Set<string>([...this.suppressedSessionIds, ...(this.idleWork?.pendingSessions() ?? [])])
         this.suppressedSessionIds.clear()
-        if (sessionIds.length === 0) this.kick()
+        if (sessionIds.size === 0) this.kick()
         else sessionIds.forEach((sessionId) => this.kick(sessionId))
       }
     }
@@ -217,9 +271,13 @@ export class AgentSessionDeliveryService extends BaseService {
   private async runSessionQueue(sessionId: string): Promise<void> {
     let revalidatedRequestId: string | undefined
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
-      if (this.reconcileCompletedDelivery(sessionId)) return
+      if (await this.reconcileCompletedDelivery(sessionId)) return
       const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
-      if (!next) return
+      if (!next) {
+        const idleOutcome = await this.idleWork?.dispatch(sessionId)
+        if (idleOutcome === 'continue') continue
+        return
+      }
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
@@ -233,6 +291,11 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       return
     }
+  }
+
+  /** The user's composer queue keeps priority over accepted cross-Session deliveries. */
+  private hasRunnableComposerFollowups(sessionId: string): boolean {
+    return application.get('ComposerFollowupQueueService').hasRunnableItemsForSession(sessionId)
   }
 
   private async dispatchOne(
@@ -253,7 +316,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -298,7 +365,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -306,7 +377,10 @@ export class AgentSessionDeliveryService extends BaseService {
       try {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
-        if (runtime.isSessionBusy(message.sessionId)) {
+        if (
+          runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+          this.hasRunnableComposerFollowups(message.sessionId)
+        ) {
           outcome = 'blocked'
           return
         }
@@ -319,7 +393,11 @@ export class AgentSessionDeliveryService extends BaseService {
         outcome = 'blocked'
         return
       }
-      if (manager.hasLiveStream(topicId) || runtime.isSessionBusy(message.sessionId)) {
+      if (
+        manager.hasLiveStream(topicId) ||
+        runtime.getSessionBusyState(message.sessionId, { scope: 'foreground' }).busy ||
+        this.hasRunnableComposerFollowups(message.sessionId)
+      ) {
         outcome = 'blocked'
         return
       }
@@ -330,7 +408,7 @@ export class AgentSessionDeliveryService extends BaseService {
           const prepared = agentChatContextProvider.persistDispatchTx(tx, validated, {
             id: validated.agentId,
             updatedAt: validated.agentUpdatedAt,
-            model: validated.uniqueModelId,
+            model: validated.agentDefaultModel,
             type: validated.agentType
           })
           const claimed = agentSessionMessageService.claimSessionDeliveryTx(
@@ -364,7 +442,7 @@ export class AgentSessionDeliveryService extends BaseService {
           manager.send({
             topicId: prepared.topicId,
             models: prepared.models,
-            listeners: prepared.listeners,
+            listeners: [...prepared.listeners, ...this.relayChannelListeners(current)],
             siblingsGroupId: prepared.siblingsGroupId,
             lifecycle: prepared.lifecycle
           })
@@ -393,7 +471,8 @@ export class AgentSessionDeliveryService extends BaseService {
               }
             }
           ],
-          [current.sessionId]
+          [],
+          'turn.interrupted'
         )
         const result = agentSessionMessageService.finalizeSessionDelivery({
           requestSessionId: current.sessionId,
@@ -411,6 +490,22 @@ export class AgentSessionDeliveryService extends BaseService {
       }
     })
     return outcome
+  }
+
+  /** A run's report reaches the task's channels as the relay reply. Each listener settles with the
+   *  relay turn, so a queued follow-up that inherits it sends nothing. */
+  private relayChannelListeners(message: AgentSessionMessageEntity): StreamListener[] {
+    const run = message.delivery?.scheduledRun
+    if (!run) return []
+    const channels = agentChannelService
+      .getSubscribedChannels(run.taskId)
+      .filter((channel) => channel.agentId === message.delivery?.receiver.agentId)
+    if (channels.length === 0) return []
+    const channelManager = application.get('ChannelManager')
+    return channels.flatMap((channel) => {
+      const adapter = channelManager.getAdapter(channel.id)
+      return adapter ? adapter.notifyChatIds.map((chatId) => new ChannelAdapterListener(adapter, chatId)) : []
+    })
   }
 
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {
@@ -450,7 +545,7 @@ export class AgentSessionDeliveryService extends BaseService {
     if (result) this.kick(result.sessionId)
   }
 
-  private reconcileCompletedDelivery(sessionId: string): boolean {
+  private async reconcileCompletedDelivery(sessionId: string): Promise<boolean> {
     const delivering = agentSessionMessageService
       .listRecoverableSessionDeliveries(sessionId)
       .find((message) => message.delivery?.status === 'delivering')
@@ -474,15 +569,21 @@ export class AgentSessionDeliveryService extends BaseService {
       const topicId = buildAgentSessionTopicId(sessionId)
       const manager = application.get('AiStreamManager')
       if (
-        application.get('AgentSessionRuntimeService').isSessionBusy(sessionId) ||
+        application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy ||
         manager.hasLiveStream(topicId) ||
         manager.hasTerminalPersistenceInFlight(topicId)
       ) {
         return true
       }
-      // Runtime and stream persistence are idle, so no writer can still complete this placeholder.
-      // A transient repair failure is retried by the next idle/sweep kick.
-      agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
+      const target = durableDeliveryTarget(delivering)
+      if (target) {
+        if (!target.threadId) return true
+        await application
+          .get('AgentSessionRuntimeService')
+          .recoverPendingReplies({ sessionId, runId: assistant.id, deliveryInputId: delivering.id })
+      } else {
+        agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
+      }
       assistant = agentSessionMessageService.getSessionMessage(sessionId, assistant.id)
       if (assistant.status === 'pending') return true
     }
@@ -495,9 +596,5 @@ export class AgentSessionDeliveryService extends BaseService {
     })
     if (result) this.kick(result.sessionId)
     return false
-  }
-
-  private recoverDeliveries(): void {
-    for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
   }
 }

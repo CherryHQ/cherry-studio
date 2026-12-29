@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import en from '@renderer/i18n/locales/en-us.json'
+
+import { entries, route } from '../../AppearanceSettings/appearance.search'
 import { rankEntries } from '../searchEngine'
 import type { SettingsSearchSection } from '../types'
 
@@ -300,4 +303,51 @@ describe('text normalization in matching', () => {
     expect(rankEntries('plain row', fixture, t).map((r) => r.focusId)).toEqual(['setting-cafe-a'])
     expect(rankEntries('plainrow', fixture, t).map((r) => r.focusId)).toEqual(['setting-cafe-a'])
   })
+})
+
+describe('international search equivalence', () => {
+  const fixture: SettingsSearchSection[] = [{ route: '/match', sectionTitleKey: 'title', entries: [] }]
+
+  it.each([
+    ['STRASSE', 'Straße'],
+    ['οσ', 'ος'],
+    ['API', 'ＡＰＩ'],
+    ['ＡＰＩ', 'API'],
+    ['ニホンゴ', 'ﾆﾎﾝｺﾞ'],
+    ['언어'.normalize('NFD'), '언어'],
+    ['자동시작', '자동\u00a0시작'],
+    ['cafe', 'Café'],
+    ['café', 'Cafe\u0301'],
+    ['龍天', '龍\u{E0100}天']
+  ])('finds %s in %s', (query, title) => {
+    expect(rankEntries(query, fixture, () => title).map((hit) => hit.route)).toEqual(['/match'])
+  })
+
+  it.each([
+    ['café', 'Cafe'],
+    ['café', 'Cafè'],
+    ['각', '가'],
+    ['ㅍㄹㅅ', '프록시'],
+    ['1', '①'],
+    ['a', 'а'],
+    ['ı', 'I']
+  ])('preserves the distinction between %s and %s', (query, title) => {
+    expect(rankEntries(query, fixture, () => title)).toEqual([])
+  })
+})
+
+describe('composer input history setting search', () => {
+  it.each(['Input history recall', 'recall', 'up arrow', 'ctrl+up', '入力履歴', '输入历史'])(
+    'finds the real appearance row for %s',
+    (query) => {
+      const results = rankEntries(
+        query,
+        [{ route, sectionTitleKey: 'settings.appearance.title', entries }],
+        (key) => en[key as keyof typeof en] ?? key
+      )
+      expect(results).toEqual(
+        expect.arrayContaining([expect.objectContaining({ focusId: 'setting-appearance-history-recall', route })])
+      )
+    }
+  )
 })

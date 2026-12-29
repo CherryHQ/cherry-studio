@@ -9,7 +9,7 @@ import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { ipcApi } from '@renderer/ipc'
-import { normalizeKnowledgeError } from '@renderer/pages/knowledge/utils/error'
+import { normalizeKnowledgeError } from '@renderer/utils/knowledgeError'
 import type { KnowledgeItem, KnowledgeItemChunk } from '@shared/data/types/knowledge'
 
 import { toKnowledgeItemRowViewModel } from './utils/selectors'
@@ -120,7 +120,7 @@ const KnowledgeItemChunkDetailPanel = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative flex h-11 shrink-0 items-center gap-2 px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']">
+      <div className="relative flex h-11 shrink-0 items-center gap-2 px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']">
         <Button
           type="button"
           variant="ghost"
@@ -152,7 +152,8 @@ const KnowledgeItemChunkDetailPanel = ({
           estimateSize={estimateChunkSize}
           itemContainerStyle={CHUNK_ITEM_CONTAINER_STYLE}
           autoHideScrollbar={false}
-          className="min-h-0 flex-1 px-4 py-3">
+          className="min-h-0 flex-1"
+          contentProps={{ className: 'px-4 py-3' }}>
           {renderChunk}
         </DynamicVirtualList>
       ) : (
@@ -167,12 +168,7 @@ const KnowledgeItemChunkDetailPanel = ({
             <KnowledgeItemChunkState>{error.message}</KnowledgeItemChunkState>
           ) : null}
           {!isItemLoading && !isLoading && !itemError && !error && chunks.length === 0 ? (
-            <EmptyState
-              preset="no-file"
-              title={t('knowledge.data_source.empty_description')}
-              compact
-              className="h-full"
-            />
+            <EmptyState title={t('knowledge.data_source.empty_description')} compact className="h-full" />
           ) : null}
         </ScrollArea>
       )}

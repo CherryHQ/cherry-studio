@@ -1,12 +1,25 @@
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, type ModelMessage, tool, type UIMessageChunk } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import {
+  clearOutboundMediaVariantCacheForTest,
+  hardOutboundPayloadCapFor,
+  outboundMediaBudgetFor,
+  RADEON_CLOUD_BODY_LIMIT
+} from '@main/ai/messages/outboundMediaBudget'
+import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { getSentryLogContext } from '@shared/utils/sentry'
 
+import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
-import { createToolCallLimitStopCondition } from '../toolLoopTermination'
+import { createToolCallLimitStopCondition, trackSteerYieldStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
@@ -20,6 +33,10 @@ const TEST_USAGE = {
 
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
+  createExecutor: async () => {
+    const mocked = await mockCreateAgent()
+    return { streamText: mocked.stream, generateText: mocked.generate }
+  },
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
@@ -57,6 +74,67 @@ describe('Agent', () => {
     vi.clearAllMocks()
   })
 
+  afterEach(() => {
+    clearOutboundMediaVariantCacheForTest()
+  })
+
+  it('fails streaming with the original adaptive-budget diagnostic and no completion when fallback is disabled', async () => {
+    const actual = await vi.importActual<typeof AiCore>('@cherrystudio/ai-core')
+    mockCreateAgent.mockImplementationOnce(actual.createAgent)
+    const innerFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}))
+    const wrapped = createCustomParamsFetch(
+      innerFetch,
+      { thinking: { type: 'adaptive', budget_tokens: 2048 } },
+      false,
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    )
+    let original: unknown
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      try {
+        return await wrapped(input, init)
+      } catch (error) {
+        original = error
+        throw error
+      }
+    }
+    const onFinish = vi.fn()
+    const errors: Error[] = []
+    const agent = await makeAgent({
+      providerId: 'anthropic',
+      modelId: 'claude-opus-4-6',
+      providerSettings: { apiKey: 'dummy-key', fetch },
+      options: { maxRetries: 0 },
+      hookParts: [
+        {
+          onFinish,
+          onError: ({ error }) => {
+            errors.push(error)
+            return 'abort'
+          }
+        }
+      ]
+    })
+    const chunks: UIMessageChunk[] = []
+    const consume = async () => {
+      for await (const chunk of agent.stream(
+        [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'probe' }] }],
+        new AbortController().signal
+      ))
+        chunks.push(chunk)
+    }
+    const failure = await consume().catch((error: unknown) => error)
+    expect(failure).toBe(original)
+    expect(failure).toMatchObject({
+      name: 'InvalidAdaptiveThinkingBudgetError',
+      message:
+        'Adaptive thinking does not accept budget_tokens. Remove thinking.budget_tokens, or use enabled thinking if the model supports it.'
+    })
+    expect(errors).toEqual([original])
+    expect(chunks.some((chunk) => chunk.type === 'finish')).toBe(false)
+    expect(onFinish).not.toHaveBeenCalled()
+    expect(innerFetch).not.toHaveBeenCalled()
+  })
+
   it('forwards provider-native URL sources to the UI stream', async () => {
     const source = {
       type: 'source-url' as const,
@@ -83,6 +161,38 @@ describe('Agent', () => {
     await expect(reader.read()).resolves.toEqual({ value: source, done: false })
     await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
   })
+
+  it.each(['generate', 'stream'] as const)(
+    'classifies provider rejections and internal defects at the %s boundary',
+    async (mode) => {
+      for (const [error, reportable] of [
+        [
+          new APICallError({
+            message: 'Unauthorized',
+            url: 'https://provider.invalid',
+            requestBodyValues: { prompt: 'private prompt' },
+            statusCode: 401
+          }),
+          false
+        ],
+        [new TypeError('Cannot read network state'), true]
+      ] as const) {
+        mockMainLoggerService.error.mockClear()
+        mockCreateAgent.mockResolvedValue({ [mode]: vi.fn().mockRejectedValue(error) })
+        const agent = await makeAgent()
+        const result =
+          mode === 'generate'
+            ? agent.generate({ prompt: 'hello' })
+            : agent.stream([], new AbortController().signal).getReader().read()
+        await expect(result).rejects.toBe(error)
+        const entries = mockMainLoggerService.error.mock.calls.map(([, entry]) => entry)
+        const reports = entries.map((entry) => getSentryLogContext({ ...entry, level: 'error' })).filter(Boolean)
+        expect(reports).toHaveLength(reportable ? 1 : 0)
+        expect(error).toHaveProperty('reportingHandled', true)
+        expect(JSON.stringify(entries)).not.toContain('private prompt')
+      }
+    }
+  )
 
   describe('generate', () => {
     it('routes a trusted terminal tool failure through onError without calling onFinish', async () => {
@@ -341,6 +451,98 @@ describe('Agent', () => {
       name: 'ToolLoopTerminalError',
       i18nKey: 'tool_call_limit_reached'
     })
+  })
+
+  it.each(['length', 'stop'] as const)(
+    'persists streamed text with the correct %s outcome without SDK steps',
+    async (finishReason) => {
+      mockStream(
+        [
+          { type: 'text-start', id: 'a' },
+          { type: 'text-delta', id: 'a', delta: 'Answer' },
+          { type: 'text-end', id: 'a' },
+          { type: 'finish', finishReason }
+        ],
+        { finishReason }
+      )
+      const onFinish = vi.fn()
+      const agent = await makeAgent({ hookParts: [{ onFinish }] })
+      const signal = new AbortController().signal
+      const { finalMessage, threw } = await pipeStreamLoop(agent.stream([], signal), signal, { onChunk: vi.fn() })
+      const persistAssistant = vi.fn()
+      const listener = new PersistenceListener({
+        topicId: 'topic',
+        backend: { kind: 'sqlite', persistAssistant },
+        onPersistFailed: vi.fn()
+      })
+      if (threw) await listener.onError({ status: 'error', finalMessage, error: serializeError(threw.error) })
+      else await listener.onDone({ status: 'success', finalMessage })
+
+      const text = { type: 'text', text: 'Answer' }
+      if (finishReason === 'length') {
+        const data = { name: 'OutputTokenLimitTerminalError', finishReason, i18nKey: 'output_token_limit_reached' }
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({
+          status: 'error',
+          finalMessage: { parts: [text, { type: 'data-error', data }] }
+        })
+        expect(onFinish).not.toHaveBeenCalled()
+      } else {
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({ status: 'success', finalMessage: { parts: [text] } })
+        expect(onFinish).toHaveBeenCalledOnce()
+      }
+    }
+  )
+
+  it('forwards length to the caller that owns the loop', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    mockStream([finish], { steps: [{ finishReason: 'length', toolResults: [] }], finishReason: 'length' })
+    const agent = await makeAgent({ contextOwner: 'caller' })
+    await expect(agent.stream([], new AbortController().signal).getReader().read()).resolves.toEqual({
+      value: finish,
+      done: false
+    })
+  })
+
+  it('turns a content-filtered turn with no output into an error instead of an empty success', async () => {
+    const steps = [{ finishReason: 'content-filter', text: '', toolCalls: [], toolResults: [] }]
+    mockStream([{ type: 'finish', finishReason: 'content-filter' }], { steps, finishReason: 'content-filter' })
+
+    const onFinish = vi.fn()
+    const agent = await makeAgent({ hookParts: [{ onFinish }] })
+
+    await expect(agent.stream([], new AbortController().signal).getReader().read()).rejects.toMatchObject({
+      name: 'ContentFilterTerminalError',
+      finishReason: 'content-filter'
+    })
+    expect(onFinish).not.toHaveBeenCalled()
+  })
+
+  it('keeps a content-filtered turn that already produced text as a completed reply', async () => {
+    const steps = [{ finishReason: 'content-filter', text: 'Partial answer', toolCalls: [], toolResults: [] }]
+    mockStream([{ type: 'finish', finishReason: 'content-filter' }], { steps, finishReason: 'content-filter' })
+
+    const agent = await makeAgent()
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'finish' }, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+  })
+
+  it('commits a length finish cleanly when the final tool step yields to a queued steer', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    const steps = [{ finishReason: 'length', toolResults: [{ toolCallId: 'lookup', output: 'done' }] }]
+    const stopWhen = trackSteerYieldStopCondition(() => true)
+    await stopWhen({ steps: steps as never })
+    mockStream([finish], { steps, finishReason: 'length' })
+    const onFinish = vi.fn()
+    const onError = vi.fn(() => 'abort' as const)
+    const agent = await makeAgent({ options: { stopWhen }, hookParts: [{ onFinish, onError }] })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+
+    await expect(reader.read()).resolves.toEqual({ value: finish, done: false })
+    await expect(reader.read()).resolves.toEqual({ value: undefined, done: true })
+    expect(onFinish).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
   })
 
   it('forwards an approval finish at maxToolCalls=1 when the cap condition was not evaluated', async () => {
@@ -651,11 +853,107 @@ describe('Agent', () => {
     expect(result?.messages?.map((message) => message.role)).toEqual(['tool', 'user'])
     expect(result?.messages?.[1]).toEqual({
       role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } },
       content: [
         { type: 'text', text: '[tool-result attachment call_id="call-1" image=1]' },
         { type: 'image', image: 'BASE64', mediaType: 'image/png' }
       ]
     })
+  })
+
+  it('fits routed automation screenshots at exact 2600x1600 geometry in both prepareStep and Agent.generate under hardBodyLimit', async () => {
+    const raw = Buffer.alloc(2600 * 1600 * 3)
+    let seed = 12345
+    for (let pixel = 0; pixel < 2600 * 1600; pixel++) {
+      const x = pixel % 2600
+      const y = Math.floor(pixel / 2600)
+      const vals = [(x * 255) / 2600, (y * 255) / 1600, 128]
+      for (let c = 0; c < 3; c++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        raw[pixel * 3 + c] = Math.max(0, Math.min(255, Math.round(vals[c]) + ((seed >> 16) % 24) - 12))
+      }
+    }
+    const widePngB64 = (
+      await sharp(raw, { raw: { width: 2600, height: 1600, channels: 3 } })
+        .png()
+        .toBuffer()
+    ).toString('base64')
+    const hardCap = hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT)
+    expect(widePngB64.length).toBeGreaterThan(hardCap)
+
+    const generateSpy = vi.fn().mockResolvedValue({
+      text: 'clicked button',
+      usage: TEST_USAGE,
+      finishReason: 'stop',
+      steps: []
+    })
+    mockCreateAgent.mockResolvedValue({
+      generate: generateSpy,
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(c) {
+              c.close()
+            }
+          }),
+        steps: Promise.resolve([]),
+        finishReason: Promise.resolve('stop')
+      })
+    })
+
+    const radeonBudget = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT)
+    }
+    const agent = await makeAgent({
+      mediaCapabilities: { image: true, video: false, audio: false },
+      toolResultMediaCapabilities: { image: false, video: false, audio: false },
+      mediaBudget: radeonBudget
+    })
+
+    const inputMessages: ModelMessage[] = [
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-obs-wide',
+            toolName: 'automation_repl',
+            output: {
+              type: 'content',
+              value: [
+                {
+                  type: 'text',
+                  text: '1 earlier observations were OMITTED; only the latest 32 are retained.\nOBSERVATION obs-2\n{"width":2600,"height":1600}'
+                },
+                { type: 'image-data', data: widePngB64, mediaType: 'image/png' }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+
+    // 1. Non-streaming Agent.generate pre-fits messages before dispatching to execution.generate.
+    await agent.generate({ messages: inputMessages })
+    expect(generateSpy).toHaveBeenCalledOnce()
+    const generatedMessages = generateSpy.mock.calls[0][0].messages as ModelMessage[]
+    expect(Buffer.byteLength(JSON.stringify(generatedMessages), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
+    const genUserParts = generatedMessages[1].content as Array<{ type: string; image?: string }>
+    const genImage = genUserParts.find((part) => part.type === 'image')!
+    const genMeta = await sharp(Buffer.from(genImage.image!, 'base64')).metadata()
+    expect([genMeta.width, genMeta.height]).toEqual([2600, 1600])
+
+    // 2. Streaming tool-loop prepareStep enforces the exact same geometry-preserving hard cap.
+    const prepareStep = mockCreateAgent.mock.calls[0][0].agentSettings.prepareStep as (options: {
+      messages: ModelMessage[]
+    }) => Promise<{ messages?: ModelMessage[] } | undefined>
+    const stepPrepared = await prepareStep({ messages: inputMessages })
+    const stepUserParts = stepPrepared!.messages![1].content as Array<{ type: string; image?: string }>
+    const stepImage = stepUserParts.find((part) => part.type === 'image')!
+    const stepMeta = await sharp(Buffer.from(stepImage.image!, 'base64')).metadata()
+    expect([stepMeta.width, stepMeta.height]).toEqual([2600, 1600])
   })
 
   // ── Abort mid-stream: remaining chunks are dropped and the writer closes cleanly ──
@@ -905,9 +1203,13 @@ describe('Agent', () => {
     expect(onError).toHaveBeenCalledOnce()
     expect(onError.mock.calls[0][0].error).toBeInstanceOf(Error)
     expect(onError.mock.calls[0][0].error).toMatchObject({ message: 'You have no credits remaining.' })
-    expect(mockMainLoggerService.error).toHaveBeenCalledWith('agentLoop error', {
-      errorMessage: 'You have no credits remaining.'
-    })
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'agentLoop error',
+      expect.objectContaining({
+        errorMessage: 'You have no credits remaining.',
+        operation: 'agent.ai_sdk.stream'
+      })
+    )
     expect(JSON.stringify(mockMainLoggerService.error.mock.calls)).not.toMatch(/object-secret|private prompt/)
   })
 
@@ -991,7 +1293,7 @@ describe('Agent', () => {
 
     expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
       'agentLoop onError returned retry; retry not implemented — aborting',
-      { errorMessage: 'You have no credits remaining.' }
+      expect.objectContaining({ errorMessage: 'You have no credits remaining.', operation: 'agent.ai_sdk.stream' })
     )
     expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toMatch(/object-secret|private prompt/)
   })

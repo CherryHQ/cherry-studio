@@ -38,7 +38,7 @@ docs/
 
 - `references/` 顶层是**封闭集**,只允许域目录——不许散文件(门禁校验,与代码树在 naming-conventions §4.8 中已有的封闭集规则呼应)。
 - 每个域目录必须有 `README.md` 作为域之家:本域主题写全细节,子级只概括并链接。一个事实,一个家。
-- 域目录内的文件名不重复域前缀(`window-manager-usage.md` → `usage.md`);存量带前缀的文件在其所属域的 Phase 0b 搬家窗口一并改名,反正入链当时就要重写。**Phase 0b 的此项决策已被取代:**[已落地的审计结果](./2026-08-19-phase-0b-doc-audit-outcomes.md)规定,除非搬家或歧义要求改名,否则保留现有 basename。
+- 域目录内的文件名不重复域前缀(`window-manager-usage.md` → `usage.md`);存量带前缀的文件在其所属域的 Phase 0b 搬家窗口一并改名,反正入链当时就要重写。**Phase 0b 的此项决策已被取代:**[已落地的审计结果](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md)规定,除非搬家或歧义要求改名,否则保留现有 basename。
 - 与代码旁 README(`src/main/core/paths/README.md`、`tests/__mocks__/README.md`……)的分工:跨切面或多模块的内容归 `docs/`;模块私有事实住在模块旁边。
 - `docs/dev/README.md` 改为生成式薄索引,退役手工维护的表格。
 
@@ -57,7 +57,7 @@ docs/
 | `guides/{logging,i18n}.md` | 移动 → `references/` 下各自的主题域。 |
 | `guides/diagnostics.md` | 归属(contrib 还是 reference)在其 Phase 0b 审计时决定。 |
 | `docs/dev/sponsor.md` | **留在 `docs/` 根目录**——根 README 链接的面向用户页面,不是开发者文档;不进参考树、不进门禁、不进双语配对。 |
-| `references/chat/{adapters,conventions}.md` | **保持原位**——明确标注为 target-architecture 设计文档;adapters 代码落地时重新决定其归宿。不在 Phase 0b 范围内。**已被[已落地的审计结果](./2026-08-19-phase-0b-doc-audit-outcomes.md)取代。** |
+| `references/chat/{adapters,conventions}.md` | **保持原位**——明确标注为 target-architecture 设计文档;adapters 代码落地时重新决定其归宿。不在 Phase 0b 范围内。**已被[已落地的审计结果](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md)取代。** |
 | `references/file/architecture.md` + `file-manager-architecture.md` | **两篇都保留**——刻意分层且互相声明 SoT 边界,不是腐烂。 |
 
 ### P2 — Frontmatter
@@ -94,12 +94,12 @@ sources: # code paths this document describes; directories preferred
 
 决策记录住在 `.agents/notes/{lifecycle}/{class}/yyyy-mm-dd-topic.md`:
 
-- **生命周期**:`proposed/`(已批准但实现未完成的目标)→ `implemented/`(已发布,与现实保持同步)或 `rejected/`(由人类明确否决;理由还能防住诱人错误时保留)。dsh 的 `archived/` 层缓行,等数量需要时再引入。
+- **生命周期**:`proposed/`(实现或验证尚未完成的目标)→ `implemented/`(已发布,与现实保持同步)或 `rejected/`(由人类明确否决;理由还能防住诱人错误时保留)。dsh 的 `archived/` 层缓行,等数量需要时再引入。
 - **类别**:`feature`、`bug-fix`、`simplification`、`architecture`、`process`、`testing`。刻意不设 `refactor` 类——`simplification` 已覆盖它,判据是"可观察行为是否变化?"。
 - **格式**:header block、`Problem`、生命周期专属决策小节、强制 `Alternatives considered`,以及 implemented note 的实际 `Verification`。Proposed acceptance criteria 使用连续 AC ID 和可观察结果,而不是实现任务。
 - 决策永不被原地改写成另一个决策:用新 note 取代并互相链接。
 - **门槛**:每个人工创建的 PR 声明 Agent Note 或明确 `N/A`;自动化创建的 PR(仓库 workflow 与 Dependabot)免除此元数据要求,但不免除常规验证。只有维护者可能合理重新质疑的决策必须写 note。恢复已有契约的简单 bugfix 使用 `N/A`;具有持久失败、兼容、并发、所有权或替代方案理由的修复在同一 PR 写 implemented `bug-fix` note。
-- **Spec-first stack**:重大 feature、architecture、process 和 simplification 从底层 Spec PR 开始。当前 head 得到人类明确 Approval 后才能在上面堆叠 implementation branch;Spec 实质修改需要重新批准。Agent 检查 stack 拓扑与 downstack 的实际证据;中间层保持 note 为 proposed,只有累计覆盖全部 AC 的最终层才把它重写为 implemented。
+- **Spec-first stack**:重大 feature、architecture、process 和 simplification 从底层 Spec PR 开始。可使用 `gh-stack` 在上面堆叠 implementation branch,无需等待 Approval 或合并;Spec 实质修改需要同步 stack 并重新运行受影响的验证。Spec 与实现可以一起评审,现有合并要求仍然适用。Agent 检查 stack 拓扑与 downstack 的实际证据;中间层保持 note 为 proposed,只有累计覆盖全部 AC 的最终层才把它重写为 implemented。
 - **否决**:讨论与 `CHANGES_REQUESTED` 不触发 rejection。只有明确人类决策能把 Spec 移到 `rejected/`;无持久价值的废弃探索直接关闭,不向仓库加入噪音。
 
 完整规则位于 `.agents/notes/README.md`;subtree `AGENTS.md` 自动加载生命周期指令,`verify-agent-note-format` 对机器可检查骨架做门禁,`agent-notes:check-transition` 则根据显式 Spec ref 校验三件套移动和完整 AC 映射。
@@ -152,7 +152,7 @@ sources: # code paths this document describes; directories preferred
 
 ## Verification
 
-- AC1 — [Phase 0b 审计结果](./2026-08-19-phase-0b-doc-audit-outcomes.md)加 `pnpm docs:check`:保留逐域审计记录,并拒绝结构或链接回归。
+- AC1 — [Phase 0b 审计结果](../../archived/process/2026-08-19-phase-0b-doc-audit-outcomes.md)加 `pnpm docs:check`:保留逐域审计记录,并拒绝结构或链接回归。
 - AC2 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/verify-doc-frontmatter.test.ts scripts/docsGovernance/__tests__/gen-doc-index.test.ts scripts/docsGovernance/__tests__/find-affected-docs.test.ts` 加 `pnpm docs:check`:捕获缺失的 source owner 和过时的生成索引。
 - AC3 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/verify-agent-note-format.test.ts scripts/docsGovernance/__tests__/verify-agent-note-transitions.test.ts` 加 `pnpm docs:check`:捕获无效生命周期结构、不受支持的 AC 语法、代码/HTML 伪装、非法移动和不完整 AC 证据。
 - AC4 — `pnpm exec vitest run --project scripts scripts/docsGovernance/__tests__/translation-pairing.test.ts` 加 `pnpm docs:check`:捕获不完整三件套、配对结构不一致、过时 hash 以及 staged hook 使用的 index/worktree 不一致。

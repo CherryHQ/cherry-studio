@@ -57,9 +57,12 @@ export function narrowKnowledgeJobInput(snapshot: JobSnapshotInput): NarrowedKno
       const payload = narrowFileProcessingCheckJobPayload(snapshot.input)
       return payload ? { type: snapshot.type, input: payload } : null
     }
-    case 'knowledge.delete-subtree':
+    case 'knowledge.delete-subtree': {
+      const payload = narrowDeleteSubtreeJobPayload(snapshot.input)
+      return payload ? { type: snapshot.type, input: payload } : null
+    }
     case 'knowledge.reindex-subtree': {
-      const payload = narrowSubtreeJobPayload(snapshot.input)
+      const payload = narrowReindexSubtreeJobPayload(snapshot.input)
       return payload ? { type: snapshot.type, input: payload } : null
     }
     default:
@@ -122,9 +125,7 @@ function narrowCopySourcesJobPayload(rawInput: JobSnapshot['input']): KnowledgeC
   }
 }
 
-function narrowSubtreeJobPayload(
-  rawInput: JobSnapshot['input']
-): KnowledgeDeleteSubtreePayload | KnowledgeReindexSubtreePayload | null {
+function narrowDeleteSubtreeJobPayload(rawInput: JobSnapshot['input']): KnowledgeDeleteSubtreePayload | null {
   const input = narrowJobInputObject(rawInput)
   if (!input) return null
   if (typeof input.baseId !== 'string') return null
@@ -134,6 +135,19 @@ function narrowSubtreeJobPayload(
   return {
     baseId: input.baseId,
     rootItemIds: input.rootItemIds
+  }
+}
+
+function narrowReindexSubtreeJobPayload(rawInput: JobSnapshot['input']): KnowledgeReindexSubtreePayload | null {
+  const basePayload = narrowDeleteSubtreeJobPayload(rawInput)
+  if (!basePayload) return null
+  const input = narrowJobInputObject(rawInput)
+  if (!input) return null
+  if (input.force !== undefined && typeof input.force !== 'boolean') return null
+
+  return {
+    ...basePayload,
+    ...(input.force !== undefined ? { force: input.force } : {})
   }
 }
 

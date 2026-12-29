@@ -1,4 +1,5 @@
 import { CopyIcon, SaveIcon } from 'lucide-react'
+import mime from 'mime'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -11,7 +12,7 @@ import {
   type ImagePreviewTransform
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
-import { CommandContextMenu, type CommandContextMenuExtraItem } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import { toast } from '@renderer/services/toast'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import {
@@ -143,18 +144,21 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     async (item: ImagePreviewItem, context: ImagePreviewActionContext) => {
       try {
         const blob = await getImageBlobFromSource(item.src)
+        const extension = blob.type.startsWith('image/') ? mime.getExtension(blob.type) : null
         const { flipX, flipY, rotation } = context.transform
         const outputBlob =
           blob.type === 'image/gif'
             ? blob
             : rotation % 360 !== 0 || flipX || flipY
               ? await transformImageToPng(blob, { flipX, flipY, rotation })
-              : await convertImageToPng(blob)
+              : extension
+                ? blob
+                : await convertImageToPng(blob)
         const name = getImageSaveName(item)
         const saved =
-          outputBlob.type === 'image/gif'
-            ? await window.api.file.save(`${name}.gif`, new Uint8Array(await outputBlob.arrayBuffer()), {
-                filters: [{ name: 'GIF', extensions: ['gif'] }]
+          extension && outputBlob.type !== 'image/png'
+            ? await window.api.file.save(`${name}.${extension}`, new Uint8Array(await outputBlob.arrayBuffer()), {
+                filters: [{ name: extension === 'jpg' ? 'JPEG' : extension.toUpperCase(), extensions: [extension] }]
               })
             : await window.api.file.saveImage(name, await blobToDataUrl(outputBlob))
         if (saved) {
@@ -244,13 +248,13 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   }, [])
 
   const imageMenuItems = contextActions.map(
-    (action): CommandContextMenuExtraItem => ({
-      type: 'item',
+    (action): MenuAction => ({
+      type: 'command',
       id: action.id,
       label: action.label,
       icon: action.icon,
       enabled: !action.disabled,
-      onSelect: () => {
+      run: () => {
         try {
           const result = action.onSelect(displayItem, contextMenuActionContext)
           void Promise.resolve(result).catch((error) => onActionError(error, action, displayItem))
@@ -280,7 +284,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
 
   return (
     <>
-      <CommandContextMenu location="webcontents.context" extraItems={imageMenuItems}>
+      <CommandContextMenu key={displayItem.id} location="resource.context" contributions={imageMenuItems}>
         {image}
       </CommandContextMenu>
       {previewEnabled && (

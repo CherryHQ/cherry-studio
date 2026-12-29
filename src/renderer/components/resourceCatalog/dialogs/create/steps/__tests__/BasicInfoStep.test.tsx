@@ -75,7 +75,14 @@ function Harness({
 
   return (
     <Form {...form}>
-      <BasicInfoStep form={form} portalContainer={null} fallbackAvatar="💬" showAgentFields={showAgentFields} />
+      <BasicInfoStep
+        disabled={false}
+        onImagePendingChange={vi.fn()}
+        form={form}
+        portalContainer={null}
+        fallbackAvatar="💬"
+        showAgentFields={showAgentFields}
+      />
       <output data-testid="permission-mode">{form.watch('permissionMode')}</output>
     </Form>
   )
@@ -103,19 +110,22 @@ describe('BasicInfoStep', () => {
     )
   })
 
-  it.each(['pi', 'claude-code'] as const)('still displays the runtime summary for an existing %s agent', (runtime) => {
-    function ExistingAgentRuntime() {
-      const { t } = useTranslation()
-      return <AgentRuntimeSummary value={runtime} t={t} />
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'still displays the runtime summary for an existing %s agent',
+    (runtime) => {
+      function ExistingAgentRuntime() {
+        const { t } = useTranslation()
+        return <AgentRuntimeSummary value={runtime} t={t} />
+      }
+
+      render(<ExistingAgentRuntime />)
+
+      const key = runtime === 'pi-durable' ? 'pi_durable' : 'claude_code'
+      expect(screen.getByText(`library.config.agent.field.runtime.option.${key}`)).toBeVisible()
+      expect(screen.getByText(`library.config.agent.field.runtime.option_description.${key}`)).toBeVisible()
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     }
-
-    render(<ExistingAgentRuntime />)
-
-    const key = runtime === 'pi' ? 'pi' : 'claude_code'
-    expect(screen.getByText(`library.config.agent.field.runtime.option.${key}`)).toBeVisible()
-    expect(screen.getByText(`library.config.agent.field.runtime.option_description.${key}`)).toBeVisible()
-    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
-  })
+  )
 
   it('clears the missing-model warning when a prefilled model resolves asynchronously', async () => {
     const modelId = 'openai::gpt-4o' as UniqueModelId

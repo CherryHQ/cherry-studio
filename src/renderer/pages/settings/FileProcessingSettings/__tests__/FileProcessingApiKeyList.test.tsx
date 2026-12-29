@@ -21,6 +21,7 @@ vi.mock('@renderer/components/icons/EditIcon', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', () => ({
+  HelpTooltip: MockCherrystudioUI.HelpTooltip,
   ScrollArea: MockCherrystudioUI.ScrollArea,
   Button: ({ asChild, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) => {
     if (asChild) {
@@ -40,7 +41,6 @@ vi.mock('@cherrystudio/ui', () => ({
     closeOnOverlayClick,
     ...props
   }: React.HTMLAttributes<HTMLDivElement> & { closeOnOverlayClick?: boolean }) => {
-    void closeOnOverlayClick
     return (
       <div role="dialog" {...props}>
         {children}

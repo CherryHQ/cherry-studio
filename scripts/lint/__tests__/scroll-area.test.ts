@@ -1,16 +1,18 @@
-import { Linter } from 'eslint'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
-import plugin from '../scroll-area.mjs'
+import { lintFixture } from './lint-fixture'
 
-function lint(source: string) {
-  return new Linter().verify(source, {
-    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
-    plugins: { 'cherry-scroll-area': plugin },
-    rules: { 'cherry-scroll-area/no-container-padding': 'error' }
+function lint(source: string, filename = 'example.tsx') {
+  return lintFixture(source, filename, {
+    jsPlugins: [fileURLToPath(new URL('../scroll-area.mjs', import.meta.url))],
+    rules: {
+      'cherry-scroll-area/no-container-padding': 'error',
+      'cherry-scroll-area/no-native-scroll': 'error'
+    }
   })
 }
-
 const named = 'import { ScrollArea } from "@cherrystudio/ui";'
 
 describe('ScrollArea content padding ownership', () => {
@@ -71,5 +73,76 @@ describe('ScrollArea content padding ownership', () => {
 
   it('does not interpret arbitrary function arguments as classes', () => {
     expect(lint(`${named}<ScrollArea className={translate('p-3')} />`)).toEqual([])
+  })
+
+  it.each(['DynamicVirtualList', 'GroupedVirtualList', 'GroupedSortableVirtualList'])(
+    'rejects padding forwarded to the viewport by %s',
+    (component) => {
+      const source = `import { ${component} as List } from '@renderer/components/VirtualList';`
+      expect(lint(`${source}<List className="px-4" />`)).toHaveLength(1)
+      expect(lint(`${source}<List scrollAreaClassName="pr-2" />`)).toHaveLength(1)
+      expect(lint(`${source}<List contentProps={{className: 'px-4'}} />`)).toEqual([])
+    }
+  )
+
+  it('recognizes default and namespace virtual list imports', () => {
+    expect(
+      lint('import List from "@renderer/components/VirtualList/DynamicVirtualList"; <List className="px-3" />')
+    ).toHaveLength(1)
+    expect(
+      lint('import * as Lists from "@renderer/components/VirtualList"; <Lists.GroupedVirtualList className="pb-4" />')
+    ).toHaveLength(1)
+  })
+
+  it('catches padding in resolvable prop spreads and inline styles', () => {
+    expect(lint(`${named}const props = {className: 'p-3'}; <ScrollArea {...props} />`)).toHaveLength(1)
+    expect(lint(`${named}<ScrollArea style={{paddingInline: 12}} />`)).toHaveLength(1)
+    expect(lint(`${named}<ScrollArea viewportProps={{style: {paddingTop: 8}}} />`)).toHaveLength(1)
+    expect(
+      lint(
+        'import { DynamicVirtualList } from "@renderer/components/VirtualList"; <DynamicVirtualList scrollerStyle={{paddingBottom: 20}} />'
+      )
+    ).toHaveLength(1)
+  })
+
+  it('rejects arbitrary padding properties while allowing descendant padding', () => {
+    expect(lint(`${named}<ScrollArea className="[padding-inline:12px]" />`)).toHaveLength(1)
+    expect(lint(`${named}<ScrollArea className="[&>div]:px-3" />`)).toEqual([])
+  })
+
+  it('allows content spacing and externally scrolling virtual lists', () => {
+    const source = 'import { DynamicVirtualList } from "@renderer/components/VirtualList";'
+    expect(lint(`${source}<DynamicVirtualList contentProps={{style: {padding: 12}}} />`)).toEqual([])
+    expect(lint(`${source}<DynamicVirtualList externalScrollElement={viewport} className="px-3" />`)).toEqual([])
+    expect(lint(`${source}<DynamicVirtualList externalScrollElement={undefined} className="px-3" />`)).toHaveLength(1)
+    expect(
+      lint(`${source}function Panel(DynamicVirtualList) { return <DynamicVirtualList className="p-3" /> }`)
+    ).toEqual([])
+  })
+})
+
+describe('Native scroll boundaries', () => {
+  it('flags both nested native scrollers, including class helpers and variants', () => {
+    expect(
+      lint(
+        'const cls = "max-h-60 overflow-auto"; <div className={cls}><pre className={cn(active && "md:overflow-y-scroll!")} /></div>'
+      )
+    ).toHaveLength(2)
+    expect(lint('<section className="[overflow-y:auto]" />')).toHaveLength(1)
+  })
+
+  it('follows inline styles and spreads', () => {
+    expect(lint('const props = {style: {overflowY: "auto"}}; <div {...props} />')).toHaveLength(1)
+    expect(lint('<ul style={{overflow: active ? "scroll" : "hidden"}} />')).toHaveLength(1)
+  })
+
+  it('allows editor surfaces, horizontal code overflow and shared components', () => {
+    expect(
+      lint(
+        named +
+          '<><textarea className="overflow-auto"/><div contentEditable className="overflow-y-auto"/><pre className="overflow-x-auto"/><div className="overflow-hidden [&_pre]:overflow-auto"/><ScrollArea className="max-h-60" /></>'
+      )
+    ).toEqual([])
+    expect(lint('<div contentEditable={false} className="overflow-y-auto" />')).toHaveLength(1)
   })
 })

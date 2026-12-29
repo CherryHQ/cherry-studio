@@ -22,12 +22,17 @@ let ipcRequest: ReturnType<typeof vi.fn> = vi.fn()
 
 async function renderSubWindowAppShell({
   init = null,
-  isMac = false
+  isMac = false,
+  minimal = false,
+  tabs = defaultTabs
 }: {
   init?: SubWindowInitData | null
   isMac?: boolean
+  minimal?: boolean
+  tabs?: ShellTab[]
 } = {}) {
   vi.resetModules()
+  vi.doMock('@data/hooks/usePreference', () => ({ usePreference: () => [minimal ? 'minimal' : 'efficiency'] }))
   vi.doMock('@renderer/utils/platform', () => ({ isMac, isWin: false, isLinux: false }))
   vi.doMock('@renderer/ipc', () => {
     ipcRequest = vi.fn(() => new Promise<boolean>(() => {}))
@@ -47,11 +52,11 @@ async function renderSubWindowAppShell({
     }
   }))
   vi.doMock('@renderer/hooks/tab', async () => {
-    const actual = (await vi.importActual('@renderer/hooks/tab')) as Record<string, unknown>
+    const actual = await vi.importActual<Record<string, unknown>>('@renderer/hooks/tab')
     return {
       ...(actual as object),
       useTabs: () => ({
-        tabs: defaultTabs,
+        tabs,
         activeTabId: 'home',
         setActiveTab: vi.fn(),
         closeTab,
@@ -87,9 +92,28 @@ async function renderSubWindowAppShell({
       <header data-testid="sub-window-title-bar" data-fullscreen={String(isFullscreen)} />
     )
   }))
-  vi.doMock('@renderer/components/layout/TabRouter', () => ({
-    TabRouter: () => <section data-testid="tab-router" />
-  }))
+  vi.doMock('@renderer/components/layout/TabRouter', async () => {
+    const { useMinimalMode, useIsMinimalHome } = await import('@renderer/hooks/useMinimalMode')
+    const { useSidebarAvailable } = await import('@renderer/hooks/useSidebarAvailable')
+    const { TabIdContext } = await import('@renderer/hooks/tab')
+    function Page() {
+      return (
+        <section
+          data-testid="tab-router"
+          data-minimal={!!useMinimalMode()?.enabled}
+          data-home={useIsMinimalHome()}
+          data-sidebar={useSidebarAvailable()}
+        />
+      )
+    }
+    return {
+      TabRouter: () => (
+        <TabIdContext value="home">
+          <Page />
+        </TabIdContext>
+      )
+    }
+  })
   vi.doMock('@renderer/components/MiniApp/MiniAppTabsPool', () => ({
     default: () => <div data-testid="mini-app-pool" />
   }))
@@ -113,6 +137,18 @@ afterEach(() => {
 })
 
 describe('SubWindowAppShell', () => {
+  it.each([
+    { url: '/app/agents?sessionId=s1', minimal: true, home: true },
+    { url: '/settings/archive', minimal: true, home: false },
+    { url: '/app/agents?sessionId=s1', minimal: false, home: false }
+  ])('inherits minimal=$minimal for $url', async ({ url, minimal, home }) => {
+    await renderSubWindowAppShell({ minimal, tabs: [{ ...defaultTabs[0], url }] })
+    const page = document.querySelector('[data-testid="tab-router"]')
+    expect(page).toHaveAttribute('data-minimal', String(minimal))
+    expect(page).toHaveAttribute('data-home', String(home))
+    expect(page).toHaveAttribute('data-sidebar', String(!minimal))
+  })
+
   it('opens the detached tab from WindowManager init data', async () => {
     await renderSubWindowAppShell({
       init: {

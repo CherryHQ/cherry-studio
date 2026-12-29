@@ -1,7 +1,16 @@
-import { type ModelMessage, tool, type UIMessage } from 'ai'
-import { describe, expect, it } from 'vitest'
+import { type ModelMessage, tool, type ToolSet, type UIMessage } from 'ai'
+import sharp from 'sharp'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import * as toolMediaStore from '@main/ai/contextBuild/toolMediaStore'
+import {
+  clearOutboundMediaVariantCacheForTest,
+  hardOutboundPayloadCapFor,
+  outboundMediaBudgetFor,
+  RADEON_CLOUD_BODY_LIMIT
+} from '@main/ai/messages/outboundMediaBudget'
+import { createAutomationReplToolEntries } from '@main/ai/tools/adapters/aiSdk/builtin/AutomationReplTools'
 import { mcpResultToModelOutput } from '@main/ai/tools/adapters/aiSdk/mcp/utils'
 
 import { createToolSearchTool } from '../../tools/adapters/aiSdk/meta/toolSearch'
@@ -112,6 +121,38 @@ describe('toModelMessages', () => {
           { type: 'text', text: '继续' }
         ]
       }
+    ])
+  })
+
+  it('drops whitespace-only dynamic-tool names and bare tool- parts before provider replay', async () => {
+    const model = await toModelMessages([
+      ui('user', [{ type: 'text', text: 'Q' }], 'u1'),
+      ui(
+        'assistant',
+        [
+          { type: 'text', text: 'checking' },
+          {
+            type: 'dynamic-tool',
+            toolName: '   ',
+            toolCallId: 'call-blank',
+            state: 'output-available',
+            input: {},
+            output: 'ignored'
+          },
+          {
+            type: 'tool-',
+            toolCallId: 'call-bare',
+            state: 'output-available',
+            input: {},
+            output: 'ignored'
+          } as unknown as UIMessage['parts'][number]
+        ],
+        'a1'
+      )
+    ])
+    expect(model).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Q' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'checking' }] }
     ])
   })
 
@@ -288,6 +329,7 @@ describe('toModelMessages', () => {
       ]),
       ui('user', [{ type: 'text', text: 'continue' }], 'u1')
     ]
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const originalMessages = structuredClone(messages)
     const tools = {
       screenshot: tool({
@@ -775,6 +817,7 @@ describe('non-object historical tool inputs', () => {
     const rawInput = { query: 'fallback' }
     const poison = { ...bad, rawInput, callProviderMetadata: metadata }
     const messages = [ui('assistant', [poison, good])]
+    // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
     const original = structuredClone(messages)
     freeze(messages)
     const first = await toModelMessages(messages)
@@ -847,5 +890,391 @@ describe('coalesceConsecutiveSameRole', () => {
       { role: 'system', content: 'b' }
     ] as ModelMessage[])
     expect(out).toEqual([{ role: 'system', content: 'a\n\nb' }])
+  })
+})
+
+describe('automation history output boundaries (#23303)', () => {
+  const NOTE =
+    'This automation tool result could not be read back from the conversation history. Ignore it and observe the current state again before acting.'
+  const automationTools: ToolSet = Object.fromEntries(
+    createAutomationReplToolEntries().map(({ name, tool }) => [name, tool])
+  )
+
+  describe.each(['automation_repl', 'automation_repl_reset'])('%s', (toolName) => {
+    it.each([
+      ['empty object', {}],
+      ['top-level marker', '<persisted-output>…</persisted-output>']
+    ])('keeps later turns usable after an unreadable %s', async (_label, output) => {
+      const input = toolName === 'automation_repl' ? { code: '1' } : {}
+      const history = [
+        ui('user', [{ type: 'text', text: 'observe' }], 'before'),
+        ui(
+          'assistant',
+          [{ type: 'dynamic-tool', toolName, toolCallId: 'automation-1', state: 'output-available', input, output }],
+          'result'
+        ),
+        ui('user', [{ type: 'text', text: 'continue' }], 'later')
+      ]
+      // oxlint-disable-next-line no-restricted-globals -- Keep an independent baseline to detect mutations of nested history.
+      const original = structuredClone(history)
+      const model = await toModelMessages(history, undefined, automationTools)
+      expect(model).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'observe' }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolName, toolCallId: 'automation-1', input, providerExecuted: undefined }]
+        },
+        {
+          role: 'tool',
+          content: [
+            { type: 'tool-result', toolName, toolCallId: 'automation-1', output: { type: 'text', value: NOTE } }
+          ]
+        },
+        { role: 'user', content: [{ type: 'text', text: 'continue' }] }
+      ])
+      expect(history).toEqual(original)
+      expect(await toModelMessages(history, undefined, automationTools)).toEqual(model)
+      expect(history).toEqual(original)
+    })
+  })
+
+  it.each([false, true])(
+    'bypasses a throwing formatter for output-error (providerExecuted=%s)',
+    async (providerExecuted) => {
+      const sentinel = new Error('formatter must not run')
+      const throwingTools: ToolSet = {
+        automation_repl: tool({
+          inputSchema: z.object({}),
+          toModelOutput: () => {
+            throw sentinel
+          }
+        })
+      }
+      const errorText = 'original automation error'
+      const input = { code: '1' }
+      const model = await toModelMessages(
+        [
+          ui('assistant', [
+            {
+              type: 'dynamic-tool',
+              toolName: 'automation_repl',
+              toolCallId: 'failed-1',
+              state: 'output-error',
+              input,
+              errorText,
+              providerExecuted
+            }
+          ])
+        ],
+        undefined,
+        throwingTools
+      )
+      const call = { type: 'tool-call', toolName: 'automation_repl', toolCallId: 'failed-1', input, providerExecuted }
+      const result = {
+        type: 'tool-result',
+        toolName: 'automation_repl',
+        toolCallId: 'failed-1',
+        output: { type: providerExecuted ? 'error-json' : 'error-text', value: errorText }
+      }
+      expect(model).toEqual(
+        providerExecuted
+          ? [{ role: 'assistant', content: [call, result] }]
+          : [
+              { role: 'assistant', content: [call] },
+              { role: 'tool', content: [result] }
+            ]
+      )
+    }
+  )
+
+  it.each(['synchronous throw', 'async rejection'])('propagates an unrelated formatter %s', async (mode) => {
+    const sentinel = new Error('unrelated formatter failure')
+    const throwingTools: ToolSet = {
+      automation_repl: tool({
+        inputSchema: z.object({}),
+        toModelOutput:
+          mode === 'synchronous throw'
+            ? () => {
+                throw sentinel
+              }
+            : async () => {
+                throw sentinel
+              }
+      })
+    }
+    const history = [
+      ui('assistant', [
+        {
+          type: 'dynamic-tool',
+          toolName: 'automation_repl',
+          toolCallId: 'throwing-1',
+          state: 'output-available',
+          input: { code: '1' },
+          output: {}
+        }
+      ])
+    ]
+    await expect(toModelMessages(history, undefined, throwingTools)).rejects.toBe(sentinel)
+  })
+})
+
+describe('hydratePersistedToolMediaForModel budget convergence and hardBodyLimit', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    clearOutboundMediaVariantCacheForTest()
+  })
+
+  async function makeNoisyPngBuffer(width: number, height: number): Promise<Buffer> {
+    const raw = Buffer.alloc(width * height * 3)
+    let seed = 54321
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      const x = pixel % width
+      const y = Math.floor(pixel / width)
+      const vals = [(x * 255) / width, (y * 255) / height, 128]
+      for (let c = 0; c < 3; c++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+        raw[pixel * 3 + c] = Math.max(0, Math.min(255, Math.round(vals[c]) + ((seed >> 16) % 24) - 12))
+      }
+    }
+    return sharp(raw, { raw: { width, height, channels: 3 } })
+      .png()
+      .toBuffer()
+  }
+
+  it('uses compacted historical image_ref wire sizes and counts inline user files for #28714 step convergence', async () => {
+    const pngBuf = await makeNoisyPngBuffer(1400, 1000)
+    const pngB64 = pngBuf.toString('base64')
+    expect(pngB64.length).toBeGreaterThan(2 * 1024 * 1024)
+
+    vi.spyOn(toolMediaStore, 'readToolMediaAsBase64').mockResolvedValue(pngB64)
+    const radeonMediaBudget = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT)
+    }
+
+    // Turn 1 has one historical `image_ref` whose raw base64 > 2 MiB (>= 2 * 768 KiB),
+    // but whose compacted historical JPEG wire size is < 768 KiB stepBytes.
+    const twoTurnHistory: UIMessage[] = [
+      ui('user', [{ type: 'text', text: 'Turn 1' }], 'u1'),
+      ui(
+        'assistant',
+        [
+          {
+            type: 'dynamic-tool',
+            toolName: 'mcp_shot',
+            toolCallId: 'hist-1',
+            state: 'output-available',
+            input: { path: '/tmp/hist-1.png' },
+            output: {
+              content: [
+                {
+                  type: 'image_ref',
+                  fileEntryId: 'entry-hist-1',
+                  mimeType: 'image/png',
+                  bytes: pngBuf.byteLength,
+                  sourcePath: '/tmp/hist-1.png'
+                }
+              ]
+            }
+          }
+        ],
+        'a1'
+      ),
+      ui('user', [{ type: 'text', text: 'Turn 2' }], 'u2'),
+      ui(
+        'assistant',
+        [
+          {
+            type: 'dynamic-tool',
+            toolName: 'mcp_shot',
+            toolCallId: 'cur-1',
+            state: 'output-available',
+            input: { path: '/tmp/cur-1.png' },
+            output: {
+              content: [
+                {
+                  type: 'image_ref',
+                  fileEntryId: 'entry-cur-1',
+                  mimeType: 'image/png',
+                  bytes: pngBuf.byteLength,
+                  sourcePath: '/tmp/cur-1.png'
+                }
+              ]
+            }
+          }
+        ],
+        'a2'
+      )
+    ]
+
+    const converted = await toModelMessages(
+      twoTurnHistory,
+      { image: true, audio: true, video: true },
+      undefined,
+      undefined,
+      {
+        mediaBudget: radeonMediaBudget
+      }
+    )
+    const serialized = JSON.stringify(converted)
+    // Historical image_ref MUST survive compacted rather than being prematurely pruned by raw pre-compaction bytes!
+    expect(serialized).not.toContain('media omitted from this request to fit budget')
+
+    // Adding an older 700 KiB inline user file pushes total prunable (inline + compacted image_ref) past one 768 KiB step,
+    // omitting the oldest historical item first.
+    const inlineUserDataUrl = `data:image/jpeg;base64,${'U'.repeat(700 * 1024)}`
+    const mixedHistory: UIMessage[] = [
+      ui(
+        'user',
+        [
+          { type: 'text', text: 'Turn 0 upload' },
+          { type: 'file', mediaType: 'image/jpeg', url: inlineUserDataUrl, filename: 'upload.jpg' }
+        ],
+        'u0'
+      ),
+      ui('assistant', [{ type: 'text', text: 'Seen upload' }], 'a0'),
+      ...twoTurnHistory
+    ]
+    const heavyRadeonBudget = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: { ...radeonMediaBudget.budget, highBytes: 800 * 1024, targetBytes: 200 * 1024 }
+    }
+    const mixedConverted = await toModelMessages(
+      mixedHistory,
+      { image: true, audio: true, video: true },
+      undefined,
+      undefined,
+      { mediaBudget: heavyRadeonBudget }
+    )
+    expect(JSON.stringify(mixedConverted[0])).toContain('\\"upload.jpg\\" (image/jpeg')
+  })
+
+  it('enforces hardBodyLimit by draining historical media and rejecting oversized uncompressible refs before reading disk', async () => {
+    const readSpy = vi.spyOn(toolMediaStore, 'readToolMediaAsBase64').mockImplementation(async (id: string) => {
+      if (id === 'entry-ok-audio') return 'A'.repeat(4.2 * 1024 * 1024)
+      if (id === 'entry-hist-img') return 'H'.repeat(600 * 1024)
+      throw new Error(`Unexpected disk read for oversized ref: ${id}`)
+    })
+
+    const radeonHardBudget = {
+      bodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      hardBodyLimit: RADEON_CLOUD_BODY_LIMIT,
+      budget: outboundMediaBudgetFor(RADEON_CLOUD_BODY_LIMIT)
+    }
+
+    // 1. Oversized current-turn `audio_ref`, `video_ref`, and `image/svg+xml` `image_ref` (> hardCap) never touch disk.
+    const oversizedMessages: UIMessage[] = [
+      ui('user', [{ type: 'text', text: 'Play and render these' }], 'u1'),
+      ui(
+        'assistant',
+        [
+          {
+            type: 'dynamic-tool',
+            toolName: 'media_bundle',
+            toolCallId: 'call-huge',
+            state: 'output-available',
+            input: {},
+            output: {
+              content: [
+                {
+                  type: 'audio_ref',
+                  fileEntryId: 'entry-huge-audio',
+                  mimeType: 'audio/wav',
+                  bytes: 5 * 1024 * 1024,
+                  sourcePath: '/tmp/huge.wav'
+                },
+                {
+                  type: 'video_ref',
+                  fileEntryId: 'entry-huge-video',
+                  mimeType: 'video/mp4',
+                  bytes: 6 * 1024 * 1024,
+                  sourcePath: '/tmp/huge.mp4'
+                },
+                {
+                  type: 'image_ref',
+                  fileEntryId: 'entry-huge-svg',
+                  mimeType: 'image/svg+xml',
+                  bytes: 5 * 1024 * 1024,
+                  sourcePath: '/tmp/huge.svg'
+                }
+              ]
+            }
+          }
+        ],
+        'a1'
+      )
+    ]
+
+    const rejectedModel = await toModelMessages(
+      oversizedMessages,
+      { image: true, audio: true, video: true },
+      undefined,
+      undefined,
+      { mediaBudget: radeonHardBudget }
+    )
+    expect(readSpy).not.toHaveBeenCalled()
+    const rejectedSerialized = JSON.stringify(rejectedModel)
+    expect(Buffer.byteLength(rejectedSerialized, 'utf8')).toBeLessThanOrEqual(
+      hardOutboundPayloadCapFor(RADEON_CLOUD_BODY_LIMIT)
+    )
+    const rejectedToolValue = (rejectedModel[2].content as Array<{ output: { value: string } }>)[0].output.value
+    expect(rejectedToolValue).toContain('"huge.wav" (audio/wav')
+    expect(rejectedToolValue).toContain('"huge.mp4" (video/mp4')
+    expect(rejectedToolValue).toContain('"huge.svg" (image/svg+xml')
+    expect(rejectedToolValue).toContain('exceeds provider payload limit')
+
+    // 2. Historical 600 KiB media (< 768 KiB soft step) + 3.8 MiB current-turn audio_ref (> 4.5 MiB hardCap combined):
+    // drains historical media so the current-turn 3.8 MiB audio_ref fits under hardCap!
+    const drainMessages: UIMessage[] = [
+      ui(
+        'user',
+        [
+          {
+            type: 'file',
+            mediaType: 'application/pdf',
+            url: `data:application/pdf;base64,${'P'.repeat(600 * 1024)}`,
+            filename: 'prev.pdf'
+          }
+        ],
+        'u-prev'
+      ),
+      ui('assistant', [{ type: 'text', text: 'Reviewed PDF' }], 'a-prev'),
+      ui('user', [{ type: 'text', text: 'Transcribe audio' }], 'u-cur'),
+      ui(
+        'assistant',
+        [
+          {
+            type: 'dynamic-tool',
+            toolName: 'audio_tool',
+            toolCallId: 'call-ok-audio',
+            state: 'output-available',
+            input: {},
+            output: {
+              content: [
+                {
+                  type: 'audio_ref',
+                  fileEntryId: 'entry-ok-audio',
+                  mimeType: 'audio/wav',
+                  bytes: Math.floor(3.15 * 1024 * 1024),
+                  sourcePath: '/tmp/ok.wav'
+                }
+              ]
+            }
+          }
+        ],
+        'a-cur'
+      )
+    ]
+
+    const drainedModel = await toModelMessages(
+      drainMessages,
+      { image: true, audio: true, video: true },
+      undefined,
+      undefined,
+      { mediaBudget: radeonHardBudget }
+    )
+    expect(readSpy).toHaveBeenCalledExactlyOnceWith('entry-ok-audio')
+    expect((drainedModel[0].content as Array<{ text: string }>)[0].text).toContain('"prev.pdf" (application/pdf')
+    expect(Buffer.byteLength(JSON.stringify(drainedModel), 'utf8')).toBeLessThanOrEqual(RADEON_CLOUD_BODY_LIMIT)
   })
 })

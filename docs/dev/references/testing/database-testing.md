@@ -48,12 +48,11 @@ On the first test in a file the harness:
 1. Creates a unique temporary directory under `os.tmpdir()`.
 2. Opens a better-sqlite3 file-backed database at `<tmp>/test.db` and hands the
    raw connection out as `dbh.sqlite`.
-3. Runs the production migrations (`migrations/sqlite-drizzle/`) and the
+3. Sets `foreign_keys = ON` and `synchronous = NORMAL` on the connection.
+   With `wal: true`, it also enables WAL journal mode.
+4. Runs the production migrations (`migrations/sqlite-drizzle/`) and the
    project's `CUSTOM_SQL_STATEMENTS` (FTS5 virtual tables, triggers) through
    the same `applyMigrations()` function used by `DbService.onInit`.
-4. Sets durable PRAGMAs (`foreign_keys = ON`, `synchronous = NORMAL`) once on
-   the single persistent connection. better-sqlite3 keeps one connection open
-   for the database's lifetime, so PRAGMAs set here persist — no replay needed.
 5. Swaps the globally-mocked `DbService` to hand out the real database
    via `MockMainDbServiceUtils.setDb()`. Any production code that calls
    `application.get('DbService').getDb()` now transparently hits the test DB.
@@ -82,11 +81,7 @@ resets the mocks.
 - Handler tests that only verify wiring/routing — these legitimately mock
   the downstream service because the assertion is about the call shape,
   not the DB state.
-- Migrator tests under `src/main/data/migration/v2/migrators/__tests__/*` —
-  their mock context has been deliberately modelled to verify the
-  migrator's orchestration logic (phase ordering, idempotency, source
-  fallbacks). A real DB would not add coverage over what the mock
-  already asserts.
+- Legacy upgrade detection tests use the same production-schema harness and read-only database copies.
 - Orchestration-layer service tests that mock their downstream data
   service (`KnowledgeService`, `McpService`) — they test
   coordination, not persistence.
@@ -97,6 +92,7 @@ resets the mocks.
 export interface TestDatabaseOptions {
   seeders?: ISeeder[]
   beforeMigration?: string
+  wal?: boolean
 }
 ```
 
@@ -105,6 +101,8 @@ Migration tests can use `setupTestDatabase({ beforeMigration: '0027_knowledge_ba
 - `seeders`: run these after schema init. Useful for the small set of
   service tests that depend on seeded data (`ProviderRegistryService`,
   preset-aware flows).
+- `wal`: opt into the production journal mode for write-heavy fixtures.
+  The harness still uses SQLite's default journal mode when this option is omitted.
 
 ```typescript
 import { PresetProviderSeeder } from '@data/db/seeding/seeders/presetProviderSeeder'
@@ -220,38 +218,12 @@ or declare a local `vi.mock('node:fs', ...)` with the
 
 ### better-sqlite3 native module ABI
 
-Use the Node version pinned in `.node-version` and `.nvmrc` when installing or
-rebuilding native modules. Node 24.19.0 headers introduced an `ObjectWrap`
-cleanup-hook regression that can abort during allocation-driven garbage
-collection with `RemoveEnvironmentCleanupHook` and `Assertion failed: (env) != nullptr`
-([upstream issue](https://github.com/nodejs/node/issues/65446)). Changing only the
-runtime does not repair an addon compiled with those headers: switch to the
-repository's pinned Node version and run `pnpm rebuild:node` before rerunning
-the affected tests.
-
-better-sqlite3 is a native module, and unlike the repo's other natives it is
-NOT N-API — so it is ABI-specific and must be compiled for whichever runtime
-loads it. A native `.node` has a single build slot / one ABI, and the app
-(Electron) and the tests (system Node) want different ABIs.
-
-We keep the module at the **Node ABI** for tests — that's what `pnpm install`
-produces and what Vitest (running under system Node) needs. The `main` project
-loads the real native module, so `pnpm test:main` first runs `pnpm rebuild:node`
-(via its `pretest:main` hook) to guarantee the Node ABI, then runs the suite;
-`pnpm test` does the same via its `pretest` hook. The other Vitest projects
-never load better-sqlite3, so their ABI is irrelevant.
-
-The Electron-app entry scripts (`dev`, `dev:watch`, `debug`, `start`) and
-packaging need the **Electron ABI** instead; each app entry script prepends
-`pnpm rebuild:electron` with `--force`. Switching between the app and DB tests
-therefore flips the ABI automatically through `pretest`/`pretest:main` and the
-app entry scripts.
-
-If you use an interactive runner (`pnpm test:watch`, `pnpm test:coverage`, a
-bare `vitest`, or an IDE's Vitest) right after `pnpm dev`, flip back first with
-`pnpm rebuild:node` (or run `pnpm test:main` once). Those commands do not all
-have a `pre*` hook. CI installs and tests under system Node, so it uses the Node
-ABI as well.
+better-sqlite3 13 is an N-API module and ships prebuilt binaries for Linux,
+macOS, and Windows on x64 and arm64. Its loader prefers
+`prebuilds/<platform>-<arch>.node` over `build/Release`, and its `binding.gyp`
+skips compilation when that prebuild exists. Vitest under system Node and the
+Electron app load the same binary, so switching between DB tests and `pnpm dev`
+needs no rebuild.
 
 ### FTS5 and NULL content
 
@@ -261,6 +233,11 @@ up with empty `searchable_text` (the trigger wraps `group_concat` in
 `COALESCE(…, '')`). The FTS5 `AFTER DELETE` trigger then deletes using that
 value. This is safe — truncate passes — but your FTS assertions must account
 for the possibility.
+
+Agent-session messages store their body in `agent_session_message_part`, not
+in `data.parts`. Seed them with `insertAgentSessionMessages()` from
+`@test-helpers/db`, which writes the ordered part rows and `searchable_text`
+the way production does; a raw insert of `data.parts` is invisible to reads.
 
 ### Truncate vs drop
 

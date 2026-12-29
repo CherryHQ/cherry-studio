@@ -1,4 +1,4 @@
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import type { FC } from 'react'
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -7,20 +7,22 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
 import CopyButton from '@renderer/components/CopyButton'
+import { chat, writing, StreamStyleContext, StreamWait } from '@renderer/components/StreamText'
 import { useAssistant } from '@renderer/hooks/useAssistant'
-import { useExecutionOverlay } from '@renderer/hooks/useExecutionOverlay'
-import { useStreamCommands } from '@renderer/hooks/useStreamCommands'
+import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
 import { useTemporaryTopic } from '@renderer/hooks/useTemporaryTopic'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
+import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { expandSelectionPrompt } from '@renderer/utils/selectionAction'
 import { cn } from '@renderer/utils/style'
 import { SELECTION_ACTION_RUNNER } from '@shared/data/preference/preferenceTypes'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import { SELECTION_BUILTIN_ACTION_ID, type SelectionAction } from '@shared/types/selection'
 
 import { getSelectionActionErrorMessage } from '../errorMessage'
 import { ResultReadAloudButton } from './ResultReadAloudButton'
+import { ResultSaveToNotesButton } from './ResultSaveToNotesButton'
 import WindowFooter from './WindowFooter'
 
 // Lazy boundary (S6b): keeps the heavy message-content chain out of the action
@@ -35,10 +37,9 @@ const logger = loggerService.withContext('ActionGeneral')
 interface Props {
   action: SelectionAction
   sourceEntityId: string
-  scrollToBottom?: () => void
 }
 
-const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToBottom }) => {
+const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId }) => {
   const { t } = useTranslation()
   const [language] = usePreference('app.language')
   const [showOriginal, setShowOriginal] = useState(false)
@@ -81,23 +82,28 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
   const [completionError, setCompletionError] = useState<string | null>(null)
   const [requestStartedAt, setRequestStartedAt] = useState('')
 
-  const { sendMessage, stop: stopChat } = useStreamCommands(temporaryTopicId ?? 'pending-temp', undefined, (err) => {
+  const {
+    sendMessage,
+    stop: stopChat,
+    projection
+  } = useProjectedStream(temporaryTopicId ?? '', (err) => {
     setIsPreparing(false)
     setCompletionError(getSelectionActionErrorMessage(err, t))
   })
 
   // Temporary topics use the message identities assigned by Main.
-  const { activeExecutions, isPending } = useTopicStreamStatus(temporaryTopicId ?? 'pending-temp')
-  const { liveAssistants } = useExecutionOverlay(temporaryTopicId ?? 'pending-temp', activeExecutions)
+  const { activeExecutions, isPending } = useTopicStreamStatus(temporaryTopicId ?? '')
 
   useEffect(() => {
     if (isPending) {
       setIsPreparing(false)
-      scrollToBottom?.()
     }
-  }, [isPending, scrollToBottom])
+  }, [isPending])
 
-  const latestAssistantUIMsg = useMemo<CherryUIMessage | undefined>(() => liveAssistants.at(-1), [liveAssistants])
+  const latestAssistantUIMsg = useMemo(
+    () => projectedReplies(projection, activeExecutions).at(-1)?.message,
+    [projection, activeExecutions]
+  )
 
   const partsMap = useMemo<Record<string, CherryMessagePart[]>>(
     () => (latestAssistantUIMsg ? { [latestAssistantUIMsg.id]: latestAssistantUIMsg.parts } : {}),
@@ -134,7 +140,7 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
     setRequestStartedAt(new Date().toISOString())
     setIsPreparing(true)
     // topicId is captured by the command hook; Main resolves assistant/model from topic.assistantId.
-    void sendMessage({ text: promptContent })
+    void sendMessage({ text: promptContent }, { body: { oneShot: true } })
   }, [chosenAssistantId, promptContent, ready, sendMessage, temporaryTopicId, waitingForConfiguredAssistant])
 
   useEffect(() => {
@@ -185,14 +191,23 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
           </div>
         )}
         <div className="mt-1 w-full">
-          {isPreparing && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
+          {isPreparing && <StreamWait />}
           {!isPreparing && latestAssistantMessage && (
-            <Suspense fallback={<Loader2 className="size-4 animate-spin text-muted-foreground" />}>
-              <ActionResultContent
-                key={latestAssistantMessage.id}
-                message={latestAssistantMessage}
-                partsByMessageId={partsMap}
-              />
+            <Suspense fallback={<StreamWait />}>
+              <StreamStyleContext
+                value={
+                  action.isBuiltIn &&
+                  (action.id === SELECTION_BUILTIN_ACTION_ID.SUMMARY ||
+                    action.id === SELECTION_BUILTIN_ACTION_ID.REFINE)
+                    ? writing
+                    : chat
+                }>
+                <ActionResultContent
+                  key={latestAssistantMessage.id}
+                  message={latestAssistantMessage}
+                  partsByMessageId={partsMap}
+                />
+              </StreamStyleContext>
             </Suspense>
           )}
         </div>
@@ -205,7 +220,10 @@ const ActionGeneral: FC<Props> = React.memo(({ action, sourceEntityId, scrollToB
       <div className="min-h-3" />
       <WindowFooter loading={isStreaming} onPause={handlePause} onRegenerate={handleRegenerate} content={content}>
         {!isStreaming && !isPreparing && !error && content.trim() && (
-          <ResultReadAloudButton text={content} sourceEntityId={sourceEntityId} />
+          <>
+            <ResultReadAloudButton text={content} sourceEntityId={sourceEntityId} />
+            <ResultSaveToNotesButton selectedText={action.selectedText} resultText={content} />
+          </>
         )}
       </WindowFooter>
     </>

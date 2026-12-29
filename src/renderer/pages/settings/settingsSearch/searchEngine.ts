@@ -1,3 +1,5 @@
+import { caseFold } from 'unicode-case-folding'
+
 import { toPinyinForms } from '@renderer/utils/pinyin'
 
 import type { SettingsSearchResult, SettingsSearchSection } from './types'
@@ -20,8 +22,19 @@ type Tier = (typeof TIER)[keyof typeof TIER]
 type MatchLevel = keyof Tier
 type Translate = (key: string) => string
 
-/** Canonical match form: NFC fold (composed ≡ decomposed accents) + case fold */
-const normalizeText = (text: string): string => text.normalize('NFC').toLowerCase()
+// W3C String Searching §§2.2.2–2.2.6: fold case and width without erasing
+// unrelated compatibility distinctions (for example circled numbers).
+const normalizeText = (text: string): string =>
+  caseFold(text.replace(/[\uFF00-\uFFEF]+/gu, (widthForms) => widthForms.normalize('NFKC')))
+    .replace(/(\p{Unified_Ideograph})[\u{E0100}-\u{E01EF}]/gu, '$1')
+    .normalize('NFC')
+
+const diacriticMark = /(?=\p{M})\p{Diacritic}/u
+const withoutDiacritics = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/(?=\p{M})\p{Diacritic}/gu, '')
+    .normalize('NFC')
 
 function compareLevels(haystack: string, needle: string): MatchLevel | undefined {
   if (haystack === needle) return 'exact'
@@ -31,11 +44,18 @@ function compareLevels(haystack: string, needle: string): MatchLevel | undefined
 }
 
 function matchLevel(haystack: string, needle: string): MatchLevel | undefined {
-  const level = compareLevels(normalizeText(haystack), normalizeText(needle))
+  let normalizedHaystack = normalizeText(haystack)
+  const normalizedNeedle = normalizeText(needle)
+  if (!normalizedNeedle) return undefined
+  // Explicit accents constrain results; omitted accents tolerate marked text.
+  if (!diacriticMark.test(normalizedNeedle.normalize('NFD'))) {
+    normalizedHaystack = withoutDiacritics(normalizedHaystack)
+  }
+  const level = compareLevels(normalizedHaystack, normalizedNeedle)
   if (level) return level
   // Whitespace-insensitive pass: CJK/latin spacing is stylistic ("API 网关" ≡ "API网关")
-  const hSqueezed = normalizeText(haystack).replace(/\s+/g, '')
-  const nSqueezed = normalizeText(needle).replace(/\s+/g, '')
+  const hSqueezed = normalizedHaystack.replace(/\s+/g, '')
+  const nSqueezed = normalizedNeedle.replace(/\s+/g, '')
   if (!nSqueezed) return undefined
   return compareLevels(hSqueezed, nSqueezed)
 }
@@ -56,15 +76,9 @@ function scoreField(text: string, query: string, tier: Tier, allowPinyin: boolea
   return 0
 }
 
-/**
- * Resolves the en-US source text for cross-language matching. i18next returns
- * the key itself when unresolved (language not yet loaded or key missing), so
- * key-literal results are dropped — scoring them would make queries like
- * "settings" match every entry via the key path.
- */
-function sourceText(tEn: Translate | undefined, key: string): string | undefined {
-  if (!tEn) return undefined
-  const text = tEn(key)
+/** Skips unresolved i18next keys so their literal paths cannot match a search. */
+function translatedText(translate: Translate | undefined, key: string): string | undefined {
+  const text = translate?.(key)
   return text === key ? undefined : text
 }
 
@@ -105,7 +119,7 @@ export function rankEntries(
 
     const sectionScore = Math.max(
       scoreField(sectionTitle, trimmed, TIER.section, true),
-      scoreField(sourceText(tEn, section.sectionTitleKey) ?? '', trimmed, TIER.alias, false)
+      scoreField(translatedText(tEn, section.sectionTitleKey) ?? '', trimmed, TIER.alias, false)
     )
     if (sectionScore > 0) {
       candidates.push({
@@ -119,8 +133,8 @@ export function rankEntries(
     section.entries.forEach((entry, entryIndex) => {
       const title = t(entry.titleKey)
       const description = entry.descriptionKey ? t(entry.descriptionKey) : undefined
-      const enTitle = sourceText(tEn, entry.titleKey)
-      const enDescription = entry.descriptionKey ? sourceText(tEn, entry.descriptionKey) : undefined
+      const enTitle = translatedText(tEn, entry.titleKey)
+      const enDescription = entry.descriptionKey ? translatedText(tEn, entry.descriptionKey) : undefined
       const route = entry.route ?? section.route
       const entryBreadcrumb = [...(entry.groupKey ? [t(entry.groupKey)] : []), ...breadcrumb]
 
@@ -129,6 +143,7 @@ export function rankEntries(
         description ? scoreField(description, trimmed, TIER.description, false) : 0,
         scoreField(enTitle ?? '', trimmed, TIER.alias, false),
         scoreField(enDescription ?? '', trimmed, TIER.alias, false),
+        ...(entry.aliasKeys?.map((key) => scoreField(translatedText(t, key) ?? '', trimmed, TIER.alias, true)) ?? []),
         ...(entry.aliases?.map((alias) => scoreField(alias, trimmed, TIER.alias, true)) ?? [0])
       )
       if (score <= 0) return

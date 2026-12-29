@@ -1,4 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { createElement, type ReactNode } from 'react'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const useQueryMock = vi.hoisted(() => vi.fn())
@@ -8,10 +10,15 @@ const refetchMock = vi.hoisted(() => vi.fn())
 const installSkillMock = vi.hoisted(() => vi.fn())
 const installSkillFromZipMock = vi.hoisted(() => vi.fn())
 const installSkillFromDirectoryMock = vi.hoisted(() => vi.fn())
+const listAgentSkillsMock = vi.hoisted(() => vi.fn())
 const listLocalSkillsMock = vi.hoisted(() => vi.fn())
 const discoverSystemSkillsMock = vi.hoisted(() => vi.fn())
 const importSystemSkillMock = vi.hoisted(() => vi.fn())
 const skillMocks = vi.hoisted(() => ({ request: vi.fn() }))
+
+function swrWrapper({ children }: { children: ReactNode }) {
+  return createElement(SWRConfig, { value: { provider: () => new Map() } }, children)
+}
 
 vi.mock('@data/hooks/useDataApi', () => ({
   useQuery: useQueryMock,
@@ -24,6 +31,8 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: skillMocks.request } }))
 function stubSkillRoutes() {
   skillMocks.request.mockImplementation((route: string, input: unknown) => {
     switch (route) {
+      case 'skill.list_for_agent':
+        return listAgentSkillsMock(input)
       case 'skill.list_local':
         return listLocalSkillsMock(input)
       case 'skill.install':
@@ -100,30 +109,43 @@ describe('useInstalledSkills', () => {
 
     invalidateMock.mockResolvedValue(undefined)
     refetchMock.mockResolvedValue(undefined)
+    listAgentSkillsMock.mockResolvedValue(skills)
     listLocalSkillsMock.mockResolvedValue({ success: true, data: [] })
 
     stubSkillRoutes()
   })
 
-  it('reads skills with DataApi scoped to the agent', () => {
-    const { result } = renderHook(() => useInstalledSkills('agent-1'))
+  it('reads agent-scoped skills through skill.list_for_agent and keeps global DataApi disabled', async () => {
+    const { result } = renderHook(() => useInstalledSkills('agent-1'), { wrapper: swrWrapper })
 
-    expect(result.current.skills).toHaveLength(2)
+    await waitFor(() => expect(result.current.skills).toHaveLength(2))
+    expect(skillMocks.request).toHaveBeenCalledWith('skill.list_for_agent', { agentId: 'agent-1' })
+    expect(useQueryMock).toHaveBeenCalledWith('/skills', { enabled: false })
   })
 
-  it('keeps the installed-skills query free of filesystem reconciliation side effects', () => {
-    renderHook(() => useInstalledSkills('agent-1'))
+  it('reads global library skills through DataApi without calling skill.list_for_agent', () => {
+    const { result } = renderHook(() => useInstalledSkills(), { wrapper: swrWrapper })
 
+    expect(result.current.skills).toHaveLength(2)
+    expect(useQueryMock).toHaveBeenCalledWith('/skills', { enabled: true })
+    expect(skillMocks.request).not.toHaveBeenCalledWith('skill.list_for_agent', expect.anything())
+  })
+
+  it('keeps the installed-skills query free of filesystem reconciliation side effects', async () => {
+    renderHook(() => useInstalledSkills('agent-1'), { wrapper: swrWrapper })
+
+    await waitFor(() => expect(skillMocks.request).toHaveBeenCalledWith('skill.list_for_agent', { agentId: 'agent-1' }))
     expect(skillMocks.request).not.toHaveBeenCalledWith('skill.reconcile', {})
   })
 
-  it('refetches skills after a cross-window data change', () => {
-    renderHook(() => useInstalledSkills('agent-1'))
+  it('refetches agent skills after a cross-window data change', async () => {
+    renderHook(() => useInstalledSkills('agent-1'), { wrapper: swrWrapper })
 
+    await waitFor(() => expect(listAgentSkillsMock).toHaveBeenCalledTimes(1))
     const listener = useDataChangeMock.mock.calls.at(-1)?.[1]
     listener?.([])
 
-    expect(refetchMock).toHaveBeenCalledOnce()
+    await waitFor(() => expect(listAgentSkillsMock).toHaveBeenCalledTimes(2))
   })
 
   it('reconciles the on-disk library when an explicit Skills view opens, then refreshes', async () => {
@@ -134,22 +156,25 @@ describe('useInstalledSkills', () => {
   })
 
   it('reconciles before an explicit Composer skills refresh', async () => {
-    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'))
+    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'), { wrapper: swrWrapper })
+    await waitFor(() => expect(skillMocks.request).toHaveBeenCalledWith('skill.list_for_agent', { agentId: 'agent-1' }))
     expect(skillMocks.request).not.toHaveBeenCalledWith('skill.reconcile', {})
     skillMocks.request.mockClear()
-    refetchMock.mockClear()
 
     await act(async () => {
       await result.current.refresh()
     })
 
     expect(skillMocks.request).toHaveBeenCalledWith('skill.reconcile', {})
-    expect(refetchMock).toHaveBeenCalledOnce()
-    expect(skillMocks.request.mock.invocationCallOrder[0]).toBeLessThan(refetchMock.mock.invocationCallOrder[0])
+    expect(skillMocks.request).toHaveBeenCalledWith('skill.list_for_agent', { agentId: 'agent-1' })
+    const reconcileOrder = skillMocks.request.mock.calls.findIndex(([route]) => route === 'skill.reconcile')
+    const listOrder = skillMocks.request.mock.calls.findIndex(([route]) => route === 'skill.list_for_agent')
+    expect(reconcileOrder).toBeLessThan(listOrder)
   })
 
   it('keeps installed and workspace skill reads inactive until the Composer tool surface opens', () => {
-    renderHook(() => useAvailableSkills('agent-1', '/repo', { enabled: false }))
+    renderHook(() => useAvailableSkills('agent-1', '/repo', { enabled: false }), { wrapper: swrWrapper })
+    expect(skillMocks.request).not.toHaveBeenCalledWith('skill.list_for_agent', expect.anything())
     expect(skillMocks.request).not.toHaveBeenCalledWith('skill.list_local', { workdir: '/repo' })
   })
 
@@ -163,7 +188,7 @@ describe('useInstalledSkills', () => {
       mutate: vi.fn()
     })
 
-    const { result } = renderHook(() => useInstalledSkills('agent-1'))
+    const { result } = renderHook(() => useInstalledSkills(), { wrapper: swrWrapper })
 
     expect(result.current.loading).toBe(false)
     expect(result.current.refreshing).toBe(true)
@@ -171,23 +196,16 @@ describe('useInstalledSkills', () => {
   })
 
   it('combines enabled installed skills with local workspace skills', async () => {
-    useQueryMock.mockReturnValue({
-      data: [
-        createSkill({ id: 'global-on', name: 'PDF', folderName: 'pdf', isEnabled: true }),
-        createSkill({ id: 'global-off', name: 'Docx', folderName: 'docx', isEnabled: false })
-      ],
-      isLoading: false,
-      isRefreshing: false,
-      error: undefined,
-      refetch: vi.fn(),
-      mutate: vi.fn()
-    })
+    listAgentSkillsMock.mockResolvedValue([
+      createSkill({ id: 'global-on', name: 'PDF', folderName: 'pdf', isEnabled: true }),
+      createSkill({ id: 'global-off', name: 'Docx', folderName: 'docx', isEnabled: false })
+    ])
     listLocalSkillsMock.mockResolvedValue({
       success: true,
       data: [{ name: 'repo-skill', filename: 'repo-skill', description: 'Repo skill' }]
     })
 
-    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'))
+    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'), { wrapper: swrWrapper })
 
     await waitFor(() => expect(skillMocks.request).toHaveBeenCalledWith('skill.list_local', { workdir: '/repo' }))
     await waitFor(() => expect(result.current.loading).toBe(false))
@@ -206,7 +224,7 @@ describe('useInstalledSkills', () => {
       })
     )
 
-    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'))
+    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'), { wrapper: swrWrapper })
 
     expect(result.current.loading).toBe(true)
     await act(async () => resolveLocalSkills({ success: true, data: [] }))
@@ -214,14 +232,9 @@ describe('useInstalledSkills', () => {
   })
 
   it('dedupes local skills already represented by enabled global skills', async () => {
-    useQueryMock.mockReturnValue({
-      data: [createSkill({ id: 'global-pdf', name: 'PDF', folderName: 'pdf', isEnabled: true })],
-      isLoading: false,
-      isRefreshing: false,
-      error: undefined,
-      refetch: vi.fn(),
-      mutate: vi.fn()
-    })
+    listAgentSkillsMock.mockResolvedValue([
+      createSkill({ id: 'global-pdf', name: 'PDF', folderName: 'pdf', isEnabled: true })
+    ])
     listLocalSkillsMock.mockResolvedValue({
       success: true,
       data: [
@@ -230,7 +243,7 @@ describe('useInstalledSkills', () => {
       ]
     })
 
-    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'))
+    const { result } = renderHook(() => useAvailableSkills('agent-1', '/repo'), { wrapper: swrWrapper })
 
     await waitFor(() => expect(result.current.loading).toBe(false))
 

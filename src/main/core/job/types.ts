@@ -11,8 +11,9 @@ import type { JobPayloadOf, JobType } from './jobRegistry'
  *   - 'abandon'   : all non-terminal jobs → cancelled
  *   - 'retry'     : running → pending (attempt unchanged); delayed stays as-is
  *   - 'singleton' : keep the newest non-terminal; cancel the rest
+ *   - 'external'  : owner service handles lifecycle/recovery; JobManager leaves rows untouched
  */
-export type RecoveryStrategy = 'abandon' | 'retry' | 'singleton'
+export type RecoveryStrategy = 'abandon' | 'retry' | 'singleton' | 'external'
 
 /**
  * Per-job context passed to handler.execute. Provides cancel signal, mutable
@@ -71,6 +72,8 @@ export interface JobSettledEvent<TPayload = unknown> {
 export interface JobHandler<TPayload = unknown> {
   /** Required: startup recovery behavior for non-terminal jobs of this type. */
   recovery: RecoveryStrategy
+  /** Preserve terminal history for the full GC time window, even above the count cap. */
+  retainTerminalHistoryForTtl?: boolean
   /**
    * Default queue resolver. When enqueue does not pass `opts.queue` the handler
    * may pick one based on input (e.g. `base.${input.baseId}` for per-base
