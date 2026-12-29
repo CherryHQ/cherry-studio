@@ -557,7 +557,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         onClose()
         return
       }
-      emitResourceListReveal({ source: 'agents', tabId: targetTabId })
+      // AgentPage owns the targeted reveal. A next-frame active-row reveal would replace it before groups load.
       // Expire abandoned handoffs if the target tab is closed before it mounts.
       cacheService.setCasual(globalSearchAgentSessionKey(targetTabId), sessionId, 60_000)
       onClose()

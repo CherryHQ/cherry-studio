@@ -293,6 +293,7 @@ const dataApiMocks = vi.hoisted(() => ({
   refetchChannels: vi.fn().mockResolvedValue(undefined),
   refetchGroups: vi.fn().mockResolvedValue(undefined),
   groupsError: undefined as unknown,
+  groupsLoading: false,
   reorderAgent: vi.fn().mockResolvedValue(undefined),
   reorderGroup: vi.fn().mockResolvedValue(undefined),
   reorderPin: vi.fn().mockResolvedValue(undefined),
@@ -576,7 +577,7 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
     if (path === '/groups') {
       return {
         data: dataApiMocks.groups,
-        isLoading: false,
+        isLoading: dataApiMocks.groupsLoading,
         isRefreshing: false,
         error: dataApiMocks.groupsError,
         refetch: dataApiMocks.refetchGroups,
@@ -1006,6 +1007,7 @@ describe('Sessions', () => {
     dataApiMocks.workspacesRefreshing = false
     dataApiMocks.groups = []
     dataApiMocks.groupsError = undefined
+    dataApiMocks.groupsLoading = false
     dataApiMocks.dataChangeSubscriptions.length = 0
     dataApiMocks.deleteAgent.mockResolvedValue({ deleted: true, deletedSessionIds: [] })
     deleteAgentPermanentlyMock.mockReset()
@@ -2108,6 +2110,33 @@ describe('Sessions', () => {
     })
   })
 
+  it('reveals the selected search result in a collapsed group after the sessions load', async () => {
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    setSessionGroupExpansionCache({
+      ...createExpandedSessionGroupExpansionFixture(),
+      agent: ['session:agent:agent-a']
+    })
+    agentDataMocks.useAgents.mockReturnValue({ agents: stableAgents, isLoading: false, error: undefined })
+    dataApiMocks.groupsLoading = true
+    setupSessions({ sessions: [createSession({ id: 'session-a', name: 'Search target', agentId: 'agent-a' })] })
+    const list = () => (
+      <SessionsForTest
+        activeSessionId="session-a"
+        revealRequest={{ itemId: 'session-a', requestId: 1, clearFilters: true, clearQuery: true }}
+      />
+    )
+    const { rerender } = render(list())
+    expect(screen.queryByText('Search target')).not.toBeInTheDocument()
+
+    dataApiMocks.groupsLoading = false
+    rerender(list())
+    expect(getSessionGroupExpansionCache().agent).not.toContain('session:agent:agent-a')
+    // The mock cache does not notify subscribers when the reveal expands a group.
+    rerender(list())
+    const row = (await screen.findByText('Search target')).closest('[role="option"]')
+    expect(row).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('reveals a history-selected session hidden by search and show-more with row focus', async () => {
     setupSessions({
       sessions: Array.from({ length: 6 }, (_, index) =>
@@ -2654,7 +2683,7 @@ describe('Sessions', () => {
     await user.keyboard('{Escape}')
     expect(rail).not.toHaveAttribute('data-active')
     await user.click(more)
-    await user.hover(screen.getByRole('menuitem', { name: 'Pin' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
     expect(await screen.findByRole('menuitem', { name: 'Unpin task' })).toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))

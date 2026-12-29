@@ -2187,6 +2187,16 @@ describe('AgentPage', () => {
     const navigation = { to: '/app/agents', search: { sessionId: 'session-open' }, replace: true }
     await waitFor(() => expect(agentPageMocks.navigate).toHaveBeenCalledWith(navigation))
     expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-open')
+    await act(async () => {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    })
+    expect(
+      JSON.parse(screen.getByTestId('agent-side-panel').getAttribute('data-reveal-request') ?? 'null')
+    ).toMatchObject({
+      itemId: 'session-open',
+      clearFilters: true,
+      clearQuery: true
+    })
     view.unmount()
     agentPageMocks.navigate.mockClear()
     render(<AgentPage />)
