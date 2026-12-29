@@ -1,5 +1,13 @@
 import { fileTypeFromBuffer } from 'file-type'
 
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+
+import { HEIF_MAX_BYTES, validateHeifDimensions } from './heifDecode'
+import { decodeHeifInWorker, type DecodeHeifWorkerOptions } from './heifDecodeWorkerClient'
+
+export { HEIF_MAX_BYTES, validateHeifDimensions }
+
 /** Target square dimension for normalized entity images (avatar / logo). */
 const ENTITY_IMAGE_DIMENSION = 128
 /** Decode-work bound: a small file can still declare huge dimensions (bomb). */
@@ -198,4 +206,89 @@ export async function cropPng(
     .extract({ left: region.x, top: region.y, width: region.width, height: region.height })
     .png()
     .toBuffer()
+}
+
+export interface HeifPng {
+  content: Uint8Array
+  mediaType: 'image/png'
+  width: number
+  height: number
+}
+
+/** Cap PNG rendition pixel budget (4096×3072) so 48 MP HEIF photos encode well under HEIF_MAX_BYTES. */
+const HEIF_PNG_MAX_PIXELS = 12_582_912
+const HEIF_PNG_MAX_RETRY_ATTEMPTS = 3
+
+export type TranscodeHeifOptions = Pick<DecodeHeifWorkerOptions, 'timeoutMs' | 'transferInput'>
+
+/** Encode decoded RGBA pixels to PNG asynchronously via sharp, pre-downscaling large frames. */
+export async function encodeHeifRgbaToPng(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  signal?: AbortSignal
+): Promise<HeifPng> {
+  signal?.throwIfAborted()
+  validateHeifDimensions(width, height)
+  if (rgba.byteLength < width * height * 4) {
+    throw new IpcError(fileErrorCodes.HEIF_INVALID)
+  }
+  try {
+    const sharp = (await import('sharp')).default
+    let targetWidth = width
+    let targetHeight = height
+    if (width * height > HEIF_PNG_MAX_PIXELS) {
+      const scale = Math.sqrt(HEIF_PNG_MAX_PIXELS / (width * height))
+      targetWidth = Math.max(1, Math.round(width * scale))
+      targetHeight = Math.max(1, Math.round(height * scale))
+    }
+    const encodePng = async (w: number, h: number) => {
+      let pipeline = sharp(rgba, { raw: { width, height, channels: 4 } })
+      if (w !== width || h !== height) {
+        pipeline = pipeline.resize(w, h, { fit: 'inside', withoutEnlargement: true })
+      }
+      return pipeline.png().toBuffer({ resolveWithObject: true })
+    }
+    let encoded = await encodePng(targetWidth, targetHeight)
+    signal?.throwIfAborted()
+    for (
+      let attempt = 0;
+      attempt < HEIF_PNG_MAX_RETRY_ATTEMPTS && encoded.data.byteLength > HEIF_MAX_BYTES;
+      attempt++
+    ) {
+      const shrink = Math.min(0.8, Math.sqrt((HEIF_MAX_BYTES * 0.85) / encoded.data.byteLength))
+      const nextWidth = Math.max(1, Math.floor(encoded.info.width * shrink))
+      const nextHeight = Math.max(1, Math.floor(encoded.info.height * shrink))
+      if (nextWidth >= encoded.info.width && nextHeight >= encoded.info.height) break
+      encoded = await encodePng(nextWidth, nextHeight)
+      signal?.throwIfAborted()
+    }
+    if (encoded.data.byteLength > HEIF_MAX_BYTES) {
+      throw new IpcError(fileErrorCodes.HEIF_TOO_LARGE, 'HEIF output exceeds the limit', { limit: 'output_bytes' })
+    }
+    return {
+      content: encoded.data,
+      mediaType: 'image/png',
+      width: encoded.info.width,
+      height: encoded.info.height
+    }
+  } catch (error) {
+    if (signal?.aborted || error instanceof IpcError) throw error
+    throw new IpcError(fileErrorCodes.HEIF_INVALID)
+  }
+}
+
+/** Decode only the primary image off the main thread, then encode RGBA to PNG via sharp. */
+export async function transcodeHeifToPng(
+  content: Uint8Array,
+  signal?: AbortSignal,
+  options?: TranscodeHeifOptions
+): Promise<HeifPng> {
+  signal?.throwIfAborted()
+  const { width, height, rgba } = await decodeHeifInWorker(content, {
+    signal,
+    timeoutMs: options?.timeoutMs,
+    transferInput: options?.transferInput
+  })
+  return encodeHeifRgbaToPng(rgba, width, height, signal)
 }

@@ -11,15 +11,18 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { t } from '@main/i18n'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { acpContent } from '../acp/acpContent'
 import { localContent } from '../localContent'
 import type { AgentRuntimeUserInput } from '../types'
 
-const managedFiles = vi.hoisted(() => ({ read: vi.fn(), getPhysicalPath: vi.fn() }))
+const managedFiles = vi.hoisted(() => ({ getById: vi.fn(), read: vi.fn(), getPhysicalPath: vi.fn() }))
+const heifRendition = vi.hoisted(() => ({ getRendition: vi.fn() }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ FileManager: managedFiles })
+  return mockApplicationFactory({ FileManager: managedFiles, HeifRenditionService: heifRendition } as never)
 })
 
 function userInput(parts: CherryMessagePart[], context?: CherryMessagePart[]): AgentRuntimeUserInput {
@@ -35,8 +38,11 @@ describe('localContent and acpContent', () => {
 
   beforeEach(async () => {
     MockApplicationUtils.setService('FileManager', managedFiles)
+    MockApplicationUtils.setService('HeifRenditionService', heifRendition)
+    managedFiles.getById.mockReset().mockResolvedValue({ ext: '.png' })
     managedFiles.read.mockReset()
     managedFiles.getPhysicalPath.mockReset()
+    heifRendition.getRendition.mockReset()
     cwd = await mkdtemp(path.join(tmpdir(), 'local-content-test-'))
     pngBytes = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#112233' } })
       .png()
@@ -217,6 +223,113 @@ describe('localContent and acpContent', () => {
           text: `Attached files (read them with your tools using these absolute paths):\n- "corrupt.png": ${corruptPath}`
         }
       ])
+    })
+
+    it('degrades local HEIC files to Attached files path when images=false without invoking decoder', async () => {
+      const heicPath = path.join(cwd, 'photo.heic')
+      await writeFile(heicPath, Buffer.from('heic-bytes'))
+
+      const result = await localContent(
+        userInput([
+          { type: 'text', text: 'Inspect this' },
+          { type: 'file', mediaType: 'image/heic', url: pathToFileURL(heicPath).href, filename: 'photo.heic' }
+        ]),
+        false
+      )
+
+      expect(result).toEqual([
+        {
+          type: 'text',
+          text: `Inspect this\n\nAttached files (read them with your tools using these absolute paths):\n- "photo.heic": ${heicPath}`
+        }
+      ])
+      expect(heifRendition.getRendition).not.toHaveBeenCalled()
+    })
+
+    it.each([fileErrorCodes.HEIF_TOO_LARGE, fileErrorCodes.HEIF_UNAVAILABLE, fileErrorCodes.HEIF_TIMEOUT])(
+      'falls back immediately to local path on terminal HEIF error %s when images=true',
+      async (code) => {
+        const heicPath = path.join(cwd, 'big.heic')
+        await writeFile(heicPath, Buffer.from('heic-bytes'))
+        heifRendition.getRendition.mockRejectedValue(new IpcError(code))
+
+        const result = await localContent(
+          userInput([
+            { type: 'file', mediaType: 'image/heic', url: pathToFileURL(heicPath).href, filename: 'big.heic' }
+          ]),
+          true
+        )
+
+        expect(result).toEqual([
+          {
+            type: 'text',
+            text: `Attached files (read them with your tools using these absolute paths):\n- "big.heic": ${heicPath}`
+          }
+        ])
+        expect(heifRendition.getRendition).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('retries corrupt HEIC conversion and falls back to local path for file:// and managed entries', async () => {
+      const heicPath = path.join(cwd, 'bad.heic')
+      await writeFile(heicPath, Buffer.from('not-a-heic'))
+      heifRendition.getRendition.mockRejectedValue(new IpcError(fileErrorCodes.HEIF_INVALID))
+
+      const externalResult = await localContent(
+        userInput([{ type: 'file', mediaType: 'image/heic', url: pathToFileURL(heicPath).href, filename: 'bad.heic' }]),
+        true
+      )
+      expect(externalResult).toEqual([
+        {
+          type: 'text',
+          text: `Attached files (read them with your tools using these absolute paths):\n- "bad.heic": ${heicPath}`
+        }
+      ])
+      // 1 initial attempt + 3 backoff retries
+      expect(heifRendition.getRendition).toHaveBeenCalledTimes(4)
+
+      heifRendition.getRendition.mockClear()
+      managedFiles.getById.mockResolvedValue({ ext: 'heic' })
+      managedFiles.getPhysicalPath.mockReturnValue(heicPath)
+
+      const managedResult = await localContent(
+        userInput([
+          {
+            type: 'file',
+            mediaType: 'image/heic',
+            url: '',
+            filename: 'bad.heic',
+            providerMetadata: { cherry: { fileEntryId: 'entry-heic' } }
+          }
+        ]),
+        true
+      )
+      expect(managedResult).toEqual([
+        {
+          type: 'text',
+          text: `Attached files (read them with your tools using these absolute paths):\n- "bad.heic": ${heicPath}`
+        }
+      ])
+      expect(heifRendition.getRendition).toHaveBeenCalledTimes(4)
+    }, 10_000)
+
+    it('rejects inline-only failing data: HEIC images when no local path exists', async () => {
+      heifRendition.getRendition.mockRejectedValue(new IpcError(fileErrorCodes.HEIF_TOO_LARGE))
+
+      await expect(
+        localContent(
+          userInput([
+            {
+              type: 'file',
+              mediaType: 'image/heic',
+              url: `data:image/heic;base64,${Buffer.from('heic').toString('base64')}`,
+              filename: 'inline.heic'
+            }
+          ]),
+          true
+        )
+      ).rejects.toThrow(t('agent.session.attachment.unavailable', { name: 'inline.heic' }))
+      expect(heifRendition.getRendition).toHaveBeenCalledTimes(1)
     })
 
     it('rejects inline-only data: images when images=false', async () => {

@@ -6,6 +6,7 @@ import type { ComposerAttachment } from '@renderer/utils/message/composerAttachm
 import type { FileEntry } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
+import { imageExts } from '@shared/utils/file'
 
 import type { PaintingData } from '../../model/types/paintingData'
 import type { ImageNaturalSize } from '../../utils/computeImageNaturalSize'
@@ -17,7 +18,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-const captured = { surfaceProps: undefined as ComposerSurfaceProps | undefined }
+const captured = {
+  surfaceProps: undefined as ComposerSurfaceProps | undefined,
+  extensions: undefined as string[] | undefined
+}
 const mockUseImageGenerationSupport = vi.hoisted(() => vi.fn())
 const mockComputeImageNaturalSize = vi.hoisted(() => vi.fn<(src: string) => Promise<ImageNaturalSize | null>>())
 const mockMaterializeInputs = vi.hoisted(() => vi.fn())
@@ -73,7 +77,10 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
 
 vi.mock('@renderer/components/composer/ComposerToolRuntime', () => ({
   ComposerToolRuntimeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  ComposerToolDerivedStateProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  ComposerToolDerivedStateProvider: ({ children, extensions }: { children: React.ReactNode; extensions: string[] }) => {
+    captured.extensions = extensions
+    return <>{children}</>
+  },
   ComposerToolRuntimeHost: () => null,
   useComposerToolState: () => ({ files: composerState.files, isExpanded: false }),
   useComposerToolDispatch: () => ({ setFiles: vi.fn(), setIsExpanded: vi.fn() }),
@@ -258,6 +265,7 @@ describe('PaintingComposer params entry point', () => {
 describe('PaintingComposer', () => {
   beforeEach(() => {
     captured.surfaceProps = undefined
+    captured.extensions = undefined
     composerState.files = []
     mockUseImageGenerationSupport.mockReset()
     mockUseImageGenerationSupport.mockReturnValue(imageGenerationSupportWithFields)
@@ -265,6 +273,16 @@ describe('PaintingComposer', () => {
     mockMaterializeInputs.mockResolvedValue({ entries: [], complete: true })
     mockIsEditImageModel.mockReset()
     mockIsEditImageModel.mockReturnValue(false)
+  })
+
+  it('keeps non-HEIF image formats including GIF and BMP as painting references', () => {
+    renderComposer()
+
+    expect(captured.extensions).toEqual(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
+    expect(captured.extensions).not.toContain('.heic')
+    expect(captured.extensions).not.toContain('.heif')
+    expect(imageExts).toContain('.heic')
+    expect(imageExts).toContain('.heif')
   })
 
   it('keeps the prompt as plain text', () => {

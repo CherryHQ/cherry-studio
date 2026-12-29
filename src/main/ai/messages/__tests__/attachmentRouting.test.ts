@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs'
+
+import { MockApplicationUtils } from '@test-mocks/main/application'
+
 vi.mock('../attachmentWorkerClient', async () => {
   const { allocateInlineCaps } = await import('../attachmentInlineBudget')
   return {
@@ -13,8 +17,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { makeModel, makeProvider } from '@main/ai/__tests__/fixtures'
 import { type NativeFileSupport, resolveNativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
+import { assertQuadrants } from '@main/utils/__tests__/heifFixture'
+import { transcodeHeifToPng } from '@main/utils/image'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
+
+import type * as FileProcessorModule from '../fileProcessor'
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -24,11 +32,13 @@ const { getByIdMock, ocrMock } = vi.hoisted(() => ({
   getByIdMock: vi.fn<(id: string) => Promise<{ ext: string | null }>>(),
   ocrMock: vi.fn<() => Promise<string>>()
 }))
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => (name === 'FileProcessingService' ? { ocrImage: ocrMock } : { getById: getByIdMock })
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  return mockApplicationFactory({
+    FileManager: { getById: getByIdMock },
+    FileProcessingService: { ocrImage: ocrMock }
+  } as never)
+})
 
 const { resolveMock } = vi.hoisted(() => ({ resolveMock: vi.fn() }))
 vi.mock('../fileProcessor', () => ({ materializeNativeFilePart: resolveMock }))
@@ -40,6 +50,7 @@ vi.mock('../attachmentTextExtraction', () => ({
 }))
 
 import { collectFileAttachments, prepareChatMessages } from '../attachmentRouting'
+import { HeifAttachmentError } from '../HeifAttachmentError'
 
 const NONE: NativeFileSupport = { image: false, pdf: false, audio: false, video: false }
 const ALL: NativeFileSupport = { image: true, pdf: true, audio: true, video: true }
@@ -98,7 +109,10 @@ const run = (
 const textOf = (parts: UIMessage['parts']) =>
   parts.filter((p): p is { type: 'text'; text: string } => p.type === 'text').map((p) => p.text)
 
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.clearAllMocks()
+  MockApplicationUtils.resetServices()
+})
 
 describe('prepareChatMessages — routing', () => {
   it('keeps a native image inline (no extraction)', async () => {
@@ -551,4 +565,163 @@ describe('OpenAI audio route restrictions', () => {
     expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
     expect(textOf(out.parts)).toContain('Continue')
   })
+})
+
+describe('HEIF routing', () => {
+  it('rejects a non-vision HEIF before any OCR request', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.HEIC' })
+    await expect(run([fileWithEntry('heif-entry', 'photo.heic', 'image/heic')], NONE)).rejects.toMatchObject({
+      name: 'HeifAttachmentError',
+      i18nKey: 'heif_non_vision_unsupported',
+      detailI18nKey: 'heif_detail_non_vision'
+    })
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+  it('omits a historical non-vision HEIF so a later text-only turn succeeds', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const past = userMessage([fileWithEntry('heif-old', 'photo.heic', 'image/heic')])
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: NONE,
+      isToolCapable: true
+    })
+
+    expect(textOf(out[0].parts)).toEqual([
+      '[image attachment "photo.heic" omitted: this model does not accept image input]'
+    ])
+    expect(textOf(out[1].parts)).toEqual(['follow-up question'])
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+  it('keeps a non-vision HEIF as a file part for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const part = fileWithEntry('heif-entry', 'photo.heic', 'image/heic')
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heic', displayName: 'photo.heic' }],
+      nativeSupport: NONE,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
+    expect(ocrMock).not.toHaveBeenCalled()
+  })
+  it('keeps a HEIF file part when conversion fails for a path-forwarding caller', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const part = fileWithEntry('heif-entry', 'photo.heif', 'image/heif')
+
+    const [out] = await prepareChatMessages([userMessage([part])] as UIMessage[], {
+      attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heif', displayName: 'photo.heif' }],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+
+    expect(out.parts).toEqual([part])
+  })
+  it('rethrows abort errors for a path-forwarding caller even on HEIF parts', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    getByIdMock.mockResolvedValueOnce({ ext: '.heic' })
+    const abortError = new DOMException('Aborted', 'AbortError')
+    resolveMock.mockRejectedValueOnce(abortError)
+    const part = fileWithEntry('heif-entry', 'photo.heic', 'image/heic')
+
+    await expect(
+      prepareChatMessages([userMessage([part])] as UIMessage[], {
+        attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heic', displayName: 'photo.heic' }],
+        nativeSupport: ALL,
+        isToolCapable: true,
+        keepUnroutableFileParts: true,
+        signal: controller.signal
+      })
+    ).rejects.toThrow('Aborted')
+  })
+  it('lets a conversion failure stop vision dispatch rather than becoming a generic note', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    await expect(run([fileWithEntry('heif-entry', 'photo.heif', 'image/heif')], ALL)).rejects.toBeInstanceOf(
+      HeifAttachmentError
+    )
+  })
+  it('omits a historical vision HEIF when conversion fails so a later text-only turn succeeds', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.heif' })
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const past = userMessage([fileWithEntry('heif-old', 'photo.heif', 'image/heif')])
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+
+    expect(textOf(out[0].parts)).toEqual(['[image attachment "photo.heif" omitted: could not convert HEIF image]'])
+    expect(textOf(out[1].parts)).toEqual(['follow-up question'])
+  })
+  it('handles legacy HEIF conversion failures across historical, current, and path-forwarding turns', async () => {
+    const legacy = {
+      type: 'file',
+      url: 'file:///x/legacy.heic',
+      mediaType: 'image/heic',
+      filename: 'legacy.heic'
+    } as CherryMessagePart
+    const current = userMessage([{ type: 'text', text: 'follow-up question' }])
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const historicalOut = await prepareChatMessages([userMessage([legacy]), current] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true
+    })
+    expect(textOf(historicalOut[0].parts)).toEqual([
+      '[image attachment "legacy.heic" omitted: could not convert HEIF image]'
+    ])
+    expect(textOf(historicalOut[1].parts)).toEqual(['follow-up question'])
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    await expect(
+      prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+        attachments: [],
+        nativeSupport: ALL,
+        isToolCapable: true
+      })
+    ).rejects.toBeInstanceOf(HeifAttachmentError)
+
+    resolveMock.mockRejectedValueOnce(new HeifAttachmentError())
+    const [forwarded] = await prepareChatMessages([userMessage([legacy])] as UIMessage[], {
+      attachments: [],
+      nativeSupport: ALL,
+      isToolCapable: true,
+      keepUnroutableFileParts: true
+    })
+    expect(forwarded.parts).toEqual([legacy])
+  })
+  it('preserves ordinary materialization failures as the existing generic note', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: '.png' })
+    resolveMock.mockRejectedValueOnce(new Error('ordinary failure'))
+    const [out] = await run([fileWithEntry('entry', 'photo.png', 'image/png')], ALL)
+    expect(out.parts.some((part) => part.type === 'file')).toBe(false)
+    expect(textOf(out.parts).join('')).toContain('could not read')
+  })
+})
+
+it('delivers only the decoded PNG part to a vision model through the real materializer', async () => {
+  const { materializeNativeFilePart } = await vi.importActual<typeof FileProcessorModule>('../fileProcessor')
+  const bytes = readFileSync('tests/fixtures/heif/quadrants.heic')
+  MockApplicationUtils.setService('HeifRenditionService', { getRendition: async () => transcodeHeifToPng(bytes) })
+  getByIdMock.mockResolvedValueOnce({ ext: '.heic' }).mockResolvedValueOnce({ ext: '.heic' })
+  resolveMock.mockImplementationOnce(materializeNativeFilePart)
+  const [out] = await run([fileWithEntry('heif-vision', 'photo.heic', 'image/heic')], ALL)
+  const file = out.parts.find((part) => part.type === 'file')
+  expect(file).toMatchObject({ mediaType: 'image/png', filename: 'photo.png' })
+  await assertQuadrants(Buffer.from(file!.url.split(',')[1], 'base64'))
+  expect(file?.url.startsWith('data:image/png;base64,')).toBe(true)
+  expect(Buffer.from(file!.url.split(',')[1], 'base64').subarray(0, 4).toString('hex')).toBe('89504e47')
+  expect(ocrMock).not.toHaveBeenCalled()
 })
