@@ -130,7 +130,7 @@ class AgentMessagePermissions {
   }
 }
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+const canDeleteSelectedMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
 
 function findTriggerUserMessageId(messages: readonly CherryUIMessage[], item: MessageListItem): string | undefined {
   const sourceId = item.sourceMessageId ?? item.id
@@ -438,6 +438,10 @@ export function useAgentMessageListProviderValue({
     sourceIdsRef.current = sourceIds
     partsByMessageIdRef.current = partsByMessageId
   }, [partsByMessageId, sourceIds])
+  const deleteTimelineMessage = useMemo<MessageListActions['deleteMessage']>(
+    () => deleteMessage && ((id, ...args) => deleteMessage(sourceIdsRef.current.get(id) ?? id, ...args)),
+    [deleteMessage]
+  )
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -531,7 +535,7 @@ export function useAgentMessageListProviderValue({
     partsByMessageId: timeline.parts,
     streamingLayers: displayStreamingLayers,
     deleteMessage,
-    canDeleteMessage,
+    canDeleteMessage: canDeleteSelectedMessage,
     diagnosticReport,
     getDoctorSubject,
     selectAllPagination
@@ -880,13 +884,18 @@ export function useAgentMessageListProviderValue({
     ]
   )
 
+  const deleteContextWarning = t('agent.session.message.delete_context_warning')
+  const getDeleteMessageConfirmationDescription = useCallback(
+    (message: MessageListItem) => (message.role === 'assistant' ? deleteContextWarning : undefined),
+    [deleteContextWarning]
+  )
   const actions = useMemo<MessageListActions>(
     () => ({
       ...historyCommands,
       loadOlder,
       bindRuntime,
-      deleteMessage,
-      canDeleteMessage,
+      deleteMessage: deleteTimelineMessage,
+      getDeleteMessageConfirmationDescription,
       ...exportActions,
       ...errorActions,
       renderLocalAgentUpgrade:
@@ -959,7 +968,8 @@ export function useAgentMessageListProviderValue({
       bindRuntime,
       bindMessageGroupRuntime,
       bindMessageRuntime,
-      deleteMessage,
+      deleteTimelineMessage,
+      getDeleteMessageConfirmationDescription,
       errorActions,
       navigateErrorTarget,
       providerErrorSettingsPath,

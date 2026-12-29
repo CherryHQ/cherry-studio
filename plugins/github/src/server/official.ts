@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 
 import { definition } from './index'
+import { createReviewServer } from './reviewMcp'
 import { createReviewSurfaces, reviewSelection, reviewTarget } from './surfaces'
 
 declare const __GITHUB_LABELS__: Record<string, Record<string, string>>
@@ -13,6 +14,7 @@ export default defineServerPlugin({
   ...definition,
   setup(ctx) {
     definition.setup(ctx, (adapter) => {
+      ctx.registerMcpServer('review', () => createReviewServer(adapter))
       const surfaces = createReviewSurfaces(
         adapter,
         async (session, account) => {

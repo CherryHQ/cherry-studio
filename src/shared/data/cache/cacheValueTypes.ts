@@ -47,7 +47,8 @@ export type CacheMarketplaceSkillCatalog = MarketplaceSkill[] | null
 export type CacheMcpTool = McpTool
 
 export type McpRuntimeStatus = {
-  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  /** A ready hosted server connects on first discovery. */
+  state: 'disabled' | 'ready' | 'connecting' | 'connected' | 'error'
   lastCheckedAt: number
   lastError?: string
   /** Set while `connecting` waits for the user to finish OAuth in the browser. */
@@ -318,3 +319,26 @@ export interface AgentWorkbenchSessionMaximizedState {
   maximizedGroup: 'right' | 'bottom' | null
   conversationSelected: boolean
 }
+
+export interface DiffScopePreference {
+  sourceId: string
+  scopeKind: 'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'
+}
+
+export interface DiffReviewedFileEntry {
+  contentDigest: string
+  reviewedAt: number
+}
+
+export interface DiffSessionReviewRecord {
+  updatedAt: number
+  selectedScope?: {
+    sourceId: string
+    scopeId: string
+    scopeKind: DiffScopePreference['scopeKind']
+  }
+  searchQuery?: string
+  reviewedByScope?: Record<string, Record<string, DiffReviewedFileEntry>>
+}
+
+export type DiffSessionReviewStateMap = Record<string, DiffSessionReviewRecord>

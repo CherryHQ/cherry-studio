@@ -173,7 +173,6 @@ export function createReviewSurfaces(
     summary: { ...githubSlots.summary, icon: 'pull-request' },
     header: { ...githubSlots.header, icon: 'create-pull-request' },
     panel: { ...githubSlots.panel, icon: 'pull-request', requiresWorkspace: true },
-    routes: [{ id: 'detail' }, { id: 'inbox' }, { id: 'issues' }, { id: 'create' }],
     launchpad: [
       { ...githubSlots.inbox, route: 'inbox', artwork: 'pr-review.svg' },
       { ...githubSlots.issues, route: 'issues', artwork: 'issues.svg' }

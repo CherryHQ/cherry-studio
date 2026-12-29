@@ -52,6 +52,7 @@ import { HookRegistry } from './HookRegistry'
 import { createHostApiDispatcher } from './host/hostApi'
 import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
 import type { HostApiCallResponse } from './host/runtime'
+import { HostedMcpServer } from './HostedMcpServer'
 import { pluginPaths } from './pluginPaths'
 import {
   PLUGIN_MEMORY_CACHE_MAX_ENTRIES,
@@ -78,6 +79,9 @@ interface ActivationSession {
   readonly asyncCleanups: Array<() => void | Promise<void>>
   readonly inFlightOperations: Set<Promise<void>>
   readonly lifetime: AbortController
+  readonly mcp: Map<string, HostedMcpServer>
+  setupComplete?: boolean
+  registrationError?: Error
   rpc?: { router: AnyRouter }
   surfaces?: SurfacePublication
   disposed: boolean
@@ -100,7 +104,7 @@ function beginOperation(session: ActivationSession) {
 interface PluginRecord {
   access?: RegistrationAccess
   staged: boolean
-  pages?: ReadonlyMap<string, string>
+  pageHtml?: string
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -201,11 +205,7 @@ export class PluginRegistryService extends BaseService {
 
   private reserve(mod: ServerPluginModule) {
     assertValidPluginId(mod.id)
-    if (
-      !isDefinedServerPlugin(mod) ||
-      ((mod.setup || mod.hooks?.length) && mod.execution !== 'trusted-worker') ||
-      mod.hooks?.some((hook) => !hook.id || (hook.onError !== 'pass' && hook.onError !== 'deny'))
-    ) {
+    if (!isDefinedServerPlugin(mod) || (mod.setup && mod.execution !== 'trusted-worker')) {
       throw new PluginError(PluginErrorCode.PERMISSION_DENIED, `Invalid server execution declaration for "${mod.id}"`)
     }
     if (this.plugins.has(mod.id)) {
@@ -235,7 +235,7 @@ export class PluginRegistryService extends BaseService {
     mod: ServerPluginModule,
     generation: number,
     signal: AbortSignal,
-    pages?: ReadonlyMap<string, string>,
+    pageHtml?: string,
     workers?: SurfaceWorkers,
     access?: RegistrationAccess
   ) {
@@ -249,7 +249,7 @@ export class PluginRegistryService extends BaseService {
     const id = mod.id
     record.staged = true
     record.access = access
-    record.pages = pages
+    record.pageHtml = pageHtml
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -276,12 +276,17 @@ export class PluginRegistryService extends BaseService {
           !session
         )
           throw new Error('Stale server registration')
+        // Setup can catch a registration error. Do not publish the rest of an incomplete activation.
+        if (session.registrationError) throw session.registrationError
+        if ([...session.mcp.values()].some((entry) => entry.signal.aborted)) throw new Error('Invalid MCP registration')
         if (session.surfaces?.declaration.versionControl && !session.rpc)
           throw new Error('Missing version control RPC router')
+        return session
       }
       // The package can release its router while the manager commits the installation.
-      assertReady()
+      const prepared = assertReady()
       return {
+        mcpKeys: [...prepared.mcp.keys()],
         switchState: (): 'busy' | 'restart' | 'live' => {
           const session = record.activeSession
           if (!session || record.runtimeState !== 'active' || this.plugins.get(id) !== record) return 'restart'
@@ -296,9 +301,14 @@ export class PluginRegistryService extends BaseService {
             !!workers && !!publication && publication.setWorkers(workers, access?.allows('ui.worker') ? expiresAt : 0)
           )
         },
-        publish: () => {
+        publish: (ids: ReadonlyMap<string, string>) => {
           signal.throwIfAborted()
-          assertReady()
+          const session = assertReady()
+          for (const [key, entry] of session.mcp) {
+            const serverId = ids.get(key)
+            if (!serverId) throw new Error('Missing hosted MCP component')
+            entry.publish(serverId)
+          }
           record.staged = false
           this.publishActivation(record)
         },
@@ -317,6 +327,13 @@ export class PluginRegistryService extends BaseService {
   private publishActivation(record: PluginRecord) {
     record.runtimeState = 'active'
     this._onDidActivate.fire(record.module.id)
+  }
+
+  getHostedMcpServer(pluginId: string, serverId: string) {
+    const record = this.plugins.get(pluginId)
+    if (!record || record.staged || record.runtimeState !== 'active') return
+    for (const entry of record.activeSession?.mcp.values() ?? []) if (entry.owns(serverId)) return entry
+    return undefined
   }
 
   getSurfaces(pluginId: string, generation: number) {
@@ -734,6 +751,7 @@ export class PluginRegistryService extends BaseService {
       store: new DisposableStore(),
       asyncCleanups: [],
       inFlightOperations: new Set(),
+      mcp: new Map(),
       lifetime: new AbortController(),
       disposed: false
     }
@@ -743,6 +761,7 @@ export class PluginRegistryService extends BaseService {
 
     try {
       const teardown = await record.module.setup?.(this.createPluginContext(record, session))
+      session.setupComplete = true
       if (
         session.disposed ||
         session.lifetime.signal.aborted ||
@@ -758,6 +777,7 @@ export class PluginRegistryService extends BaseService {
       if (typeof teardown === 'function') {
         session.asyncCleanups.push(teardown)
       }
+      for (const server of session.mcp.values()) session.asyncCleanups.push(() => server.drain())
       if (!record.staged) this.publishActivation(record)
     } catch (err) {
       if (
@@ -940,37 +960,44 @@ export class PluginRegistryService extends BaseService {
         }
       },
       hooks: {
-        tap: (token, handler) => {
+        tap: (token, handler, options) => {
           if (isStale()) return toDisposable(() => {})
-          const declaration = record.module.hooks?.find((hook) => hook.id === token.id)
+          const { id } = token
           const access = record.access
-          if (!declaration || access?.hook(token.id) === 'undeclared')
+          if (access?.hook(id) === 'undeclared')
             throw new PluginError(
               PluginErrorCode.PERMISSION_DENIED,
-              `Plugin "${pluginId}" did not declare hook "${token.id}"`
+              `Plugin "${pluginId}" did not declare hook "${id}"`
             )
           const guarded: typeof handler = async (input, call) => {
-            if (isStale() || session.lifetime.signal.aborted || access?.hook(token.id) !== 'allowed')
+            if (isStale() || session.lifetime.signal.aborted || access?.hook(id) !== 'allowed')
               throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook not granted')
             const end = beginOperation(session)
             try {
-              const output = await handler(input, call)
-              if (access.hook(token.id) !== 'allowed')
-                throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Hook revoked')
-              return output
+              return await handler(input, call)
             } finally {
               end()
             }
           }
-          const disposable = this.hooks.tap(
-            pluginId,
-            generation,
-            token,
-            access ? guarded : handler,
-            declaration.onError
-          )
+          const disposable = this.hooks.tap(pluginId, generation, token, access ? guarded : handler, options?.onError)
           return session.store.add(disposable)
         }
+      },
+      registerMcpServer: (key, factory) => {
+        if (isStale() || session.lifetime.signal.aborted || !record.staged || !record.access || session.setupComplete)
+          throw new Error('Hosted MCP registration requires official package setup')
+        if (
+          typeof key !== 'string' ||
+          !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/.test(key) ||
+          typeof factory !== 'function' ||
+          session.mcp.has(key)
+        ) {
+          session.registrationError = new Error('Invalid or duplicate MCP registration')
+          throw session.registrationError
+        }
+        const server = new HostedMcpServer(pluginId, factory, session.lifetime.signal, () => beginOperation(session))
+        session.mcp.set(key, server)
+        return session.store.add(toDisposable(() => server.dispose()))
       },
       registerSurfaces: (provider) => {
         if (!record.staged || record.runtimeState !== 'activating' || isStale() || session.surfaces)
@@ -978,12 +1005,18 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(provider, record.pages, (documentsOnly?: boolean) => {
-          if (!record.staged)
-            application
-              .get('IpcApiService')
-              .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
-        })
+        let surfaces: SurfacePublication
+        try {
+          surfaces = new SurfacePublication(provider, record.pageHtml, (documentsOnly?: boolean) => {
+            if (!record.staged)
+              application
+                .get('IpcApiService')
+                .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+          })
+        } catch (error) {
+          session.registrationError = toLogError(error)
+          throw error
+        }
         const windows = application.get('WindowManager')
         const release = ({ id }: { id: WindowId }) => surfaces.releaseWindow(id)
         session.store.add(windows.onWindowDestroyed(release))

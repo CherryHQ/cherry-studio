@@ -308,6 +308,36 @@ describe('useAgentMessageListProviderValue', () => {
     })
   })
 
+  it('deletes the stored Agent reply when its toolbar belongs to a later timeline segment', async () => {
+    const run: CherryUIMessage = {
+      id: 'run',
+      role: 'assistant',
+      metadata: { status: 'success' },
+      partIds: ['before', 'after'],
+      partPositions: [1, 3],
+      parts: [
+        { type: 'text', text: 'Before' },
+        { type: 'text', text: 'After' }
+      ]
+    }
+    const steer: CherryUIMessage = { id: 'steer', role: 'user', timeline: { pos: 2 }, parts: [] }
+    const deleteMessage = vi.fn()
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:delete-timeline', name: 'Timeline' } as Topic,
+        messages: [run, steer],
+        partsByMessageId: { run: run.parts, steer: steer.parts },
+        isLoading: false,
+        messageNavigation: 'none',
+        deleteMessage
+      })
+    )
+    const finalSegment = result.current.state.messages.find((message) => message.isRunBoundary)!
+    expect(finalSegment.id).not.toBe(run.id)
+    await result.current.actions.deleteMessage?.(finalSegment.id)
+    expect(deleteMessage).toHaveBeenCalledExactlyOnceWith(run.id)
+  })
+
   it('routes an approval on a later display segment to its original Run', async () => {
     const topic = { id: 'agent-session:approval-timeline', name: 'Timeline' } as Topic
     const tool = {
@@ -1332,7 +1362,7 @@ describe('useAgentMessageListProviderValue', () => {
     ])
   })
 
-  describe('Agent delete presentation policy', () => {
+  describe('Agent delete policy', () => {
     const topic = {
       id: 'agent-session:policy',
       assistantId: 'agent-1',
@@ -1360,16 +1390,18 @@ describe('useAgentMessageListProviderValue', () => {
       )
     }
 
-    it('allows deletion presentation for the returned user item', () => {
+    it('leaves user-message confirmation to the regular preference', () => {
       const { result } = renderPolicyAdapter()
       const user = result.current.state.messages.find((message) => message.role === 'user')!
-      expect(result.current.actions.canDeleteMessage?.(user)).toBe(true)
+      expect(result.current.actions.getDeleteMessageConfirmationDescription?.(user)).toBeUndefined()
     })
 
-    it('denies deletion presentation for the returned assistant item', () => {
+    it('requires a context warning for individual assistant-reply deletion', () => {
       const { result } = renderPolicyAdapter()
       const assistant = result.current.state.messages.find((message) => message.role === 'assistant')!
-      expect(result.current.actions.canDeleteMessage?.(assistant)).toBe(false)
+      expect(result.current.actions.getDeleteMessageConfirmationDescription?.(assistant)).toBe(
+        'agent.session.message.delete_context_warning'
+      )
       expect(result.current.actions.deleteMessage).toBeDefined()
     })
 

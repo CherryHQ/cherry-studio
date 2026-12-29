@@ -59,7 +59,6 @@ export const surfaceDeclaration = z
       .optional(),
     versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
-    routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
       .array(z.strictObject({ ...location, route: id, titleKey: label }))
       .max(16)
@@ -96,16 +95,13 @@ export const surfaceDeclaration = z
         (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
   )
-  .refine(({ routes, header, panel, summary, launchpad }) => {
-    const ids = new Set(routes.map((route) => route.id))
-    return (
-      ids.size === routes.length &&
+  .refine(
+    ({ header, panel, summary, launchpad }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
-      launchpad.every((entry) => ids.has(entry.route)) &&
-      (!header?.route || (panel && ids.has(header.route))) &&
-      (!panel || (routes.length > 0 && !!(summary || header)))
-    )
-  }, 'Ambiguous or missing route')
+      (!header?.route || !!panel) &&
+      (!panel || !!(summary || header)),
+    'Duplicate launcher or missing panel contribution'
+  )
 
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 

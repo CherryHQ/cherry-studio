@@ -44,6 +44,7 @@ import {
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -1939,16 +1940,38 @@ export class AgentSessionMessageService {
   }
 
   selectBranch(sessionId: string, messageId: string): void {
-    const head = application.get('DbService').withWriteTx((tx) => {
+    const { head, contextUsageCleared } = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
+      const current = tx
+        .select({
+          activeNodeId: sessionTable.activeNodeId,
+          hasContextUsage: sql<number>`CASE WHEN ${sessionTable.contextUsage} IS NOT NULL THEN 1 ELSE 0 END`
+        })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .get()
       const head = this.branchTip(sessionId, messageId, tx)
-      tx.update(sessionTable).set({ activeNodeId: head }).where(eq(sessionTable.id, sessionId)).run()
+      const branchChanged = current?.activeNodeId !== head
+      const contextUsageCleared = branchChanged && current?.hasContextUsage === 1
+      tx.update(sessionTable)
+        .set({
+          activeNodeId: head,
+          ...(branchChanged ? { contextUsage: null } : {})
+        })
+        .where(eq(sessionTable.id, sessionId))
+        .run()
       touchAgentSessionHistoryRevisionTx(tx, sessionId)
-      return head
+      return { head, contextUsageCleared }
     })
     this.branchSelected.fire({ sessionId, head })
     notifyDataApiDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } },
+      ...(contextUsageCleared
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [sessionId] },
+            { endpoint: '/agent-sessions/:sessionId/context-usage' as const, routeParams: { sessionId } }
+          ]
+        : [])
     ])
   }
 
@@ -2049,12 +2072,17 @@ export class AgentSessionMessageService {
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
     if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
+    // Exclude passive contextUsage telemetry so hovering the context meter during edit cannot
+    // cause a spurious history_changed conflict on resend.
+    const { contextUsage: _contextUsage, ...sessionForVersion } = source.session
     return {
       ...source,
       rows,
       user,
       plan: resolution.plan,
-      version: createHash('sha256').update(JSON.stringify({ source, rows })).digest('hex')
+      version: createHash('sha256')
+        .update(JSON.stringify({ source: { ...source, session: sessionForVersion }, rows }))
+        .digest('hex')
     }
   }
 
@@ -2097,7 +2125,7 @@ export class AgentSessionMessageService {
     )
     const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     tx.update(sessionTable)
-      .set({ activeNodeId: plan.retainedHeadId ?? root })
+      .set({ activeNodeId: plan.retainedHeadId ?? root, contextUsage: null })
       .where(eq(sessionTable.id, sessionId))
       .run()
     tx.delete(sessionMessagesTable).where(replaced).run()
@@ -3841,6 +3869,9 @@ export class AgentSessionMessageService {
         : []),
       ...(result.hasLocalSessionCost
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+        : []),
+      ...(result.hasLocalTurnUsage || result.hasUsageRecord
+        ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
     agentSessionService.notifySessionUpdated(sessionId)
@@ -4174,7 +4205,7 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean } {
+  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
@@ -4247,10 +4278,19 @@ export class AgentSessionMessageService {
       refreshImportedHistoryMessageCountTx(tx, sessionId)
       touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
     }
+    const hasUsageRecord =
+      result.changes > 0 &&
+      tx
+        .select({ id: aiUsageRecordTable.id })
+        .from(aiUsageRecordTable)
+        .where(and(eq(aiUsageRecordTable.messageKind, 'agent-session'), eq(aiUsageRecordTable.messageId, messageId)))
+        .limit(1)
+        .get() !== undefined
     return {
       rowsAffected: result.changes,
       hasLocalTurnUsage: existing?.localTurnUsageType === 'object',
-      hasLocalSessionCost: existing?.localSessionCostType === 'object'
+      hasLocalSessionCost: existing?.localSessionCostType === 'object',
+      hasUsageRecord
     }
   }
 
@@ -5085,6 +5125,9 @@ export class AgentSessionMessageService {
           : []),
         ...(result.entity.data.localSessionCost
           ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+          : []),
+        ...(result.entity.data.localTurnUsage
+          ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
           : []),
         ...agentSessionReadModelEffects(result.activityTimestamp !== null ? [sessionId] : [], 'projection'),
         {

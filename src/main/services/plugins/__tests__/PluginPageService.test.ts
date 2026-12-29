@@ -61,7 +61,6 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute) {
           ? { id: 'clone', labelKey: 'Clone', search: 'Search', more: 'More', empty: 'None' }
           : undefined,
         header: { id: 'review', labelKey: 'Review', route: 'list' },
-        routes: [{ id: 'list' }],
         panel: { id: 'page', titleKey: 'Review' },
         launchpad: [{ id: 'list', route: 'list', titleKey: 'List' }]
       },
@@ -70,7 +69,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute) {
       read: async () => ({ actions: [] }),
       readPage
     },
-    new Map([['list', '<p>my page</p>']])
+    '<p>my page</p>'
   )
   const registry = new PluginRegistryService()
   vi.spyOn(registry, 'getSurfaces').mockImplementation((id, generation) =>

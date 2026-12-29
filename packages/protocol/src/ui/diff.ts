@@ -8,6 +8,8 @@ export interface DiffScopeDescriptor {
   readonly id: string
   readonly kind: DiffScopeKind
   readonly label: string
+  /** Optional concise mode label rendered inside the scope picker trigger. */
+  readonly triggerLabel?: string
   readonly description?: string
   readonly group?: DiffScopeGroup
   readonly badge?: string
@@ -24,6 +26,8 @@ export interface DiffFileSummary {
   readonly deletions: number
   readonly binary: boolean
   readonly fingerprint?: string
+  /** Content-sensitive revision token that changes whenever the file diff content changes. */
+  readonly contentDigest?: string
 }
 
 export interface DiffFileHunk {

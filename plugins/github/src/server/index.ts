@@ -20,7 +20,6 @@ export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const definition = {
   ...pluginIdentity,
-  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter) => void) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({

@@ -7,6 +7,12 @@ sources:
   - plugins/github/build.mjs
   - plugins/github/plugin.json
   - plugins/github/src/server/official.ts
+  - plugins/github/src/server/reviewMcp.ts
+  - plugins/github/src/server/surfaces.tsx
+  - plugins/github/src/page.html
+  - packages/plugin-sdk/src/server/index.ts
+  - src/main/services/plugins/HostedMcpServer.ts
+  - src/main/ai/mcp/hostedMount.ts
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
@@ -62,17 +68,23 @@ sources:
 
 ## 宿主如何加载插件
 
-Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需要桌面端提供官方安装器和宿主 SDK `^1.0.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会对待回滚的记录做同样的归属检查，并在 Git 激活时重试。用户自行决定是否安装、启用 Git，启用后需重新配置。
+Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安装器和宿主 SDK `^1.0.0`。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)按同样的规则重试待执行的回滚。安装后需重新配置 Git。
 
-首次安装请打开**插件 → 安装插件 → 官方目录**，更新时可在插件设置中选择**检查更新**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)列出兼容版本。下载并查看权限后再确认。新安装的插件默认停用。待生效更新、重试和离线恢复见[验证更新](publishing.md#verify-an-update)。
+[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)在**插件 → 安装插件 → 官方目录**和**检查更新**中列出兼容版本。确认前先查看权限。新安装的插件默认停用。参见[更新与恢复](publishing.md#verify-an-update)。
 
-[GitHub 构建](../../../../plugins/github/vite.config.ts)将私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
+[构建脚本](../../../../plugins/github/vite.config.ts)打包私有依赖，宿主提供 SDK 和 GenUI JSX 运行时。GitHub 通过唯一的[服务端入口](../../../../plugins/github/src/server/official.ts)发布设置、操作和摘要。
 
-停用时仍可从清单和已校验的包资源获取名称、说明和图标。插件包声明[插槽默认值](../../../../plugins/github/src/slots.ts)。用户需重新选择快捷入口和徽标。已有仓库仍保留在原处。通过[插槽 API](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) 明确声明每个展示位置。
+停用后仍显示已验证的名称、描述和图标。插件包声明[默认值](../../../../plugins/github/src/slots.ts)和[展示位置](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge)。用户需重新选择快捷入口和徽标。已有仓库保留在原处。
 
-插件用服务端 TSX 在同一份快照中编排侧栏徽标、概览的顶部操作和摘要。宿主按当前主题绘制组件并校验 `actionRef`。`routes` 中的每一项只声明页面 ID。启动入口由 `launchpad` 单独声明。固定快捷入口需要 `panel`，且 `header.route` 必须指向已声明的页面。省略 `header.route` 时，插件可以返回 `SurfaceSnapshot.header`，并用 `summaryCount` 标明摘要条数。
+服务端 TSX 在同一份快照中编排徽标、概览的顶部操作和摘要。宿主应用主题并校验 `actionRef`。用 `summaryCount` 显示数量。固定快捷入口需要 `panel` 和 `header.route`。动态顶部操作通过 `SurfaceSnapshot.header` 返回。
 
-详情页在隔离的 WebView 中显示 `com.cherryai.studio/apps/` 下的本地 HTML。自定义 CSS 写在页面内。官方包不接受 `native.ui`、单独的渲染进程样式表或托管 MCP 声明。
+声明 `panel` 或 `launchpad` 入口的插件只打包一份自带样式的 `com.cherryai.studio/apps/index.html`。[服务端](../../../../plugins/github/src/server/surfaces.tsx)通过启动项、固定顶部操作或已绑定的动作提供 `route`。宿主校验入口，在隔离的 WebView 中打开已验证的 HTML。[页面](../../../../plugins/github/src/page.html)根据 `/model` 返回的 `route` 切换视图。增加视图无需新增文件或维护路由表。
+
+官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
+
+### 为 Agent 挂载插件的 MCP 工具
+
+启用 GitHub 和 Git，用 `gh` 登录，在指定 Agent 的 MCP 设置里选中 `cherry.github / review`。它和子智能体都能在当前工作区[按编号查询 PR](../../../../plugins/github/src/server/reviewMcp.ts)，无需打开页面。[注册](../../../../packages/plugin-sdk/README.md#register-an-official-mcp-server)不会自动挂载。参见[审批规则](../ai/tool-approval.md#mcp-approval-contract)。
 
 ### 可交互的插件插槽
 

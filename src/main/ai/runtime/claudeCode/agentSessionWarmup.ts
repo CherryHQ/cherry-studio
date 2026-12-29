@@ -21,6 +21,7 @@ import {
   CHERRY_SERVICE_TIER_HEADER,
   DEFAULT_TIMEOUT
 } from '@main/ai/constants'
+import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import {
   type AgentNotificationContext,
   resolveAgentNotificationContext,
@@ -489,7 +490,7 @@ async function deriveConnectionConfigFromSnapshot(
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds,
-    mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
+    mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.id, agent.mcps),
     notificationContext
   }
   const rebuildFactFingerprints = Object.fromEntries(
@@ -515,13 +516,18 @@ async function deriveConnectionConfigFromSnapshot(
 }
 
 /** Server definitions and connected metadata; never starts client connections. */
-function deriveMcpDefinitionFacts(mcpIds: string[] | null | undefined, snapshots?: McpServerSnapshotMap): unknown[] {
+function deriveMcpDefinitionFacts(
+  agentId: string,
+  mcpIds: string[] | null | undefined,
+  snapshots?: McpServerSnapshotMap
+): unknown[] {
   return [...(mcpIds ?? [])].sort().map((mcpId) => {
     const server = snapshots ? snapshots.get(mcpId) : mcpServerService.findByIdOrName(mcpId)
     if (!server) return { mcpId, missing: true }
     return {
       mcpId,
       id: server.id,
+      mount: hostedRegistration(server)?.mountKey(agentId),
       isActive: server.isActive,
       name: server.name,
       instructions: application.get('McpRuntimeService').getConnectedServerInstructions(server.id) ?? null,
@@ -663,7 +669,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     selectedKnowledgeBaseIds,
     {
       route: toConnectionRouteFacts(route),
-      mcp: deriveMcpDefinitionFacts(agent.mcps, mcpServerSnapshots),
+      mcp: deriveMcpDefinitionFacts(agent.id, agent.mcps, mcpServerSnapshots),
       skills: settings.skills ?? [],
       // Agent data is the first additional directory; the remaining entries are the skill scope.
       skillRoots: settings.additionalDirectories?.slice(1) ?? [],
