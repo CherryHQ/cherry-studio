@@ -16,7 +16,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -38,6 +38,7 @@ import {
 
 import * as storage from './agentWorkspaceStorage'
 import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
+import { WorkspaceIconCoordinator } from './workspaceIcon/WorkspaceIconCoordinator'
 
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
 type Quiesce = (sessionId: string) => Promise<void>
@@ -104,13 +105,22 @@ async function processDirectories(): Promise<string[]> {
 
 @Injectable('AgentWorkspaceStorageService')
 @ServicePhase(Phase.WhenReady)
+@DependsOn(['WindowManager'])
 export class AgentWorkspaceStorageService extends BaseService {
+  readonly icons = new WorkspaceIconCoordinator()
   private readonly blockedRelocations = new Set<string>()
   private readonly usage = new Map<
     string,
     { record: UsageRecord; realPath: string; current?: string; uncertain?: boolean }
   >()
   private readonly reclaiming = new Map<(cwd: string) => boolean, Promise<void>>()
+
+  protected override onInit() {
+    const windows = application.get('WindowManager')
+    this.registerDisposable(this.icons)
+    this.registerDisposable(windows.onWindowDestroyed(({ id }) => this.icons.disconnect(id)))
+    this.registerDisposable(windows.onWindowReleasedToPool(({ id }) => this.icons.disconnect(id)))
+  }
 
   async acquireUsage(input: WorkspaceUsage, options?: { waitForReclaim: boolean }): Promise<string> {
     const record = usageRecord.parse({ ...input, id: randomUUID() })

@@ -57,6 +57,7 @@ import {
   AgentSessionWorkspaceSourceSchema,
   AgentWorkspaceCreateDefaultsSchema,
   AgentWorkspaceEntitySchema,
+  AgentWorkspaceIconSchema,
   CreateEmptyAgentWorkspaceSchema,
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
@@ -84,10 +85,19 @@ import {
   type ManagedToolStatusState,
   type CodeBuddyWebUiStatus
 } from '@shared/types/managedTool'
+import { WORKSPACE_ICON_BATCH_SIZE } from '@shared/utils/workspaceIcon'
 
 import { defineRoute } from '../define'
 import { uint8ArraySchema } from './common'
 import { ImageBytesSchema } from './entityImage'
+import {
+  WorkspaceBitmapIconSchema,
+  WorkspaceFolderSelectionSchema,
+  WorkspaceIconPreviewSchema,
+  WorkspaceIdForIconSchema,
+  WorkspaceIconQuerySchema,
+  WorkspaceIconSnapshotSchema
+} from './workspaceIcon'
 
 /**
  * AI IPC schemas — `AiService`'s non-streaming model operations (text/embedding/image
@@ -950,6 +960,51 @@ export const aiRequestSchemas = {
     input: ReuseOrCreateAgentSessionSchema,
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
+  'ai.agent.workspace.icon.query': defineRoute({
+    input: z.strictObject({ items: z.array(WorkspaceIconQuerySchema).min(1).max(WORKSPACE_ICON_BATCH_SIZE) }),
+    output: z.array(WorkspaceIconSnapshotSchema).max(WORKSPACE_ICON_BATCH_SIZE)
+  }),
+  'ai.agent.workspace.select_folder': defineRoute({
+    input: z.void(),
+    output: z.strictObject({ path: AbsoluteFilePathSchema, selectionId: z.uuid().optional() }).nullable()
+  }),
+  'ai.agent.workspace.icon.matches_pin': defineRoute({
+    input: z.strictObject({ workspaceId: WorkspaceIdForIconSchema, icon: AgentWorkspaceIconSchema }),
+    output: z.boolean()
+  }),
+  'ai.agent.workspace.icon.can_pin': defineRoute({
+    input: z.union([
+      z.strictObject({ workspaceId: WorkspaceIdForIconSchema, icon: WorkspaceBitmapIconSchema }),
+      WorkspaceFolderSelectionSchema.extend({ icon: WorkspaceBitmapIconSchema })
+    ]),
+    output: z.boolean()
+  }),
+  'ai.agent.workspace.icon.preview': defineRoute({
+    input: z.union([
+      z.strictObject({ workspaceId: WorkspaceIdForIconSchema, requestId: z.uuid() }),
+      WorkspaceFolderSelectionSchema.extend({ requestId: z.uuid() })
+    ]),
+    output: WorkspaceIconPreviewSchema
+  }),
+  'ai.agent.workspace.icon.cancel_preview': defineRoute({
+    input: z.strictObject({ requestId: z.uuid() }),
+    output: z.void()
+  }),
+  'ai.agent.workspace.icon.invalidate': defineRoute({
+    input: z.strictObject({ workspaceId: WorkspaceIdForIconSchema }),
+    output: z.void()
+  }),
+  'ai.agent.workspace.icon.refresh': defineRoute({
+    input: z.strictObject({ workspaceId: WorkspaceIdForIconSchema }),
+    output: WorkspaceIconSnapshotSchema
+  }),
+  'ai.agent.workspace.icon.forget': defineRoute({
+    input: z.union([
+      z.strictObject({ workspaceIds: z.array(WorkspaceIdForIconSchema).min(1).max(WORKSPACE_ICON_BATCH_SIZE) }),
+      WorkspaceFolderSelectionSchema
+    ]),
+    output: z.void()
+  }),
   'ai.agent.workspace.register': defineRoute({
     input: RegisterAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
@@ -1087,6 +1142,7 @@ export type AiEventSchemas = {
   'ai.agent.import.progress': AgentImportSnapshot
   'ai.projection.changed': { subscriptionId: string; update: ProjectionNotification }
   'ai.claude_code.binary.changed': ClaudeCodeBinaryStatus
+  'ai.agent.workspace.icon.changed': { workspaceId: string; revision: number }
   'ai.agent.attachment_selections.changed': { sessionId: string }
   'ai.stream.chunk': StreamChunkPayload
   'ai.stream.done': StreamDonePayload

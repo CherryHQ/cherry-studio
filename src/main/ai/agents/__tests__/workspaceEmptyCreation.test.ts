@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:
 import os from 'node:os'
 import path from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import {
   aiErrorCodes,
@@ -246,6 +248,29 @@ describe('workspaceEmptyCreation', () => {
         }
       )
     ).rejects.toThrow('Project name must be a valid folder name')
+  })
+
+  describe('recreating a project with a saved workspace', () => {
+    setupTestDatabase()
+
+    it('retains an existing avatar until an explicit reset and keeps automatic mode on re-registration', async () => {
+      const parentDir = await makeTempRoot()
+      const icon = 'url:https://example.com/team.png'
+      const deps = {
+        defaultProjectsDir: parentDir,
+        assertRegistrable: vi.fn(),
+        registerWorkspace: agentWorkspaceService.findOrCreateByPath.bind(agentWorkspaceService),
+        updateWorkspace: agentWorkspaceService.update.bind(agentWorkspaceService)
+      }
+      const retained = deps.registerWorkspace(path.join(parentDir, 'retained'), { icon })
+      const reset = deps.registerWorkspace(path.join(parentDir, 'reset'), { icon })
+
+      await createEmptyWorkspaceOnDisk({ parentDir, name: 'retained' }, deps)
+      expect(agentWorkspaceService.getById(retained.id).icon).toBe(icon)
+
+      await createEmptyWorkspaceOnDisk({ parentDir, name: 'reset', icon: null }, deps)
+      expect(deps.registerWorkspace(reset.path, { icon })).toMatchObject({ id: reset.id, icon: null })
+    })
   })
 
   it('updates stale database metadata when reusing a path that no longer existed on disk', async () => {

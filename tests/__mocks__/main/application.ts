@@ -200,6 +200,7 @@ export const defaultServiceInstances = {
     listActiveWork: vi.fn(() => [])
   },
   AgentWorkspaceStorageService: {
+    icons: { revoke: vi.fn() },
     createOrphanSweep: vi.fn(() => async () => []),
     restoreWorkspaces: vi.fn(async (_workspaces: unknown[], activate: () => unknown) => activate()),
     isRelocationBlocked: vi.fn(() => false),
