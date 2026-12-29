@@ -179,7 +179,15 @@ export abstract class ClaudeSdkConnection<
   abstract reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult>
 
   protected prepareContext(env: Options['env'], nativeId?: string, anchor?: string, opening = false, db?: DbOrTx) {
-    return prepareClaudeBranch(this.input.sessionId, resolveClaudeConfigDirectory(env), nativeId, anchor, opening, db)
+    return prepareClaudeBranch(
+      this.input.sessionId,
+      resolveClaudeConfigDirectory(env),
+      nativeId,
+      anchor,
+      opening,
+      db,
+      opening ? this.input.excludeContextId : undefined
+    )
   }
 
   protected bindNativeContext(context: NonNullable<typeof this.context>, nativeId: string) {

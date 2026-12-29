@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -48,6 +52,7 @@ import { IpcChannel } from '@shared/IpcChannel'
 import { AsyncEventQueue } from '@shared/utils/async'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { planSessionTransition } from '../threadOwnership'
 
 vi.mock('@main/utils/shellEnv', async (importOriginal) => {
   const actual = await importOriginal<typeof ShellEnv>()
@@ -2315,7 +2320,14 @@ it('records a full handoff divider when a missing Pi Durable edit fork is rebuil
   })
 })
 
-it('rolls over near-full resume_with_delta once before turn-admitted, never rolls over ordinary reuse or oversized prompts, and guards inline CLI slash commands (AC4, AC5)', async () => {
+it('rolls over near-full resume_with_delta once without detaching sibling contexts, delivers delta with large workspace file:// attachments, and guards inline CLI slash commands (AC4, AC5)', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'rollover-attachments-'))
+  onTestFinished(() => rmSync(tempDir, { recursive: true, force: true }))
+  const fileA = join(tempDir, 'service-a.log')
+  const fileB = join(tempDir, 'service-b.log')
+  writeFileSync(fileA, 'log line entry payload\n'.repeat(2_200))
+  writeFileSync(fileB, 'trace entry payload\n'.repeat(2_500))
+
   dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
   dbh.db
     .insert(userModelTable)
@@ -2379,8 +2391,21 @@ it('rolls over near-full resume_with_delta once before turn-admitted, never roll
         const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
         let ctx =
           runtime === 'pi-durable'
-            ? prepareDurableBranch(connectInput.sessionId, connectInput.branchHead)
-            : prepareClaudeBranch(connectInput.sessionId, '', undefined, connectInput.branchHead)
+            ? prepareDurableBranch(
+                connectInput.sessionId,
+                connectInput.branchHead,
+                undefined,
+                connectInput.excludeContextId
+              )
+            : prepareClaudeBranch(
+                connectInput.sessionId,
+                '',
+                undefined,
+                connectInput.branchHead,
+                true,
+                undefined,
+                connectInput.excludeContextId
+              )
         const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
         return {
           get contextId() {
@@ -2483,11 +2508,21 @@ it('rolls over near-full resume_with_delta once before turn-admitted, never roll
     MockApplicationUtils.resetServices()
   })
 
-  async function runTurn(agentId: string, agentType: 'pi-durable' | 'claude-code', text: string) {
+  async function runTurn(
+    agentId: string,
+    agentType: 'pi-durable' | 'claude-code',
+    text: string,
+    extraParts: Array<{ type: 'file'; url: string; mediaType: string; filename: string }> = []
+  ) {
     const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '🧠' }
     const user = messages.saveMessage({
       sessionId: 'roll-session',
-      message: { role: 'user', status: 'success', messageSnapshot: snap, data: { parts: [{ type: 'text', text }] } }
+      message: {
+        role: 'user',
+        status: 'success',
+        messageSnapshot: snap,
+        data: { parts: [{ type: 'text', text }, ...extraParts] }
+      }
     })
     const reply = messages.saveMessage({
       sessionId: 'roll-session',
@@ -2525,15 +2560,28 @@ it('rolls over near-full resume_with_delta once before turn-admitted, never roll
     return { user, reply }
   }
 
-  // 1. Pi turn 1 activates hPi1 (includes a historical /compact mention to test inline defanging later).
-  await runTurn('ag-pi-roll', 'pi-durable', 'Remember we discussed /compact on /usr/bin/node earlier')
+  // 1. Pi turn 1 activates hPi1 (includes a historical /compact mention and /tmp root path to test defanging later).
+  await runTurn('ag-pi-roll', 'pi-durable', 'Remember we discussed /compact on /usr/bin/node and /tmp earlier')
   const hPi1 = sentInputs[0].contextId
 
   // 2. Ordinary same-agent reuse at near-full occupancy (56K / 64K) must NEVER roll over.
   reportedUsedByContext.set(hPi1, 56_000)
-  await runTurn('ag-pi-roll', 'pi-durable', 'Same agent follow-up while near full')
+  const piSharedTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Same agent follow-up while near full')
   expect(sentInputs[1].contextId).toBe(hPi1)
   expect(contexts.context(hPi1).status).toBe('active')
+
+  // Fork a sibling Branch 2 off piSharedTurn.reply.id before Branch 1 diverges and rolls over.
+  const siblingUser = messages.saveMessage({
+    sessionId: 'roll-session',
+    parentId: piSharedTurn.reply.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Sibling branch turn' }] } }
+  })
+  // Restore active node back to piSharedTurn.reply.id for Branch 1.
+  dbh.db
+    .update(agentSessionTable)
+    .set({ activeNodeId: piSharedTurn.reply.id })
+    .where(eq(agentSessionTable.id, 'roll-session'))
+    .run()
 
   // 3. Switch to Claude and send a maintenance command `/compact`: inline handoff and data-handoff are suppressed (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
@@ -2544,12 +2592,18 @@ it('rolls over near-full resume_with_delta once before turn-admitted, never roll
   ).toBeUndefined()
 
   // 4. Switch back to Pi (hPi1 is still 56K / 64K -> deltaHeadroom=0 < 1,024 while freshHeadroom > 0):
-  // pre-admission rollover detaches hPi1 -> reclaimable, opens fresh hPi2, sends full handoff with contextMode='seed' (AC4).
+  // pre-admission rollover uses one-shot excludeContextId to allocate fresh hPi2 without detaching hPi1 (AC4).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
   const rolledTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Resume on Pi after Claude turn')
   const hPi2 = sentInputs[3].contextId
   expect(hPi2).not.toBe(hPi1)
-  expect(contexts.context(hPi1).status).toBe('reclaimable')
+  // hPi1 remains active with nativeThreadId intact so sibling Branch 2 keeps its native continuation!
+  expect(contexts.context(hPi1).status).toBe('active')
+  expect(contexts.context(hPi1).nativeThreadId).toBeTruthy()
+  expect(planSessionTransition('roll-session', { kind: 'pi-durable' }, siblingUser.id).plan).toMatchObject({
+    kind: 'resume_with_delta',
+    context: { id: hPi1 }
+  })
   expect(contexts.context(hPi2).status).toBe('active')
   expect(sentInputs[3].input.contextMode).toBe('seed')
   expect(sentInputs[3].input.context).toBeDefined()
@@ -2563,10 +2617,28 @@ it('rolls over near-full resume_with_delta once before turn-admitted, never roll
   })
 
   // 5. Switch back to Claude and send `/review src/app.ts` (prompt slash command):
-  // inline handoff is delivered with `/\u2060compact` defanged and POSIX path untouched (AC5).
+  // inline handoff is delivered with `/\u2060compact` defanged and `/tmp` + `/usr/bin/node` untouched (AC5).
   await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
   await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
   const reviewContextText = JSON.stringify(sentInputs[4].input.context)
   expect(reviewContextText).toContain('Resume on Pi after Claude turn')
   expect(sentInputs[4].input.contextMode).toBe('delta')
+
+  // 6. Switch back to Pi (hPi2 at moderate 38K / 64K) with two 48KB workspace file:// text attachments:
+  // path-manifest costing keeps headroom high so delta is delivered on hPi2 without dropping or rolling over (AC2).
+  reportedUsedByContext.set(hPi2, 38_000)
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const attachmentTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Compare both workspace logs', [
+    { type: 'file', url: pathToFileURL(fileA).href, mediaType: 'text/plain', filename: 'service-a.log' },
+    { type: 'file', url: pathToFileURL(fileB).href, mediaType: 'text/plain', filename: 'service-b.log' }
+  ])
+  expect(sentInputs[5].contextId).toBe(hPi2)
+  expect(sentInputs[5].input.contextMode).toBe('delta')
+  expect(JSON.stringify(sentInputs[5].input.context)).toContain('/review src/app.ts')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', attachmentTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'delta', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
 })

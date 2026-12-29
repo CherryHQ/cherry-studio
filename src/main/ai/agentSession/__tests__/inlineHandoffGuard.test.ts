@@ -26,10 +26,11 @@ function makeMessage(parts: CherryMessagePart[]): AgentSessionMessageEntity {
 }
 
 describe('inlineHandoffGuard (AC5)', () => {
-  it('defangs historical /command tokens with U+2060 while preserving POSIX paths and URLs', () => {
+  it('defangs historical /command tokens with U+2060 while preserving POSIX paths, root dirs, and URLs', () => {
     const raw = [
       '/compact',
       'User asked to run /review and /clear on /Users/suyao/repo/app.ts',
+      'Check /tmp, "/etc", `/home`, and /var for leftover files',
       'Binary is at /usr/bin/node and docs are at https://example.com/compact/guide',
       'Inline ratio a/b stays untouched'
     ].join('\n')
@@ -39,19 +40,28 @@ describe('inlineHandoffGuard (AC5)', () => {
     expect(defanged).toContain('/\u2060review')
     expect(defanged).toContain('/\u2060clear')
     expect(defanged).toContain('/Users/suyao/repo/app.ts')
+    expect(defanged).toContain('/tmp')
+    expect(defanged).toContain('"/etc"')
+    expect(defanged).toContain('`/home`')
+    expect(defanged).toContain('/var')
     expect(defanged).toContain('/usr/bin/node')
     expect(defanged).toContain('https://example.com/compact/guide')
     expect(defanged).toContain('a/b')
     expect(defanged).not.toContain('/\u2060Users')
     expect(defanged).not.toContain('/\u2060usr')
+    expect(defanged).not.toContain('/\u2060tmp')
+    expect(defanged).not.toContain('/\u2060etc')
+    expect(defanged).not.toContain('/\u2060home')
+    expect(defanged).not.toContain('/\u2060var')
   })
 
-  it('classifies maintenance vs prompt slash commands and ignores paths or normal prose', () => {
+  it('classifies maintenance vs prompt slash commands and ignores paths, root dirs, or normal prose', () => {
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/compact' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '  /CLEAR now' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/cost' }])).toBe('maintenance')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/review src/app.ts' }])).toBe('prompt')
     expect(classifyInlineSlashCommand([{ type: 'text', text: '/Users/suyao/file.ts please read' }])).toBe('none')
+    expect(classifyInlineSlashCommand([{ type: 'text', text: '/tmp is almost full' }])).toBe('none')
     expect(classifyInlineSlashCommand([{ type: 'text', text: 'Regular prompt with /compact later' }])).toBe('none')
   })
 

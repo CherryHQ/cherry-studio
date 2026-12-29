@@ -149,6 +149,8 @@ export interface AgentRuntimeConnectInput {
   permissionModeOverride?: AgentPermissionMode
   /** Product position captured before asynchronous connection work. */
   branchHead?: string
+  /** One-shot capacity rollover: allocate a fresh context without reusing or detaching this context. */
+  excludeContextId?: string
   trace?: AgentRuntimeTraceContext
   /**
    * Synchronous host hook fired when a pending steer is actually injected. The host uses this

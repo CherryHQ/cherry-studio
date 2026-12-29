@@ -11,11 +11,39 @@ export const MAINTENANCE_SLASH_COMMANDS = new Set([
   'model'
 ])
 
+/** Single-component POSIX / macOS root directories that must not be mistaken for CLI slash commands. */
+export const POSIX_ROOT_DIRS = new Set([
+  'applications',
+  'bin',
+  'boot',
+  'dev',
+  'etc',
+  'home',
+  'lib',
+  'lib64',
+  'library',
+  'media',
+  'mnt',
+  'opt',
+  'proc',
+  'root',
+  'run',
+  'sbin',
+  'srv',
+  'sys',
+  'system',
+  'tmp',
+  'users',
+  'usr',
+  'var',
+  'volumes'
+])
+
 /** Leading `/command` with no second slash (distinguishes `/compact` from POSIX paths like `/usr/bin/node`). */
 const LEADING_SLASH_COMMAND = /^\s*\/([^\s/]+)(?:\s|$)/u
 
 /** Any `/command` token at line start, whitespace, or JSON/quote boundaries, excluding paths with a second slash. */
-const QUOTED_SLASH_COMMAND = /(?<=^|[\s"'`([{])\/(?=[^\s/"'`)\]}]+(?:[\s"'`)\]}]|$))/gu
+const QUOTED_SLASH_COMMAND = /(?<=^|[\s"'`([{])\/([^\s/"'`)\]},.;:!?]+)(?=[\s"'`)\]},.;:!?]|$)/gu
 
 export type InlineSlashCommandKind = 'none' | 'maintenance' | 'prompt'
 
@@ -32,7 +60,9 @@ export function classifyInlineSlashCommand(parts: readonly CherryMessagePart[] |
     if (part.text.trim().length === 0) continue
     const match = LEADING_SLASH_COMMAND.exec(part.text)
     if (!match) return 'none'
-    return MAINTENANCE_SLASH_COMMANDS.has(match[1].toLowerCase()) ? 'maintenance' : 'prompt'
+    const token = match[1].toLowerCase()
+    if (POSIX_ROOT_DIRS.has(token)) return 'none'
+    return MAINTENANCE_SLASH_COMMANDS.has(token) ? 'maintenance' : 'prompt'
   }
   return 'none'
 }
@@ -40,10 +70,12 @@ export function classifyInlineSlashCommand(parts: readonly CherryMessagePart[] |
 /**
  * Insert Unicode Word Joiner (U+2060) after `/` on historical slash-command tokens so quoted
  * `/compact` or `/review` text cannot misfire in CLIs that scan prompts for slash commands,
- * while leaving POSIX file paths (`/Users/...`) and URLs untouched.
+ * while leaving POSIX file paths (`/Users/...`, `/tmp`, `/etc`, `/home`) and URLs untouched.
  */
 export function defangInlineSlashCommands(text: string): string {
-  return text.replace(QUOTED_SLASH_COMMAND, '/\u2060')
+  return text.replace(QUOTED_SLASH_COMMAND, (match, token: string) =>
+    POSIX_ROOT_DIRS.has(token.toLowerCase()) ? match : `/\u2060${token}`
+  )
 }
 
 /** Defang slash-command tokens inside historical inline handoff text parts without touching file parts. */
