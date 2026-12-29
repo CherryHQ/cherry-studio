@@ -1651,6 +1651,33 @@ export class AgentSessionMessageService {
       .all()
   }
 
+  countStagedFollowupsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const counts = new Map<string, number>()
+    if (!uniqueIds.length) return counts
+    const db = application.get('DbService').getDb()
+    for (const batch of chunk(uniqueIds, 500)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          total: count()
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .where(
+          and(
+            inArray(sessionMessagesTable.sessionId, batch),
+            isNull(sessionTable.deletedAt),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+          )
+        )
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) counts.set(row.sessionId, Number(row.total))
+    }
+    return counts
+  }
+
   stageRestoredFollowups(sessionId: string, contextId: string, messageIds: readonly string[]): void {
     if (!messageIds.length) return
     const changed = application.get('DbService').withWriteTx((tx) => {

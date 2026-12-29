@@ -1,10 +1,11 @@
 import { application } from '@application'
 import type { RemoteFailure } from '@cherrystudio/remote-protocol'
-import type {
-  AgentFollowupItem,
-  FollowupMethod,
-  FollowupPersistence,
-  FollowupState
+import {
+  agentUploadLimits,
+  type AgentFollowupItem,
+  type FollowupMethod,
+  type FollowupPersistence,
+  type FollowupState
 } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
 import {
@@ -35,7 +36,8 @@ const ERROR_REASON_MAP = {
   CONFLICT: 'CONFLICT',
   PAUSE_UNSUPPORTED: 'CONFLICT',
   TARGET_UNAVAILABLE: 'TARGET_UNAVAILABLE',
-  FORBIDDEN: 'FORBIDDEN'
+  FORBIDDEN: 'FORBIDDEN',
+  RESOURCE_EXHAUSTED: 'RESOURCE_EXHAUSTED'
 } as const satisfies Record<AgentFollowupErrorCode, RemoteFailure['reason']>
 
 function rethrowFollowupError(error: unknown): never {
@@ -78,21 +80,25 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
       }
     },
 
-    'agent.followups.enqueue': (params, auth) =>
-      ctx.command(auth, 'agent.followups.enqueue', params, params.sessionId, async () => {
-        const presence = application.get('AttachmentPresenceService')
-        const scope = hub.uploads.scope(auth)
+    'agent.followups.enqueue': async (params, auth) => {
+      const presence = application.get('AttachmentPresenceService')
+      const scope = hub.uploads.scope(auth)
+      const receipt = await ctx.command(auth, 'agent.followups.enqueue', params, params.sessionId, async () => {
         presence.submitting(scope, params.selectionId, params.commandId)
         try {
           return await hub.uploads.withFiles(auth, params.attachments ?? [], async (attachments) => {
             access.requireAgent()
             try {
+              const activeExecutionId = hub.activeExecutionId(params.sessionId)
+              const fencedExecutionId = params.expectedExecutionId ?? activeExecutionId
               const result = await agentFollowupService.enqueue(params.sessionId, {
                 text: params.text,
                 attachments,
                 mode: params.mode,
                 expectedExecutionId: params.expectedExecutionId,
-                activeExecutionId: hub.activeExecutionId(params.sessionId)
+                activeExecutionId,
+                verifyExecution: () =>
+                  fencedExecutionId !== undefined && hub.activeExecutionId(params.sessionId) === fencedExecutionId
               })
               return {
                 status: 'applied',
@@ -100,7 +106,8 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
                 result: {
                   followupId: result.followupId,
                   revision: result.revision,
-                  mode: result.mode
+                  mode: result.mode,
+                  userMessageId: result.userMessageId
                 }
               }
             } catch (error) {
@@ -110,7 +117,20 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
         } finally {
           presence.submitting(scope, params.selectionId, params.commandId)
         }
-      }),
+      })
+      if (receipt.status === 'applied') {
+        const appliedMode =
+          receipt.result && typeof receipt.result === 'object' && 'mode' in receipt.result
+            ? receipt.result.mode
+            : params.mode
+        if (appliedMode !== 'steer') {
+          presence.clear(scope, params.selectionId, params.commandId)
+        } else {
+          presence.submitting(scope, params.selectionId, params.commandId)
+        }
+      }
+      return receipt
+    },
 
     'agent.followups.steer': (params, auth) =>
       ctx.command(auth, 'agent.followups.steer', params, params.sessionId, async () => {
@@ -119,7 +139,8 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
             followupId: params.followupId,
             expectedRevision: params.expectedRevision,
             expectedExecutionId: params.expectedExecutionId,
-            activeExecutionId: hub.activeExecutionId(params.sessionId)
+            activeExecutionId: hub.activeExecutionId(params.sessionId),
+            verifyExecution: () => hub.activeExecutionId(params.sessionId) === params.expectedExecutionId
           })
           return {
             status: 'applied',
@@ -141,7 +162,11 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
               expectedRevision: params.expectedRevision,
               text: params.text,
               retainAttachmentIds: params.retainAttachmentIds,
-              addAttachments
+              addAttachments,
+              attachmentBudget: {
+                maxFiles: agentUploadLimits.files,
+                maxBytes: agentUploadLimits.messageBytes
+              }
             })
             return {
               status: 'applied',

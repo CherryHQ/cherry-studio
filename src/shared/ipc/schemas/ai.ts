@@ -63,7 +63,7 @@ import {
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
   ModelSchema,
@@ -281,6 +281,15 @@ const composerFollowupDraftSchema = z.strictObject({
     })
   )
 })
+const composerFileMessagePartSchema = z.custom<FileUIPart>(
+  (value) =>
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { type?: unknown }).type === 'file' &&
+    typeof (value as { url?: unknown }).url === 'string' &&
+    typeof (value as { mediaType?: unknown }).mediaType === 'string',
+  { message: 'Expected a file message part object' }
+)
 const composerQueuedAttachmentSchema = z.strictObject({
   fileTokenSourceId: z.string().min(1),
   path: AbsoluteFilePathSchema.optional(),
@@ -291,7 +300,8 @@ const composerQueuedAttachmentSchema = z.strictObject({
   ext: z.string(),
   size: z.number().nonnegative(),
   type: FileTypeSchema,
-  composerFileKind: z.literal('pasted-text').optional()
+  composerFileKind: z.literal('pasted-text').optional(),
+  prePublishedPart: composerFileMessagePartSchema.optional()
 })
 const composerMessagePartSchema = z.custom<CherryMessagePart>(
   (value) => typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string',

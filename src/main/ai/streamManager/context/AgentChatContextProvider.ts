@@ -531,6 +531,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
+    if (req.verifyExecution && !req.verifyExecution()) {
+      throw DataApiErrorFactory.conflict('Execution is no longer active')
+    }
+
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
     if (
@@ -539,6 +543,20 @@ export class AgentChatContextProvider implements ChatContextProvider {
     ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
+      }
+      if (req.expectedTurnId !== undefined) {
+        const activeTurnId = (
+          runtime as { getActiveSteerableTurnId?: (sessionId: string) => string | undefined }
+        ).getActiveSteerableTurnId?.(validated.sessionId)
+        if (activeTurnId !== req.expectedTurnId) {
+          throw DataApiErrorFactory.conflict('Execution is no longer active')
+        }
+      }
+      if (req.requireNativeSteer) {
+        const canSteer = (runtime as { canSteerFollowups?: (sessionId: string) => boolean }).canSteerFollowups
+        if (typeof canSteer === 'function' && !canSteer.call(runtime, validated.sessionId)) {
+          throw DataApiErrorFactory.conflict('Active execution does not support steering')
+        }
       }
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
@@ -585,7 +603,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
 
-    if (req.requireBusy) {
+    if (req.requireBusy || req.requireNativeSteer || req.expectedTurnId !== undefined) {
       throw DataApiErrorFactory.conflict('Agent session is not running')
     }
 

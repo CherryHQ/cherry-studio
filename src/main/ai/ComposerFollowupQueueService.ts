@@ -46,6 +46,16 @@ const backgroundListener: StreamListener = {
 
 export interface ComposerFollowupQueueItemWithRevision extends ComposerFollowupQueueItem {
   revision: number
+  /** Preassigned user message ID for remote-enqueued items so presence/receipts correlate on dispatch. */
+  userMessageId?: string
+}
+
+export interface ComposerFollowupSendOptions {
+  expectedRevision?: number
+  requireBusy?: boolean
+  requireNativeSteer?: boolean
+  expectedTurnId?: string
+  verifyExecution?: () => boolean
 }
 
 export interface ComposerFollowupQueueState {
@@ -76,6 +86,7 @@ interface EnqueueInput {
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
   consumeEditId?: string
+  userMessageId?: string
 }
 
 interface EditOutgoingInput {
@@ -96,13 +107,17 @@ function cloneItem(item: ComposerFollowupQueueItemWithRevision): ComposerFollowu
   }
 }
 
-function collectPrePublishedFileEntryIds(parts: readonly CherryMessagePart[]): Set<string> {
+function collectPrePublishedFileEntryIds(payload: ComposerQueuedMessagePayload): Set<string> {
   const ids = new Set<string>()
-  for (const part of parts) {
-    if (part.type !== 'file') continue
+  const collectPart = (part: CherryMessagePart) => {
+    if (part.type !== 'file') return
     const meta = readCherryMeta(part)
     if (meta?.fileEntryId) ids.add(meta.fileEntryId)
     if (meta?.workingFileEntryId) ids.add(meta.workingFileEntryId)
+  }
+  for (const part of payload.userMessageParts) collectPart(part)
+  for (const attachment of payload.attachments ?? []) {
+    if (attachment.prePublishedPart) collectPart(attachment.prePublishedPart)
   }
   return ids
 }
@@ -358,11 +373,16 @@ export class ComposerFollowupQueueService extends BaseService {
         throw new Error('Cannot consume a follow-up edit owned by another window')
     }
     // Acquire file retentions before creating or mutating any queue state so failures stay atomic.
-    const retentions = this.acquireFileRetentions(collectPrePublishedFileEntryIds(input.payload.userMessageParts))
+    const retentions = this.acquireFileRetentions(collectPrePublishedFileEntryIds(input.payload))
     const record = existingRecord ?? this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
+    const consumedItem = input.consumeEditId
+      ? record.items.find((candidate) => candidate.id === input.consumeEditId)
+      : undefined
+    const userMessageId = input.userMessageId ?? consumedItem?.userMessageId
     const item: ComposerFollowupQueueItemWithRevision = {
       id: randomUUID(),
       revision: 0,
+      ...(userMessageId ? { userMessageId } : {}),
       draft: input.draft,
       payload: input.payload
     }
@@ -394,13 +414,11 @@ export class ComposerFollowupQueueService extends BaseService {
     if (current.revision !== expectedRevision) return null
 
     const previousRetentions = record.retentions.get(id)
-    const nextRetentions = this.acquireFileRetentions(
-      collectPrePublishedFileEntryIds(payload.userMessageParts),
-      previousRetentions
-    )
+    const nextRetentions = this.acquireFileRetentions(collectPrePublishedFileEntryIds(payload), previousRetentions)
     const updated: ComposerFollowupQueueItemWithRevision = {
       id: current.id,
       revision: current.revision + 1,
+      ...(current.userMessageId ? { userMessageId: current.userMessageId } : {}),
       draft,
       payload
     }
@@ -467,12 +485,15 @@ export class ComposerFollowupQueueService extends BaseService {
       if (outgoingIndex === -1) return null
       const previousRetentions = record.retentions.get(outgoing.id)
       const nextRetentions = this.acquireFileRetentions(
-        collectPrePublishedFileEntryIds(outgoing.payload.userMessageParts),
+        collectPrePublishedFileEntryIds(outgoing.payload),
         previousRetentions
       )
       record.items[outgoingIndex] = {
         id: outgoing.id,
         revision: record.items[outgoingIndex].revision + 1,
+        ...(record.items[outgoingIndex].userMessageId
+          ? { userMessageId: record.items[outgoingIndex].userMessageId }
+          : {}),
         draft: outgoing.draft,
         payload: outgoing.payload
       }
@@ -520,7 +541,7 @@ export class ComposerFollowupQueueService extends BaseService {
     return [...sessionIds]
   }
 
-  async send(topicId: string, id: string, options?: { expectedRevision?: number }): Promise<boolean> {
+  async send(topicId: string, id: string, options?: ComposerFollowupSendOptions): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
     if (!record || !item || record.sendingIds.has(id) || record.editors.has(id)) return false
@@ -530,7 +551,7 @@ export class ComposerFollowupQueueService extends BaseService {
     this.publish(record)
     let sent = false
     try {
-      sent = await this.dispatchItem(record, item)
+      sent = await this.dispatchItem(record, item, options)
       if (!sent) throw new Error('Follow-up dispatch was blocked')
       application
         .get('CacheService')
@@ -541,7 +562,8 @@ export class ComposerFollowupQueueService extends BaseService {
       return true
     } catch (error) {
       logger.warn('Failed to dispatch queued follow-up', { topicId, id, error })
-      if (record.items.some((candidate) => candidate.id === id)) record.paused = true
+      // Explicit fenced steer rejections leave the item queued without pausing normal auto-drain.
+      if (!options?.requireBusy && record.items.some((candidate) => candidate.id === id)) record.paused = true
       return false
     } finally {
       record.sendingIds.delete(id)
@@ -559,7 +581,11 @@ export class ComposerFollowupQueueService extends BaseService {
     await this.send(topicId, head.id)
   }
 
-  private async dispatchItem(record: QueueRecord, item: ComposerFollowupQueueItem): Promise<boolean> {
+  private async dispatchItem(
+    record: QueueRecord,
+    item: ComposerFollowupQueueItemWithRevision,
+    options?: ComposerFollowupSendOptions
+  ): Promise<boolean> {
     const fileParts = await this.buildFileParts(record.topicId, item.payload.attachments ?? [])
     const payload = item.payload
     const request: MainDispatchRequest = {
@@ -571,7 +597,12 @@ export class ComposerFollowupQueueService extends BaseService {
       mentionedModelIds: payload.mentionedModels,
       reasoningEffort: payload.reasoningEffort,
       serviceTier: payload.serviceTier,
-      ...(payload.fastMode ? { fastMode: true } : {})
+      ...(payload.fastMode ? { fastMode: true } : {}),
+      ...(item.userMessageId ? { userMessageId: item.userMessageId } : {}),
+      ...(options?.requireBusy ? { requireBusy: true } : {}),
+      ...(options?.requireNativeSteer ? { requireNativeSteer: true } : {}),
+      ...(options?.expectedTurnId !== undefined ? { expectedTurnId: options.expectedTurnId } : {}),
+      ...(options?.verifyExecution ? { verifyExecution: options.verifyExecution } : {})
     }
     const ack: AiStreamOpenResponse = await application.get('AiStreamManager').dispatch(backgroundListener, request)
     return ack.mode !== 'blocked'
@@ -580,7 +611,7 @@ export class ComposerFollowupQueueService extends BaseService {
   private async buildFileParts(topicId: string, attachments: ComposerQueuedAttachment[]): Promise<FileUIPart[]> {
     if (!attachments.length) return []
     for (const attachment of attachments) {
-      if (!attachment.path && !bytes(attachment.data)) {
+      if (!attachment.prePublishedPart && !attachment.path && !bytes(attachment.data)) {
         throw new Error(
           `Cannot send attachment "${attachment.origin_name || attachment.name}": it has no file path or image data`
         )
@@ -591,6 +622,7 @@ export class ComposerFollowupQueueService extends BaseService {
     const canonicalWorkspacePath = workspacePath ? tryCanonicalizeFilePath(workspacePath) : undefined
     return Promise.all(
       attachments.map(async (attachment) => {
+        if (attachment.prePublishedPart) return attachment.prePublishedPart
         const directFilePath =
           workspacePath && canonicalWorkspacePath && attachment.path && isSameOrInside(attachment.path, workspacePath)
             ? tryCanonicalizeFilePath(attachment.path)

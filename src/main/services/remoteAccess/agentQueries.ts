@@ -27,7 +27,7 @@ import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
-import { agentFollowupService } from '@main/ai/agentSession/AgentFollowupService'
+import { agentFollowupService, type AgentFollowupSummaryView } from '@main/ai/agentSession/AgentFollowupService'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { getLocalAgentPreset, type LocalAgentModelSelection, type LocalAgentRuntime } from '@shared/ai/localAgent'
@@ -328,15 +328,18 @@ export function sliceContent(
 export function toSessionSummary(
   session: AgentSessionEntity,
   activeExecutionId?: string,
-  agentType?: AgentType
+  agentType?: AgentType,
+  precomputedFollowups?: AgentFollowupSummaryView
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = revisionOf(session.updatedAt)
   const resolvedAgentType = agentType ?? agentService.getAgent(session.agentId)?.type
-  const followupsSummary = agentFollowupService.getSummary(session.id, {
-    agentType: resolvedAgentType,
-    hasActiveExecution: Boolean(activeExecutionId)
-  })
+  const followupsSummary =
+    precomputedFollowups ??
+    agentFollowupService.getSummary(session.id, {
+      agentType: resolvedAgentType,
+      hasActiveExecution: Boolean(activeExecutionId)
+    })
   return {
     sessionId: session.id,
     agentId: session.agentId,
@@ -361,18 +364,36 @@ export function toSessionSummary(
   }
 }
 
-/** Batch-friendly projection entrypoint for paginated session lists; extend here to avoid per-row N+1 lookups. */
+/** Batch-friendly projection entrypoint for paginated session lists; avoids per-row N+1 lookups. */
 export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
 ): AgentSession[] {
   const agentTypes = new Map<string, AgentType | undefined>()
-  return sessions.flatMap((session) => {
-    if (!session.agentId) return []
+  const activeExecutionIds = new Map<string, string | undefined>()
+  const followupBatch: Array<{ sessionId: string; agentType?: AgentType; hasActiveExecution: boolean }> = []
+  for (const session of sessions) {
+    if (!session.agentId) continue
     if (!agentTypes.has(session.agentId)) {
       agentTypes.set(session.agentId, agentService.getAgent(session.agentId)?.type)
     }
-    const summary = toSessionSummary(session, resolveActiveExecutionId(session.id), agentTypes.get(session.agentId))
+    const activeExecutionId = resolveActiveExecutionId(session.id)
+    activeExecutionIds.set(session.id, activeExecutionId)
+    followupBatch.push({
+      sessionId: session.id,
+      agentType: agentTypes.get(session.agentId),
+      hasActiveExecution: Boolean(activeExecutionId)
+    })
+  }
+  const followupsBySessionId = agentFollowupService.getSummaries(followupBatch)
+  return sessions.flatMap((session) => {
+    if (!session.agentId) return []
+    const summary = toSessionSummary(
+      session,
+      activeExecutionIds.get(session.id),
+      agentTypes.get(session.agentId),
+      followupsBySessionId.get(session.id)
+    )
     return summary ? [summary] : []
   })
 }

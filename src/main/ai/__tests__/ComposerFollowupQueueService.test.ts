@@ -906,4 +906,82 @@ describe('ComposerFollowupQueueService', () => {
     ;(service as unknown as { onStop(): void }).onStop()
     expect(disposed.get('entry-d')).toBe(1)
   })
+
+  it('retains and dispatches prePublishedPart attachments and forwards execution fence options without pausing', async () => {
+    const disposed = new Map<string, number>()
+    const retainTemporaryEntry = vi.fn((id: string) => ({
+      dispose: vi.fn(() => {
+        disposed.set(id, (disposed.get(id) ?? 0) + 1)
+      })
+    }))
+    MockApplicationUtils.setService('FileManager', {
+      createInternalEntry,
+      getPhysicalPath: vi.fn(() => '/internal/entry-1.txt'),
+      getMetadata: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 })),
+      retainTemporaryEntry
+    })
+
+    const prePart = {
+      type: 'file' as const,
+      url: 'file:///internal/pre-1.txt',
+      mediaType: 'text/plain',
+      filename: 'pre.txt',
+      providerMetadata: { cherry: { fileEntryId: 'pre-1' } }
+    }
+    const item = service.enqueue({
+      topicId,
+      userMessageId: 'preassigned-msg-1',
+      draft: {
+        text: 'remote file',
+        tokens: [{ id: 'file:remote-pre-1', kind: 'file', label: 'pre.txt', index: 0, textOffset: 11 }]
+      },
+      payload: payload({
+        text: 'remote file',
+        userMessageParts: [{ type: 'text', text: 'remote file' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'remote-pre-1',
+            previewUrl: prePart.url,
+            name: 'pre.txt',
+            origin_name: 'pre.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document',
+            prePublishedPart: prePart
+          }
+        ]
+      })
+    })
+    expect(retainTemporaryEntry).toHaveBeenCalledWith('pre-1')
+
+    // A blocked fenced steer must NOT pause the queue and must keep the item + retention intact.
+    const verifyExecution = vi.fn(() => false)
+    dispatch.mockResolvedValueOnce({ mode: 'blocked', reason: 'busy' })
+    await expect(
+      service.send(topicId, item.id, {
+        expectedRevision: 0,
+        requireBusy: true,
+        requireNativeSteer: true,
+        expectedTurnId: 'turn-1',
+        verifyExecution
+      })
+    ).resolves.toBe(false)
+    expect(service.getSnapshot(topicId).paused).toBe(false)
+    expect(service.getSnapshot(topicId).items).toHaveLength(1)
+    expect(disposed.get('pre-1')).toBeUndefined()
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({
+      userMessageId: 'preassigned-msg-1',
+      requireBusy: true,
+      requireNativeSteer: true,
+      expectedTurnId: 'turn-1',
+      verifyExecution
+    })
+
+    // A successful dispatch reuses prePublishedPart verbatim without createInternalEntry and disposes retention.
+    dispatch.mockResolvedValueOnce({ mode: 'started' })
+    await expect(service.send(topicId, item.id, { expectedRevision: 0, requireBusy: true })).resolves.toBe(true)
+    expect(createInternalEntry).not.toHaveBeenCalled()
+    expect(dispatch.mock.calls[1]?.[1].userMessageParts).toEqual([{ type: 'text', text: 'remote file' }, prePart])
+    expect(disposed.get('pre-1')).toBe(1)
+  })
 })

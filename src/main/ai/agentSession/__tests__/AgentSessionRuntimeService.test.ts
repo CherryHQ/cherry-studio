@@ -1465,6 +1465,40 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
+    it('reports canSteerFollowups and getActiveSteerableTurnId only when the live connection exposes native steer', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      try {
+        // Active turn without a steerable connection (e.g. Copilot ACP) reports false.
+        entry.connection = { close: vi.fn(), contextId: 'ctx-1', events: [] }
+        entry.connectionGeneration = 'gen-1'
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+
+        // Active turn with native threadInput.steer.submit reports true and returns turnId.
+        entry.connection = {
+          close: vi.fn(),
+          contextId: 'ctx-1',
+          events: [],
+          threadInput: {
+            steer: { whenIdle: 'reject', submit: vi.fn() }
+          }
+        }
+        expect(service.canSteerFollowups('session-1')).toBe(true)
+        expect(service.getActiveSteerableTurnId('session-1')).toBe(handle.turnId)
+
+        // Once the turn ends, steering is no longer available.
+        service.markTurnTerminal('session-1', 'success')
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
     it('excludes only the matching slash request and still checks other blockers', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)

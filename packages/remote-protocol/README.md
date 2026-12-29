@@ -262,11 +262,17 @@ a page of `AgentFollowupItem` entries (`followupId`, `revision`, `text`, `attach
 
 - `agent.followups.enqueue`: stages text and/or uploaded `attachments` (`uploadReferencesSchema`)
   with optional `selectionId`, `mode: 'queue' | 'steer'` (default `'queue'`), and
-  `expectedExecutionId`.
+  `expectedExecutionId`. Requires an active execution (idle sessions submit via
+  `agent.messages.send` with `expectedIdleRevision`); `mode: 'steer'` requires `canSteer: true`
+  on the active execution and rejects with `CONFLICT` otherwise. Applied receipts carry
+  `userMessageId` to correlate the eventual user message and clear or link `selectionId` presence.
 - `agent.followups.steer`: promotes a queued item into the active execution, guarded by
-  `followupId`, `expectedRevision`, and `expectedExecutionId`.
+  `followupId`, `expectedRevision`, and `expectedExecutionId`, and revalidated against the active
+  execution and native steer capability at dispatch admission.
 - `agent.followups.edit`: updates queued `text` and/or attachments (`retainAttachmentIds`,
-  `addAttachments`), guarded by `followupId` and `expectedRevision` and rejecting empty results.
+  `addAttachments`), guarded by `followupId` and `expectedRevision`, rejecting empty results with
+  `CONFLICT` and enforcing the aggregate per-message attachment count (8 files) and total byte
+  (2 GiB) budget across retained and newly added attachments (`RESOURCE_EXHAUSTED`).
 - `agent.followups.reorder`: applies a permutation from `expectedOrder` to `order`.
 - `agent.followups.withdraw`: removes a queued item by `followupId` with optional `expectedRevision`.
 - `agent.followups.setPaused`: toggles queue drain with optional `expectedQueueRevision`; requesting

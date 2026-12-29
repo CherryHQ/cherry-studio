@@ -1707,13 +1707,22 @@ export class AgentSessionRuntimeService extends BaseService {
     return this.followupQueueRevisions.get(sessionId) ?? 0
   }
 
-  canSteerFollowups(sessionId: string): boolean {
+  getActiveSteerableTurnId(sessionId: string): string | undefined {
     const entry = this.entries.get(sessionId)
-    if (!entry || entry.closing || entry.stopping) return false
+    if (!entry || entry.closing || entry.stopping) return undefined
     const execution = entry.runtimeState.execution
-    if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
+    if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return undefined
     const turn = execution.reply.turn
-    return Boolean(turn.taskIds[0] && !turn.headless && this.isTurnLive(entry, turn))
+    if (!turn.taskIds[0] || turn.headless || !this.isTurnLive(entry, turn)) return undefined
+    const connection = this.currentConnection(entry)
+    if (!connection?.threadInput?.steer?.submit || !connection.contextId || !entry.connectionGeneration) {
+      return undefined
+    }
+    return turn.turnId
+  }
+
+  canSteerFollowups(sessionId: string): boolean {
+    return this.getActiveSteerableTurnId(sessionId) !== undefined
   }
 
   private bumpFollowupQueueRevision(sessionId: string): number {
