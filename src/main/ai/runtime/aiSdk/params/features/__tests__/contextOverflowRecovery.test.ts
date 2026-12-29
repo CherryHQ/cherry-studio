@@ -5,6 +5,7 @@ import * as z from 'zod'
 
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 
+import { createTaskTokenBudgetReachedError } from '../../../loop/toolLoopTermination'
 import { createOverflowRecoveryMiddleware } from '../contextOverflowRecovery'
 import { providerErrorBoundaryMiddleware } from '../providerErrorBoundary'
 
@@ -252,6 +253,36 @@ describe('context overflow recovery', () => {
       })
     })
     await expect(wrapped.doStream({ prompt: [] })).rejects.toBe(failure)
+  })
+
+  it('surfaces a task-budget refusal from compaction instead of the original overflow', async () => {
+    const failure = overflow()
+    const budgetError = createTaskTokenBudgetReachedError()
+    let attempts = 0
+    const model: LanguageModelV3 = {
+      specificationVersion: 'v3',
+      provider: 'test',
+      modelId: 'test',
+      supportedUrls: {},
+      async doGenerate() {
+        attempts++
+        throw failure
+      },
+      async doStream() {
+        attempts++
+        throw failure
+      }
+    }
+    const wrapped = wrapLanguageModel({
+      model,
+      middleware: createOverflowRecoveryMiddleware(async () => {
+        throw budgetError
+      })
+    })
+    await expect(wrapped.doStream({ prompt: [] })).rejects.toBe(budgetError)
+    expect(attempts).toBe(1)
+    await expect(wrapped.doGenerate({ prompt: [] })).rejects.toBe(budgetError)
+    expect(attempts).toBe(2)
   })
 
   it('keeps the recovered context for later model steps', async () => {

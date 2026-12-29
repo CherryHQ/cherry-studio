@@ -111,6 +111,20 @@ export const MessageStatsSchema = z.strictObject({
   requestCount: z.number().int().nonnegative().optional(),
   estimatedRequestCount: z.number().int().nonnegative().optional(),
   unpricedRequestCount: z.number().int().nonnegative().optional(),
+  /**
+   * Total tokens recorded by earlier attempts of this row before its latest
+   * in-place retry reset. The per-task token budget subtracts this baseline
+   * when seeding an approval continuation so the retry starts a fresh
+   * budget; billing history (all attempts) remains in the usage records.
+   */
+  taskTokenBudgetBaselineTokens: z.number().int().nonnegative().optional(),
+  /**
+   * Turn-start fold (compaction) tokens billed against the FIRST placeholder
+   * of a multi-model turn, shared with this sibling placeholder. An approval
+   * continuation seeds its task token budget from this row's own usage plus
+   * this shared charge, which its own usage projection never contains.
+   */
+  taskTokenBudgetSharedPriorTokens: z.number().int().nonnegative().optional(),
   costs: z
     .array(
       z.strictObject({

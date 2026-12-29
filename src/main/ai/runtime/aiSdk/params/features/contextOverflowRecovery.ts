@@ -5,6 +5,8 @@ import type { LanguageModelMiddleware } from 'ai'
 
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
 
+import { isTaskTokenBudgetReachedError } from '../../loop/toolLoopTermination'
+
 async function inspectStream(result: LanguageModelV3StreamResult): Promise<LanguageModelV3StreamResult> {
   const reader = result.stream.getReader()
   const buffered: LanguageModelV3StreamPart[] = []
@@ -75,8 +77,12 @@ export function createOverflowRecoveryMiddleware(
         let compacted: LanguageModelV3Prompt | undefined
         try {
           compacted = await compact(prompt, params.abortSignal)
-        } catch {
+        } catch (compactError) {
           params.abortSignal?.throwIfAborted()
+          // A budget refusal from the fold is terminal, not a compaction
+          // failure to mask with the original overflow: resending the prompt
+          // (or reporting overflow) would hide that the cap ended the turn.
+          if (isTaskTokenBudgetReachedError(compactError)) throw compactError
           throw error
         }
         if (!compacted) throw error
@@ -96,8 +102,9 @@ export function createOverflowRecoveryMiddleware(
         let compacted: LanguageModelV3Prompt | undefined
         try {
           compacted = await compact(prompt, params.abortSignal)
-        } catch {
+        } catch (compactError) {
           params.abortSignal?.throwIfAborted()
+          if (isTaskTokenBudgetReachedError(compactError)) throw compactError
           throw error
         }
         if (!compacted) throw error

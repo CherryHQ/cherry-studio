@@ -95,8 +95,16 @@ export async function startRowDrag(sourceId: string) {
   if (draggable?.element) placeRect(draggable.element, SOURCE_RECT)
   activator = element
   element.focus()
-  pressKey(element, 'Space')
-  await tick()
+  // A single tick is not enough under loaded CI: the keyboard sensor and the
+  // draggable's disabled state settle asynchronously, so poll until the drag
+  // actually starts (re-pressing Space only while still idle — a press after
+  // the drag started would toggle it back off). Rows that must not drag
+  // (e.g. while renaming) exhaust the poll and throw, as before.
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (manager.dragOperation.status.dragging) return
+    pressKey(element, 'Space')
+    await tick()
+  }
   if (!manager.dragOperation.status.dragging) throw new Error(`Row ${sourceId} did not start dragging`)
 }
 

@@ -115,7 +115,7 @@ vi.mock('@renderer/hooks/useTopicCompletion', () => ({
   }
 }))
 
-vi.mock('../hooks/useToolApprovalBridge', () => ({
+vi.mock('@renderer/components/chat/messages/hooks/useToolApprovalBridge', () => ({
   useToolApprovalBridge: () => vi.fn()
 }))
 

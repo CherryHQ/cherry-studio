@@ -27,6 +27,7 @@ import { createUniqueModelId, type UniqueModelId } from '@shared/data/types/mode
 import { makeProvider } from '../../../__tests__/fixtures'
 import type * as RequestContextSettingsModule from '../../../contextBuild/resolveRequestContextSettings'
 import type * as Observability from '../../../observability'
+import { createTaskTokenBudgetReachedError } from '../../../runtime/aiSdk/loop/toolLoopTermination'
 import type { RequestScope } from '../../../runtime/aiSdk/params/scope'
 import { ToolRegistry } from '../../../tools/adapters/aiSdk/registry'
 
@@ -41,7 +42,8 @@ const {
   mockSummarizeModelMessages,
   mockCompactModelMessages,
   mockGetAssistantById,
-  mockFindFileEntryById
+  mockFindFileEntryById,
+  mockStampTaskTokenBudgetSharedPriorTokens
 } = vi.hoisted(() => ({
   mockGetProviderById: vi.fn(),
   mockResolveEffectiveEndpoint: vi.fn(),
@@ -51,7 +53,8 @@ const {
   mockSummarizeModelMessages: vi.fn(),
   mockCompactModelMessages: vi.fn(),
   mockGetAssistantById: vi.fn(),
-  mockFindFileEntryById: vi.fn()
+  mockFindFileEntryById: vi.fn(),
+  mockStampTaskTokenBudgetSharedPriorTokens: vi.fn()
 }))
 
 // The provider reads assistant.settings.contextSettings for the P2-D override.
@@ -88,6 +91,7 @@ vi.mock('@main/data/services/MessageService', async (importOriginal) => ({
     finalizeAssistantMessage: vi.fn((id: string) => ({ id })),
     getPathToNode: mockGetPathToNode,
     setCompactionSummary: mockSetCompactionSummary,
+    stampTaskTokenBudgetSharedPriorTokens: mockStampTaskTokenBudgetSharedPriorTokens,
     getById: vi.fn(),
     isAwaitingInputLeaf: vi.fn(() => false),
     create: vi.fn(),
@@ -750,6 +754,105 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
       fakeMsg('u3', 'user', BIG)
     ])
   }
+
+  // A task-budget refusal raised mid-fold (one billed chunk exhausted the
+  // cap, so the guard refused the next) is terminal, not a compaction failure
+  // to degrade from: the fold settles its anchor as failed and flags the
+  // dispatch so every model's params build refuses pre-flight before any
+  // billed main call. Throwing out of dispatch preparation instead would
+  // strand the committed placeholder in `pending` — no execution attaches.
+  it('2h. a task-budget refusal from the turn-start fold flags the dispatch instead of stranding the placeholder', async () => {
+    fiveBigTurns()
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(createTaskTokenBudgetReachedError())
+
+    const { messages, prepared } = await makeHistory('u3', [DEFAULT_MODEL_ID, DEFAULT_MODEL_ID])
+
+    // Un-compacted history is served, flagged exhausted on EVERY model so a
+    // multi-model turn cannot bill a sibling past the cap.
+    expect(messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+    expect(prepared.models).toHaveLength(2)
+    expect(prepared.models.every((m) => m.request.taskTokenBudgetExhausted === true)).toBe(true)
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const anchors = capturedChunks.filter((chunk) => chunk.type === 'data-compaction-anchor')
+    expect(anchors.map((chunk) => chunk.data.status)).toEqual(['compacting', 'failed'])
+  })
+
+  // A fold that SUCCEEDS but whose own charge crosses the cap sets no
+  // exhausted flag (no chunk was refused). Its usage rows land on the first
+  // placeholder only, so the shared charge must ride on every sibling's
+  // request as its budget seed — the manager launches all executions before
+  // any async pre-flight failure could stop a sibling from billing.
+  it('2i. a successful fold crossing the cap carries its charge to multi-model siblings', async () => {
+    fiveBigTurns()
+    const { topicService } = await import('@main/data/services/TopicService')
+    vi.mocked(topicService.getById).mockReturnValueOnce({
+      id: 'topic-1',
+      assistantId: 'asst-1',
+      activeNodeId: 'u1',
+      orderKey: 'a0'
+    } as never)
+    const { resolveAssistantModelId } = await import('../modelResolution')
+    vi.mocked(resolveAssistantModelId).mockReturnValueOnce({
+      assistantId: 'asst-1',
+      defaultModelId: DEFAULT_MODEL_ID
+    })
+    mockGetAssistantById.mockReturnValue({
+      id: 'asst-1',
+      name: 'Assistant',
+      emoji: null,
+      settings: { enableTaskTokenBudget: true, taskTokenBudget: 1_000 }
+    })
+    const compressor = {
+      specificationVersion: 'v3',
+      provider: 'openai',
+      modelId: 'compressor',
+      supportedUrls: {},
+      doGenerate: vi.fn(async () => ({
+        content: [{ type: 'text' as const, text: 'summary' }],
+        finishReason: { unified: 'stop' as const, raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1499, noCache: 1499, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 }
+        },
+        warnings: []
+      })),
+      doStream: vi.fn()
+    }
+    compressionOn({
+      languageModel: compressor,
+      contextWindow: 128_000,
+      usageContext: {
+        providerId: 'openai',
+        modelId: 'compressor',
+        source: null,
+        messageRef: null,
+        pricingSnapshot: null,
+        reportedCostCurrency: null,
+        trustProviderReportedCost: false,
+        credentialReceipt: undefined
+      }
+    })
+    mockSummarizeModelMessages.mockImplementation(
+      async (_messages: unknown, model: { doGenerate: (opts: never) => Promise<unknown> }) => {
+        await model.doGenerate({} as never)
+        return 'SUMMARY_TEXT'
+      }
+    )
+
+    const { prepared } = await makeHistory('u3', [DEFAULT_MODEL_ID, DEFAULT_MODEL_ID])
+
+    expect(prepared.models).toHaveLength(2)
+    // First placeholder seeds from its own persisted projection (no flag, no
+    // carried seed); the sibling carries the shared 1500-token fold charge.
+    expect(prepared.models[0].request.taskTokenBudgetExhausted).toBeUndefined()
+    expect(prepared.models[0].request.taskTokenBudgetPriorUsedTokens).toBeUndefined()
+    expect(prepared.models[1].request.taskTokenBudgetPriorUsedTokens).toBe(1500)
+    // The shared charge is also stamped on the sibling placeholder so an
+    // approval continuation later re-adds it to that row's own usage.
+    expect(mockStampTaskTokenBudgetSharedPriorTokens).toHaveBeenCalledTimes(1)
+    expect(mockStampTaskTokenBudgetSharedPriorTokens).toHaveBeenCalledWith('ph1', 1500)
+  })
 
   it.each(['reply', 'error'])('projects and archives a failed turn-start fold on desktop %s', async (outcome) => {
     const { AiStreamManager } = await import('../../AiStreamManager')

@@ -78,6 +78,16 @@ describe('resolveCompressionModel', () => {
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBe(8_000)
   })
 
+  it('carries a usage-capture context for the compressor provider/model', async () => {
+    const descriptor = await resolveCompressionModel('opencode::small', CONVERSATION)
+    // Summarize calls are billed against the compressor's own identity;
+    // message attribution is filled in by the caller at wrap time.
+    expect(descriptor?.usageContext?.providerId).toBe('opencode')
+    expect(descriptor?.usageContext?.modelId).toBe('small')
+    expect(descriptor?.usageContext?.messageRef).toBeNull()
+    expect(descriptor?.usageContext?.source).toBeNull()
+  })
+
   it('reports a null window when the compressor row declares none', async () => {
     modelLookup.mockReturnValue(makeModel({ contextWindow: undefined }))
     expect((await resolveCompressionModel('opencode::small', CONVERSATION))?.contextWindow).toBeNull()

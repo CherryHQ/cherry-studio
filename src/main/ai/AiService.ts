@@ -47,6 +47,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import {
@@ -924,7 +925,13 @@ export class AiService extends BaseService {
     // stale parts and clobber each other's decision (or both compute a stale "still pending" and
     // neither resume). Returns the committed parts, or null when the anchor row is gone — a stale
     // click on a deleted message, resolved through the result shape instead of throwing.
-    const approvalResult = messageService.applyToolApprovalDecisions(payload.anchorId, [decision])
+    // Temporary topics keep their paused reply in the in-memory store, not
+    // SQLite — apply the decision there (same disposition shape) so the
+    // continue-conversation dispatch below can resume it through the
+    // temporary provider instead of resolving a missing DB anchor.
+    const approvalResult = temporaryChatService.hasTopic(payload.topicId)
+      ? temporaryChatService.applyToolApprovalDecisions(payload.topicId, payload.anchorId, [decision])
+      : messageService.applyToolApprovalDecisions(payload.anchorId, [decision])
     if (approvalResult === null) {
       logger.warn('Tool-approval response anchor is missing or deleted', {
         approvalId: payload.approvalId,
@@ -1054,7 +1061,8 @@ export class AiService extends BaseService {
       assistant,
       hookParts,
       nativeFileSupport,
-      fileAttachments
+      fileAttachments,
+      taskAuxiliaryTokenUsage
     } = await this.buildAgentParamsFor(
       request,
       signal,
@@ -1227,6 +1235,7 @@ export class AiService extends BaseService {
         extraFeatures,
         promptProgressSink,
         primaryCredentialReceipt: credentialReceipt,
+        taskAuxiliaryTokenUsage,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(
             () => createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt }),
@@ -1269,6 +1278,7 @@ export class AiService extends BaseService {
           extraFeatures,
           promptProgressSink,
           retryPolicy,
+          taskAuxiliaryTokenUsage,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
               createCaptureContext({
@@ -1455,7 +1465,8 @@ export class AiService extends BaseService {
       model,
       assistant,
       hookParts,
-      nativeFileSupport
+      nativeFileSupport,
+      taskAuxiliaryTokenUsage
     } = await this.buildAgentParamsFor(parameterRequest, signal, extraFeatures, () => repairUsagePlugins.current ?? [])
     const usageContext = createCaptureContext({
       provider,
@@ -1485,6 +1496,7 @@ export class AiService extends BaseService {
         signal,
         extraFeatures,
         primaryCredentialReceipt: credentialReceipt,
+        taskAuxiliaryTokenUsage,
         createUsagePlugin: (fallbackReceipt) =>
           createAiUsagePlugin(() =>
             createAiUsageCaptureContext({ ...usageContext(), credentialReceipt: fallbackReceipt })
@@ -1517,6 +1529,7 @@ export class AiService extends BaseService {
           requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
           extraFeatures,
           retryPolicy,
+          taskAuxiliaryTokenUsage,
           createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
             createAiUsagePlugin(
               createCaptureContext({
@@ -2436,7 +2449,10 @@ export class AiService extends BaseService {
 
   private async buildAgentParamsFor(
     request: AsInProcessChat<AiChatRequest> &
-      Pick<AiStreamRequest, 'messageId' | 'messages' | 'retainedContext'> &
+      Pick<
+        AiStreamRequest,
+        'messageId' | 'messages' | 'retainedContext' | 'taskTokenBudgetExhausted' | 'taskTokenBudgetPriorUsedTokens'
+      > &
       Pick<AiGenerateRequest, 'system'>,
     signal: AbortSignal | undefined,
     extraFeatures: readonly RequestFeature[] = [],

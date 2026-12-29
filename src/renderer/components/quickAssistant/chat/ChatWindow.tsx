@@ -15,6 +15,7 @@ interface Props {
   messages: MessageListItem[]
   partsByMessageId: Record<string, CherryMessagePart[]>
   sendMessage?: MessageListActions['sendMessage']
+  respondToolApproval?: MessageListActions['respondToolApproval']
 }
 
 const ChatWindow: FC<Props> = ({
@@ -24,7 +25,8 @@ const ChatWindow: FC<Props> = ({
   isOutputted,
   messages,
   partsByMessageId,
-  sendMessage
+  sendMessage,
+  respondToolApproval
 }) => {
   return (
     <div className="bubble relative mb-auto flex min-h-0 max-h-full w-full flex-col bg-transparent! [-webkit-app-region:no-drag]">
@@ -36,6 +38,7 @@ const ChatWindow: FC<Props> = ({
         messages={messages}
         partsByMessageId={partsByMessageId}
         sendMessage={sendMessage}
+        respondToolApproval={respondToolApproval}
       />
     </div>
   )

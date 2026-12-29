@@ -40,6 +40,7 @@ import {
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
+import { wrapCompressionModelForUsageTracking } from '@main/ai/contextBuild/compressionUsage'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'
@@ -54,7 +55,20 @@ import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
 import { isDeepSeekModel } from '@shared/utils/model'
 
+import {
+  addAuxiliaryTokenUsage,
+  isTaskTokenBudgetReachedError,
+  readAuxiliaryTokensBeyondBaseline,
+  sumStepUsageTokens,
+  ToolLoopTerminalError
+} from '../../loop/toolLoopTermination'
 import type { RequestFeature } from '../feature'
+import type { RequestScope } from '../scope'
+import {
+  createTaskTokenBudgetAssert,
+  resolveTaskBudgetPriorUsedTokens,
+  resolveTaskTokenBudget
+} from '../taskTokenBudget'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
 
 const logger = loggerService.withContext('inLoopCompaction')
@@ -146,6 +160,28 @@ export function computeKeepRecentTurns(messages: ModelMessage[], keepBudget: num
   return Math.max(turns, 1)
 }
 
+/**
+ * Between-chunk budget guard for in-loop folds (#25333), mirroring the
+ * turn-start guard: each summarize chunk is charged to the auxiliary
+ * counter as it completes, and the next chunk is refused once
+ * prior + completed-step + auxiliary usage reaches the cap. Assistant-less,
+ * caller-owned, and utility requests stay uncapped, mirroring
+ * `buildAgentOptions`.
+ */
+function createInLoopBudgetGuard(scope: RequestScope, getStepsUsedTokens: () => number): (() => void) | undefined {
+  if (scope.request.contextOwner === 'caller' || scope.request.utilityTask || !scope.assistant) return undefined
+  const budgetTokens = resolveTaskTokenBudget(scope.assistant)
+  if (budgetTokens === undefined) return undefined
+  const priorUsedTokens = resolveTaskBudgetPriorUsedTokens(scope.request.messageId)
+  return createTaskTokenBudgetAssert({
+    budgetTokens,
+    getUsedTokens: () =>
+      priorUsedTokens +
+      Math.max(0, getStepsUsedTokens() - (scope.taskBudgetStepsBaseline ?? 0)) +
+      readAuxiliaryTokensBeyondBaseline(scope.taskAuxiliaryTokenUsage, scope.taskAuxiliaryTokenBudgetBaseline)
+  })
+}
+
 export const inLoopCompactionFeature: RequestFeature = {
   name: 'in-loop-compaction',
   applies: (scope) => {
@@ -162,6 +198,23 @@ export const inLoopCompactionFeature: RequestFeature = {
       resolveContextWindow(compressor?.contextWindow ?? undefined) ?? resolveContextWindow(scope.model.contextWindow)
     if (!compressor || !window) return []
     const maxOutputTokens = resolveCompressionOutputTokens(window)
+    // Overflow recovery runs mid-step, where `prepareStep` has not fired for
+    // the failing call: read the shared live-step total (completed steps at
+    // the latest boundary) instead of assuming none, or a fold could bill
+    // chunks past a cap the completed steps already exhausted.
+    const assertWithinOverflowBudget = createInLoopBudgetGuard(
+      scope,
+      () => scope.taskBudgetLiveState?.stepsUsedTokens ?? 0
+    )
+    // Overflow-recovery summaries are billed calls outside the loop's steps:
+    // record + count them like every other invocation in this task.
+    const trackedCompressor = wrapCompressionModelForUsageTracking({
+      descriptor: compressor,
+      messageId: scope.request.messageId,
+      assistant: scope.assistant,
+      onTotalTokens: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens),
+      onBeforeGenerate: assertWithinOverflowBudget
+    })
     const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
       const history = fromAISDK(prompt)
       const conversation = history.filter((message) => message.role !== 'system')
@@ -175,7 +228,7 @@ export const inLoopCompactionFeature: RequestFeature = {
       try {
         const compacted = await compactHistory(
           history,
-          createCompressionAdapter(compressor.languageModel, maxOutputTokens, signal ?? scope.signal),
+          createCompressionAdapter(trackedCompressor, maxOutputTokens, signal ?? scope.signal),
           {
             keepRecentTurns,
             maxInputTokens: Math.max(
@@ -192,6 +245,11 @@ export const inLoopCompactionFeature: RequestFeature = {
         if (compacted === history || size(compacted) >= size(history)) return undefined
         const completedAt = new Date().toISOString()
         completed = true
+        // The final summary chunk may itself have exhausted the cap: refuse
+        // the replay resend before it bills another main model call. The
+        // middleware must surface this refusal instead of the original
+        // overflow (see `contextOverflowRecovery`).
+        assertWithinOverflowBudget?.()
         scope.compactionSink?.(anchorId, {
           status: 'done',
           phase: 'in-loop',
@@ -205,6 +263,16 @@ export const inLoopCompactionFeature: RequestFeature = {
           ? omitCompactedAnthropicThinking(replay)
           : replay
       } catch (error) {
+        if (isTaskTokenBudgetReachedError(error)) {
+          scope.compactionSink?.(anchorId, {
+            status: 'failed',
+            reason: compactionFailureReason(error),
+            phase: 'in-loop',
+            startedAt,
+            completedAt: new Date().toISOString()
+          })
+          throw error
+        }
         if (!(signal ?? scope.signal)?.aborted) {
           logger.warn('overflow recovery compaction failed', {
             error: error instanceof Error ? error.message : String(error)
@@ -236,7 +304,20 @@ export const inLoopCompactionFeature: RequestFeature = {
     const compressor = scope.compressionModel
     // `applies()` already guards compressionModel; this narrows the type.
     if (!compressor) return {}
-    const model = compressor.languageModel
+    // Completed-step usage at the latest `prepareStep`; the budget guard
+    // reads it live so a fold refuses its next chunk once steps + prior +
+    // auxiliary charges reach the cap.
+    let stepsUsedTokens = 0
+    const assertWithinBudget = createInLoopBudgetGuard(scope, () => stepsUsedTokens)
+    // Same tracking as the overflow path: a mid-loop fold is a billed call
+    // outside `steps`, so record it and charge the auxiliary counter.
+    const model = wrapCompressionModelForUsageTracking({
+      descriptor: compressor,
+      messageId: scope.request.messageId,
+      assistant: scope.assistant,
+      onTotalTokens: (totalTokens) => addAuxiliaryTokenUsage(scope.taskAuxiliaryTokenUsage, totalTokens),
+      onBeforeGenerate: assertWithinBudget
+    })
     // A budget against a known window is the whole point of compaction, but
     // `contextWindow` is optional on `Model` (custom / v1-imported / CherryAI
     // rows can omit it). Casting it made `trigger`/`keepBudget` `NaN`, and
@@ -291,6 +372,17 @@ export const inLoopCompactionFeature: RequestFeature = {
     let compactionDisabled = false
     return {
       prepareStep: async ({ messages, steps }) => {
+        stepsUsedTokens = sumStepUsageTokens(steps)
+        // Mirror into the shared live state so auxiliary guards that cannot
+        // see `prepareStep` (repair generations, overflow recovery, fallback
+        // builds sharing this task's auxiliary counter) charge completed steps.
+        if (scope.taskBudgetLiveState) scope.taskBudgetLiveState.stepsUsedTokens = stepsUsedTokens
+        // No billed model call may start once the cap is reached — `stopWhen`
+        // only evaluates after a step completes, and a fold that exhausted
+        // the cap on the previous step already charged the auxiliary counter.
+        // The refusal propagates through the hook runner as a terminal error
+        // (see `hookRunner.safeCall`) instead of being swallowed.
+        assertWithinBudget?.()
         const candidate = foldCache
           ? [...foldCache.compactedPrefix, ...messages.slice(foldCache.consumedCount)]
           : messages
@@ -329,6 +421,12 @@ export const inLoopCompactionFeature: RequestFeature = {
               Math.floor((compressionWindow - maxOutputTokens) * COMPACTION_INPUT_SAFETY_RATIO)
             )
           })
+          // The final chunk may itself have reached the cap: returning the
+          // compacted prompt would bill the next main step past it before
+          // `stopWhen` runs. Refuse here, inside the try, so the budget
+          // branch below settles the anchor and propagates. A no-op fold
+          // that billed a summarizer call is refused the same way.
+          assertWithinBudget?.()
         } catch (error) {
           // `compactModelMessages` propagates provider errors. Letting one out of
           // `prepareStep` kills the whole chat turn, so a compressor that is
@@ -336,6 +434,18 @@ export const inLoopCompactionFeature: RequestFeature = {
           // it — the opposite of what a context-management aid should do (the
           // turn-start path already degrades to un-compacted history here).
           // A user abort is different: that IS the turn ending, so it propagates.
+          // The task-budget refusal likewise propagates: swallowing it would
+          // bill the next step past the cap before `stopWhen` ever runs.
+          if (error instanceof ToolLoopTerminalError && error.i18nKey === 'task_token_budget_reached') {
+            scope.compactionSink?.(anchorId, {
+              status: 'failed',
+              reason: compactionFailureReason(error),
+              phase: 'in-loop',
+              startedAt,
+              completedAt: new Date().toISOString()
+            })
+            throw error
+          }
           if (isAbortError(error)) throw error
           compactionDisabled = true
           const reason = compactionFailureReason(error)

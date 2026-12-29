@@ -664,7 +664,7 @@ describe('MessageService', () => {
         status: 'pending',
         data: { parts: [], modelSelection: 'explicit' }
       })
-      expect(reset.stats).toMatchObject({ totalTokens: 42, requestCount: 1 })
+      expect(reset.stats).toMatchObject({ totalTokens: 42, requestCount: 1, taskTokenBudgetBaselineTokens: 42 })
       expect(reset.stats).not.toHaveProperty('runtimeTiming')
       expect(reset.stats).not.toHaveProperty('contextTokens')
       expect(reset.stats).not.toHaveProperty('timeFirstTokenMs')
@@ -680,6 +680,53 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1')?.updatedAt).toBe(Date.parse(before.updatedAt))
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
+    })
+
+    it('stamps an explicit pre-reset baseline so retry compaction usage stay with the new attempt', async () => {
+      await seedMultiModelTree()
+      // Row total (142) already includes 100 tokens of turn-start compaction
+      // recorded against this row for the new attempt before the reset runs;
+      // the failed attempt itself spent 42. Passing the pre-compaction total
+      // keeps the baseline at 42 so seeding subtracts only the failed attempt.
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: { parts: [{ type: 'data-error', data: { message: 'failed' } }] },
+          status: 'error',
+          stats: { totalTokens: 142, requestCount: 1 }
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const reset = messageService.resetAssistantForRetry('m-a1', { taskTokenBudgetBaselineTokens: 42 })
+
+      expect(reset.stats).toMatchObject({ totalTokens: 142, taskTokenBudgetBaselineTokens: 42 })
+    })
+
+    it('stamps the shared fold charge on a sibling row and clears it on retry reset', async () => {
+      await seedMultiModelTree()
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: { parts: [{ type: 'data-error', data: { message: 'failed' } }] },
+          status: 'error',
+          stats: { totalTokens: 42, requestCount: 1 }
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      messageService.stampTaskTokenBudgetSharedPriorTokens('m-a1', 30_000)
+      expect(messageService.getById('m-a1').stats).toMatchObject({
+        totalTokens: 42,
+        taskTokenBudgetSharedPriorTokens: 30_000
+      })
+
+      // A retry starts a fresh task budget, so the failed attempt's shared
+      // fold charge must not leak into the retried attempt's seed.
+      const reset = messageService.resetAssistantForRetry('m-a1')
+
+      expect(reset.stats).toMatchObject({ totalTokens: 42, taskTokenBudgetBaselineTokens: 42 })
+      expect(reset.stats).not.toHaveProperty('taskTokenBudgetSharedPriorTokens')
     })
   })
 

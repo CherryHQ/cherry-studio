@@ -3,6 +3,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
@@ -1179,5 +1180,52 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     const lastAssistant = history?.[history.length - 1]
     const toolPart = lastAssistant?.parts.find((p) => p.type === 'tool-fetch_url') as { state: string } | undefined
     expect(toolPart?.state).toBe('approval-responded')
+  })
+
+  it('seeds the continuation budget with own usage plus the shared multi-model fold charge', async () => {
+    // This anchor is a non-first sibling: the turn-start fold billed 30k
+    // against the first placeholder (stamped here at submit), and this
+    // sibling's own approval-requesting step billed 15k against itself.
+    // The continuation seed must be the SUM (45k), not either charge alone.
+    dbh.db
+      .update(messageTable)
+      .set({
+        stats: {
+          runtimeTiming: { startedAt: 1_000, completedAt: 2_000, spans: [] },
+          taskTokenBudgetSharedPriorTokens: 30_000
+        }
+      })
+      .where(eq(messageTable.id, 'a1'))
+      .run()
+    dbh.db
+      .insert(aiUsageRecordTable)
+      .values({
+        requestId: 'req-approval-step',
+        recordKind: 'invocation',
+        requestCount: 1,
+        messageKind: 'chat',
+        messageId: 'a1',
+        providerId: 'openai',
+        modelId: 'gpt-4o-mini',
+        modality: 'language',
+        apiKeyAttribution: 'unknown',
+        inputTokens: 10_000,
+        outputTokens: 5_000,
+        totalTokens: 15_000
+      })
+      .run()
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'continue-conversation',
+        topicId: 'topic-1',
+        parentAnchorId: 'a1',
+        approvalDecisions: [{ approvalId: APPROVAL_ID, approved: true }]
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.taskTokenBudgetPriorUsedTokens).toBe(45_000)
   })
 })
