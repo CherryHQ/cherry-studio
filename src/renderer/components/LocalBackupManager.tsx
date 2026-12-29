@@ -202,7 +202,7 @@ export function LocalBackupManager({ visible, onClose, localBackupDir, restoreMe
       cell: ({ getValue }) => {
         const fileName = getValue() as string
         return (
-          <OverflowTooltip content={fileName} placement="top-start" fullWidthTrigger>
+          <OverflowTooltip content={fileName} placement="top-start" fullWidthTrigger focusableWhenOverflowing>
             <span className="block w-full min-w-0 truncate">{fileName}</span>
           </OverflowTooltip>
         )
