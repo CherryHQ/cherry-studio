@@ -1,6 +1,11 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 
-import type { LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type {
+  LocalAgentConfigOption,
+  LocalAgentModelCatalog,
+  LocalAgentSelection,
+  LocalAgentSessionInfo
+} from '@shared/ai/localAgent'
 import type { DoctorState } from '@shared/types/doctor'
 import type { DoctorAgentState } from '@shared/types/doctorAgent'
 import type { AbsoluteFilePath, FileType } from '@shared/types/file'
@@ -274,6 +279,27 @@ export interface LocalAgentModelCacheEntry {
   catalog: LocalAgentModelCatalog
   updatedAt: number
 }
+
+/** Persisted ACP capability snapshot keyed by non-secret launch fingerprint digest. */
+export interface CachedAcpCapabilities {
+  schemaVersion: 1
+  updatedAt: number
+  presetId?: string
+  agentVersion?: string
+  models: LocalAgentModelCatalog['models']
+  activeModel?: LocalAgentModelCatalog['activeModel']
+  modelSelection?: LocalAgentSessionInfo['modelSelection']
+  perModelThoughtLevels?: Record<string, NonNullable<LocalAgentSessionInfo['thoughtLevel']>>
+  mode?: LocalAgentSelection
+  hostPermission?: LocalAgentSelection
+  launchPermission?: LocalAgentSelection
+  thoughtLevel?: LocalAgentSessionInfo['thoughtLevel']
+  configOptions?: LocalAgentConfigOption[]
+  images: boolean
+  audio?: boolean
+  resume: boolean
+  subscriptionUsage?: true
+}
 /** Doctor Agent analysis state; see `@shared/types/doctorAgent`. */
 export type CacheDoctorAgentState = DoctorAgentState
 
@@ -286,3 +312,32 @@ export interface AgentWorkbenchSessionTabGroups {
   rightOpen?: boolean
   bottomOpen?: boolean
 }
+
+/** Session-scoped workbench maximized state cached in renderer memory (discarded on restart). */
+export interface AgentWorkbenchSessionMaximizedState {
+  maximizedGroup: 'right' | 'bottom' | null
+  conversationSelected: boolean
+}
+
+export interface DiffScopePreference {
+  sourceId: string
+  scopeKind: 'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'
+}
+
+export interface DiffReviewedFileEntry {
+  contentDigest: string
+  reviewedAt: number
+}
+
+export interface DiffSessionReviewRecord {
+  updatedAt: number
+  selectedScope?: {
+    sourceId: string
+    scopeId: string
+    scopeKind: DiffScopePreference['scopeKind']
+  }
+  searchQuery?: string
+  reviewedByScope?: Record<string, Record<string, DiffReviewedFileEntry>>
+}
+
+export type DiffSessionReviewStateMap = Record<string, DiffSessionReviewRecord>

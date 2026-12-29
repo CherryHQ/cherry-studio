@@ -42,6 +42,10 @@ export function isAgentSessionReadinessSnapshot(value: unknown): value is AgentS
   return false
 }
 
+export function isPendingApprovalReadiness(value: unknown): boolean {
+  return isAgentSessionReadinessSnapshot(value) && value.busy && value.reason === 'pending_approval'
+}
+
 const FOREGROUND_BUSY_REASONS: ReadonlySet<AgentSessionBusyReason> = new Set([
   'edit_in_progress',
   'workspace_change',

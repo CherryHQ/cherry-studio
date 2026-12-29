@@ -493,4 +493,37 @@ describe('multimodalServer', () => {
       { toolCallId: 'second-native', toolName: 'second', input: '{"b":2}' }
     ])
   })
+
+  it('preserves raw malformed tool call arguments and defaults empty arguments to {}', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"bad-call","function":{"name":"search","arguments":"{\\"query\\": \\"unterminated"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"empty-call","function":{"name":"ping","arguments":"   "}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"good-call","function":{"name":"read","arguments":"{\\"id\\":42}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(REQUEST, new AbortController().signal, vi.fn())
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22382\n')
+    const result = await run
+
+    expect(result.finishReason.unified).toBe('tool-calls')
+    expect(result.content.filter((part) => part.type === 'tool-call')).toMatchObject([
+      { toolCallId: 'bad-call', toolName: 'search', input: '{"query": "unterminated' },
+      { toolCallId: 'empty-call', toolName: 'ping', input: '{}' },
+      { toolCallId: 'good-call', toolName: 'read', input: '{"id":42}' }
+    ])
+  })
 })

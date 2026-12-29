@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { application } from '@application'
+import { agentSessionMessageHandlers } from '@data/api/handlers/agentSessionMessages'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -17,6 +18,7 @@ import { jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -1059,15 +1061,24 @@ describe('AgentSessionService', () => {
     })
   })
 
-  it('creates and reuses a session-level trace id', async () => {
+  it('creates and reuses a session-level trace id without bumping updatedAt', async () => {
     const session = await createSession('Trace')
     expect(session.traceId ?? null).toBeNull()
+
+    const pinnedUpdatedAt = 1_700_000_000_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
 
     const traceId = agentSessionService.ensureTraceId(session.id)
 
     expect(traceId).toMatch(/^[0-9a-f]{32}$/)
     expect(agentSessionService.ensureTraceId(session.id)).toBe(traceId)
-    expect(agentSessionService.getById(session.id).traceId).toBe(traceId)
+    const updated = agentSessionService.getById(session.id)
+    expect(updated.traceId).toBe(traceId)
+    expect(updated.updatedAt).toBe(new Date(pinnedUpdatedAt).toISOString())
   })
 
   it('refuses to mutate a trashed session through the write paths that outlive it', async () => {
@@ -1876,6 +1887,77 @@ describe('AgentSessionService', () => {
       captureError(() => agentSessionService.update(session.id, { agentId: 'agent-session-trashed-target' }))
     ).toMatchObject({ code: ErrorCode.NOT_FOUND })
     expect(agentSessionService.getById(session.id).agentId).toBe('agent-session-test')
+  })
+
+  it('deactivates active channel bindings and emits channel read-model notifications on reassignment', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-channel-target',
+      type: 'claude-code',
+      name: 'Target Agent',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const channel = agentChannelService.createChannel({
+      type: 'feishu',
+      name: 'Feishu',
+      agentId: 'agent-session-test',
+      workspace: { type: 'system' },
+      config: {
+        app_id: 'app',
+        app_secret: 'secret',
+        encrypt_key: '',
+        verification_token: '',
+        domain: 'feishu'
+      }
+    })
+    const session = await createSession('Channel bound session')
+    dbh.db.transaction((tx) => {
+      agentChannelService.activateSessionTx(tx, {
+        channelId: channel.id,
+        conversationId: 'dm-bob',
+        sessionId: session.id
+      })
+    })
+    expect(agentChannelService.findBySessionId(session.id)?.id).toBe(channel.id)
+    notifyDataApiDataChangeMock.mockClear()
+
+    const updated = agentSessionService.update(session.id, { agentId: 'agent-channel-target' })
+    expect(updated.agentId).toBe('agent-channel-target')
+    expect(agentChannelService.getActiveSessionId(channel.id, 'dm-bob')).toBeNull()
+    expect(agentChannelService.findBySessionId(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/agent-channels', entityIds: [channel.id] }),
+        expect.objectContaining({
+          endpoint: '/agent-channels/:channelId',
+          routeParams: { channelId: channel.id },
+          entityIds: [channel.id]
+        })
+      ])
+    )
+  })
+
+  it('rejects standalone reassignment of child archive sessions while allowing parent cascade updates', async () => {
+    await dbh.db.insert(agentTable).values({
+      id: 'agent-child-target',
+      type: 'claude-code',
+      name: 'Child Target',
+      instructions: '',
+      orderKey: 'z0'
+    })
+    const parent = await createSession('Parent session')
+    const childId = dbh.db.transaction((tx) =>
+      agentSessionService.createChildArchiveTx(tx, parent.id, 'Owned child archive')
+    )
+
+    expect(captureError(() => agentSessionService.update(childId, { agentId: 'agent-child-target' }))).toMatchObject({
+      code: ErrorCode.INVALID_OPERATION
+    })
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-session-test')
+
+    agentSessionService.update(parent.id, { agentId: 'agent-child-target' })
+    expect(agentSessionService.getById(parent.id).agentId).toBe('agent-child-target')
+    expect(agentSessionService.getById(childId).agentId).toBe('agent-child-target')
   })
 
   it('keeps a binding and emits nothing when an outer transaction rolls back session deletion', async () => {
@@ -2701,6 +2783,159 @@ describe('AgentSessionService', () => {
     expect(reused.session.id).not.toBe(emptyCompleted.id)
     expect(agentSessionService.getById(emptyCompleted.id).completedAt).toBeTypeOf('string')
   })
+
+  it('filters listByCursor by search query and requireAgent while preserving pinned ordering', async () => {
+    const pinnedMatch = await createSession('Alpha 100% pinned')
+    const descWorkspace = await createWorkspace('desc-search-ws')
+    const unpinnedDesc = agentSessionService.create({
+      agentId: 'agent-session-test',
+      name: 'Other',
+      description: 'contains alpha_note',
+      workspace: { type: 'user', workspaceId: descWorkspace.id }
+    })
+    const nonMatch = await createSession('Unrelated')
+    pinService.pin({ entityType: 'session', entityId: pinnedMatch.id })
+
+    const orphanWorkspace = await createWorkspace('orphan-list-ws')
+    const orphanId = 'session-orphan-filtered'
+    dbh.sqlite
+      .prepare(
+        `INSERT INTO agent_session
+        (id, name, agent_id, workspace_id, order_key, last_activity_at, created_at, updated_at)
+        VALUES (?, 'Alpha orphan', NULL, ?, 'a0', 100, 100, 100)`
+      )
+      .run(orphanId, orphanWorkspace.id)
+
+    expect(agentSessionService.listByCursor({ q: 'alpha', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id,
+      unpinnedDesc.id
+    ])
+    expect(agentSessionService.listByCursor({ q: '100%', requireAgent: true }).items.map((s) => s.id)).toEqual([
+      pinnedMatch.id
+    ])
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).not.toContain(orphanId)
+    expect(agentSessionService.listByCursor({ requireAgent: true }).items.map((s) => s.id)).toContain(nonMatch.id)
+  })
+
+  it('includes linkedSource on readById matching listByCursor', async () => {
+    const scheduled = await createSession('Scheduled session')
+    const task = createTaskSchedule()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, scheduled.id))
+
+    const fromList = agentSessionService.listByCursor({ ids: [scheduled.id] }).items[0]
+    const fromGet = agentSessionService.getConversationById(scheduled.id)
+    expect(fromList.linkedSource).toBe('scheduled')
+    expect(fromGet.linkedSource).toBe('scheduled')
+  })
+
+  it('updates conversation metadata atomically, preserves updatedAt across metadata edits, keeps completedAt idempotent on retry, and validates conversation scope', async () => {
+    const session = await createSession('Initial Title')
+    const initialUpdatedAt = session.updatedAt
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const pinEvents: Array<{ entityType: string; entityId: string; pinned: boolean }> = []
+    const subSession = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    const subPin = pinService.onPinChanged((e) => pinEvents.push(e))
+
+    try {
+      const pinned = agentSessionService.updateMetadata(session.id, { pinned: true, completed: true })
+      expect(pinned.updatedAt).toBe(initialUpdatedAt)
+      expect(pinned.completedAt).toBeTruthy()
+      expect(pinService.isPinned('session', session.id)).toBe(true)
+      expect(pinEvents).toEqual([{ entityType: 'session', entityId: session.id, pinned: true }])
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id, messagesChanged: false })
+
+      // Retrying completed: true after time advances must preserve the original completedAt and updatedAt.
+      const firstCompletedAt = pinned.completedAt
+      const eventsBeforeRetry = updatedEvents.length
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const retried = agentSessionService.updateMetadata(session.id, { completed: true })
+      expect(retried.completedAt).toBe(firstCompletedAt)
+      expect(retried.updatedAt).toBe(initialUpdatedAt)
+      expect(updatedEvents.length).toBe(eventsBeforeRetry)
+
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const renamed = agentSessionService.updateMetadata(session.id, {
+        name: 'Manual Title',
+        pinned: false,
+        completed: false
+      })
+      expect(renamed.name).toBe('Manual Title')
+      expect(renamed.isNameManuallyEdited).toBe(true)
+      expect(renamed.completedAt).toBeNull()
+      expect(renamed.updatedAt).toBe(initialUpdatedAt)
+      expect(pinService.isPinned('session', session.id)).toBe(false)
+
+      const bgWorkspace = await createWorkspace('bg-meta-ws')
+      const bg = agentSessionService.create(
+        { agentId: 'agent-session-test', name: 'Background', workspace: { type: 'user', workspaceId: bgWorkspace.id } },
+        'background'
+      )
+      expect(captureError(() => agentSessionService.updateMetadata(bg.id, { pinned: true }))).toMatchObject({
+        code: ErrorCode.NOT_FOUND
+      })
+    } finally {
+      subSession.dispose()
+      subPin.dispose()
+    }
+  })
+
+  it('emits onSessionsDeleted post-commit across trash, permanent delete, cascade, and purge paths', async () => {
+    const events: Array<{ sessionIds: readonly string[]; permanent: boolean }> = []
+    const sub = agentSessionService.onSessionsDeleted((e) => events.push(e))
+    try {
+      const s1 = await createSession('Soft & hard')
+      agentSessionService.deleteWithImpact(s1.id, { permanent: false })
+      agentSessionService.deleteWithImpact(s1.id, { permanent: true })
+
+      const s2 = await createSession('Batch')
+      agentSessionService.deleteByIdsWithImpact([s2.id], { permanent: false })
+
+      const ws = await createWorkspace('cascade-delete-event-ws')
+      const s3 = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'Cascade',
+        workspace: { type: 'user', workspaceId: ws.id }
+      })
+      agentSessionService.deleteWorkspaceCascadeWithImpact(ws.id)
+
+      agentSessionService.notifyPurged(['purged-id'])
+
+      expect(events).toEqual([
+        { sessionIds: [s1.id], permanent: false },
+        { sessionIds: [s1.id], permanent: true },
+        { sessionIds: [s2.id], permanent: false },
+        { sessionIds: [s3.id], permanent: true },
+        { sessionIds: ['purged-id'], permanent: true }
+      ])
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('rejects restoring background sessions and validates live agent ownership for assertRestorableConversation', async () => {
+    const ws = await createWorkspace('restore-validation-ws')
+    const bg = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'BG', workspace: { type: 'user', workspaceId: ws.id } },
+      'background'
+    )
+    agentSessionService.delete(bg.id)
+    expect(captureError(() => agentSessionService.restore(bg.id))).toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(captureError(() => agentSessionService.assertRestorableConversation(bg.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+
+    const conv = await createSession('Active conv')
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    agentSessionService.delete(conv.id)
+    expect(() => agentSessionService.assertRestorableConversation(conv.id)).not.toThrow()
+
+    await dbh.db.update(agentTable).set({ deletedAt: 500 }).where(eq(agentTable.id, 'agent-session-test'))
+    expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+  })
 })
 
 describe('task session ownership migration', () => {
@@ -3048,5 +3283,346 @@ describe('AgentSessionService local session models', () => {
     })
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
+  })
+
+  it('persists, deduplicates, and clears agent session context usage without bumping updatedAt', () => {
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'cherry-context-usage-workspace'))
+    )
+    const agentId = 'agent-context-usage-test'
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'Context Usage Test Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a9'
+      })
+      .run()
+    const session = agentSessionService.create({
+      agentId,
+      name: 'Context Usage Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const initialUpdatedAt = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, session.id))
+      .get()?.updatedAt
+
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toBeNull()
+
+    const snapshot = {
+      modelId: 'openai::gpt-5',
+      sessionId: session.id,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'gpt-5',
+          revision: 'rev-1',
+          contextWindow: 200_000,
+          used: { tokens: 72_000, precision: 'reported' as const },
+          basis: 'current-context' as const,
+          resources: [{ id: 'res-1', category: 'system-prompt' as const, name: 'AGENTS.md', source: undefined }]
+        }
+      }
+    }
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    const expectedNormalized = {
+      ...snapshot,
+      result: {
+        ...snapshot.result,
+        value: {
+          ...snapshot.result.value,
+          resources: [{ id: 'res-1', category: 'system-prompt' as const, name: 'AGENTS.md' }]
+        }
+      }
+    }
+    expect(agentSessionService.getContextUsage(session.id)).toEqual(expectedNormalized)
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toEqual(expectedNormalized)
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
+      { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+    ])
+
+    const updatedAtAfterSave = dbh.db
+      .select({ updatedAt: agentSessionTable.updatedAt })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, session.id))
+      .get()?.updatedAt
+    expect(updatedAtAfterSave).toBe(initialUpdatedAt)
+
+    // Saving an identical snapshot (including explicit undefined optional fields) is a no-op.
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+
+    // Session list queries must not project the context_usage JSON column.
+    const listSqls: string[] = []
+    const origPrepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+    const prepareSpy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+      listSqls.push(source)
+      return origPrepare(source)
+    })
+    try {
+      const listed = agentSessionService.listByCursor({ agentId })
+      expect(listed.items.map((item) => item.id)).toContain(session.id)
+      expect(listed.items.find((item) => item.id === session.id)?.contextUsage).toBeUndefined()
+    } finally {
+      prepareSpy.mockRestore()
+    }
+    expect(listSqls.some((query) => query.includes('context_usage'))).toBe(false)
+
+    // Clearing removes persisted context usage and notifies readers.
+    agentSessionService.saveContextUsage(session.id, null)
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(agentSessionService.getConversationById(session.id).contextUsage).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/agent-sessions/:sessionId', entityIds: [session.id] },
+      { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+    ])
+
+    // Changing the session model clears persisted context usage; changing the agent default model
+    // clears inactive sessions following the default while preserving sessions with a model override.
+    const modelId = createUniqueModelId('openai', 'gpt-5-mini')
+    const altModelId = createUniqueModelId('openai', 'gpt-5-pro')
+    dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values([
+        {
+          id: modelId,
+          providerId: 'openai',
+          modelId: 'gpt-5-mini',
+          name: 'GPT-5 Mini',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a0'
+        },
+        {
+          id: altModelId,
+          providerId: 'openai',
+          modelId: 'gpt-5-pro',
+          name: 'GPT-5 Pro',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: 'a1'
+        }
+      ])
+      .run()
+    agentSessionService.saveContextUsage(session.id, snapshot)
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.update(session.id, { model: modelId })
+    expect(agentSessionService.getContextUsage(session.id)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: session.id } }
+      ])
+    )
+
+    const followerSession = agentSessionService.create({
+      agentId,
+      name: 'Default Follower Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const pinnedSnapshot = { ...snapshot, sessionId: session.id }
+    const followerSnapshot = { ...snapshot, sessionId: followerSession.id }
+    agentSessionService.saveContextUsage(session.id, pinnedSnapshot)
+    agentSessionService.saveContextUsage(followerSession.id, followerSnapshot)
+    notifyDataApiDataChangeMock.mockClear()
+    agentService.updateAgent(agentId, { model: altModelId })
+    expect(agentSessionService.getContextUsage(followerSession.id)).toBeNull()
+    expect(agentSessionService.getContextUsage(session.id)).toEqual({
+      ...expectedNormalized,
+      sessionId: session.id
+    })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: followerSession.id } }
+      ])
+    )
+  })
+
+  it('rejects background sessions on public context-usage/stats routes while serving child archive context via owner route', async () => {
+    const workspace = dbh.db.transaction((tx) =>
+      agentWorkspaceService.findOrCreateByPathTx(tx, path.join('/tmp', 'cherry-bg-scope-workspace'))
+    )
+    const agentId = 'agent-bg-scope-test'
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'claude-code',
+        name: 'BG Scope Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a9'
+      })
+      .run()
+    const owner = agentSessionService.create({
+      agentId,
+      name: 'Owner Conversation',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const parentCtx = agentSessionContextService.reserveBranchTx(dbh.db, {
+      sessionId: owner.id,
+      runtimeKind: 'claude-code'
+    })
+    const childCtx = agentSessionContextService.child(parentCtx.id, 'native-child-1', 'tool-call-1', 'Subagent')
+    const childSnapshot = {
+      sessionId: childCtx.sessionId,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'claude-sonnet',
+          revision: 'child-rev-1',
+          contextWindow: 200_000,
+          used: { tokens: 30_000, precision: 'reported' as const },
+          basis: 'current-context' as const
+        }
+      }
+    }
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.saveContextUsage(childCtx.sessionId, childSnapshot, { childToolCallId: 'tool-call-1' })
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      {
+        endpoint: '/agent-sessions/:sessionId/children/:toolCallId/context-usage',
+        routeParams: { sessionId: owner.id, toolCallId: 'tool-call-1' }
+      }
+    ])
+
+    // Public session routes reject background IDs (both child archives and task background runs).
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/context-usage'].GET({
+        params: { sessionId: childCtx.sessionId }
+      })
+    ).rejects.toThrow(DataApiError)
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/stats'].GET({
+        params: { sessionId: childCtx.sessionId }
+      })
+    ).rejects.toThrow(DataApiError)
+
+    // Owner-and-tool-scoped route restores persisted child context usage.
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/children/:toolCallId/context-usage'].GET({
+        params: { sessionId: owner.id, toolCallId: 'tool-call-1' }
+      })
+    ).resolves.toEqual(childSnapshot)
+
+    // Background owner IDs are rejected even on the child route.
+    await expect(
+      agentSessionMessageHandlers['/agent-sessions/:sessionId/children/:toolCallId/context-usage'].GET({
+        params: { sessionId: childCtx.sessionId, toolCallId: 'tool-call-1' }
+      })
+    ).rejects.toThrow(DataApiError)
+  })
+
+  it('updateLocalModel validates local bindings, rejects native-default, preserves updatedAt, and fires onSessionUpdated', async () => {
+    await dbh.db.insert(agentTable).values([
+      { id: 'local-upd', type: 'local', name: 'Local Upd', instructions: '', model: null, orderKey: 'c1' },
+      { id: 'builtin-upd', type: 'claude-code', name: 'Builtin Upd', instructions: '', model: null, orderKey: 'c2' }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: true, args: [], env: {} })
+
+    const session = agentSessionService.create({
+      agentId: 'local-upd',
+      name: 'Local Chat',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 123_456
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    try {
+      const withNative = agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(withNative.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id })
+
+      const withCherry = agentSessionService.updateLocalModel(session.id, { kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(withCherry.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      const cleared = agentSessionService.updateLocalModel(session.id, null)
+      expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
+      expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      expect(() => agentSessionService.updateLocalModel(session.id, { kind: 'native-default' })).toThrow(
+        /Invalid local session model override/
+      )
+
+      const builtinSession = agentSessionService.create({
+        agentId: 'builtin-upd',
+        name: 'Builtin Chat',
+        workspace: { type: 'system' }
+      })
+      expect(() =>
+        agentSessionService.updateLocalModel(builtinSession.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Only local agent sessions/)
+
+      // Disable local binding -> updateLocalModel must reject.
+      agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: false, args: [], env: {} })
+      expect(() =>
+        agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Local agent is disabled/)
+
+      // Missing / background sessions reject with NOT_FOUND.
+      expect(() => agentSessionService.updateLocalModel('missing-session', { kind: 'native', modelId: 'x' })).toThrow(
+        /not found/i
+      )
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('preserves updatedAt when update patches only model on a built-in session', async () => {
+    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a1' })
+    await dbh.db.insert(userModelTable).values({
+      id: 'anthropic::claude-sonnet-4-5',
+      providerId: 'anthropic',
+      modelId: 'claude-sonnet-4-5',
+      name: 'Claude Sonnet 4.5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a1'
+    })
+    await dbh.db.insert(agentTable).values({
+      id: 'builtin-preserve',
+      type: 'claude-code',
+      name: 'Builtin Preserve',
+      instructions: '',
+      model: null,
+      orderKey: 'c3'
+    })
+    const session = agentSessionService.create({
+      agentId: 'builtin-preserve',
+      name: 'Model Only Preservation',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 555_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updated = agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+    expect(updated.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+    const cleared = agentSessionService.update(session.id, { model: null })
+    expect(cleared.model).toBeNull()
+    expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
   })
 })

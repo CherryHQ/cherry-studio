@@ -40,7 +40,10 @@ export function projectNestedTool(
     ? {
         ...base,
         state: 'output-available',
-        output: record.result ?? { content: [{ type: 'text', text: 'Tool completed; result was not retained.' }] }
+        output:
+          record.result === undefined
+            ? { content: [{ type: 'text', text: 'Tool completed; result was not retained.' }] }
+            : record.result
       }
     : {
         ...base,

@@ -78,7 +78,7 @@ describe('classifyKnowledgeItemRestoreSource', () => {
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
-  it('checks a file against its material file, preferring indexedRelativePath', async () => {
+  it.each(['file.md', 'processed/file.md'])('keeps a processed document when %s is unverifiable', async (path) => {
     const file: KnowledgeItemOf<'file'> = {
       ...(createItem('file') as KnowledgeItemOf<'file'>),
       data: {
@@ -88,8 +88,10 @@ describe('classifyKnowledgeItemRestoreSource', () => {
       }
     }
 
-    await expect(classifyKnowledgeItemRestoreSource('kb-1', file)).resolves.toBe('rebuildable')
-    expect(probeKnowledgeFileMock).toHaveBeenCalledWith('kb-1', 'processed/file.md')
+    probeKnowledgeFileMock.mockImplementation(async (_baseId, filePath) =>
+      filePath === path ? 'unverifiable' : 'readable'
+    )
+    await expect(classifyKnowledgeItemRestoreSource('kb-1', file)).resolves.toBe('unverifiable')
     expect(probeKnowledgeSourcePathMock).not.toHaveBeenCalled()
   })
 
@@ -99,7 +101,7 @@ describe('classifyKnowledgeItemRestoreSource', () => {
     await expect(classifyKnowledgeItemRestoreSource('kb-1', createItem('file'))).resolves.toBe('rebuildable')
   })
 
-  it('treats note and url items as always rebuildable without touching disk', async () => {
+  it('needs no disk copy for notes or URLs that have never been captured', async () => {
     await expect(classifyKnowledgeItemRestoreSource('kb-1', createItem('note'))).resolves.toBe('rebuildable')
     await expect(classifyKnowledgeItemRestoreSource('kb-1', createItem('url'))).resolves.toBe('rebuildable')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()

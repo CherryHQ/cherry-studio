@@ -130,6 +130,31 @@ function nextUIMessageId(): string {
   return `gateway-msg-${Date.now()}-${uiMessageSeq++}`
 }
 
+/**
+ * Some clients echo the model's calls but return only names. Use the preceding turn's
+ * call order for those results, reserving IDs explicitly answered in the same batch.
+ */
+function callIdsForNameOnlyResponses(contents: GeminiContent[], contentIndex: number, parts: GeminiPart[]) {
+  const ids = new Map<string, Array<string | undefined>>()
+  if (!parts.some((p) => p.functionResponse && p.functionResponse.id === undefined)) return ids
+
+  // Streaming AFC clients replay each model frame, including the empty terminal frame.
+  let start = contentIndex
+  while (start > 0 && contents[start - 1].role === 'model') start--
+
+  const answered = new Set(parts.map((p) => p.functionResponse?.id))
+  for (const content of contents.slice(start, contentIndex)) {
+    if (!Array.isArray(content.parts)) continue
+    for (const { functionCall } of content.parts) {
+      if (!functionCall?.name || (functionCall.id !== undefined && answered.has(functionCall.id))) continue
+      const queue = ids.get(functionCall.name)
+      if (queue) queue.push(functionCall.id)
+      else ids.set(functionCall.name, [functionCall.id])
+    }
+  }
+  return ids
+}
+
 /** Extract the concatenated text of a `Content`/string (used for `systemInstruction`). */
 function contentToText(content: GeminiContent | string | undefined): string {
   if (!content) return ''
@@ -269,6 +294,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
     const pendingCallsById = new Map<string, PendingCall[]>()
     const pendingIdlessCallsByName = new Map<string, PendingCall[]>()
     const assignedCallIds = new Map<string, string>()
+    const usedCallIds = new Set<string>()
     const matchedOutputs = new Map<string, string>()
     const responseConversions = new Map<string, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
@@ -288,6 +314,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
     for (const [contentIndex, content] of contents.entries()) {
       if (!Array.isArray(content.parts)) continue
+      const nameOnlyIds = callIdsForNameOnlyResponses(contents, contentIndex, content.parts)
       for (const [partIndex, part] of content.parts.entries()) {
         const partKey = `${contentIndex}:${partIndex}`
         const functionCall = part.functionCall
@@ -296,7 +323,11 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             typeof functionCall.name === 'string' && !isBlankToolName(functionCall.name)
               ? functionCall.name.trim()
               : 'unknown'
-          const toolCallId = functionCall.id ?? nextSyntheticCallId(toolName)
+          const toolCallId =
+            functionCall.id !== undefined && !usedCallIds.has(functionCall.id)
+              ? functionCall.id
+              : nextSyntheticCallId(toolName)
+          usedCallIds.add(toolCallId)
           assignedCallIds.set(partKey, toolCallId)
           if (functionCall.id !== undefined) {
             enqueueCall(pendingCallsById, functionCall.id, { partKey, toolCallId })
@@ -314,8 +345,9 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
          * @why Client-generated functionResponse.id misses id-less functionCall; fall back to name FIFO
          * @revisit All supported Gemini CLI clients echo consistent ids on both call and response
          */
+        const responseId = functionResponse.id ?? nameOnlyIds.get(name)?.shift()
         const matchedCall =
-          (functionResponse.id !== undefined ? pendingCallsById.get(functionResponse.id)?.shift() : undefined) ??
+          (responseId !== undefined ? pendingCallsById.get(responseId)?.shift() : undefined) ??
           (functionResponse.name !== undefined
             ? pendingIdlessCallsByName.get(functionResponse.name)?.shift()
             : undefined)
@@ -337,13 +369,23 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
       const parts: CherryUIMessage['parts'] = []
       for (const [partIndex, part] of content.parts.entries()) {
-        // Gemini 3 attaches an opaque `thoughtSignature` to the model's thought /
-        // text / functionCall parts and requires it echoed back verbatim on the next
-        // turn (missing it → HTTP 400). Carry it through AI SDK provider metadata so
-        // the Google provider re-sends it (mirrors AnthropicMessageConverter).
+        // Gemini 3 attaches an opaque `thoughtSignature` (and `thought: true` on
+        // interim preview media) to the model's thought / text / file / functionCall
+        // parts and requires it echoed back verbatim on the next turn (missing it →
+        // HTTP 400). Carry it through AI SDK provider metadata so the Google provider
+        // re-sends it (mirrors AnthropicMessageConverter).
         const signatureMetadata = part.thoughtSignature
           ? { google: { thoughtSignature: part.thoughtSignature } }
           : undefined
+        const fileMetadata =
+          part.thought === true || part.thoughtSignature
+            ? {
+                google: {
+                  ...(part.thought === true ? { thought: true } : {}),
+                  ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {})
+                }
+              }
+            : undefined
         if (typeof part.text === 'string' && part.text.length > 0) {
           if (part.thought) {
             const reasoning: ReasoningUIPart = { type: 'reasoning', text: part.text }
@@ -361,6 +403,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             mediaType,
             url: `data:${mediaType};base64,${part.inlineData.data}`
           }
+          if (fileMetadata) file.providerMetadata = fileMetadata
           parts.push(file)
         } else if (part.fileData?.fileUri) {
           const file: FileUIPart = {
@@ -368,6 +411,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             mediaType: part.fileData.mimeType || 'application/octet-stream',
             url: part.fileData.fileUri
           }
+          if (fileMetadata) file.providerMetadata = fileMetadata
           parts.push(file)
         } else if (part.functionCall) {
           const partKey = `${contentIndex}:${partIndex}`

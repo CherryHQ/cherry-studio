@@ -2,14 +2,19 @@ const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api'] as c
 const hostImports = {
   server: [
     ...shared,
+    '@cherrystudio/plugin-sdk/gen-ui',
+    '@cherrystudio/plugin-sdk/gen-ui/jsx-runtime',
+    '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime',
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/agent',
     'node:child_process',
     'node:crypto',
     'node:fs',
     'node:fs/promises',
+    'node:os',
     'node:path',
-    'node:string_decoder'
+    'node:string_decoder',
+    'node:util'
   ],
   ui: [
     ...shared,

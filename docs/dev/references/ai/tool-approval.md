@@ -135,7 +135,8 @@ remain available and omit any draft denial reason.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
-its own folder. If no folder is specified, the destination is the knowledge base root.
+its own folder. If no folder is specified, the card shows the target knowledge
+base name with a root label or a generic root label if it cannot resolve the name.
 
 ## End-to-end flow
 
@@ -674,7 +675,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 | Manual MCP tool | Uses the shared [MCP approval contract](#mcp-approval-contract). |
 | Full Access | Skips ordinary prompts. PreToolUse still enforces disabled tools and interaction requirements when the SDK skips the callback. |
 | Accept Edits | Native edits escalated by the SDK require a response. MCP tools retain their saved choice. |
-| No interactive responder | Manual calls that require a response are denied even for background agents. |
+| No interactive responder | An approval is denied when no responder is available (`userResponse === 'unavailable'`), when an ordinary main-agent request arrives after its turn ended, or when no approval emitter is bound. Only ordinary headless-turn requests auto-allow through the attendance shortcut. Subagent calls that reach the callback follow the root session's permission mode. When a subagent call needs approval and an interactive responder is available, the prompt appears as an independent message. |
 | `disabledTools` | Applies to discovery and warm calls, including aliases and wildcards. |
 | Explicit `updatedInput` | A changed MCP argument invalidates the grant. Other tool types have their own validation. |
 | OAuth authentication challenge | The URL transport can resend a request rejected before acceptance after credentials are reloaded or authorization completes, within the same approval (`src/main/ai/mcp/connections/ExternalMcpConnection.ts:260`). |

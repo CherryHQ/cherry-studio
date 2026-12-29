@@ -6,6 +6,7 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { type GeminiGenerateContentRequest, GeminiMessageConverter } from '../converters/GeminiMessageConverter'
+import { AiSdkToGeminiSse } from '../stream/AiSdkToGeminiSse'
 
 const converter = new GeminiMessageConverter()
 const provider = (): Provider =>
@@ -492,6 +493,68 @@ describe('GeminiMessageConverter.toUIMessages', () => {
     })
   })
 
+  it('pairs name-only AFC replies across the emitted stream frames and empty terminal frame', async () => {
+    const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+    const frames = [
+      ...adapter.transformChunk({
+        type: 'tool-input-available',
+        toolCallId: 'c1',
+        toolName: 'read_file',
+        input: { path: 'a' }
+      }),
+      ...adapter.transformChunk({
+        type: 'tool-input-available',
+        toolCallId: 'c2',
+        toolName: 'read_file',
+        input: { path: 'b' }
+      }),
+      ...adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' }),
+      ...adapter.finalizeEvents()
+    ]
+    const replayedContents = frames.map((frame) => frame.candidates[0].content) as NonNullable<
+      GeminiGenerateContentRequest['contents']
+    >
+    expect(replayedContents.at(-1)?.parts).toEqual([])
+    const history = converter.toUIMessages(
+      request({
+        contents: [...replayedContents, { role: 'user', parts: [readResult('A'), readResult('B')] }]
+      })
+    )
+    await expectModelToolPairs(history, [
+      { path: 'a', content: 'A', explicitId: 'c1' },
+      { path: 'b', content: 'B', explicitId: 'c2' }
+    ])
+  })
+
+  it('does not match name-only replies to explicit calls across an intervening user turn', () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a', 'c1')] },
+          { role: 'user', parts: [{ text: 'new turn' }] },
+          { role: 'model', parts: [{ text: 'response' }] },
+          { role: 'user', parts: [readResult('A')] }
+        ]
+      })
+    )
+    expect(history[0].parts[0]).toMatchObject({ type: 'dynamic-tool', state: 'input-available', toolCallId: 'c1' })
+  })
+
+  it('keeps a name-only response without taking the result of a parallel call with a matching ID', async () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a', 'c1'), readCall('b', 'c2')] },
+          { role: 'user', parts: [readResult('B'), readResult('A', 'c1')] }
+        ]
+      })
+    )
+    await expectModelToolPairs(history, [
+      { path: 'a', content: 'A', explicitId: 'c1' },
+      { path: 'b', content: 'B', explicitId: 'c2' }
+    ])
+  })
+
   it('pairs calls to responses by explicit id regardless of response order (Gemini 3)', () => {
     const msgs = converter.toUIMessages(
       request({
@@ -617,6 +680,79 @@ describe('GeminiMessageConverter.toUIMessages', () => {
       text: 'answer',
       providerMetadata: { google: { thoughtSignature: 'sig-txt' } }
     })
+  })
+
+  it('round-trips inlineData thoughtSignature and thought flag into providerMetadata', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          {
+            role: 'model',
+            parts: [
+              { inlineData: { mimeType: 'image/png', data: 'AAAA' }, thought: true, thoughtSignature: 'sig-preview' },
+              { inlineData: { mimeType: 'image/png', data: 'BBBB' }, thoughtSignature: 'sig-final' },
+              { inlineData: { mimeType: 'image/png', data: 'CCCC' }, thought: true }
+            ]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,AAAA',
+        providerMetadata: { google: { thought: true, thoughtSignature: 'sig-preview' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,BBBB',
+        providerMetadata: { google: { thoughtSignature: 'sig-final' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,CCCC',
+        providerMetadata: { google: { thought: true } }
+      }
+    ])
+  })
+
+  it('round-trips fileData thoughtSignature and thought flag into providerMetadata', () => {
+    const msgs = converter.toUIMessages(
+      request({
+        contents: [
+          {
+            role: 'model',
+            parts: [
+              {
+                fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/generated.png' },
+                thoughtSignature: 'sig-file'
+              },
+              {
+                fileData: { mimeType: 'image/png', fileUri: 'gs://bucket/thought.png' },
+                thought: true
+              }
+            ]
+          }
+        ]
+      })
+    )
+    expect(msgs[0].parts).toEqual([
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'gs://bucket/generated.png',
+        providerMetadata: { google: { thoughtSignature: 'sig-file' } }
+      },
+      {
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'gs://bucket/thought.png',
+        providerMetadata: { google: { thought: true } }
+      }
+    ])
   })
 
   it('attaches no metadata to a signature-less functionCall (no empty callProviderMetadata)', () => {

@@ -56,6 +56,7 @@ export interface AgentConversationControlsProps {
   selectModelLabel: string
   selectWorkspaceLabel: string
   agentChanging?: boolean
+  agentDisabled?: boolean
   shouldAutoSelectCreatedAgent: boolean
   side: 'top' | 'bottom'
   iconOnly?: boolean
@@ -75,6 +76,7 @@ function AgentControl({
   agent,
   selectAgentLabel,
   agentChanging,
+  agentDisabled,
   shouldAutoSelectCreatedAgent,
   side,
   iconOnly = false,
@@ -87,6 +89,7 @@ function AgentControl({
   | 'agent'
   | 'selectAgentLabel'
   | 'agentChanging'
+  | 'agentDisabled'
   | 'shouldAutoSelectCreatedAgent'
   | 'side'
   | 'iconOnly'
@@ -104,12 +107,17 @@ function AgentControl({
   const labelClassName = cn('truncate', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)
   const [agentEditDialogTarget, setAgentEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
 
+  const isDisabled = Boolean(agentChanging || agentDisabled || (agentTriggerMode === 'edit' && !agent))
+
   const agentTrigger = (
     <Button
       variant="ghost"
       size="sm"
-      className={triggerClassName}
-      disabled={agentChanging || (agentTriggerMode === 'edit' && !agent)}
+      className={cn(
+        triggerClassName,
+        agentDisabled && 'disabled:pointer-events-auto disabled:cursor-not-allowed disabled:hover:bg-transparent'
+      )}
+      disabled={isDisabled}
       onClick={
         agentTriggerMode === 'edit' && agent
           ? () => setAgentEditDialogTarget({ kind: 'agent', id: agent.id })
@@ -141,7 +149,7 @@ function AgentControl({
   if (agentTriggerMode !== 'selector') {
     return (
       <>
-        {agentTriggerMode === 'edit' && agentTrigger}
+        {agentTriggerMode === 'edit' ? agentTrigger : null}
         {agentEditDialogTarget ? (
           <React.Suspense fallback={null}>
             <ResourceEditDialogHost
@@ -301,6 +309,7 @@ export function AgentModelControl({
         key={agent.id}
         agent={agent}
         info={localView?.info}
+        cachedInfo={localView?.info === null ? localView.cachedInfo : undefined}
         connecting={localView?.connecting}
         providerId={localView?.providerId}
         presetId={localView?.presetId}

@@ -12,6 +12,7 @@ import {
   type AgentEvent,
   type AgentExecution,
   type AgentInteraction,
+  type AgentInteractionSummary,
   type AgentPart,
   type AgentProjection,
   createAgentJournalWriter,
@@ -38,12 +39,14 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import {
   contentOf,
+  countPendingInteractionsForSession,
   decodeInlineDataUrl,
   formatRemoteExternalToolInput,
   formatRemoteExternalToolName,
   projectMessagePart,
   type ProjectedPart,
   getSession,
+  historyRevisionOf,
   INLINE_TEXT_LIMIT,
   projectInteractionContent,
   revisionOf,
@@ -55,6 +58,7 @@ import {
 } from './agentQueries'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import { RemoteCatalogTracker } from './RemoteCatalogTracker'
 import { RemoteUploads } from './RemoteUploads'
 
 const logger = loggerService.withContext('RemoteAgentJournal')
@@ -210,6 +214,15 @@ export class SessionJournal {
   get activeExecutionId(): string | undefined {
     return this.execution?.executionId
   }
+  get activeExecutionStatus(): 'running' | 'awaiting-approval' | 'finalizing' | undefined {
+    const status = this.execution?.status
+    return status === 'running' || status === 'awaiting-approval' || status === 'finalizing' ? status : undefined
+  }
+  pendingInteractionSummary(interactionId: string): AgentInteractionSummary | undefined {
+    if (this.execution?.approvals.get(interactionId)?.status !== 'pending') return undefined
+    const summary = this.interactionDetails.get(interactionId)?.description.summary
+    return summary?.status === 'pending' ? summary : undefined
+  }
   observe(observer: () => void): () => void {
     this.observers.add(observer)
     return () => this.observers.delete(observer)
@@ -329,8 +342,24 @@ export class SessionJournal {
       }
       return
     }
-    if (this.listener?.current) return
-    const listener = new RemoteAgentListener(this, randomUUID())
+    const liveRunId = manager.getActiveStreamRunId?.(this.topicId)
+    if (this.listener?.current) {
+      if (!liveRunId || this.listener.executionId === liveRunId) return
+      // Keep the prior listener intact while its terminal dispatch/persistence is still delivering
+      // onDone/onPaused/onError (e.g., a chained follow-up started during terminal broadcast).
+      if (
+        manager.hasTerminalDispatchInFlight?.(this.topicId) ||
+        manager.hasTerminalPersistenceInFlight?.(this.topicId)
+      ) {
+        return
+      }
+      const staleExecutionId = this.listener.executionId
+      this.listener.dispose()
+      this.listener = undefined
+      this.abandonExecution(staleExecutionId, new Error('Superseded by successor execution'))
+    }
+    const executionId = liveRunId ?? randomUUID()
+    const listener = new RemoteAgentListener(this, executionId)
     this.listener = listener
     let attached = false
     try {
@@ -399,6 +428,7 @@ export class SessionJournal {
     try {
       const result = await startAgentSessionRun({
         sessionId: this.sessionId,
+        runId: listener.executionId,
         userParts: [...(text.trim() ? [{ type: 'text' as const, text }] : []), ...attachments],
         listeners: [listener],
         requireIdle: { expectedAgentId },
@@ -889,14 +919,10 @@ export class SessionJournal {
   }
 
   onTerminal(listener: RemoteAgentListener, result: StreamDoneResult | StreamPausedResult | StreamErrorResult): void {
-    if (
-      !listener.current ||
-      result.isTopicDone === false ||
-      (this.execution && this.execution.executionId !== listener.executionId)
-    )
-      return
+    if (!listener.current || (this.execution && this.execution.executionId !== listener.executionId)) return
     const execution = this.ensureExecution(listener.executionId)
     listener.current = false
+    if (this.listener === listener) this.listener = undefined
     const saved =
       result.persistence?.status === 'saved' && 'historyRevision' in result.persistence.message
         ? result.persistence.message
@@ -977,6 +1003,11 @@ export class SessionJournal {
       })
     }
     this.publishSession()
+    const manager = application.get('AiStreamManager')
+    const liveRunId = manager.getActiveStreamRunId?.(this.topicId)
+    if (manager.hasLiveStream(this.topicId) && (!liveRunId || liveRunId !== execution.executionId)) {
+      this.poll()
+    }
   }
 
   dispose(): void {
@@ -989,7 +1020,10 @@ export class SessionJournal {
   }
 
   private emptyProjection(): AgentProjection {
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
+    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId, {
+      includeControls: true,
+      pendingInteractionCount: countPendingInteractionsForSession(this.sessionId)
+    })
     if (!session) throw new RemoteRpcError('NOT_FOUND', 'Session has no agent')
     return {
       cursor: { sessionId: this.sessionId, streamEpoch: this.epoch, seq: '0' },
@@ -1012,22 +1046,34 @@ export class SessionJournal {
       this.pendingSettlement = false
       messagesChanged = true
     }
+    let entity
+    try {
+      entity = getSession(this.sessionId)
+    } catch (error) {
+      if (error instanceof RemoteRpcError && error.data.reason === 'NOT_FOUND') return
+      throw error
+    }
     if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
-    if (session)
-      this.append({
-        kind: 'session.updated',
-        payload: { ...session, historyRevision: this.projection.session.historyRevision }
-      })
+    const session = toSessionSummary(entity, this.execution?.executionId, {
+      includeControls: true,
+      pendingInteractionCount: countPendingInteractionsForSession(this.sessionId)
+    })
+    if (!session) return
+    const next = { ...session, historyRevision: this.projection.session.historyRevision }
+    if (isDeepStrictEqual(next, this.projection.session)) return
+    this.append({
+      kind: 'session.updated',
+      payload: next
+    })
   }
 
-  /** Durable rows changed since the last committed revision; the session's updatedAt is the history revision. */
+  /** Durable rows changed since the last committed revision; transcript timestamps own historyRevision. */
   private commitHistory(): Set<string> {
     const session = getSession(this.sessionId)
     const previous = Number(this.projection.session.historyRevision)
-    const historyRevision = revisionOf(session.updatedAt)
+    const historyRevision = historyRevisionOf(session)
     if (Number(historyRevision) <= previous) return new Set()
     const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
     this.append({
@@ -1364,10 +1410,38 @@ class RemoteAgentListener implements StreamListener {
 /** Shared journals: one per session regardless of how many devices subscribe. */
 export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
+  readonly catalogTracker = new RemoteCatalogTracker()
   private readonly journals = new Map<string, SessionJournal>()
+  private readonly evictionListeners = new Set<(sessionId: string) => void>()
+
+  onEvict(listener: (sessionId: string) => void): () => void {
+    this.evictionListeners.add(listener)
+    return () => this.evictionListeners.delete(listener)
+  }
 
   publishSession(sessionId: string, messagesChanged = false): void {
     this.journals.get(sessionId)?.publishSession(messagesChanged)
+  }
+
+  forEachOpenSession(fn: (sessionId: string) => void): void {
+    for (const sessionId of this.journals.keys()) fn(sessionId)
+  }
+
+  sessionAgentId(sessionId: string): string | undefined {
+    return this.journals.get(sessionId)?.projection.session.agentId
+  }
+
+  evictSession(sessionId: string): void {
+    const journal = this.journals.get(sessionId)
+    if (journal) {
+      journal.dispose()
+      this.journals.delete(sessionId)
+    }
+    for (const listener of [...this.evictionListeners]) listener(sessionId)
+  }
+
+  peekJournal(sessionId: string): SessionJournal | undefined {
+    return this.journals.get(sessionId)
   }
 
   journal(sessionId: string): SessionJournal {
@@ -1390,10 +1464,18 @@ export class RemoteAgentHub {
   }
 
   activeExecutionId(sessionId: string): string | undefined {
+    const topicId = buildAgentSessionTopicId(sessionId)
+    const manager = application.get('AiStreamManager')
     const journal = this.journals.get(sessionId)
-    if (journal) return journal.activeExecutionId
+    if (journal) {
+      journal.poll()
+      return journal.activeExecutionId
+    }
+    if (typeof manager.getActiveStreamRunId === 'function') {
+      return manager.getActiveStreamRunId(topicId)
+    }
     const busy =
-      application.get('AiStreamManager').hasLiveStream(buildAgentSessionTopicId(sessionId)) ||
+      manager.hasLiveStream(topicId) ||
       application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy
     return busy ? this.journal(sessionId).activeExecutionId : undefined
   }

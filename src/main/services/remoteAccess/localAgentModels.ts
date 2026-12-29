@@ -127,6 +127,15 @@ async function runNativeProbe(
   return filterSelectableLocalNativeModels(binding, catalog)
 }
 
+export function peekCachedLocalNativeModels(
+  binding: LocalAgentRuntime & LocalAgentProviderPrecondition
+): LocalAgentModelCatalog['models'] | undefined {
+  const key = nativeProbeKey(binding)
+  const cached = nativeCatalogCache.get(key)
+  if (!cached || cached.expiresAt <= Date.now()) return undefined
+  return cached.models
+}
+
 export type NativeModelProbeResult = { ok: true; models: LocalAgentModelCatalog['models'] } | { ok: false }
 
 export async function probeLocalNativeModels(

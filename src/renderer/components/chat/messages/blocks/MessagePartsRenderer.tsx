@@ -92,7 +92,7 @@ import {
   shouldAbsorbSubagentControlInStream,
   type ToolRenderItem
 } from '../tools/toolResponse'
-import type { MessageListItem } from '../types'
+import type { MessageListItem, OpenAgentToolFlowInput } from '../types'
 import { getMessageListPartId } from '../utils/messageListItem'
 import {
   EMPTY_LAYOUT,
@@ -432,7 +432,7 @@ interface RenderGroupedEntryOptions {
   settleActiveTools?: boolean
   settleStreamingReasoning?: boolean
   waitingForInput?: boolean
-  openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+  openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
 }
 
 const EMPTY_CITATION_PROJECTIONS: ReadonlyMap<CherryMessagePart, ResolvedCitationMarkers> = new Map()
@@ -1045,6 +1045,10 @@ function renderPart(
 
     case 'data-clear':
       // Context boundaries render at the message-frame level as a divider.
+      return null
+
+    case 'data-handoff':
+      // Context handoff dividers render at the message-frame level above the triggering user message.
       return null
 
     case 'data-scheduled-run-report':
@@ -1889,6 +1893,53 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
     () => (hideProcessDetails ? 'preparing' : (liveLayout?.status ?? getProcessingPlaceholderStatus(partEntries))),
     [hideProcessDetails, liveLayout?.status, partEntries]
   )
+  const reader = React.use(ProjectionPartContext)
+  const runtimeStatusEntry = useMemo(() => {
+    for (let i = partEntries.length - 1; i >= 0; i--) {
+      if (partEntries[i].part.type === 'data-runtime-status') return partEntries[i]
+    }
+    return undefined
+  }, [partEntries])
+  const runtimeStatusPartId = liveLayout ? runtimeStatusEntry?.partId : undefined
+  const liveRuntimeStatusPart = React.useSyncExternalStore(
+    useCallback(
+      (listener) => (runtimeStatusPartId && reader ? reader.subscribe(runtimeStatusPartId, listener) : () => {}),
+      [reader, runtimeStatusPartId]
+    ),
+    useCallback(
+      () => (runtimeStatusPartId && reader ? reader.read(runtimeStatusPartId) : runtimeStatusEntry?.part),
+      [reader, runtimeStatusEntry?.part, runtimeStatusPartId]
+    )
+  )
+  const { promptProgress, runtimeStatus } = useMemo(() => {
+    const hasSemanticOutput = liveLayout
+      ? Boolean(liveLayout.visible)
+      : messageParts.some((part) => {
+          if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim())
+          return (
+            part.type === 'file' ||
+            part.type === 'data-video' ||
+            part.type.startsWith('tool-') ||
+            part.type === 'dynamic-tool'
+          )
+        })
+    const runtimeStatusPart = liveLayout
+      ? liveRuntimeStatusPart
+      : messageParts.findLast((part) => part.type === 'data-runtime-status')
+    const resolvedRuntimeStatus =
+      !hasSemanticOutput && runtimeStatusPart?.type === 'data-runtime-status'
+        ? (runtimeStatusPart.data ?? undefined)
+        : undefined
+    if (liveLayout) return { promptProgress: undefined, runtimeStatus: resolvedRuntimeStatus }
+    const progressPart = messageParts.findLast((part) => part.type === 'data-prompt-progress')
+    return {
+      promptProgress:
+        !hasSemanticOutput && progressPart?.type === 'data-prompt-progress'
+          ? (progressPart.data ?? undefined)
+          : undefined,
+      runtimeStatus: resolvedRuntimeStatus
+    }
+  }, [liveLayout, liveRuntimeStatusPart, messageParts])
   const nextReportArtifactToolResponses = useMemo(
     () => getReportArtifactToolViews(partEntries, message.id),
     [partEntries, message.id]
@@ -2089,9 +2140,25 @@ const MessagePartsRendererContent = React.memo(function MessagePartsRendererCont
   const placeholder = isActiveTurnProcessing ? (
     <AnimatedBlockWrapper key="message-loading-placeholder" enableAnimation={true}>
       {activeRetry ? (
-        <RetryStatusBlock data={activeRetry} />
+        <>
+          <RetryStatusBlock data={activeRetry} />
+          {promptProgress && (
+            <PlaceholderBlock
+              isProcessing={true}
+              createdAt={message.createdAt}
+              status={placeholderStatus}
+              progress={promptProgress}
+            />
+          )}
+        </>
       ) : (
-        <PlaceholderBlock isProcessing={true} createdAt={message.createdAt} status={placeholderStatus} />
+        <PlaceholderBlock
+          isProcessing={true}
+          createdAt={message.createdAt}
+          status={placeholderStatus}
+          progress={promptProgress}
+          runtimeStatus={runtimeStatus}
+        />
       )}
     </AnimatedBlockWrapper>
   ) : null
@@ -2519,7 +2586,9 @@ function useAddressedMessageParts(
             part.type === 'reasoning' || isToolUIPart(part) || isCommentaryTextPart(part) ? 'process' : undefined
           return { layout: source ? { side: single(partId, entry) } : EMPTY_LAYOUT, first: process, last: process }
         }
-        if (part.type === 'data-retry') return { layout: { side: single(partId, entry) } }
+        if (part.type === 'data-retry' || part.type === 'data-runtime-status') {
+          return { layout: { side: single(partId, entry) } }
+        }
         if (isHiddenPart(part))
           return {
             layout: source || part.type === 'data-agent-task-event' ? { side: single(partId, entry) } : EMPTY_LAYOUT

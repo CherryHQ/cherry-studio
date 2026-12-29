@@ -7,6 +7,7 @@ import type { WorkspaceGitHubStatus } from '../../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh } from '../events'
 import { workspaceStatusCache } from '../githubDataCache'
 import { GitHubHeaderControl } from '../GitHubHeaderControl'
+import { clearMockPluginQueries, useMockPluginEvent, useMockPluginQuery } from './mockPluginQuery'
 
 const mockWorkspaceStatus = vi.fn()
 const mockRunStacked = vi.fn()
@@ -24,7 +25,8 @@ const mockRpcClient = {
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
-  usePluginEvent: () => {},
+  usePluginEvent: (token: never, handler: never) => useMockPluginEvent(token, handler),
+  usePluginQuery: (opts: never) => useMockPluginQuery(opts),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -115,6 +117,7 @@ function makeStatus(overrides?: Partial<WorkspaceGitHubStatus>): WorkspaceGitHub
 describe('GitHubHeaderControl', () => {
   beforeEach(() => {
     workspaceStatusCache.clear()
+    clearMockPluginQueries()
     mockWorkspaceStatus.mockReset()
     mockRunStacked.mockReset()
     mockNotify.mockReset()
@@ -123,6 +126,7 @@ describe('GitHubHeaderControl', () => {
 
   afterEach(() => {
     cleanup()
+    clearMockPluginQueries()
   })
 
   it('hides outside GitHub repositories', async () => {

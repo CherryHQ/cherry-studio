@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   readChatDraftCache,
-  registerChatDraftPresence,
+  getChatDraftCacheKey,
   writeChatDraftCache
 } from '@renderer/components/composer/variants/chat/chatDraftCache'
 import type { Tab } from '@renderer/hooks/tab'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 
 import { SubWindowControls } from '../SubWindowControls'
 
@@ -121,10 +122,10 @@ describe('SubWindowControls', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('requires confirmation for a mounted draft even after the cache expires', () => {
+  it('requires confirmation for a temporary edit even after the ordinary draft expires', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     writeChatDraftCache('topic-1', { ...readChatDraftCache('topic-1'), text: 'Unsent draft' })
-    const release = registerChatDraftPresence('topic-1', () => true)
+    const release = composerDraftService.protectEdit(getChatDraftCacheKey('topic-1'))
     try {
       render(<SubWindowControls />)
       clock.mockReturnValue(1000 + 25 * 60 * 60 * 1000)

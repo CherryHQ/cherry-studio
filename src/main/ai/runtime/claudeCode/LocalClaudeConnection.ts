@@ -49,6 +49,7 @@ import type {
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { resolveClaudeLaunch } from './localClaudeLaunch'
+import { buildLocalClaudeRefusalAttribution } from './refusalPresentation'
 
 const UNSUPPORTED_CLAUDE_SLASH_COMMANDS = new Set([
   '__remote-workflow',
@@ -254,6 +255,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       }
     }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
+    this.refusalAttribution = buildLocalClaudeRefusalAttribution({
+      modelBinding: launch.modelBinding,
+      baseUrl: launch.modelBinding?.settingsEnv?.ANTHROPIC_BASE_URL ?? launch.env.ANTHROPIC_BASE_URL,
+      model
+    })
     const promptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     this.promptSuggestionsEnabled = promptSuggestions
@@ -355,7 +361,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const models = await this.handle!.claude.supportedModels()
     if (models.status === 'confirmed') {
       this.effortModels = models.value
-      this.localSessionInfo.models = models.value.map((m) => ({ id: m.value, name: m.displayName }))
+      this.localSessionInfo.models = models.value.map((m) => ({
+        id: m.value,
+        name: m.displayName,
+        ...(m.resolvedModel && { resolvedModel: m.resolvedModel })
+      }))
       const modelId = this.localSessionInfo.activeModel?.id ?? model
       if (modelId) this.updateActiveModel(modelId)
     }
@@ -412,6 +422,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           toolCallId,
           toolName,
           originalInput: input,
+          providerMetadata,
           signal: AbortSignal.any([signal, this.abortController.signal]),
           resolve
         })

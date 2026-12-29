@@ -30,6 +30,11 @@ import {
   npmPackage,
   validateFiles
 } from '../../src/main/features/plugins/package/official/archive'
+import { linkOfficialServer } from '../../src/main/features/plugins/package/official/link'
+import {
+  parseOfficialManifest,
+  parseCommunityManifest
+} from '../../src/main/features/plugins/package/official/manifest'
 
 export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string) {
   return {
@@ -42,10 +47,11 @@ export function npmMetadata(target: { pluginId: string; version: string }, sourc
 
 export function inspectReleaseArchive(bytes: Uint8Array, integrity?: string) {
   const archive = readOfficialArchive(bytes, { integrity })
+  linkOfficialServer(archive)
   return withInventory(archive)
 }
 
-function withInventory(archive: ReturnType<typeof readOfficialArchive>) {
+function withInventory<T extends ReturnType<typeof readOfficialArchive | typeof readCommunityArchive>>(archive: T) {
   const inventory = Object.keys(archive.files)
     .sort()
     .map((path) => {
@@ -68,7 +74,8 @@ function inspectPackage(bytes: Uint8Array, channel: PackageChannel, integrity?: 
 }
 
 async function pack(files: Map<string, Buffer>, channel: PackageChannel) {
-  const manifest = validateFiles(files, undefined, channel)
+  const manifest =
+    channel === 'community' ? validateFiles(files, parseCommunityManifest) : validateFiles(files, parseOfficialManifest)
   const metadata =
     channel === 'community'
       ? { name: communityPackage(manifest.pluginId), version: manifest.version }
