@@ -8,7 +8,7 @@ use crate::error::{InstallerError, Result};
 use crate::manifest::{ReleaseManifest, RootBinaryEntry, verify_manifest};
 use crate::staging::{
     installed_version_dir, stage_version_with_progress_range, staging_version_dir,
-    verify_directory_against_manifest_with_progress,
+    verify_staged_directory_fast,
 };
 use crate::state::{InstallScope, InstallState, atomic_replace};
 use crate::ui_contract::{HeadlessUiHost, LockAction, ProgressEvent, ProgressPhase, UiHost};
@@ -225,7 +225,7 @@ pub fn apply_staged_version_with_shell(
         total_bytes: None,
     });
     let last_verify_pct = std::sync::atomic::AtomicUsize::new(10);
-    verify_directory_against_manifest_with_progress(&stage_dir, manifest, |done, total| {
+    verify_staged_directory_fast(&stage_dir, manifest, |done, total| {
         let pct = 10 + (done * 45) / total.max(1);
         let prev = last_verify_pct.load(std::sync::atomic::Ordering::Relaxed);
         if pct >= prev + 2 || done == total {
