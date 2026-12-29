@@ -22,7 +22,7 @@ import {
   assertNever,
   mapDataApiErrorToRemoteReason
 } from './agentHandlerContext'
-import { getTask, getTaskTx } from './agentTaskQueries'
+import { getTask } from './agentTaskQueries'
 
 export type TaskMutationMethod = Extract<
   TaskMethod,
@@ -304,7 +304,9 @@ export function createTaskMutationHandlers(ctx: AgentHandlerContext): AgentHandl
               })
               if (!result) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
               updatedInfo = { ...result, agentId: owner.agentId }
-              return { status: 'applied', result: { task: getTaskTx(tx, params.taskId) } }
+              // Omit volatile TaskDetail from the durable receipt so post-commit timer re-arming
+              // never leaves a stale updatedAt or null nextRunAt frozen in remote_command.
+              return { status: 'applied', result: { taskId: params.taskId } }
             } catch (error) {
               mapTaskMutationError(error)
             }

@@ -396,7 +396,8 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
     }
     const updateReceipt = await rpc('agent.tasks.update', updateParams)
     expect(updateReceipt.status).toBe('applied')
-    expect((updateReceipt.result as { task: Record<string, unknown> }).task).toMatchObject({
+    expect(updateReceipt.result).toEqual({ taskId: created.id })
+    expect((await rpc('agent.tasks.get', { taskId: created.id })).task).toMatchObject({
       taskId: created.id,
       name: 'Updated remotely',
       timeoutMinutes: 0,
@@ -464,9 +465,58 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       reuse: { kind: 'reuse', sessionId: convo.id }
     })
     expect(freshRebind.status).toBe('applied')
-    expect((freshRebind.result as { task: { reuse: unknown } }).task.reuse).toEqual({
+    expect(freshRebind.result).toEqual({ taskId: task.id })
+    expect((await rpc('agent.tasks.get', { taskId: task.id })).task.reuse).toEqual({
       kind: 'reuse',
       sessionId: convo.id
+    })
+  })
+
+  it('keeps trigger updates free of stale receipt snapshots so immediate follow-up edits succeed', async () => {
+    const task = agentJobs.createTask(AGENT_ID, {
+      name: 'Interval task',
+      prompt: 'Ping',
+      trigger: { kind: 'interval', ms: 60_000 },
+      workspace: { type: 'system' },
+      timeoutMinutes: 5
+    })
+
+    const initial = (await rpc('agent.tasks.get', { taskId: task.id })).task
+    expect(initial.nextRunAt).not.toBeNull()
+
+    // Trigger change re-arms the schedule post-commit (persisting nextRun and advancing updatedAt).
+    const triggerCmdId = randomUUID()
+    const triggerParams = {
+      commandId: triggerCmdId,
+      taskId: task.id,
+      expectedUpdatedAt: initial.updatedAt,
+      trigger: { kind: 'interval' as const, ms: 120_000 }
+    }
+    const triggerReceipt = await rpc('agent.tasks.update', triggerParams)
+    expect(triggerReceipt.status).toBe('applied')
+    expect(triggerReceipt.result).toEqual({ taskId: task.id })
+    expect(await rpc('agent.tasks.update', triggerParams)).toEqual(triggerReceipt)
+    expect(await rpc('agent.commands.get', { commandId: triggerCmdId })).toEqual(triggerReceipt)
+
+    // Reading via agent.tasks.get immediately after returns the post-rearm nextRunAt and authoritative updatedAt
+    const afterTrigger = (await rpc('agent.tasks.get', { taskId: task.id })).task
+    expect(afterTrigger.trigger).toEqual({ kind: 'interval', ms: 120_000 })
+    expect(afterTrigger.nextRunAt).not.toBeNull()
+    expect(Date.parse(afterTrigger.updatedAt)).toBeGreaterThan(Date.parse(initial.updatedAt))
+
+    // Follow-up edit using the authoritative updatedAt succeeds instead of failing with STALE_REVISION
+    const followupReceipt = await rpc('agent.tasks.update', {
+      commandId: randomUUID(),
+      taskId: task.id,
+      expectedUpdatedAt: afterTrigger.updatedAt,
+      name: 'Renamed after trigger change'
+    })
+    expect(followupReceipt.status).toBe('applied')
+    expect(followupReceipt.result).toEqual({ taskId: task.id })
+    expect((await rpc('agent.tasks.get', { taskId: task.id })).task).toMatchObject({
+      taskId: task.id,
+      name: 'Renamed after trigger change',
+      trigger: { kind: 'interval', ms: 120_000 }
     })
   })
 
@@ -791,7 +841,8 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       prompt: 'Updated prompt'
     })
     expect(disabledEdit.status).toBe('applied')
-    expect((disabledEdit.result as { task: Record<string, unknown> }).task).toMatchObject({
+    expect(disabledEdit.result).toEqual({ taskId: localTask.id })
+    expect((await rpc('agent.tasks.get', { taskId: localTask.id })).task).toMatchObject({
       taskId: localTask.id,
       name: 'Edited while disabled',
       status: 'paused'
@@ -889,7 +940,8 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
       workspace: { kind: 'registered', id: wsB.id }
     })
     expect(invariantReceipt.status).toBe('applied')
-    expect((invariantReceipt.result as { task: Record<string, unknown> }).task).toMatchObject({
+    expect(invariantReceipt.result).toEqual({ taskId: boundTask.id })
+    expect((await rpc('agent.tasks.get', { taskId: boundTask.id })).task).toMatchObject({
       workspace: { kind: 'registered', id: wsA.id },
       reuse: { kind: 'reuse', sessionId: convoA.id }
     })

@@ -239,12 +239,14 @@ client-supplied `agentId` on by-`taskId` operations.
   with optional nullable `sessionId`).
 - `agent.tasks.update` accepts
   `{ commandId, taskId, expectedUpdatedAt?, name?, prompt?, trigger?, workspace?, timeoutMinutes?, reuse? }`
-  with at least one mutable field and settles receipts carrying
-  `{ task: TaskDetail }`. When `expectedUpdatedAt` is supplied, Desktop rejects
-  stale edits (including after a bound conversation is archived and unbound) with
-  `CONFLICT`. Existing Desktop `channelIds` subscriptions are preserved untouched,
-  and paused tasks owned by disabled local Agents remain editable without arming
-  execution.
+  with at least one mutable field and settles receipts carrying `{ taskId }` (matching
+  `agent.tasks.create`, so volatile scheduler-derived fields such as post-rearm
+  `nextRunAt` and `updatedAt` are never frozen in durable receipts; clients read the
+  authoritative detail via `agent.tasks.get`). When `expectedUpdatedAt` is supplied,
+  Desktop rejects stale edits (including after a bound conversation is archived and
+  unbound) with `CONFLICT`. Existing Desktop `channelIds` subscriptions are preserved
+  untouched, and paused tasks owned by disabled local Agents remain editable without
+  arming execution.
 - `agent.tasks.delete` accepts `{ commandId, taskId, deleteConversations? }` and
   returns `{ taskId, deleted: true }`. Active runs are cancelled; setting
   `deleteConversations: true` removes associated conversations or rejects with

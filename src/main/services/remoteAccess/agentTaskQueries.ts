@@ -12,7 +12,6 @@ import type {
 } from '@cherrystudio/remote-protocol/agent'
 import { taskStatusSchema } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
-import type { DbOrTx } from '@data/db/types'
 import { agentTaskService, type TaskRunRecord } from '@data/services/AgentTaskService'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
@@ -123,12 +122,6 @@ function toTaskDetail(task: ScheduledTaskEntity): TaskDetail {
 
 export function getTask(taskId: string): TaskDetail {
   return toTaskDetail(taskById(taskId))
-}
-
-export function getTaskTx(tx: DbOrTx, taskId: string): TaskDetail {
-  const task = agentTaskService.getTaskByIdTx(tx, taskId)
-  if (!task) throw new RemoteRpcError('NOT_FOUND', 'Task not found')
-  return toTaskDetail(task)
 }
 
 function toTaskRun(run: TaskRunRecord): TaskRun {
