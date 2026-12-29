@@ -124,6 +124,24 @@ export function CoordinatorConversation({
   useEffect(() => {
     mainSessionIdRef.current = binding.mainSessionId
   }, [binding.mainSessionId])
+  // Anchor live-tail entries into olderPages once history is expanded so sliding the 50-entry tail never drops boundary items.
+  useEffect(() => {
+    const tailEntries = data?.entries
+    if (!hasLoadedOlder || !tailEntries?.length) return
+    const targetSessionId = binding.mainSessionId
+    setOlderPages((prev) => {
+      if (!prev || prev.sessionId !== targetSessionId) return prev
+      const existingIds = new Set(prev.entries.map((entry) => entry.id))
+      if (tailEntries.every((entry) => existingIds.has(entry.id))) return prev
+      const byId = new Map<string, AssistantEntry>()
+      for (const entry of prev.entries) byId.set(entry.id, entry)
+      for (const entry of tailEntries) byId.set(entry.id, entry)
+      return {
+        ...prev,
+        entries: [...byId.values()]
+      }
+    })
+  }, [binding.mainSessionId, data?.entries, hasLoadedOlder])
   const mergedEntries = useMemo(() => {
     const tailEntries = data?.entries ?? []
     if (!olderState?.entries.length) return tailEntries
@@ -159,6 +177,7 @@ export function CoordinatorConversation({
         const byId = new Map<string, AssistantEntry>()
         for (const entry of page.entries) byId.set(entry.id, entry)
         for (const entry of current?.entries ?? []) byId.set(entry.id, entry)
+        for (const entry of data?.entries ?? []) byId.set(entry.id, entry)
         return {
           sessionId: targetSessionId,
           entries: [...byId.values()],
@@ -179,7 +198,7 @@ export function CoordinatorConversation({
         loadingOlderSessionRef.current = null
       }
     }
-  }, [binding.mainSessionId, data?.hasMore, data?.nextBefore, hasLoadedOlder, olderState, t])
+  }, [binding.mainSessionId, data?.entries, data?.hasMore, data?.nextBefore, hasLoadedOlder, olderState, t])
   const { data: worksData, refetch: refetchWorks } = useQuery('/pa/works', {
     swrOptions: {
       revalidateOnMount: true,
@@ -188,6 +207,18 @@ export function CoordinatorConversation({
   })
   useDataChange('/pa/works', () => void refetchWorks())
   const allWork = useMemo(() => worksData ?? data?.work ?? [], [worksData, data?.work])
+  const hasRunningUnstalledWork = useMemo(
+    () => allWork.some((work) => work.status === 'running' && !work.stalled),
+    [allWork]
+  )
+  // Re-query /pa/works periodically while active workers are unstalled so the 5-minute stall indicator surfaces without external events.
+  useEffect(() => {
+    if (!hasRunningUnstalledWork) return
+    const timer = window.setInterval(() => {
+      void refetchWorks()
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [hasRunningUnstalledWork, refetchWorks])
   const conversation = useMemo(
     () => (data ? { ...data, entries: mergedEntries, work: allWork, hasMore } : undefined),
     [allWork, data, hasMore, mergedEntries]

@@ -38,6 +38,20 @@ function buildNextPolicyOverride(
   return { ...baseOverride, permissionMode }
 }
 
+/** Merge an accepted rule bullet into unsaved draft instructions so a subsequent Save keeps both. */
+export function mergeAcceptedRuleIntoDraftInstructions(draftInstructions: string, acceptedRuleRaw: string): string {
+  const normalized = acceptedRuleRaw.replace(/\s+/g, ' ').trim().slice(0, 500)
+  if (!normalized) return draftInstructions
+  const bullet = normalized.startsWith('- ') ? normalized : `- ${normalized}`
+  const existingLines = draftInstructions
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (existingLines.includes(bullet) || existingLines.includes(normalized)) return draftInstructions
+  const base = draftInstructions.trimEnd()
+  return base ? `${base}\n${bullet}` : bullet
+}
+
 type ProjectDraft = {
   base?: ProjectScope
   instructions: string
@@ -141,9 +155,17 @@ export function useWorkspaceProject(workspaceId: string | undefined) {
           : !!current.instructions.trim()
         const curStateChanged = current.state !== prevBase?.state
         const curPolicyChanged = current.permissionMode !== (prevBase?.policyOverride?.permissionMode ?? 'inherit')
+        const acceptedRule =
+          body.action === 'accept'
+            ? (body.ruleText ?? prevBase?.ruleProposals?.find((item) => item.id === proposalId)?.proposedRule ?? '')
+            : ''
         return {
           base: saved,
-          instructions: curInstructionsChanged ? current.instructions : saved.instructions,
+          instructions: curInstructionsChanged
+            ? body.action === 'accept'
+              ? mergeAcceptedRuleIntoDraftInstructions(current.instructions, acceptedRule)
+              : current.instructions
+            : saved.instructions,
           state: curStateChanged ? current.state : saved.state,
           permissionMode: curPolicyChanged
             ? current.permissionMode

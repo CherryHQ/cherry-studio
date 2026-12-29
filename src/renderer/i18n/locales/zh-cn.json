@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "夜间简报",
   "personal_assistant.brief.row_title": "夜间简报：免打扰期间汇总了 {{count}} 条动态",
   "personal_assistant.brief.view_details": "查看详情",
+  "personal_assistant.channels.runtime_notice": "个人助理需要显式配置会话或频道 ID 白名单（在聊天中发送 /whoami 可获取 ID），并统一使用个人助理的共享权限设置。",
   "personal_assistant.conversation": "对话",
   "personal_assistant.events.empty": "暂无活跃的外部事件订阅",
   "personal_assistant.events.mute_in_quiet_hours": "免打扰时段静音此提醒",

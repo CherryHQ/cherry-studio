@@ -1292,22 +1292,31 @@ it('requests cursor-paginated conversation history, merges without duplicates, a
     expect(screen.queryByRole('button', { name: en['personal_assistant.load_earlier'] })).not.toBeInTheDocument()
   )
 
-  // Live tail refetch updates processing -> answer while preserving previously loaded older pages.
+  // Live tail refetch advances (sliding latestInput out of the 50-item tail window) while preserving both boundary and older entries.
+  const brandNewEntry: AssistantEntry = {
+    id: 'entry-brand-new',
+    kind: 'answer',
+    text: 'Brand new tail entry',
+    createdAt: 700,
+    attachments: []
+  }
   reads['/pa/conversation'] = {
     entries: [
-      latestInput,
       {
         ...latestProcessing,
         text: 'Final settled answer',
         state: undefined
-      }
+      },
+      brandNewEntry
     ],
     work: [],
     hasMore: true,
-    nextBefore: 500
+    nextBefore: 600
   }
   act(() => MockDataApiUtils.emitDataChange([{ endpoint: '/pa/conversation' }]))
-  expect(await screen.findByText('Final settled answer')).toBeVisible()
+  expect(await screen.findByText('Brand new tail entry')).toBeVisible()
+  expect(screen.getByText('Final settled answer')).toBeVisible()
+  expect(screen.getByText('Latest message')).toBeVisible()
   expect(screen.getByText('Middle page message')).toBeVisible()
   expect(screen.getByText('Oldest page message')).toBeVisible()
   expect(screen.queryByRole('button', { name: en['personal_assistant.load_earlier'] })).not.toBeInTheDocument()

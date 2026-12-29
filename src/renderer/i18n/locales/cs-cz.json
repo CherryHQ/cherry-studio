@@ -4524,6 +4524,7 @@
   "personal_assistant.brief.panel_title": "Morning Brief",
   "personal_assistant.brief.row_title": "Morning brief: {{count}} updates collected during quiet hours",
   "personal_assistant.brief.view_details": "View details",
+  "personal_assistant.channels.runtime_notice": "Osobní asistent vyžaduje explicitní seznam povolených ID chatů nebo kanálů (odešlete /whoami v chatu pro zjištění ID) a používá sdílená nastavení oprávnění Osobního asistenta.",
   "personal_assistant.conversation": "Konverzace",
   "personal_assistant.events.empty": "No active external event subscriptions",
   "personal_assistant.events.mute_in_quiet_hours": "Mute during quiet hours",

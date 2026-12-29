@@ -387,8 +387,9 @@ export function createPiInteractionPorts(
     const worker = turn && bindWorkerApproval(options, call.signal)
     const unavailable = () => {
       if (!turn || call.signal.aborted) return
-      recordWorkerApprovalFailure(turn)
-      recordUnavailableWorkerApproval(turn)
+      if (recordUnavailableWorkerApproval(turn)) {
+        recordWorkerApprovalFailure(turn)
+      }
     }
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)

@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "朝のブリーフ",
   "personal_assistant.brief.row_title": "朝のブリーフ：おやすみ時間中の更新 {{count}} 件",
   "personal_assistant.brief.view_details": "詳細を見る",
+  "personal_assistant.channels.runtime_notice": "パーソナルアシスタントではチャットまたはチャンネル ID の明示的な許可リスト（チャットで /whoami を送信して確認）が必要で、共有権限設定が適用されます。",
   "personal_assistant.conversation": "会話",
   "personal_assistant.events.empty": "有効な外部イベント購読はありません",
   "personal_assistant.events.mute_in_quiet_hours": "おやすみ時間中はミュート",

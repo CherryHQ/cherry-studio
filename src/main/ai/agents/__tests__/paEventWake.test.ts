@@ -1,5 +1,6 @@
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { v7 as uuidv7 } from 'uuid'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -12,9 +13,13 @@ import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbType } from '@data/db/types'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { readMcpEventScheduleMetadata } from '@data/services/McpAutomationReadService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -25,9 +30,14 @@ import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { CHERRY_INTERNAL_EVENTS_SERVER_ID } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { AgentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode } from '@shared/data/api/errors'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 import { inspectCoordinatorAgentTx } from '../paEventWake'
 
@@ -45,7 +55,9 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
   let busySessions: Set<string>
   let liveTopics: Set<string>
   let pendingUserSessions: Set<string>
-  let activeTurn: { sessionId: string; contextId: string; turnRef: string; headless: boolean } | undefined
+  let activeTurn:
+    | { sessionId: string; contextId: string; turnRef: string; headless: boolean; readonlyEventTurn?: boolean }
+    | undefined
   let service: McpEventSubscriptionService
 
   beforeEach(() => {
@@ -74,7 +86,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
               : 'interactive'
             : 'none',
         userResponse: activeTurn?.headless ? 'unavailable' : 'stream',
-        readonlyEventTurn: false,
+        readonlyEventTurn: activeTurn?.readonlyEventTurn === true,
         autoApproveHeadlessTools: false
       })
     })
@@ -118,7 +130,13 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     })
   })
 
-  function seedNativeTurn(sessionId: string, agentId: string, sourceRef: string, headless: boolean) {
+  function seedNativeTurn(
+    sessionId: string,
+    agentId: string,
+    sourceRef: string,
+    headless: boolean,
+    readonlyEventTurn = false
+  ) {
     const contextId = uuidv7()
     const storeId = uuidv7()
     const nativeRoot = '4201'
@@ -148,7 +166,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
       .set({ contextId, inputContextId: contextId, replyId: turnRef })
       .where(eq(agentSessionMessageTable.id, sourceRef))
       .run()
-    activeTurn = { sessionId, contextId, turnRef, headless }
+    activeTurn = { sessionId, contextId, turnRef, headless, readonlyEventTurn }
     return { ...activeTurn, agentId, nativeRoot, sourceRef, permission: callPermission }
   }
 
@@ -306,16 +324,21 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
       error: null,
       statusAt: new Date(0).toISOString()
     }
-    insertAgentSessionMessages(db, {
-      id: workerReceiptId,
-      sessionId: binding.mainSessionId,
-      role: 'user',
-      status: 'success',
-      data: { parts: [{ type: 'text', text: 'Worker completed' }] },
-      delivery: workerEnvelope,
-      deliveryStatus: 'accepted',
-      deliverySenderSessionId: 'worker-sess'
-    })
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: binding.mainSessionId,
+        message: {
+          id: workerReceiptId,
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Worker completed' }] },
+          delivery: workerEnvelope,
+          deliveryStatus: 'accepted',
+          deliverySenderSessionId: 'worker-sess'
+        }
+      },
+      { db }
+    )
     await service.flushBatch(sub.id)
     // Still only the P1 worker receipt — event batch did not preempt it.
     expect(agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)).toHaveLength(1)
@@ -620,7 +643,7 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     await service.flushBatch(createdSub.id)
 
     const [wakeDelivery] = agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)
-    const bgLive = seedNativeTurn(binding.mainSessionId, binding.agentId, wakeDelivery.id, true)
+    const bgLive = seedNativeTurn(binding.mainSessionId, binding.agentId, wakeDelivery.id, true, true)
     db.transaction((tx) =>
       agentSessionMessageService.claimSessionDeliveryTx(tx, binding.mainSessionId, wakeDelivery.id, bgLive.turnRef)
     )
@@ -639,9 +662,29 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     )
     expect(elevatedBg.isError).toBe(true)
 
-    // 6) unsubscribe own subscription succeeds.
-    const unsubRes = await mcpEventsTool.execute(
+    // 6) read-only event wake cannot unsubscribe; interactive turn unsubscribes own subscription cleanly.
+    const readonlyUnsub = await mcpEventsTool.execute(
       bgOrigin,
+      { action: 'unsubscribe', subscription_id: createdSub.id },
+      signal
+    )
+    expect(readonlyUnsub.isError).toBe(true)
+    expect(service.listSubscriptions({ agentId: binding.agentId })).toHaveLength(1)
+
+    // Restore interactive turn to unsubscribe cleanly.
+    db.update(agentSessionMessageTable)
+      .set({ status: 'pending' })
+      .where(eq(agentSessionMessageTable.id, interactiveLive.turnRef))
+      .run()
+    activeTurn = {
+      sessionId: interactiveLive.sessionId,
+      contextId: interactiveLive.contextId,
+      turnRef: interactiveLive.turnRef,
+      headless: false,
+      readonlyEventTurn: false
+    }
+    const unsubRes = await mcpEventsTool.execute(
+      interactiveOrigin,
       { action: 'unsubscribe', subscription_id: createdSub.id },
       signal
     )
@@ -670,5 +713,298 @@ describe('PA MCP Event Wakeup (Pillar C)', () => {
     } finally {
       writeSpy.mockRestore()
     }
+  })
+
+  it('ignores resource-locked paused project receipts when admitting Global PA MCP event batches', async () => {
+    await service._doInit()
+    await service._doAllReady()
+
+    const binding = personalAssistantService.ensureGlobal()
+    const ws = agentWorkspaceService.findOrCreateByPath('/tmp/pa-event-paused-project')
+    personalAssistantService.enableProject({ workspaceId: ws.id })
+
+    // Create a coordinated worker delivery on the project, then pause the project so its completion receipt is resource-locked.
+    const sourceInputId = uuidv7()
+    const sourceReplyId = uuidv7()
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: binding.mainSessionId,
+        message: {
+          id: sourceInputId,
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Run work in paused project' }] }
+        }
+      },
+      { db }
+    )
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: binding.mainSessionId,
+        parentId: sourceInputId,
+        message: {
+          id: sourceReplyId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [] }
+        }
+      },
+      { db }
+    )
+    db.update(agentSessionMessageTable)
+      .set({ replyId: sourceReplyId })
+      .where(eq(agentSessionMessageTable.id, sourceInputId))
+      .run()
+    const workerAgentId = uuidv7()
+    db.insert(agentTable)
+      .values({
+        id: workerAgentId,
+        type: 'pi-durable',
+        name: 'Paused Project Worker Agent',
+        instructions: '',
+        orderKey: 'a3',
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      })
+      .run()
+    const workerSession = agentSessionService.create({
+      agentId: workerAgentId,
+      workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: ws.id },
+      name: 'Paused Project Worker'
+    })
+    const requestDeliveryId = uuidv7()
+    const nowIso = new Date().toISOString()
+    const workerIdentity = { agentId: workerAgentId, sessionId: workerSession.id }
+    const coordIdentity = { agentId: binding.agentId, sessionId: binding.mainSessionId }
+    const snap = { agentName: 'PA', sessionName: 'Session' }
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: workerSession.id,
+        deliveryReplyAnchor: sourceReplyId,
+        message: {
+          id: requestDeliveryId,
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Do project work' }] },
+          delivery: {
+            version: 1,
+            sender: coordIdentity,
+            receiver: workerIdentity,
+            senderSnapshot: snap,
+            receiverSnapshot: snap,
+            replyPolicy: 'completion',
+            sourceMessageId: null,
+            outcome: 'success',
+            error: null,
+            statusAt: nowIso,
+            coordinated: true
+          },
+          deliveryStatus: 'consumed',
+          deliveryInReplyTo: null,
+          deliverySenderSessionId: binding.mainSessionId
+        }
+      },
+      { db }
+    )
+    db.insert(assistantWorkTable)
+      .values({
+        deliveryId: requestDeliveryId,
+        workRef: 'work-paused-proj',
+        revision: 1,
+        ownerSessionId: binding.mainSessionId,
+        sourceId: sourceInputId,
+        item: 1,
+        fingerprint: 'fp-paused-proj',
+        sessionId: workerSession.id,
+        agentId: workerAgentId,
+        workspaceId: ws.id,
+        title: 'Paused project work',
+        createdAt: Date.now()
+      })
+      .run()
+
+    const workerReplyId = uuidv7()
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: workerSession.id,
+        parentId: requestDeliveryId,
+        message: {
+          id: workerReplyId,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Done' }] }
+        }
+      },
+      { db }
+    )
+    db.update(agentSessionMessageTable)
+      .set({ replyId: workerReplyId })
+      .where(eq(agentSessionMessageTable.id, requestDeliveryId))
+      .run()
+
+    // Pause the project BEFORE the completion receipt is processed.
+    personalAssistantService.updateProject(ws.id, { expectedRevision: 1, state: 'paused' })
+
+    const receiptId = uuidv7()
+    saveMessageWithDeferredToolMedia(
+      {
+        sessionId: binding.mainSessionId,
+        parentId: sourceReplyId,
+        deliveryReplyAnchor: sourceReplyId,
+        message: {
+          id: receiptId,
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Worker completed' }] },
+          delivery: {
+            version: 1,
+            sender: workerIdentity,
+            receiver: coordIdentity,
+            senderSnapshot: snap,
+            receiverSnapshot: snap,
+            replyPolicy: 'none',
+            sourceMessageId: workerReplyId,
+            outcome: 'success',
+            error: null,
+            statusAt: nowIso,
+            coordinated: true
+          },
+          deliveryStatus: 'accepted',
+          deliveryInReplyTo: requestDeliveryId,
+          deliverySenderSessionId: workerSession.id
+        }
+      },
+      { db }
+    )
+
+    // Sanity check: the paused project's receipt is genuinely resource-locked by assertCoordinatorClaimTx.
+    expect(() => personalAssistantService.assertCoordinatorClaimTx(db, binding.mainSessionId, receiptId)).toThrow(
+      expect.objectContaining({ code: ErrorCode.RESOURCE_LOCKED })
+    )
+
+    const sub = await service.createSubscription({
+      scope: 'agent',
+      agentId: binding.agentId,
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.pa_wake_signal',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Check global signal despite paused project receipt.',
+      permissionProfile: 'readonly_notify'
+    })
+    service.ingestOccurrences(sub.id, [
+      {
+        eventId: 'evt-paused-proj-1',
+        name: 'test.pa_wake_signal',
+        timestamp: '2026-12-28T06:00:00Z',
+        data: { topic: 'global', severity: 'high' }
+      }
+    ])
+    await service.flushBatch(sub.id)
+
+    const deliveries = agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)
+    expect(deliveries.some((msg) => msg.delivery?.wakeupKind === 'mcp-events')).toBe(true)
+  })
+
+  it('preserves autoApproveHeadlessTools on elevated PA MCP event wakeups in AgentChatContextProvider while keeping readonly_notify false', async () => {
+    await service._doInit()
+    await service._doAllReady()
+
+    const modelId = createUniqueModelId('pa-event-provider', 'model-1')
+    db.insert(userProviderTable)
+      .values({ providerId: 'pa-event-provider', name: 'PA Event', isEnabled: true, orderKey: 'a0' })
+      .run()
+    db.insert(userModelTable)
+      .values({
+        id: modelId,
+        providerId: 'pa-event-provider',
+        modelId: 'model-1',
+        name: 'model-1',
+        orderKey: 'a0',
+        capabilities: [],
+        supportsStreaming: true
+      })
+      .run()
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.personal_assistant.model_id', modelId)
+    onTestFinished(() => MockMainPreferenceServiceUtils.resetMocks())
+
+    const binding = personalAssistantService.ensureGlobal()
+    const origDriver = runtimeDriverRegistry.getAgentSessionDriver('pi-durable')
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      connect: vi.fn(),
+      validateSession: vi.fn().mockResolvedValue(undefined)
+    })
+    onTestFinished(() => {
+      if (origDriver) runtimeDriverRegistry.register(origDriver)
+    })
+
+    const elevatedSub = await service.createSubscription({
+      scope: 'agent',
+      agentId: binding.agentId,
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.pa_wake_signal',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Handle elevated event',
+      permissionProfile: 'elevated'
+    })
+    service.ingestOccurrences(elevatedSub.id, [
+      {
+        eventId: 'evt-elevated-1',
+        name: 'test.pa_wake_signal',
+        timestamp: '2026-12-28T07:00:00Z',
+        data: { topic: 'elevated', severity: 'high' }
+      }
+    ])
+    await service.flushBatch(elevatedSub.id)
+
+    const [elevatedDelivery] = agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)
+    const provider = new AgentChatContextProvider()
+    const elevatedCtx = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(binding.mainSessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      agentDeliveryMessage: elevatedDelivery,
+      headless: true
+    })
+    expect(elevatedCtx.autoApproveHeadlessTools).toBe(true)
+    expect(elevatedCtx.readonlyEventTurn).toBeUndefined()
+
+    db.update(agentSessionMessageTable)
+      .set({ deliveryStatus: 'consumed' })
+      .where(eq(agentSessionMessageTable.id, elevatedDelivery.id))
+      .run()
+
+    const readonlySub = await service.createSubscription({
+      scope: 'agent',
+      agentId: binding.agentId,
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.pa_wake_signal',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Handle readonly event',
+      permissionProfile: 'readonly_notify'
+    })
+    service.ingestOccurrences(readonlySub.id, [
+      {
+        eventId: 'evt-readonly-1',
+        name: 'test.pa_wake_signal',
+        timestamp: '2026-12-28T07:01:00Z',
+        data: { topic: 'readonly', severity: 'low' }
+      }
+    ])
+    await service.flushBatch(readonlySub.id)
+
+    const [readonlyDelivery] = agentSessionMessageService.listAcceptedSessionDeliveriesTx(db, binding.mainSessionId)
+    const readonlyCtx = await provider.validateDispatch({
+      topicId: buildAgentSessionTopicId(binding.mainSessionId),
+      trigger: 'submit-message',
+      userMessageParts: [],
+      agentDeliveryMessage: readonlyDelivery,
+      headless: true
+    })
+    expect(readonlyCtx.autoApproveHeadlessTools).toBeUndefined()
+    expect(readonlyCtx.readonlyEventTurn).toBe(true)
   })
 })

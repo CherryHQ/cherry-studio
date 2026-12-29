@@ -9,13 +9,15 @@ import type { ProjectScope, ResolveProjectRuleProposal } from '@shared/data/api/
 
 import { advanceProjectRevisionTx } from './assistantAssignments'
 import { findProjectTx, readProjectTx } from './assistantProjects'
+import { personalAssistantService } from './PersonalAssistantService'
 
 const MAX_PROJECT_RULE_PROPOSALS = 10
 const MIN_PROPOSAL_LENGTH = 4
 const MAX_PROPOSAL_LENGTH = 240
+export const MAX_ACCEPTED_RULE_LENGTH = 500
 
-function normalizeRuleText(raw: string): string {
-  return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PROPOSAL_LENGTH)
+function normalizeRuleText(raw: string, maxLength = MAX_PROPOSAL_LENGTH): string {
+  return raw.replace(/\s+/g, ' ').trim().slice(0, maxLength)
 }
 
 function canonicalRule(raw: string): string {
@@ -86,7 +88,7 @@ export function resolveProjectRuleProposal(
     const nextProposals = remaining.length > 0 ? remaining : null
 
     if (input.action === 'accept') {
-      const rule = normalizeRuleText(input.ruleText ?? target.proposedRule)
+      const rule = normalizeRuleText(input.ruleText ?? target.proposedRule, MAX_ACCEPTED_RULE_LENGTH)
       if (!rule) throw DataApiErrorFactory.validation({ ruleText: ['Rule text cannot be empty.'] })
       const base = current.instructions.trimEnd()
       const bullet = rule.startsWith('- ') ? rule : `- ${rule}`
@@ -96,6 +98,9 @@ export function resolveProjectRuleProposal(
     tx.update(projects).set({ ruleProposals: nextProposals }).where(eq(projects.workspaceId, workspaceId)).run()
     return readProjectTx(tx, workspaceId).scope
   })
+  if (input.action === 'accept') {
+    personalAssistantService.notifyProjectRuleAccepted()
+  }
   notifyDataApiDataChange([
     { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] },
     ...(input.action === 'accept'

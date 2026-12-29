@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "Morning Brief",
   "personal_assistant.brief.row_title": "Morning brief: {{count}} updates collected during quiet hours",
   "personal_assistant.brief.view_details": "View details",
+  "personal_assistant.channels.runtime_notice": "Trợ lý cá nhân yêu cầu danh sách cho phép ID cuộc trò chuyện hoặc kênh rõ ràng (gửi /whoami trong cuộc trò chuyện để lấy ID) và sử dụng cài đặt quyền dùng chung của Trợ lý cá nhân.",
   "personal_assistant.conversation": "Cuộc trò chuyện",
   "personal_assistant.events.empty": "No active external event subscriptions",
   "personal_assistant.events.mute_in_quiet_hours": "Mute during quiet hours",

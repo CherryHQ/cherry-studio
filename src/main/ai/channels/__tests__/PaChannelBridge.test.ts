@@ -24,6 +24,7 @@ import { invalidateCoordinatorApprovals } from '@main/ai/toolApproval/piCoordina
 import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file'
+import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AssistantEntry } from '@shared/data/api/schemas/personalAssistant'
@@ -975,6 +976,217 @@ describe('PaChannelBridge', () => {
       // Subsequent syncs do not duplicate the brief.
       await bridge.notifyOutputs()
       expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('includes tool input parameters in remote approval prompts and distinguishes approved:false desktop-only denials', async () => {
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      connectedAdapters.push(adapter)
+
+      bridge.start()
+      toolApprovalRegistry.register({
+        approvalId: 'tool-save-att',
+        sessionId: mainSessionId,
+        toolCallId: 'call-save-att',
+        toolName: 'mcp__cherry_files__save_attachment',
+        originalInput: { attachment: 'file_abc', output_path: '/tmp/report.pdf' },
+        resolve: () => {},
+        coordinator: {
+          contextId: 'ctx-tool-preview',
+          turnRef: 'turn-tool-preview',
+          preview: {
+            kind: 'tool',
+            toolName: 'mcp__cherry_files__save_attachment',
+            input: { attachment: 'file_abc', output_path: '/tmp/report.pdf' },
+            canonicalTool: projectPiCanonicalToolCall('mcp__cherry_files__save_attachment', {
+              attachment: 'file_abc',
+              output_path: '/tmp/report.pdf'
+            })
+          },
+          canApprove: () => true
+        }
+      })
+      invalidateCoordinatorApprovals()
+      await flushMicrotasks()
+
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'owner-chat',
+        expect.stringContaining('output_path: /tmp/report.pdf')
+      )
+      expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('attachment: file_abc'))
+
+      // Simulate agentConfigTool downgrading remote approval to { ok: true, approved: false }.
+      mockRespondToolApproval.mockReturnValueOnce({ ok: true, approved: false })
+      adapter.sendMessage.mockClear()
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/ok 1'
+      })
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'owner-chat',
+        expect.stringContaining('Cherry Studio desktop app'),
+        undefined
+      )
+      expect(adapter.sendMessage).not.toHaveBeenCalledWith('owner-chat', 'Approved.', undefined)
+    })
+
+    it('steps through multi-question AskUserQuestion prompts and executes burst-batched multiline commands sequentially', async () => {
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['owner-chat'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      connectedAdapters.push(adapter)
+
+      bridge.start()
+      const decisions = new Map<string, DispatchDecision>()
+
+      // Register a 2-question AskUserQuestion plus two shell approvals.
+      toolApprovalRegistry.register({
+        approvalId: 'multi-q-1',
+        sessionId: mainSessionId,
+        toolCallId: 'call-multi-q',
+        toolName: 'AskUserQuestion',
+        originalInput: {},
+        resolve: (d) => decisions.set('multi-q-1', d),
+        coordinator: {
+          contextId: 'ctx-q',
+          turnRef: 'turn-q',
+          preview: {
+            kind: 'question',
+            questions: [
+              {
+                question: 'Which environment?',
+                header: 'Env',
+                options: [
+                  { label: 'Staging', description: 'Pre-prod' },
+                  { label: 'Prod', description: 'Production' }
+                ],
+                multiSelect: false
+              },
+              {
+                question: 'Run migrations?',
+                header: 'DB',
+                options: [
+                  { label: 'Yes', description: 'Apply now' },
+                  { label: 'No', description: 'Skip' }
+                ],
+                multiSelect: false
+              }
+            ]
+          },
+          worker: {
+            deliveryId: 'del-multi-q',
+            rootDeliveryId: 'del-multi-q',
+            ownerSessionId: mainSessionId,
+            source: { workRef: 'work-q', workTitle: 'Deploy', agentName: 'Coder' },
+            isCurrent: () => true
+          },
+          canApprove: () => true
+        }
+      })
+      toolApprovalRegistry.register({
+        approvalId: 'burst-ok-1',
+        sessionId: mainSessionId,
+        toolCallId: 'call-burst-1',
+        toolName: 'bash',
+        originalInput: { command: 'echo 1' },
+        resolve: (d) => decisions.set('burst-ok-1', d),
+        coordinator: {
+          contextId: 'ctx-b',
+          turnRef: 'turn-b1',
+          preview: { kind: 'shell', shell: 'bash', command: 'echo 1', cwd: '/tmp', scope: 'host', risks: [] },
+          canApprove: () => true
+        }
+      })
+      toolApprovalRegistry.register({
+        approvalId: 'burst-ok-2',
+        sessionId: mainSessionId,
+        toolCallId: 'call-burst-2',
+        toolName: 'bash',
+        originalInput: { command: 'echo 2' },
+        resolve: (d) => decisions.set('burst-ok-2', d),
+        coordinator: {
+          contextId: 'ctx-b',
+          turnRef: 'turn-b2',
+          preview: { kind: 'shell', shell: 'bash', command: 'echo 2', cwd: '/tmp', scope: 'host', risks: [] },
+          canApprove: () => true
+        }
+      })
+      invalidateCoordinatorApprovals()
+      await flushMicrotasks()
+
+      expect(adapter.sendMessage).toHaveBeenCalledWith('owner-chat', expect.stringContaining('[Question #1 (1/2)]'))
+
+      // Answering Q1 alone must NOT settle the question yet; it prompts Q2.
+      adapter.sendMessage.mockClear()
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/answer 1 1'
+      })
+      expect(decisions.has('multi-q-1')).toBe(false)
+      expect(adapter.sendMessage).toHaveBeenCalledWith(
+        'owner-chat',
+        expect.stringContaining('[Question #1 (2/2)]'),
+        undefined
+      )
+
+      // Burst-batched multiline message (simulating ChannelMessageHandler 1s batcher) settles Q2 AND both shell approvals!
+      adapter.sendMessage.mockClear()
+      await bridge.handleIncoming(adapter, {
+        chatId: 'owner-chat',
+        userId: 'owner-1',
+        userName: 'Owner',
+        text: '/answer 1 2\n/ok 2\n/ok 3'
+      })
+      expect(decisions.get('multi-q-1')).toEqual({
+        approved: true,
+        updatedInput: { answers: { 'Which environment?': 'Staging', 'Run migrations?': 'No' } }
+      })
+      expect(decisions.get('burst-ok-1')).toEqual({ approved: true })
+      expect(decisions.get('burst-ok-2')).toEqual({ approved: true })
+    })
+
+    it('retries failed channel output delivery per recipient without duplicating successful recipients and skips conversation() when no channels exist', async () => {
+      // With zero active channels and zero connected adapters, syncOutputs must not reconstruct conversation().
+      const convoSpy = vi.spyOn(assistantPublicationService, 'conversation')
+      bridge.start()
+      await bridge.notifyOutputs()
+      expect(convoSpy).not.toHaveBeenCalled()
+
+      const channel = createPaChannel({ bot_token: 'tg-token', allowed_chat_ids: ['chat-a', 'chat-b'] })
+      const adapter = createMockAdapter({ agentId: globalAgentId, channelId: channel.id, connected: true })
+      connectedAdapters.push(adapter)
+      bridge.bootstrapCursor()
+
+      const syntheticEntries: AssistantEntry[] = [
+        {
+          id: 'retry-entry-1',
+          kind: 'answer',
+          text: 'Deliverable ready',
+          createdAt: Date.now(),
+          attachments: []
+        }
+      ]
+      convoSpy.mockReturnValue({ entries: syntheticEntries, work: [] })
+
+      // First attempt: chat-a succeeds, chat-b fails transiently.
+      adapter.sendMessage.mockImplementation(async (chatId) => {
+        if (chatId === 'chat-b') throw new Error('temporary network timeout')
+      })
+      await bridge.notifyOutputs()
+      await flushMicrotasks()
+      expect(adapter.sendMessage).toHaveBeenCalledTimes(2)
+
+      // Second attempt: chat-b succeeds; chat-a must NOT receive a duplicate.
+      adapter.sendMessage.mockClear()
+      adapter.sendMessage.mockResolvedValue(undefined)
+      await bridge.notifyOutputs()
+      await flushMicrotasks()
+      expect(adapter.sendMessage).toHaveBeenCalledTimes(1)
+      expect(adapter.sendMessage).toHaveBeenCalledWith('chat-b', 'Deliverable ready', undefined)
+      convoSpy.mockRestore()
     })
   })
 })

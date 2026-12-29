@@ -328,3 +328,73 @@ it('reviews pending rule proposals, edits and accepts one, and dismisses another
   expect(onSubmit).not.toHaveBeenCalled()
   expect(onOpenChange).not.toHaveBeenCalled()
 })
+
+it('preserves both unsaved instruction edits and an accepted rule proposal when saving', async () => {
+  const proposal = {
+    id: 'prop-draft',
+    source: 'steer' as const,
+    proposedRule: 'Always run typecheck before commit',
+    workRef: 'work-draft',
+    createdAt: 100
+  }
+  let scopes: ProjectScope[] = [{ ...project, ruleProposals: [proposal] }]
+
+  const { user, instructions, save } = await openSettings(scopes, () => {
+    vi.mocked(dataApiService.get).mockImplementation(async (path) => {
+      if (path === '/pa/scopes') return scopes as never
+      throw new Error(`Unexpected GET request: ${path}`)
+    })
+    vi.mocked(dataApiService.post).mockImplementation(async (path) => {
+      if (path === '/pa/projects/ws-a/proposals/prop-draft') {
+        const updated: ProjectScope = {
+          ...project,
+          instructions: `${project.instructions}\n- ${proposal.proposedRule}`,
+          revision: 5,
+          ruleProposals: undefined
+        }
+        scopes = [updated]
+        return updated as never
+      }
+      throw new Error(`Unexpected POST request: ${path}`)
+    })
+    vi.mocked(dataApiService.put).mockImplementation(async (path, options) => {
+      if (path === '/pa/projects/ws-a') {
+        const body = options?.body as { instructions?: string; expectedRevision: number }
+        const updated: ProjectScope = {
+          ...scopes[0],
+          instructions: body.instructions ?? scopes[0].instructions,
+          revision: body.expectedRevision + 1
+        }
+        scopes = [updated]
+        return updated as never
+      }
+      throw new Error(`Unexpected PUT request: ${path}`)
+    })
+  })
+
+  // User edits instructions first, creating an unsaved local draft.
+  await user.type(instructions, '\nKeep commits atomic')
+  expect(instructions).toHaveValue('Use CSV\nKeep commits atomic')
+
+  // Accepting the rule proposal merges the accepted bullet into the unsaved draft instead of dropping it.
+  const region = await screen.findByRole('region', { name: en['personal_assistant.project.proposals_title'] })
+  await user.click(within(region).getByRole('button', { name: en['personal_assistant.project.proposal_accept'] }))
+
+  await waitFor(() =>
+    expect(instructions).toHaveValue('Use CSV\nKeep commits atomic\n- Always run typecheck before commit')
+  )
+
+  // Saving submits the merged draft against the new revision 5 so neither edit is lost.
+  await user.click(save)
+  await waitFor(() =>
+    expect(dataApiService.put).toHaveBeenCalledWith(
+      '/pa/projects/ws-a',
+      expect.objectContaining({
+        body: expect.objectContaining({
+          expectedRevision: 5,
+          instructions: 'Use CSV\nKeep commits atomic\n- Always run typecheck before commit'
+        })
+      })
+    )
+  )
+})

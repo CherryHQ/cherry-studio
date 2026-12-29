@@ -19,7 +19,7 @@ Extend PA cleanly in three additive layers stacked on `feat/pa-sota-l2` without 
 1. **`PaChannelBridge` bidirectional IM bridge**:
    - Expose `<AgentChannels>` inside a `Channels` tab in `SharedAssistantSettings` bound to Global PA's `agentId`.
    - Intercept Global PA channel traffic in `ChannelMessageHandler` and route inbound text + attachments (via Main-trusted channel uploads) through `CoordinatorService.submit` into Global PA's fixed `mainSessionId`, mapping `/new` to `/clear` so context rotates without changing `mainSessionId`.
-   - Enforce a 1:1 owner chat allowlist (`allowed_chat_ids` / `allowed_channel_ids`, or locking to the first paired chat in `activeChatIds` when unconfigured so unsolicited secondary chats are rejected with a `/whoami` hint).
+   - Enforce an explicit owner chat allowlist (`allowed_chat_ids` / `allowed_channel_ids`, plus optional `allowed_user_ids`), rejecting any chat that is not explicitly allowlisted with a `/whoami` hint so unsolicited private or group chats can never inject prompts.
    - Maintain an idempotent Main-side outbound publication cursor driven by `onPaOutput` / `onTurnTerminal` / `onCoordinatorApprovalsChanged` (working even when zero Electron windows are open) to push new `answer`, `progress`, `notice`, file artifacts, and numbered `[Approval #n]` / `[Question #n]` cards, resolved remotely via `/approvals`, `/ok`, `/deny`, and `/answer`.
 2. **Project Playbook rule proposals (`Propose, Never Auto-Mutate`)**:
    - Add nullable JSON column `rule_proposals` on `assistant_project` (`0069_pa_project_rule_proposals.sql`), capturing deduplicated candidate rules (max 10) from `steer_work` corrections and declined worker approvals with user feedback (`>= 4` chars).
@@ -46,5 +46,5 @@ Extend PA cleanly in three additive layers stacked on `feat/pa-sota-l2` without 
 ## Risks
 
 - Text-based `/ok` / `/deny` / `/answer` commands rely on the current numbered pending list; concurrent approvals resolved on Desktop while the user types `/ok 1` are guarded by `approvalId` snapshot mapping per chat so stale indices never approve a newly arrived tool call.
-- Enabling IM access to Global PA expands the input surface; keeping the 1:1 owner chat allowlist closed by default once a first chat is paired prevents accidental group-chat prompt injection.
+- Enabling IM access to Global PA expands the input surface; requiring an explicit `allowed_chat_ids` / `allowed_channel_ids` allowlist before accepting any message prevents accidental group-chat or stranger prompt injection.
 - Event-driven wakeup turns share PA's coordinator session; enforcing P2 deferral and `McpEventSubscriptionService`'s 15-turn consecutive auto-fire circuit breaker prevents runaway event loops from starving interactive user turns.

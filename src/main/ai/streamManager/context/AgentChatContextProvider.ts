@@ -265,23 +265,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
         ? deliveryModeOverride
         : undefined
-    const permissionModeOverride =
-      isHeadless && !coordinatorReceipt
-        ? coordinated && deliveryMessage
-          ? resolveCoordinatedPermissionModeOverride(
-              application.get('DbService').getDb(),
-              deliveryMessage,
-              supportedModes
-            )
-          : (authority.permissionModeOverride ?? supportedDeliveryMode)
-        : undefined
-
+    const isElevatedPaEventWake =
+      coordinatorReceipt &&
+      deliveryMessage?.delivery?.wakeupKind === 'mcp-events' &&
+      deliveryMessage?.delivery?.autoApproveHeadlessTools === true
     const autoApproveHeadlessTools =
       isHeadless &&
-      !coordinatorReceipt &&
-      !coordinated &&
-      (authority.autoApproveHeadlessTools === true ||
-        (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
+      (isElevatedPaEventWake ||
+        (!coordinatorReceipt &&
+          !coordinated &&
+          (authority.autoApproveHeadlessTools === true ||
+            (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))))
     const readonlyEventTurn =
       isHeadless &&
       (managedScheduleInitialization ||
@@ -327,6 +321,18 @@ export class AgentChatContextProvider implements ChatContextProvider {
       useAgentDefaultModel,
       ...(acceptedCoordinatorModel && { acceptedCoordinatorModel })
     })
+
+    // Re-evaluate coordinated worker policy after async session validation so mid-admission policy updates take effect.
+    const permissionModeOverride =
+      isHeadless && !coordinatorReceipt
+        ? coordinated && deliveryMessage
+          ? resolveCoordinatedPermissionModeOverride(
+              application.get('DbService').getDb(),
+              deliveryMessage,
+              supportedModes
+            )
+          : (authority.permissionModeOverride ?? supportedDeliveryMode)
+        : undefined
 
     const resendId = req.trigger === 'submit-message' ? req.resendUnsentMessageId : undefined
     const unsent = resendId && agentSessionMessageService.getSessionMessage(sessionId, resendId)

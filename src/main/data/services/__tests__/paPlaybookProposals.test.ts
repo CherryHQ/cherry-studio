@@ -175,4 +175,34 @@ describe('Personal Assistant project playbook rule proposals', () => {
     expect(dismissed.ruleProposals).toBeUndefined()
     expect(pa.listProjects().find((item) => item.workspaceId === workspaceId)?.ruleProposals).toBeUndefined()
   })
+
+  it('preserves 241-500 char accepted rule text without 240-char truncation and fires workAccessChanged', async () => {
+    const workspaceId = createProject('playbook-long-rule', 'Base rule')
+    const proposal = recordProjectRuleProposal({
+      workspaceId,
+      source: 'steer',
+      proposedRule: 'Short initial capture'
+    })!
+    const longRule =
+      'Always verify database migrations against a populated snapshot before editing schema files, ' +
+      'keep backwards compatibility with existing columns, run focused SQLite tests on both empty and upgraded databases, ' +
+      'and include rollback notes in the PR description unless the change is purely additive with a nullable default value.'
+    expect(longRule.length).toBeGreaterThan(240)
+    expect(longRule.length).toBeLessThanOrEqual(500)
+
+    const accessEvents: Array<{ resumed: boolean }> = []
+    const sub = pa.onWorkAccessChanged((event) => accessEvents.push(event))
+    try {
+      const accepted = resolveProjectRuleProposal(workspaceId, proposal.id, {
+        action: 'accept',
+        ruleText: longRule,
+        expectedRevision: 2
+      })
+      expect(accepted.instructions).toBe(`Base rule\n- ${longRule}`)
+      expect(accepted.revision).toBe(3)
+      expect(accessEvents).toEqual([{ resumed: false }])
+    } finally {
+      sub.dispose()
+    }
+  })
 })

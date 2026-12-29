@@ -159,6 +159,7 @@ describe('worker approval storm circuit breaker', () => {
 
   it('short-circuits on the 4th unavailable worker approval and clears state when onTurnTerminal fires', async () => {
     paAccessMock.resolveWorkerApprovalRoute.mockReturnValue(undefined)
+    paAccessMock.recordUnavailableWorkerApproval.mockReturnValue(true)
     const { approvals } = createWorkerApprovalPorts()
 
     for (let i = 1; i <= MAX_WORKER_TURN_APPROVAL_FAILURES; i++) {
@@ -183,6 +184,23 @@ describe('worker approval storm circuit breaker', () => {
 
     // Turn terminal event cleans up the tripped entry for that turn.
     onTurnTerminalEmitter.fire({ sessionId, assistantMessageId: 'turn-1' })
+    expect(isWorkerApprovalStormTripped({ sessionId, turnRef: 'turn-1' })).toBe(false)
+  })
+
+  it('does not trip PA worker storm breaker for unrelated ordinary headless channel turns', async () => {
+    paAccessMock.resolveWorkerApprovalRoute.mockReturnValue(undefined)
+    paAccessMock.recordUnavailableWorkerApproval.mockReturnValue(false)
+    const { approvals } = createWorkerApprovalPorts()
+
+    for (let i = 1; i <= MAX_WORKER_TURN_APPROVAL_FAILURES + 2; i++) {
+      const result = await approvals.authorize(
+        bashCall(`ordinary-channel-${i}`),
+        async () => false,
+        async (fn) => fn()
+      )
+      expect(result.kind).toBe('block')
+      expect(result.kind === 'block' && result.reason).not.toBe(WORKER_APPROVAL_STORM_BLOCK_REASON)
+    }
     expect(isWorkerApprovalStormTripped({ sessionId, turnRef: 'turn-1' })).toBe(false)
   })
 

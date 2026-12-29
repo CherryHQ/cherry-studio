@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "아침 요약",
   "personal_assistant.brief.row_title": "아침 요약: 방해 금지 중 수집된 {{count}}건의 업데이트",
   "personal_assistant.brief.view_details": "자세히 보기",
+  "personal_assistant.channels.runtime_notice": "개인 비서는 명시적 채팅 또는 채널 ID 허용 목록(채팅에서 /whoami 전송하여 확인)이 필요하며 개인 비서의 공유 권한 설정을 사용합니다.",
   "personal_assistant.conversation": "대화",
   "personal_assistant.events.empty": "활성화된 외부 이벤트 구독이 없습니다",
   "personal_assistant.events.mute_in_quiet_hours": "방해 금지 시간에는 음소거",

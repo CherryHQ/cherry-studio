@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "Morning Brief",
   "personal_assistant.brief.row_title": "Morning brief: {{count}} updates collected during quiet hours",
   "personal_assistant.brief.view_details": "View details",
+  "personal_assistant.channels.runtime_notice": "L'Assistente Personale richiede una allowlist esplicita di ID chat o canale (invia /whoami nella chat per ottenere l'ID) e utilizza le impostazioni di autorizzazione condivise dell'Assistente Personale.",
   "personal_assistant.conversation": "Conversazione",
   "personal_assistant.events.empty": "No active external event subscriptions",
   "personal_assistant.events.mute_in_quiet_hours": "Mute during quiet hours",

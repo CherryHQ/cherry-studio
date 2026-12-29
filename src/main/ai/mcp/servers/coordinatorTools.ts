@@ -878,7 +878,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'steer_work',
-      'Send a mid-flight course correction to a currently running worker by delivery_id. If steered is false because the turn already finished, use dispatch_work to revise it instead.',
+      'Send a mid-flight course correction to a currently running worker by delivery_id. If steered is false (e.g. turn already finished or runtime reports unsupported), use dispatch_work to revise it or cancel_work to stop and re-dispatch.',
       z.strictObject({ delivery_id: id, message: z.string().trim().min(1), input_id }),
       async (origin, args) => steerWork(origin, args.delivery_id, args.message)
     )

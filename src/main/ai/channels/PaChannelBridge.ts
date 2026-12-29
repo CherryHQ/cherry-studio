@@ -19,6 +19,7 @@ import type { StreamListener } from '@main/ai/streamManager'
 import { onCoordinatorApprovalsChanged } from '@main/ai/toolApproval/piCoordinatorApproval'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { Disposable } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import { consumePersonalAssistantChannelUploads, createPersonalAssistantChannelUpload } from '@main/services/file'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
@@ -142,14 +143,43 @@ function responseOptionsFor(
   }
 }
 
-function parseRemoteCommand(text: string): ParsedRemoteCommand | undefined {
-  const trimmed = text.trim()
-  const match = /^\/(approvals|pending|ok|approve|deny|reject|answer)(?:\s+([\s\S]*))?$/i.exec(trimmed)
-  if (!match) return undefined
-  return {
-    name: match[1].toLowerCase() as ParsedRemoteCommand['name'],
-    args: (match[2] ?? '').trim()
+const REMOTE_COMMAND_LINE_RE = /^\/(approvals|pending|ok|approve|deny|reject|answer)(?:\s+(.*))?$/i
+const WHOAMI_LINE_RE = /^\/whoami(?:@\S+)?$/i
+
+function parseRemoteCommands(text: string): ParsedRemoteCommand[] | undefined {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0)
+  if (firstNonEmptyIdx === -1) return undefined
+  if (!REMOTE_COMMAND_LINE_RE.test(lines[firstNonEmptyIdx].trim())) return undefined
+
+  const commands: ParsedRemoteCommand[] = []
+  for (let i = firstNonEmptyIdx; i < lines.length; i++) {
+    const rawLine = lines[i]
+    const trimmed = rawLine.trim()
+    const match = REMOTE_COMMAND_LINE_RE.exec(trimmed)
+    if (match) {
+      commands.push({
+        name: match[1].toLowerCase() as ParsedRemoteCommand['name'],
+        args: (match[2] ?? '').trim()
+      })
+    } else if (commands.length > 0) {
+      const current = commands[commands.length - 1]
+      current.args = current.args ? `${current.args}\n${rawLine}` : rawLine
+    }
   }
+  for (const cmd of commands) {
+    cmd.args = cmd.args.trim()
+  }
+  return commands.length > 0 ? commands : undefined
+}
+
+function isWhoamiMessage(text: string): boolean {
+  const nonEmptyLines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  return nonEmptyLines.length > 0 && nonEmptyLines.every((line) => WHOAMI_LINE_RE.test(line))
 }
 
 function splitFirstToken(text: string): { first: string; rest: string } {
@@ -164,20 +194,64 @@ function targetChatIds(channel: AgentChannelEntity | null): string[] {
   return [...new Set(readChannelAllowlist(channel))]
 }
 
-function formatApprovalEntry(index: number, pending: CoordinatorApprovalSnapshot): string {
+const MAX_TOOL_INPUT_PREVIEW_KEYS = 6
+const MAX_TOOL_INPUT_VALUE_LENGTH = 120
+
+function formatToolInputValue(value: unknown): string {
+  if (typeof value === 'string') {
+    const singleLine = value.replace(/\s+/g, ' ').trim()
+    if (singleLine.length <= MAX_TOOL_INPUT_VALUE_LENGTH) return singleLine
+    return `${singleLine.slice(0, MAX_TOOL_INPUT_VALUE_LENGTH - 3)}... (${value.length} chars)`
+  }
+  if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
+    return String(value)
+  }
+  try {
+    const serialized = JSON.stringify(value)
+    if (serialized.length <= MAX_TOOL_INPUT_VALUE_LENGTH) return serialized
+    return `${serialized.slice(0, MAX_TOOL_INPUT_VALUE_LENGTH - 3)}...`
+  } catch {
+    return String(value)
+  }
+}
+
+function formatToolApprovalInputSummary(input: Record<string, unknown>): string[] {
+  const entries = Object.entries(input).filter(([, value]) => value !== undefined)
+  if (entries.length === 0) return []
+  const lines = entries
+    .slice(0, MAX_TOOL_INPUT_PREVIEW_KEYS)
+    .map(([key, value]) => `  ${key}: ${formatToolInputValue(value)}`)
+  if (entries.length > MAX_TOOL_INPUT_PREVIEW_KEYS) {
+    lines.push(`  ... (+${entries.length - MAX_TOOL_INPUT_PREVIEW_KEYS} more)`)
+  }
+  return lines
+}
+
+function formatApprovalEntry(
+  index: number,
+  pending: CoordinatorApprovalSnapshot,
+  partialAnswers?: Readonly<Record<string, string>>
+): string {
   const source = pending.worker?.source
   const sourceParts = [source?.workTitle, source?.agentName ? `(${source.agentName})` : ''].filter(Boolean)
   const sourceLabel = sourceParts.join(' ')
 
   if (pending.preview.kind === 'question') {
-    const firstQuestion = pending.preview.questions[0]
-    const lines = [`[Question #${index}]${sourceLabel ? ` ${sourceLabel}` : ''}`, firstQuestion.question]
-    if (firstQuestion.options.length > 0) {
-      firstQuestion.options.forEach((opt, i) => {
+    const total = pending.preview.questions.length
+    const unansweredIdx = pending.preview.questions.findIndex((q) => !(q.question in (partialAnswers ?? {})))
+    const qIndex = unansweredIdx >= 0 ? unansweredIdx : 0
+    const currentQuestion = pending.preview.questions[qIndex]
+    const progressTag = total > 1 ? ` (${qIndex + 1}/${total})` : ''
+    const lines = [
+      `[Question #${index}${progressTag}]${sourceLabel ? ` ${sourceLabel}` : ''}`,
+      currentQuestion.question
+    ]
+    if (currentQuestion.options.length > 0) {
+      currentQuestion.options.forEach((opt, i) => {
         lines.push(`${i + 1}. ${opt.label}${opt.description ? ` — ${opt.description}` : ''}`)
       })
     }
-    lines.push(`Reply with /answer ${index} <choice or text> or /deny ${index} [reason]`)
+    lines.push(t('personal_assistant.channel.reply_answer_hint', { index }))
     return lines.join('\n')
   }
 
@@ -190,15 +264,16 @@ function formatApprovalEntry(index: number, pending: CoordinatorApprovalSnapshot
     }
     case 'tool':
       lines.push(`Tool: ${pending.preview.toolName}`)
+      lines.push(...formatToolApprovalInputSummary(pending.preview.input))
       break
     case 'dispatch-work':
       lines.push(`Work: ${pending.preview.workTitle} (${pending.preview.agentName}, ${pending.preview.effect})`)
       break
     case 'preview-unavailable':
-      lines.push('Action requires approval.')
+      lines.push(t('personal_assistant.channel.approval_action_required'))
       break
   }
-  lines.push(`Reply with /ok ${index} or /deny ${index} [reason]`)
+  lines.push(t('personal_assistant.channel.reply_approval_hint', { index }))
   return lines.join('\n')
 }
 
@@ -216,8 +291,11 @@ export class PaChannelBridge {
   private subscribed = false
   private runtimeSubscribed = false
   private cursorInitialized = false
-  private readonly seenEntryIds = new Set<string>()
+  private readonly preBootEntryIds = new Set<string>()
+  private readonly deliveredByTarget = new Map<string, Set<string>>()
+  private readonly inFlightDeliveries = new Set<string>()
   private readonly notifiedApprovalIds = new Set<string>()
+  private readonly partialQuestionAnswers = new Map<string, Record<string, string>>()
   private readonly approvalSeqByChat = new Map<
     string,
     { nextSeq: number; bySeq: Map<number, string>; seqById: Map<string, number> }
@@ -242,8 +320,11 @@ export class PaChannelBridge {
   reset(): void {
     this.stop()
     this.cursorInitialized = false
-    this.seenEntryIds.clear()
+    this.preBootEntryIds.clear()
+    this.deliveredByTarget.clear()
+    this.inFlightDeliveries.clear()
     this.notifiedApprovalIds.clear()
+    this.partialQuestionAnswers.clear()
     this.approvalSeqByChat.clear()
     this.lastReplyByTarget.clear()
     this.outputSendQueue = Promise.resolve()
@@ -293,12 +374,19 @@ export class PaChannelBridge {
 
   bootstrapCursor(): boolean {
     if (this.cursorInitialized) return true
-    if (!this.getGlobalBindingSafe()) return false
+    const binding = this.getGlobalBindingSafe()
+    if (!binding) return false
+    if (
+      !this.hasActiveGlobalChannel(binding.agentId) &&
+      this.getConnectedGlobalAdapters(binding.agentId).length === 0
+    ) {
+      return false
+    }
     try {
       // Read committed history without flushing overdue Morning Briefs so newly flushed briefs stay undelivered for IM.
       const conversation = assistantPublicationService.conversation({ flushBriefs: false })
       for (const entry of conversation.entries) {
-        this.seenEntryIds.add(entry.id)
+        this.preBootEntryIds.add(entry.id)
       }
       this.cursorInitialized = true
       return true
@@ -329,15 +417,15 @@ export class PaChannelBridge {
 
   private formatWhoamiMessage(channel: AgentChannelEntity | null, chatId: string, userId?: string): string {
     const authorized = this.isAuthorizedChat(channel, chatId, userId)
-    const lines = [`Current chat ID: \`${chatId}\``]
+    const lines = [t('personal_assistant.channel.whoami_chat_id', { chatId })]
     if (userId?.trim()) {
-      lines.push(`Current user ID: \`${userId.trim()}\``)
+      lines.push(t('personal_assistant.channel.whoami_user_id', { userId: userId.trim() }))
     }
     lines.push(
       '',
       authorized
-        ? 'Status: Authorized for Personal Assistant.'
-        : 'Status: Not authorized yet. Add this chat ID to `allowed_chat_ids` (or `allowed_channel_ids` for Discord/Slack) in Personal Assistant › Channels.'
+        ? t('personal_assistant.channel.whoami_authorized')
+        : t('personal_assistant.channel.whoami_unauthorized')
     )
     return lines.join('\n')
   }
@@ -348,7 +436,7 @@ export class PaChannelBridge {
 
     try {
       const channel = channelService.getChannel(adapter.channelId)
-      if (/^\/whoami(?:@\S+)?$/i.test(message.text.trim())) {
+      if (isWhoamiMessage(message.text)) {
         onAdmitted?.()
         await adapter.sendMessage(
           message.chatId,
@@ -358,19 +446,21 @@ export class PaChannelBridge {
         return
       }
       if (!this.isAuthorizedChat(channel, message.chatId, message.userId)) {
-        await adapter.sendMessage(message.chatId, PA_CHANNEL_OWNER_LOCKED_MESSAGE, replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.owner_locked'), replyOpts)
         return
       }
 
       const binding = this.getGlobalBindingSafe()
       if (!binding) {
-        await adapter.sendMessage(message.chatId, 'Personal Assistant is currently unavailable.', replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.unavailable'), replyOpts)
         return
       }
 
-      const remoteCommand = parseRemoteCommand(message.text)
-      if (remoteCommand) {
-        await this.handleRemoteApprovalCommand(adapter, message, binding.mainSessionId, remoteCommand, replyOpts)
+      const remoteCommands = parseRemoteCommands(message.text)
+      if (remoteCommands) {
+        for (const remoteCommand of remoteCommands) {
+          await this.handleRemoteApprovalCommand(adapter, message, binding.mainSessionId, remoteCommand, replyOpts)
+        }
         return
       }
 
@@ -419,11 +509,7 @@ export class PaChannelBridge {
 
         if (result.mode === 'blocked') {
           if (createdUploadIds.length) consumePersonalAssistantChannelUploads(channelOwner, createdUploadIds)
-          await adapter.sendMessage(
-            message.chatId,
-            'Personal Assistant cannot accept this message right now. Please try again shortly.',
-            replyOpts
-          )
+          await adapter.sendMessage(message.chatId, t('personal_assistant.channel.blocked'), replyOpts)
         }
       } catch (error) {
         if (createdUploadIds.length) consumePersonalAssistantChannelUploads(channelOwner, createdUploadIds)
@@ -439,7 +525,7 @@ export class PaChannelBridge {
         error: error instanceof Error ? error.message : String(error)
       })
       await adapter
-        .sendMessage(message.chatId, 'Could not process your request right now. Please try again.', replyOpts)
+        .sendMessage(message.chatId, t('personal_assistant.channel.request_error'), replyOpts)
         .catch(() => {})
     } finally {
       onAdmitted?.()
@@ -467,16 +553,16 @@ export class PaChannelBridge {
         await adapter.sendMessage(
           command.chatId,
           [
-            '*Personal Assistant*',
+            t('personal_assistant.channel.help_title'),
             '',
-            'Available commands:',
-            '/new - Start a fresh context episode',
-            '/compact - Compact conversation history',
-            '/approvals - List pending approvals and questions',
-            '/ok [n|id] - Approve a pending tool request',
-            '/deny [n|id] [reason] - Deny a pending request or question',
-            '/answer [n|id] <reply> - Answer a pending worker question',
-            '/whoami - Show current chat ID for allowlist setup'
+            t('personal_assistant.channel.help_available_commands'),
+            t('personal_assistant.channel.help_new'),
+            t('personal_assistant.channel.help_compact'),
+            t('personal_assistant.channel.help_approvals'),
+            t('personal_assistant.channel.help_ok'),
+            t('personal_assistant.channel.help_deny'),
+            t('personal_assistant.channel.help_answer'),
+            t('personal_assistant.channel.help_whoami')
           ].join('\n'),
           replyOpts
         )
@@ -484,13 +570,13 @@ export class PaChannelBridge {
       }
 
       if (!this.isAuthorizedChat(channel, command.chatId, command.userId)) {
-        await adapter.sendMessage(command.chatId, PA_CHANNEL_OWNER_LOCKED_MESSAGE, replyOpts)
+        await adapter.sendMessage(command.chatId, t('personal_assistant.channel.owner_locked'), replyOpts)
         return
       }
 
       const binding = this.getGlobalBindingSafe()
       if (!binding) {
-        await adapter.sendMessage(command.chatId, 'Personal Assistant is currently unavailable.', replyOpts)
+        await adapter.sendMessage(command.chatId, t('personal_assistant.channel.unavailable'), replyOpts)
         return
       }
 
@@ -499,10 +585,8 @@ export class PaChannelBridge {
         const result = await runtime.runSlashCommand(binding.mainSessionId, '/clear', undefined, undefined, 'clear')
         onAdmitted?.()
         const text = result.accepted
-          ? (result.notice?.description ?? result.notice?.title ?? 'Started a fresh Personal Assistant context.')
-          : (result.notice?.description ??
-            result.notice?.title ??
-            'Could not start a fresh context right now. Please try again when idle.')
+          ? (result.notice?.description ?? result.notice?.title ?? t('personal_assistant.channel.new_success'))
+          : (result.notice?.description ?? result.notice?.title ?? t('personal_assistant.channel.new_busy'))
         await adapter.sendMessage(command.chatId, text, replyOpts)
         return
       }
@@ -511,10 +595,8 @@ export class PaChannelBridge {
         const result = await runtime.runSlashCommand(binding.mainSessionId, '/compact', undefined, undefined, 'compact')
         onAdmitted?.()
         const text = result.accepted
-          ? (result.notice?.description ?? result.notice?.title ?? 'Personal Assistant context compacted.')
-          : (result.notice?.description ??
-            result.notice?.title ??
-            'Could not compact context right now. Please try again when idle.')
+          ? (result.notice?.description ?? result.notice?.title ?? t('personal_assistant.channel.compact_success'))
+          : (result.notice?.description ?? result.notice?.title ?? t('personal_assistant.channel.compact_busy'))
         await adapter.sendMessage(command.chatId, text, replyOpts)
       }
     } catch (error) {
@@ -525,7 +607,7 @@ export class PaChannelBridge {
         error: error instanceof Error ? error.message : String(error)
       })
       await adapter
-        .sendMessage(command.chatId, 'Could not process that command right now. Please try again.', replyOpts)
+        .sendMessage(command.chatId, t('personal_assistant.channel.command_error'), replyOpts)
         .catch(() => {})
     } finally {
       onAdmitted?.()
@@ -540,17 +622,46 @@ export class PaChannelBridge {
     }
   }
 
+  private isDeliveredToTarget(targetKey: string, entryId: string): boolean {
+    return this.deliveredByTarget.get(targetKey)?.has(entryId) === true
+  }
+
+  private markDeliveredToTarget(targetKey: string, entryId: string): void {
+    let delivered = this.deliveredByTarget.get(targetKey)
+    if (!delivered) {
+      delivered = new Set<string>()
+      this.deliveredByTarget.set(targetKey, delivered)
+    }
+    delivered.add(entryId)
+  }
+
   async syncOutputs(): Promise<void> {
     const binding = this.getGlobalBindingSafe()
     if (!binding) return
+
+    const adapters = this.getConnectedGlobalAdapters(binding.agentId)
+    const hasActive = this.hasActiveGlobalChannel(binding.agentId)
+    if (adapters.length === 0 && !hasActive) {
+      this.cursorInitialized = false
+      this.preBootEntryIds.clear()
+      this.deliveredByTarget.clear()
+      this.inFlightDeliveries.clear()
+      return
+    }
     if (!this.cursorInitialized) {
       this.bootstrapCursor()
       return
     }
+    if (adapters.length === 0) return
 
-    const adapters = this.getConnectedGlobalAdapters(binding.agentId)
-    // Wait for active channels to finish connecting at startup instead of flushing/marking overdue briefs as seen.
-    if (adapters.length === 0 && this.hasActiveGlobalChannel(binding.agentId)) return
+    const activeTargets: Array<{ adapter: ChannelAdapter; chatId: string; targetKey: string }> = []
+    for (const adapter of adapters) {
+      const channel = channelService.getChannel(adapter.channelId)
+      for (const chatId of targetChatIds(channel)) {
+        activeTargets.push({ adapter, chatId, targetKey: `${adapter.channelId}:${chatId}` })
+      }
+    }
+    if (activeTargets.length === 0) return
 
     let entries: AssistantEntry[]
     try {
@@ -559,60 +670,86 @@ export class PaChannelBridge {
       return
     }
 
-    const pending = entries.filter((entry) => entry.kind !== 'input' && !this.seenEntryIds.has(entry.id))
-    if (pending.length === 0) return
-
-    // Mark seen synchronously before awaiting network sends to prevent duplicate delivery.
-    for (const entry of pending) {
-      this.seenEntryIds.add(entry.id)
+    const planned: Array<{
+      entry: AssistantEntry
+      targets: Array<{ adapter: ChannelAdapter; chatId: string; targetKey: string }>
+    }> = []
+    for (const entry of entries) {
+      if (entry.kind === 'input' || this.preBootEntryIds.has(entry.id)) continue
+      const remainingTargets = activeTargets.filter(({ targetKey }) => {
+        if (this.isDeliveredToTarget(targetKey, entry.id)) return false
+        return !this.inFlightDeliveries.has(`${targetKey}\0${entry.id}`)
+      })
+      if (remainingTargets.length === 0) continue
+      for (const { targetKey } of remainingTargets) {
+        this.inFlightDeliveries.add(`${targetKey}\0${entry.id}`)
+      }
+      planned.push({ entry, targets: remainingTargets })
     }
+    if (planned.length === 0) return
 
-    if (adapters.length === 0) return
-
-    const delivery = this.outputSendQueue.then(() => this.deliverOutputs(pending, adapters))
+    const delivery = this.outputSendQueue.then(() => this.deliverOutputs(planned))
     this.outputSendQueue = delivery.catch(() => {})
     return delivery
   }
 
-  private async deliverOutputs(pending: AssistantEntry[], adapters: ChannelAdapter[]): Promise<void> {
-    for (const entry of pending) {
+  private async deliverOutputs(
+    planned: Array<{
+      entry: AssistantEntry
+      targets: Array<{ adapter: ChannelAdapter; chatId: string; targetKey: string }>
+    }>
+  ): Promise<void> {
+    for (const { entry, targets } of planned) {
       const text = formatPublicationText(entry)
       const preparedAttachments = await this.loadPublicationAttachments(entry.attachments)
-      if (!text && preparedAttachments.length === 0) continue
+      if (!text && preparedAttachments.length === 0) {
+        for (const { targetKey } of targets) {
+          this.markDeliveredToTarget(targetKey, entry.id)
+          this.inFlightDeliveries.delete(`${targetKey}\0${entry.id}`)
+        }
+        continue
+      }
 
-      for (const adapter of adapters) {
-        const channel = channelService.getChannel(adapter.channelId)
-        const chatIds = targetChatIds(channel)
-        for (const chatId of chatIds) {
-          const replyOpts =
-            entry.kind !== 'notice' ? this.lastReplyByTarget.get(`${adapter.channelId}:${chatId}`) : undefined
-          try {
-            if (text) {
-              await adapter.sendMessage(chatId, text, replyOpts)
-            }
-            const failedAttachments: string[] = []
-            for (const item of preparedAttachments) {
-              if (!item.file) {
-                failedAttachments.push(item.name)
-                continue
-              }
-              try {
-                await adapter.sendFile(chatId, item.file)
-              } catch {
-                failedAttachments.push(item.name)
-              }
-            }
-            if (failedAttachments.length > 0) {
-              await adapter.sendMessage(chatId, `Attachments: ${failedAttachments.join(', ')}`, replyOpts)
-            }
-          } catch (error) {
-            logger.warn('Failed to forward Personal Assistant output to channel', {
-              channelId: adapter.channelId,
-              chatId,
-              entryId: entry.id,
-              error: error instanceof Error ? error.message : String(error)
-            })
+      for (const { adapter, chatId, targetKey } of targets) {
+        const flightKey = `${targetKey}\0${entry.id}`
+        if (this.isDeliveredToTarget(targetKey, entry.id)) {
+          this.inFlightDeliveries.delete(flightKey)
+          continue
+        }
+        const replyOpts = entry.kind !== 'notice' ? this.lastReplyByTarget.get(targetKey) : undefined
+        try {
+          if (text) {
+            await adapter.sendMessage(chatId, text, replyOpts)
           }
+          const failedAttachments: string[] = []
+          for (const item of preparedAttachments) {
+            if (!item.file) {
+              failedAttachments.push(item.name)
+              continue
+            }
+            try {
+              await adapter.sendFile(chatId, item.file)
+            } catch {
+              failedAttachments.push(item.name)
+            }
+          }
+          if (failedAttachments.length > 0) {
+            await adapter.sendMessage(
+              chatId,
+              t('personal_assistant.channel.attachments_fallback', { names: failedAttachments.join(', ') }),
+              replyOpts
+            )
+          }
+          this.markDeliveredToTarget(targetKey, entry.id)
+        } catch (error) {
+          logger.warn('Failed to forward Personal Assistant output to channel', {
+            channelId: adapter.channelId,
+            chatId,
+            entryId: entry.id,
+            error: error instanceof Error ? error.message : String(error)
+          })
+        } finally {
+          this.inFlightDeliveries.delete(flightKey)
         }
       }
     }
@@ -626,6 +763,9 @@ export class PaChannelBridge {
     const activeSet = new Set(activeIds)
     for (const id of [...this.notifiedApprovalIds]) {
       if (!activeSet.has(id)) this.notifiedApprovalIds.delete(id)
+    }
+    for (const id of [...this.partialQuestionAnswers.keys()]) {
+      if (!activeSet.has(id)) this.partialQuestionAnswers.delete(id)
     }
 
     const newlyArrived = activeIds.filter((id) => !this.notifiedApprovalIds.has(id))
@@ -681,7 +821,9 @@ export class PaChannelBridge {
           const pending = this.currentGlobalApproval(approvalId, mainSessionId)
           if (!pending) continue
           const seq = this.assignApprovalSeq(chatId, approvalId)
-          const text = sanitizeChannelOutputSilently(formatApprovalEntry(seq, pending)).text
+          const text = sanitizeChannelOutputSilently(
+            formatApprovalEntry(seq, pending, this.partialQuestionAnswers.get(approvalId))
+          ).text
           try {
             await adapter.sendMessage(chatId, text)
           } catch (error) {
@@ -712,13 +854,19 @@ export class PaChannelBridge {
           return pending ? { id, pending } : undefined
         })
         .filter((entry): entry is { id: string; pending: CoordinatorApprovalSnapshot } => Boolean(entry))
-        .map(({ id, pending }) => ({ seq: this.assignApprovalSeq(message.chatId, id), pending }))
+        .map(({ id, pending }) => ({
+          id,
+          seq: this.assignApprovalSeq(message.chatId, id),
+          pending
+        }))
         .sort((a, b) => a.seq - b.seq)
       if (activeEntries.length === 0) {
-        await adapter.sendMessage(message.chatId, 'No pending approvals or questions.', replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.no_pending_approvals'), replyOpts)
         return
       }
-      const text = activeEntries.map(({ seq, pending }) => formatApprovalEntry(seq, pending)).join('\n\n')
+      const text = activeEntries
+        .map(({ id, seq, pending }) => formatApprovalEntry(seq, pending, this.partialQuestionAnswers.get(id)))
+        .join('\n\n')
       await adapter.sendMessage(message.chatId, sanitizeChannelOutputSilently(text).text, replyOpts)
       return
     }
@@ -727,58 +875,37 @@ export class PaChannelBridge {
       const { first } = splitFirstToken(command.args)
       const resolved = this.resolveApprovalTarget(message.chatId, mainSessionId, first || undefined)
       if (resolved.kind === 'ambiguous') {
-        await adapter.sendMessage(
-          message.chatId,
-          'Multiple approvals exist. Specify a number (e.g. /ok 1) or run /approvals.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.multiple_approvals_ok'), replyOpts)
         return
       }
       if (resolved.kind === 'missing') {
-        await adapter.sendMessage(
-          message.chatId,
-          'No matching pending approval found. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_missing'), replyOpts)
         return
       }
       const pending = this.currentGlobalApproval(resolved.approvalId, mainSessionId)
       if (!pending) {
-        await adapter.sendMessage(
-          message.chatId,
-          'That approval is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_expired'), replyOpts)
         return
       }
       if (pending.preview.kind === 'question') {
-        await adapter.sendMessage(
-          message.chatId,
-          'That item is a question, not a tool approval. Reply with /answer <number> <your answer>.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.item_is_question'), replyOpts)
         return
       }
       if (!pending.canApprove()) {
-        await adapter.sendMessage(
-          message.chatId,
-          'This approval can no longer be approved because its context or policy changed.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_context_changed'), replyOpts)
         return
       }
       const result = application.get('AgentSessionRuntimeService').respondToolApproval(resolved.approvalId, {
         approved: true
       })
-      if (result.ok) {
+      if (result.ok && result.approved === false) {
         this.notifiedApprovalIds.delete(resolved.approvalId)
-        await adapter.sendMessage(message.chatId, 'Approved.', replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_requires_desktop'), replyOpts)
+      } else if (result.ok) {
+        this.notifiedApprovalIds.delete(resolved.approvalId)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approved'), replyOpts)
       } else {
-        await adapter.sendMessage(
-          message.chatId,
-          'That approval is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_expired'), replyOpts)
       }
       return
     }
@@ -791,28 +918,16 @@ export class PaChannelBridge {
 
       const resolved = this.resolveApprovalTarget(message.chatId, mainSessionId, ref)
       if (resolved.kind === 'ambiguous') {
-        await adapter.sendMessage(
-          message.chatId,
-          'Multiple approvals exist. Specify a number (e.g. /deny 1 reason) or run /approvals.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.multiple_approvals_deny'), replyOpts)
         return
       }
       if (resolved.kind === 'missing') {
-        await adapter.sendMessage(
-          message.chatId,
-          'No matching pending approval found. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_missing'), replyOpts)
         return
       }
       const pending = this.currentGlobalApproval(resolved.approvalId, mainSessionId)
       if (!pending) {
-        await adapter.sendMessage(
-          message.chatId,
-          'That approval is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_expired'), replyOpts)
         return
       }
 
@@ -834,25 +949,28 @@ export class PaChannelBridge {
       }
 
       if (!ok) {
-        await adapter.sendMessage(
-          message.chatId,
-          'That approval is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.approval_expired'), replyOpts)
         return
       }
 
       this.notifiedApprovalIds.delete(resolved.approvalId)
+      this.partialQuestionAnswers.delete(resolved.approvalId)
       if (reason && pending.worker) {
         this.recordDenialRuleProposal(pending.worker, reason)
       }
-      await adapter.sendMessage(message.chatId, reason ? `Denied: ${reason}` : 'Denied.', replyOpts)
+      await adapter.sendMessage(
+        message.chatId,
+        reason
+          ? t('personal_assistant.channel.denied_with_reason', { reason })
+          : t('personal_assistant.channel.denied'),
+        replyOpts
+      )
       return
     }
 
     if (command.name === 'answer') {
       if (!command.args) {
-        await adapter.sendMessage(message.chatId, 'Usage: /answer [number] <reply>', replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.answer_usage'), replyOpts)
         return
       }
       const { first, rest } = splitFirstToken(command.args)
@@ -860,67 +978,77 @@ export class PaChannelBridge {
       const ref = hasExplicitTarget ? first : undefined
       const replyText = (hasExplicitTarget ? rest : command.args).trim()
       if (!replyText) {
-        await adapter.sendMessage(message.chatId, 'Usage: /answer [number] <reply>', replyOpts)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.answer_usage'), replyOpts)
         return
       }
 
       const resolved = this.resolveApprovalTarget(message.chatId, mainSessionId, ref)
       if (resolved.kind === 'ambiguous') {
-        await adapter.sendMessage(
-          message.chatId,
-          'Multiple pending items exist. Specify a number (e.g. /answer 1 your reply) or run /approvals.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.multiple_questions_answer'), replyOpts)
         return
       }
       if (resolved.kind === 'missing') {
-        await adapter.sendMessage(
-          message.chatId,
-          'No matching pending question found. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.question_missing'), replyOpts)
         return
       }
       const pending = this.currentGlobalApproval(resolved.approvalId, mainSessionId)
       if (!pending) {
-        await adapter.sendMessage(
-          message.chatId,
-          'That question is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.question_expired'), replyOpts)
         return
       }
       if (pending.preview.kind !== 'question') {
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.item_is_approval'), replyOpts)
+        return
+      }
+
+      const existingAnswers = { ...this.partialQuestionAnswers.get(resolved.approvalId) }
+      const targetQuestion =
+        pending.preview.questions.find((q) => !(q.question in existingAnswers)) ?? pending.preview.questions[0]
+      let answerText = replyText
+      if (/^\d+$/.test(replyText)) {
+        const optionIdx = Number.parseInt(replyText, 10) - 1
+        if (optionIdx >= 0 && optionIdx < targetQuestion.options.length) {
+          answerText = targetQuestion.options[optionIdx].label
+        }
+      }
+      existingAnswers[targetQuestion.question] = answerText
+
+      const remaining = pending.preview.questions.filter((q) => !(q.question in existingAnswers))
+      if (remaining.length > 0) {
+        this.partialQuestionAnswers.set(resolved.approvalId, existingAnswers)
+        const seq = this.assignApprovalSeq(message.chatId, resolved.approvalId)
+        const answeredCount = pending.preview.questions.length - remaining.length
+        const nextPrompt = sanitizeChannelOutputSilently(formatApprovalEntry(seq, pending, existingAnswers)).text
         await adapter.sendMessage(
           message.chatId,
-          'That item is a tool approval, not a question. Use /ok or /deny.',
+          `${t('personal_assistant.channel.answer_recorded', {
+            answered: answeredCount,
+            total: pending.preview.questions.length,
+            answer: answerText
+          })}\n\n${nextPrompt}`,
           replyOpts
         )
         return
       }
 
-      const firstQuestion = pending.preview.questions[0]
-      let answerText = replyText
-      if (/^\d+$/.test(replyText)) {
-        const optionIdx = Number.parseInt(replyText, 10) - 1
-        if (optionIdx >= 0 && optionIdx < firstQuestion.options.length) {
-          answerText = firstQuestion.options[optionIdx].label
-        }
-      }
       const dispatched = toolApprovalRegistry.dispatchWorkerQuestion(resolved.approvalId, {
         approved: true,
-        updatedInput: { answers: { [firstQuestion.question]: answerText } }
+        updatedInput: { answers: existingAnswers }
       })
       if (!dispatched) {
-        await adapter.sendMessage(
-          message.chatId,
-          'That question is already resolved or expired. Send /approvals to see active requests.',
-          replyOpts
-        )
+        this.partialQuestionAnswers.delete(resolved.approvalId)
+        await adapter.sendMessage(message.chatId, t('personal_assistant.channel.question_expired'), replyOpts)
         return
       }
       this.notifiedApprovalIds.delete(resolved.approvalId)
-      await adapter.sendMessage(message.chatId, `Answered: ${answerText}`, replyOpts)
+      this.partialQuestionAnswers.delete(resolved.approvalId)
+      await adapter.sendMessage(
+        message.chatId,
+        pending.preview.questions.length > 1
+          ? t('personal_assistant.channel.answered_all', { count: pending.preview.questions.length })
+          : t('personal_assistant.channel.answered', { answer: answerText }),
+        replyOpts
+      )
     }
   }
 

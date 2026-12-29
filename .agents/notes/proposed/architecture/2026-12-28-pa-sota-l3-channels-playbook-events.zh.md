@@ -19,7 +19,7 @@ Status: proposed
 1. **`PaChannelBridge` 双向 IM 桥接**：
    - 在 `SharedAssistantSettings` 中新增「渠道」标签页，直接复用 `<AgentChannels>` 绑定全局 PA 的 `agentId`。
    - 在 `ChannelMessageHandler` 拦截发往全局 PA `agentId` 的消息与命令，经主进程可信渠道上传通道与 `CoordinatorService.submit` 落入全局 PA 的固定 `mainSessionId`，并将 `/new` 映射为 `/clear`（轮换上下文但不破坏固定 `mainSessionId`）。
-   - 强制 1:1 主人白名单（优先校验 `allowed_chat_ids` / `allowed_channel_ids`；未配置时锁定首个配对会话并拒绝未授权的第二个会话，提示通过 `/whoami` 添加白名单）。
+   - 强制显式主人会话白名单（必须配置 `allowed_chat_ids` / `allowed_channel_ids`，并支持可选 `allowed_user_ids`），未在白名单中的会话一律拒收并提示通过 `/whoami` 获取 ID 完成配置，防止未授权私聊或群聊触发提示词注入。
    - 基于主进程 `onPaOutput` / `onTurnTerminal` / `onCoordinatorApprovalsChanged` 事件维护幂等出站游标（零桌面窗口打开时同样可用），向已连接的全局 PA IM 会话推送新增 `answer` / `progress` / `notice`、成果文件及带编号的 `[Approval #n]` / `[Question #n]` 提示，并通过 `/approvals`、`/ok`、`/deny`、`/answer` 在手机端直接结算 `ToolApprovalRegistry`。
 2. **项目级规则提议（提议而非自动改写）**：
    - 为 `assistant_project` 新增可空 JSON 列 `rule_proposals`（`0069_pa_project_rule_proposals.sql`），仅从项目 Worker 的 `steer_work` 纠偏与带用户理由（≥ 4 字）的审批拒绝中去重采集候选规则（每项目上限 10 条）。
@@ -46,5 +46,5 @@ Status: proposed
 ## Risks
 
 - 文本指令 `/ok` / `/deny` / `/answer` 依赖编号列表；通过按会话快照绑定编号到具体 `approvalId`，避免桌面端先处理完 `#1` 后手机端的迟到指令误批新到达的工具调用。
-- 开放 IM 接入全局 PA 会扩大外部输入面；未配置显式白名单时在首个会话配对后即锁定，防止拉群或陌生私聊造成提示词注入。
+- 开放 IM 接入全局 PA 会扩大外部输入面；要求在接收任何消息前显式配置 `allowed_chat_ids` / `allowed_channel_ids` 白名单，防止拉群或陌生私聊造成提示词注入。
 - 事件驱动唤醒共享 PA 协调器会话；通过 P2 让位策略与 `McpEventSubscriptionService` 的 15 次连续触发熔断，防止事件风暴饿死交互式用户请求。

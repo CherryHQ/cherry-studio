@@ -327,6 +327,15 @@ class CoordinatorService {
     return hasUnblockedSibling ? createdAt + COORDINATOR_FANIN_HOLD_MS : undefined
   }
 
+  /** Return the highest-priority runnable receipt on the active branch, excluding held/locked project receipts. */
+  nextEligiblePriorityReceiptTx(tx: DbOrTx, sessionId: string): AgentSessionMessageEntity | undefined {
+    const accepted = messages.listAcceptedSessionDeliveriesTx(tx, sessionId)
+    if (!accepted.length) return undefined
+    const head = getAgentSessionHead(tx, sessionId)
+    const eligible = this.eligibleReceiptsTx(tx, sessionId, accepted, head)
+    return eligible.find((msg) => !assistantWorkService.isBackgroundScheduledDeliveryMessageTx(tx, msg)) ?? eligible[0]
+  }
+
   /** Choose among receipts whose original branch and responsibility can advance. */
   nextReceiptTx(db: DbOrTx, sessionId: string, accepted: readonly AgentSessionMessageEntity[], now = Date.now()) {
     if (!accepted.length) return undefined

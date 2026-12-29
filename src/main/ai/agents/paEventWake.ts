@@ -108,9 +108,7 @@ function hasHigherPriorityWorkTx(tx: DbOrTx, sessionId: string, waitingUser: boo
     return true
   }
 
-  const accepted = agentSessionMessageService.listAcceptedSessionDeliveriesTx(tx, sessionId)
-  const priorityDelivery =
-    accepted.find((msg) => !assistantWorkService.isBackgroundScheduledDeliveryMessageTx(tx, msg)) ?? accepted[0]
+  const priorityDelivery = coordinatorService.nextEligiblePriorityReceiptTx(tx, sessionId)
 
   if (runtime && manager) {
     const candidate = coordinatorService.nextBackgroundInputTx(tx, sessionId, priorityDelivery, true)
@@ -275,6 +273,13 @@ export interface SubscribeCoordinatorEventInput {
 export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: SubscribeCoordinatorEventInput) {
   const profile = input.permission_profile ?? 'readonly_notify'
   if (origin.scheduledRun) throw DataApiErrorFactory.notFound('Coordinator turn')
+  if (
+    origin.isEventWake &&
+    application.getExisting('AgentSessionRuntimeService')?.getInteractionState?.(origin.sessionId, origin.contextId)
+      ?.readonlyEventTurn === true
+  ) {
+    throw new McpEventInputCorrection('Event subscriptions cannot be modified during a read-only event wakeup turn.')
+  }
   if (profile === 'elevated') {
     if (origin.isEventWake)
       throw new McpEventInputCorrection('Elevated event subscriptions require an interactive turn.')
@@ -335,6 +340,13 @@ export async function subscribeCoordinatorEvent(origin: TrustedTurn, input: Subs
 export function unsubscribeCoordinatorEvent(origin: TrustedTurn, input: { subscription_id: string }) {
   assertCoordinatorTurn(origin)
   if (origin.scheduledRun) throw DataApiErrorFactory.notFound('Coordinator turn')
+  if (
+    origin.isEventWake &&
+    application.getExisting('AgentSessionRuntimeService')?.getInteractionState?.(origin.sessionId, origin.contextId)
+      ?.readonlyEventTurn === true
+  ) {
+    throw new McpEventInputCorrection('Event subscriptions cannot be modified during a read-only event wakeup turn.')
+  }
   const removed = application
     .get('McpEventSubscriptionService')
     .deleteSubscription(input.subscription_id, { agentId: origin.agentId, sessionId: origin.sessionId })

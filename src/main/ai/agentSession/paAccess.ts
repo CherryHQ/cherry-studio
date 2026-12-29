@@ -604,12 +604,15 @@ function readWorkerApprovalSource(live: WorkerTurn, tx: DbOrTx = application.get
 }
 
 /** Losing the right to prompt (e.g. a paused project) still leaves a verified delivery to report on. */
-export function recordUnavailableWorkerApproval(live: WorkerTurn) {
+export function recordUnavailableWorkerApproval(live: WorkerTurn): boolean {
+  let isWorker = false
   const changed = application.get('DbService').withWriteTx((tx) => {
     const source = readWorkerApprovalSource(live, tx)
+    isWorker = Boolean(source)
     return source && agentSessionMessageService.markApprovalUnavailableTx(tx, source.work.deliveryId, live.turnRef)
   })
   if (changed) publications.notify()
+  return isWorker
 }
 
 /** Revalidate the delivery on each lookup. Its original owner can be idle while the worker runs. */

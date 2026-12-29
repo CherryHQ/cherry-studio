@@ -24,7 +24,7 @@ Status: proposed
 2. **Worker 审批风暴熔断与中立冲突护栏**：在 `piToolGate` / `piCoordinatorApproval` 中按 `(sessionId, turnRef)` 统计无头 PA Worker 被拒绝或不可用的审批次数，达到 3 次后直接短路后续需审批调用并要求汇报阻塞项；在 `personal-assistant/agent.json` 中补充中立冲突汇报、`steer_work` 与单跳 `dispatch_work` 引导。
 3. **项目发现优化与可跳过引导**：在 `list_work().workspaces` 中为项目补充 `has_instructions` 并优先排序活跃项目；在 PA 空白欢迎页且存在用户工作区、尚无活跃项目时提供可一键启用或跳过的项目选择卡片。
 4. **交互式多 Worker 扇入合并屏障**：对 `outcome === 'success'` 的 Worker 回执，在同属 `(ownerSessionId, sourceId, parentDeliveryId)` 仍有未阻塞兄弟任务运行时最多等待 `15_000` ms（失败与 `needs_attention` 始终立即唤醒）；在 `readCoordinatorFacts` 中为就绪兄弟注入 `<sibling_result />`；协调器回执轮结束后，仅将已被实际交付（`covered_delivery_ids` / 回答声明覆盖）的兄弟 `accepted` 回执自动结算为 `consumed`。
-5. **多 Harness `steer_work` 与 5 分钟卡死信号**：放开 Claude SDK、Codex 与 ACP 在无头模式下的 `threadInput.steer`，新增 `AgentSessionRuntimeService.steerDelivery` 与 `mcp__workspace__steer_work`，并追踪每轮最后运行时活动时间，在运行中且无待处理审批/提问满 5 分钟时于 `WorkCard` 与 `list_work` 标出 `stalled: true`。
+5. **多 Harness `steer_work` 与 5 分钟卡死信号**：对底层会话支持无头纠偏的运行时（`Pi Durable`、`Claude SDK`、`ACP`、`Cursor`）放开无头模式 `threadInput.steer`，无头 `Codex` 因基线 `packages/agent-runtime-codex` 拒绝 headless steer 而如实返回 `unsupported` 以便回退到 `dispatch_work` / `cancel_work`，新增 `AgentSessionRuntimeService.steerDelivery` 与 `mcp__workspace__steer_work`，并追踪每轮最后运行时活动时间，在运行中且无待处理审批/提问满 5 分钟时于 `WorkCard` 与 `list_work` 标出 `stalled: true`。
 6. **同目录并发活跃感知**：由 `AgentSessionRuntimeService` 统计同一工作区的活跃普通/Worker 回合数，在 `list_work().workspaces` 暴露 `active_turns`，并在 `$.paReminder` 中冻结注入 `<active_workspace />`，保持 KV-cache 前缀稳定。
 7. **项目级策略覆盖**：为 `assistant_project` 新增可空 JSON 列 `policy_override`（`0068_pa_project_policy.sql`），在 `paSettings` 中按“项目覆盖 > 全局默认”合并，在向项目派发受支持运行时的 Worker 时传递 `permissionModeOverride`，并在 `WorkspaceProjectSettings` 中提供权限模式覆盖选择器。
 
@@ -40,7 +40,7 @@ Status: proposed
 - AC2 — 无头 PA Worker 单轮内累计 3 次工具审批被拒绝或不可用后，后续需审批调用被立即短路阻断并提示汇报阻塞项，不再循环轰炸（验证：unit）
 - AC3 — `list_work().workspaces` 将活跃项目排在前面并附带 `has_instructions`，且存在用户工作区但尚无活跃项目时，PA 空白欢迎页展示可跳过的项目启用引导卡（验证：unit、renderer）
 - AC4 — 同属 `(ownerSessionId, sourceId, parentDeliveryId)` 的成功兄弟回执在存在未阻塞运行中兄弟时最多合并等待 15 秒，就绪时注入 `<sibling_result />`，并在协调器已交付覆盖后自动结算避免多余轮次，未覆盖或失败回执不受影响（验证：unit）
-- AC5 — `mcp__workspace__steer_work` 可通过 `threadInput.steer` 向运行中的 Pi Durable 及本地 Harness 无头 Worker 注入中途中途纠偏，且运行满 5 分钟无运行时活动且无待处理审批的任务在 `WorkCard` 与 `list_work` 中标示 `stalled: true`（验证：unit、renderer）
+- AC5 — `mcp__workspace__steer_work` 可通过 `threadInput.steer` 向支持无头纠偏的运行中 Worker 注入中途纠偏（无头 Codex 返回 `unsupported` 供回退到 `dispatch_work`/`cancel_work`），且运行满 5 分钟无运行时活动且无待处理审批的任务在 `WorkCard` 与 `list_work` 中标示 `stalled: true`（验证：unit、renderer）
 - AC6 — 同一工作区的并发活跃回合会出现在 `list_work().workspaces[].active_turns`，并在协调器输入的 `$.paReminder` 中冻结写入 `<active_workspace />`（验证：unit）
 - AC7 — `assistant_project.policy_override` 可通过 `PUT /pa/projects/:workspaceId` 持久化，对项目协调器及受支持项目 Worker 覆盖共享 PA 策略，并可在 `WorkspaceProjectSettings` 中编辑（验证：unit、renderer）
 

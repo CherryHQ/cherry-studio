@@ -255,6 +255,11 @@ class PersonalAssistantService {
     return scope
   }
 
+  /** Notify listeners (e.g. pending approval watchers) when accepting a rule proposal advances project revision. */
+  notifyProjectRuleAccepted(): void {
+    this.workAccessChanged.fire({ resumed: false })
+  }
+
   getGlobalBinding(): PersonalAssistantBinding | undefined {
     return this.getGlobalBindingTx(application.get('DbService').getDb())
   }

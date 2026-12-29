@@ -426,6 +426,9 @@ export function SharedAssistantSettings({
           </TabsContent>
           {agentId ? (
             <TabsContent value="channels" className="mt-3 min-w-0 space-y-5">
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('personal_assistant.channels.runtime_notice')}
+              </p>
               <AgentChannels
                 agentId={agentId}
                 agentType="pi-durable"

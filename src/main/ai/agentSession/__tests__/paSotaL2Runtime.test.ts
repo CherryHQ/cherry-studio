@@ -56,7 +56,7 @@ describe('local harness threadInput.steer on headless turns', () => {
     expect(instance.compact).toBeUndefined()
   })
 
-  it('exposes threadInput.steer while keeping compact disabled on headless CodexSessionHost', () => {
+  it('keeps threadInput and compact disabled on headless CodexSessionHost so steerDelivery reports unsupported', () => {
     const steer = vi.fn()
     const compact = vi.fn()
     const instance = Object.create(CodexSessionHost.prototype)
@@ -66,7 +66,7 @@ describe('local harness threadInput.steer on headless turns', () => {
       context: { id: 'ctx-1' },
       session: { steer, compact, info: { images: false } }
     })
-    expect(instance.threadInput?.steer?.submit).toBeTypeOf('function')
+    expect(instance.threadInput).toBeUndefined()
     expect(instance.compact).toBeUndefined()
   })
 

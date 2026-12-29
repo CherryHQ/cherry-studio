@@ -1001,7 +1001,7 @@ export class CodexSessionHost extends LocalConnection {
 
   get threadInput(): AgentRuntimeInput | undefined {
     const session = this.session
-    if (!session || !this.active || !this.contextId) return
+    if (!session || !this.active || this.headless || !this.contextId) return
     return {
       steer: {
         whenIdle: 'reject',

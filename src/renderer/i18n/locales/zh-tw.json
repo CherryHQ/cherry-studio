@@ -4519,6 +4519,7 @@
   "personal_assistant.brief.panel_title": "夜間簡報",
   "personal_assistant.brief.row_title": "夜間簡報：勿擾期間彙整了 {{count}} 則動態",
   "personal_assistant.brief.view_details": "查看詳情",
+  "personal_assistant.channels.runtime_notice": "個人助理需要明確設定聊天或頻道 ID 白名單（在聊天中傳送 /whoami 可取得 ID），並統一使用個人助理的共用權限設定。",
   "personal_assistant.conversation": "對話",
   "personal_assistant.events.empty": "目前沒有活躍的外部事件訂閱",
   "personal_assistant.events.mute_in_quiet_hours": "勿擾時段靜音此提醒",
