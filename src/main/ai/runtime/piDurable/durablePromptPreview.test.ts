@@ -24,6 +24,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type {
   AgentPromptInstructionsDraft,
   AgentSystemPromptDraft,
@@ -74,7 +75,8 @@ describe('previewAgentSystemPrompt', () => {
     'skills',
     'mcp_instructions',
     'cwd',
-    'plugin_context'
+    'plugin_context',
+    'current_date'
   ])
   const fullText = ({ blocks }: AgentSystemPromptPreview, instructions: string) =>
     [
@@ -194,16 +196,28 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(preview, 'mcp_instructions')).toBeUndefined()
   })
 
+  it('keeps parameter names only for codemode and explains discovery once', async () => {
+    const scripted = await previewAgentSystemPrompt(draft({ agentType: 'pi-durable' }))
+    const direct = await previewAgentSystemPrompt(draft({ agentType: 'claude-code' }))
+    expect(block(scripted, 'config_tools')?.text).toContain('permissionMode?')
+    expect(block(scripted, 'config_tools')?.text).toContain('describeTool')
+    expect(block(scripted, 'report_artifacts')?.text).not.toContain('describeTool')
+    expect(block(direct, 'config_tools')?.text).toContain('agent_create')
+    expect(block(direct, 'config_tools')?.text).not.toContain('permissionMode?')
+  })
+
   it('uses the deferred call form in a draft preview and omits disabled tools', async () => {
     const preview = await previewAgentSystemPrompt(
-      draft({ disabledTools: ['codemode', 'mcp__cherry-tools__agent_create'] })
+      draft({ disabledTools: ['codemode', 'mcp__workspace__agent_create'] })
     )
 
     const config = block(preview, 'config_tools')?.text
-    expect(config).toContain('`mcp__cherry_tools__assistant_create`')
+    expect(config).toContain('`mcp__workspace__assistant_create`')
     expect(config).toContain('`tool_search`')
+    expect(config).not.toContain('permissionMode?')
+    expect(block(preview, 'report_artifacts')?.text).not.toContain('`tool_search`')
     expect(config).not.toContain('agent_create')
-    expect(block(preview, 'report_artifacts')?.text).toContain('`mcp__cherry_tools__report_artifacts`')
+    expect(block(preview, 'report_artifacts')?.text).toContain('`mcp__files__report_artifacts`')
   })
 
   it('reproduces what the runtime sends for a saved Agent, with its instructions in the editable slot', async () => {
@@ -250,6 +264,26 @@ describe('previewAgentSystemPrompt', () => {
     })
     expect(runtime.match(/^<agent_identity>$/gm)).toHaveLength(1)
     expect(block(preview, 'bootstrap')).toBeUndefined()
+  })
+
+  it("shows the user's local date, not the UTC date", async () => {
+    const timeZone = process.env.TZ
+    process.env.TZ = 'Asia/Shanghai'
+    // 00:01 on Friday 2026-12-18 in Shanghai, still Thursday in UTC.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-17T16:01:00Z') })
+    onTestFinished(() => {
+      vi.useRealTimers()
+      if (timeZone === undefined) delete process.env.TZ
+      else process.env.TZ = timeZone
+    })
+
+    const preview = await previewAgentSystemPrompt(draft())
+
+    expect(block(preview, 'current_date')).toEqual({
+      key: 'current_date',
+      kind: 'live',
+      text: "Today is 2026-12-18 (Friday) in the user's time zone, Asia/Shanghai (UTC+08:00)."
+    })
   })
 
   it('omits the sections that depend on instructions when they are empty, as the runtime does', async () => {
@@ -323,7 +357,7 @@ describe('previewAgentSystemPrompt', () => {
           agentDataPath,
           effectiveLanguage: 'English',
           channelLinked: false,
-          disabledTools: new Set(['mcp__cherry_tools__web_search', 'mcp__cherry_tools__web_fetch']),
+          disabledTools: new Set(['mcp__web_search__web_search', 'mcp__web_search__web_fetch']),
           knowledgeBaseScope: [],
           skillPaths: []
         })
@@ -410,15 +444,15 @@ describe('previewAgentSystemPrompt', () => {
       ).instructions
 
     const withCodemode = await instructions([])
-    const withoutCodemode = await instructions(['codemode', 'mcp__cherry_tools__config_update'])
+    const withoutCodemode = await instructions(['codemode', 'mcp__workspace__config_update'])
     const unreachable = await instructions(['codemode', 'tool_search'])
 
-    expect(withCodemode).toContain('`await tools.mcp__cherry_tools__agent_create({ ... })`')
+    expect(withCodemode).toContain('`await tools.mcp__workspace__agent_create({ ... })`')
     expect(withoutCodemode).toContain('load them with `tool_search` first')
-    expect(withoutCodemode).toContain('`mcp__cherry_tools__agent_create`')
+    expect(withoutCodemode).toContain('`mcp__workspace__agent_create`')
     expect(withoutCodemode).not.toContain('codemode')
     expect(withoutCodemode).not.toContain('config_update')
-    expect(unreachable).not.toContain('mcp__cherry_tools__')
+    expect(unreachable).not.toContain('mcp__workspace__')
   })
 
   // Catches Context Usage listing a skill's file as loaded while the Agent's own text was sent instead.
@@ -476,6 +510,32 @@ describe('previewAgentSystemPrompt', () => {
     expect(preview.builtinInstructions).toContain('Cherry')
   })
 
+  it('supplies the private diagnostic procedure only to Doctor, even with general file reads disabled', async () => {
+    const pi = await loadPiSdk()
+    const render = async (role: 'doctor' | 'support', disabled = ['read']) => {
+      const prompt = await buildDurablePrompt(pi, {
+        agent: {
+          type: 'pi-durable',
+          name: 'Support',
+          instructions: 'Review the report.',
+          modelName: null,
+          configuration: { builtin_role: role, bootstrap_completed: true }
+        },
+        cwd: root,
+        agentDataPath: root,
+        effectiveLanguage: null,
+        channelLinked: false,
+        disabledTools: new Set(disabled),
+        knowledgeBaseScope: [],
+        skillPaths: []
+      })
+      return prompt.sections.find((section) => section.key === 'mcp_instructions')?.render()
+    }
+    expect(await render('doctor')).toMatchObject({ text: expect.stringContaining('configChangedSinceError') })
+    expect(await render('support')).toBeUndefined()
+    expect(await render('doctor', ['mcp__doctor__*'])).toBeUndefined()
+  })
+
   it('loads bundled feedback skills without importing project instructions or external skills for Cherry Support', async () => {
     new CherrySupportSeeder().run(dbh.db)
     const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
@@ -513,6 +573,7 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, async () => ({
@@ -520,13 +581,31 @@ describe('previewAgentSystemPrompt', () => {
             content: 'Current branch: feat/branch-a'
           }))
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
 
-    const preview = await previewAgentSystemPrompt(draft())
+    const userDir = path.join(root, 'user-plugin-context-repo')
+    await mkdir(userDir, { recursive: true })
+    const workspace = agentWorkspaceService.findOrCreateByPath(userDir)
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(application.getPath('feature.agents.data'), id)
+    const instructions = draft().instructions
+    const agent = agentService.createAgentWithId(id, {
+      type: 'pi-durable',
+      name: 'Reviewer',
+      model,
+      instructions,
+      configuration: { bootstrap_completed: true, language: 'English' }
+    })
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'User repo',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+
+    const preview = await previewAgentSystemPrompt(draft({ agentId: agent.id, sessionId: session.id }))
     const pluginBlocks = preview.blocks.filter((item) => item.key === 'plugin_context')
     expect(pluginBlocks).toHaveLength(1)
     expect(pluginBlocks[0]).toMatchObject({
@@ -535,12 +614,12 @@ describe('previewAgentSystemPrompt', () => {
       text: '## Workspace Context from Plugins\n\n<plugin_context id="git">\nCurrent branch: feat/branch-a\n</plugin_context>'
     })
 
-    const instructions = draft().instructions
     const runtime = await renderDurablePrompt(
       await buildDurablePrompt(await loadPiSdk(), {
-        agent: { type: 'pi-durable', name: '', instructions, configuration: {}, modelName: null },
-        cwd: application.getPath('feature.agents.system_workspaces'),
-        agentDataPath: path.join(application.getPath('feature.agents.data'), '{agent-id}'),
+        agent,
+        cwd: workspace.path,
+        workspaceType: AGENT_WORKSPACE_TYPE.USER,
+        agentDataPath,
         effectiveLanguage: 'English',
         channelLinked: false,
         genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
@@ -554,7 +633,7 @@ describe('previewAgentSystemPrompt', () => {
     expect(renderedPreview).not.toContain('<plugin_context>\n## Workspace Context from Plugins')
   })
 
-  it('omits plugin_context in preview when no plugin contributes and skips providers for sealed Cherry Support', async () => {
+  it('omits plugin_context in preview when no plugin contributes and skips providers for system workspaces and sealed Cherry Support', async () => {
     BaseService.resetInstances()
     onTestFinished(() => BaseService.resetInstances())
     let contribution: { id: string; content: string } | null = null
@@ -562,22 +641,65 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
 
-    const openPreview = await previewAgentSystemPrompt(draft())
+    const userDir = path.join(root, 'open-user-workspace')
+    await mkdir(userDir, { recursive: true })
+    const userWorkspace = agentWorkspaceService.findOrCreateByPath(userDir)
+    const openAgent = agentService.createAgentWithId(randomUUID(), { type: 'pi-durable', name: 'Open', model })
+    const userSession = agentSessionService.create({
+      agentId: openAgent.id,
+      name: 'User',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+
+    const openPreview = await previewAgentSystemPrompt(draft({ agentId: openAgent.id, sessionId: userSession.id }))
     expect(provider).toHaveBeenCalledTimes(1)
     expect(block(openPreview, 'plugin_context')).toBeUndefined()
 
     provider.mockClear()
     contribution = { id: 'git', content: 'Current branch: feat/secret' }
+
+    const noSessionPreview = await previewAgentSystemPrompt(draft())
+    expect(provider).not.toHaveBeenCalled()
+    expect(block(noSessionPreview, 'plugin_context')).toBeUndefined()
+
+    const systemSession = agentSessionService.create({
+      agentId: openAgent.id,
+      name: 'System',
+      workspace: { type: 'system' }
+    })
+    await mkdir(systemSession.workspace.path, { recursive: true })
+    const systemPreview = await previewAgentSystemPrompt(draft({ agentId: openAgent.id, sessionId: systemSession.id }))
+    expect(provider).not.toHaveBeenCalled()
+    expect(block(systemPreview, 'plugin_context')).toBeUndefined()
+
+    const durableSystemPrompt = await renderDurablePrompt(
+      await buildDurablePrompt(await loadPiSdk(), {
+        agent: openAgent,
+        cwd: systemSession.workspace.path,
+        workspaceType: AGENT_WORKSPACE_TYPE.SYSTEM,
+        agentDataPath: await createAgentDataDirectory(application.getPath('feature.agents.data'), openAgent.id),
+        effectiveLanguage: 'English',
+        channelLinked: false,
+        genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+        disabledTools: new Set(),
+        knowledgeBaseScope: [],
+        skillPaths: []
+      })
+    )
+    expect(provider).not.toHaveBeenCalled()
+    expect(durableSystemPrompt).not.toContain('feat/secret')
+    expect(durableSystemPrompt).not.toContain('Workspace Context from Plugins')
+
     new CherrySupportSeeder().run(dbh.db)
     const session = agentSessionService.getLatestActive({ agentId: CHERRY_SUPPORT_AGENT_ID })!
     const sealedPreview = await previewAgentSystemPrompt(

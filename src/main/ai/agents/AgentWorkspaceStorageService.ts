@@ -24,13 +24,20 @@ import {
   type PathNameBehavior
 } from '@main/utils/file'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import {
+  AGENT_WORKSPACE_TYPE,
+  type AgentWorkspaceCreateDefaults,
+  type AgentWorkspaceEntity,
+  type CreateEmptyAgentWorkspaceDto
+} from '@shared/data/api/schemas/agentWorkspaces'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   workspaceUsageRecordSchema as usageRecord,
   type WorkspaceUsageRecord as UsageRecord
 } from '@shared/types/workspaceUsage'
 
 import * as storage from './agentWorkspaceStorage'
+import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
 
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
 type Quiesce = (sessionId: string) => Promise<void>
@@ -201,9 +208,27 @@ export class AgentWorkspaceStorageService extends BaseService {
     }
   }
 
-  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
+  registerWorkspace(workspacePath: string, options: { name?: string; icon?: string | null } = {}) {
     this.assertWorkspacePathRegistrable(workspacePath)
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
+  }
+
+  async getWorkspaceCreateDefaults(): Promise<AgentWorkspaceCreateDefaults> {
+    const defaultProjectsDir = AbsoluteFilePathSchema.parse(application.getPath('feature.agents.projects'))
+    const gitExecutable = await resolveGitExecutable()
+    return {
+      defaultProjectsDir,
+      gitAvailable: gitExecutable !== null
+    }
+  }
+
+  createEmptyWorkspace(input: CreateEmptyAgentWorkspaceDto): Promise<AgentWorkspaceEntity> {
+    return createEmptyWorkspaceOnDisk(input, {
+      defaultProjectsDir: application.getPath('feature.agents.projects'),
+      assertRegistrable: (workspacePath) => this.assertWorkspacePathRegistrable(workspacePath),
+      registerWorkspace: (workspacePath, options) => this.registerWorkspace(workspacePath, options),
+      updateWorkspace: (workspaceId, patch) => agentWorkspaceService.update(workspaceId, patch)
+    })
   }
 
   /** Runs workspace path admission synchronously outside `withWriteTx`, then enters the write transaction with no await gap. */
@@ -224,8 +249,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     )
   }
 
-  /** Reserves an environment directory against concurrent workspace registration while releasing. */
+  /** Protects an environment during provisioning, rollback or release. */
   reserveEnvironmentPath(envPath: string): () => void {
+    if ([...this.reservations].some((reservation) => reservation.overlaps(envPath))) {
+      throw new Error('Workspace storage is in use; retry after the operation completes')
+    }
     const paths = [envPath]
     const reserved = resolvePathVariantsSafe(envPath)
     const reservation = {
@@ -380,7 +408,11 @@ export class AgentWorkspaceStorageService extends BaseService {
     }
   }
 
-  async restoreWorkspaces<T>(workspaces: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
+  async restoreWorkspaces<T>(requested: Workspace[], activate: () => T, quiesce: Quiesce): Promise<T> {
+    // Sessions sharing one system workspace restore it once, under the first session's identity.
+    const workspaces = requested.filter(
+      (entry, index) => requested.findIndex((other) => other.path === entry.path) === index
+    )
     if (!workspaces.length) return activate()
     const root = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(root)) {

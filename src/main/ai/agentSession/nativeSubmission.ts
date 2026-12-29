@@ -1,3 +1,5 @@
+import { APICallError } from 'ai'
+
 import { application } from '@application'
 import {
   runtimeId,
@@ -12,6 +14,52 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
+import { toProviderTransportError } from '@main/ai/utils/customFetch'
+import { isCompactionContentFilterError } from '@shared/ai/providerError'
+import { extractProviderServerStatus, isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
+
+const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
+// Cross-IPC classification tag only; intentionally omitted from renderer `error.*` locales
+// so ErrorBlock shows the diagnosis title while keeping the raw provider message as detail.
+const compactionContentFiltered = { i18nKey: 'compaction_content_filtered' }
+
+export function normalizeWorkOutputTruncationError(error: unknown): unknown {
+  if (!isIncompleteMaxOutputTokensError(error) || ('i18nKey' in error && error.i18nKey)) return error
+  const copy = new Error(error.message, { cause: 'cause' in error ? error.cause : undefined })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  Object.assign(copy, error, outputLimit, {
+    reason: 'reason' in error && error.reason != null ? error.reason : 'output-truncated'
+  })
+  if (hasReportingOwner(error)) markReportingHandled(copy)
+  return copy
+}
+
+export function normalizeCompactionContentFilterError(error: unknown, compactionError = false): unknown {
+  if (typeof error === 'object' && error !== null && 'i18nKey' in error && error.i18nKey) return error
+  if (!isCompactionContentFilterError(error, compactionError)) return error
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error || (typeof error === 'object' && error !== null && 'message' in error)
+        ? String((error as { message?: unknown }).message ?? '')
+        : String(error)
+  const cause = typeof error === 'object' && error !== null && 'cause' in error ? error.cause : undefined
+  const copy = new Error(message, { cause })
+  if (error instanceof Error) {
+    copy.name = error.name
+    copy.stack = error.stack
+  }
+  if (typeof error === 'object' && error !== null) {
+    Object.assign(copy, error)
+    if (hasReportingOwner(error)) markReportingHandled(copy)
+  }
+  Object.assign(copy, compactionContentFiltered)
+  return copy
+}
 
 function submissionDraft(message: AgentSessionMessageRecord, preparedText?: string): InputDraft {
   if (preparedText !== undefined) return { inputId: runtimeId(message.id), text: preparedText }
@@ -73,17 +121,34 @@ export function nativeOutcomeTerminal(
     case 'aborted':
       return { status: 'paused' }
     case 'failed':
-    case 'unanswered':
+    case 'unanswered': {
+      const outputLimited = input.error?.code === 'output-truncated' || isIncompleteMaxOutputTokensError(input.error)
+      const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
+      const failure = new Error(input.error?.message ?? input.outcome)
+      const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
+      const serverStatus =
+        transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
+      const providerFailure =
+        serverStatus === undefined
+          ? undefined
+          : new APICallError({
+              message: failure.message,
+              url: '',
+              requestBodyValues: undefined,
+              statusCode: serverStatus,
+              isRetryable: true
+            })
       return {
         status: 'error',
-        error: Object.assign(new Error(input.error?.message ?? input.outcome), {
-          reason: input.error?.code,
-          ...(input.error?.code === 'output-truncated' && {
-            finishReason: 'length',
-            i18nKey: 'output_token_limit_reached'
+        error:
+          transport ??
+          Object.assign(providerFailure ?? failure, {
+            reason: input.error?.code,
+            ...(outputLimited && outputLimit),
+            ...(compactionFiltered && compactionContentFiltered)
           })
-        })
       }
+    }
     default:
       return undefined
   }

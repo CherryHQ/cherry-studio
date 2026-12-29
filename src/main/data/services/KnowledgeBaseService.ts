@@ -43,6 +43,15 @@ import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
 const logger = loggerService.withContext('DataApi:KnowledgeBaseService')
+const SQLITE_INARRAY_CHUNK = 500
+
+// Match KnowledgeBaseIdSchema before SQL pagination so malformed legacy IDs cannot
+// invalidate a page, consume a slot or shift the cursor. Keep listAllIds unfiltered
+// because even a base that cannot be opened still owns its files.
+const hex = '[0-9a-fA-F]'
+const baseIdPattern = `${hex.repeat(8)}-${hex.repeat(4)}-4${hex.repeat(3)}-[89abAB]${hex.repeat(3)}-${hex.repeat(12)}`
+// GLOB stops at an embedded NUL, so also check the complete byte length.
+const listableBaseId = sql`length(CAST(${knowledgeBaseTable.id} AS BLOB)) = 36 AND ${knowledgeBaseTable.id} GLOB ${baseIdPattern}`
 
 type KnowledgeBaseRow = typeof knowledgeBaseTable.$inferSelect
 type KnowledgeBaseEntitySearchItem = Extract<EntitySearchItem, { type: 'knowledge-base' }>
@@ -110,6 +119,7 @@ function buildSearchPredicate(search: string | undefined, includeItemSources = f
     WHERE ${sourceItemTable.baseId} = ${knowledgeBaseTable.id}
       AND ${sourceItemTable.groupId} IS NULL
       AND ${sourceItemTable.status} = 'completed'
+      AND json_valid(${sourceItemTable.data})
       AND (
         json_extract(${sourceItemTable.data}, '$.source') LIKE ${pattern} ESCAPE '\\'
         OR json_extract(${sourceItemTable.data}, '$.url') LIKE ${pattern} ESCAPE '\\'
@@ -127,7 +137,7 @@ function buildListFilterConditions(
   query: Pick<ListKnowledgeBasesQuery, 'ids' | 'search' | 'updatedAtFrom'>,
   filters: KnowledgeBaseListFilters = {}
 ): SQL[] {
-  const conditions: SQL[] = []
+  const conditions: SQL[] = [listableBaseId]
   const search = buildSearchPredicate(query.search, filters.includeItemSourcesInSearch)
   if (search) conditions.push(search)
   if (query.updatedAtFrom !== undefined) {
@@ -214,7 +224,7 @@ export class KnowledgeBaseService {
   }
 
   search(query: { q: string; limit: number; updatedAtFrom?: number }): KnowledgeBaseEntitySearchItem[] {
-    const conditions: SQL[] = []
+    const conditions: SQL[] = [listableBaseId]
     const search = buildSearchPredicate(query.q)
     if (search) conditions.push(search)
     if (query.updatedAtFrom !== undefined) {
@@ -253,6 +263,27 @@ export class KnowledgeBaseService {
     )
   }
 
+  private getItemCountsByBaseIds(baseIds: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>()
+    if (baseIds.length === 0) return counts
+    for (let i = 0; i < baseIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = baseIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+      const rows = this.db
+        .select({
+          baseId: knowledgeItemTable.baseId,
+          itemCount: sql<number>`count(*)`
+        })
+        .from(knowledgeItemTable)
+        .where(and(inArray(knowledgeItemTable.baseId, chunk), ne(knowledgeItemTable.status, 'deleting')))
+        .groupBy(knowledgeItemTable.baseId)
+        .all()
+      for (const row of rows) {
+        counts.set(row.baseId, row.itemCount)
+      }
+    }
+    return counts
+  }
+
   list(query: KnowledgeBaseOffsetListQuery): OffsetPaginationResponse<KnowledgeBaseListItem> {
     const { page, limit } = query
     const offset = (page - 1) * limit
@@ -263,16 +294,8 @@ export class KnowledgeBaseService {
     const orderFn = sortOrder === 'asc' ? asc : desc
     const sortColumn = getListSortColumn(sortBy)
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(orderFn(sortColumn), orderFn(knowledgeBaseTable.id))
       .limit(limit)
@@ -283,9 +306,10 @@ export class KnowledgeBaseService {
       .from(knowledgeBaseTable)
       .where(whereClause)
       .all()
+    const itemCounts = this.getItemCountsByBaseIds(rows.map((row) => row.id))
 
     return {
-      items: rows.map(rowToKnowledgeBaseListItem),
+      items: rows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
       page
     }
@@ -336,16 +360,8 @@ export class KnowledgeBaseService {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
     const filterWhereClause = filterConditions.length > 0 ? and(...filterConditions) : undefined
     const rows = this.db
-      .select({
-        base: knowledgeBaseTable,
-        itemCount: sqlCount(knowledgeItemTable.id)
-      })
+      .select()
       .from(knowledgeBaseTable)
-      .leftJoin(
-        knowledgeItemTable,
-        and(eq(knowledgeItemTable.baseId, knowledgeBaseTable.id), ne(knowledgeItemTable.status, 'deleting'))
-      )
-      .groupBy(knowledgeBaseTable.id)
       .where(whereClause)
       .orderBy(...ordering.orderBy)
       .limit(limit + 1)
@@ -357,12 +373,12 @@ export class KnowledgeBaseService {
       .all()
     const pageRows = rows.slice(0, limit)
     const tail = pageRows.at(-1)
+    const itemCounts = this.getItemCountsByBaseIds(pageRows.map((row) => row.id))
 
     return {
-      items: pageRows.map(rowToKnowledgeBaseListItem),
+      items: pageRows.map((base) => rowToKnowledgeBaseListItem({ base, itemCount: itemCounts.get(base.id) ?? 0 })),
       total: count,
-      nextCursor:
-        rows.length > limit && tail ? encodeCursor(getListSortValue(tail.base, sortBy), tail.base.id) : undefined
+      nextCursor: rows.length > limit && tail ? encodeCursor(getListSortValue(tail, sortBy), tail.id) : undefined
     }
   }
 
@@ -502,11 +518,8 @@ export class KnowledgeBaseService {
     // metadata-only updates (rename, move group) must not be blocked by them; that
     // gating lives inside `refineKnowledgeBaseInvariants` itself (only enforced
     // when `status === 'completed'`).
+    // Exclude identity, ordering and timestamps from the write candidate.
     const { orderKey: _orderKey, id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...existingConfig } = existing
-    void _id // Intentionally unused - excluding id/createdAt/updatedAt from the write candidate
-    void _orderKey
-    void _createdAt
-    void _updatedAt
     const updateCandidate = {
       ...existingConfig,
       embeddingModelId: nextEmbeddingModelId,

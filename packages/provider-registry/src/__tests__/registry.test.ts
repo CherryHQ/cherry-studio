@@ -22,6 +22,55 @@ const catalog = (): RegistryCatalog => ({
 })
 
 describe('portable registry', () => {
+  it('ships AMD GPU Cloud (Global) (AMD Token Lab) next to AMD GPU Cloud as a separate OpenAI-compatible provider', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('amd-tokenlab')
+
+    expect(provider).toMatchObject({
+      name: 'AMD GPU Cloud (Global)',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://api.tokenlab.amd.com/v1'
+        }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://notebooks.amd.com/tokenlab',
+          docs: 'https://notebooks.amd.com/tokenlab',
+          models: 'https://notebooks.amd.com/tokenlab',
+          official: 'https://notebooks.amd.com/tokenlab'
+        }
+      }
+    })
+    expect(provider?.endpointConfigs).not.toHaveProperty('openai-responses')
+
+    const ids = registry.listProviders().map((p) => p.id)
+    expect(ids.indexOf('amd-tokenlab')).toBe(ids.indexOf('radeon-cloud') + 1)
+
+    expect(
+      registry
+        .getOverridesForProvider('amd-tokenlab')
+        .map((o) => o.apiModelId)
+        .sort()
+    ).toEqual([
+      'DeepSeek-V4-Flash',
+      'DeepSeek-V4.1-Flash',
+      'Gemma-4-31B-IT',
+      'MiniCPM-V-4.7-1B',
+      'MiniCPM-V-4.7-35B-A3B',
+      'MiniCPM5-2B',
+      'Qwen3.8-27B',
+      'Qwen4-35B-A3B'
+    ])
+    expect(registry.findOverride('amd-tokenlab', 'deepseek-v4-1-flash')).toMatchObject({
+      apiModelId: 'DeepSeek-V4.1-Flash',
+      limits: { contextWindow: 1048576, maxOutputTokens: 384000 }
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
@@ -207,6 +256,24 @@ describe('portable registry', () => {
     expect(agent?.pricing?.input?.perMillionTokens).toBe(0.86)
     expect(standard?.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
     expect(registry.findOverride('cherryin', 'unknown/glm-5')).toBeNull()
+  })
+})
+
+describe('prototype-safe lookups and AI Studio alias resolution', () => {
+  it('does not throw when a model or override id collides with Object.prototype keys', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(() => registry.findModel('constructor')).not.toThrow()
+    expect(registry.findModel('constructor')).toBeNull()
+    expect(registry.findModel('org/constructor')).toBeNull()
+    expect(registry.findOverride('gateway', 'constructor')).toBeNull()
+  })
+
+  it('resolves the AI Studio gemini-4-helium alias to gemini-helium', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    expect(registry.findModel('gemini-4-helium')?.id).toBe('gemini-helium')
+    expect(registry.findOverride('gemini', 'gemini-4-helium')?.modelId).toBe('gemini-helium')
   })
 })
 

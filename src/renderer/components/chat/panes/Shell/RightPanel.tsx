@@ -13,7 +13,12 @@ import { useIsActiveTab } from '@renderer/hooks/tab'
 import { cn } from '@renderer/utils/style'
 
 import { getRightPaneWidthPolicy, type RightPaneWidthPolicy, type RightPaneWidthPreset } from '../../shell/paneLayout'
-import { PersistentRightPaneHost, type RightPaneLayoutMode } from '../../shell/RightPaneHost'
+import {
+  type MainRegionSize,
+  PersistentRightPaneHost,
+  type RightPaneLayoutMode,
+  type RightPaneSizingPolicy
+} from '../../shell/RightPaneHost'
 
 export type { RightPanelHeaderMode, RightPanelReadiness }
 
@@ -25,6 +30,7 @@ export interface RightPanelComponentProps<TScope> {
 }
 
 export interface RightPanelInstance {
+  whenHidden?: 'close' | 'keep'
   id: string
   /** Stable semantic identity for both the component and its presentation intent. */
   instanceKey: string
@@ -64,6 +70,12 @@ export interface RightPanelState {
   activePanelId?: string
   /** Width policy of the presented panel, so the host sizes it without knowing panel ids. */
   activePaneWidth: RightPaneWidthPolicy
+  /** Active entry title, exposed for custom domain headers. */
+  activeEntryTitle?: ReactNode
+  /** Whether the currently presented panel permits maximization. */
+  activeEntryCanMaximize?: boolean
+  /** Current active entry instanceKey. */
+  activeEntryInstanceKey?: string
   /** First ready entry, then first pending entry, then the first catalog entry. */
   defaultPanelId?: string
   /** Raw maximize intent, retained while environmental presentation is disabled. */
@@ -90,21 +102,33 @@ export interface RightPanelState {
 export interface RightPanelOpenOptions {
   /** Marks a direct user action on a panel-open entry point (button/shortcut). */
   userInitiated?: boolean
+  /** Restores a maximized pane back to docked presentation when opening. */
+  dock?: boolean
+}
+
+export interface RightPanelEntryIdentity {
+  readonly id: string
+  readonly instanceKey: string
+  readonly readiness: RightPanelReadiness
+  readonly canMaximize?: boolean
+  readonly title: ReactNode
 }
 
 export interface RightPanelActions {
   canOpen: (panelId: string) => boolean
+  isPresentationEnabled?: () => boolean
+  getEntryIdentity?: (panelId: string) => RightPanelEntryIdentity | null
   /** Opens a currently ready panel and returns whether the request was accepted. */
   tryOpen: (panelId: string, options?: RightPanelOpenOptions) => boolean
   /** Records selection intent for a dynamic entry created in the same React batch. */
   requestOpen: (panelId: string, options?: RightPanelOpenOptions) => void
   close: () => void
   minimize: () => void
+  toggleMaximized: () => void
 }
 
 interface RightPanelControllerActions extends RightPanelActions {
   completeLayoutAnimation: (mode: RightPaneLayoutMode) => void
-  toggleMaximized: () => void
   reportFullWidthPhase: (active: boolean) => void
   reportPaneResizing: (active: boolean) => void
 }
@@ -224,9 +248,11 @@ export function RightPanelProvider<TScope>({
   const openRef = useRef(open)
   const entriesRef = useRef(entries)
   const maximizedRef = useRef(maximized)
+  const presentRef = useRef(present)
   const previousDefaultOpenRef = useRef(defaultOpen)
   const onOpenChangeRef = useRef(onOpenChange)
   const consumedUserOpenIntentRef = useRef(userOpenIntentSeq)
+  const openRequestPendingRef = useRef(false)
 
   useEffect(() => {
     onOpenChangeRef.current = onOpenChange
@@ -239,7 +265,8 @@ export function RightPanelProvider<TScope>({
   useLayoutEffect(() => {
     entriesRef.current = entries
     maximizedRef.current = maximized
-  }, [entries, maximized])
+    presentRef.current = present
+  }, [entries, maximized, present])
 
   useEffect(() => {
     if (previousDefaultOpenRef.current === defaultOpen) return
@@ -283,12 +310,28 @@ export function RightPanelProvider<TScope>({
     [activeEntry?.id, presentationOpen]
   )
   const canOpen = useCallback((panelId: string) => findEntry(entries, panelId)?.readiness === 'ready', [entries])
+  const isPresentationEnabled = useCallback(() => presentRef.current, [])
+  const getEntryIdentity = useCallback(
+    (panelId: string): RightPanelEntryIdentity | null => {
+      const entry = findEntry(entries, panelId)
+      if (!entry) return null
+      return {
+        id: entry.id,
+        instanceKey: entry.instanceKey,
+        readiness: entry.readiness,
+        canMaximize: entry.canMaximize,
+        title: entry.title
+      }
+    },
+    [entries]
+  )
   const requestOpen = useCallback((panelId: string, options?: RightPanelOpenOptions) => {
+    openRequestPendingRef.current = true
     const wasOpen = openRef.current
     openRef.current = true
     setRequestedPanel({ id: panelId })
     setOpen(true)
-    if (maximizedRef.current && findEntry(entriesRef.current, panelId)?.canMaximize === false) {
+    if (maximizedRef.current && (options?.dock || findEntry(entriesRef.current, panelId)?.canMaximize === false)) {
       setLayoutAnimationPending(true)
       setPdfLayoutPending(false)
       setMaximized(false)
@@ -308,6 +351,7 @@ export function RightPanelProvider<TScope>({
     [canOpen, requestOpen]
   )
   const close = useCallback(() => {
+    openRequestPendingRef.current = false
     if (!openRef.current) return
     openRef.current = false
     setOpen(false)
@@ -316,6 +360,10 @@ export function RightPanelProvider<TScope>({
     onOpenChangeRef.current?.(false)
   }, [])
   useLayoutEffect(() => {
+    if (openRequestPendingRef.current) {
+      openRequestPendingRef.current = false
+      return
+    }
     if (!selectionAvailable) {
       close()
     } else if (requestedPanel.instanceKey === undefined) {
@@ -345,6 +393,9 @@ export function RightPanelProvider<TScope>({
   const state = useMemo<RightPanelState>(
     () => ({
       activePanelId: activeEntry?.id,
+      activeEntryTitle: activeEntry?.title ?? null,
+      activeEntryCanMaximize: Boolean(activeEntry?.canMaximize),
+      activeEntryInstanceKey: activeEntry?.instanceKey,
       activePaneWidth: getRightPaneWidthPolicy(activeEntry?.widthPreset),
       defaultPanelId: defaultEntry?.id,
       maximized,
@@ -360,7 +411,10 @@ export function RightPanelProvider<TScope>({
       isActive
     }),
     [
+      activeEntry?.canMaximize,
       activeEntry?.id,
+      activeEntry?.instanceKey,
+      activeEntry?.title,
       activeEntry?.widthPreset,
       defaultEntry?.id,
       fullWidthActive,
@@ -379,6 +433,8 @@ export function RightPanelProvider<TScope>({
   const actions = useMemo<RightPanelControllerActions>(
     () => ({
       canOpen,
+      isPresentationEnabled,
+      getEntryIdentity,
       tryOpen,
       requestOpen,
       close,
@@ -392,6 +448,8 @@ export function RightPanelProvider<TScope>({
       canOpen,
       close,
       completeLayoutAnimation,
+      getEntryIdentity,
+      isPresentationEnabled,
       minimize,
       reportFullWidthPhase,
       reportPaneResizing,
@@ -418,6 +476,17 @@ export function RightPanelProvider<TScope>({
   )
 }
 
+/** Keep the conversation in its normal layout even while another maximized tab covers it. */
+export function ConversationPanelPresentation({ active, children }: { active: boolean; children: ReactNode }) {
+  const maximized = useRightPanelPresentationMaximized()
+  const elevated = useRightPanelComposerElevated()
+  return (
+    <RightPanelPresentationMaximizedContext value={!active && maximized}>
+      <RightPanelComposerElevatedContext value={!active && elevated}>{children}</RightPanelComposerElevatedContext>
+    </RightPanelPresentationMaximizedContext>
+  )
+}
+
 /** Effective maximized presentation shared by shell layout and composer consumers. */
 export function useRightPanelPresentationMaximized(): boolean {
   return use(RightPanelPresentationMaximizedContext)
@@ -426,6 +495,10 @@ export function useRightPanelPresentationMaximized(): boolean {
 /** Whether the composer must paint above the pane — true from the click until the pane settles. */
 export function useRightPanelComposerElevated(): boolean {
   return use(RightPanelComposerElevatedContext)
+}
+
+export function useRightPanelEntries() {
+  return use(RightPanelRenderContext)?.entries ?? []
 }
 
 export function useRightPanelState(): RightPanelState {
@@ -452,7 +525,13 @@ export function useOptionalRightPanelActions(): RightPanelActions | undefined {
   return use(RightPanelActionsContext) ?? undefined
 }
 
-export function RightPanelHeaderControls({ canMaximize = false }: { canMaximize?: boolean }) {
+export function RightPanelHeaderControls({
+  canMaximize = false,
+  onClose
+}: {
+  canMaximize?: boolean
+  onClose?: () => void
+}) {
   const state = useRightPanelState()
   const actions = useRightPanelControllerActions()
   const { t } = useTranslation()
@@ -462,29 +541,22 @@ export function RightPanelHeaderControls({ canMaximize = false }: { canMaximize?
 
   const maximizeButton =
     canMaximize || state.presentationMaximized ? (
-      <Tooltip content={maximizeLabel} delay={800}>
-        <NavbarIcon
-          tone="conversation"
-          className="shrink-0 [&_svg]:!size-3.5"
-          aria-label={maximizeLabel}
-          aria-pressed={state.presentationMaximized}
-          onClick={actions.toggleMaximized}>
-          <MaximizeIcon />
-        </NavbarIcon>
-      </Tooltip>
+      <NavbarIcon
+        tone="conversation"
+        className="shrink-0 [&>svg]:!size-3.5"
+        aria-label={maximizeLabel}
+        aria-pressed={state.presentationMaximized}
+        onClick={actions.toggleMaximized}>
+        <MaximizeIcon />
+      </NavbarIcon>
     ) : null
 
   return (
     <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
       {maximizeButton}
-      {/* Closing hides the pane subtree via Activity (display:none), which zeroes the
-          trigger's rect; Radix then parks the still-exiting tooltip at the viewport
-          origin. Unmounting the tooltip as the panel closes removes that window. */}
-      <Tooltip content={closeLabel} delay={800} isDisabled={!state.presentationOpen}>
-        <NavbarIcon tone="conversation" aria-label={closeLabel} onClick={actions.close}>
-          <RightSidebarCollapseIcon />
-        </NavbarIcon>
-      </Tooltip>
+      <NavbarIcon tone="conversation" aria-label={closeLabel} onClick={onClose ?? actions.close}>
+        <RightSidebarCollapseIcon />
+      </NavbarIcon>
     </div>
   )
 }
@@ -492,6 +564,7 @@ export function RightPanelHeaderControls({ canMaximize = false }: { canMaximize?
 function RightPanelHeader({ canMaximize = false, title }: { canMaximize?: boolean; title?: ReactNode }) {
   return (
     <div
+      data-right-pane-header
       data-testid="shell-tab-list"
       className="flex h-(--navbar-height) shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border px-2 [-webkit-app-region:no-drag]">
       <div
@@ -532,23 +605,27 @@ function RightPanelEntry({
  * panel state and DOM while pausing its effects; unavailable or identity-replaced
  * instances are removed.
  */
-export function RightPanel() {
+export function RightPanel({ hideHeader = false, panelIds }: { hideHeader?: boolean; panelIds?: readonly string[] }) {
   const context = use(RightPanelRenderContext)
   if (!context) throw new Error('RightPanel must be used within <RightPanelProvider>')
   const state = useRightPanelState()
   const mountedEntries = context.entries.filter(
-    (entry) => context.mountedInstances.get(entry.id) === entry.instanceKey && entry.readiness !== 'unavailable'
+    (entry) =>
+      (!panelIds || panelIds.includes(entry.id)) &&
+      context.mountedInstances.get(entry.id) === entry.instanceKey &&
+      entry.readiness !== 'unavailable'
   )
   const activeEntry = findEntry(context.entries, state.activePanelId)
 
   return (
     <div className="flex h-full flex-col gap-0 overflow-hidden text-card-foreground">
-      {activeEntry?.headerMode === 'content' ? null : (
+      {hideHeader || activeEntry?.headerMode === 'content' ? null : (
         <RightPanelHeader canMaximize={activeEntry?.canMaximize} title={activeEntry?.title} />
       )}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {mountedEntries.map((entry) => {
           const active = state.isActive(entry.id)
+          if (!active && entry.whenHidden === 'close') return null
           return (
             <TooltipSurface key={`${entry.id}:${entry.instanceKey}`} active={active}>
               {/* Switching panels hides the previous one via Activity (display:none): a tooltip
@@ -582,7 +659,17 @@ function RightPanelKeyboardShortcut() {
   return null
 }
 
-export function RightPanelViewport({ children = <RightPanel /> }: { children?: ReactNode }) {
+export function RightPanelViewport({
+  children = <RightPanel />,
+  sizingPolicy,
+  dockDragActive = false,
+  onMainRegionSizeChange
+}: {
+  children?: ReactNode
+  sizingPolicy?: RightPaneSizingPolicy
+  dockDragActive?: boolean
+  onMainRegionSizeChange?: (size: MainRegionSize | null) => void
+}) {
   const state = useRightPanelState()
   const actions = useRightPanelControllerActions()
   const paneWidth = state.activePaneWidth
@@ -593,10 +680,14 @@ export function RightPanelViewport({ children = <RightPanel /> }: { children?: R
       <PersistentRightPaneHost
         open={state.presentationOpen}
         maximized={state.presentationMaximized}
+        sizingPolicy={sizingPolicy}
+        dockDragActive={dockDragActive}
         resizable
         minWidth={paneWidth.minWidth}
         maxWidth={paneWidth.maxWidth}
         cacheKey={paneWidth.cacheKey}
+        widthPreset={paneWidth.preset}
+        onMainRegionSizeChange={onMainRegionSizeChange}
         onLayoutAnimationComplete={actions.completeLayoutAnimation}
         onFullWidthPhaseChange={actions.reportFullWidthPhase}
         onResizingChange={actions.reportPaneResizing}
@@ -647,7 +738,7 @@ export function RightPanelShortcut({
     <NavbarIcon
       {...buttonProps}
       tone="conversation"
-      className={cn('shrink-0 [&_svg]:!size-3.5', className)}
+      className={cn('shrink-0 [&>svg]:!size-3.5', className)}
       active={active}
       disabled={disabled}
       aria-label={label}

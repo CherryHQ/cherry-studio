@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { terminalInputTarget } from '@shared/types/terminal'
+import { isIdleUserTerminal, terminalInputTarget } from '@shared/types/terminal'
 import { GHOSTTY_KEY_CODES } from '@shared/types/terminal'
 import type {
   GhosttySnapshot,
@@ -12,6 +12,7 @@ import type {
   TerminalBlockSummary,
   TerminalSearchProjection
 } from '@shared/types/terminal'
+import { projectTerminalView, terminalVisibleSpans } from '@shared/utils/terminalBlockLayout'
 import { encodeTerminalRows } from '@shared/utils/terminalFrame'
 
 import type {
@@ -71,14 +72,15 @@ interface Resource {
       geometryEpoch: number
       baseRevision: number | null
       offset: number
+      scrollOffset: number
       historyTotal: number
       sourceContentEnd: number
       sourceOrigin: number
       sourceRows?: number[]
       layoutRevision?: number
-      nativeRevision: number
       alternate: boolean
       blocks: TerminalBlockSummary[]
+      summaries: TerminalBlockSummary[]
       blockIndexRevision: number
       search?: TerminalSearchProjection
     }
@@ -87,7 +89,6 @@ interface Resource {
   writes: number
   writeBytes: number
   replies: string
-  sources: { start: number; end: number; source: 'stdout' | 'stderr' | 'terminal' }[]
 }
 interface Operation {
   signature: string
@@ -274,8 +275,6 @@ export class TerminalHost {
       if (this.resources.sealed || input.admissionRevision !== this.admissionRevision) return rejected('closing')
       if (!this.current(command.context)) return rejected('stale_context')
       if (this.resources.get(command.id)) return rejected('identity_conflict')
-      if ([...this.resources.values()].filter((item) => item.state.kind === command.launch.kind).length >= 4)
-        return rejected('capacity_exceeded')
       if (command.launch.kind === 'pty' && command.retention.kind !== 'session') return rejected('unsupported')
       return this.start(command)
     }
@@ -317,6 +316,9 @@ export class TerminalHost {
         const terminalClose = command.reason === 'terminal_close' && resource.state.kind === 'pty'
         if (!turnStop && !taskStop && !terminalClose) return rejected('stale_control')
       }
+      // The renderer may still show the previous prompt when input reaches the Host.
+      if (command.onlyIfIdle && (!isIdleUserTerminal(resource.state) || resource.writes || resource.replies))
+        return rejected('busy')
       await this.stop(resource, command.reason)
       return this.result(resource)
     }
@@ -366,20 +368,20 @@ export class TerminalHost {
       if (submitted === null || submitted === undefined) return rejected('outcome_unknown')
       if (Buffer.byteLength(submitted) > 32 * 1024 || !submitted || submitted.includes('\0'))
         return rejected('unsupported')
-      const quoted =
-        resource.state.shell === 'bash'
-          ? Array.from(Buffer.from(submitted), (byte) => {
-              if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
-              const character = String.fromCharCode(byte)
-              return character === "'" || character === '\\' ? `\\${character}` : character
-            }).join('')
-          : submitted.replaceAll("'", "'\\''")
+      const ansiC = resource.state.shell === 'bash' || resource.state.shell === 'zsh'
+      const quoted = ansiC
+        ? Array.from(Buffer.from(submitted), (byte) => {
+            if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
+            const character = String.fromCharCode(byte)
+            return character === "'" || character === '\\' ? `\\${character}` : character
+          }).join('')
+        : submitted.replaceAll("'", "'\\''")
       const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
           ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${ansiC ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
@@ -510,8 +512,9 @@ export class TerminalHost {
     )
   }
 
-  private async engine(): Promise<GhosttyRuntime> {
-    return (this.runtime ??= (async () => {
+  private engine(): Promise<GhosttyRuntime> {
+    if (this.runtime) return this.runtime
+    const pending = (async () => {
       const directory = this.init.ghosttyDirectory
       const { ghosttyRevision, sha256 } = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')) as {
         ghosttyRevision: string
@@ -532,7 +535,12 @@ export class TerminalHost {
         revision: ghosttyRevision,
         onLog: (message) => this.logger.debug(message)
       })
-    })())
+    })()
+    this.runtime = pending
+    void pending.catch(() => {
+      if (this.runtime === pending) this.runtime = undefined
+    })
+    return pending
   }
 
   private async start(command: Extract<TerminalMutation['command'], { kind: 'start' }>): Promise<TerminalReceipt> {
@@ -600,23 +608,14 @@ export class TerminalHost {
       writes: 0,
       writeBytes: 0,
       replies: '',
-      sources: [],
       backend: new ManagedProcess({
         id: command.id,
         helperFile: this.init.helperFile,
         launch,
         onOutput: (data, source) => {
           const output = (chunk: Uint8Array) => {
-            const start = capture.cursor
-            capture.append(chunk)
-            const last = resource.sources.at(-1)
-            if (last?.source === source) last.end = capture.cursor
-            else resource.sources.push({ start, end: capture.cursor, source })
-            while (
-              resource.sources.length > 4096 ||
-              (resource.sources.length > 1 && resource.sources[1].start <= capture.cursor - 2 * 1024 * 1024)
-            )
-              resource.sources.shift()
+            if (!chunk.byteLength) return
+            capture.append(chunk, source)
             this.writeScreen(resource, chunk)
           }
           if (resource.integration) resource.integration.push(data, output)
@@ -806,7 +805,7 @@ export class TerminalHost {
         }
       resource.guardedInput = false
       resource.boundary = 'prompt'
-      resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd }
+      resource.state.shellFacts = { kind: 'prompt', revision: event.revision, cwd: event.cwd, noJobs: event.noJobs }
     }
     this.changed(resource)
   }
@@ -819,7 +818,6 @@ export class TerminalHost {
       if (input.theme && JSON.stringify(input.theme) !== resource.themeSignature) {
         resource.core.setTheme(input.theme)
         resource.themeSignature = JSON.stringify(input.theme)
-        this.changed(resource)
       }
       let view = resource.views.get(input.viewId)
       if (input.rowStart === 0 || !view || input.revision !== view.revision) {
@@ -862,13 +860,21 @@ export class TerminalHost {
         const sourceOrigin = resource.core.scrollbarState()?.offset ?? 0
         const layout = input.layout
         let sourceRows: number[] | undefined
-        let layoutRevision: number | undefined
+        let spans: ReturnType<typeof terminalVisibleSpans> | undefined
+        let projected: ReturnType<typeof projectTerminalView> | undefined
         if (
           layout &&
-          layout.sourceRevision === resource.mutationRevision &&
           layout.geometryEpoch === resource.state.geometryEpoch &&
+          layout.rows <= snapshot.rows &&
           !resource.core.isAlternateScreen()
         ) {
+          projected = projectTerminalView(layout, {
+            blocks: summaries,
+            total: historyTotal,
+            contentEnd: sourceContentEnd,
+            rows: snapshot.rows
+          })
+          spans = terminalVisibleSpans(projected)
           sourceRows = Array.from({ length: snapshot.rows }, () => -1)
           const blank = snapshot.rowData[0] && {
             ...snapshot.rowData[0],
@@ -876,26 +882,17 @@ export class TerminalHost {
             cells: snapshot.rowData[0].cells.map((cell) => ({ ...cell, text: '', background: snapshot.background }))
           }
           const rows: GhosttyRow[] = Array.from({ length: snapshot.rows }, () => blank)
-          let lastTarget = 0
-          for (const span of layout.spans) {
-            if (
-              span.targetStart < lastTarget ||
-              span.targetStart + span.count > snapshot.rows ||
-              span.sourceStart + span.count > historyTotal
-            )
-              throw new Error('Invalid terminal layout')
+          for (const span of spans) {
             const values = resource.core.sourceRows(span.sourceStart, span.count)
-            if (values.length !== span.count) throw new Error('Stale terminal layout')
+            if (values.length !== span.count) throw new Error('Terminal rows unavailable')
             values.forEach((row, index) => {
               rows[span.targetStart + index] = row
               sourceRows![span.targetStart + index] = span.sourceStart + index
             })
-            lastTarget = span.targetStart + span.count
           }
           const liveOrigin = historyTotal - snapshot.rows
           const cursorY = sourceRows.indexOf(liveOrigin + snapshot.cursorY)
           snapshot = { ...snapshot, rowData: rows, cursorY, cursorVisible: snapshot.cursorVisible && cursorY >= 0 }
-          layoutRevision = layout.revision
         }
         const baseRevision =
           view &&
@@ -915,19 +912,22 @@ export class TerminalHost {
           sourceRows ?? Array.from({ length: snapshot.rows }, (_, index) => sourceOrigin + index)
         )
         const visibleBlocks = summaries
-          .filter((block) => [block.prompt, block.output, block.end].some((point) => point && visibleRows.has(point.y)))
+          .filter(
+            (block) =>
+              block.status === 'running' ||
+              [block.prompt, block.output, block.end].some((point) => point && visibleRows.has(point.y))
+          )
           .slice(-32)
-        while (Buffer.byteLength(JSON.stringify(visibleBlocks)) > 8000) visibleBlocks.shift()
+        const oversized = () => Buffer.byteLength(JSON.stringify(visibleBlocks)) > 8000
+        while (oversized() && visibleBlocks[0].status !== 'running') visibleBlocks.shift()
+        // Only frames report a running end, so that block stays and leaves out text the list already has.
+        if (oversized()) visibleBlocks[0] = { ...visibleBlocks[0], command: null, cwd: null }
         if (search) {
           try {
-            const spans =
-              layoutRevision !== undefined
-                ? layout!.spans
-                : [{ sourceStart: sourceOrigin, count: snapshot.rows, targetStart: 0 }]
             const matches: TerminalSearchProjection['matches'] = []
             const deadline = performance.now() + 2
             let limited = false
-            for (const span of spans) {
+            for (const span of spans ?? [{ sourceStart: sourceOrigin, count: snapshot.rows }]) {
               if (searchProjection && performance.now() > deadline) {
                 limited = true
                 break
@@ -953,6 +953,9 @@ export class TerminalHost {
             resource.core.scrollToBottom()
           }
         }
+        const frameScrollOffset = projected
+          ? Math.max(0, projected.total - projected.rows - projected.top)
+          : scrollOffset
         view = {
           revision:
             (view?.revision ?? 0) +
@@ -960,6 +963,7 @@ export class TerminalHost {
             dirtyRows.size ||
             view?.resourceRevision !== resource.state.revision ||
             view?.offset !== scrollOffset ||
+            view?.scrollOffset !== frameScrollOffset ||
             view.sourceOrigin !== sourceOrigin
               ? 1
               : 0),
@@ -968,34 +972,30 @@ export class TerminalHost {
           geometryEpoch: resource.state.geometryEpoch ?? 0,
           baseRevision,
           offset: scrollOffset,
+          scrollOffset: frameScrollOffset,
           historyTotal,
           sourceContentEnd,
           sourceOrigin,
           sourceRows,
-          layoutRevision,
-          nativeRevision: resource.mutationRevision,
+          layoutRevision: spans && layout?.revision,
           alternate: resource.core.isAlternateScreen(),
           blocks: visibleBlocks,
+          summaries,
           blockIndexRevision: resource.blocks?.revision ?? 0,
           search: searchProjection
         }
         resource.core.scrollToBottom()
         resource.views.set(input.viewId, view)
       }
-      const rows: GhosttyRow[] = []
+      const { rowData } = view.snapshot
       const indices = [...view.snapshot.dirtyRows]
-      for (let row = input.rowStart; row < indices.length; row++) {
-        const value = view.snapshot.rowData[indices[row]]
-        const candidate = [...rows, value]
-        if (Buffer.byteLength(JSON.stringify(encodeTerminalRows(candidate))) > 24 * 1024) {
-          if (!rows.length) throw new Error('Terminal row exceeds frame capacity')
-          break
-        }
-        rows.push(value)
-      }
-      const encoded = encodeTerminalRows(rows)
+      const pending = indices.slice(input.rowStart)
+      const encoded = encodeTerminalRows(
+        pending.map((row) => rowData[row]),
+        24 * 1024
+      )
+      if (pending.length && !encoded.rowData.length) throw new Error('Terminal row exceeds frame capacity')
       return {
-        nativeRevision: view.nativeRevision,
         sourceOrigin: view.sourceOrigin,
         sourceTotal: view.historyTotal,
         sourceContentEnd: view.sourceContentEnd,
@@ -1006,15 +1006,15 @@ export class TerminalHost {
         layoutRevision: view.layoutRevision,
         controlling: false,
         agentConnected: false,
-        scrollOffset: view.offset,
+        scrollOffset: view.scrollOffset,
         viewId: input.viewId,
         resource: snapshotTerminalResource(resource.state),
         geometryEpoch: view.geometryEpoch,
         revision: view.revision,
         baseRevision: view.baseRevision,
         rowStart: input.rowStart,
-        rowIndices: indices.slice(input.rowStart, input.rowStart + rows.length),
-        complete: input.rowStart + rows.length === indices.length,
+        rowIndices: pending.slice(0, encoded.rowData.length),
+        complete: encoded.rowData.length === pending.length,
         styles: encoded.styles,
         snapshot: { ...view.snapshot, rowData: encoded.rowData, dirtyRows: indices }
       }
@@ -1034,9 +1034,8 @@ export class TerminalHost {
   listBlocks(
     input: TerminalHostContract['methods']['listBlocks']['input']
   ): TerminalHostContract['methods']['listBlocks']['output'] {
-    const resource = this.queryResource(input)
-    const blocks = resource.blocks!.summaries()
-    const revision = resource.blocks!.revision
+    // Output keeps arriving between requests; paging the last frame's list keeps headers aligned with its rows.
+    const { summaries: blocks, blockIndexRevision: revision } = this.queryResource(input).views.get(input.viewId)!
     const prefix = `${input.host.generation}:${revision}:`
     if (
       (input.expectedIndexRevision !== null && input.expectedIndexRevision !== revision) ||
@@ -1106,11 +1105,12 @@ export class TerminalHost {
     const resource = this.queryResource(input)
     const query = resource.searches.get(input.viewId)
     const revision = resource.searchRevisions.get(input.viewId) ?? -1
-    if (query?.queryRevision === input.queryRevision) {
-      query.close()
-      if (input.queryRevision < revision) resource.searches.delete(input.viewId)
-    }
+    const nextRevision = Math.max(revision, input.queryRevision)
     if (input.queryRevision > revision) resource.searchRevisions.set(input.viewId, input.queryRevision)
+    if (query && query.queryRevision <= input.queryRevision) {
+      query.close()
+      if (query.queryRevision < nextRevision) resource.searches.delete(input.viewId)
+    }
   }
 
   detachView(host: TerminalHostIdentity, id: TerminalResourceId, viewId: string): void {
@@ -1230,7 +1230,8 @@ export class TerminalHost {
     if (resource.state.process.kind === 'running' || resource.state.process.kind === 'starting')
       resource.state.process = { kind: 'closing' }
     this.changed(resource)
-    const cleanup = await resource.backend.close()
+    const stopJobs = reason === 'user' || reason === 'task_stop' || reason === 'terminal_close'
+    const cleanup = await resource.backend.close(stopJobs)
     resource.state.cleanup = cleanup
     this.changed(resource)
   }
@@ -1277,13 +1278,7 @@ export class TerminalHost {
       for (const resource of this.resources.values()) {
         const previous = observed.get(resource.state.id) ?? { cursor: 0, revision: -1 }
         if (previous.cursor < resource.capture.cursor) {
-          let output = resource.capture.read(previous.cursor, 60 * 1024)
-          const source = resource.sources.find((item) => item.end > output.start)
-          if (source) {
-            const start = Math.max(output.start, source.start)
-            output = resource.capture.read(start, Math.min(60 * 1024, source.end - start))
-            output.truncated ||= start > previous.cursor
-          }
+          const output = resource.capture.readSourceRun(previous.cursor, 60 * 1024)
           await context.write({
             metadata: {
               kind: 'output',
@@ -1292,7 +1287,7 @@ export class TerminalHost {
               next: output.next,
               end: output.end,
               truncated: output.truncated,
-              source: source?.source ?? 'terminal'
+              source: output.source
             },
             payload: output.data
           })

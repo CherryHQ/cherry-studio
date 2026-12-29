@@ -220,6 +220,19 @@ describe('GeneralSettings', () => {
     ).toBeInTheDocument()
   })
 
+  it('turns off prompt prediction from its General search result', async () => {
+    const { entries } = await import('../general.search')
+    const entry = entries.find(({ titleKey }) => titleKey === 'agent.input.suggestions.label')
+    MockUsePreferenceUtils.setPreferenceValue('agent.input.suggestions.enabled', true)
+    render(<GeneralSettings />)
+    const row = document.getElementById(`setting-general-${entry?.anchorId}`)
+    expect(row).toBeVisible()
+    const toggle = within(row!).getByRole('switch', { name: 'agent.input.suggestions.label' })
+    expect(toggle).toBeChecked()
+    await userEvent.setup().click(toggle)
+    expect(MockUsePreferenceUtils.getPreferenceValue('agent.input.suggestions.enabled')).toBe(false)
+  })
+
   it('opens developer tools from its search target in General with developer mode off', async () => {
     const user = userEvent.setup()
     const { entries } = await import('../general.search')
@@ -474,12 +487,14 @@ describe('GeneralSettings', () => {
       'chat.retry.enabled': true,
       'chat.retry.max_attempts': 3,
       'chat.retry.backoff_enabled': true,
-      'chat.retry.fallback_model_ids': ['openai::gpt-4o']
+      'chat.retry.fallback_model_ids': ['openai::gpt-4o'],
+      'image.retry.max_attempts': 4
     })
 
     render(<GeneralSettings />)
 
     expect(screen.getByLabelText('settings.models.retry.max_attempts')).toHaveValue('3')
+    expect(screen.getByLabelText('settings.models.retry.image_max_attempts')).toHaveValue('4')
     expect(screen.getByLabelText('settings.models.retry.backoff')).toBeInTheDocument()
     expect(screen.getByText('settings.models.retry.fallback_models_count')).toBeInTheDocument()
 
@@ -866,5 +881,93 @@ describe('GeneralSettings', () => {
     // Radix restores focus asynchronously after the menu closes.
     await waitFor(() => expect(proxyModeTrigger).toHaveFocus())
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
+  })
+
+  it('renders tool approval wait and stream idle timeout settings and persists selections', async () => {
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    render(<GeneralSettings />)
+
+    const approvalRow = document.getElementById('setting-general-tool-approval-timeout')
+    expect(approvalRow).toBeVisible()
+    expect(within(approvalRow!).getByText('settings.runtime.approval_timeout.description')).toBeInTheDocument()
+    const approvalTrigger = within(approvalRow!).getByRole('combobox', {
+      name: 'settings.runtime.approval_timeout.label'
+    })
+    expect(approvalTrigger).toHaveTextContent('settings.runtime.timeout.hours_2_default')
+
+    fireEvent.pointerDown(approvalTrigger)
+    fireEvent.click(approvalTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.no_timeout' }))
+    await waitFor(() => {
+      expect(MockUsePreferenceUtils.getPreferenceValue('chat.stream.approval_idle_timeout_minutes')).toBe(0)
+    })
+
+    const streamRow = document.getElementById('setting-general-stream-idle-timeout')
+    expect(streamRow).toBeVisible()
+    expect(within(streamRow!).getByText('settings.runtime.stream_idle_timeout.description')).toBeInTheDocument()
+    const streamTrigger = within(streamRow!).getByRole('combobox', {
+      name: 'settings.runtime.stream_idle_timeout.label'
+    })
+    expect(streamTrigger).toHaveTextContent('settings.runtime.timeout.hours_2_default')
+
+    fireEvent.pointerDown(streamTrigger)
+    fireEvent.click(streamTrigger)
+    expect(screen.queryByRole('option', { name: 'settings.runtime.timeout.no_timeout' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.hours_8' }))
+    await waitFor(() => {
+      expect(MockUsePreferenceUtils.getPreferenceValue('chat.stream.idle_timeout_minutes')).toBe(480)
+    })
+  })
+
+  it('shows an error toast when saving timeout preferences fails', async () => {
+    if (!HTMLElement.prototype.hasPointerCapture) HTMLElement.prototype.hasPointerCapture = () => false
+    if (!HTMLElement.prototype.releasePointerCapture) HTMLElement.prototype.releasePointerCapture = () => {}
+    if (!HTMLElement.prototype.setPointerCapture) HTMLElement.prototype.setPointerCapture = () => {}
+    if (!HTMLElement.prototype.scrollIntoView) HTMLElement.prototype.scrollIntoView = () => {}
+
+    mockUsePreference.mockImplementation((key, options) => {
+      const [value, save] = defaultPreferenceImplementation(key, options)
+      if (String(key) === 'chat.stream.approval_idle_timeout_minutes') {
+        return [
+          value,
+          async () => {
+            throw new Error('Cannot save approval timeout')
+          }
+        ]
+      }
+      if (String(key) === 'chat.stream.idle_timeout_minutes') {
+        return [
+          value,
+          async () => {
+            throw new Error('Cannot save stream idle timeout')
+          }
+        ]
+      }
+      return [value, save]
+    })
+
+    render(<GeneralSettings />)
+
+    const approvalRow = document.getElementById('setting-general-tool-approval-timeout')
+    const approvalTrigger = within(approvalRow!).getByRole('combobox', {
+      name: 'settings.runtime.approval_timeout.label'
+    })
+    fireEvent.pointerDown(approvalTrigger)
+    fireEvent.click(approvalTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.no_timeout' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot save approval timeout'))
+
+    const streamRow = document.getElementById('setting-general-stream-idle-timeout')
+    const streamTrigger = within(streamRow!).getByRole('combobox', {
+      name: 'settings.runtime.stream_idle_timeout.label'
+    })
+    fireEvent.pointerDown(streamTrigger)
+    fireEvent.click(streamTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: 'settings.runtime.timeout.hours_8' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot save stream idle timeout'))
   })
 })

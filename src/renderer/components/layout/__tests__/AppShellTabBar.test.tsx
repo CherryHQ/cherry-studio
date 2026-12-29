@@ -1,6 +1,6 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
@@ -39,7 +39,6 @@ vi.mock('@renderer/services/resourceListRevealEvents', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Kbd: (await importOriginal<typeof UI>()).Kbd,
   Button: ({ children, variant, ...props }: React.ComponentProps<'button'> & { variant?: string }) => {
-    void variant
     return (
       <button type={props.type ?? 'button'} {...props}>
         {children}
@@ -119,21 +118,21 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems,
+    contributions,
     onOpenChange
   }: {
     children: ReactNode
-    extraItems?: Array<{ type: string; id?: string; label?: string; onSelect?: () => void }>
+    contributions?: Array<{ type: string; id?: string; label?: string; run?: () => void }>
     onOpenChange?: (open: boolean) => void
   }) => (
     <div>
       {children}
       <button type="button" data-testid="menu-set-open" onClick={() => onOpenChange?.(true)} />
       <button type="button" data-testid="menu-set-closed" onClick={() => onOpenChange?.(false)} />
-      {extraItems
-        ?.filter((item) => item.type === 'item')
+      {contributions
+        ?.filter((item) => item.type === 'command')
         .map((item) => (
-          <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.onSelect}>
+          <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.run}>
             {item.label}
           </button>
         ))}
@@ -367,6 +366,32 @@ describe('AppShellTabBar', () => {
     expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
   })
 
+  it('reveals the active tab when a style change widens the gaps without resizing the strip', () => {
+    const props = {
+      tabs: [createTab('a'), createTab('b'), createTab('c')],
+      activeTabId: 'c',
+      setActiveTab: vi.fn(),
+      closeTab: vi.fn(),
+      closeTabs: vi.fn(),
+      reorderTabs: vi.fn(),
+      pinTab: vi.fn(),
+      unpinTab: vi.fn()
+    }
+    const { rerender } = render(<AppShellTabBar {...props} isTabStyleConnected={false} />)
+    const strip = screen.getByTestId('app-shell-tab-strip')
+    const activeTab = screen.getByRole('button', { name: 'C' })
+    strip.style.paddingRight = '12px'
+    Object.defineProperties(strip, { clientWidth: { value: 260 }, scrollWidth: { value: 300 } })
+    vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 260, 42))
+    // Two gaps grow from 4px to 6px while the selected tab stays the same.
+    vi.spyOn(activeTab, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(172 - strip.scrollLeft, 6, 80, 36)
+    )
+
+    rerender(<AppShellTabBar {...props} isTabStyleConnected />)
+    expect(activeTab.getBoundingClientRect().right).toBeLessThanOrEqual(strip.getBoundingClientRect().right - 12)
+  })
+
   it('shows supplied hints on pinned and normal tabs without changing their accessible names', () => {
     renderTabBar({
       tabs: [createTab('p', { isPinned: true }), createTab('a')],
@@ -447,7 +472,7 @@ describe('AppShellTabBar', () => {
 
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
-    expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
+    expect(screen.getByRole('button', { name: 'Emoji' })).not.toHaveAccessibleDescription()
     expect(screen.getByText('🎉')).toHaveStyle({ fontSize: '14px' })
   })
 

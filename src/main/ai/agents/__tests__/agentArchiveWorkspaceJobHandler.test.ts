@@ -36,7 +36,13 @@ function makeContext(sessionId: string, signal?: AbortSignal): JobContext<{ sess
   } as unknown as JobContext<{ sessionId: string }>
 }
 
-const archivedWorkspace = { id: 'session', path: '/workspaces/session', deletedAt: 123, agentDeletedAt: 123 }
+const archivedWorkspace = {
+  id: 'session',
+  path: '/workspaces/session',
+  deletedAt: 123,
+  agentDeletedAt: 123,
+  sharedWithLiveSession: false
+}
 
 describe('agentArchiveWorkspaceJobHandler', () => {
   beforeEach(() => {
@@ -62,6 +68,20 @@ describe('agentArchiveWorkspaceJobHandler', () => {
     listWorkspaces.mockReturnValue([{ ...archivedWorkspace, deletedAt: null }] as never)
     await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
     expect(archiveWorkspace).not.toHaveBeenCalled()
+  })
+
+  // Catches a pack of a directory another live session (a task run) is still working in.
+  it('skips a workspace another live session references, also when that starts during the close', async () => {
+    listWorkspaces.mockReturnValue([{ ...archivedWorkspace, sharedWithLiveSession: true }] as never)
+    await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
+    expect(archiveWorkspace).not.toHaveBeenCalled()
+
+    listWorkspaces.mockReturnValue([archivedWorkspace] as never)
+    archiveWorkspace.mockImplementationOnce(async (_workspace, isStillArchivable) => {
+      listWorkspaces.mockReturnValue([{ ...archivedWorkspace, sharedWithLiveSession: true }] as never)
+      return (isStillArchivable as () => boolean)() ? 'archived' : 'skipped'
+    })
+    await expect(agentArchiveWorkspaceJobHandler.execute(makeContext('session'))).resolves.toEqual({ skipped: true })
   })
 
   it('skips when the workspace row is gone, e.g. permanently deleted (AC5)', async () => {

@@ -84,8 +84,21 @@ export type TerminalReceipt =
 
 export type TerminalShellFacts =
   | { kind: 'unknown' }
-  | { kind: 'prompt'; revision: number; cwd: string }
+  | { kind: 'prompt'; revision: number; cwd: string; noJobs?: boolean }
   | { kind: 'program'; commandId: string; programRevision: number; command: string | null }
+export function isIdleUserTerminal(state: TerminalResourceState): boolean {
+  return (
+    state.kind === 'pty' &&
+    state.control.kind === 'user' &&
+    state.process.kind === 'running' &&
+    state.cleanup === 'none' &&
+    state.shellFacts?.kind === 'prompt' &&
+    state.shellFacts.noJobs === true &&
+    state.editor?.kind === 'empty' &&
+    state.command?.status !== 'running'
+  )
+}
+
 export function terminalInputTarget(facts?: TerminalShellFacts) {
   if (facts?.kind === 'prompt') return `prompt:${facts.revision}`
   if (facts?.kind === 'program') return `program:${facts.programRevision}:${facts.commandId}`
@@ -245,14 +258,19 @@ export interface TerminalSearchProjection {
   highlightsLimited: boolean
   partial: boolean
 }
+/** What a view wants to see. The Host resolves it against the content of the frame it returns. */
 export interface TerminalViewLayout {
   revision: number
-  sourceRevision: number
   geometryEpoch: number
-  spans: { sourceStart: number; count: number; targetStart: number }[]
+  rows: number
+  offset: number
+  /** Keeps one source row at its viewport row; `offset` applies when that row is gone. */
+  anchor: { source: number; target: number } | null
+  leadingRows: number
+  hiddenHeader: string | null
+  expandedBlocks: string[]
 }
 export interface TerminalViewFrame {
-  nativeRevision?: number
   sourceOrigin?: number
   sourceTotal?: number
   sourceContentEnd?: number

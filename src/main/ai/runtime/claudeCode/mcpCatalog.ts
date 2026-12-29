@@ -9,18 +9,22 @@ import type { McpSdkServerConfigWithInstance, McpServerConfig } from '@anthropic
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { type BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import {
   type AgentNotificationContext,
   buildAgentMcpServers,
   type LinkedChannelSnapshot,
-  type McpServerSnapshotMap
+  type McpServerSnapshotMap,
+  type McpToolCallAuthorizer
 } from '@main/ai/runtime/agentMcpServers'
+import { resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import { toCamelCase } from '@shared/ai/tools/mcpToolName'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { McpTool } from '@shared/types/mcp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
 
@@ -35,7 +39,11 @@ export function buildMcpServers(
   agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext?: AgentNotificationContext,
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  resolvedGuidance?: string,
+  builtin?: BuiltinMcpContext,
+  authorizeCall?: McpToolCallAuthorizer,
+  resolvedGuidanceByServer?: Readonly<Record<string, string>>
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -46,7 +54,12 @@ export function buildMcpServers(
     agentDataPath,
     selectedKnowledgeBaseIds,
     notificationContext,
-    effectiveModelId
+    effectiveModelId,
+    undefined,
+    resolvedGuidance,
+    builtin,
+    authorizeCall,
+    resolvedGuidanceByServer
   )
 
   return Object.fromEntries(
@@ -79,11 +92,14 @@ function addMcpToolMetadataAliases(
   server: McpServer,
   tool: McpTool
 ): void {
+  const connector = resolveMcpConnector(server)
   const metadata: McpToolDisplayMetadata = {
+    ...(connector && { connector }),
     type: 'mcp',
     serverId: server.id,
     serverName: server.name,
     name: tool.name,
+    title: mcpToolTitle(tool),
     description: tool.description
   }
 

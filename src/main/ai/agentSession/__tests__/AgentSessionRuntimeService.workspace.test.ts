@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -21,11 +22,14 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeConnection, AgentRuntimeEvent } from '@main/ai/runtime/types'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { t } from '@main/i18n'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { AGENT_SESSION_COMPACTION_CACHE_KEY } from '@shared/ai/agentSessionCompaction'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
@@ -258,11 +262,12 @@ it('saves permission for a scheduled ACP conversation before starting its runtim
       catchUpPolicy: { kind: 'skip-missed' }
     })
     .run()
-  const session = agentSessionService.create(
-    { agentId: 'agent', name: 'Scheduled conversation', workspace: { type: 'user', workspaceId: 'A' } },
-    'conversation',
-    'schedule'
-  )
+  const session = agentSessionService.create({
+    agentId: 'agent',
+    name: 'Scheduled conversation',
+    workspace: { type: 'user', workspaceId: 'A' }
+  })
+  dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, 'schedule', session.id))
   agentService.updateAgent('agent', { configuration: { permission_mode: 'acceptEdits' } })
   expect(agentService.getAgent(session.agentId!)?.configuration?.permission_mode).toBe('acceptEdits')
   await expect(stat(path.join(directory, 'wire.jsonl'))).rejects.toHaveProperty('code', 'ENOENT')
@@ -368,6 +373,30 @@ it('leaves Skill input to the ordinary message path without opening a command co
     service.runSlashCommand('session', '/skill:review changes', undefined, undefined, 'skill:review')
   ).resolves.toEqual({ accepted: false, unrecognized: true })
   expect(connections).toHaveLength(0)
+})
+
+// A known command must stay in the composer if the live catalog drops it.
+it('explains a missing /compact without sending the instructions as a prompt', async () => {
+  setup('acp', false, 'initial-updates')
+  agentSessionMessageService.saveMessage({
+    sessionId: 'session',
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Existing conversation' }] } }
+  })
+  await service.refreshSessionCommands('session')
+  mockMainLoggerService.info.mockClear()
+
+  await expect(
+    service.runSlashCommand('session', '/compact private instructions', undefined, undefined, 'compact')
+  ).resolves.toEqual({
+    accepted: false,
+    notice: { severity: 'warning', title: 'This agent cannot compact the conversation.' }
+  })
+  expect((await readAcpRequests()).some(({ method }) => method === 'session/prompt')).toBe(false)
+  expect(mockMainLoggerService.info).toHaveBeenCalledWith('Manual compaction rejected', {
+    sessionId: 'session',
+    reason: 'unavailable'
+  })
+  expect(JSON.stringify(mockMainLoggerService.info.mock.calls)).not.toContain('private instructions')
 })
 
 it('explains a stale /compact after the runtime generation changes', async () => {
@@ -754,6 +783,33 @@ it('refreshes the Codex Skill catalog over the existing session connection', asy
   expect(requests.some(({ method }) => method === 'turn/start')).toBe(false)
 })
 
+it('requires an idle Codex session for /clear and /new', async () => {
+  setup('codex')
+  const commands = await service.refreshSessionCommands('session')
+  toolApprovalRegistry.register({
+    approvalId: 'clear-approval',
+    sessionId: 'session',
+    toolCallId: 'clear-tool-call',
+    toolName: 'Bash',
+    originalInput: {},
+    resolve: vi.fn()
+  })
+  try {
+    for (const command of ['/new', '/clear']) {
+      await expect(service.runSlashCommand('session', command)).resolves.toMatchObject({
+        accepted: false,
+        notice: { severity: 'error', title: t('common.agent_command_busy_approval') }
+      })
+      expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(1)
+    }
+  } finally {
+    toolApprovalRegistry.clear('test-cleanup')
+  }
+  expect(commands.find(({ name }) => name === 'clear')).toMatchObject({ aliases: ['new'], requiresIdle: true })
+  await expect(service.runSlashCommand('session', '/new')).resolves.toMatchObject({ accepted: true })
+  expect((await readAcpRequests()).filter(({ method }) => method === 'thread/start')).toHaveLength(2)
+})
+
 it('rechecks the directory if it changes while reconciliation is awaiting', async () => {
   setup('acp')
   await service.refreshSessionCommands('session')
@@ -823,6 +879,18 @@ it.each(['acp', 'codex'] as const)(
     await assertFirstInputUsesB(protocol)
   }
 )
+
+it('allows changeWorkspace while an automatic ACP connection is still connecting and discards the stale connection', async () => {
+  setup('acp', true)
+  const primed = service.refreshSessionCommands('session')
+  await vi.waitFor(() => expect(connections).toHaveLength(1))
+  await service.changeWorkspace('session', async () => {
+    agentSessionService.setWorkspace('session', { type: 'user', workspaceId: 'B' })
+  })
+  release!()
+  await primed
+  await assertFirstInputUsesB('acp')
+})
 
 it('switches a claimed ACP session to the new provider via fresh handoff after its Agent switches providers', async () => {
   setup('acp')
@@ -1095,8 +1163,20 @@ it('supersedes a prior Claude root only after a real post-/clear local prompt is
     })
   }
 
-  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(true)
   expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  const replacementClaude = agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', directory, 'cc-after-clear', clearMsg.id).id,
+    'cc-after-clear'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(replacementClaude.superseded).toEqual([])
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-local')).toBe(false)
 })
 
 it('keeps a prior Claude transcript claimed through post-/clear Codex /review until a prompt is admitted', async () => {
@@ -1212,9 +1292,19 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
     })
   }
 
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(true)
+  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
+
+  agentSessionContextService.activateContext(
+    prepareClaudeBranch('session', '', 'cc-after-review', clearMsg.id).id,
+    'cc-after-review'
+  )
+  // Retained pre-/clear messages keep hClaude active until explicitly retired for GC.
+  expect(agentSessionContextService.context(hClaude.id).status).toBe('active')
+  application.get('DbService').withWriteTx((tx) => agentSessionContextService.markReclaimableTx(tx, hClaude.id))
   expect(agentSessionContextService.context(hClaude.id).status).toBe('reclaimable')
   expect(agentSessionContextService.isNativeThreadClaimed('claude-code', 'cc-before-review')).toBe(false)
-  expect(resolveLocalContext('session')?.context).toMatchObject({ status: 'active', handoffStatus: 'none' })
 })
 
 it('resolves, matches, and isolates per-session localModel overrides from Agent default changes', () => {

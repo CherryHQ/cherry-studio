@@ -8,6 +8,7 @@
  * underneath it — without ever learning which model it is.
  */
 
+import type { FinishReason } from 'ai'
 import { eq } from 'drizzle-orm'
 import * as z from 'zod'
 
@@ -224,6 +225,7 @@ export const aiCapability = {
     const runtime = application.get('MiniAppRuntimeService')
 
     return new Promise((resolve, reject) => {
+      let finishReason: FinishReason | undefined
       const settle = (fn: () => void) => {
         release()
         runtime.forgetStream(guestId, streamId)
@@ -252,9 +254,14 @@ export const aiCapability = {
           listener: {
             id: streamId,
             onChunk: (chunk) => {
+              if (chunk.type === 'finish') finishReason = chunk.finishReason
               if (chunk.type === 'text-delta') emit(chunk.delta || '')
             },
-            onDone: () => settle(() => resolve({ ok: true })),
+            onDone: () =>
+              settle(() => {
+                if (finishReason !== 'length') return resolve({ ok: true })
+                reject(rehydrate({ name: 'OutputTokenLimitTerminalError', message: null, stack: null }))
+              }),
             onError: (r) => settle(() => reject(rehydrate(r.error))),
             onPaused: () => settle(() => resolve({ ok: true })),
             // The guest's liveness IS this stream's reason to exist: false detaches the

@@ -8,6 +8,24 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it('classifies a nested moderation code even when the vendor uses custom wording', () => {
+    const message = 'Request declined due to policy.'
+    const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message } })}\r\n\r\ndata: [DONE]`
+    const data = { message: 'Bad Request', error: { message: frame, code: 'bad_request' } }
+    const api = new APICallError({
+      message: data.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify(data)
+    })
+
+    for (const error of [serializeError(api), serializeError({ ...data, status: 400 })]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'content', message })
+      expect(error).not.toHaveProperty('providerErrorCodeCategory')
+    }
+  })
+
   it('retains structured recovery categories without exposing provider fields', () => {
     const payload = { message: 'Bad Request', code: 'invalid_api_key', prompt: 'private prompt' }
     const api = new APICallError({
@@ -247,6 +265,19 @@ describe('serializeError', () => {
       })
       expect(JSON.stringify(result)).not.toMatch(/object-secret|private prompt/)
     })
+
+    it('preserves content classification for plain-object errors with standalone data_inspection_failed and no provider code', () => {
+      const result = serializeError({
+        status: 400,
+        message: 'Request declined.\ndata_inspection_failed'
+      })
+
+      expect(result).toMatchObject({
+        message: 'Request declined.\ndata_inspection_failed',
+        statusCode: 400,
+        providerErrorCategory: 'content'
+      })
+    })
   })
 
   it('retains quota diagnosis in serialized retry errors without retaining the payload', () => {
@@ -262,6 +293,43 @@ describe('serializeError', () => {
     )
     expect(serialized.lastError).toMatchObject({ providerErrorCategory: 'quota', responseBody: null, data: null })
     expect(JSON.stringify(serialized)).not.toContain('private prompt')
+  })
+
+  // Response headers never cross the IPC boundary, so a refusal the gateway declares only in
+  // `Cherry-Error-Code` must be classified here or the UI falls back to the 429 rate-limit text.
+  it.each([
+    ['canonical', { 'Cherry-Error-Code': 'QUOTA_EXHAUSTED' }],
+    ['lower-cased', { 'cherry-error-code': 'QUOTA_EXHAUSTED' }]
+  ])('retains a quota refusal declared only in the %s response header', (_name, responseHeaders) => {
+    const error = new APICallError({
+      message: 'Request rejected by provider',
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+      responseBody: JSON.stringify({ error: { message: 'Request rejected by provider' } })
+    })
+
+    expect(serializeError(error)).toMatchObject({ statusCode: 429, providerErrorCategory: 'quota' })
+    expect(
+      serializeError(new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [error] })).lastError
+    ).toMatchObject({ providerErrorCategory: 'quota' })
+  })
+
+  it.each([
+    ['no header', undefined],
+    ['another gateway code', { 'Cherry-Error-Code': 'REQUEST_IN_PROGRESS' }]
+  ])('keeps a 429 with %s a rate limit', (_name, responseHeaders) => {
+    const error = new APICallError({
+      message: 'Request rejected by provider',
+      url: 'https://cloud.invalid',
+      requestBodyValues: {},
+      statusCode: 429,
+      responseHeaders,
+      responseBody: JSON.stringify({ error: { message: 'Request rejected by provider' } })
+    })
+
+    expect(serializeError(error)).toMatchObject({ statusCode: 429, providerErrorCategory: 'rate_limit' })
   })
 
   // The renderer consumer (ErrorBlock description + ErrorDetailModal detail row)

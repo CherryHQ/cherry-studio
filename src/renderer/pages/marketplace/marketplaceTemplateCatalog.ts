@@ -2,21 +2,7 @@ import type { AssistantCatalogPreset } from '@renderer/hooks/useAssistantCatalog
 import type { AgentCatalogPreset, MarketplaceTemplate } from '@renderer/types/marketplace'
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
-import { groupTranslations } from './marketplaceGroupTranslations'
-
-const canonicalGroupMap = new Map<string, string>()
-for (const [key, labels] of Object.entries(groupTranslations)) {
-  canonicalGroupMap.set(key, key)
-  for (const label of Object.values(labels)) {
-    if (!canonicalGroupMap.has(label)) {
-      canonicalGroupMap.set(label, key)
-    }
-  }
-}
-
-function canonicalGroup(group: string): string {
-  return canonicalGroupMap.get(group) ?? group
-}
+import { canonicalGroup } from './marketplaceGroupTranslations'
 
 export function buildMarketplaceTemplates(
   agents: AgentCatalogPreset[],

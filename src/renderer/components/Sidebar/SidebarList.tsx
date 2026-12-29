@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Button, MenuItem, Tooltip } from '@cherrystudio/ui'
 import { CommandContextMenu } from '@renderer/components/command'
+import { useTextOverflow } from '@renderer/hooks/useTextOverflow'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
@@ -31,18 +32,24 @@ export function SidebarList({ layout, ...props }: SidebarListProps) {
 type ListProps = Omit<SidebarListProps, 'layout'>
 
 function EntryContextMenu({
+  resourceId,
   children,
   items,
   onOpenChange
 }: {
   children: ReactNode
+  resourceId: string
   items?: ResolvedSidebarEntry['contextMenuItems']
   onOpenChange?: (open: boolean) => void
 }) {
   if (!items?.length) return <>{children}</>
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={items} onOpenChange={onOpenChange}>
+    <CommandContextMenu
+      location="resource.context"
+      target={{ resourceId }}
+      contributions={items}
+      onOpenChange={onOpenChange}>
       {children}
     </CommandContextMenu>
   )
@@ -95,7 +102,10 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
           <SidebarTooltip
             key={entry.key}
             content={entry.statusLabel ? `${entry.label} — ${entry.statusLabel}` : entry.label}>
-            <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
+            <EntryContextMenu
+              resourceId={entry.key}
+              items={entry.contextMenuItems}
+              onOpenChange={onContextMenuOpenChange}>
               <Button
                 type="button"
                 variant="ghost"
@@ -130,6 +140,54 @@ function IconList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
   )
 }
 
+function FullSidebarEntry({
+  entry,
+  guardClick,
+  onContextMenuOpenChange
+}: {
+  entry: ResolvedSidebarEntry
+  guardClick: SidebarClickGuard
+  onContextMenuOpenChange?: ListProps['onContextMenuOpenChange']
+}) {
+  const [labelRef, labelOverflows] = useTextOverflow<HTMLSpanElement>(entry.label)
+  const isActive = !entry.disabled && entry.isActive
+  const content =
+    labelOverflows && entry.statusLabel ? `${entry.label} — ${entry.statusLabel}` : entry.statusLabel || entry.label
+
+  // Keep the row mounted so resizing preserves focus and drag state.
+  return (
+    <div>
+      <Tooltip
+        content={content}
+        placement="right"
+        delay={400}
+        fullWidthTrigger
+        isOpen={labelOverflows || entry.statusLabel ? undefined : false}>
+        <EntryContextMenu resourceId={entry.key} items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
+          <MenuItem
+            variant="ghost"
+            icon={<SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.full} />}
+            label={entry.label}
+            labelRef={labelRef}
+            aria-label={entry.label}
+            aria-description={entry.statusLabel}
+            active={isActive}
+            aria-current={isActive ? 'page' : undefined}
+            aria-disabled={entry.disabled || undefined}
+            data-ui={entry.dataUi}
+            data-dnd-row-control
+            onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
+            onMouseDown={preventMiddleClickDefault}
+            onMouseUp={preventMiddleClickDefault}
+            onAuxClick={createAuxClickHandler(entry, guardClick)}
+            className="shell-navigation-item rounded-full border-[0.5px] [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed"
+          />
+        </EntryContextMenu>
+      </Tooltip>
+    </div>
+  )
+}
+
 function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
   return (
     <SidebarSortableList
@@ -137,40 +195,14 @@ function FullList({ entries, onReorder, onContextMenuOpenChange }: ListProps) {
       itemKey="key"
       onReorder={onReorder}
       className="space-y-0.5 px-2 [-webkit-app-region:no-drag]">
-      {(entry, guardClick: SidebarClickGuard) => {
-        const isActive = !entry.disabled && entry.isActive
-
-        return (
-          <div key={entry.key}>
-            <Tooltip
-              content={entry.statusLabel ? `${entry.label} — ${entry.statusLabel}` : entry.label}
-              placement="right"
-              delay={400}
-              fullWidthTrigger>
-              <EntryContextMenu items={entry.contextMenuItems} onOpenChange={onContextMenuOpenChange}>
-                <MenuItem
-                  variant="ghost"
-                  icon={<SidebarEntryIcon entry={entry} presentation={SIDEBAR_ICON_PRESENTATION.full} />}
-                  label={entry.label}
-                  aria-label={entry.label}
-                  aria-description={entry.statusLabel}
-                  title={entry.statusLabel}
-                  active={isActive}
-                  aria-current={isActive ? 'page' : undefined}
-                  aria-disabled={entry.disabled || undefined}
-                  data-ui={entry.dataUi}
-                  data-dnd-row-control
-                  onClick={entry.disabled ? undefined : guardClick(entry.key, entry.onOpen)}
-                  onMouseDown={preventMiddleClickDefault}
-                  onMouseUp={preventMiddleClickDefault}
-                  onAuxClick={createAuxClickHandler(entry, guardClick)}
-                  className="shell-navigation-item rounded-full border-[0.5px] [--app-nav-state-transition:none] aria-disabled:cursor-not-allowed"
-                />
-              </EntryContextMenu>
-            </Tooltip>
-          </div>
-        )
-      }}
+      {(entry, guardClick) => (
+        <FullSidebarEntry
+          key={entry.key}
+          entry={entry}
+          guardClick={guardClick}
+          onContextMenuOpenChange={onContextMenuOpenChange}
+        />
+      )}
     </SidebarSortableList>
   )
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as MotionReact from 'motion/react'
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
@@ -9,16 +9,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
+import { openFileTarget } from '@renderer/utils/openFileTarget'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import AgentChat from '../AgentChat'
-import type * as ResourceTabsModule from '../components/AgentRightPane/AgentResourceTabs'
-
-vi.mock('../components/AgentRightPane/AgentResourceTabs', async (importActual) => ({
-  ...(await importActual<typeof ResourceTabsModule>()),
-  AgentResourceTabs: () => null
-}))
 
 const ipcRequestMock = vi.hoisted(() => vi.fn())
 const showDoctorMock = vi.hoisted(() => vi.fn())
@@ -427,9 +422,10 @@ vi.mock('@renderer/components/NavbarIcon', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
-  const { MockUseCache } = await import('@test-mocks/renderer/useCache')
+  const { MockUseCache, MockUseCacheUtils } = await import('@test-mocks/renderer/useCache')
 
   return {
+    MockUseCacheUtils,
     ...MockUseCache,
     useCache: MockUseCache.useCache,
     useSharedCache: () => [null, vi.fn()],
@@ -589,24 +585,46 @@ vi.mock('../components/AgentSessionMessages', async () => {
     sessionId,
     openAgentToolFlow,
     openArtifactFile,
+    openDiffReview,
     previewInputFile,
+    openBrowserUrl,
     openDiagnosticReport
   }: {
     sessionId: string
     openAgentToolFlow?: (input: any) => void
     openArtifactFile?: (path: string) => void
+    openDiffReview?: () => void
     previewInputFile?: (input: InputFilePreview) => void
+    openBrowserUrl?: (url: string) => void
     openDiagnosticReport?: (description?: string) => void
   }) => {
     const [messageState, setMessageState] = React.useState('')
 
     return (
-      <div data-testid="agent-messages" data-session-id={sessionId}>
+      <div
+        data-testid="agent-messages"
+        data-session-id={sessionId}
+        data-has-open-artifact-file={String(Boolean(openArtifactFile))}
+        data-has-preview-input-file={String(Boolean(previewInputFile))}
+        data-has-open-flow={String(Boolean(openAgentToolFlow))}
+        data-has-open-diff-review={String(Boolean(openDiffReview))}
+        data-has-open-browser-url={String(Boolean(openBrowserUrl))}>
         <input
           aria-label="Message subtree state"
           value={messageState}
           onChange={(event) => setMessageState(event.target.value)}
         />
+        <button
+          type="button"
+          onClick={() =>
+            void openFileTarget('/tmp/workspace/README.md', {
+              openArtifactFile,
+              openPath: (targetPath) => ipcRequestMock('ai.agent.session.open_path', { sessionId, path: targetPath }),
+              isDirectory: async () => false
+            })
+          }>
+          open message file link
+        </button>
         {openDiagnosticReport ? (
           <>
             <button type="button" onClick={() => openDiagnosticReport('Inline draft from this message')}>
@@ -698,16 +716,33 @@ describe('AgentChat artifact pane', () => {
     rerender: ReturnType<typeof render>['rerender'],
     props: Partial<ComponentProps<typeof AgentChat>> = {}
   ) => rerender(<AgentChat {...activeSessionProps()} {...props} />)
+  const openWorkbenchTool = (toolId: string) => {
+    const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+    if (pin) {
+      fireEvent.click(pin)
+      return
+    }
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      const toggle = screen.getByTestId('agent-workbench-toggle')
+      if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
+      if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+        fireEvent.click(screen.getByTestId('agent-resources-plus'))
+      }
+    }
+    fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
+  }
   const openFilesPane = () => {
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    openWorkbenchTool('files')
   }
   const closeRightPane = () => {
-    fireEvent.click(
-      within(screen.getByTestId('artifact-right-pane')).getByRole('button', { name: 'common.close_sidebar' })
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar', pressed: true }))
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    const cacheMod = (await import('@test-mocks/renderer/useCache')) as {
+      MockUseCacheUtils: { resetMocks: () => void }
+    }
+    cacheMod.MockUseCacheUtils.resetMocks()
     showDoctorMock.mockReset()
     ipcRequestMock.mockReset()
     ipcRequestMock.mockImplementation((route: string) =>
@@ -804,18 +839,16 @@ describe('AgentChat artifact pane', () => {
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
 
-    const shortcut = screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })
-
-    fireEvent.click(shortcut)
+    openFilesPane()
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'true')
 
-    expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'true')
 
     closeRightPane()
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
-    expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('keeps the selected artifact file when maximizing and restoring the pane', () => {
@@ -866,7 +899,7 @@ describe('AgentChat artifact pane', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.preview' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
+    openWorkbenchTool('trace')
 
     expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-view-mode', 'code')
 
@@ -1008,7 +1041,7 @@ describe('AgentChat artifact pane', () => {
 
     expect(artifactPane).not.toBeInTheDocument()
     expect(rightPane).toHaveAttribute('data-open', 'false')
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
+    expect(screen.queryByTestId('agent-workbench-toggle')).toBeNull()
 
     rerenderAgentChat(rerender, {
       pane: <aside data-testid="session-pane" />,
@@ -1016,7 +1049,7 @@ describe('AgentChat artifact pane', () => {
       panePosition: 'left'
     })
 
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeEnabled()
+    expect(screen.getByTestId('agent-workbench-toggle')).toBeEnabled()
     expect(rightPane).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-pane')).not.toBeInTheDocument()
 
@@ -1030,7 +1063,7 @@ describe('AgentChat artifact pane', () => {
   it('unmounts a visited trace tab keyed on the session traceId when developer mode is on', async () => {
     renderAgentChat({ pane: <aside data-testid="session-pane" />, paneOpen: true, panePosition: 'left' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
+    openWorkbenchTool('trace')
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'true')
     const tracePane = await screen.findByTestId('trace-pane')
@@ -1210,5 +1243,29 @@ describe('AgentChat artifact pane', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByTestId('agent-messages')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-composer')).not.toBeInTheDocument()
+  })
+
+  it('B5: omits right-pane preview actions when hideRightPane is true and falls back to openPath for file links', async () => {
+    const user = userEvent.setup()
+    ipcRequestMock.mockResolvedValue(undefined)
+
+    renderAgentChat({ hideRightPane: true })
+
+    expect(screen.queryByTestId('artifact-right-pane')).toBeNull()
+    const messages = screen.getByTestId('agent-messages')
+    expect(messages).toHaveAttribute('data-has-open-artifact-file', 'false')
+    expect(messages).toHaveAttribute('data-has-preview-input-file', 'false')
+    expect(messages).toHaveAttribute('data-has-open-flow', 'false')
+    expect(messages).toHaveAttribute('data-has-open-diff-review', 'false')
+    expect(messages).toHaveAttribute('data-has-open-browser-url', 'false')
+
+    await user.click(screen.getByRole('button', { name: 'open message file link' }))
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.open_path', {
+        sessionId: 'session-1',
+        path: '/tmp/workspace/README.md'
+      })
+    )
+    expect(screen.queryByTestId('artifact-right-pane')).toBeNull()
   })
 })

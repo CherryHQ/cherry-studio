@@ -84,6 +84,12 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: inputGroup
   },
   {
+    anchorId: 'history-recall',
+    titleKey: 'settings.messages.input.history_recall',
+    groupKey: inputGroup,
+    aliases: ['input history', 'recall', 'up arrow', 'ctrl+up', '入力履歴', '输入历史']
+  },
+  {
     anchorId: 'spell-check',
     titleKey: 'settings.general.spell_check.label',
     groupKey: inputGroup
@@ -132,6 +138,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['thinking', '思维链']
   },
   {
+    anchorId: 'expand-live-process',
+    titleKey: 'settings.messages.expand_live_process.label',
+    descriptionKey: 'settings.messages.expand_live_process.hint',
+    groupKey: messagesGroup,
+    aliases: ['tool calls', 'process group', '工具调用', '过程组', '实时展开']
+  },
+  {
     anchorId: 'user-message-default-expanded',
     titleKey: 'settings.messages.user_content.default_expanded.label',
     descriptionKey: 'settings.messages.user_content.default_expanded.hint',
@@ -153,6 +166,13 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'message.message.style.label',
     groupKey: messagesGroup,
     aliases: ['bubble', 'bubble mode', 'message style', 'conversation bubbles', '气泡', '气泡样式', '对话样式']
+  },
+  {
+    anchorId: 'show-message-header',
+    titleKey: 'settings.messages.show_header.label',
+    descriptionKey: 'settings.messages.show_header.hint',
+    groupKey: messagesGroup,
+    aliases: ['message header', 'avatar', 'model name', '消息头部', '头像', '模型名称']
   },
   {
     anchorId: 'multi-model-style',
@@ -182,6 +202,11 @@ export const entries: SettingsSearchEntry[] = [
   {
     anchorId: 'code-editor-style',
     titleKey: 'chat.settings.code_editor.title',
+    groupKey: 'chat.settings.code.title'
+  },
+  {
+    anchorId: 'html-artifact-default-view',
+    titleKey: 'chat.settings.html_artifact_default_view.label',
     groupKey: 'chat.settings.code.title'
   },
   {

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { JobManager } from '@main/core/job/JobManager'
@@ -66,17 +65,17 @@ describe('Agent lifecycle startup reconciliation', () => {
     BaseService.resetInstances()
   })
 
-  function seedSchedule(agentId: string, prompt = 'Run task', workspaceId?: string) {
+  function seedSchedule(agentId: string) {
     return jobScheduleService.create({
       type: 'agent.task',
       name: `task_${agentId}`,
       trigger: { kind: 'once', at: Date.now() + 61_000 },
       jobInputTemplate: {
         agentId,
-        prompt,
+        prompt: 'Run task',
         timeoutMinutes: 2,
         reuseRevision: 0,
-        workspace: workspaceId ? { type: 'user', workspaceId } : { type: 'system' }
+        workspace: { type: 'system' }
       },
       catchUpPolicy: { kind: 'skip-missed' }
     })
@@ -100,22 +99,36 @@ describe('Agent lifecycle startup reconciliation', () => {
     expect(jobService.list({ scheduleId: orphan.id })).toEqual([])
   })
 
-  it('reclaims an orphan heartbeat workspace in the existing lifecycle reconciliation', async () => {
-    dbh.db
-      .insert(agentWorkspaceTable)
-      .values({
-        id: 'heartbeat-workspace',
-        type: 'user',
-        name: 'Heartbeat',
-        path: '/tmp/heartbeat-owner',
-        orderKey: 'a0'
-      })
-      .run()
-    const orphan = seedSchedule('missing', '__heartbeat__', 'heartbeat-workspace')
+  // Catches startup recovery firing or replaying a heartbeat before it is converted.
+  it('converts heartbeats at init, before startup recovery runs any of their jobs', async () => {
+    const heartbeat = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'heartbeat_active',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {
+        agentId: 'active',
+        prompt: '__heartbeat__',
+        timeoutMinutes: 2,
+        workspace: { type: 'system' }
+      },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    const leftover = jobService.create({
+      type: 'agent.task',
+      status: 'pending',
+      queue: 'agent:active',
+      scheduledAt: Date.now(),
+      input: { agentId: 'active', prompt: '__heartbeat__', timeoutMinutes: 2 },
+      scheduleId: heartbeat.id
+    })
 
+    await agentJobs._doInit()
     await lifecycle._doInit()
+    await jobs._doAllReady()
+    await vi.advanceTimersByTimeAsync(61_001)
 
-    expect(jobScheduleService.getById(orphan.id)).toBeNull()
-    expect(dbh.db.select().from(agentWorkspaceTable).all()).toEqual([])
+    // No checklist file exists, so the heartbeat never called the model and is deleted.
+    expect(jobScheduleService.getById(heartbeat.id)).toBeNull()
+    expect(jobService.getById(leftover.id)?.status).toBe('cancelled')
   })
 })

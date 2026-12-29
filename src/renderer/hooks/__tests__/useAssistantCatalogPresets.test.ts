@@ -68,13 +68,20 @@ describe('assistant catalog presets', () => {
     expect(assistantCatalogMocks.read).toHaveBeenCalledWith('/resources/data/agents-en.json')
     expect(result.current.presets.map((preset) => preset.id)).toEqual(['preset-product', 'preset-business'])
     expect(result.current.isLoading).toBe(false)
+    expect(result.current.isLoaded).toBe(true)
   })
 
   it('does not load assistant presets while disabled', () => {
     const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }), { wrapper: createSwrWrapper() })
 
     expect(assistantCatalogMocks.read).not.toHaveBeenCalled()
-    expect(result.current).toEqual({ error: null, retry: expect.any(Function), isLoading: false, presets: [] })
+    expect(result.current).toEqual({
+      error: null,
+      retry: expect.any(Function),
+      isLoading: false,
+      isLoaded: false,
+      presets: []
+    })
   })
 
   it('filters only the active system group by name or description', () => {

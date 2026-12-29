@@ -1,5 +1,12 @@
 import type { Readable, Writable } from 'node:stream'
 
+export {
+  spawnAgentChild,
+  spawnLocalAgentStdio,
+  stopLocalAgentProcess,
+  terminateProcessTree,
+  waitForProcessExit
+} from './process'
 export { runCliLogin } from './cliLogin'
 
 export interface LaunchSpec {

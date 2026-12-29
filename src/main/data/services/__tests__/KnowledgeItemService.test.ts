@@ -1866,4 +1866,62 @@ describe('KnowledgeItemService', () => {
       await expect(getItemRow(DIR_ROOT_ID)).resolves.toMatchObject({ status: 'completed', error: null })
     })
   })
+
+  describe('malformed JSON data resilience', () => {
+    function corruptItemData(id: string, rawData: string) {
+      dbh.sqlite.prepare('UPDATE knowledge_item SET data = ? WHERE id = ?').run(rawData, id)
+    }
+
+    it('list skips rows with malformed JSON data and returns healthy items with accurate total', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'healthy', content: 'ok' } })
+      await seedItem({ id: ITEM_2_ID, data: { source: 'broken', content: 'bad' } })
+      corruptItemData(ITEM_2_ID, '{truncated')
+
+      const result = service.list(KNOWLEDGE_BASE_ID, { limit: 1 })
+
+      expect(result.items.map((item) => item.id)).toEqual([ITEM_1_ID])
+      expect(result.total).toBe(1)
+      expect(result.nextCursor).toBeUndefined()
+    })
+
+    it('list sorted by name tolerates malformed JSON in knowledge_item_name', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'beta', content: 'b' } })
+      await seedItem({ id: NOTE_1_ID, data: { source: 'alpha', content: 'a' } })
+      await seedItem({ id: ITEM_2_ID, data: { source: 'broken', content: 'x' } })
+      corruptItemData(ITEM_2_ID, '')
+
+      const result = service.list(KNOWLEDGE_BASE_ID, { limit: 1, sortBy: 'name', sortOrder: 'asc' })
+
+      expect(result.items.map((item) => item.id)).toEqual([NOTE_1_ID])
+      expect(result.total).toBe(2)
+      expect(result.nextCursor).toBeDefined()
+    })
+
+    it.each(['', '{truncated', 'null'])(
+      'complete-membership reads throw instead of omitting an unreadable row (data = %j)',
+      async (rawData) => {
+        await seedItem({ id: DIR_ROOT_ID, type: 'directory', data: { source: '/docs' }, status: 'completed' })
+        await seedItem({ id: CHILD_A_ID, groupId: DIR_ROOT_ID, data: { source: 'ok', content: 'ok' } })
+        await seedItem({ id: CHILD_B_ID, groupId: DIR_ROOT_ID, data: { source: 'bad', content: 'bad' } })
+        await seedItem({ id: ITEM_1_ID, data: { source: 'root', content: 'root' } })
+        corruptItemData(CHILD_B_ID, rawData)
+        corruptItemData(ITEM_1_ID, rawData)
+
+        expect(() => service.getSubtreeItems(KNOWLEDGE_BASE_ID, [DIR_ROOT_ID], { includeRoots: true })).toThrow()
+        expect(() => service.getItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+        expect(() => service.getRootItemsByBaseId(KNOWLEDGE_BASE_ID)).toThrow()
+      }
+    )
+
+    it('delete physically removes a row with malformed JSON data', async () => {
+      await seedItem({ id: ITEM_1_ID, data: { source: 'broken', content: 'bad' } })
+      corruptItemData(ITEM_1_ID, '')
+
+      expect(() => service.delete(ITEM_1_ID)).not.toThrow()
+      const row = dbh.sqlite.prepare('SELECT count(*) AS count FROM knowledge_item WHERE id = ?').get(ITEM_1_ID) as {
+        count: number
+      }
+      expect(row.count).toBe(0)
+    })
+  })
 })

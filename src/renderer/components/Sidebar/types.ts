@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 
 export interface SidebarIconPresentation {
   slotSize: number
@@ -23,7 +23,7 @@ export interface ResolvedSidebarEntry {
   onOpen: () => void
   disabled?: boolean
   onOpenNewTab?: () => void
-  contextMenuItems?: readonly CommandContextMenuExtraItem[]
+  contextMenuItems?: readonly MenuAction[]
 }
 
 export type SidebarLayout = 'hidden' | 'icon' | 'full'

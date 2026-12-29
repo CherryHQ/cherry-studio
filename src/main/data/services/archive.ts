@@ -22,27 +22,37 @@ export function listArchives(query: {
   const db = application.get('DbService').getDb()
   const cursor = decodeListCursor(query.cursor, asNumericKey, 'archives')
   const ordering = keysetOrdering(sql`"deletedAt"`, sql`"id"`, { major: 'desc', tie: 'asc' })
-  const rows = db.all<ArchiveRow>(sql`
-    SELECT * FROM (
+  const arms: Record<ArchiveDomain, ReturnType<typeof sql>> = {
+    topics: sql`
       SELECT 'topics:' || id AS id, id AS entityId, 'topics' AS domain, name, deleted_at AS deletedAt
       FROM ${topicTable} WHERE deleted_at IS NOT NULL
-      UNION ALL
-      SELECT 'assistants:' || id, id, 'assistants', name, deleted_at
+    `,
+    assistants: sql`
+      SELECT 'assistants:' || id AS id, id AS entityId, 'assistants' AS domain, name, deleted_at AS deletedAt
       FROM ${assistantTable} WHERE deleted_at IS NOT NULL
-      UNION ALL
-      SELECT 'agents:' || id, id, 'agents', name, deleted_at
+    `,
+    agents: sql`
+      SELECT 'agents:' || id AS id, id AS entityId, 'agents' AS domain, name, deleted_at AS deletedAt
       FROM ${agentTable} WHERE deleted_at IS NOT NULL
-      UNION ALL
-      SELECT 'sessions:' || id, id, 'sessions', name, deleted_at
+    `,
+    sessions: sql`
+      SELECT 'sessions:' || id AS id, id AS entityId, 'sessions' AS domain, name, deleted_at AS deletedAt
       FROM ${agentSessionTable} WHERE deleted_at IS NOT NULL AND type = 'conversation'
-      UNION ALL
-      SELECT 'paintings:' || id, id, 'paintings', prompt, deleted_at
+    `,
+    paintings: sql`
+      SELECT 'paintings:' || id AS id, id AS entityId, 'paintings' AS domain, prompt AS name, deleted_at AS deletedAt
       FROM ${paintingTable} WHERE deleted_at IS NOT NULL
-      UNION ALL
-      SELECT 'files:' || id, id, 'files', CASE WHEN ext IS NOT NULL AND ext != '' THEN name || '.' || ext ELSE name END, deleted_at
+    `,
+    files: sql`
+      SELECT 'files:' || id AS id, id AS entityId, 'files' AS domain, CASE WHEN ext IS NOT NULL AND ext != '' THEN name || '.' || ext ELSE name END AS name, deleted_at AS deletedAt
       FROM ${fileEntryTable} WHERE deleted_at IS NOT NULL AND origin = 'internal'
+    `
+  }
+  const sourceQuery = query.domain ? arms[query.domain] : sql.join(Object.values(arms), sql` UNION ALL `)
+  const rows = db.all<ArchiveRow>(sql`
+    SELECT * FROM (
+      ${sourceQuery}
     ) WHERE ${cursor ? sql`(${ordering.where(cursor)})` : sql`1 = 1`}
-    ${query.domain ? sql`AND "domain" = ${query.domain}` : sql``}
     ORDER BY ${sql.join(ordering.orderBy, sql`, `)} LIMIT ${query.limit + 1}
   `)
   const page = rows.slice(0, query.limit)

@@ -1,7 +1,13 @@
 import * as z from 'zod'
 
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { PosixRelativeFilePathSchema, resolvePosixRelativeSegments, sanitizeFilename } from '@shared/utils/file'
+import {
+  parsePosixPath,
+  parseWindowsPath,
+  PosixRelativeFilePathSchema,
+  resolvePosixRelativeSegments,
+  sanitizeFilename
+} from '@shared/utils/file'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { GroupIdSchema } from './group'
@@ -135,6 +141,7 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
  * - `empty_indexable_text`: no indexable text was extracted, producing zero chunks.
  * - `indexing_interrupted`: an indexing job was abandoned by an app quit / restart, so the item
  *   was parked at `failed` instead of silently resumed (see KnowledgeIngestionService.recoverInterruptedItems).
+ * - `local_ocr_model_not_downloaded`: local document parsing requires the missing OCR model.
  * Modeled as a zod enum (the same shape as the base error codes above) so the renderer's
  * code → i18n switch in `error.ts` stays exhaustive-checkable and the code ↔ translator-key
  * triple is tied together. Codes are localized by the UI; any other value is a free-form message.
@@ -142,13 +149,16 @@ export const KNOWLEDGE_BASE_ERROR_MISSING_VECTOR_STORE: KnowledgeBaseErrorCode =
 export const KNOWLEDGE_ITEM_ERROR_CODES = [
   'directory_not_migrated',
   'empty_indexable_text',
-  'indexing_interrupted'
+  'indexing_interrupted',
+  'local_ocr_model_not_downloaded'
 ] as const
 export const KnowledgeItemErrorCodeSchema = z.enum(KNOWLEDGE_ITEM_ERROR_CODES)
 export type KnowledgeItemErrorCode = z.infer<typeof KnowledgeItemErrorCodeSchema>
 export const KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED: KnowledgeItemErrorCode = 'directory_not_migrated'
 export const KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT: KnowledgeItemErrorCode = 'empty_indexable_text'
 export const KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED: KnowledgeItemErrorCode = 'indexing_interrupted'
+export const KNOWLEDGE_ITEM_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED: KnowledgeItemErrorCode =
+  'local_ocr_model_not_downloaded'
 
 export const KnowledgeChunkSizeSchema = z.number().int().positive()
 export const KnowledgeChunkOverlapSchema = z.number().int().min(0)
@@ -844,6 +854,13 @@ export function getKnowledgePathBasename(value: string): string {
   return name || normalized || value
 }
 
+function getKnowledgeFilesystemName({ relativePath, source = '' }: KnowledgeItemTitleSource['data']): string {
+  // Stored names are POSIX. Spaces and literal backslashes can distinguish two replacement targets.
+  const path = relativePath || source
+  const parsePath = relativePath || source.startsWith('/') ? parsePosixPath : parseWindowsPath
+  return parsePath(path).segments.at(-1) ?? getKnowledgePathBasename(path)
+}
+
 /** First non-empty, trimmed line of note content (the note's display title). */
 export function getKnowledgeNoteFirstLine(content: string): string {
   return (
@@ -911,9 +928,8 @@ export function getKnowledgeItemDisplayTitle(item: KnowledgeItemTitleSource): st
   const data = item.data
   switch (item.type) {
     case 'file':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
     case 'directory':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
+      return getKnowledgeFilesystemName(data)
     case 'note':
       return getKnowledgeNoteName(data)
     case 'url': {
@@ -942,7 +958,7 @@ export function getKnowledgeItemConflictKey(item: KnowledgeItemTitleSource): str
   switch (item.type) {
     case 'file':
     case 'directory':
-      return getKnowledgePathBasename(data.relativePath || data.source || '')
+      return getKnowledgeFilesystemName(data)
     case 'note': {
       const name = getKnowledgeNoteName(data)
       // An unnamed note has no real name to collide on — keep the empty key so detection skips it.

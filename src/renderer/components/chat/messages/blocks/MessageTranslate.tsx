@@ -1,9 +1,8 @@
 import { Languages, Trash } from 'lucide-react'
 import type { FC } from 'react'
-import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Divider, type MarkdownSource, NormalTooltip } from '@cherrystudio/ui'
+import { Divider, type MarkdownSource } from '@cherrystudio/ui'
 import { writing, StreamText } from '@renderer/components/StreamText'
 
 import ChatMarkdown from '../markdown/ChatMarkdown'
@@ -17,28 +16,27 @@ const MessageTranslate: FC<Props> = ({ block, onDelete }) => {
   const { t } = useTranslation()
 
   return (
-    <Fragment>
+    <div data-message-translation="" className="contents">
       <div className="my-2.5 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
         <Divider className="my-0" aria-hidden />
         <Languages size={14} className="text-muted-foreground" />
         <div className="flex items-center">
           <Divider className="my-0 flex-1" aria-hidden />
           {onDelete && (
-            <NormalTooltip content={t('translate.close')} side="top">
-              <button
-                type="button"
-                onClick={onDelete}
-                className="flex items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
-                <Trash size={14} />
-              </button>
-            </NormalTooltip>
+            <button
+              type="button"
+              aria-label={t('translate.close')}
+              onClick={onDelete}
+              className="flex items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
+              <Trash size={14} />
+            </button>
           )}
         </div>
       </div>
       <StreamText source={block.content} live={block.status === 'streaming'} wait settings={writing} markdown>
         {(shown, busy) => <ChatMarkdown block={{ ...block, content: shown, status: busy ? 'streaming' : 'success' }} />}
       </StreamText>
-    </Fragment>
+    </div>
   )
 }
 
