@@ -139,7 +139,7 @@ Cherry Studio 内置 **60+ 家服务商**，本页提供总览表，找到目标
 
 ## 自定义服务商
 
-如果你用的服务不在上面列表里，但提供 **OpenAI 兼容 / Anthropic 兼容 / Gemini 兼容** 任一协议，都可以通过 [自定义服务商](zi-ding-yi-fu-wu-shang.md) 添加。
+如果你用的服务不在上面列表里，但提供 **OpenAI 兼容 / Anthropic 兼容 / Gemini 兼容** 任一协议，都可以通过 [自定义服务商](zi-ding-yi-fu-wu-shang.md) 添加。如果你所在组织的网关使用单点登录而不是 API 密钥，请参考 [OpenAI (OIDC)](openai-oidc.md)。
 
 ## 还是不知道选哪个？
 

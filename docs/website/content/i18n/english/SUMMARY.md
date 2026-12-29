@@ -98,6 +98,7 @@
     * **Gateways & Custom APIs**
       * [OpenRouter](pre-basic/providers/openrouter.md)
       * [Custom AI Service Provider](pre-basic/providers/zi-ding-yi-fu-wu-shang.md)
+      * [OpenAI (OIDC)](pre-basic/providers/openai-oidc.md)
     * **Local & Developer Services**
       * [Ollama](pre-basic/providers/ollama.md)
       * [LM Studio](pre-basic/providers/lm-studio.md)

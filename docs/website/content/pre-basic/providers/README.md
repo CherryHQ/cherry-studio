@@ -125,6 +125,7 @@ Cherry Studio 把服务商按协议分为以下几类，行为略有差异：
 
 #### 自定义服务商
 * [自定义服务商](zi-ding-yi-fu-wu-shang.md) — 任意 OpenAI / Anthropic / Gemini 兼容端点
+* [OpenAI (OIDC)](openai-oidc.md) — 组织自建的网关，通过身份提供商登录
 
 {% hint style="info" %}
 **没找到你用的服务商怎么办？**
