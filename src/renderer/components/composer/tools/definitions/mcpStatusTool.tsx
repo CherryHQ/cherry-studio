@@ -33,6 +33,7 @@ const logger = loggerService.withContext('mcpStatusTool')
 type McpStatusToolContext = ToolRenderContext<readonly [], readonly []>
 type McpStatusAgent = { mcps?: string[] } | undefined
 const MCP_RUNTIME_STATUS_LABEL_KEYS: Record<McpRuntimeStatus['state'], string> = {
+  ready: 'common.enabled',
   connected: 'settings.mcp.runtimeStatus.connected',
   connecting: 'settings.mcp.runtimeStatus.connecting',
   disabled: 'settings.mcp.runtimeStatus.disabled',
