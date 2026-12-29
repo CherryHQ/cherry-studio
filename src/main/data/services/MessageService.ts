@@ -86,7 +86,7 @@ export interface AssistantPlaceholder extends Omit<CreateMessageDto, 'parentId' 
 export interface CreateUserMessageWithPlaceholdersInput {
   topicId: string
   userMessage:
-    | { mode: 'create'; dto: CreateMessageDto }
+    | { mode: 'create'; dto: CreateMessageDto; fallbackParentId?: string }
     | { mode: 'existing'; id: string }
     | { mode: 'fill-reserved'; id: string; data: MessageData; modelId?: UniqueModelId }
   /** If set, placeholders use this group and existing children with groupId=0 are backfilled. */
@@ -1081,7 +1081,7 @@ export class MessageService {
    * - Message insertion
    * - Topic activeNodeId update
    */
-  create(topicId: string, dto: CreateMessageDto): Message {
+  create(topicId: string, dto: CreateMessageDto, { fallbackParentId }: { fallbackParentId?: string } = {}): Message {
     const message = application.get('DbService').withWriteTx((tx) => {
       // Step 1: Verify topic exists and fetch its current state.
       // We need the topic to check activeNodeId for parentId auto-resolution.
@@ -1106,11 +1106,7 @@ export class MessageService {
         // Explicit parent ID: verify existence and topic membership. Each
         // topic's message tree is self-contained — cross-topic parent refs
         // aren't a supported shape.
-        const parent = this.getAddressableMessageRowTx(tx, dto.parentId)
-        if (parent.topicId !== topicId) {
-          throw DataApiErrorFactory.invalidOperation('create message', 'Parent message does not belong to this topic')
-        }
-        resolvedParentId = dto.parentId
+        resolvedParentId = this.resolveCreateParentIdTx(tx, topicId, dto.parentId, fallbackParentId)
       }
 
       // Step 3: Insert the message using the resolved parentId.
@@ -1250,11 +1246,12 @@ export class MessageService {
           // First-turn message: hang it off the topic's virtual root (created if absent).
           resolvedParentId = this.getRootMessageIdTx(tx, input.topicId)
         } else {
-          const parent = this.getAddressableMessageRowTx(tx, dto.parentId)
-          if (parent.topicId !== input.topicId) {
-            throw DataApiErrorFactory.invalidOperation('create message', 'Parent message does not belong to this topic')
-          }
-          resolvedParentId = dto.parentId
+          resolvedParentId = this.resolveCreateParentIdTx(
+            tx,
+            input.topicId,
+            dto.parentId,
+            input.userMessage.fallbackParentId
+          )
         }
 
         const createdAt = Date.now()
@@ -1392,6 +1389,25 @@ export class MessageService {
     ])
     if (activityChanged) getDataService('TopicService').notifyReadModelChange([input.topicId], 'projection')
     return result
+  }
+
+  private resolveCreateParentIdTx(tx: DbOrTx, topicId: string, parentId: string, fallbackParentId?: string): string {
+    let parent = this.findAddressableMessageRowTx(tx, parentId)
+    if (!parent && fallbackParentId) {
+      const question = this.findAddressableMessageRowTx(tx, fallbackParentId)
+      if (
+        question?.topicId === topicId &&
+        question.role === 'user' &&
+        (rowToMessage(question).data.parts?.length ?? 0) > 0
+      ) {
+        parent = question
+      }
+    }
+    if (!parent) throw DataApiErrorFactory.notFound('Message', parentId)
+    if (parent.topicId !== topicId) {
+      throw DataApiErrorFactory.invalidOperation('create message', 'Parent message does not belong to this topic')
+    }
+    return parent.id
   }
 
   private isAwaitingInputLeafTx(tx: DbOrTx, message: Message): boolean {

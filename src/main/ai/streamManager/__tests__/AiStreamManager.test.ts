@@ -3244,6 +3244,7 @@ describe('AiStreamManager', () => {
       trigger: 'steer-continuation',
       topicId,
       userMessageId,
+      assistantMessageId: expect.any(String),
       fastMode: false
     })
 
@@ -3500,12 +3501,18 @@ describe('AiStreamManager', () => {
       await mgr.onExecutionDone('a', 'provider-a::model-a')
       dispatchSpy.mockClear()
 
-      mgr.enqueuePendingSteer('a', 'u1')
+      const replyId = mgr.enqueuePendingSteer('a', 'u1')
+      expect(replyId).toBeTruthy()
+      expect(mgr.hasPendingSteerReply('a', replyId!)).toBe(true)
       expect(mgr.hasPendingSteer('a')).toBe(true)
 
       await flush()
       expect(dispatchSpy).toHaveBeenCalledTimes(1)
-      expect(dispatchSpy).toHaveBeenCalledWith(expect.anything(), steerReq('a', 'u1'))
+      expect(dispatchSpy).toHaveBeenCalledWith(expect.anything(), {
+        ...steerReq('a', 'u1'),
+        assistantMessageId: replyId
+      })
+      expect(mgr.hasPendingSteerReply('a', replyId!)).toBe(false)
       expect(mgr.hasPendingSteer('a')).toBe(false)
     })
 
@@ -3785,6 +3792,7 @@ describe('AiStreamManager', () => {
       trigger: 'steer-continuation',
       topicId,
       userMessageId,
+      assistantMessageId: expect.any(String),
       fastMode: false
     })
 

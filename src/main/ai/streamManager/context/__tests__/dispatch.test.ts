@@ -64,7 +64,10 @@ function makeManager(live: boolean): AiStreamManager {
   return {
     hasLiveStream: vi.fn(() => live),
     inspect: vi.fn(() => undefined),
-    enqueuePendingSteer: vi.fn(() => order.push('enqueuePendingSteer')),
+    enqueuePendingSteer: vi.fn(() => {
+      order.push('enqueuePendingSteer')
+      return 'reserved-reply'
+    }),
     send: vi.fn(() => {
       order.push('send')
       return { mode: live ? ('injected' as const) : ('started' as const), activeExecutions: [] }
@@ -123,7 +126,8 @@ describe('dispatchStreamRequest — steer', () => {
     })
     const manager = makeManager(true)
 
-    await dispatchStreamRequest(manager, makeSubscriber(), chatReq('topic-1'))
+    const ack = await dispatchStreamRequest(manager, makeSubscriber(), chatReq('topic-1'))
+    expect(ack).toMatchObject({ submittedAssistantAnchorId: 'reserved-reply' })
 
     // No abort/evict — prepareDispatch observes the still-live stream and takes its inject branch,
     // and the persisted user row is enqueued as a pending steer before send (which just attaches).
