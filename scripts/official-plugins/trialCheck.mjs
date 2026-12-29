@@ -912,12 +912,13 @@ async function verifyUpdates(model) {
         await button(settings, 'Install Plugin').click()
         await dialog.getByRole('tab', { name: 'Official' }).click()
       } else await button(source, 'Check for updates').click()
-      await expect(dialog.getByText(pluginId, { exact: true })).toBeVisible()
-      await expect(dialog.getByRole('listitem')).toHaveCount(1)
-      await expect(dialog).toContainText((await githubState(api)).version + ' → ' + version)
+      const offer = dialog.getByRole('listitem')
+      await expect(offer).toHaveCount(1)
+      await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+      await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
       await snap(source, 'offer-' + version)
-      await button(dialog, 'Download').click()
+      await button(offer, 'Download').click()
       await expect(dialog.getByText(reason)).toBeVisible()
       expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json', version + '/package.tgz'])
       await snap(source, 'review-' + version)
@@ -988,11 +989,14 @@ async function verifyUpdates(model) {
     const choice = (await api('plugin.workspace.list', { pluginId, generation: clone.generation })).items.find(
       (item) => item.name === 'widgets'
     )
-    const cloning = page.evaluate((input) => window.api.ipcApi.request('plugin.workspace.resolve', input), {
-      ...clone,
-      phase: 'prepare',
-      token: choice.token
-    })
+    // Closing the trial on an earlier assertion failure can reject the in-flight IPC request.
+    const cloning = page
+      .evaluate((input) => window.api.ipcApi.request('plugin.workspace.resolve', input), {
+        ...clone,
+        phase: 'prepare',
+        token: choice.token
+      })
+      .catch((error) => ({ transportError: error.message }))
     await expect.poll(() => existsSync(join(resources, 'trial/cloning'))).toBe(true)
     state('mcp-hold')
     await review.access('read_pull_request', 'autoApprove', true)
