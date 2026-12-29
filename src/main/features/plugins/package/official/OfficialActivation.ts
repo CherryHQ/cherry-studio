@@ -113,7 +113,6 @@ export class OfficialActivation {
       (pkg) => {
         if (
           pkg.archive.digest !== expected ||
-          pkg.archive.manifest.extension.contributes ||
           (change
             ? change.grant !== pkg.release.capabilityDigest
             : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
