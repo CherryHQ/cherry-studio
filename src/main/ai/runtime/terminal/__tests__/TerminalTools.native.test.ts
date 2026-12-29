@@ -377,7 +377,8 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
 
   it('passes commands via SHELL_COMMAND_ENV_VAR when getShellConfig uses env transport', async () => {
     const realSdk = await piSdk.loadPiSdk()
-    const runner = `: "\${${realSdk.SHELL_COMMAND_ENV_VAR}?missing}"; eval -- "unset ${realSdk.SHELL_COMMAND_ENV_VAR}; \$${realSdk.SHELL_COMMAND_ENV_VAR}"`
+    // Omit `--` because dash (/bin/sh on Ubuntu) treats it as a command name; `unset` never starts with `-`.
+    const runner = `: "\${${realSdk.SHELL_COMMAND_ENV_VAR}?missing}"; eval "unset ${realSdk.SHELL_COMMAND_ENV_VAR}; \$${realSdk.SHELL_COMMAND_ENV_VAR}"`
     const start = vi.spyOn(service, 'start')
     vi.spyOn(piSdk, 'loadPiSdk').mockResolvedValue({
       ...realSdk,
