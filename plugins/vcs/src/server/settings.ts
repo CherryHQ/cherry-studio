@@ -56,29 +56,25 @@ function parseDeleteBranchDefault(value: unknown): WorktreeDeleteBranchDefault {
 /** Reads durable plugin settings from SQLite KV (`settings.<key>`). */
 export async function readVcsSettings(storage?: PluginStorageHandle): Promise<VcsPluginSettings> {
   if (!storage) return DEFAULT_VCS_SETTINGS
-  try {
-    const entries = await storage.kv.list('settings.')
-    const map = new Map(entries.map((entry) => [entry.key, entry.record.value]))
-    const rawPrefix = map.get(`settings.${VCS_SETTING_KEYS.worktreeBranchPrefix}`)
-    const rawRoot = map.get(`settings.${VCS_SETTING_KEYS.worktreeRootDir}`)
-    const rawDelete = map.get(`settings.${VCS_SETTING_KEYS.worktreeDeleteBranchDefault}`)
-    const rawStartFromRemote = map.get(`settings.${VCS_SETTING_KEYS.worktreeStartFromRemote}`)
-    const rawInject = map.get(`settings.${VCS_SETTING_KEYS.gitInjectAgentContext}`)
-    const rawGitPath = map.get(`settings.${VCS_SETTING_KEYS.gitExecutablePath}`)
+  const entries = await storage.kv.list('settings.')
+  const map = new Map(entries.map((entry) => [entry.key, entry.record.value]))
+  const rawPrefix = map.get(`settings.${VCS_SETTING_KEYS.worktreeBranchPrefix}`)
+  const rawRoot = map.get(`settings.${VCS_SETTING_KEYS.worktreeRootDir}`)
+  const rawDelete = map.get(`settings.${VCS_SETTING_KEYS.worktreeDeleteBranchDefault}`)
+  const rawStartFromRemote = map.get(`settings.${VCS_SETTING_KEYS.worktreeStartFromRemote}`)
+  const rawInject = map.get(`settings.${VCS_SETTING_KEYS.gitInjectAgentContext}`)
+  const rawGitPath = map.get(`settings.${VCS_SETTING_KEYS.gitExecutablePath}`)
 
-    return {
-      worktreeBranchPrefix:
-        typeof rawPrefix === 'string' && rawPrefix.trim()
-          ? normalizeBranchPrefix(rawPrefix)
-          : DEFAULT_VCS_SETTINGS.worktreeBranchPrefix,
-      worktreeRootDir: typeof rawRoot === 'string' ? rawRoot.trim() : DEFAULT_VCS_SETTINGS.worktreeRootDir,
-      worktreeDeleteBranchDefault: parseDeleteBranchDefault(rawDelete),
-      worktreeStartFromRemote:
-        typeof rawStartFromRemote === 'boolean' ? rawStartFromRemote : DEFAULT_VCS_SETTINGS.worktreeStartFromRemote,
-      gitInjectAgentContext: typeof rawInject === 'boolean' ? rawInject : DEFAULT_VCS_SETTINGS.gitInjectAgentContext,
-      gitExecutablePath: typeof rawGitPath === 'string' ? rawGitPath.trim() : DEFAULT_VCS_SETTINGS.gitExecutablePath
-    }
-  } catch {
-    return DEFAULT_VCS_SETTINGS
+  return {
+    worktreeBranchPrefix:
+      typeof rawPrefix === 'string' && rawPrefix.trim()
+        ? normalizeBranchPrefix(rawPrefix)
+        : DEFAULT_VCS_SETTINGS.worktreeBranchPrefix,
+    worktreeRootDir: typeof rawRoot === 'string' ? rawRoot.trim() : DEFAULT_VCS_SETTINGS.worktreeRootDir,
+    worktreeDeleteBranchDefault: parseDeleteBranchDefault(rawDelete),
+    worktreeStartFromRemote:
+      typeof rawStartFromRemote === 'boolean' ? rawStartFromRemote : DEFAULT_VCS_SETTINGS.worktreeStartFromRemote,
+    gitInjectAgentContext: typeof rawInject === 'boolean' ? rawInject : DEFAULT_VCS_SETTINGS.gitInjectAgentContext,
+    gitExecutablePath: typeof rawGitPath === 'string' ? rawGitPath.trim() : DEFAULT_VCS_SETTINGS.gitExecutablePath
   }
 }
