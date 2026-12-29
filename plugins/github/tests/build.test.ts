@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
@@ -17,22 +17,26 @@ import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { ReviewSummaryProps } from '../src/reviewSummary'
 
-async function load() {
-  const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
-  const path = join(output, manifest.extensions['com.cherryai.studio'].native.server)
+async function load(dir = output) {
+  const manifest = JSON.parse(readFileSync(join(dir, 'plugin.json'), 'utf8'))
+  const path = join(dir, manifest.extensions['com.cherryai.studio'].native.server)
   const entry = (await import(/* @vite-ignore */ path)).default
   expect(entry).toMatchObject({ id: manifest.name, version: manifest.version })
   return entry
 }
 
+function build(cwd: string, dir: string) {
+  execFileSync(process.execPath, ['--run', 'build'], {
+    cwd,
+    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: dir, NODE_ENV: 'production' }
+  })
+}
+
 let output: string
 beforeAll(() => {
-  // Build once inside the workspace so the entry resolves the same host SDK as the test.
+  // Build inside the workspace so the entry resolves the same host SDK as the test.
   output = mkdtempSync(join(process.cwd(), '.plugin-test-'))
-  execFileSync(process.execPath, ['--run', 'build'], {
-    cwd: 'plugins/github',
-    env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: output, NODE_ENV: 'production' }
-  })
+  build('plugins/github', output)
 }, 60000)
 
 afterAll(() => {
@@ -64,6 +68,16 @@ it('ships one server, its summary Worker and isolated GitHub pages from the chec
   expect(registerSurfaces).toHaveBeenCalledOnce()
   const { declaration } = registerSurfaces.mock.calls[0][0]
   expect(declaration.summary.id).toBe(extensions['com.cherryai.studio'].workers.summary.id)
+  expect(declaration).toMatchObject({
+    launchpad: [
+      { id: 'pr-review', route: 'inbox', artwork: 'pr-review.svg' },
+      { id: 'issues', route: 'issues', artwork: 'issues.svg' }
+    ],
+    header: { id: 'github-header-actions' },
+    badge: { id: 'pr-status', defaultVisible: false },
+    workspace: { id: 'github-repo' },
+    panel: { id: 'github-pr', requiresWorkspace: true }
+  })
   expect(declaration.routes.map(({ id }: { id: string }) => id)).toEqual(['detail', 'inbox', 'issues', 'create'])
   for (const { id } of declaration.routes) {
     const page = readFileSync(join(root, 'apps', id + '.html'), 'utf8')
@@ -86,6 +100,31 @@ it('ships one server, its summary Worker and isolated GitHub pages from the chec
     expect(JSON.parse(readFileSync(join(locales, file), 'utf8'))).toMatchObject(resolved)
   }
 })
+
+it('ships a new route without granting a placement and uses the manifest Worker ID', async ({ onTestFinished }) => {
+  const fixture = mkdtempSync(join(process.cwd(), 'plugins/github/.plugin-test-'))
+  onTestFinished(() => rmSync(fixture, { recursive: true, force: true }))
+  for (const path of ['package.json', 'build.mjs', 'vite.config.ts', 'src']) {
+    cpSync(join('plugins/github', path), join(fixture, path), { recursive: true })
+  }
+  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
+  manifest.extensions['com.cherryai.studio'].workers.summary.id = 'review-fixture'
+  writeFileSync(join(fixture, 'plugin.json'), JSON.stringify(manifest))
+  writeFileSync(join(fixture, 'src/routes.json'), JSON.stringify(['detail', 'inbox', 'issues', 'create', 'extra-page']))
+  const dir = join(fixture, 'dist')
+  build(fixture, dir)
+  const registerSurfaces = vi.fn()
+  await (
+    await load(dir)
+  ).setup({ system: {}, paths: {}, storage: {}, registerRpcRouter: vi.fn(), registerSurfaces, hooks: { tap: vi.fn() } })
+  const { declaration } = registerSurfaces.mock.calls[0][0]
+  expect(declaration.summary.id).toBe('review-fixture')
+  expect(declaration.routes).toContainEqual({ id: 'extra-page' })
+  expect(readdirSync(join(dir, 'com.cherryai.studio/apps')).sort()).toEqual(
+    declaration.routes.map(({ id }: { id: string }) => id + '.html').sort()
+  )
+  expect(declaration.launchpad.map(({ route }: { route: string }) => route)).toEqual(['inbox', 'issues'])
+}, 60000)
 
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
