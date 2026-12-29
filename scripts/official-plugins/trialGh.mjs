@@ -131,6 +131,14 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
   } else if (query.includes('pullRequests(headRefName:') && args.includes('headRefName=fix/label')) {
     respond({ repository: { pullRequests: { nodes: state === 'create' ? [] : [current] } } })
   } else if (query.includes('pullRequest(number:') && args.includes('number=' + pullRequest.number)) {
+    if (query.includes('number title state')) {
+      appendFileSync(new URL('./mcp-reads', import.meta.url), '42\n')
+      const deadline = Date.now() + 18000
+      while (readState() === 'mcp-hold') {
+        if (Date.now() >= deadline) throw new Error('Trial did not release the review read')
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
     respond({ repository: { ...repository, pullRequest: { ...pullRequest, body: 'Render a label for each widget.' } } })
   } else if (query.includes('issue(number:') && args.includes('number=7')) {
     respond({ repository: { ...repository, issue: { ...issue, body: 'Show the label above the preview.' } } })

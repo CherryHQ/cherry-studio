@@ -34,6 +34,7 @@ import type {
 } from '@shared/data/api/schemas/mcpServers'
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 import { maskMcpUrl, mcpField } from '@shared/utils/vault'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
 import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
@@ -178,7 +179,7 @@ function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
 
 export interface PluginProjectedMcpServerInput {
   readonly name: string
-  readonly type: 'stdio' | 'sse' | 'streamableHttp'
+  readonly type: 'stdio' | 'sse' | 'streamableHttp' | 'inMemory'
   readonly isActive: boolean
   readonly description?: string
   readonly logoUrl?: string
@@ -596,6 +597,15 @@ export class McpServerService {
       const existing = this.readById(tx, id)
       this.validateName(dto.name ?? existing.name)
       const { toolSettings, isActive, ...fields } = sanitizeClientServerDto(dto)
+      if (
+        existing.type === 'inMemory' &&
+        existing.sourcePluginId &&
+        ((fields.type && fields.type !== 'inMemory') ||
+          (fields.installSource && fields.installSource !== 'plugin') ||
+          fields.baseUrl ||
+          fields.command)
+      )
+        throw DataApiErrorFactory.validation({ type: ['Hosted MCP transport belongs to the plugin'] })
       const previous = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()
       const managed = isActive !== undefined && pluginComponentService.setEnabledByTargetTx(tx, 'mcp', id, isActive)
       tx.update(mcpServerTable)
@@ -742,7 +752,8 @@ export class McpServerService {
 
     const byName = this.selectWithComponent(this.db, eq(mcpServerTable.name, idOrName)).limit(2).all()
 
-    return byName.length === 1 ? serversFromRowsTx(this.db, byName)[0] : undefined
+    const match = byName.length === 1 ? serversFromRowsTx(this.db, byName)[0] : undefined
+    return match && !isHostedMcpServer(match) ? match : undefined
   }
 
   /**

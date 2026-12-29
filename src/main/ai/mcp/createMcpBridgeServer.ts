@@ -9,8 +9,10 @@ import { redactToShape } from '@main/ai/utils/redactToShape'
 import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { McpResource, McpTool } from '@shared/types/mcp'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 import type { McpInteractionContext, McpResourceObservation } from './connections/McpConnection'
+import type { HostedMount } from './hostedMount'
 import type { McpToolListAudience } from './mcpAppTool'
 import { mcpLegacyResult } from './toolResult'
 
@@ -24,6 +26,7 @@ export type StrippedCatalogEntry<T extends object> = Omit<T, (typeof CATALOG_FIE
 }
 
 export interface McpBridgeOptions {
+  mount?: HostedMount
   interactionContext?: McpInteractionContext
   /** Explicit audience filter (`'model'` for agent runtimes, `'all'` for external MCP proxies). */
   audience: McpToolListAudience
@@ -93,13 +96,16 @@ function toSdkResourceContents(content: McpResource): ReadResourceResult['conten
 export function createMcpBridgeServer(
   mcpId: string,
   serverSnapshot: McpServerEntity | undefined,
-  { listChanged = true, interactionContext, audience }: McpBridgeOptions
+  { listChanged = true, interactionContext, audience, mount }: McpBridgeOptions
 ): Server {
   const callAudience = audience === 'all' ? undefined : audience
   const serverConfig = serverSnapshot ?? mcpServerService.findByIdOrName(mcpId)
   if (!serverConfig) {
     throw new Error(`MCP server not found: ${mcpId}`)
   }
+
+  if (isHostedMcpServer(serverConfig) && (!mount || mount.serverId !== serverConfig.id || audience !== 'model'))
+    throw new Error('Hosted MCP requires an Agent mount')
 
   const server = new Server(
     { name: serverConfig.name, version: '0.1.0' },
@@ -111,8 +117,10 @@ export function createMcpBridgeServer(
     {
       capabilities: {
         tools: listChanged ? { listChanged: true } : {},
-        resources: listChanged ? { listChanged: true, subscribe: true } : {},
-        prompts: listChanged ? { listChanged: true } : {}
+        ...(!mount && {
+          resources: listChanged ? { listChanged: true, subscribe: true } : {},
+          prompts: listChanged ? { listChanged: true } : {}
+        })
       },
       instructions: application.get('McpRuntimeService').getConnectedServerInstructions(serverConfig.id)?.text
     }
@@ -131,26 +139,31 @@ export function createMcpBridgeServer(
     string,
     { abort: AbortController; ready: Promise<void>; lease?: McpResourceObservation }
   >()
+  const invalidate = () => void server.sendToolListChanged().catch(() => undefined)
   server.oninitialized = () => {
     // Nothing to relay through on a transport that declared no `listChanged`; subscribing
     // anyway would only build notifications the client never asked for and cannot receive.
     if (!listChanged) return
-    resourceSubscription ??= application.get('McpRuntimeService').onResourceUpdated(({ serverId, uri }) => {
-      if (serverId === serverConfig.id && observations.has(uri)) {
-        void server.sendResourceUpdated({ uri }).catch(() => undefined)
-      }
-    })
-    catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
-      if (serverId !== serverConfig.id) return
-      const notification =
-        kind === 'prompts'
-          ? server.sendPromptListChanged()
-          : kind === 'resources'
-            ? server.sendResourceListChanged()
-            : undefined
-      if (!notification) return
-      void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
-    })
+    if (mount) {
+      mount.scope.signal.addEventListener('abort', invalidate, { once: true })
+    } else {
+      resourceSubscription ??= application.get('McpRuntimeService').onResourceUpdated(({ serverId, uri }) => {
+        if (serverId === serverConfig.id && observations.has(uri)) {
+          void server.sendResourceUpdated({ uri }).catch(() => undefined)
+        }
+      })
+      catalogSubscription ??= application.get('McpRuntimeService').onCatalogChanged(({ serverId, kind }) => {
+        if (serverId !== serverConfig.id) return
+        const notification =
+          kind === 'prompts'
+            ? server.sendPromptListChanged()
+            : kind === 'resources'
+              ? server.sendResourceListChanged()
+              : undefined
+        if (!notification) return
+        void notification.catch((error) => logger.debug('MCP bridge catalog notification failed', { mcpId, error }))
+      })
+    }
     toolsCacheSubscription ??= application.get('McpCatalogService').onToolsCacheUpdated(({ serverId }) => {
       if (serverId !== serverConfig.id) return
       server.sendToolListChanged().catch((error) => {
@@ -167,6 +180,7 @@ export function createMcpBridgeServer(
     })
   }
   server.onclose = () => {
+    mount?.scope.signal.removeEventListener('abort', invalidate)
     toolsCacheSubscription?.dispose()
     toolsCacheSubscription = undefined
     catalogSubscription?.dispose()
@@ -180,7 +194,7 @@ export function createMcpBridgeServer(
     observations.clear()
   }
 
-  if (listChanged) {
+  if (listChanged && !mount) {
     server.setRequestHandler('resources/subscribe', async ({ params }, ctx) => {
       const existing = observations.get(params.uri)
       if (existing) {
@@ -249,12 +263,14 @@ export function createMcpBridgeServer(
   }
 
   server.setRequestHandler('tools/list', () =>
-    logged('listing tools', {}, async () => ({
-      tools: application
-        .get('McpCatalogService')
-        .listTools(serverConfig.id, { includeDisabled: false, audience })
-        .map(toSdkTool)
-    }))
+    logged('listing tools', {}, async () => {
+      const allowed = mount?.live()
+      if (mount && !allowed) return { tools: [] }
+      const catalog = application.get('McpCatalogService')
+      const options = { includeDisabled: false, audience }
+      const tools = catalog.listTools(serverConfig.id, options)
+      return { tools: (allowed ? tools.filter((tool) => allowed(tool.name)) : tools).map(toSdkTool) }
+    })
   )
 
   server.setRequestHandler('tools/call', async (request, ctx) => {
@@ -274,7 +290,9 @@ export function createMcpBridgeServer(
 
     try {
       logger.debug('MCP bridge: calling tool', { mcpId, tool: request.params.name })
-      const taskService = interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
+      if (mount && !mount.current(request.params.name)) throw new Error('Hosted MCP mount expired')
+      const taskService =
+        !mount && interactionContext?.sessionId ? application.getExisting?.('McpTaskService') : undefined
       const result = taskService
         ? await taskService.callToolWithTaskSupport({
             serverId: serverConfig.id,
@@ -286,6 +304,7 @@ export function createMcpBridgeServer(
             interactionContext
           })
         : await application.get('McpRuntimeService').callTool({
+            ...(mount && { mount }),
             serverId: serverConfig.id,
             name: request.params.name,
             args: request.params.arguments,
@@ -312,6 +331,8 @@ export function createMcpBridgeServer(
       throw error
     }
   })
+
+  if (mount) return server
 
   server.setRequestHandler('resources/list', () =>
     logged('listing resources', {}, async () => ({

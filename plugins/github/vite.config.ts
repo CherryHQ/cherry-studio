@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 import { cherryPlugin } from '@cherrystudio/plugin-cli/vite'
 
 import manifest from './plugin.json' with { type: 'json' }
+import routes from './src/routes.json' with { type: 'json' }
 
 const namespace = 'com.cherryai.studio'
 const { native } = manifest.extensions[namespace]
@@ -45,7 +46,7 @@ export default defineConfig({
             fileName: namespace + '/assets/' + name,
             source: readFileSync('src/ui/assets/' + source)
           })
-        for (const route of ['detail', 'inbox', 'issues', 'create']) {
+        for (const route of routes) {
           this.emitFile({
             type: 'asset',
             fileName: namespace + '/apps/' + route + '.html',

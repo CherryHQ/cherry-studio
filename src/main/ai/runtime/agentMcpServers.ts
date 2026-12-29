@@ -10,6 +10,7 @@ import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { type BuiltinMcpContext, resolveBuiltinMcpExposure } from '@main/ai/agents/builtin/builtinMcpContext'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
+import { bindHostedMount } from '@main/ai/mcp/hostedMount'
 import { createAppServer } from '@main/ai/mcp/servers/appServer'
 import { createAutomationReplServer } from '@main/ai/mcp/servers/automationRepl'
 import { createExtensionsServer } from '@main/ai/mcp/servers/extensionsServer'
@@ -29,7 +30,7 @@ import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/dat
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { BuiltinMcpServerNames, isHostedMcpServer, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 
 import {
   type AgentNotificationContext,
@@ -145,6 +146,15 @@ export function buildAgentMcpServers(
       }
       if (legacyServer?.isActive === false) continue
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const hosted = isHostedMcpServer(legacyServer)
+      const mount = hosted ? bindHostedMount(legacyServer, session.id) : undefined
+      if (
+        hosted &&
+        (legacyServer.id !== mcpId ||
+          mount?.scope.agentId !== agent.id ||
+          mount.scope.workspacePath !== workingDirectory)
+      )
+        continue
       const existingMount = mountedMcpServerIds.get(legacyServer.id)
       if (existingMount !== undefined) {
         logger.warn('Skipping duplicate MCP server mount with the same server id', {
@@ -162,7 +172,7 @@ export function buildAgentMcpServers(
         ...(legacyServer.description ? { description: legacyServer.description } : {}),
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(
-          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' }),
+          () => createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model', mount }),
           legacyServer.id,
           authorizeCall
         )

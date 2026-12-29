@@ -1491,8 +1491,11 @@ foreground child is rejected because native tool ownership is immutable. Success
 ### Pi code mode
 
 Pi 1.0 supplies the native `codemode`, `tool_search`, and MCP extensions. Cherry
-injects its managed Bash definition, adds PowerShell on Windows, and mounts the session's complete MCP
-server set through an in-memory transport. Pi owns discovery, tool definitions,
+injects its managed Bash definition, adds PowerShell on Windows, and uses an in-memory
+transport for the session's MCP servers. Both isolated and context-inheriting subagents
+inherit their Agent's [MCP tools](tool-approval.md#mcp-approval-contract), including
+official plugin tools discovered after startup. Each call follows the same approval policy.
+Pi owns discovery, tool definitions,
 structured results, cancellation, and MCP connection teardown. Disk-discovered
 Pi MCP configuration stays disabled; Cherry remains the configuration owner.
 

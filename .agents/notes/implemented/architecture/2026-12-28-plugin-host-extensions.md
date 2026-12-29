@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID and page routes one source each. Explicit placements, verified artwork and user preferences remain required.
+
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) removes implicit panels and launchers. The host still owns placement and user overrides.
@@ -16,7 +18,7 @@ The first packaged GitHub build showed a puzzle piece above Git in Create projec
 
 ## Current behavior and evidence
 
-The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](../../../../plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
+The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
 
 | Probe | Result |
 | --- | --- |

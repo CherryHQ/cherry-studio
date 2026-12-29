@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   findChannelBySessionId: vi.fn(),
   findMcpServerByIdOrName: vi.fn(),
   getMcpInstructions: vi.fn(),
+  hostedMountKey: vi.fn(),
   preferenceGet: vi.fn(),
   apiGatewayEnsureInternal: vi.fn(),
   apiGatewayStart: vi.fn(),
@@ -92,6 +93,9 @@ vi.mock('@application', () => ({
       }
       if (name === 'AgentSessionRuntimeService') {
         return { getTurnTrustedNotifyChannels: mocks.getTurnTrustedNotifyChannels }
+      }
+      if (name === 'PluginRegistryService') {
+        return { getHostedMcpServer: () => ({ mountKey: mocks.hostedMountKey }) }
       }
       if (name === 'McpRuntimeService') {
         return { getConnectedServerInstructions: mocks.getMcpInstructions }
@@ -2324,6 +2328,29 @@ describe('deriveConnectionConfig', () => {
     if (!result.ok) throw new Error('expected ok derive')
     return result.config
   }
+
+  it('rebuilds a Claude connection after a hosted server rebind even when its catalog and server ID stay identical', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      disabledTools: [],
+      mcps: ['mcp-1'],
+      configuration: {}
+    })
+    mocks.findMcpServerByIdOrName.mockReturnValue({
+      id: 'mcp-1',
+      name: 'review',
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github',
+      isActive: true
+    })
+    mocks.hostedMountKey.mockReturnValue('mounted')
+    const first = await deriveSignature()
+    expect((await deriveSignature()).rebuildSignature).toBe(first.rebuildSignature)
+    mocks.hostedMountKey.mockReturnValue('new-mount')
+    expect((await deriveSignature()).rebuildSignature).not.toBe(first.rebuildSignature)
+  })
 
   it('is a pure read: no rotation advance, no gateway effects, no settings materialization', async () => {
     const result = await deriveConnectionConfig('session-1')

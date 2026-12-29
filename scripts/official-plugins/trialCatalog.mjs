@@ -54,7 +54,13 @@ if (mode === '--updates') {
     const entry = join(build, extension.native.server)
     const source = readFileSync(entry, 'utf8')
     assert.equal(source.split('version: "1.0.0"').length, 2)
-    writeFileSync(entry, source.replace('version: "1.0.0"', 'version: "' + version + '"'))
+    let next = source.replace('version: "1.0.0"', 'version: "' + version + '"')
+    if (version === '1.1.0') {
+      // A signed replacement changes the only tool, keeping the review component and desktop unchanged.
+      assert.equal(next.split('"get_pull_request"').length, 2)
+      next = next.replace('"get_pull_request"', '"read_pull_request"')
+    }
+    writeFileSync(entry, next)
     const detail = join(build, 'com.cherryai.studio/apps/detail.html')
     writeFileSync(
       detail,

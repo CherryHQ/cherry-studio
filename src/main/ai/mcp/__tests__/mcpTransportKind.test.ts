@@ -14,6 +14,24 @@ function server(overrides: Partial<McpServer> = {}): McpServer {
 }
 
 describe('resolveMcpTransportTarget', () => {
+  it('requires a live plugin binding even if the row resembles a built-in or an external transport', () => {
+    const hosted = server({
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github',
+      name: '@cherry/memory',
+      command: 'ignored',
+      baseUrl: 'https://example.org'
+    })
+    expect(resolveMcpTransportTarget(hosted)).toEqual({
+      kind: 'hosted',
+      pluginId: 'cherry.github',
+      serverId: hosted.id
+    })
+    expect(mcpTransportKind({ ...hosted, sourcePluginId: undefined })).toBe('invalid')
+    expect(mcpTransportKind({ ...hosted, sourcePluginId: undefined, installSource: 'builtin' })).toBe('inMemory')
+  })
+
   it('narrows flat persisted McpServer configs into discriminated transport targets', () => {
     const remote = resolveMcpTransportTarget(
       server({ baseUrl: 'https://mcp.example.com', headers: { Authorization: 'Bearer x' } })

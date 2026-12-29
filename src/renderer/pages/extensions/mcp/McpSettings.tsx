@@ -36,6 +36,7 @@ import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
@@ -517,6 +518,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
   const runtimeStatusLabel = {
+    ready: t('common.enabled'),
     disabled: t('settings.mcp.runtimeStatus.disabled', 'Disabled'),
     connecting: authorizing
       ? t('settings.mcp.runtimeStatus.authorizing')
@@ -868,14 +870,14 @@ const McpRuntimeStatusBadge = ({
   state,
   className,
   ...props
-}: { state: 'disabled' | 'connecting' | 'connected' | 'error' } & React.ComponentProps<'span'>) => (
+}: { state: McpRuntimeStatus['state'] } & React.ComponentProps<'span'>) => (
   <span
     className={cn(
       'inline-flex h-4.5 items-center rounded-[9px] px-1.5 text-[11px] leading-4.5',
       state === 'connected' && 'border border-success-border bg-success-subtle text-success-subtle-foreground',
       state === 'connecting' && 'border border-warning-border bg-warning-subtle text-warning-subtle-foreground',
       state === 'error' && 'border border-error-border bg-error-subtle text-error-subtle-foreground',
-      state === 'disabled' && 'bg-muted text-muted-foreground',
+      (state === 'disabled' || state === 'ready') && 'bg-muted text-muted-foreground',
       className
     )}
     {...props}

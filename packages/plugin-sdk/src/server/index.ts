@@ -217,6 +217,35 @@ export interface PluginEntityWriteIntent {
   readonly value: unknown
 }
 
+/** Supplied by the host for one mounted Agent call. Never inferred from tool arguments. */
+export interface PluginMcpCall {
+  readonly pluginId: string
+  readonly agentId: string
+  readonly sessionId: string
+  readonly workspacePath: string
+  readonly signal: AbortSignal
+}
+
+export interface PluginMcpTool {
+  readonly name: string
+  readonly description?: string
+  readonly inputSchema: { readonly type: 'object'; readonly [key: string]: unknown }
+}
+
+/** A fresh instance belongs to one in-process connection, which can serve concurrent sessions. */
+export interface PluginMcpServer {
+  listTools(signal: AbortSignal): readonly PluginMcpTool[] | Promise<readonly PluginMcpTool[]>
+  callTool(
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    call: PluginMcpCall
+  ): Promise<{
+    content: { type: 'text'; text: string }[]
+    isError?: boolean
+  }>
+  close?(): void | Promise<void>
+}
+
 export interface ServerPluginContext {
   readonly api: ServerPluginApi
   readonly pluginId: string
@@ -262,9 +291,12 @@ export interface ServerPluginContext {
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
       token: HookToken<TInput, TOutput, TMode>,
-      handler: HookHandler<TInput, TOutput>
+      handler: HookHandler<TInput, TOutput>,
+      options?: { readonly onError?: HookOnErrorMode }
     ): Disposable
   }
+  /** Register during official package setup. The key preserves mounts across releases. */
+  registerMcpServer(key: string, factory: () => PluginMcpServer): Disposable
   registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
@@ -274,7 +306,6 @@ export interface ServerPluginContext {
 
 export interface ServerPluginModule {
   readonly execution?: ExecutionProfile
-  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (
