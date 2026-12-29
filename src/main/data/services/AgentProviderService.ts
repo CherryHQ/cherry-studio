@@ -156,8 +156,9 @@ class AgentProviderService {
 
   listSiblingAgentIdsByProviderTx(tx: ReadDb, providerId: string, excludeAgentId?: string): string[] {
     return tx
-      .select({ agentId: bindings.agentId })
+      .select({ agentId: bindings.agentId, configuration: agents.configuration })
       .from(bindings)
+      .innerJoin(agents, eq(agents.id, bindings.agentId))
       .where(
         excludeAgentId
           ? and(eq(bindings.providerId, providerId), ne(bindings.agentId, excludeAgentId))
@@ -165,6 +166,7 @@ class AgentProviderService {
       )
       .orderBy(asc(bindings.agentId))
       .all()
+      .filter((row) => isCustomLocalConfiguration(row.configuration))
       .map((row) => row.agentId)
   }
 
