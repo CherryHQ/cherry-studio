@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import { CURRENCY, ENDPOINT_TYPE, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 import { computeLanguageCost, createAiUsagePricingSnapshot } from '@shared/utils/usagePricing'
@@ -37,6 +38,15 @@ vi.mock('react-i18next', async (importOriginal) => {
         }
         if (key === 'models.price.tier_from') {
           return `From ${options?.boundary} input tokens (inclusive)`
+        }
+        if (key === 'library.config.basic.custom_params_name_required_row') {
+          return `Row ${options?.row}: Parameter name is required`
+        }
+        if (key === 'library.config.basic.custom_params_name_required_summary') {
+          return `Enter a parameter name for row ${options?.rows}`
+        }
+        if (key === 'library.config.basic.custom_params_json_invalid_summary') {
+          return `Fix invalid JSON in row ${options?.rows}`
         }
         return key
       }
@@ -224,6 +234,254 @@ describe('EditModelDrawer', () => {
     }
     rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={next} />)
     expect(screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: seed' })).toHaveValue('42')
+  })
+
+  it('blocks saving empty or whitespace-only parameter names and trims once fixed', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+
+    await user.click(screen.getByRole('button', { name: 'library.config.basic.custom_params_add' }))
+    const nameInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const valueInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_value' })
+    await user.type(valueInput, '0.7')
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    const errorId = nameInput.getAttribute('aria-describedby')
+    expect(errorId).toBeTruthy()
+    expect(document.getElementById(errorId!)).toHaveTextContent('Row 1: Parameter name is required')
+    expect(screen.getAllByRole('alert').some((el) => el.textContent === 'Enter a parameter name for row 1')).toBe(true)
+    expect(valueInput).toHaveValue('0.7')
+
+    await user.type(nameInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+
+    await user.clear(nameInput)
+    await user.type(nameInput, ' temperature ')
+    expect(nameInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenCalledWith('openai', 'claude-4-sonnet', {
+        customParameters: [{ name: 'temperature', type: 'string', value: '0.7' }]
+      })
+    )
+  })
+
+  it('blocks saving whitespace-only name on a json row without losing the draft', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+
+    await user.click(screen.getByRole('button', { name: 'library.config.basic.custom_params_add' }))
+    const nameInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const rowCard = nameInput.closest<HTMLElement>('div.rounded-xs')!
+    await user.type(nameInput, '   ')
+    await user.click(within(rowCard).getByRole('button', { name: 'currency-json' }))
+    const textarea = within(rowCard).getByRole('textbox', { name: 'library.config.basic.custom_params_value' })
+    fireEvent.change(textarea, { target: { value: '{"a":1}' } })
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(textarea).toHaveValue('{"a":1}')
+    expect(screen.getByText('Row 1: Parameter name is required')).toBeInTheDocument()
+    expect(screen.getByText('Enter a parameter name for row 1')).toBeInTheDocument()
+  })
+
+  it('blocks saving when a later row is missing a name and reindexes errors after deletion', async () => {
+    const user = userEvent.setup()
+    const initial: Model = {
+      ...modelWithFullPricing,
+      customParameters: [{ name: 'temperature', type: 'string', value: '0.7' }]
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={initial} />)
+
+    await user.click(screen.getByRole('button', { name: 'library.config.basic.custom_params_add' }))
+    const nameInputs = screen.getAllByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const row2Value = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_value' })
+    await user.type(row2Value, '42')
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(nameInputs[0]).toHaveAttribute('aria-invalid', 'false')
+    expect(nameInputs[1]).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Row 2: Parameter name is required')).toBeInTheDocument()
+    expect(screen.getByText('Enter a parameter name for row 2')).toBeInTheDocument()
+    expect(row2Value).toHaveValue('42')
+
+    const deleteButtons = screen.getAllByRole('button', { name: 'common.delete' })
+    await user.click(deleteButtons[0])
+    expect(screen.getByText('Row 1: Parameter name is required')).toBeInTheDocument()
+    expect(screen.getByText('Enter a parameter name for row 1')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'library.config.basic.custom_params_value' })).toHaveValue('42')
+  })
+
+  it('does not overwrite existing custom parameters when their name is cleared or whitespace-only', async () => {
+    const user = userEvent.setup()
+    const initial: Model = {
+      ...modelWithFullPricing,
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.7 }]
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={initial} />)
+
+    const nameInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const valueInput = screen.getByRole('spinbutton', { name: 'library.config.basic.custom_params_value: temperature' })
+    await user.clear(nameInput)
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Row 1: Parameter name is required')).toBeInTheDocument()
+    expect(valueInput).toHaveValue('0.7')
+
+    await user.type(nameInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(valueInput).toHaveValue('0.7')
+  })
+
+  it('blocks invalid json on save and permits valid json, undefined sentinel, and empty string', async () => {
+    const user = userEvent.setup()
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+
+    await user.click(screen.getByRole('button', { name: 'library.config.basic.custom_params_add' }))
+    const nameInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const rowCard = nameInput.closest<HTMLElement>('div.rounded-xs')!
+    await user.type(nameInput, 'extra_body')
+    await user.click(within(rowCard).getByRole('button', { name: 'currency-json' }))
+
+    const textarea = within(rowCard).getByRole('textbox', {
+      name: 'library.config.basic.custom_params_value: extra_body'
+    })
+    fireEvent.change(textarea, { target: { value: '{invalid' } })
+    expect(textarea).toHaveAttribute('aria-invalid', 'true')
+    const jsonErrorId = textarea.getAttribute('aria-describedby')
+    expect(jsonErrorId).toBeTruthy()
+    expect(document.getElementById(jsonErrorId!)).toHaveTextContent('library.config.basic.json_invalid')
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Fix invalid JSON in row 1')).toBeInTheDocument()
+
+    fireEvent.change(textarea, { target: { value: '{"a":1}' } })
+    expect(textarea).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', {
+        customParameters: [{ name: 'extra_body', type: 'json', value: '{"a":1}' }]
+      })
+    )
+
+    fireEvent.change(textarea, { target: { value: 'undefined' } })
+    expect(textarea).toHaveAttribute('aria-invalid', 'false')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', {
+        customParameters: [{ name: 'extra_body', type: 'json', value: 'undefined' }]
+      })
+    )
+
+    fireEvent.change(textarea, { target: { value: '' } })
+    expect(textarea).toHaveAttribute('aria-invalid', 'false')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', {
+        customParameters: [{ name: 'extra_body', type: 'json', value: '' }]
+      })
+    )
+  })
+
+  it('saves string, number, boolean, and json custom parameters and updates existing values', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />
+    )
+
+    const addButton = screen.getByRole('button', { name: 'library.config.basic.custom_params_add' })
+    await user.click(addButton)
+    await user.click(addButton)
+    await user.click(addButton)
+    await user.click(addButton)
+
+    const nameInputs = screen.getAllByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    const rowCards = nameInputs.map((input) => input.closest<HTMLElement>('div.rounded-xs')!)
+
+    await user.type(nameInputs[0], 'temperature')
+    await user.type(
+      within(rowCards[0]).getByRole('textbox', { name: 'library.config.basic.custom_params_value: temperature' }),
+      '0.7'
+    )
+
+    await user.type(nameInputs[1], 'max_tokens')
+    await user.click(within(rowCards[1]).getByRole('button', { name: 'currency-number' }))
+    const numberInput = within(rowCards[1]).getByRole('spinbutton', {
+      name: 'library.config.basic.custom_params_value: max_tokens'
+    })
+    await user.clear(numberInput)
+    await user.type(numberInput, '2048')
+
+    await user.type(nameInputs[2], 'enable_thinking')
+    await user.click(within(rowCards[2]).getByRole('button', { name: 'currency-boolean' }))
+    await user.click(within(rowCards[2]).getByRole('button', { name: 'currency-true' }))
+
+    await user.type(nameInputs[3], 'extra_body')
+    await user.click(within(rowCards[3]).getByRole('button', { name: 'currency-json' }))
+    fireEvent.change(
+      within(rowCards[3]).getByRole('textbox', { name: 'library.config.basic.custom_params_value: extra_body' }),
+      { target: { value: '{"a":1}' } }
+    )
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'claude-4-sonnet', {
+        customParameters: [
+          { name: 'temperature', type: 'string', value: '0.7' },
+          { name: 'max_tokens', type: 'number', value: 2048 },
+          { name: 'enable_thinking', type: 'boolean', value: true },
+          { name: 'extra_body', type: 'json', value: '{"a":1}' }
+        ]
+      })
+    )
+
+    const existing: Model = {
+      ...modelWithFullPricing,
+      id: 'openai::model-edit',
+      customParameters: [{ name: 'temperature', type: 'number', value: 0.7 }]
+    }
+    rerender(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={existing} />)
+    const existingInput = screen.getByRole('spinbutton', {
+      name: 'library.config.basic.custom_params_value: temperature'
+    })
+    await user.clear(existingInput)
+    await user.type(existingInput, '0.8')
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() =>
+      expect(updateModelMock).toHaveBeenLastCalledWith('openai', 'model-edit', {
+        customParameters: [{ name: 'temperature', type: 'number', value: 0.8 }]
+      })
+    )
+  })
+
+  it('preserves draft rows and reports toast error when saving custom parameters fails', async () => {
+    const user = userEvent.setup()
+    updateModelMock.mockRejectedValueOnce(new Error('save failed'))
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={modelWithFullPricing} />)
+
+    await user.click(screen.getByRole('button', { name: 'library.config.basic.custom_params_add' }))
+    const nameInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_name' })
+    await user.type(nameInput, 'temperature')
+    const valueInput = screen.getByRole('textbox', { name: 'library.config.basic.custom_params_value: temperature' })
+    await user.type(valueInput, '0.7')
+
+    await user.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('common.error'))
+    expect(nameInput).toHaveValue('temperature')
+    expect(valueInput).toHaveValue('0.7')
+    expect(screen.getByRole('button', { name: 'common.save' })).toBeInTheDocument()
   })
 
   it('saves a default reasoning tier through the existing autosave path', async () => {

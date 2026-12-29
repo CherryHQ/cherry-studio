@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -14,11 +14,42 @@ import {
   Textarea
 } from '@cherrystudio/ui'
 import { toast } from '@renderer/services/toast'
+import { cn } from '@renderer/utils/style'
 import type { CustomParameter } from '@shared/data/types/model'
 
-import { ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
+import { drawerClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 
 type CustomParameterType = CustomParameter['type']
+
+interface CustomParameterDraft {
+  id: number
+  param: CustomParameter
+}
+
+function createInitialRows(initialValue: CustomParameter[] | undefined): CustomParameterDraft[] {
+  return (initialValue ?? []).map((param, index) => ({ id: index + 1, param }))
+}
+
+function getJsonValueString(param: CustomParameter): string {
+  if (param.type !== 'json') return ''
+  return typeof param.value === 'string' ? param.value : JSON.stringify(param.value ?? '', null, 2)
+}
+
+function isInvalidJsonParameter(param: CustomParameter): boolean {
+  if (param.type !== 'json') return false
+  const jsonString = getJsonValueString(param)
+  if (!jsonString.trim() || jsonString === 'undefined') return false
+  try {
+    JSON.parse(jsonString)
+    return false
+  } catch {
+    return true
+  }
+}
+
+function isMissingParameterName(param: CustomParameter): boolean {
+  return !param.name.trim()
+}
 
 export function ModelCustomParameters({
   initialValue,
@@ -28,36 +59,119 @@ export function ModelCustomParameters({
   onSave: (parameters: CustomParameter[]) => Promise<unknown>
 }) {
   const { t } = useTranslation()
-  const [value, onChange] = useState(initialValue ?? [])
-  const [saved, setSaved] = useState(value)
+  const fieldIdPrefix = useId()
+  const [rows, setRows] = useState<CustomParameterDraft[]>(() => createInitialRows(initialValue))
+  const nextRowIdRef = useRef(rows.length + 1)
+  const [savedRows, setSavedRows] = useState(rows)
   const [saving, setSaving] = useState(false)
-  const parameters = value.filter(({ name }) => name.trim())
+  const [invalidNameIds, setInvalidNameIds] = useState<ReadonlySet<number>>(() => new Set())
+  const [saveValidationAttempted, setSaveValidationAttempted] = useState(false)
+
+  const shownMissingNameRows: number[] = []
+  const shownInvalidJsonRows: number[] = []
+  rows.forEach((row, index) => {
+    const rowNumber = index + 1
+    if (invalidNameIds.has(row.id) && isMissingParameterName(row.param)) {
+      shownMissingNameRows.push(rowNumber)
+    }
+    if (saveValidationAttempted && isInvalidJsonParameter(row.param)) {
+      shownInvalidJsonRows.push(rowNumber)
+    }
+  })
+
   const save = async () => {
+    const missingNameIds = new Set<number>()
+    let hasInvalidJson = false
+    for (const row of rows) {
+      if (isMissingParameterName(row.param)) {
+        missingNameIds.add(row.id)
+      }
+      if (isInvalidJsonParameter(row.param)) {
+        hasInvalidJson = true
+      }
+    }
+    if (missingNameIds.size > 0 || hasInvalidJson) {
+      setInvalidNameIds(missingNameIds)
+      setSaveValidationAttempted(true)
+      return
+    }
+
+    const nextParameters = rows.map(({ param }) => ({ ...param, name: param.name.trim() }))
     setSaving(true)
     try {
-      await onSave(parameters)
-      onChange(parameters)
-      setSaved(parameters)
+      await onSave(nextParameters)
+      const nextSavedRows = rows.map((row, index) => ({ id: row.id, param: nextParameters[index] }))
+      setRows(nextSavedRows)
+      setSavedRows(nextSavedRows)
+      setInvalidNameIds(new Set())
+      setSaveValidationAttempted(false)
     } catch {
       toast.error(t('common.error'))
     } finally {
       setSaving(false)
     }
   }
-  const add = () => onChange([...value, { name: '', type: 'string', value: '' }])
-  const remove = (index: number) => onChange(value.filter((_, i) => i !== index))
-  const updateField = (index: number, patch: Partial<CustomParameter>) => {
-    const next = [...value]
-    if (patch.type && patch.type !== next[index].type) {
-      next[index] = {
-        name: next[index].name,
-        type: patch.type,
-        value: defaultValueForType(patch.type)
-      } as CustomParameter
-    } else {
-      next[index] = { ...next[index], ...patch } as CustomParameter
+
+  const add = () => {
+    const id = nextRowIdRef.current++
+    setRows((current) => [...current, { id, param: { name: '', type: 'string', value: '' } }])
+  }
+
+  const remove = (rowId: number) => {
+    const nextRows = rows.filter((row) => row.id !== rowId)
+    let nextInvalidNameIds = invalidNameIds
+    if (invalidNameIds.has(rowId)) {
+      const updatedInvalidNameIds = new Set(invalidNameIds)
+      updatedInvalidNameIds.delete(rowId)
+      nextInvalidNameIds = updatedInvalidNameIds
+      setInvalidNameIds(updatedInvalidNameIds)
     }
-    onChange(next)
+    setRows(nextRows)
+    if (
+      saveValidationAttempted &&
+      nextInvalidNameIds.size === 0 &&
+      !nextRows.some((row) => isInvalidJsonParameter(row.param))
+    ) {
+      setSaveValidationAttempted(false)
+    }
+  }
+
+  const updateField = (rowId: number, patch: Partial<CustomParameter>) => {
+    let updatedParam: CustomParameter | undefined
+    const nextRows = rows.map((row) => {
+      if (row.id !== rowId) return row
+      updatedParam =
+        patch.type && patch.type !== row.param.type
+          ? ({
+              name: row.param.name,
+              type: patch.type,
+              value: defaultValueForType(patch.type)
+            } as CustomParameter)
+          : ({ ...row.param, ...patch } as CustomParameter)
+      return { id: row.id, param: updatedParam }
+    })
+    setRows(nextRows)
+
+    let nextInvalidNameIds = invalidNameIds
+    if (
+      patch.name !== undefined &&
+      updatedParam &&
+      !isMissingParameterName(updatedParam) &&
+      invalidNameIds.has(rowId)
+    ) {
+      const updatedInvalidNameIds = new Set(invalidNameIds)
+      updatedInvalidNameIds.delete(rowId)
+      nextInvalidNameIds = updatedInvalidNameIds
+      setInvalidNameIds(updatedInvalidNameIds)
+    }
+
+    if (
+      saveValidationAttempted &&
+      nextInvalidNameIds.size === 0 &&
+      !nextRows.some((row) => isInvalidJsonParameter(row.param))
+    ) {
+      setSaveValidationAttempted(false)
+    }
   }
 
   return (
@@ -73,24 +187,47 @@ export function ModelCustomParameters({
         </Button>
       </div>
 
-      {value.length > 0 ? (
+      {rows.length > 0 ? (
         <div className="mt-2 space-y-2">
-          {value.map((param, index) => (
+          {rows.map((row, index) => (
             <CustomParameterRow
-              key={index}
-              param={param}
-              onNameChange={(name) => updateField(index, { name })}
-              onTypeChange={(type) => updateField(index, { type })}
-              onValueChange={(nextValue) => updateField(index, { value: nextValue })}
-              onDelete={() => remove(index)}
+              key={row.id}
+              param={row.param}
+              rowNumber={index + 1}
+              rowErrorPrefix={`${fieldIdPrefix}-${row.id}`}
+              nameInvalid={invalidNameIds.has(row.id) && isMissingParameterName(row.param)}
+              onNameChange={(name) => updateField(row.id, { name })}
+              onTypeChange={(type) => updateField(row.id, { type })}
+              onValueChange={(nextValue) => updateField(row.id, { value: nextValue })}
+              onDelete={() => remove(row.id)}
             />
           ))}
         </div>
       ) : null}
-      {value !== saved && (
-        <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>
-          {t('common.save')}
-        </Button>
+      {rows !== savedRows && (
+        <div className="space-y-1.5">
+          {(shownMissingNameRows.length > 0 || shownInvalidJsonRows.length > 0) && (
+            <div role="alert" className={cn('space-y-1', drawerClasses.errorText)}>
+              {shownMissingNameRows.length > 0 ? (
+                <p>
+                  {t('library.config.basic.custom_params_name_required_summary', {
+                    rows: shownMissingNameRows.join(', ')
+                  })}
+                </p>
+              ) : null}
+              {shownInvalidJsonRows.length > 0 ? (
+                <p>
+                  {t('library.config.basic.custom_params_json_invalid_summary', {
+                    rows: shownInvalidJsonRows.join(', ')
+                  })}
+                </p>
+              ) : null}
+            </div>
+          )}
+          <Button type="button" size="sm" disabled={saving} onClick={() => void save()}>
+            {t('common.save')}
+          </Button>
+        </div>
       )}
     </fieldset>
   )
@@ -111,12 +248,18 @@ function defaultValueForType(type: CustomParameterType): CustomParameter['value'
 
 function CustomParameterRow({
   param,
+  rowNumber,
+  rowErrorPrefix,
+  nameInvalid,
   onNameChange,
   onTypeChange,
   onValueChange,
   onDelete
 }: {
   param: CustomParameter
+  rowNumber: number
+  rowErrorPrefix: string
+  nameInvalid: boolean
   onNameChange: (name: string) => void
   onTypeChange: (type: CustomParameterType) => void
   onValueChange: (value: CustomParameter['value']) => void
@@ -126,28 +269,18 @@ function CustomParameterRow({
   const parameterValueLabel = param.name.trim()
     ? `${t('library.config.basic.custom_params_value')}: ${param.name.trim()}`
     : t('library.config.basic.custom_params_value')
-  const jsonString =
-    param.type === 'json'
-      ? typeof param.value === 'string'
-        ? param.value
-        : JSON.stringify(param.value ?? '', null, 2)
-      : ''
-  const jsonInvalid = (() => {
-    if (param.type !== 'json') return false
-    if (!jsonString.trim() || jsonString === 'undefined') return false
-    try {
-      JSON.parse(jsonString)
-      return false
-    } catch {
-      return true
-    }
-  })()
+  const nameErrorId = `${rowErrorPrefix}-name-error`
+  const jsonErrorId = `${rowErrorPrefix}-json-error`
+  const jsonString = getJsonValueString(param)
+  const jsonInvalid = isInvalidJsonParameter(param)
 
   return (
     <div className="rounded-xs border border-border-subtle bg-accent/15 p-2">
       <div className="flex items-center gap-2">
         <Input
           aria-label={t('library.config.basic.custom_params_name')}
+          aria-invalid={nameInvalid}
+          aria-describedby={nameInvalid ? nameErrorId : undefined}
           placeholder={t('library.config.basic.custom_params_name')}
           value={param.name}
           onChange={(event) => onNameChange(event.target.value)}
@@ -207,18 +340,28 @@ function CustomParameterRow({
           <Trash2 size={12} />
         </Button>
       </div>
+      {nameInvalid ? (
+        <p id={nameErrorId} role="alert" className={cn('mt-1', drawerClasses.errorText)}>
+          {t('library.config.basic.custom_params_name_required_row', { row: rowNumber })}
+        </p>
+      ) : null}
       {param.type === 'json' ? (
         <div className="mt-2">
           <Textarea.Input
             value={jsonString}
             onValueChange={onValueChange}
             aria-label={parameterValueLabel}
+            aria-describedby={jsonInvalid ? jsonErrorId : undefined}
             rows={4}
             spellCheck={false}
             placeholder='{"key": "value"}'
             hasError={jsonInvalid}
           />
-          {jsonInvalid ? <p className="mt-1 text-error text-xs">{t('library.config.basic.json_invalid')}</p> : null}
+          {jsonInvalid ? (
+            <p id={jsonErrorId} role="alert" className={cn('mt-1', drawerClasses.errorText)}>
+              {t('library.config.basic.json_invalid')}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>
