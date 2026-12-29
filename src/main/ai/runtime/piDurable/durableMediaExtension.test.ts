@@ -9,7 +9,7 @@ import {
   type EntryRecord,
   type HookApi
 } from '@earendil-works/pi-durable'
-import { createNodePhotonImages } from '@earendil-works/pi-durable/images/node'
+import { createNodePiImages } from '@earendil-works/pi-durable/images/pi-images/node'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -660,7 +660,7 @@ describe('DurableBackend multi-root task registration', () => {
   it('expresses PI_TOOL_IMAGE_RESIZE.maxBytes in pi-durable base64Length units for 1 MiB raw images (Finding #8)', async () => {
     expect(PI_TOOL_IMAGE_RESIZE.maxBytes).toBe(Math.ceil((1024 * 1024) / 3) * 4)
 
-    const processor = await createNodePhotonImages({ worker: false })
+    const processor = await createNodePiImages({ worker: false })
     // Build a valid ~880 KiB PNG (between 768 KiB false ceiling and 1 MiB raw) using incompressible RGB noise.
     const pngMid = await sharp(randomBytes(540 * 540 * 3), { raw: { width: 540, height: 540, channels: 3 } })
       .png()
@@ -673,6 +673,21 @@ describe('DurableBackend multi-root task registration', () => {
     expect(prepared?.mimeType).toBe('image/png')
     expect(prepared?.convertedFrom).toBeUndefined()
     expect(prepared?.resized).toBeUndefined()
+  })
+
+  it('fits an oversized image within PI_TOOL_IMAGE_RESIZE using createNodePiImages', async () => {
+    const processor = await createNodePiImages({ idleMs: 100 })
+    const largePng = await sharp(randomBytes(2400 * 1600 * 3), { raw: { width: 2400, height: 1600, channels: 3 } })
+      .png({ compressionLevel: 1 })
+      .toBuffer()
+    expect(largePng.byteLength).toBeGreaterThan(1024 * 1024)
+
+    const prepared = await processor.prepare(largePng, 'image/png', PI_TOOL_IMAGE_RESIZE)
+    expect(prepared).toBeDefined()
+    expect(prepared!.data.length).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxBytes)
+    expect(prepared!.resized).toBeDefined()
+    expect(prepared!.resized!.to.width).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxWidth)
+    expect(prepared!.resized!.to.height).toBeLessThanOrEqual(PI_TOOL_IMAGE_RESIZE.maxHeight)
   })
 
   it('skips entry scans under budget in afterTools and stops descending scans at latestHead when offloading (Finding #13)', async () => {

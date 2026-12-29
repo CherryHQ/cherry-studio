@@ -39,7 +39,7 @@ import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
-import { prepareDurableDesktop } from './durableDesktop'
+import { createDurableCodemodeTasksExtension, prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
@@ -76,6 +76,7 @@ export class DurableBackend {
 
   private readonly retired = new Set<DurableRoot>()
   private readonly deferredReclaims = new Map<string, TaskId>()
+  private readonly desktopSyncStops = new WeakMap<DurableRoot, () => void>()
   private readonly hostOperations = new Sequencer()
   private models?: Binding['modelRuntime']
   private shutdownPromise?: Promise<void>
@@ -125,6 +126,7 @@ export class DurableBackend {
     ])
     const registry = createRegistry()
     registry.install(createDurableMediaTasksExtension())
+    registry.install(await createDurableCodemodeTasksExtension())
     const owner = new DurableBackend(registry)
     // Store preparation precedes all workspace access by the runtime.
     const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
@@ -391,6 +393,18 @@ export class DurableBackend {
         }
       }
       for (const extension of desktop.registry.snapshot().installed()) this.registry.install(extension)
+      let syncActive = true
+      const unsubscribe = desktop.registry.subscribe(() => {
+        if (!syncActive || this.stopping) return
+        const current = this.registry.snapshot()
+        for (const extension of desktop.registry.snapshot().installed()) {
+          if (current.extension(extension.name) !== extension) this.registry.install(extension)
+        }
+      })
+      this.desktopSyncStops.set(host, () => {
+        syncActive = false
+        unsubscribe()
+      })
       if (previous) {
         const abandoned = this.preparedRoots.get(context.id)
         if (abandoned) this.retirePrepared(abandoned.root)
@@ -495,8 +509,16 @@ export class DurableBackend {
     if (root && !root.context.nativeThreadId) root.context = { ...root.context, nativeThreadId: thread }
   }
 
+  private detachDesktopRegistry(root: DurableRoot) {
+    const stop = this.desktopSyncStops.get(root)
+    if (!stop) return
+    this.desktopSyncStops.delete(root)
+    stop()
+  }
+
   retireRoot(root: DurableRoot): Promise<void> {
     return this.hostOperations.queue(async () => {
+      this.detachDesktopRegistry(root)
       root.sink = undefined
       if (this.roots.get(root.context.id) === root) this.roots.delete(root.context.id)
       for (const [thread, contextId] of this.nativeRoots) {
@@ -657,6 +679,7 @@ export class DurableBackend {
     if (!reclaimed) return
 
     for (const candidate of candidates) {
+      this.detachDesktopRegistry(candidate)
       for (const extension of candidate.desktop.registry.snapshot().installed()) {
         this.registry.uninstall(extension)
       }
@@ -704,6 +727,7 @@ export class DurableBackend {
     const errors: unknown[] = []
     const prepared = [...this.preparedRoots.values()].map(({ root }) => root)
     for (const root of [...this.roots.values(), ...prepared, ...this.retired]) {
+      this.detachDesktopRegistry(root)
       try {
         await root.desktop.close()
         if (this.roots.get(root.context.id) === root) this.roots.delete(root.context.id)

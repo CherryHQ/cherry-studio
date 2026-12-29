@@ -3631,6 +3631,7 @@
   "message.restore.failed": "Khôi phục thất bại",
   "message.restore.success": "Đã khôi phục thành công",
   "message.retry.status": "Đang thử lại với {{model}} · lần thử {{attempt}}",
+  "message.retry.status_in": "Đang thử lại với {{model}} · lần thử {{attempt}} sau {{seconds}} giây",
   "message.save.success.title": "Đã lưu thành công",
   "message.searching": "Đang tìm kiếm...",
   "message.success.excel.export": "Đã xuất Excel thành công",

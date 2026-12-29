@@ -3631,6 +3631,7 @@
   "message.restore.failed": "Geri yükleme başarısız",
   "message.restore.success": "Başarıyla geri yüklendi",
   "message.retry.status": "{{model}} ile yeniden deneniyor · deneme {{attempt}}",
+  "message.retry.status_in": "{{model}} ile yeniden deneniyor · deneme {{attempt}} ({{seconds}} sn sonra)",
   "message.save.success.title": "Başarıyla kaydedildi",
   "message.searching": "Aranıyor...",
   "message.success.excel.export": "Excel başarıyla dışa aktarıldı",
