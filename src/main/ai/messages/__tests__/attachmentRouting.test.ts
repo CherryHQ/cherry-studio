@@ -39,7 +39,7 @@ vi.mock('../attachmentTextExtraction', () => ({
   noExtractableTextNote: (name: string) => `No text in ${name}`
 }))
 
-import { collectFileAttachments, prepareChatMessages } from '../attachmentRouting'
+import { collectFileAttachments, collectWindowedFileAttachments, prepareChatMessages } from '../attachmentRouting'
 
 const NONE: NativeFileSupport = { image: false, pdf: false, audio: false, video: false }
 const ALL: NativeFileSupport = { image: true, pdf: true, audio: true, video: true }
@@ -550,5 +550,25 @@ describe('OpenAI audio route restrictions', () => {
     expect(out.parts.some((p) => p.type === 'file')).toBe(false)
     expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
     expect(textOf(out.parts)).toContain('Continue')
+  })
+})
+
+describe('collectWindowedFileAttachments', () => {
+  it('preserves raw-path handles for surviving attachments when the oldest drops out', () => {
+    const messages = [
+      userMessage([fileWithEntry('e1', 'report.pdf', 'application/pdf')]),
+      userMessage([fileWithEntry('e2', 'report.pdf', 'application/pdf')]),
+      userMessage([fileWithEntry('e3', 'report.pdf', 'application/pdf')])
+    ] as UIMessage[]
+    const full = collectFileAttachments(messages)
+    expect(full.map((a) => a.handle)).toEqual(['report.pdf', 'report.pdf (2)', 'report.pdf (3)'])
+
+    // Drop the first message (hard-ceiling window): the survivors keep `(2)`/`(3)`,
+    // so a reference to the second file never resolves to the third.
+    const windowed = collectWindowedFileAttachments(messages, (i) => i > 0)
+    expect(windowed).toEqual([
+      { fileEntryId: 'e2', handle: 'report.pdf (2)', displayName: 'report.pdf' },
+      { fileEntryId: 'e3', handle: 'report.pdf (3)', displayName: 'report.pdf' }
+    ])
   })
 })

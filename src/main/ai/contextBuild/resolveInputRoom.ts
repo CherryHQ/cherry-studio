@@ -7,7 +7,7 @@
  * the raw window is what let a model whose `maxOutputTokens` meets or exceeds
  * its window (83 of them in the registry) get a budget it could never spend.
  */
-import { MIN_INPUT_ROOM_RATIO } from '../constants'
+import { CONTEXT_HARD_CEILING_RATIO, MIN_INPUT_ROOM_RATIO } from '../constants'
 
 /**
  * `reservation` is what the request will actually declare as `max_tokens`
@@ -21,4 +21,18 @@ export function resolveInputRoom(contextWindow: number, reservation: number | un
   // Floored: a reservation at or above the window would otherwise yield a
   // non-positive budget, which reads as "compact everything, forever".
   return Math.max(contextWindow - reservation, Math.floor(contextWindow * MIN_INPUT_ROOM_RATIO))
+}
+
+/**
+ * Emergency hard ceiling for the about-to-send prompt (#25897).
+ *
+ * Never below the compaction trigger: a user threshold of 100% explicitly
+ * asks for maximum history, so the ceiling respects it (trigger == inputRoom
+ * there). Otherwise the ceiling sits at 90% of the input room, leaving
+ * completion headroom and absorbing estimator error — the same margin the
+ * attachment pool already uses.
+ */
+export function resolveHardInputCeiling(inputRoom: number, trigger?: number): number {
+  const margined = Math.floor(inputRoom * CONTEXT_HARD_CEILING_RATIO)
+  return trigger === undefined ? margined : Math.max(trigger, margined)
 }

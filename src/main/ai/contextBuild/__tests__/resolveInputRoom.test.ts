@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveInputRoom } from '../resolveInputRoom'
+import { resolveHardInputCeiling, resolveInputRoom } from '../resolveInputRoom'
 
 describe('resolveInputRoom', () => {
   // Most openai-compatible requests send no max_tokens at all, so subtracting
@@ -28,5 +28,34 @@ describe('resolveInputRoom', () => {
 
   it('never returns more room than the window', () => {
     expect(resolveInputRoom(8_000, 0)).toBeLessThanOrEqual(8_000)
+  })
+})
+
+describe('resolveHardInputCeiling (#25897)', () => {
+  // Emergency ceiling sits below the raw window to leave completion headroom
+  // and absorb estimator error; a 21-token overshoot (72213 vs 72192) must
+  // already exceed it.
+  it('margins the input room for estimator error and completion headroom', () => {
+    expect(resolveHardInputCeiling(72_192)).toBeLessThan(72_192)
+    expect(resolveHardInputCeiling(72_192)).toBeGreaterThan(0)
+  })
+
+  it('catches a small-margin overshoot like 72213 vs 72192', () => {
+    const ceiling = resolveHardInputCeiling(72_192)
+    expect(72_213).toBeGreaterThan(ceiling)
+  })
+
+  it('never sits below the compaction trigger (respects a 100% threshold)', () => {
+    const inputRoom = 10_000
+    const trigger = inputRoom // thresholdPercent = 100
+    expect(resolveHardInputCeiling(inputRoom, trigger)).toBe(trigger)
+  })
+
+  it('sits above the default trigger so normal compaction still runs first', () => {
+    const inputRoom = 10_000
+    const trigger = Math.floor(inputRoom * 0.8)
+    const ceiling = resolveHardInputCeiling(inputRoom, trigger)
+    expect(ceiling).toBeGreaterThanOrEqual(trigger)
+    expect(ceiling).toBeLessThan(inputRoom)
   })
 })

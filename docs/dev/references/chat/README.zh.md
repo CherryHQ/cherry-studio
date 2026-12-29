@@ -49,7 +49,7 @@ sources:
 ## 领域模型
 
 - **消息树与上下文边界**：话题通过虚拟根节点下的邻接表存储消息（`MessageService`）。插入合成的上下文边界标记后，锚定在其后的请求会排除该标记及更早消息，同时保留可见历史记录不被删除。
-- **普通聊天上下文预算**：六个全局偏好（`chat.context_settings.*`）在 `resolveContextSettings.ts` 中与助手级覆盖逐字段合并。当模型声明了有效 `contextWindow` 时，`resolveInputRoom.ts` 计算 `inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))`、`trigger = floor(inputRoom * thresholdPercent / 100)` 与 `keptRecentBudget = floor(trigger * 0.375)`。未知或非正窗口会直接跳过基于窗口的压缩，绝不虚构隐藏默认值。
+- **普通聊天上下文预算**：六个全局偏好（`chat.context_settings.*`）在 `resolveContextSettings.ts` 中与助手级覆盖逐字段合并。当模型声明了有效 `contextWindow` 时，`resolveInputRoom.ts` 计算 `inputRoom = max(contextWindow - outputReservation, floor(contextWindow * 0.2))`、`trigger = floor(inputRoom * thresholdPercent / 100)`、`keptRecentBudget = floor(trigger * 0.375)` 与 `hardCeiling = max(trigger, floor(inputRoom * 0.9))`。未知或非正窗口会直接跳过基于窗口的压缩，绝不虚构隐藏默认值。
 - **智能体输入框控制与建议**：Plan 作为独立快捷面板开关提供（`Shift+Tab`，写入原生 `plan`/`default` 权限模式），不出现在权限模式子菜单中；Goal 通过 `/goal` 前缀填充草稿且不自动发送；斜杠补全会为运行时声明的技能插入可移除 Skill token。下一句提示词建议（`agent.input.suggestions.enabled`）按 Tab 或前向方向键填充草稿，且绝不写入会话历史。
 
 ### 会话列表排序
