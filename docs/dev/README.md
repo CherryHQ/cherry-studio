@@ -258,6 +258,7 @@
 | Document | Description |
 |----------|-------------|
 | [Plugin dependencies](./references/plugin/README.md) | How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools |
+| [Publish an official plugin](./references/plugin/publishing.md) | Publish signed releases and execution approvals, then verify installation and updates |
 
 ### Process Manager
 

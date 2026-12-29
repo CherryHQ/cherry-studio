@@ -20,7 +20,7 @@ import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import { openRequestPath } from '@main/services/file'
-import { fitMainWindowBounds, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
+import { expandMainWindowBoundsToMinimum, resolveMainWindowOptions } from '@main/services/mainWindowBounds'
 import { openTabInMainWindow, resetMainRendererTabAttachDelivery } from '@main/services/mainWindowNavigation'
 import {
   AgentDevPreviewRequestPolicy,
@@ -35,6 +35,7 @@ import type { MainWindowInitData } from '@shared/types/mainWindow'
 import { normalizeBrowserEntryUrl, normalizeBrowserUrl } from '@shared/utils/browserUrl'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX, HTML_ARTIFACT_PREVIEW_PARTITION } from '@shared/utils/htmlArtifact'
+import { pluginPagePartition } from '@shared/utils/pluginSurfaces'
 import { getWebviewPartition, getWebviewSecurityProfile, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
@@ -195,10 +196,12 @@ export class MainWindowService extends BaseService {
     const mainWindow = this.requireMainWindow()
     const bounds = mainWindow.getBounds()
     const { workArea } = screen.getDisplayMatching(bounds)
-    mainWindow.setMinimumSize(Math.min(width, workArea.width), Math.min(height, workArea.height))
+    const effectiveMinWidth = Math.min(width, workArea.width)
+    const effectiveMinHeight = Math.min(height, workArea.height)
+    mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight)
     if (mainWindow.isMaximized() || mainWindow.isFullScreen() || mainWindow.isMinimized()) return
 
-    const placed = fitMainWindowBounds(bounds, workArea, width, height)
+    const placed = expandMainWindowBoundsToMinimum(bounds, workArea, width, height)
     if (
       bounds.x !== placed.x ||
       bounds.y !== placed.y ||
@@ -438,8 +441,12 @@ export class MainWindowService extends BaseService {
     const agentArtifactSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentHtmlArtifact))
 
     mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-      // MCP App attachments are authorized by McpAppViewService for every host.
       if (params.partition?.startsWith(MCP_APP_PARTITION_PREFIX)) return
+      if (params.partition?.startsWith(pluginPagePartition)) {
+        // Only a running page service has a listener to verify the one-shot grant.
+        if (!application.get('PluginPageService').isReady) event.preventDefault()
+        return
+      }
       const securityProfile = getWebviewSecurityProfile(params.partition ?? '')
       // Mini app partitions carry their own gate (installMiniAppWebviewHost) and the
       // shared `persist:webview` lockdown lives in WebviewService.attachWebviewPreload.

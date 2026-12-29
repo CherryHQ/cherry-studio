@@ -199,12 +199,12 @@ to Main and is not a renderer-controlled visibility flag.
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
 bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
-reply with a fork checkpoint. The fork is a background session of the task that
-references the bound conversation's workspace and environment instead of copying
-them. When the runtime has no desktop fork, the conversation has no forkable reply,
-or fork preparation fails, the run starts from empty context in the same workspace.
-Its audit row records `contextSource: 'fresh'` with the reason; a forked run
-records `fork`, and other runs record no context source. A lost bound
+reply, preferring a native checkpoint and otherwise rebuilding from product history.
+The fork is a background session of the task that references the bound conversation's
+workspace and environment instead of copying them. When the conversation has no
+forkable reply or fork preparation fails, the run starts from empty context in the
+same workspace. Its audit row records `contextSource: 'fresh'` with the reason; a
+forked run records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form
@@ -1563,13 +1563,25 @@ input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
 `inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
-input and unfinished deliveries, and retains role labels, reasoning, tool names,
-inputs, completion states and managed file parts. Short tool results are preserved unchanged up to 1,500
-characters (JSON length for structured values). Longer results use line-aligned head/tail
-excerpts with 500/1,000 character budgets and an explicit omission marker. Failed calls
-retain at most 256 characters of error text. Persisted results reuse stored excerpts and
-structured identities without loading full blobs. Complete outputs remain in product
-history for display. Drivers use their ordinary input and attachment conversion.
+input and unfinished deliveries, folds only turns strictly before a verified
+`firstKeptMessageId` when the latest completed non-`in-loop` `data-compaction-anchor`
+carries both a `summary` and a verified cut boundary (falling back to ordinary bounded
+history otherwise so unsummarized retained turns are never lost), and whitelists role
+labels, head/tail-truncated reasoning and tool inputs/outputs, completion states, and
+path-only attachment metadata in text plus bounded recent small/managed `FileUIPart`
+attachments (skipping oversized inline base64 data URLs >64 KB). Short tool inputs and
+results are preserved unchanged up to 1,500 characters (JSON length for structured
+values). Longer payloads use line-aligned head/tail excerpts with 500/1,000 character
+budgets and an explicit omission marker. Failed calls retain at most 256 characters of
+error text (safely handling missing `errorText`). Persisted results reuse stored
+excerpts and structured identities without loading full blobs, and deferred tool
+outputs are hydrated lazily from the tail. History is budgeted dynamically in tokens
+against `min(16_000, 25% contextWindow)` (and native context headroom with a 512-token
+floor in delta mode) using authoritative remote token counting on the runtime's
+serving endpoint when allowed (`allowRemoteCount !== false`; disabled for local slash
+commands) with local `o200k_base` BPE fallback, keeping head and tail while omitting
+the middle at part, single-turn (preserving oversized final answers), and turn levels.
+Complete outputs remain in product history for display.
 Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
 write keyed by the context ID — before dispatching the original input, so local commands and
 autonomous goal rounds retain the same model context. The runtime accepts a seed only while
@@ -1577,7 +1589,11 @@ committed native user input, assistant output, compaction, or prior reference co
 returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
 to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
 updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
-native history. The reference entry starts no model run and is excluded from product projections
+native history. Legacy oversized `cherry.reference-context` entries (>50% of the active
+model window) self-heal via an append-only head/tail `ContextEdit`
+(`cherry.reference-context-repair`) on `compact()` and root turn submission, caching
+clean scans per conversation so healthy high-occupancy sessions avoid repeated storage
+scans without perturbing healthy prefixes. The reference entry starts no model run and is excluded from product projections
 and behavior-authorizing user history. Native admission still checks the original product message
 parts; reference context does not rewrite user messages or dispatch historical tools.
 
@@ -1616,9 +1632,12 @@ Operation snapshots, latest-operation pointers and per-source publication receip
 records. The importer ID and archive digest identify retries, which reuse the original Agent.
 Agent creation and the pending-creation marker commit atomically; preview, cancellation
 before creation and source validation failure create no Agent. Different archives get
-separate Agents, and a deleted destination is not silently recreated. A synchronous product
-transaction publishes each session, its messages, file references and receipt. Cancellation
-preserves completed sessions. Agent lifecycle pause/drain includes preparation and import.
+separate Agents, and a deleted destination is not silently recreated. When the original
+Agent is available, selecting the same archive again lets the user confirm a new import
+of permanently deleted conversations. Existing sessions, including those in the
+Recycle Bin, are skipped. A synchronous transaction publishes each session, its messages,
+file references and receipt. Cancellation preserves completed sessions. Agent lifecycle
+pause/drain includes preparation and import.
 The original ZIP is read directly without copying, modifying or deleting it. Operations
 retain its path and digest and verify the digest before import. Hashing and parsing share
 one opened file descriptor, retaining the original bytes when the path is replaced. Entry

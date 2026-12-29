@@ -58,7 +58,7 @@ CS_DIAGNOSTICS=1 "./Cherry Studio-<version>-<arch>.AppImage"
 
 ### 输出位置
 
-开发运行与打包运行均写入通过 `application.getPath('app.logs')` 暴露的**应用日志目录**。设置 `CS_DEV_PROFILE_ROOT` 时，未打包运行使用 `{profileRoot}/logs`；否则开发模式会在平台日志位置附加与 `userData` 相同的后缀（默认为 `Dev`，可由 `CS_DEV_USER_DATA_SUFFIX` 替换）。例如，macOS 打包运行使用 `~/Library/Logs/CherryStudio/`，默认开发运行使用 `~/Library/Logs/CherryStudioDev/`。信号日志写入 `app.<date>.log`，CPU 采样文件同目录输出为 `boot-whenReady.cpuprofile`。
+开发运行与打包运行均写入通过 `application.getPath('app.logs')` 暴露的**应用日志目录**。设置 `CS_DEV_PROFILE_ROOT` 时，未打包运行使用 `{profileRoot}/logs`；否则开发模式会在平台日志位置附加与 `userData` 相同的 `Dev` 后缀。例如，macOS 打包运行使用 `~/Library/Logs/CherryStudio/`，默认开发运行使用 `~/Library/Logs/CherryStudioDev/`。信号日志写入 `app.<date>.log`，CPU 采样文件同目录输出为 `boot-whenReady.cpuprofile`。
 
 ## 诊断信号
 

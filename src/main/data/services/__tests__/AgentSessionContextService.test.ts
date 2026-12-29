@@ -516,4 +516,90 @@ describe('native association transactions', () => {
       .all('HandoffSecretFromAgent')
     expect(ftsMatches).toEqual([])
   })
+
+  it('tolerates malformed message data JSON and context projection_state JSON without crashing', () => {
+    const store = contexts.createDurableStoreTx(dbh.db, 'retention.sqlite', 'bound')
+    const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, 'session'))
+    const ctx = contexts.activateContext(
+      contexts.reserveBranchTx(dbh.db, {
+        sessionId: 'session',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        nativeThreadId: 'thread-1'
+      }).id,
+      'thread-1'
+    ).activated
+
+    const parentMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      contextId: ctx.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'parent' }] } }
+    })
+    application.get('DbService').withWriteTx((tx) => messages.bindInputContextTx(tx, 'session', parentMsg.id, ctx.id))
+    const childMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: parentMsg.id,
+      contextId: ctx.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'child' }] } }
+    })
+
+    // Corrupt message data JSON on both parent and child rows.
+    dbh.sqlite
+      .prepare('UPDATE agent_session_message SET data = ? WHERE id IN (?, ?)')
+      .run('{malformed', parentMsg.id, childMsg.id)
+
+    // Branch context resolution and branch path walking must not throw SqliteError.
+    const resolved = contexts.resolveBranchContextTx(dbh.db, 'session', childMsg.id, 'pi-durable')
+    expect(resolved.branchContext?.row.id).toBe(ctx.id)
+
+    // Durable store retention snapshot must not throw SqliteError.
+    const retention = contexts.readDurableStoreRetentionTx(dbh.db, store.id)
+    expect(retention.contexts).toHaveLength(1)
+    expect(retention.contexts[0].survivingInputs).toEqual([
+      { messageId: parentMsg.id, nativeInputId: null, locallyHandled: false }
+    ])
+
+    // Corrupt context projection_state JSON.
+    dbh.sqlite.prepare('UPDATE agent_session_context SET projection_state = ? WHERE id = ?').run('{malformed', ctx.id)
+    expect(contexts.removedRootSourceIds(ctx.id)).toEqual([])
+    expect(contexts.childPageMetadata(ctx.id, [childMsg.id])).toEqual({ diagnostic: undefined, composition: {} })
+
+    // Valid JSON envelope but non-JSON string in $.root.removed must not throw SyntaxError.
+    dbh.sqlite
+      .prepare('UPDATE agent_session_context SET projection_state = ? WHERE id = ?')
+      .run(JSON.stringify({ root: { removed: 'not-valid-json' } }), ctx.id)
+    expect(contexts.removedRootSourceIds(ctx.id)).toEqual([])
+
+    // Unattached root context lookup (findUnattachedRootContextsTx) must tolerate malformed message data rows.
+    const unattachedCtx = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id
+    })
+    const unattachedMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'unattached' }] } }
+    })
+    const unattachedResolved = contexts.resolveBranchContextTx(dbh.db, 'session', unattachedMsg.id, 'pi-durable')
+    expect(unattachedResolved.branchContext?.row.id).toBe(unattachedCtx.id)
+
+    // readClaudeCodeReplay must tolerate a sibling claude-code context with malformed projection_state JSON.
+    const ccBad = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: '/tmp/claude-bad' }
+    })
+    const ccGood = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'claude-code',
+      runtimeMeta: { configDir: '/tmp/claude-good' }
+    })
+    dbh.sqlite.prepare('UPDATE agent_session_context SET projection_state = ? WHERE id = ?').run('{malformed', ccBad.id)
+    dbh.sqlite
+      .prepare('UPDATE agent_session_context SET projection_state = ? WHERE id = ?')
+      .run(JSON.stringify({ claudeCodeReplay: { 'msg-1': 'ambiguous' } }), ccGood.id)
+    expect(contexts.readClaudeCodeReplay('session')).toEqual({ 'msg-1': 'ambiguous' })
+  })
 })

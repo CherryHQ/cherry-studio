@@ -70,6 +70,7 @@ import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { localVisionInput } from './durableMediaExtension'
 import { saveDurableRequest } from './durableRequest'
+import { resolvePiModelEndpoint } from './gatewayModelBinding'
 import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
@@ -86,7 +87,9 @@ function projectRetryChange(
   if (
     previous?.modelId === current.modelId &&
     previous.attempt === current.attempt &&
-    previous.reason === current.reason
+    previous.reason === current.reason &&
+    previous.retryFrom === current.retryFrom &&
+    previous.retryAt === current.retryAt
   )
     return undefined
   return { ...current, state: 'retrying' }
@@ -298,7 +301,22 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     if (name === 'clear') return this.clearContext(requestId, branchHead)
     this.slashCommands.add(requestId)
     try {
-      const context = await readSessionHistory(this.input.sessionId, branchHead, this.context?.id, true)
+      const targetModel =
+        this.desktop?.snapshot.model && this.desktop?.snapshot.provider
+          ? {
+              model: this.desktop.snapshot.model,
+              provider: this.desktop.snapshot.provider,
+              endpointType: resolvePiModelEndpoint(this.desktop.snapshot.provider, this.desktop.snapshot.model)
+                .endpointType
+            }
+          : undefined
+      const context = await readSessionHistory(
+        this.input.sessionId,
+        branchHead,
+        this.context?.id,
+        true,
+        targetModel ? { targetModel, allowRemoteCount: false } : { allowRemoteCount: false }
+      )
       if (context?.length && this.context) {
         const anchor = messages.getSessionMessage(this.input.sessionId, branchHead)
         const text = buildAgentUserContent({ ...anchor, delivery: undefined, data: { parts: context } })
@@ -530,6 +548,9 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                 phase: 'agent-session',
                 trigger,
                 ...(compacted.value.summary && { summary: compacted.value.summary }),
+                ...(compacted.value.firstKeptMessageId && {
+                  firstKeptMessageId: compacted.value.firstKeptMessageId
+                }),
                 completedAt: new Date().toISOString()
               }
             })
@@ -1376,7 +1397,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
       try {
-        const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
+        const nextInput = {
+          ...this.input,
+          ...input,
+          headless: input.headless === true,
+          permissionModeOverride: input.permissionModeOverride
+        }
         const next = await this.desktop!.reconcile(nextInput, this.active)
         if (next.permissionChanged) {
           await this.handle!.durable.permissionModeChanged()
@@ -1390,6 +1416,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           Boolean(input.fastMode) !== Boolean(this.input.fastMode)
         )
           return 'rebuild'
+        // Recovery treats an absent headless flag as unattended, so persist an explicit false too.
         if (
           nextInput.permissionModeOverride !== this.input.permissionModeOverride ||
           nextInput.headless !== this.input.headless

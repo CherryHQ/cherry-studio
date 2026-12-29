@@ -17,13 +17,14 @@ English | [中文](README.zh.md)
 
 `ProcessManager` is a business service under `src/main/services/process/`, not part of core lifecycle infrastructure. It owns external child processes started directly by Cherry Studio, provides a registry of `ChildProcessHandle` instances, and acts as the lifecycle shutdown safety net for handles still active on app stop.
 
-Readiness probes, configuration rollback, diagnostics, and discovery of externally started processes stay in each business service.
+Local Web services share launch and stop handling. Each service defines readiness, rollback, diagnostics and external discovery.
 
 ## Ownership & ACL
 
 - **`ProcessManager` (`src/main/services/process/ProcessManager.ts`)**: Business lifecycle service owning handle registration (`register`), pre-prepared environment launch (`spawn`), lookup (`get`), unregistration (`unregister`), and app-stop cleanup (`onStop`) for Cherry-launched external child processes.
 - **`ProcessRegistry` (`src/main/utils/ProcessRegistry.ts`)**: Electron-free ownership registry enforcing unique IDs, identity-checked release (preventing retired handles from removing replacements), and admission closure on shutdown.
 - **`ChildProcessHandle` (`src/main/services/process/ChildProcessHandle.ts`)**: Owns per-child state transitions (`Idle` → `Starting` → `Running` → `Stopping` → `Stopped`/`Crashed`), concurrent `start()`/`stop()` coalescing, per-handle callbacks, and single-deadline `killTimeoutMs` process-tree termination.
+- [`LocalWebProcess`](../../../../src/main/services/process/LocalWebProcess.ts) serializes starts and stops per process ID, enforces readiness deadlines and cleans up failed launches. Agent presets run independently. Crashes never trigger automatic restarts.
 - **Owning business services (`CodeBuddyWebUiService`, `LocalAgentWebUiService`, `OpenClawService`, `OvmsManager`, `HermesDashboardService`, `DeepSeekHarnessService`)**: Declare `@DependsOn(['ProcessManager'])` and own readiness probes, credential redaction, config rollback, and external-process discovery.
 
 ## Invariants
@@ -68,7 +69,9 @@ import { type ChildProcessHandle, type ProcessLogChunk, ProcessState } from '@ma
 
 ### Services with a prepared environment
 
-CodeBuddy Web UI, local agent Web UIs, OpenClaw, Hermes Dashboard, and DeepSeek Harness use `ProcessManager.spawn(id, command, args, options)`. It registers the child and returns Node.js streams immediately so the owner can observe readiness and drain diagnostics. The supplied environment is complete — re-merging the shell environment would restore credentials or proxy settings the owner removed. The manager releases the registration on startup failure or exit; OpenClaw retains its gateway-specific force-stop and port checks.
+CodeBuddy, local agent Web UIs, OpenClaw, Hermes Dashboard and DeepSeek Harness use `LocalWebProcess` to call `ProcessManager.spawn(id, command, args, options)`. Streams are available immediately. Pass the complete environment unchanged. Merging shell variables could restore removed credentials or proxy settings.
+
+Stopping cancels queued starts, active starts and probes. Handles release on spawn failure or exit. Late events cannot affect replacements. External CodeBuddy and OpenClaw servers survive stop and shutdown. OpenClaw keeps its force-stop and port checks.
 
 ### Registration options
 
@@ -209,7 +212,7 @@ export class ExampleService extends BaseService {
 }
 ```
 
-Keep protocol readiness, output parsing, retries, and external-process fallback in the owning service.
+Local Web services can repeat protocol checks with `pollWebPage` or read complete URLs from stdout with `readWebUrl`.
 
 ## Utility Processes
 

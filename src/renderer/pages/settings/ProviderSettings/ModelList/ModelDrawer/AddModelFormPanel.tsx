@@ -8,7 +8,13 @@ import { useModelMutations, useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { ProviderReasoningDto } from '@shared/data/api/schemas/models'
-import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
+import {
+  createUniqueModelId,
+  ENDPOINT_TYPE,
+  type EndpointType,
+  MODALITY,
+  type UniqueModelId
+} from '@shared/data/types/model'
 
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
@@ -112,14 +118,14 @@ export default function AddModelFormPanel({
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
     setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
-    setClassification(getInitialModelClassification(prefill?.model))
+    setClassification(getInitialModelClassification(prefill?.model, mode))
     setModelIdTouched(false)
     setEndpointTypeTouched(false)
     setCapabilitiesTouched(false)
     setInputModalitiesTouched(false)
     setShowMoreSettings(false)
     setSubmitError(null)
-  }, [defaultChatEndpoint, prefill])
+  }, [defaultChatEndpoint, mode, prefill])
 
   const handleModelIdChange = useCallback(
     (value: string) => {
@@ -167,6 +173,7 @@ export default function AddModelFormPanel({
               modelPurpose,
               {
                 previousPurpose: 'chat',
+                explicitVision: classification.inputModalities.has(MODALITY.IMAGE),
                 chatEndpointType
               }
             )

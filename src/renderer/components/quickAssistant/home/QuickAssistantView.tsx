@@ -92,7 +92,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const { t } = useTranslation()
 
   const [route, setRoute] = useState<MiniRoute>('home')
-  const [isFirstMessage, setIsFirstMessage] = useState(true)
+  const [requestClipboard, setRequestClipboard] = useState<string | null>(null)
   const [userInputText, setUserInputText] = useState('')
   const [previewText, setPreviewText] = useState('')
   const [translationClipboard, setTranslationClipboard] = useState('')
@@ -129,10 +129,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
-    if (!isFirstMessage || !clipboardText) return trimmedUserInput
-    if (!trimmedUserInput || clipboardText === trimmedUserInput) return clipboardText
-    return `${clipboardText}\n\n${trimmedUserInput}`
-  }, [clipboardText, isFirstMessage, userInputText])
+    const context = requestClipboard ?? clipboardText
+    if (!context) return trimmedUserInput
+    if (!trimmedUserInput || context === trimmedUserInput) return context
+    return `${context}\n\n${trimmedUserInput}`
+  }, [clipboardText, requestClipboard, userInputText])
 
   const [isPreparing, setIsPreparing] = useState(false)
   const [flowError, setFlowError] = useState<string | null>(null)
@@ -159,6 +160,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   useEffect(() => {
     if (voiceScopeTopicRef.current === temporaryTopicId) return
     setInputs(undefined)
+    setIsPreparing(false)
     voiceScopeTopicRef.current = temporaryTopicId
     voiceScopeGenerationRef.current += 1
     voiceExecutionContextsRef.current.clear()
@@ -350,7 +352,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   useEffect(() => {
     if (route === 'home') {
-      setIsFirstMessage(true)
+      setRequestClipboard(null)
       setFlowError(null)
       clear()
     }
@@ -379,6 +381,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
   const clearClipboard = useCallback(async () => {
     clipboardReadId.current++
+    setRequestClipboard((current) => (current === null ? null : ''))
     setPreviewText('')
     focusInput()
   }, [focusInput])
@@ -401,7 +404,6 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     async (text: string) => {
       if (!isTopicReady || !temporaryTopicId) return false
       setFlowError(null)
-      setIsFirstMessage(false)
       setIsPreparing(true)
       const input: CherryUIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text }] }
       setInputs((previous) => ({
@@ -409,25 +411,44 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
         messages: previous?.topicId === temporaryTopicId ? [...previous.messages, input] : [input]
       }))
       const options = !isAssistantMode && currentModel ? { body: { mentionedModels: [currentModel.id] } } : undefined
-      await sendMessage({ text }, options)
+      if (!(await sendMessage({ text }, options))) {
+        // Rejected turns never get a reply. Keeping one would shift every later answer by one question.
+        setInputs((previous) =>
+          previous?.topicId === temporaryTopicId
+            ? { ...previous, messages: previous.messages.filter((message) => message.id !== input.id) }
+            : previous
+        )
+        return false
+      }
+      setRequestClipboard('')
       return true
     },
     [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
   )
 
   const handleSendMessage = useCallback(
-    (prompt?: string) => {
+    async (prompt?: string) => {
       if (isEmpty(requestText)) return
       if (!isTopicReady || !temporaryTopicId) return
 
-      setUserInputText('')
-      submitText([prompt, requestText].filter(Boolean).join('\n\n')).catch((streamError: unknown) => {
+      // A clipboard-only question is an editable draft, not independent context.
+      const clipboardOnlyQuestion = !prompt && !userInputText.trim()
+      const draft = clipboardOnlyQuestion ? requestText : userInputText
+      if (clipboardOnlyQuestion) setUserInputText(draft)
+      const context = clipboardText === userInputText.trim() ? '' : clipboardText
+      setRequestClipboard((current) => (clipboardOnlyQuestion ? '' : (current ?? context)))
+      try {
+        if (await submitText([prompt, requestText].filter(Boolean).join('\n\n'))) {
+          setUserInputText((current) => (current === draft ? '' : current))
+        }
+      } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
+        setIsPreparing(false)
         setFlowError(resolvedError.message)
         logger.error('Error fetching result:', resolvedError)
-      })
+      }
     },
-    [isTopicReady, requestText, submitText, temporaryTopicId]
+    [clipboardText, isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {
@@ -492,7 +513,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
             featureMenusRef.current?.useFeature()
           } else {
             setRoute('chat')
-            handleSendMessage()
+            void handleSendMessage()
             focusInput()
           }
         }
@@ -590,7 +611,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               draggable={draggable}
               route={route}
               assistant={currentAssistant ?? null}
-              isOutputted={isOutputted}
+              isOutputted={isOutputted || Boolean(flowError)}
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
+import { getGitHubIdentityKey, sessionOverviewPrKey } from '../review'
 import type {
   AccountIssueDetail,
   AccountIssueList,
@@ -7,11 +8,12 @@ import type {
   AccountPullRequestInbox,
   GhAuthStatus,
   PrArtifactsResult,
-  PullRequestCheck,
   PullRequestSummary,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
 import { reviewDraftStore } from './prReviewDraftStore'
+
+export { getGitHubIdentityKey, gitHubViewerKey, sessionOverviewPrKey, countPullRequestChecksByState } from '../review'
 
 interface MemoryEntry<T> {
   value: T
@@ -280,36 +282,6 @@ export interface SessionOverviewPrEntry {
   readonly reviewDecision: PullRequestSummary['reviewDecision']
 }
 
-export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
-  readonly checksFailed: number
-  readonly checksPending: number
-  readonly checksPassed: number
-} {
-  let checksFailed = 0
-  let checksPending = 0
-  let checksPassed = 0
-  for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
-    else if (check.normalizedState === 'PENDING') checksPending += 1
-    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
-  }
-  return { checksFailed, checksPending, checksPassed }
-}
-
-export function sessionOverviewPrKey(entry: {
-  readonly host?: string
-  readonly owner?: string
-  readonly repo?: string
-  readonly number: number
-}): string {
-  const host = entry.host?.trim().toLowerCase()
-  if (entry.owner && entry.repo) {
-    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
-    return host ? `${host}\0${repoPart}` : repoPart
-  }
-  return `#${entry.number}`
-}
-
 export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
   const seen = new Set<string>()
   const result: SessionOverviewPrEntry[] = []
@@ -517,17 +489,6 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
       }
     }
   }
-}
-
-export function getGitHubIdentityKey(
-  auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
-): string | null {
-  if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
-  return gitHubViewerKey(auth.host, auth.username)
-}
-
-export function gitHubViewerKey(host: string, login: string): string {
-  return `${host.trim().toLowerCase()}::${login.trim().toLowerCase()}`
 }
 
 export function getLastGitHubIdentityKey(): string | null {

@@ -64,6 +64,8 @@
   "agent.session.attachment.audio_unsupported": "Dieser Agent unterstützt keine Audioeingaben. Entfernen Sie die Audiodatei oder wählen Sie einen anderen Agenten.",
   "agent.session.attachment.image_unsupported": "Dieser Agent unterstützt keine Bildeingabe. Entfernen Sie das Bild oder wählen Sie einen anderen Agenten.",
   "agent.session.attachment.unavailable": "Anhang kann nicht gelesen werden: {{name}}. Bitte hängen Sie die Datei erneut an.",
+  "agent.session.claude.refusal_generic": "Das Modell hat diese Anfrage aufgrund seiner Sicherheitsrichtlinien abgelehnt. Passen Sie Ihre Eingabe an, wechseln Sie zu einem anderen Modell oder starten Sie eine neue Sitzung, um fortzufahren.",
+  "agent.session.claude.refusal_with_target": "{{target}} hat diese Anfrage aufgrund seiner Sicherheitsrichtlinien abgelehnt. Passen Sie Ihre Eingabe an, wechseln Sie zu einem anderen Modell oder starten Sie eine neue Sitzung, um fortzufahren.",
   "agent.session.claude.runtime_unavailable": "Claude Agent ist noch nicht bereit. Warten Sie auf den Abschluss des Downloads oder versuchen Sie es erneut.",
   "agent.session.fork.execution_not_inherited": "Die Ausführung wurde nicht in diesen Sitzungszweig übernommen.",
   "agent.session.new": "Neue Aufgabe",

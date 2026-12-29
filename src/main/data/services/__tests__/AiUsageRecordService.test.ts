@@ -1,7 +1,7 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
 import type { LanguageModelMiddleware } from 'ai'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
@@ -1109,5 +1109,87 @@ describe('AiUsageRecordService', () => {
 
     expect(filtered.total).toBe(1)
     expect(filtered.items.map((item) => item.requestId)).toEqual(['openai-gpt4-day1'])
+  })
+
+  it('falls back to null when cost_breakdown or pricing_snapshot contains malformed JSON', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'local-healthy',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'local-corrupt',
+        context: context({ providerId: 'local-agent:claude', modelId: 'claude-3', messageRef: null }),
+        completedAt: 2_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'local-corrupt'`
+    )
+
+    const result = aiUsageRecordService.list({
+      scope: 'local-agent',
+      limit: 25
+    })
+
+    expect(result.total).toBe(2)
+    expect(result.items.map((item) => item.requestId)).toEqual(['local-corrupt', 'local-healthy'])
+
+    const corrupt = result.items.find((item) => item.requestId === 'local-corrupt')
+    const healthy = result.items.find((item) => item.requestId === 'local-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
+  })
+
+  it('falls back to null for provider scope when cost_breakdown or pricing_snapshot is malformed or empty', () => {
+    aiUsageRecordService.recordInvocations([
+      invocation({
+        requestId: 'provider-healthy',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 1_000
+      }),
+      invocation({
+        requestId: 'provider-corrupt',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 2_000
+      }),
+      invocation({
+        requestId: 'provider-empty',
+        context: context({ providerId: 'openai', modelId: 'gpt-4o', messageRef: null }),
+        completedAt: 3_000
+      })
+    ])
+
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '{malformed', pricing_snapshot = 'not-json' WHERE request_id = 'provider-corrupt'`
+    )
+    dbh.db.run(
+      sql`UPDATE ${aiUsageRecordTable} SET cost_breakdown = '', pricing_snapshot = '' WHERE request_id = 'provider-empty'`
+    )
+
+    const result = aiUsageRecordService.list({
+      limit: 25
+    })
+
+    expect(result.total).toBe(3)
+    expect(result.items.map((item) => item.requestId)).toEqual([
+      'provider-empty',
+      'provider-corrupt',
+      'provider-healthy'
+    ])
+
+    const corrupt = result.items.find((item) => item.requestId === 'provider-corrupt')
+    const empty = result.items.find((item) => item.requestId === 'provider-empty')
+    const healthy = result.items.find((item) => item.requestId === 'provider-healthy')
+    expect(corrupt?.costBreakdown).toBeNull()
+    expect(corrupt?.pricingSnapshot).toBeNull()
+    expect(empty?.costBreakdown).toBeNull()
+    expect(empty?.pricingSnapshot).toBeNull()
+    expect(healthy?.costBreakdown).not.toBeNull()
+    expect(healthy?.pricingSnapshot).not.toBeNull()
   })
 })

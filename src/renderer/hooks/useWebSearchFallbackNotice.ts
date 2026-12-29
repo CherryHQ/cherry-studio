@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useIpcOn } from '@renderer/ipc'
@@ -7,19 +7,12 @@ import { WEB_SEARCH_PROVIDER_PRESET_MAP } from '@shared/data/presets/webSearchPr
 
 export function useWebSearchFallbackNotice(): void {
   const { t } = useTranslation()
-  const notices = useRef(new Map<string, number>())
-
-  useEffect(() => {
-    const seen = notices.current
-    return () => seen.clear()
-  }, [])
+  const notices = useRef(new Set<string>())
 
   useIpcOn('web_search.fallback', ({ primaryProviderId, fallbackProviderId, capability }) => {
-    const now = Date.now()
     const key = JSON.stringify([primaryProviderId, fallbackProviderId, capability])
-    const previous = notices.current.get(key)
-    if (previous !== undefined && now - previous < 10_000) return
-    notices.current.set(key, now)
+    if (notices.current.has(key)) return
+    notices.current.add(key)
     toast.warning({
       description: t('message.websearch.provider_fallback', {
         provider: WEB_SEARCH_PROVIDER_PRESET_MAP[primaryProviderId]?.name ?? primaryProviderId,

@@ -21,6 +21,7 @@ import type { DbType } from '@data/db/types'
 import {
   clearDeletedCompressionModelPreferenceTx,
   clearSessionsUsingLocalModelsTx,
+  getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -113,17 +114,6 @@ const PRESET_DELTA_FIELD_SET: ReadonlySet<string> = new Set(PRESET_DELTA_FIELDS)
 
 function isPresetDeltaField(field: string): field is PresetDeltaField {
   return PRESET_DELTA_FIELD_SET.has(field)
-}
-
-/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
-function getUserDefaultModelIds(): Set<string> {
-  const preferenceService = application.get('PreferenceService')
-  const ids = [
-    preferenceService.get('chat.default_model_id'),
-    preferenceService.get('feature.quick_assistant.model_id'),
-    preferenceService.get('feature.translate.model_id')
-  ].filter((id): id is string => typeof id === 'string' && id.length > 0)
-  return new Set(ids)
 }
 
 /** Throw INVALID_OPERATION if the model is currently set as a user default. */
@@ -1059,6 +1049,21 @@ class ModelService {
    * The `Tx` suffix and tx-first argument match the service-layer convention
    * for methods that may be composed inside another service's transaction.
    */
+  findByIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, Model> {
+    const result = new Map<string, Model>()
+    const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+    if (ids.length === 0) return result
+
+    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
+    for (const model of this.enrichRowsFromRegistryTx(
+      tx,
+      rows.filter((row) => this.isAvailable(row.model)).map((row) => row.model)
+    )) {
+      result.set(model.id, model)
+    }
+    return result
+  }
+
   getNamesByUniqueIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, string> {
     const result = new Map<string, string>()
     const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))

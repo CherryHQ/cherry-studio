@@ -112,6 +112,7 @@ const {
           }
         }
       }
+      if (name === 'PluginPageService') return { isReady: false }
       if (name === 'TrayService') {
         return trayServiceMock
       }
@@ -214,7 +215,7 @@ vi.mock('@main/core/lifecycle', async () => {
 
 import { app, dialog, session } from 'electron'
 import { shell } from 'electron'
-import { screen } from 'electron'
+import { type Display, screen } from 'electron'
 
 import { type OpenWindowArgs, WindowType, type WindowOptions } from '@main/core/window/types'
 import { mergeWindowOptions } from '@main/core/window/windowRegistry'
@@ -392,9 +393,9 @@ describe('MainWindowService', () => {
         setMinimumSize: (width: number, height: number) => {
           minimum = [width, height]
         },
-        setBounds: (next: typeof bounds) => {
+        setBounds: vi.fn((next: typeof bounds) => {
           bounds = next
-        }
+        })
       })
       ;(svc as any).mainWindow = nativeWindow
       vi.mocked(screen.getDisplayMatching).mockReturnValue({
@@ -402,10 +403,34 @@ describe('MainWindowService', () => {
       } as any)
     })
 
-    it('fits both dimensions to a small work area when resetting the minimum', () => {
+    it('clamps the minimum size to a small work area without shrinking a larger restored window', () => {
+      svc.resetMainWindowMinimumSize()
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 100, y: 100, width: 1440, height: 900 })
+      expect(minimum).toEqual([800, 540])
+    })
+
+    it('expands a compact window up to a small work area minimum when resetting', () => {
+      bounds = { x: 100, y: 100, width: 520, height: 400 }
       svc.resetMainWindowMinimumSize()
       expect(bounds).toEqual({ x: 0, y: 25, width: 800, height: 540 })
       expect(minimum).toEqual([800, 540])
+    })
+
+    it('preserves a restored window larger than the display work area when resetting or lowering the minimum', () => {
+      bounds = { x: 0, y: 0, width: 1100, height: 800 }
+      vi.mocked(screen.getDisplayMatching).mockReturnValue({
+        workArea: { x: 0, y: 0, width: 1024, height: 768 }
+      } as Display)
+      svc.resetMainWindowMinimumSize()
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 0, y: 0, width: 1100, height: 800 })
+      expect(minimum).toEqual([960, 600])
+
+      svc.setMainWindowMinimumSize(520, 600)
+      expect(nativeWindow.setBounds).not.toHaveBeenCalled()
+      expect(bounds).toEqual({ x: 0, y: 0, width: 1100, height: 800 })
+      expect(minimum).toEqual([520, 600])
     })
 
     it('grows compact geometry to the normal floor without placing it off-screen', () => {
@@ -815,6 +840,15 @@ describe('MainWindowService', () => {
       listener(event, {}, { partition: HTML_ARTIFACT_PREVIEW_PARTITION, src: 'https://example.com' })
 
       expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    })
+
+    it('rejects late plugin attachments while the page service is stopped', () => {
+      ;(svc as any).setupWebviewSecurityProfiles(win)
+      const listener = win.webContents.on.mock.calls.find(([event]) => event === 'will-attach-webview')?.[1]
+      if (!listener) throw new Error('will-attach-webview listener was not registered')
+      const event = { preventDefault: vi.fn() }
+      listener(event, {}, { partition: 'plugin-page:0', src: 'https://expired.plugin.invalid/' })
+      expect(event.preventDefault).toHaveBeenCalledOnce()
     })
 
     it('rejects WebViews that do not declare a known security profile', () => {

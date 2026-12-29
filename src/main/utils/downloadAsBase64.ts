@@ -33,10 +33,18 @@ export type ImageAttachment = {
   media_type: string // e.g. 'image/png', 'image/jpeg', 'image/gif', 'image/webp'
 }
 
+/**
+ * Bounded backoff delays for retrying HTTP 404 on freshly generated provider image URLs.
+ * Some CDNs (for example Z.ai / UCloud UFile) need several seconds after generation
+ * completes before the returned URL serves HTTP 200.
+ */
+export const GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 3000, 4000, 5000]
+
 type ImageDownloadOptions = {
   baseURL?: string
   apiKey?: string
   signal?: AbortSignal
+  retryOnNotFoundDelaysMs?: readonly number[]
   onHttpError?: (host: string, status: number) => void
 }
 
@@ -238,6 +246,24 @@ async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Prom
   }
 }
 
+async function sleepWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  const ms = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0
+  if (ms === 0) return
+
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /**
  * Download an image URL via Electron's network stack (respects system proxy) and
  * return base64-encoded data. Returns null on failure.
@@ -250,10 +276,27 @@ export async function downloadImageAsBase64(
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
-    const { response, url: finalUrl } = options
-      ? await fetchProviderImage(safeUrl, options)
-      : { response: await net.fetch(safeUrl.href), url: safeUrl }
-    host = finalUrl.host
+    const retryDelays = options?.retryOnNotFoundDelaysMs ?? []
+    let response: Response
+    let finalUrl: URL
+    for (let attempt = 0; ; attempt++) {
+      const fetched = options
+        ? await fetchProviderImage(safeUrl, options)
+        : { response: await net.fetch(safeUrl.href), url: safeUrl }
+      response = fetched.response
+      finalUrl = fetched.url
+      host = finalUrl.host
+      if (response.status !== 404 || attempt >= retryDelays.length) break
+      const delayMs = retryDelays[attempt]
+      await response.body?.cancel()
+      logger.debug('Image download returned 404, retrying after delay', {
+        host,
+        attempt: attempt + 1,
+        maxRetries: retryDelays.length,
+        delayMs
+      })
+      await sleepWithAbort(delayMs, options?.signal)
+    }
     if (!response.ok) {
       options?.onHttpError?.(host, response.status)
       logger.warn('Failed to download image', { host, status: response.status })
@@ -280,7 +323,9 @@ export async function downloadImageAsBase64(
 
     return { data: buffer.toString('base64'), media_type: mediaType }
   } catch {
-    logger.warn('Failed to fetch image', { host })
+    if (!options?.signal?.aborted) {
+      logger.warn('Failed to fetch image', { host })
+    }
     return null
   }
 }

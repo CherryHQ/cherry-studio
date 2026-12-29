@@ -44,6 +44,7 @@ import {
   projectMessagePart,
   type ProjectedPart,
   getSession,
+  historyRevisionOf,
   INLINE_TEXT_LIMIT,
   projectInteractionContent,
   revisionOf,
@@ -989,7 +990,7 @@ export class SessionJournal {
   }
 
   private emptyProjection(): AgentProjection {
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
+    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId, { includeControls: true })
     if (!session) throw new RemoteRpcError('NOT_FOUND', 'Session has no agent')
     return {
       cursor: { sessionId: this.sessionId, streamEpoch: this.epoch, seq: '0' },
@@ -1012,22 +1013,31 @@ export class SessionJournal {
       this.pendingSettlement = false
       messagesChanged = true
     }
+    let entity
+    try {
+      entity = getSession(this.sessionId)
+    } catch (error) {
+      if (error instanceof RemoteRpcError && error.data.reason === 'NOT_FOUND') return
+      throw error
+    }
     if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
-    if (session)
-      this.append({
-        kind: 'session.updated',
-        payload: { ...session, historyRevision: this.projection.session.historyRevision }
-      })
+    const session = toSessionSummary(entity, this.execution?.executionId, { includeControls: true })
+    if (!session) return
+    const next = { ...session, historyRevision: this.projection.session.historyRevision }
+    if (isDeepStrictEqual(next, this.projection.session)) return
+    this.append({
+      kind: 'session.updated',
+      payload: next
+    })
   }
 
-  /** Durable rows changed since the last committed revision; the session's updatedAt is the history revision. */
+  /** Durable rows changed since the last committed revision; transcript timestamps own historyRevision. */
   private commitHistory(): Set<string> {
     const session = getSession(this.sessionId)
     const previous = Number(this.projection.session.historyRevision)
-    const historyRevision = revisionOf(session.updatedAt)
+    const historyRevision = historyRevisionOf(session)
     if (Number(historyRevision) <= previous) return new Set()
     const messages = agentSessionMessageService.listUpdatedMessageRevisions(this.sessionId, previous)
     this.append({
@@ -1365,9 +1375,32 @@ class RemoteAgentListener implements StreamListener {
 export class RemoteAgentHub {
   readonly uploads = new RemoteUploads()
   private readonly journals = new Map<string, SessionJournal>()
+  private readonly evictionListeners = new Set<(sessionId: string) => void>()
+
+  onEvict(listener: (sessionId: string) => void): () => void {
+    this.evictionListeners.add(listener)
+    return () => this.evictionListeners.delete(listener)
+  }
 
   publishSession(sessionId: string, messagesChanged = false): void {
     this.journals.get(sessionId)?.publishSession(messagesChanged)
+  }
+
+  forEachOpenSession(fn: (sessionId: string) => void): void {
+    for (const sessionId of this.journals.keys()) fn(sessionId)
+  }
+
+  sessionAgentId(sessionId: string): string | undefined {
+    return this.journals.get(sessionId)?.projection.session.agentId
+  }
+
+  evictSession(sessionId: string): void {
+    const journal = this.journals.get(sessionId)
+    if (journal) {
+      journal.dispose()
+      this.journals.delete(sessionId)
+    }
+    for (const listener of [...this.evictionListeners]) listener(sessionId)
   }
 
   journal(sessionId: string): SessionJournal {

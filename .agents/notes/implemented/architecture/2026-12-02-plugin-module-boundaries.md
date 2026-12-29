@@ -13,7 +13,7 @@ This is a design proposal, not a description of shipped plugin support. The prod
 The [runtime contract](2026-10-17-agent-runtime-contract.md) continues to own native identity, input admission, observation and lifecycle. This proposal adds plugin composition, dual-host isolation and the target built-in/CLI split; it does not replace those behavioral contracts. The [MiniApp authoring proposal](../feature/2026-11-13-cherry-miniapp-skill.md) continues to own its authoring workflow. Existing MiniApp identities, data and grants must survive unification.
 
 ## Decision
-The [official plugin proposal](2026-12-18-official-plugin-platform.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
+The [official plugin proposal](2026-12-18-official-plugin-distribution-and-server.md) defines the signed first-party exception, versioned manifest and GitHub distribution path. The isolation requirements below still apply to third-party execution.
 
 ### 1. Core objects before APIs
 
@@ -141,7 +141,7 @@ Module boundaries are enforced mechanically across three layers rather than by c
    - `plugins/**/*.{ts,tsx}`: ban host aliases, `electron`, `better-sqlite3`, `drizzle-orm/**`, relative escapes into `src/{main,renderer,shared,preload}/**`, and `window.api`/`window.electron`.
    - `plugins/*/**/*.{ts,tsx}`: ban cross-plugin implementation imports (`@cherrystudio/plugin-*` root/`./server`/`./ui`/`./shared` and relative `plugins/` escapes), allowing **only** pure-contract `@cherrystudio/plugin-*/contract` imports (type + Token only, zero runtime side effects) so plugins interact weakly via host `ctx.getProviders(token)`.
    - Per-runtime subtrees inside `plugins/*` and `packages/plugin-sdk`: `contract/` and `shared/` ban Node/React/UI; `server/` bans React/UI/diffs and `child_process` `exec`/`execSync` (enforcing `execFile` argument arrays); `ui/` bans Node/`server/`/`@cherrystudio/sandbox` and joins Cherry's renderer UI lint rules.
-   - `src/main/**` and `src/renderer/**` (except the two explicit bootstrap registration files `src/main/services/plugins/registerBuiltinPlugins.ts` and `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`): ban `@cherrystudio/plugin-*`, `(?:^|\.\./)plugins/`, and deep `@cherrystudio/plugin-sdk/{src,dist}/**` imports so core host code can never couple to concrete plugins.
+   - `src/main/**` and `src/renderer/**` cannot import plugin implementations or SDK internals. Only `src/renderer/components/plugins/versionControl/contract.ts` may import the named control contract from `@cherrystudio/plugin-vcs/controls`. The contract contains event names, form helpers and types.
 3. **Boundary dependency & Second-Plugin leak tests**: mirroring [Pi Durable boundary tests](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts), verify closed `exports`, allowlisted runtime `dependencies` aligned with `pnpm-lock.yaml`, zero illegal runtime imports after type erasure, and zero concrete plugin or domain-specific token leaks inside core SDK and host plumbing.
 
 ### 3. UI composition and slots

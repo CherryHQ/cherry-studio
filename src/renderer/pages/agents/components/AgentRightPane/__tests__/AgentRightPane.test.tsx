@@ -977,7 +977,16 @@ describe('AgentRightPane', () => {
     const hostBridge: PluginUiHostBridge = {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        updatedAt: undefined,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -3354,6 +3363,214 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it('renders a running background shell task with command and running status instead of a thinking message list', () => {
+    const shellPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'cmd-bg-1',
+      toolName: 'run_command',
+      state: 'input-available',
+      input: { CommandLine: 'PATH="/opt/node/bin:$PATH" pnpm test', Cwd: '/workspace' },
+      callProviderMetadata: {
+        cherry: {
+          canonicalTool: {
+            kind: 'shell',
+            command: 'PATH="/opt/node/bin:$PATH" pnpm test',
+            cwd: '/workspace'
+          }
+        }
+      }
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-bg-1',
+        toolUseId: 'cmd-bg-1',
+        taskType: 'local_bash',
+        title: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      {
+        id: 'task-bg-1',
+        type: 'local_bash',
+        description: 'PATH="/opt/node/bin:$PATH" pnpm test',
+        toolCallId: 'cmd-bg-1'
+      }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [shellPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+        <OpenFlowButton label="open bg shell" title='PATH="/opt/node/bin:$PATH" pnpm test' toolCallId="cmd-bg-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg shell' }))
+
+    const shellView = screen.getByTestId('agent-shell-flow-view')
+    expect(shellView).toHaveTextContent('message.tools.agent_background')
+    expect(shellView).toHaveTextContent('PATH="/opt/node/bin:$PATH" pnpm test')
+    expect(shellView).toHaveTextContent('/workspace')
+    expect(within(shellView).getByRole('button', { name: 'agent.right_pane.status.stop_run_task' })).toBeVisible()
+    expect(screen.queryByTestId('message-list')).toBeNull()
+    expect(screen.queryByText('stream.thinking')).toBeNull()
+  })
+
+  it('renders a running background workflow without child messages using workflow status instead of thinking', () => {
+    const workflowPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'wf-1',
+      toolName: 'run_workflow',
+      state: 'input-available',
+      input: {}
+    } as unknown as CherryMessagePart
+    const taskEvent = {
+      type: 'data-agent-task-event',
+      data: {
+        event: 'started',
+        taskId: 'task-wf-1',
+        toolUseId: 'wf-1',
+        taskType: 'local_workflow',
+        workflowName: 'Nightly audit',
+        title: 'Nightly audit',
+        activeText: 'Scanning modules',
+        status: 'in_progress',
+        canStop: true
+      }
+    } as unknown as CherryMessagePart
+    backgroundTasksState.value = [
+      { id: 'task-wf-1', type: 'local_workflow', description: 'Nightly audit', toolCallId: 'wf-1' }
+    ]
+    const messages = [
+      { id: 'm1', role: 'assistant', parts: [workflowPart, taskEvent], metadata: { status: 'pending' } }
+    ] as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-a"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ m1: [workflowPart, taskEvent] }}>
+        <OpenFlowButton label="open bg workflow" title="Nightly audit" toolCallId="wf-1" />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'open bg workflow' }))
+
+    const workflowView = screen.getByTestId('agent-workflow-flow-view')
+    expect(workflowView).toHaveTextContent('message.tools.agent_background')
+    expect(workflowView).toHaveTextContent('Nightly audit')
+    expect(workflowView).toHaveTextContent('Scanning modules')
+    expect(screen.queryByTestId('message-list')).toBeNull()
+  })
+
+  it.each([
+    {
+      label: 'running empty',
+      state: 'input-available',
+      taskStatus: 'in_progress' as const,
+      expectedStatus: 'message.tools.agent_background',
+      expectedTabStatus: 'message.tools.status.running'
+    },
+    {
+      label: 'completed empty',
+      state: 'output-available',
+      taskStatus: 'completed' as const,
+      expectedStatus: 'common.completed',
+      expectedTabStatus: 'common.completed'
+    },
+    {
+      label: 'stopped',
+      state: 'cancelled',
+      taskStatus: 'stopped' as const,
+      expectedStatus: 'message.tools.cancelled',
+      expectedTabStatus: 'message.tools.cancelled'
+    },
+    {
+      label: 'error',
+      state: 'output-error',
+      taskStatus: 'error' as const,
+      errorText: 'Command exited with code 2',
+      expectedStatus: 'message.tools.status.error',
+      expectedTabStatus: 'message.tools.status.error'
+    }
+  ])(
+    'keeps tab chrome and shell inspector aligned for $label without mounting MessageList or thinking',
+    ({ state, taskStatus, errorText, expectedStatus, expectedTabStatus }) => {
+      const shellPart = {
+        type: 'dynamic-tool',
+        toolCallId: `cmd-matrix-${taskStatus}`,
+        toolName: 'run_command',
+        state,
+        input: { CommandLine: 'pnpm build' },
+        ...(errorText ? { errorText } : {})
+      } as unknown as CherryMessagePart
+      const taskEvent = {
+        type: 'data-agent-task-event',
+        data: {
+          event: taskStatus === 'in_progress' ? 'started' : 'notification',
+          taskId: `task-matrix-${taskStatus}`,
+          toolUseId: `cmd-matrix-${taskStatus}`,
+          taskType: 'local_bash',
+          title: 'pnpm build',
+          status: taskStatus,
+          canStop: taskStatus === 'in_progress'
+        }
+      } as unknown as CherryMessagePart
+      backgroundTasksState.value =
+        taskStatus === 'in_progress'
+          ? [
+              {
+                id: `task-matrix-${taskStatus}`,
+                type: 'local_bash',
+                description: 'pnpm build',
+                toolCallId: `cmd-matrix-${taskStatus}`
+              }
+            ]
+          : []
+      const messages = [
+        {
+          id: 'm1',
+          role: 'assistant',
+          parts: [shellPart, taskEvent],
+          metadata: { status: taskStatus === 'in_progress' ? 'pending' : 'success' }
+        }
+      ] as CherryUIMessage[]
+
+      render(
+        <TestAgentRightPane
+          sessionId="session-a"
+          workspacePath="/workspace"
+          messages={messages}
+          partsByMessageId={{ m1: [shellPart, taskEvent] }}>
+          <OpenFlowButton label="open shell matrix" title="pnpm build" toolCallId={`cmd-matrix-${taskStatus}`} />
+          <AgentRightPane.Viewport />
+        </TestAgentRightPane>
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'open shell matrix' }))
+
+      expect(activeWorkbenchTab()).toHaveTextContent(expectedTabStatus)
+      const shellView = screen.getByTestId('agent-shell-flow-view')
+      expect(shellView).toHaveTextContent(expectedStatus)
+      expect(shellView).toHaveTextContent('pnpm build')
+      if (errorText) expect(shellView).toHaveTextContent(errorText)
+      expect(screen.queryByTestId('message-list')).toBeNull()
+      expect(screen.queryByText('stream.thinking')).toBeNull()
+    }
+  )
+
   it('renders data-agent-plan entries (including activeForm) in the floating capsule and Plan section', () => {
     const initialPlan = planPart(
       [
@@ -4516,6 +4733,14 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4626,6 +4851,20 @@ describe('AgentRightPane', () => {
     }))
     const user = userEvent.setup()
 
+    const environment = {
+      id: 'env-1',
+      name: 'Review',
+      path: '/user-repo',
+      pluginId: 'builtin.vcs',
+      provisionerId: 'worktree'
+    }
+    const binding = {
+      ...environment,
+      workspaceId: 'user-ws',
+      releasedAt: null,
+      createdAt: '2026-11-11T00:00:00.000Z',
+      updatedAt: '2026-11-11T00:00:00.000Z'
+    }
     const rightPanelScopes: AgentSessionScope[] = []
     const headerScopes: AgentSessionScope[] = []
     const detailsScopes: AgentSessionScope[] = []
@@ -4635,6 +4874,14 @@ describe('AgentRightPane', () => {
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useQuery: () => ({
+        data: undefined,
+        error: undefined,
+        isLoading: false,
+        isFetching: false,
+        refresh: vi.fn(async () => undefined)
+      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4714,6 +4961,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="sys-sess"
+            environment={binding}
             workspaceId="sys-ws"
             workspacePath="/system-workspace"
             workspaceType="system"
@@ -4728,6 +4976,7 @@ describe('AgentRightPane', () => {
       expect(rightPanelScopes.length).toBeGreaterThan(0)
       expect(rightPanelScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4741,12 +4990,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(headerScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
       })
       expect(detailsScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4759,6 +5010,7 @@ describe('AgentRightPane', () => {
       await waitFor(() => expect(diffScopes.length).toBeGreaterThan(0))
       expect(diffScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4769,6 +5021,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="user-sess"
+            environment={binding}
             workspaceId="user-ws"
             workspacePath="/user-repo"
             workspaceType="user"
@@ -4783,6 +5036,7 @@ describe('AgentRightPane', () => {
       await waitFor(() =>
         expect(rightPanelScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false
@@ -4791,11 +5045,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(await screen.findByRole('button', { name: 'Git Header Action' })).toBeInTheDocument()
       expect(screen.getByText('Git Details Section')).toBeInTheDocument()
+      expect(detailsScopes.at(-1)?.environment).toEqual(environment)
+      expect(headerScopes.at(-1)?.environment).toEqual(environment)
 
       await openWorkbenchTool(user, 'changes')
       await waitFor(() =>
         expect(diffScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false

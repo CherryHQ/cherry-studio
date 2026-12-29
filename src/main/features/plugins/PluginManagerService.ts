@@ -3,7 +3,6 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { Mutex } from 'async-mutex'
-import semver from 'semver'
 
 import { application } from '@application'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
@@ -12,7 +11,6 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
-import { pluginService } from '@data/services/PluginService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
@@ -34,7 +32,12 @@ import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
-import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
+import type {
+  OfficialUpdateBase,
+  PluginCatalogItem,
+  PluginInstallPreview,
+  PluginInstallSourceRequest
+} from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
   SkillImportSystemOptions,
@@ -52,16 +55,19 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
-import { readPayload, writePayload } from './package/official/installed'
-import {
-  OfficialActivation,
-  type PrepareOfficialPlugin,
-  readPending,
-  writePending
-} from './package/official/OfficialActivation'
-import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
+import { deniedAccess } from './package/official/access'
+import { readOfficialDisplay } from './package/official/installed'
+import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
+import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
+import type { DownloadOptions, OfficialPluginClient } from './package/official/OfficialPluginClient'
+import { createOfficialClient, prepareOfficialServer } from './package/official/runtime'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
-import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
+import {
+  decodeUnreservedPercentEscapes,
+  type FetchedPluginSource,
+  fetchPluginArchiveBuffer,
+  fetchPluginSource
+} from './package/sourceFetcher'
 import { applyPluginMcpProjectionTx } from './projection/mcpProjector'
 import { type PluginSkillProjectionOverride, preparePluginSkillsProjection } from './projection/skillProjector'
 import { createMarketplacePreview, getMarketplaceSkill } from './skills/cherrySkillMarketplace'
@@ -84,6 +90,8 @@ const PREVIEW_TTL_MS = 15 * 60 * 1000
 const PREVIEW_SWEEP_INTERVAL_MS = 60 * 1000
 
 interface ResolvedPackageMetadata {
+  readonly hostAccess?: readonly string[]
+  readonly artwork?: Readonly<Record<string, string>>
   readonly manifestSource: string
   readonly display: PluginCatalogItem['display']
   readonly skills: PluginCatalogItem['skills']
@@ -158,7 +166,7 @@ function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefine
   try {
     const parsed = new URL(trimmed)
     if (parsed.hostname.toLowerCase() === 'github.com') {
-      const segments = parsed.pathname.split('/').filter(Boolean)
+      const segments = parsed.pathname.split('/').filter(Boolean).map(decodeUnreservedPercentEscapes)
       if (segments.length >= 2) {
         const owner = segments[0].toLowerCase()
         const repo = segments[1].replace(/\.git$/i, '').toLowerCase()
@@ -379,16 +387,7 @@ function buildCatalogItem(row: InstalledPlugin, metadata: ResolvedPackageMetadat
 export class PluginManagerService extends BaseService {
   private activation?: OfficialActivation
   private official?: OfficialPluginClient
-  private readonly officialPreviews = new Map<
-    string,
-    {
-      sender: WindowId
-      expires: number
-      pkg: Pick<VerifiedPackage, 'release' | 'bytes'>
-      digest: string
-      base?: string
-    }
-  >()
+  private installer?: OfficialInstaller
   private catalogRevision = 0
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly skillRepositoryCheckout = new SkillRepositoryCheckout()
@@ -426,9 +425,17 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onReady(): Promise<void> {
+    if (!this.official) {
+      const client = createOfficialClient()
+      if (client) this.configureOfficialPlugins(client, prepareOfficialServer)
+    }
     this.official?.reopen()
+    const windows = application.get('WindowManager')
+    const drop = ({ id }: { id: WindowId }) => this.installer?.discard((p) => p.sender === id)
+    this.registerDisposable(windows.onWindowDestroyed(drop))
+    this.registerDisposable(windows.onWindowRendererReset(drop))
+    this.registerDisposable(windows.onWindowReleasedToPool(drop))
     await this.recoverPendingUninstalls()
-    const refreshing = this.official?.refresh().catch(() => logger.warn('Official catalog refresh unavailable'))
     initializeBuiltinPlugins(getBuiltinServerPlugins().map((mod) => mod.id))
     this.registerDisposable(
       agentGlobalSkillService.onGlobalEnabledChanged(({ pluginId }) => {
@@ -443,7 +450,8 @@ export class PluginManagerService extends BaseService {
       await this.mountBuiltin(mod)
     }
     const installed = pluginInstallationService.listAll()
-    if (installed.some((row) => row.source === 'official')) await refreshing
+    if (installed.some((row) => row.source === 'official' && row.installState === 'installed-enabled'))
+      await this.official?.refresh().catch(() => logger.warn('Official catalog refresh unavailable'))
     for (const row of installed) {
       if (row.source === 'official' && this.activation) {
         await this.getPluginLock(row.id).runExclusive(async () => {
@@ -492,7 +500,7 @@ export class PluginManagerService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.official?.close()
-    this.officialPreviews.clear()
+    this.installer?.discard(() => true)
     await this.pruneTask
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()
@@ -511,14 +519,35 @@ export class PluginManagerService extends BaseService {
   listPlugins(): PluginDescriptorSummary[] {
     const builtins = availableBuiltins().map(builtinSummary)
     const installed = pluginInstallationService.listAll().map((row) => this.installedSummary(row))
-    return [...builtins, ...installed].map((summary) => ({ ...summary, revision: this.catalogRevision }))
+    const registry = application.get('PluginRegistryService')
+    return [...builtins, ...installed].map((summary) => ({
+      ...summary,
+      cacheEpoch: summary.cacheEpoch ?? registry.getPluginCacheEpoch(summary.id),
+      revision: this.catalogRevision
+    }))
   }
 
-  /** External packages supply only static data in the Cherry extension of the canonical manifest. */
+  /** Official contributions come from the active, verified server. Local manifests remain data-only. */
   async readUiManifest(pluginId: string) {
     if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..') || findBuiltin(pluginId)) return null
     const row = pluginInstallationService.getById(pluginId)
-    if (!row || row.id !== pluginId || row.source === 'official') return null
+    if (!row || row.id !== pluginId) return null
+    if (row.source === 'official') {
+      const state = this.activation?.state(pluginId)
+      if (row.installState !== 'installed-enabled' || state?.runtimeState !== 'active') return null
+      const { artwork } = await this.officialMetadata(row)
+      const publication = application.get('PluginRegistryService').getSurfaces(pluginId, state.generation)
+      return publication
+        ? {
+            kind: 'surfaces',
+            pluginId,
+            generation: state.generation,
+            declaration: publication.declaration,
+            artwork,
+            workers: publication.workers
+          }
+        : null
+    }
     return this.getPluginLock(pluginId).runExclusive(async () => {
       const current = pluginInstallationService.getById(pluginId)
       if (current?.source === 'official' || current?.installState !== 'installed-enabled') return null
@@ -570,7 +599,11 @@ export class PluginManagerService extends BaseService {
     this.assertAcceptingChanges()
     if (this.official) throw new Error('Official client already configured')
     this.official = client
-    this.activation = new OfficialActivation(client, prepare)
+    this.activation = new OfficialActivation(client, prepare, (id) => {
+      const row = pluginInstallationService.getById(id)
+      if (row) this.broadcastStateChanged({ ...this.installedSummary(row), runtimeState: 'draining' })
+    })
+    this.installer = new OfficialInstaller(client, PREVIEW_TTL_MS, this.activation)
   }
 
   private officialClient() {
@@ -593,22 +626,32 @@ export class PluginManagerService extends BaseService {
     try {
       return await this.officialClient().refresh()
     } finally {
-      // A failed drain must not prevent the remaining revoked plugins from losing access.
-      const installed = pluginInstallationService.listAll().filter((row) => row.source === 'official')
-      await Promise.all(
-        installed.map((row) =>
-          this.getPluginLock(row.id).runExclusive(async () => {
-            const current = pluginInstallationService.getById(row.id)
-            if (current?.source !== 'official' || this.activation?.state(row.id).runtimeState !== 'active') return
-            try {
-              await this.activation.revalidate(current)
-            } finally {
-              if (this.activation.state(row.id).runtimeState !== 'active') this.broadcastOfficial(row.id)
-            }
-          })
-        )
-      )
+      await this.revalidateOfficialPlugins()
     }
+  }
+
+  private async revalidateOfficialPlugins() {
+    // A failed drain must not prevent the remaining revoked plugins from losing access.
+    const installed = pluginInstallationService.listAll().filter((row) => row.source === 'official')
+    await Promise.all(
+      installed.map((row) =>
+        this.getPluginLock(row.id).runExclusive(async () => {
+          const current = pluginInstallationService.getById(row.id)
+          if (current?.source !== 'official' || this.activation?.state(row.id).runtimeState !== 'active') return
+          try {
+            if (await this.activation.revalidate(current)) this.broadcastOfficial(row.id)
+          } catch (error) {
+            this.broadcastOfficial(row.id)
+            throw error
+          }
+        })
+      )
+    )
+  }
+
+  async listOfficialPlugins() {
+    const releases = await this.refreshOfficialCatalog()
+    return officialOffers(releases, new Set(availableBuiltins().map((mod) => mod.id)))
   }
 
   async pendingOfficialVersion(id: string) {
@@ -620,101 +663,115 @@ export class PluginManagerService extends BaseService {
     })
   }
 
-  async previewOfficialInstall(pluginId: string, version: string, sender: WindowId, options?: DownloadOptions) {
-    if (!sender) throw new Error('Missing preview sender')
-    const pkg = await this.officialClient().download(pluginId, version, options)
-    this.assertAcceptingChanges()
-    if (pkg.archive.manifest.extension.contributes) throw new Error('Hosted MCP requires a native projection')
-    const previous = pluginInstallationService.getById(pluginId)
-    if (findBuiltin(pluginId) || (previous && previous.source !== 'official'))
-      throw new Error('Plugin identity already occupied')
-    if (previous && (!previous.version || !semver.gt(version, previous.version)))
-      throw new Error('Expected a newer official release')
-    if (this.officialPreviews.size >= 4) throw new Error('Too many outstanding official previews')
-    const previewId = randomUUID()
-    this.officialPreviews.set(previewId, {
-      pkg: { release: pkg.release, bytes: pkg.bytes },
-      digest: pkg.archive.digest,
-      sender,
-      base: previous?.digest,
-      expires: Date.now() + PREVIEW_TTL_MS
-    })
-    return {
-      previewId,
+  async setOfficialAccess(
+    {
       pluginId,
       version,
-      existingVersion: previous?.version ?? null,
-      digest: pkg.archive.digest,
-      capabilityDigest: pkg.release.capabilityDigest,
-      hostAccess: [...pkg.archive.manifest.extension.hostAccess]
+      digest,
+      key,
+      allowed
+    }: OfficialUpdateBase & { pluginId: string; key: string; allowed: boolean },
+    signal: AbortSignal
+  ) {
+    this.assertAcceptingChanges()
+    return this.getPluginLock(pluginId).runExclusive(async () => {
+      const row = pluginInstallationService.getById(pluginId)
+      if (
+        row?.source !== 'official' ||
+        row.version !== version ||
+        row.digest !== digest ||
+        !(await this.officialMetadata(row)).hostAccess?.includes(key)
+      )
+        throw new Error('Access is not declared by this installation')
+      signal.throwIfAborted()
+      const preferences = application.get('PreferenceService')
+      const denied = new Set(deniedAccess(pluginId))
+      if (allowed) denied.delete(key)
+      else denied.add(key)
+      const grants = { ...preferences.get('plugin.official.denied_access') }
+      if (denied.size) grants[pluginId] = [...denied]
+      else delete grants[pluginId]
+      await preferences.set('plugin.official.denied_access', grants)
+      this.installer?.discard((p) => p.release.pluginId === pluginId)
+      try {
+        if (key === 'ui.worker') await this.activation?.revalidate(row)
+      } finally {
+        this.broadcastOfficial(pluginId)
+      }
+    })
+  }
+
+  private async applyOfficialUpdate(row: InstalledPlugin) {
+    if (!this.activation) throw new Error('Official plugin trust is unavailable')
+    try {
+      const current = await this.activation.applyUpdate(row)
+      return this.broadcastStateChanged(this.installedSummary(current))
+    } catch (error) {
+      this.broadcastOfficial(row.id)
+      throw error
     }
   }
 
-  cancelOfficialInstall(previewId: string, sender: WindowId) {
-    const preview = this.officialPreviews.get(previewId)
-    if (!preview) return
-    if (preview.sender !== sender) throw new Error('Invalid preview sender')
-    this.officialPreviews.delete(previewId)
+  async retryOfficialUpdate(id: string, version: string, base: OfficialUpdateBase, signal: AbortSignal) {
+    this.assertAcceptingChanges()
+    await this.refreshOfficialCatalog()
+    return this.getPluginLock(id).runExclusive(async () => {
+      const row = pluginInstallationService.getById(id)
+      if (
+        row?.source !== 'official' ||
+        row.version !== base.version ||
+        row.digest !== base.digest ||
+        row.installState !== 'installed-enabled' ||
+        (await readPending(row))?.version !== version
+      )
+        throw new Error('Stale official update')
+      signal.throwIfAborted()
+      return this.applyOfficialUpdate(row)
+    })
   }
 
-  async confirmOfficialInstall(previewId: string, sender: WindowId, capabilityDigest: string) {
-    const preview = this.officialPreviews.get(previewId)
-    if (!preview || preview.sender !== sender || preview.pkg.release.capabilityDigest !== capabilityDigest)
-      throw new Error('Invalid official consent')
-    const { pkg } = preview
-    const { pluginId, version, sourceSha, assetUrl } = pkg.release
+  async previewOfficialInstall(
+    pluginId: string,
+    version: string,
+    sender: WindowId,
+    options?: DownloadOptions & { base?: OfficialUpdateBase }
+  ) {
+    this.assertAcceptingChanges()
+    if (!this.installer || findBuiltin(pluginId)) throw new Error('Official plugin is unavailable')
+    return this.installer.preview(pluginId, version, sender, options)
+  }
+
+  cancelOfficialInstall(previewId: string, sender: WindowId) {
+    this.installer?.cancel(previewId, sender)
+  }
+
+  async confirmOfficialInstall(
+    previewId: string,
+    sender: WindowId,
+    capabilityDigest: string,
+    acceptAdditionalAccess?: boolean,
+    signal?: AbortSignal
+  ) {
+    const installer = this.installer
+    if (!installer) throw new Error('Official plugin trust is unavailable')
+    const preview = installer.consent(previewId, sender, capabilityDigest, acceptAdditionalAccess)
+    const { pluginId } = preview.release
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (!this.officialPreviews.delete(previewId) || preview.expires <= Date.now())
-        throw new Error('Expired official preview')
-      await this.recoverUninstall(pluginId)
-      const existing = pluginInstallationService.getById(pluginId)
-      if (existing?.digest !== preview.base || findBuiltin(pluginId) || (existing && existing.source !== 'official'))
-        throw new Error('Official preview base changed')
-      if (existing) {
-        if (await readPending(existing)) throw new Error('An official update is already pending')
-      } else if (
-        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
-        !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId))
-      ) {
-        throw new Error('Plugin identity already occupied')
-      }
-      const { digest } = preview
-      const createdFile = await writePayload(pluginId, digest, pkg.bytes, existing ? 'update' : 'install')
-      let saved: InstalledPlugin
       try {
-        const payload = await readPayload(pluginId, digest)
-        saved = await this.officialClient().withVerified(pluginId, version, payload, async (verified) => {
-          this.assertAcceptingChanges()
-          if (verified.archive.digest !== digest || preview.expires <= Date.now())
-            throw new Error('Stale official preview')
-          if (existing) {
-            await writePending(pluginId, {
-              base: existing.digest,
-              candidate: digest,
-              version,
-              grant: capabilityDigest,
-              phase: 'approved'
-            })
-            return existing
-          }
-          return application.get('DbService').withWriteTx((tx) => {
-            if (pluginService.existsTx(tx, pluginId)) throw new Error('Plugin identity already occupied')
-            return pluginInstallationService.upsertTx(tx, {
-              id: pluginId,
-              version,
-              source: 'official',
-              sourceUrl: assetUrl,
-              commitSha: sourceSha,
-              digest,
-              installState: 'installed-disabled'
-            })
-          })
-        })
-      } catch (error) {
-        if (createdFile) await fs.promises.rm(createdFile, { force: true })
-        throw error
+        await this.recoverUninstall(pluginId)
+        if (
+          findBuiltin(pluginId) ||
+          (!preview.base &&
+            (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
+            !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId)))
+        )
+          throw new Error('Plugin identity already occupied')
+        const saved = await installer.commit(previewId, preview, signal)
+        if (preview.base) return await this.applyOfficialUpdate(saved)
+        return this.broadcastStateChanged(this.installedSummary(saved))
+      } finally {
+        installer.cancel(previewId, sender)
       }
-      return this.broadcastStateChanged(this.installedSummary(saved))
     })
   }
 
@@ -1232,7 +1289,8 @@ export class PluginManagerService extends BaseService {
   }
 
   async setEnabled(pluginId: string, enabled: boolean): Promise<PluginDescriptorSummary> {
-    return this.getPluginLock(pluginId).runExclusive(async () => {
+    let refreshed = false
+    const change = this.getPluginLock(pluginId).runExclusive(async () => {
       const builtin = findBuiltin(pluginId)
       if (builtin) {
         const preferences = application.get('PreferenceService')
@@ -1253,6 +1311,11 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && enabled) {
         if (!this.activation) throw new Error('Official plugin trust is unavailable')
         try {
+          const client = this.officialClient()
+          if (await client.needsCatalogRefresh()) {
+            await client.refresh()
+            refreshed = true
+          }
           const current = await this.activation.enable(existing)
           return this.broadcastStateChanged(this.installedSummary(current))
         } catch (error) {
@@ -1282,36 +1345,44 @@ export class PluginManagerService extends BaseService {
       ])
       return summary
     })
+    // Catalog refresh can revoke another plugin. Release this plugin's lock before acquiring others.
+    return change.finally(() => (refreshed ? this.revalidateOfficialPlugins() : undefined))
   }
 
-  clearCache(pluginId: string): void {
+  clearCache(pluginId: string): { readonly bootId: string; readonly cacheEpoch: number } {
     this.assertAcceptingChanges()
     const registry = application.get('PluginRegistryService')
     if (findBuiltin(pluginId)) {
-      registry.clearPluginCache(pluginId)
-      return
+      return registry.clearPluginCache(pluginId)
     }
     const existing = pluginInstallationService.getById(pluginId)
     if (!existing) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
     if (existing.source === 'official' && registry.getRuntime(pluginId).runtimeState === 'active') {
-      registry.clearPluginCache(pluginId)
-      return
+      return registry.clearPluginCache(pluginId)
     }
-    this.clearPersistedCacheEntries(pluginId)
-    registry.purgePluginCacheDirectory(pluginId)
-    registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
+    const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
+    try {
+      registry.purgePluginCacheDirectory(pluginId)
+    } finally {
+      registry.broadcastStorageCleared({ pluginId, scope: 'cache', cacheEpoch })
+    }
+    return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
   }
 
-  async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
-    await this.getPluginLock(pluginId).runExclusive(async () => {
+  async clearData(
+    pluginId: string,
+    options?: { readonly includeSecrets?: boolean }
+  ): Promise<{ readonly bootId: string; readonly cacheEpoch: number }> {
+    return await this.getPluginLock(pluginId).runExclusive(async () => {
       const registry = application.get('PluginRegistryService')
       registry.assertProtectedDataPathsReady()
       const builtin = findBuiltin(pluginId)
       if (builtin) {
+        let token!: { readonly bootId: string; readonly cacheEpoch: number }
         try {
-          await registry.clearPluginData(pluginId, options)
+          token = await registry.clearPluginData(pluginId, options)
         } finally {
           try {
             if (isBuiltinEnabled(pluginId)) await registry.activatePlugin(pluginId)
@@ -1319,7 +1390,7 @@ export class PluginManagerService extends BaseService {
             this.broadcastStateChanged(builtinSummary(builtin))
           }
         }
-        return
+        return token
       }
       const existing = pluginInstallationService.getById(pluginId)
       if (!existing) {
@@ -1328,10 +1399,11 @@ export class PluginManagerService extends BaseService {
       if (existing.source === 'official' && this.activation?.state(pluginId).runtimeState === 'active') {
         await this.activation.disable(pluginId)
         this.broadcastOfficial(pluginId)
+        let cacheEpoch!: number
         try {
           const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
-          this.clearPersistedCacheEntries(pluginId)
-          registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+          cacheEpoch = registry.clearPluginCacheStorage(pluginId)
+          registry.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
           registry.purgePluginCacheDirectory(pluginId)
           await registry.purgePluginDataDirectory(pluginId)
         } finally {
@@ -1341,14 +1413,14 @@ export class PluginManagerService extends BaseService {
             this.broadcastOfficial(pluginId)
           }
         }
-        return
+        return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
       }
       if (existing.source === 'official') await registry.retrySetupCleanup(pluginId)
       // A pending rollback may still own the only copy of the data being cleared.
       if (await this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)
       const stdioCwds = await application.get('McpRuntimeService').stopPluginStdioServers(pluginId)
 
-      this.clearPersistedCacheEntries(pluginId)
+      const cacheEpoch = registry.clearPluginCacheStorage(pluginId)
       const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
       try {
         registry.purgePluginCacheDirectory(pluginId)
@@ -1356,8 +1428,9 @@ export class PluginManagerService extends BaseService {
 
         if (stdioCwds.length > 0) await this.ensurePluginStdioWorkingDirs(pluginId, stdioCwds)
       } finally {
-        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+        registry.broadcastStorageCleared({ pluginId, scope: 'data', generation, cacheEpoch })
       }
+      return { bootId: registry.getClearToken(pluginId).bootId, cacheEpoch }
     })
   }
 
@@ -1453,14 +1526,12 @@ export class PluginManagerService extends BaseService {
 
     application.get('PluginRegistryService').assertProtectedDataPathsReady()
     if (existing.source === 'official') await this.activation?.disable(pluginId)
-    for (const [key, preview] of this.officialPreviews)
-      if (preview.pkg.release.pluginId === pluginId) this.officialPreviews.delete(key)
+    this.installer?.discard((p) => p.release.pluginId === pluginId)
     await application
       .get('McpRuntimeService')
       .removePluginServers(pluginId, () =>
         skillService.removePluginSkills(pluginId, (skills) => this.commitUninstall(pluginId, skills))
       )
-    if (existing.source === 'official') this.activation?.forgetUninstalled(pluginId)
     this.verifiedUiPackages.delete(pluginId)
     this.metadataCache.delete(pluginId)
 
@@ -1585,7 +1656,7 @@ export class PluginManagerService extends BaseService {
 
   private commitUninstall(pluginId: string, skills: readonly InstalledSkill[]): PluginMcpChanges {
     const registry = application.get('PluginRegistryService')
-    this.clearPersistedCacheEntries(pluginId)
+    registry.clearPluginCacheStorage(pluginId)
     registry.purgePluginCacheDirectory(pluginId)
     const dir = this.uninstallDir(pluginId)
     const paths = this.uninstallPaths(dir, pluginId, skills)
@@ -1739,21 +1810,48 @@ export class PluginManagerService extends BaseService {
     })
   }
 
+  private async officialMetadata(row: InstalledPlugin): Promise<ResolvedPackageMetadata> {
+    const previous = this.metadataCache.get(row.id)
+    if (previous?.digest === row.digest) return previous.metadata
+    const base = { manifestSource: 'plugin.json', skills: [], mcpServers: [], diagnostics: [] }
+    try {
+      const metadata = { ...base, ...(await readOfficialDisplay(row)) }
+      this.metadataCache.set(row.id, { digest: row.digest, metadata })
+      return metadata
+    } catch (error) {
+      logger.warn('Failed to read installed package display', { pluginId: row.id, error })
+      return { ...base, display: { displayName: row.id } }
+    }
+  }
+
   private async resolveCatalogItem(
     row: InstalledPlugin,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
-    if (row.source === 'official')
+    if (row.source === 'official') {
+      const metadata = await this.officialMetadata(row)
+      const pending = await readPending(row).catch(() => null)
+      const hostAccess = [...(metadata.hostAccess ?? [])]
+      const denied = deniedAccess(row.id).filter((key) => hostAccess.includes(key))
       return {
-        ...buildCatalogItem(row, {
-          manifestSource: 'plugin.json',
-          display: { displayName: titleCaseId(row.id) },
-          skills: [],
-          mcpServers: [],
-          diagnostics: []
-        }),
-        ...this.installedSummary(row)
+        ...buildCatalogItem(row, metadata),
+        ...this.installedSummary(row),
+        official: {
+          digest: row.digest,
+          hostAccess,
+          denied,
+          pending:
+            pending?.phase === 'approved' && pending.base === row.digest
+              ? {
+                  version: pending.version,
+                  timing: (await this.official?.needsCatalogRefresh().catch(() => true))
+                    ? 'expired'
+                    : (this.activation?.timing(row, pending.version, pending.candidate) ?? 'restart')
+                }
+              : undefined
+        }
       }
+    }
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
       return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
@@ -1928,7 +2026,7 @@ export class PluginManagerService extends BaseService {
 
   private async expirePendingPreviews(): Promise<void> {
     const now = Date.now()
-    for (const [id, entry] of this.officialPreviews) if (entry.expires <= now) this.officialPreviews.delete(id)
+    this.installer?.discard((p) => p.expires <= now)
     for (const [previewId, entry] of this.pendingPreviews.entries()) {
       if (now - entry.createdAt > PREVIEW_TTL_MS) {
         this.pendingPreviews.delete(previewId)
@@ -1947,16 +2045,9 @@ export class PluginManagerService extends BaseService {
     }
   }
 
-  private clearPersistedCacheEntries(pluginId: string): void {
-    const cacheService = application.get('CacheService')
-    const all = { ...cacheService.getPersist('plugin.persist_cache') }
-    if (!(pluginId in all)) return
-    delete all[pluginId]
-    cacheService.setPersist('plugin.persist_cache', all)
-  }
-
   private broadcastStateChanged(summary: PluginDescriptorSummary): PluginDescriptorSummary {
-    const update = { ...summary, revision: ++this.catalogRevision }
+    const cacheEpoch = summary.cacheEpoch ?? application.get('PluginRegistryService').getPluginCacheEpoch(summary.id)
+    const update = { ...summary, cacheEpoch, revision: ++this.catalogRevision }
     application.get('IpcApiService').broadcast('plugin.state_changed', update)
     return update
   }

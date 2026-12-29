@@ -81,9 +81,13 @@ export function resolveEffectiveEndpoint(
   return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
-export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
-  const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  if (model.endpointTypes?.includes(endpointType)) {
+/** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
+export function resolveModalityEndpoint(
+  provider: Provider,
+  model: Model,
+  endpointType?: EndpointType
+): ResolvedEndpoint {
+  if (endpointType && model.endpointTypes?.includes(endpointType)) {
     return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
   }
   return resolveEffectiveEndpoint(provider, model)

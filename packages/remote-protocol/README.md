@@ -20,6 +20,13 @@ parts calculate their own length. Producers read `part.append` offsets through t
 not inherit the streaming snapshot's cache. Older snapshots remain independently usable
 for atomic recovery; their weakly held cache entries disappear with those objects.
 
+## Protocol evolution and connection.hello flags
+
+- Do not add per-feature flat `connection.hello.*Version` or boolean capability flags for purely additive RPC methods, optional response fields, or opt-in subscriptions.
+- Clients render additive response metadata from field presence and degrade missing new methods via JSON-RPC `METHOD_NOT_FOUND`.
+- Reserve `connection.hello` version flags strictly for wire-level framing or existing-channel semantic changes that must be known before the first domain call (such as binary upload framing or server-pushed interaction payloads).
+- If broad upfront capability discovery is ever needed, introduce one consolidated mechanism rather than more per-slice `*Version` keys.
+
 ## Connection addresses
 
 `connection.hello.connectionEndpointsVersion: 1` advertises `connection.endpoints`.
@@ -244,3 +251,95 @@ They must never replace expired upload references inside an already submitted co
 
 Uploaded file history uses a revision-bound content reference, never a desktop filesystem path.
 Content pages are read under the current Agent grant and checked against the complete digest.
+
+## Session lifecycle and organization
+
+Remote Session lifecycle and organization methods reuse the existing Agent grant without adding
+a new `connection.hello` capability flag: `agent.sessions.update`, `agent.sessions.delete`,
+`agent.sessions.restore`, and `agent.sessions.setWorkspace`, together with `search` and
+`inTrash` filters on `agent.sessions.list` and additive `sessionSchema` metadata.
+
+`sessionSchema` adds optional `pinned`, `completedAt` (ISO timestamp or `null`), `linkedSource`
+(`'scheduled' | 'channel'`), `lastActivityAt`, and `deletedAt` (present only for trashed
+sessions). Because `sessionSchema` uses `.looseObject()`, older v1 peers ignore additive
+metadata in lists, checkpoints, and `session.updated` events. Clients rely on additive field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts that do not implement the new methods.
+
+- `agent.sessions.update` is a direct idempotent RPC taking `sessionId` and at least one of
+  `title` (Unicode text, at most 255 UTF-16 units), `pinned`, or `completed`, returning
+  `{ session }`. Pin-only and completion-only updates preserve `updatedAt`; title edits mark the
+  name as manually edited. Missing, trashed, background, and orphan sessions return `NOT_FOUND`.
+- `agent.sessions.setWorkspace` is a direct idempotent RPC taking `sessionId` and explicit
+  `workspace` (`{ kind: 'system' }` or `{ kind: 'registered', id }`), returning `{ session }`.
+  Workspace switching is allowed only on empty sessions; non-empty sessions return `CONFLICT`,
+  unknown or spoofed workspaces return `NOT_FOUND`, and paused lifecycle writes return
+  `TARGET_UNAVAILABLE`.
+- `agent.sessions.delete` and `agent.sessions.restore` are durable `commandId`-backed commands
+  taking `{ commandId, sessionId }` and returning `CommandReceipt`. Retrying a `commandId` with
+  a different `sessionId` returns `IDEMPOTENCY_CONFLICT`. `agent.sessions.delete` performs
+  Recycle Bin soft-delete only (permanent purge remains Desktop-only) and returns `deletedAt` in
+  its applied receipt; busy sessions reject with `CONFLICT`, paused lifecycle writes reject with
+  `TARGET_UNAVAILABLE`, and missing, trashed, background, or orphan sessions reject with
+  `NOT_FOUND`. `agent.sessions.restore` restores a trashed conversation whose owning Agent is
+  active and rejects active, missing, background, orphan, or archived-Agent sessions with
+  `NOT_FOUND`.
+- Deleting a session evicts its active remote journal and sends
+  `agent.subscriptions.resetRequired` with reason `RESET_REQUIRED` to active subscribers.
+  Subsequent subscribes fail with `NOT_FOUND` until restore, after which subscribing begins a
+  fresh `streamEpoch`.
+- `agent.sessions.list` accepts optional `search` (Unicode text, at most 256 UTF-16 units,
+  matching session name and description) and `inTrash` (boolean). Combining `inTrash: true` with
+  `taskId` returns an empty page. Orphan (missing-Agent) and background sessions remain excluded.
+
+## Agent details and runtime controls
+
+The Agent export defines six direct, idempotent RPCs under the existing Agent grant
+(`packages/remote-protocol/src/agent/controls.ts`): `agent.agents.get`,
+`agent.agents.updateControls`, `agent.sessions.setModel`, `agent.sessions.setEffort`,
+`agent.sessions.setConfigOption`, and `agent.sessions.prepareControls`. No new
+`connection.hello` capability flag is added; clients rely on additive response field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts. These methods are desired-state
+queries/mutations without `commandId` receipts so routine control changes do not consume
+the per-device command receipt budget.
+
+Catalog and session snapshots gain optional backward-compatible fields:
+- `agent.agents.list` items may include `agentType`, `presetId`, `modelDefaultKind`
+  (`explicit`, `native-default`, `unconfigured`), and `permissionMode`.
+- `agent.models.list` (`modelOptionSchema`) may include `source` (`cherry`, `local-native`),
+  `iconModelId`, `providerIconHint`, `effort` (`controlId`, `options`, `defaultValue`),
+  `serviceTier` (`default`, `options`), and `capabilities`.
+- `agent.sessions.create` accepts optional `effort: { controlId?, value, modelId? }`.
+- `sessionSchema.controls` carries the active `model`, `modelOverride`, `modelSelection`,
+  `permissionMode`, `reasoningEffort`, `serviceTier`, `localState`, `effort`, and bounded
+  `configOptions` (up to 16 options, up to 32 choices each, with `configOptionsTruncated`).
+  `agent.sessions.list` omits `controls` to stay within page budgets; `agent.sessions.get`,
+  checkpoints, and `session.updated` include `controls` compacted to at most 6 KiB UTF-8 so
+  event batches stay within 16 KiB. Control-only updates do not bump `historyRevision`.
+
+### Risk confirmation, redaction, and compatibility
+
+- **Runtime parity & validation**: `agent.sessions.prepareControls` warms ACP sessions and returns the
+  current `{ session }` immediately for built-in (`claude-code`, `pi-durable`) and non-ACP Local
+  (`claude`, `codex`, `cursor`) sessions without bumping `historyRevision`. `agent.sessions.setEffort`
+  routes built-in sessions to agent `reasoning_effort` (`controlId: 'reasoning_effort'`), connected
+  and cached ACP sessions to `setLocalThoughtLevel`, and idle non-ACP Local sessions to validated
+  session overrides. `agent.agents.updateControls` rejects `model: null` on built-in agents with
+  `CONFLICT` (built-in sessions may still pass `model: null` to `agent.sessions.setModel` to inherit
+  the agent default).
+- **Risk confirmation**: Enabling full-access permission mode (`bypassPermissions`) via
+  `agent.agents.updateControls` requires `confirmedFullAccess: true`. Applying a risky choice
+  (`requiresConfirmation: true`) or matching a boolean `confirmationValue` via
+  `agent.sessions.setConfigOption` requires `confirmedRisk: true`. Missing confirmation returns
+  `CONFLICT` with `{ confirmationRequired: true }`. Busy sessions reject control writes with
+  `CONFLICT`; async handlers recheck the Agent grant after awaits.
+- **Secret and path redaction**: `agentDetailSchema` exposes only allowlisted metadata.
+  `agentLocalRuntimeSummarySchema` carries `enabled`, `protocol`, `presetId`, `presetName`,
+  `supportsGatewayModels`, and `supportsSessionRestoreCheck`—never environment variables, CLI
+  arguments, executable overrides, account credentials, or host filesystem paths. `instructions`
+  are bounded to `AGENT_INSTRUCTIONS_MAX_BYTES` (16 KiB UTF-8, setting `instructionsTruncated`
+  when trimmed), and `mcps`, `skills`, and `knowledgeBases` each cap at 200 `{ id, name, enabled }`
+  entries.
+- **v1 backward compatibility**: All new catalog, model, and session fields are optional inside
+  `.looseObject()` schemas. Older hosts without these methods return JSON-RPC `METHOD_NOT_FOUND`
+  and omit the additive fields, while clients retain existing Agent list, model selection,
+  session creation, and event/checkpoint recovery behavior.
