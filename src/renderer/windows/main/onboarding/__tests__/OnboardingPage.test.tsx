@@ -1008,6 +1008,121 @@ describe('OnboardingPage', () => {
     )
   })
 
+  it.each([
+    ['uses the catalog default', [], 'free-model'],
+    ['skips an exhausted catalog default', ['free-model'], 'first-model']
+  ])('%s for the built-in Agents after Cherry Cloud sign-in', async (_name, exhausted, expected) => {
+    const cloudId = (id: string) => `${CHERRY_CLOUD_PROVIDER_ID}::${id}`
+    const agentIds = ['first-model', 'free-model'].map(cloudId)
+    cloudMocks.appEdition = 'cn'
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
+      if (route === 'cherry_cloud.models.sync') {
+        return {
+          entitledModelIds: agentIds,
+          freeModelIds: [cloudId('free-model')],
+          defaultModelId: cloudId('free-model'),
+          availableModelIds: { agent: agentIds, general: agentIds },
+          quotaExhaustedModelIds: exhausted.map(cloudId)
+        }
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    dataApiMocks.get.mockImplementation(async (path: string) => {
+      if (path === '/agents') {
+        return { items: [{ id: 'agent-1', model: null, configuration: { builtin_role: 'assistant' } }], total: 1 }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    renderAssignedCherryAI()
+
+    await waitFor(() => expect(cloudMocks.statusListener).toBeDefined())
+    act(() => cloudMocks.statusListener?.({ phase: 'signed-in', accountId: 'account-1', displayName: 'Alice' }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
+    )
+    expect(dataApiMocks.patch.mock.calls).toEqual([['/agents/agent-1', { body: { model: cloudId(expected) } }]])
+  })
+
+  it('moves a built-in Agent off the exhausted default that sign-in adoption assigned', async () => {
+    const cloudId = (id: string) => `${CHERRY_CLOUD_PROVIDER_ID}::${id}`
+    const agentIds = ['first-model', 'free-model'].map(cloudId)
+    cloudMocks.appEdition = 'cn'
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
+      if (route === 'cherry_cloud.models.sync') {
+        return {
+          entitledModelIds: agentIds,
+          freeModelIds: [cloudId('free-model')],
+          defaultModelId: cloudId('free-model'),
+          availableModelIds: { agent: agentIds, general: agentIds },
+          quotaExhaustedModelIds: [cloudId('free-model')]
+        }
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    // Sign-in adoption reached the Agent before onboarding read it.
+    dataApiMocks.get.mockImplementation(async (path: string) => {
+      if (path === '/agents') {
+        return {
+          items: [{ id: 'agent-1', model: cloudId('free-model'), configuration: { builtin_role: 'assistant' } }],
+          total: 1
+        }
+      }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    renderAssignedCherryAI()
+
+    await waitFor(() => expect(cloudMocks.statusListener).toBeDefined())
+    act(() => cloudMocks.statusListener?.({ phase: 'signed-in', accountId: 'account-1', displayName: 'Alice' }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
+    )
+    expect(dataApiMocks.patch.mock.calls).toEqual([['/agents/agent-1', { body: { model: cloudId('first-model') } }]])
+  })
+
+  it('gives the seeded assistant the provider model chosen after Cherry Cloud has no Agent model', async () => {
+    const user = userEvent.setup()
+    const cloudDefault = `${CHERRY_CLOUD_PROVIDER_ID}::free-model`
+    cloudMocks.appEdition = 'cn'
+    const fallback = cloudMocks.ipcRequest.getMockImplementation()!
+    cloudMocks.ipcRequest.mockImplementation(async (route: string, ...args: unknown[]) => {
+      if (route === 'cherry_cloud.models.sync') {
+        return {
+          entitledModelIds: [cloudDefault],
+          freeModelIds: [cloudDefault],
+          defaultModelId: cloudDefault,
+          availableModelIds: { agent: [], general: [cloudDefault] },
+          quotaExhaustedModelIds: []
+        }
+      }
+      return fallback(route, ...args)
+    })
+    // Sign-in adoption already moved the seeded assistant to the Cloud default.
+    dataApiMocks.get.mockImplementation(async (path: string) => {
+      if (path === '/assistants') return { items: [{ id: 'assistant-1', modelId: cloudDefault }], total: 1 }
+      if (path === '/agents') return { items: [], total: 0 }
+      throw new Error(`Unexpected path: ${path}`)
+    })
+    renderAssignedCherryAI()
+
+    await waitFor(() => expect(cloudMocks.statusListener).toBeDefined())
+    act(() => cloudMocks.statusListener?.({ phase: 'signed-in', accountId: 'account-1', displayName: 'Alice' }))
+    expect(await screen.findByText('onboarding.cloud.no_available_models')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
+    await screen.findByTestId('provider-settings')
+    await user.click(screen.getByRole('button', { name: 'onboarding.provider_setup.next' }))
+    await screen.findByTestId('model-settings')
+    await user.click(screen.getByRole('button', { name: /onboarding\.select_model\.start/ }))
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('completed')
+    )
+    expect(dataApiMocks.patch.mock.calls).toEqual([['/assistants/assistant-1', { body: { modelId: 'default-model' } }]])
+  })
+
   it('opens provider setup after the warning even when an ordinary chat model is available', async () => {
     const user = userEvent.setup()
     cloudMocks.appEdition = 'cn'

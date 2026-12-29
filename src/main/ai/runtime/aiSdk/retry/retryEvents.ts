@@ -16,6 +16,7 @@ export function createModelRetryEvents(
 ) {
   let active = false
   let settled = false
+  const reportedAttempts = new WeakSet<object>()
 
   function settle() {
     if (settled) return
@@ -35,9 +36,16 @@ export function createModelRetryEvents(
         statusCode: APICallError.isInstance(error) ? error.statusCode : undefined
       })
     },
-    report(context: RetryContext<LanguageModelV3>, credentialModelId?: string) {
+    report(
+      context: RetryContext<LanguageModelV3>,
+      credentialModelId?: string,
+      timing?: { retryFrom: number; retryAt: number }
+    ) {
       if (settled || signal?.aborted) return
       const { current, attempts } = context
+      const trigger = attempts.at(-1)
+      if (trigger && reportedAttempts.has(trigger)) return
+      if (trigger) reportedAttempts.add(trigger)
       const error = isErrorAttempt(current) ? current.error : undefined
       let reason = isErrorAttempt(current) ? 'unknown' : 'result rejected'
       if (APICallError.isInstance(error) && error.statusCode !== undefined) {
@@ -45,12 +53,13 @@ export function createModelRetryEvents(
       } else if (error instanceof Error) {
         reason = `${error.name}: ${error.message}`
       }
-      const event = {
+      const event: RetryPartData = {
         state: 'retrying',
         modelId: credentialModelId ?? current.model.modelId,
         attempt: attempts.length + 1,
-        reason
-      } as const
+        reason,
+        ...(timing && { retryFrom: timing.retryFrom, retryAt: timing.retryAt })
+      }
       const failed = attempts.at(-1)?.model
       if (credentialModelId !== undefined) {
         logger.info('retrying model call with next API key', { ...diagnosticContext, ...event })
