@@ -22,6 +22,7 @@ import {
   type IdleShellWakeupClaim,
   type ShellClaimToken,
   type ShellCompletionItem,
+  type ShellCompletionTaskMeta,
   type ShellWakeupDeliveryState,
   type ShellWakeupFilter,
   type ShellWakeupLaunchBinding,
@@ -72,10 +73,24 @@ interface Execution {
   state?: TerminalResourceState
   toolCallId?: string
   command?: string
+  cwd?: string
+  startedAt?: number
+  completedAt?: number
+  outputTail?: string
 }
 interface Conversation {
   executions: Map<TerminalResourceId, Execution>
   wakeupOwners: Map<string, ShellWakeupOwnerState>
+}
+
+function taskMeta(execution: Execution): ShellCompletionTaskMeta {
+  return {
+    command: execution.command,
+    cwd: execution.cwd,
+    startedAt: execution.startedAt,
+    completedAt: execution.completedAt,
+    outputTail: execution.outputTail
+  }
 }
 @Injectable('AgentTaskNotificationService')
 @ServicePhase(Phase.WhenReady)
@@ -112,7 +127,7 @@ export class AgentTaskNotificationService extends BaseService {
     id: TerminalResourceId,
     toolCallId: string | undefined,
     wakeupBinding?: ShellWakeupLaunchBinding,
-    command?: string
+    launch?: { command?: string; cwd?: string }
   ) {
     let conversation = this.conversations.get(sessionId)
     if (!conversation) {
@@ -141,7 +156,14 @@ export class AgentTaskNotificationService extends BaseService {
       }
     }
 
-    conversation.executions.set(id, { id, toolCallId, wakeup, ...(command ? { command } : {}) })
+    conversation.executions.set(id, {
+      id,
+      toolCallId,
+      wakeup,
+      startedAt: Date.now(),
+      ...(launch?.command ? { command: launch.command } : {}),
+      ...(launch?.cwd ? { cwd: launch.cwd } : {})
+    })
   }
 
   publishShellReceipt(ref: TerminalResourceRef): void {
@@ -164,6 +186,10 @@ export class AgentTaskNotificationService extends BaseService {
       return
     }
     if (!isShellStateFinal(state)) return
+    if (execution.completedAt === undefined) {
+      execution.completedAt = Date.now()
+      execution.outputTail = this.readOutputTail(state)
+    }
     if (wakeup && !isTerminalShellWakeupState(wakeup.state)) {
       if (!isQualifyingShellWakeupOutcome(state)) {
         this.cancelSingleExecutionWakeup(conversation, execution)
@@ -173,6 +199,30 @@ export class AgentTaskNotificationService extends BaseService {
         wakeup.completedAt = Date.now()
         this.shellCompletions.fire(wakeup.owner)
       }
+    }
+  }
+
+  /** The last lines a finished task printed, ANSI-stripped and bounded, for the divider summary. */
+  private readOutputTail(state: TerminalResourceState): string | undefined {
+    try {
+      const terminal = application.get('TerminalService')
+      const ref = { host: state.host, id: state.id }
+      const from = Math.max(0, state.outputCursor - 64 * 1024)
+      const raw = terminal
+        .readText(ref, from, 64 * 1024)
+        .output
+        // strip ANSI escape sequences
+        .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+        .replace(/\r/g, '')
+      const lines = raw
+        .split('\n')
+        .map((line) => line.replace(/\s+$/, ''))
+        .filter((line) => line.trim().length > 0)
+      if (!lines.length) return undefined
+      const tail = lines.slice(-40).join('\n')
+      return tail.length > 4000 ? tail.slice(-4000) : tail
+    } catch {
+      return undefined
     }
   }
 
@@ -242,21 +292,21 @@ export class AgentTaskNotificationService extends BaseService {
           wakeup.ownerGeneration = ownerState.generation
           execution.completion = 'claimed'
           execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, execution.command))
+          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, taskMeta(execution)))
           continue
         }
         // Wake-cancelled or exhausted tasks still preserve ordinary same-thread passive reporting unless discarded.
         if ((wakeup.state === 'cancelled' || wakeup.state === 'exhausted') && execution.completion === 'pending') {
           execution.completion = 'claimed'
           execution.passiveClaimNonce = nonce
-          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, execution.command))
+          tasks.push(toShellCompletionItem(state, wakeup.toolCallId, taskMeta(execution)))
         }
         continue
       }
       if (execution.completion === 'pending') {
         execution.completion = 'claimed'
         execution.passiveClaimNonce = nonce
-        tasks.push(toShellCompletionItem(state, execution.toolCallId, execution.command))
+        tasks.push(toShellCompletionItem(state, execution.toolCallId, taskMeta(execution)))
       }
     }
 
@@ -337,7 +387,7 @@ export class AgentTaskNotificationService extends BaseService {
       for (const execId of inFlight.executionIds) {
         const exec = conversation.executions.get(execId)
         if (exec?.state && exec.wakeup?.state === 'idle_continuation') {
-          tasks.push(toShellCompletionItem(exec.state, exec.wakeup.toolCallId, exec.command))
+          tasks.push(toShellCompletionItem(exec.state, exec.wakeup.toolCallId, taskMeta(exec)))
         }
       }
       claims.push({
@@ -402,7 +452,7 @@ export class AgentTaskNotificationService extends BaseService {
           wakeup.attempts = attempt
           wakeup.tokenNonce = nonce
           wakeup.ownerGeneration = ownerState.generation
-          tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, execution.command))
+          tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, taskMeta(execution)))
         }
         ownerState.inFlight = {
           route: 'idle',
@@ -463,7 +513,7 @@ export class AgentTaskNotificationService extends BaseService {
       wakeup.tokenNonce = nonce
       wakeup.ownerGeneration = ownerState.generation
       executionIds.push(execution.id)
-      tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, execution.command))
+      tasks.push(toShellCompletionItem(execution.state!, wakeup.toolCallId, taskMeta(execution)))
     }
     ownerState.inFlight = {
       route: 'idle',
@@ -801,7 +851,7 @@ export class AgentTaskNotificationService extends BaseService {
       if (execution.completion !== 'pending' || !state || state.context.contextId !== thread) continue
       if (state.cleanup !== 'confirmed' && state.cleanup !== 'unconfirmed') continue
       updates.push(
-        toShellCompletionItem(state, execution.wakeup?.toolCallId ?? execution.toolCallId, execution.command)
+        toShellCompletionItem(state, execution.wakeup?.toolCallId ?? execution.toolCallId, taskMeta(execution))
       )
     }
     return updates

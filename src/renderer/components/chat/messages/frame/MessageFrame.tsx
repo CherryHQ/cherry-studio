@@ -481,8 +481,22 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
   )
 }
 
+const SIGNAL_NAMES: Record<number, string> = {
+  1: 'SIGHUP',
+  2: 'SIGINT',
+  3: 'SIGQUIT',
+  6: 'SIGABRT',
+  9: 'SIGKILL',
+  13: 'SIGPIPE',
+  15: 'SIGTERM'
+}
+
+function signalLabel(signal: number): string {
+  return SIGNAL_NAMES[signal] ?? String(signal)
+}
+
 /** Turns a task's exit code or stop reason into a short outcome phrase for the divider's detail list. */
-function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: number } | undefined {
+function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: number; signal?: string } | undefined {
   if (task.processKind === 'lost') return { key: 'agent.background_work.process_lost' }
   if (task.processKind) return undefined
   if (task.stopReason === 'deadline') return { key: 'agent.background_work.timed_out' }
@@ -491,7 +505,30 @@ function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: 
     return task.exitCode === 0
       ? { key: 'agent.background_work.exit_success', code: 0 }
       : { key: 'agent.background_work.exit_failure', code: task.exitCode }
+  if (typeof task.signal === 'number' && task.signal > 0)
+    return { key: 'agent.background_work.signaled', signal: signalLabel(task.signal) }
   return undefined
+}
+
+function formatTaskDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
+function formatTaskClock(ts: number): string {
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** Shortens an absolute path to its last two segments, keeping the platform's separator. */
+function shortTaskPath(path: string): string {
+  const sep = path.includes('\\') ? '\\' : '/'
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  if (parts.length <= 2) return path
+  return `…${sep}${parts.slice(-2).join(sep)}`
 }
 
 /**
@@ -500,8 +537,22 @@ function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: 
  */
 const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) => {
   const { t } = useTranslation()
+  const [copiedTask, setCopiedTask] = useState<string | null>(null)
   const tasks = message.turnOrigin?.kind === 'background-work' ? message.turnOrigin.tasks : undefined
-  const label = t('agent.session_turn_origin.background_work')
+  const label =
+    tasks && tasks.length > 1
+      ? t('agent.session_turn_origin.background_work_many', { count: tasks.length })
+      : t('agent.session_turn_origin.background_work')
+  const copyTask = (task: BackgroundWorkTask) => {
+    if (!task.command) return
+    void navigator.clipboard
+      .writeText(task.command)
+      .then(() => {
+        setCopiedTask(task.executionId)
+        window.setTimeout(() => setCopiedTask((current) => (current === task.executionId ? null : current)), 1500)
+      })
+      .catch(() => {})
+  }
   const rule = <div aria-hidden="true" className="h-0 min-w-6 flex-1 border-t border-dashed border-border-subtle" />
   if (!tasks?.length)
     return (
@@ -532,24 +583,59 @@ const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) =>
         {rule}
       </div>
       <MessageDisclosure.Content className="mx-auto mb-2 w-full max-w-[min(48rem,100%)] rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-5">
-        <ul className="space-y-1.5">
+        <ul className="space-y-3">
           {tasks.map((task) => {
             const outcome = backgroundTaskOutcome(task)
+            const outcomeValues = outcome
+              ? {
+                  ...(outcome.code !== undefined ? { code: outcome.code } : {}),
+                  ...(outcome.signal !== undefined ? { signal: outcome.signal } : {})
+                }
+              : undefined
             const headline = task.command ?? task.executionId
+            const meta = [
+              task.durationMs !== undefined ? formatTaskDuration(task.durationMs) : undefined,
+              task.completedAt !== undefined ? formatTaskClock(task.completedAt) : undefined
+            ].filter((value): value is string => Boolean(value))
             return (
-              <li key={task.executionId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <code
-                  className="min-w-0 max-w-full truncate font-mono text-xs text-foreground"
-                  title={task.command ? `${task.command} (${task.executionId})` : task.executionId}>
-                  {headline}
-                </code>
-                {outcome && (
-                  <span className="text-xs text-muted-foreground">
-                    {t(outcome.key, outcome.code !== undefined ? { code: outcome.code } : undefined)}
-                  </span>
+              <li key={task.executionId} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <code
+                    className="min-w-0 max-w-full truncate font-mono text-xs text-foreground"
+                    title={task.command ? `${task.command} (${task.executionId})` : task.executionId}>
+                    {headline}
+                  </code>
+                  {outcome && (
+                    <span className="text-xs text-muted-foreground">
+                      {t(outcome.key, outcomeValues && Object.keys(outcomeValues).length ? outcomeValues : undefined)}
+                    </span>
+                  )}
+                  {task.command && (
+                    <button
+                      type="button"
+                      className="ml-auto shrink-0 cursor-pointer text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                      onClick={() => copyTask(task)}>
+                      {copiedTask === task.executionId ? t('common.copied') : t('common.copy')}
+                    </button>
+                  )}
+                </div>
+                {(meta.length > 0 || task.cwd || task.cleanup === 'confirmed') && (
+                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                    {meta.length > 0 && <span>{meta.join(' · ')}</span>}
+                    {task.cwd && (
+                      <span className="min-w-0 truncate" title={task.cwd}>
+                        {shortTaskPath(task.cwd)}
+                      </span>
+                    )}
+                    {task.cleanup === 'confirmed' && (
+                      <span title={t('agent.background_work.cleaned_hint')}>{t('agent.background_work.cleaned')}</span>
+                    )}
+                  </div>
                 )}
-                {task.cleanup === 'confirmed' && (
-                  <span className="text-xs text-muted-foreground">{t('agent.background_work.cleaned')}</span>
+                {task.outputTail && (
+                  <pre className="max-h-32 overflow-auto rounded-md bg-background/60 px-2 py-1 font-mono text-[11px] leading-4 text-muted-foreground">
+                    {task.outputTail}
+                  </pre>
                 )}
               </li>
             )

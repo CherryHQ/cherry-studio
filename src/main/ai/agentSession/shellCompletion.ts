@@ -31,11 +31,22 @@ export type ShellWakeupDeliveryState =
   | 'retry_pending'
   | 'exhausted'
 
-export interface ShellCompletionItem {
-  readonly executionId: TerminalResourceId
-  readonly toolCallId?: string
+/** What the launch and completion paths know about a task beyond its terminal state. */
+export interface ShellCompletionTaskMeta {
   /** Raw command line the task ran, as recorded at launch (the transcript may only hold a codemode wrapper). */
   readonly command?: string
+  /** Working directory the command ran in. */
+  readonly cwd?: string
+  /** Unix epoch milliseconds: launched at / process settled at. */
+  readonly startedAt?: number
+  readonly completedAt?: number
+  /** Last lines of the task output, bounded. */
+  readonly outputTail?: string
+}
+
+export interface ShellCompletionItem extends ShellCompletionTaskMeta {
+  readonly executionId: TerminalResourceId
+  readonly toolCallId?: string
   readonly outputCursor: number
   readonly stopReason?: TerminalStopReason
   readonly cleanup: TerminalCleanup
@@ -100,12 +111,16 @@ export function isQualifyingShellWakeupOutcome(state: TerminalResourceState): bo
 export function toShellCompletionItem(
   state: TerminalResourceState,
   toolCallId?: string,
-  command?: string
+  meta?: ShellCompletionTaskMeta
 ): ShellCompletionItem {
   return {
     executionId: state.id,
     ...(toolCallId ? { toolCallId } : {}),
-    ...(command ? { command } : {}),
+    ...(meta?.command ? { command: meta.command } : {}),
+    ...(meta?.cwd ? { cwd: meta.cwd } : {}),
+    ...(meta?.startedAt !== undefined ? { startedAt: meta.startedAt } : {}),
+    ...(meta?.completedAt !== undefined ? { completedAt: meta.completedAt } : {}),
+    ...(meta?.outputTail ? { outputTail: meta.outputTail } : {}),
     outputCursor: state.outputCursor,
     stopReason: state.stopReason,
     cleanup: state.cleanup,

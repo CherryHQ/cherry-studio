@@ -74,16 +74,29 @@ describe('toShellCompletionItem', () => {
       cleanup: 'confirmed',
       process: { kind: 'exited', exitCode: 0, signal: null }
     } as never
-    expect(toShellCompletionItem(state, 'call-1', 'echo hi')).toEqual({
+    const meta = {
+      command: 'echo hi',
+      cwd: 'C:/work/demo',
+      startedAt: 1000,
+      completedAt: 2500,
+      outputTail: 'hi'
+    }
+    expect(toShellCompletionItem(state, 'call-1', meta)).toEqual({
       executionId: 'exec-1',
       toolCallId: 'call-1',
       command: 'echo hi',
+      cwd: 'C:/work/demo',
+      startedAt: 1000,
+      completedAt: 2500,
+      outputTail: 'hi',
       outputCursor: 3,
       stopReason: 'root_exited',
       cleanup: 'confirmed',
       process: { kind: 'exited', exitCode: 0, signal: null }
     })
     expect(toShellCompletionItem(state, 'call-1').command).toBeUndefined()
-    expect('command' in toShellCompletionItem(state, 'call-1', '')).toBe(false)
+    expect(toShellCompletionItem(state, 'call-1', {}).command).toBeUndefined()
+    expect('command' in toShellCompletionItem(state, 'call-1', {})).toBe(false)
+    expect('startedAt' in toShellCompletionItem(state, 'call-1', { startedAt: 0 })).toBe(true)
   })
 })

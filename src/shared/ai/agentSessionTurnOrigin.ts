@@ -11,6 +11,15 @@ export const BackgroundWorkTaskSchema = z.strictObject({
   toolCallId: z.string().optional(),
   /** One-line bounded command the task ran, as the divider shows it to the user. */
   command: z.string().optional(),
+  /** Directory the command ran in. */
+  cwd: z.string().optional(),
+  /** Unix epoch milliseconds: when the task was launched / when its process settled. */
+  startedAt: z.number().optional(),
+  completedAt: z.number().optional(),
+  /** How long the task ran (completedAt - startedAt). */
+  durationMs: z.number().optional(),
+  /** Last lines of the task output, bounded, for the divider's summary. */
+  outputTail: z.string().optional(),
   exitCode: z.number().nullable().optional(),
   signal: z.number().nullable().optional(),
   stopReason: z.string().optional(),

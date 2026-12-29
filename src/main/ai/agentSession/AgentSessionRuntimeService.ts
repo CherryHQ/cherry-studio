@@ -7562,10 +7562,19 @@ function backgroundWorkTask(task: ShellCompletionItem, command?: string): Backgr
   // The transcript lookup misses codemode-wrapped calls (the recorded part is the wrapper), so the
   // command recorded at launch is the fallback.
   const text = command ?? (task.command ? summarizeShellCommand(task.command) : undefined)
+  const durationMs =
+    task.startedAt !== undefined && task.completedAt !== undefined
+      ? Math.max(0, task.completedAt - task.startedAt)
+      : undefined
   return {
     executionId: task.executionId,
     ...(task.toolCallId ? { toolCallId: task.toolCallId } : {}),
     ...(text ? { command: text } : {}),
+    ...(task.cwd ? { cwd: task.cwd } : {}),
+    ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
+    ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(task.outputTail ? { outputTail: task.outputTail } : {}),
     ...(process.kind === 'exited'
       ? { exitCode: process.exitCode, ...(process.signal !== null ? { signal: process.signal } : {}) }
       : { processKind: process.kind }),

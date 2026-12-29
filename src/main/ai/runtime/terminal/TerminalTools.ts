@@ -220,7 +220,7 @@ export class TerminalTools {
           id,
           call.toolCallId ?? call.id,
           shell === 'bash' ? options.wakeup : undefined,
-          options.command
+          { command: options.command, cwd: options.cwd }
         ),
       onOutput: options.onData,
       launch: {
