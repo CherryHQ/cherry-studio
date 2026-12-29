@@ -246,8 +246,9 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
   }
 }
 
+const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
+
 export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) {
-  const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
   const normalizedFind = normalizeWhitespace(find)
 
   const lines = content.split('\n')
@@ -484,21 +485,26 @@ export function replaceWithFuzzyMatch(
       if (search === '' || search === match) continue
       const index = content.indexOf(search)
       if (index === -1) continue
-      if (replaceAll) {
-        // split/join keeps newString literal. String.prototype.replaceAll
-        // expands `$`-patterns ($&, $', $`, $$) in its replacement argument, so
-        // a replacement that legitimately contains one would be rewritten to
-        // the matched or surrounding text instead of being written verbatim.
-        return content.split(search).join(newString)
-      }
-      if (match !== undefined || index !== content.lastIndexOf(search)) {
+      if (!replaceAll && (match !== undefined || index !== content.lastIndexOf(search))) {
         throw new Error(
           'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
         )
       }
       match = search
+      if (replaceAll) break
     }
-    if (match !== undefined) return content.replace(match, () => newString)
+    if (match === undefined) continue
+
+    // Matching boundary lines alone can hide edits made since the caller read the file.
+    if (
+      (replacer === BlockAnchorReplacer || replacer === ContextAwareReplacer) &&
+      normalizeWhitespace(match) !== normalizeWhitespace(oldString)
+    ) {
+      continue
+    }
+
+    // Both paths must write replacement text such as `$&` literally.
+    return replaceAll ? content.split(match).join(newString) : content.replace(match, () => newString)
   }
 
   throw new Error('old_string not found in content')
