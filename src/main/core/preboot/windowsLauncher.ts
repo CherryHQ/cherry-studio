@@ -7,6 +7,7 @@ import { isPortable, isWin } from '@main/core/platform'
 
 export const ENV_CHERRY_LAUNCHER_EXE = 'CHERRY_LAUNCHER_EXE'
 export const ENV_CHERRY_INSTALL_DIR = 'CHERRY_INSTALL_DIR'
+export const ENV_CHERRY_STATE_FILE = 'CHERRY_WIN_STATE_FILE'
 export const STATE_FILE_NAME = 'state.json'
 export const VERSIONS_DIR_NAME = 'versions'
 export const UPDATER_EXE_NAME = 'updater.exe'
@@ -64,8 +65,19 @@ export function resolveWindowsLauncherContext(executablePath?: string): WindowsL
 
   const derivedInstallDir = api.normalize(api.dirname(versionsParent))
   const derivedLauncherExe = api.normalize(api.join(derivedInstallDir, api.basename(exe)))
-  const stateFile = api.normalize(api.join(derivedInstallDir, STATE_FILE_NAME))
+  const derivedStateFile = api.normalize(api.join(derivedInstallDir, STATE_FILE_NAME))
   const updaterExe = api.normalize(api.join(derivedInstallDir, UPDATER_EXE_NAME))
+
+  // Per-machine installs in protected roots (e.g. Program Files) mirror mutable boot state to
+  // `%ProgramData%\Cherry Studio\state\<hash>\state.json`, forwarded via `CHERRY_WIN_STATE_FILE`.
+  const envStateFile = process.env[ENV_CHERRY_STATE_FILE]?.trim()
+  const resolvedStateFile =
+    envStateFile &&
+    api.isAbsolute(envStateFile) &&
+    api.basename(envStateFile).toLowerCase() === STATE_FILE_NAME &&
+    isExistingFile(envStateFile)
+      ? api.normalize(envStateFile)
+      : derivedStateFile
 
   const envLauncher = process.env[ENV_CHERRY_LAUNCHER_EXE]?.trim()
   const envInstallDir = process.env[ENV_CHERRY_INSTALL_DIR]?.trim()
@@ -79,19 +91,19 @@ export function resolveWindowsLauncherContext(executablePath?: string): WindowsL
         launcherExe: derivedLauncherExe,
         installDir: derivedInstallDir,
         updaterExe,
-        stateFile,
+        stateFile: resolvedStateFile,
         runningVersion
       }
     }
   }
 
-  if (!isExistingFile(derivedLauncherExe) || !isExistingFile(stateFile)) return undefined
+  if (!isExistingFile(derivedLauncherExe) || !isExistingFile(resolvedStateFile)) return undefined
 
   return {
     launcherExe: derivedLauncherExe,
     installDir: derivedInstallDir,
     updaterExe,
-    stateFile,
+    stateFile: resolvedStateFile,
     runningVersion
   }
 }

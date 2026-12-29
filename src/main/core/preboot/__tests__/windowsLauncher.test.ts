@@ -210,7 +210,7 @@ describe('Windows Rust stub launcher integration', () => {
     expect(stillPending.pendingVerification).toBe(true)
     expect(stillPending.bootFailures).toBe(1)
 
-    // Running active version 2.3.1 confirms boot and clears pendingVerification atomically.
+    // Running active version 2.3.1 confirms boot using write-temp + fsync + atomic replace.
     vi.resetModules()
     stubPlatform({ isWin: true, isPortable: false })
     stubElectron({ isPackaged: true, exePath: v2.versionExe })
@@ -218,6 +218,7 @@ describe('Windows Rust stub launcher integration', () => {
     vi.stubEnv('CHERRY_INSTALL_DIR', v2.installDir)
     const { confirmWindowsLauncherBoot } = await import('@main/services/windowsLauncherBoot')
     expect(confirmWindowsLauncherBoot()).toBe(true)
+    expect(fs.readdirSync(v2.installDir).filter((f) => f.startsWith('state.json.tmp.'))).toEqual([])
 
     const updated = JSON.parse(fs.readFileSync(v2.stateFile, 'utf8'))
     expect(updated.pendingVerification).toBe(false)
@@ -226,6 +227,33 @@ describe('Windows Rust stub launcher integration', () => {
 
     // Second confirmation is a clean no-op.
     expect(confirmWindowsLauncherBoot()).toBe(false)
+
+    // Per-machine CHERRY_WIN_STATE_FILE override is honored for writable ProgramData state.
+    vi.resetModules()
+    const pmDir = path.join(root, 'ProgramData', 'Cherry Studio', 'state', 'abc123')
+    fs.mkdirSync(pmDir, { recursive: true })
+    const pmStateFile = path.join(pmDir, 'state.json')
+    fs.writeFileSync(
+      pmStateFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        activeVersion: '2.3.1',
+        previousVersion: '2.3.0',
+        pendingVerification: true,
+        bootFailures: 1,
+        channel: 'latest',
+        arch: 'x64',
+        installScope: 'per-machine'
+      })
+    )
+    stubPlatform({ isWin: true, isPortable: false })
+    stubElectron({ isPackaged: true, exePath: v2.versionExe })
+    vi.stubEnv('CHERRY_LAUNCHER_EXE', v2.launcherExe)
+    vi.stubEnv('CHERRY_INSTALL_DIR', v2.installDir)
+    vi.stubEnv('CHERRY_WIN_STATE_FILE', pmStateFile)
+    const { confirmWindowsLauncherBoot: confirmPerMachine } = await import('@main/services/windowsLauncherBoot')
+    expect(confirmPerMachine()).toBe(true)
+    expect(JSON.parse(fs.readFileSync(pmStateFile, 'utf8')).pendingVerification).toBe(false)
   })
 
   it('returns false from Application.bootstrap() on fatal ServiceInitError (Exit & Restart)', async () => {
@@ -265,8 +293,12 @@ describe('Windows Rust stub launcher integration', () => {
       appInst.__setPathMapForTesting({ 'app.install': installDir } as never)
       appInst.registerAll([FailingInitService])
 
+      const { confirmWindowsLauncherBoot } = await import('@main/services/windowsLauncherBoot')
       const bootstrapped = await appInst.bootstrap()
       expect(bootstrapped).toBe(false)
+      if (bootstrapped) {
+        confirmWindowsLauncherBoot()
+      }
       if (dialogResponse === 0) {
         expect(exit).toHaveBeenCalledWith(1)
       } else {
