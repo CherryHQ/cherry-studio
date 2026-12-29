@@ -6,7 +6,7 @@ Status: proposed
 
 ## 问题
 
-用户安装 GitHub 插件后，给智能体 A 挂载评审服务，让它查询当前工作区的 PR 42。智能体 B 也使用这个工作区，但只有 A 应该看到查询工具。如果用户在等待审批时取消挂载，之后即使同意旧请求，也不能再调用 GitHub。整个过程中，GitHub 页面都应正常使用。
+用户安装 GitHub 插件后，给智能体 A 挂载评审服务，让它查询当前工作区的 PR 42。智能体 B 也使用这个工作区，但只有 A 和它委派的子任务应该看到查询工具。如果用户在等待审批时取消挂载，之后即使同意旧请求，也不能再调用 GitHub。整个过程中，GitHub 页面都应正常使用。
 
 ## 当前行为与证据
 
@@ -33,7 +33,7 @@ Status: proposed
 
 ## 不变量
 
-1. 注册后可以在设置中找到服务。用户明确挂载后，对应智能体的主会话才可调用工具。即便运行时传递了工具名，子智能体也不继承调用权限。共享工作区、已打开的页面或缓存的工具列表都不会授予访问权。
+1. 注册后可以在设置中找到服务。用户为智能体挂载服务后，Pi 和 Claude Code 的子智能体默认按普通 MCP 规则继承该挂载。继承上下文和独立上下文的子任务都受同一挂载范围约束。其他智能体即使共享工作区也不能使用该挂载。
 2. 按 ID 查找已验证的安装实例及当前激活代次。查找失败时禁止回退到同名内置服务、命令或 URL。插件不能指定其他插件的身份或自行选择调用会话。
 3. 等待审批结束后和实际执行前，检查挂载、服务和工具开关、当前策略与调用范围。旧审批不能转给新注册的实例。调用已有宿主能力仍需相应授权。
 
@@ -54,7 +54,7 @@ sequenceDiagram
     M->>P: Discover tools on the current connection (tools/list)
     P-->>M: Return tool definitions
     M-->>A: Expose enabled tools for this mount
-    Note over M,A: Deny subagent calls even if Claude exposes the tool name
+    Note over M,A: Subagents inherit the mount. Each call needs its own policy check.
     A->>M: Request PR 42 through the bridge
     opt Policy requires approval
         M->>U: Request approval for this call
@@ -109,7 +109,7 @@ ctx.registerMcpServer('review', () => createReviewServer(adapter))
 ## 验收标准
 
 - AC1 — SDK 要求宿主提供 `ctx.registerMcpServer`。启用清单中没有 MCP 声明的 GitHub 包后，无需打开页面，设置中就能看到一个评审服务。挂载前，任何智能体都看不到其工具。若 `ctx.registerMcpServer` 调用失败，候选版本的服务和页面都不可见。官方包声明 `contributes.mcpServers` 仍无法通过校验。（验证：SDK 类型、打包和 PluginManagerService 测试）
-- AC2 — 为 A 挂载评审服务后，`get_pull_request` 只出现一次。页面关闭时 A 可读取 PR 42。B 和 Pi 子智能体无法发现或调用该工具。Claude Code 原生子智能体可能继承工具名，主进程在分派前拒绝它们的调用，自动审批模式下也一样。（验证：Pi Durable 和 Claude Code 集成测试）
+- AC2 — 为 A 挂载评审服务后，`get_pull_request` 只出现一次。页面关闭时 A 可读取 PR 42。Pi 的两种子任务和 Claude Code 子智能体默认继承 A 的挂载，各自通过正常的逐次审批和撤销检查。未挂载的 B 无法发现或调用该工具。（验证：Pi Durable 和 Claude Code 集成测试）
 - AC3 — 拒绝手动审批、禁用工具或在审批期间取消再恢复挂载，工具执行次数均为零。新发起并获准的请求只执行一次。（验证：MCP 审批和分发测试）
 - AC4 — 两个并发工作区分别查询各自仓库的 PR 42。读取期间切换账号会丢弃旧结果。取消一个请求不影响另一个请求。（验证：GitHub 正式包测试夹具）
 - AC5 — 键重复或准备中断时，候选注册不可见。重启只恢复已提交的注册。即使清理失败，停用后旧句柄也不可用，调用不会转给同名服务。重新启用保留用户选择，重装不继承挂载。（验证：插件生命周期故障注入和 MCP 传输测试）
@@ -118,6 +118,6 @@ ctx.registerMcpServer('review', () => createReviewServer(adapter))
 
 ## 风险
 
-[Claude Code 子智能体](https://code.claude.com/docs/en/sub-agents#available-tools)默认继承主会话的工具。SDK 允许为自定义子智能体单独指定工具列表，目前无法对所有原生子智能体逐项隐藏工具名。保留主会话挂载，在 `PreToolUse` 和 `canUseTool` 拒绝子智能体调用。待 SDK 支持按子智能体控制可见性时，再评估工具名过滤。
+子任务继承所属智能体的挂载和工具限制，不能复用其他调用的审批结果。每次调用都按当前策略检查，等待审批时取消挂载会使旧请求失效。单独配置子智能体权限的能力留到支持自定义子智能体时再评估。
 
 官方服务端作为受信任代码在进程内运行。挂载和审批检查只约束宿主介导的调用，无法隔离原生代码。已挂载服务新增的工具可能按现有策略变得可见。评审插件包时需核对工具范围，禁止仅凭插件注解认定工具具有可信的只读属性。
