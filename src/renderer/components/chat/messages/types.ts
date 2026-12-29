@@ -10,6 +10,7 @@ import type { Citation, MessageUiState } from '@renderer/types/message'
 import type { MessageExportTarget, MessageExportView } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
+import type { AgentTaskFlowKind } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentSessionDelivery, AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -32,6 +33,7 @@ import type {
 } from '@shared/data/types/message'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
 import type { McpTool } from '@shared/types/mcp'
@@ -217,6 +219,9 @@ export interface OpenAgentToolFlowInput {
   title?: string
   delegationSessionId?: string
   delegationAgentId?: string
+  agentId?: string
+  role?: string
+  flowKind?: AgentTaskFlowKind
 }
 
 export type MessageInputFilePreview = InputFilePreview
@@ -270,6 +275,8 @@ export interface MessageListItem {
   }>
   /** Derived from the message's hidden `data-clear` part. */
   isContextBoundary?: boolean
+  /** Derived from the message's hidden `data-handoff` part on agent switches. */
+  contextHandoff?: ContextHandoffPartData
 }
 
 /**
@@ -478,7 +485,7 @@ export interface MessageListActions {
   openAgentToolFlow?: (input: OpenAgentToolFlowInput) => void
   openDiffReview?: (target?: DiffReviewTarget) => void
   openBrowserUrl?: (url: string) => void
-  openExternalUrl?: (url: string) => void | Promise<void>
+  openExternalUrl?: (url: string, options?: { preserveDefaultRouting?: boolean }) => void | Promise<void>
   navigateToRoute?: (target: { path: string; query?: Record<string, string> }) => void | Promise<void>
   openUserProfile?: () => void | Promise<void>
   /** Opens or closes the profile of the conversation's current Assistant or Agent. */
@@ -509,6 +516,7 @@ export interface MessageListActions {
   openErrorDetail?: (input: MessageErrorDetailInput) => void | Promise<void>
   navigateErrorTarget?: (target: string) => void | Promise<void>
   renderLocalAgentUpgrade?: () => ReactNode
+  renderCompactionRecoveryActions?: (message: MessageListItem) => ReactNode
   requestTranslationLanguages?: () => void
   retryTranslationLanguages?: () => void
   translateMessage?: (messageId: string, language: TranslateLanguage, sourceText: string) => void | Promise<void>

@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router'
 import { type ComponentProps, useCallback } from 'react'
 
 import type { MessageListState } from '@renderer/components/chat/messages/types'
@@ -9,11 +8,14 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ConversationComposerPlacement } from '@renderer/components/composer/ConversationComposerStage'
+import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { Citation } from '@renderer/types/message'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import type { Model } from '@shared/data/types/model'
 
 import { useAgentRightPaneActions } from './components/AgentRightPane'
 import AgentSessionMessages from './components/AgentSessionMessages'
@@ -43,7 +45,12 @@ interface AgentChatMainProps {
   setActiveBranch?: MessageListActions['setActiveBranch']
   deleteMessage: (messageId: string) => Promise<void>
   startEditing: (messageId: string) => Promise<void>
+  retryMessage?: (messageId: string, failedAssistantMessageId?: string) => Promise<boolean>
+  activeModel?: Model
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
+  modelFilter?: ModelSelectorFilter
   editBusy: boolean
+  isEditing?: boolean
   respondToolApproval: (input: MessageToolApprovalInput) => Promise<void>
   readOnly?: boolean
   onLocalRestoreChecked?: (unavailable: boolean) => void
@@ -73,16 +80,21 @@ export default function AgentChatMain({
   getMessageSiblings,
   setActiveBranch,
   startEditing,
+  retryMessage,
+  activeModel,
+  onModelSelect,
+  modelFilter,
   editBusy,
+  isEditing,
   respondToolApproval,
   readOnly,
   onLocalRestoreChecked
 }: AgentChatMainProps) {
-  const navigate = useNavigate()
+  const navigateToWork = useNavigateToWork()
   const navigateToForkSource = useCallback<NavigateToForkSource>(
     ({ sourceSessionId, returnSessionId }) =>
-      navigate({ to: '/app/agents', search: { sessionId: sourceSessionId, forkReturnSessionId: returnSessionId } }),
-    [navigate]
+      navigateToWork({ sessionId: sourceSessionId, ...(returnSessionId && { forkReturnSessionId: returnSessionId }) }),
+    [navigateToWork]
   )
 
   if (placement !== 'docked' || !sessionMessagesEnabled) {
@@ -114,7 +126,12 @@ export default function AgentChatMain({
           setActiveBranch={setActiveBranch}
           deleteMessage={agentId && !readOnly ? deleteMessage : undefined}
           startEditing={agentId && !readOnly ? startEditing : undefined}
+          retryMessage={agentId && !readOnly ? retryMessage : undefined}
+          activeModel={activeModel}
+          onModelSelect={agentId && !readOnly ? onModelSelect : undefined}
+          modelFilter={modelFilter}
           editBusy={editBusy}
+          isEditing={isEditing}
           respondToolApproval={agentId ? respondToolApproval : undefined}
           navigateToForkSource={navigateToForkSource}
           onLocalRestoreChecked={onLocalRestoreChecked}

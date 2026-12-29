@@ -151,7 +151,9 @@ const fileProcessorKeyMap = {
   'local-document': 'settings.tool.file_processing.processors.local_document.name',
   system: 'provider.system',
   tesseract: 'provider.tesseract',
+  minicpm: 'settings.tool.file_processing.processors.minicpm.name',
   mistral: 'provider.mistral',
+  jina: 'provider.jina',
   'open-mineru': 'provider.open-mineru'
 } as const
 
@@ -360,8 +362,11 @@ export const getFileFieldLabelKey = (key: string): string => {
 const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.flomo]: 'settings.mcp.builtinServersDescriptions.flomo',
   [BuiltinMcpServerNames.qveris]: 'settings.mcp.builtinServersDescriptions.qveris',
+  [BuiltinMcpServerNames.empiriolabs]: 'settings.mcp.builtinServersDescriptions.empiriolabs',
   [BuiltinMcpServerNames.kling]: 'settings.mcp.builtinServersDescriptions.kling',
   [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
+  [BuiltinMcpServerNames.hypepaper]: 'settings.mcp.builtinServersDescriptions.hypepaper',
+  [BuiltinMcpServerNames.supabird]: 'settings.mcp.builtinServersDescriptions.supabird',
   [BuiltinMcpServerNames.mcpAutoInstall]: 'settings.mcp.builtinServersDescriptions.mcp_auto_install',
   [BuiltinMcpServerNames.memory]: 'settings.mcp.builtinServersDescriptions.memory',
   [BuiltinMcpServerNames.sequentialThinking]: 'settings.mcp.builtinServersDescriptions.sequentialthinking',
@@ -370,6 +375,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.filesystem]: 'settings.mcp.builtinServersDescriptions.filesystem',
   [BuiltinMcpServerNames.difyKnowledge]: 'settings.mcp.builtinServersDescriptions.dify_knowledge',
   [BuiltinMcpServerNames.python]: 'settings.mcp.builtinServersDescriptions.python',
+  [BuiltinMcpServerNames.cloudbase]: 'settings.mcp.builtinServersDescriptions.cloudbase',
   [BuiltinMcpServerNames.didiMcp]: 'settings.mcp.builtinServersDescriptions.didi_mcp',
   [BuiltinMcpServerNames.browser]: 'settings.mcp.builtinServersDescriptions.browser',
   [BuiltinMcpServerNames.nowledgeMem]: 'settings.mcp.builtinServersDescriptions.nowledge_mem',

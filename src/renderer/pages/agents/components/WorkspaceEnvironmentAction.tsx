@@ -256,6 +256,8 @@ export function WorkspaceEnvironmentComposerBar({
         ) : null}
       </div>
 
+      {/* The selector below only reaches direct children; a slot control rendered behind display:contents must
+          carry its own min-w-0 shrink, or it overflows onto the worktree toggle in a narrow composer. */}
       {workspaceId !== null ? (
         <div className="flex min-w-0 grow basis-20 items-center justify-end gap-1.5 empty:hidden [&>*]:min-w-0 [&>*]:shrink">
           {operationId !== null ? (

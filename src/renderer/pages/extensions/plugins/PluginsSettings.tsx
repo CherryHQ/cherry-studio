@@ -106,7 +106,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-4 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain [color-scheme:light] dark:[color-scheme:dark]"
               />
             ) : (
               <PluginIcon
@@ -121,7 +121,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
+                  <span className="max-w-full text-xs wrap-anywhere text-muted-foreground tabular-nums">
+                    v{item.version}
+                  </span>
                 )}
                 {item.builtin && (
                   <Badge

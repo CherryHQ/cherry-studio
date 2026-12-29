@@ -93,6 +93,13 @@ export type TaskRunRecord = {
   resultLocation: { kind: 'none' } | { kind: 'session'; sessionId: string } | { kind: 'unavailable' }
 }
 
+// Deleting a message during edit and resend clears only its FK. The conversation can
+// still hold other runs' reports. Legacy runs have no delivery and ran in the conversation itself.
+function resultSessionId(run: AgentTaskRunRecord): string | null {
+  if (run.reportSessionId === null) return run.runSessionId
+  return run.reportMessageId === null ? null : run.reportSessionId
+}
+
 const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
 
 const REPORTED_RUN_STATES = new Set<AgentTaskRunRecord['report']>(['pending', 'relayed', 'relay-failed'])
@@ -712,8 +719,6 @@ export class AgentTaskService {
   }
 
   private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
-    // A run's result is the conversation its report reached; runs from before reports ran in a conversation.
-    const resultSessionId = (run: AgentTaskRunRecord) => run.reportSessionId ?? run.runSessionId
     const ids = [...new Set(runs.flatMap((run) => resultSessionId(run) ?? []))]
     const readable = new Set(
       ids.length === 0
@@ -825,7 +830,7 @@ export class AgentTaskService {
       // An archived conversation cannot be opened from the run until it is restored. A run from
       // before background sessions ran in a conversation, which holds its result.
       reportSessionId: run.reportSessionOpen
-        ? run.reportSessionId
+        ? resultSessionId(run)
         : run.runSessionKind === 'conversation'
           ? run.runSessionId
           : null,

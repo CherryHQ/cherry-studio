@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { usePersistCache } from '@data/hooks/useCache'
 import { TabIdContext, TabsContext, type Tab, type TabsContextValue } from '@renderer/hooks/tab'
 import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import i18n from '@renderer/i18n/resolver'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
@@ -932,6 +933,36 @@ describe('local agent settings navigation', () => {
     expect(await screen.findByText(/npm error code/)).toHaveTextContent(message)
     expect(screen.queryByText(/网络及安装目录权限/)).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['en-US', 'Install', /too old or too new/, /switch to versions that meet this package’s requirements/],
+    ['zh-CN', '安装', /版本可能过低或过高/, /切换到满足此包要求的版本/]
+  ])(
+    'gives compatible-version recovery advice in %s when Node exceeds the package upper bound',
+    async (language, install, cause, recovery) => {
+      const previousLanguage = i18n.language
+      await i18n.changeLanguage(language)
+      try {
+        const presetId = 'deepseek-harness'
+        navigation.search = { id: presetId }
+        const detail =
+          'npm error code EBADENGINE\nnpm error notsup Required: {"node":"<20"}\nnpm error notsup Actual: {"node":"v24.23.0"}'
+        vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+          if (route === 'ai.local_agents.detect') return [{ presetId, source: 'none' }] as never
+          if (route === 'ai.local_agents.install') return { ok: false, reason: 'incompatible_runtime', detail }
+          return { models: [] }
+        })
+        render(<LocalAgentDirectory />)
+        await userEvent.click(await screen.findByRole('button', { name: install }))
+        const error = await screen.findByText(/npm error code EBADENGINE/)
+        expect(error).toHaveTextContent(cause)
+        expect(error).toHaveTextContent(recovery)
+        expect(error.textContent).toContain(detail)
+      } finally {
+        await i18n.changeLanguage(previousLanguage)
+      }
+    }
+  )
 
   it.each(['retry', 'uninstall and reinstall'])(
     'can %s after discovery finds an unusable launcher',

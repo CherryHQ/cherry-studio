@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-antigravity-acp
 
+## 0.3.3
+
+### Patch Changes
+
+- [#30218](https://github.com/CherryHQ/cherry-studio/pull/30218) [`a02c1b4`](https://github.com/CherryHQ/cherry-studio/commit/a02c1b4cf73414202f2a0ce1966c862345907f82) Thanks [@1lck](https://github.com/1lck)! - Keep Antigravity subagent descriptions and tool titles from emitting half a surrogate pair when truncated.
+
 ## 0.3.2
 
 ### Patch Changes

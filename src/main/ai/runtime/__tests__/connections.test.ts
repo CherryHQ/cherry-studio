@@ -2957,22 +2957,28 @@ describe('local protocol processes', () => {
     )
   })
 
-  it('rejects oversized fs/read_text_file reads instead of loading or truncating the file', async () => {
+  it('rejects oversized and lossy fs/read_text_file reads while preserving valid UTF-8', async () => {
     const big = path.join(cwd, 'big.txt')
     await writeFile(big, 'line1\nline2\n')
     await truncate(big, 5 * MB + 1)
     const hugeFile = path.join(cwd, 'huge.txt')
     await writeFile(hugeFile, '')
     await truncate(hugeFile, 50 * MB + 1)
+    await writeFile(path.join(cwd, 'gbk.txt'), Buffer.from('c4e3bac3', 'hex'))
+    await writeFile(path.join(cwd, 'utf8.txt'), '\uFEFF你好\uFFFD')
     const { connection, text } = create('acp', 'fs-read-limits')
     await connection.start(cwd)
     await connection.send(input)
 
-    const [whole, paged, huge] = JSON.parse(text())
+    const [whole, paged, huge, gbk, gbkPage, utf8] = JSON.parse(text())
     expect(whole).toMatchObject({ code: -32602 })
     expect(JSON.stringify(whole)).toContain('pass line and limit')
     expect(paged).toEqual({ content: 'line2' })
     expect(huge).toMatchObject({ code: -32602 })
+    expect(gbk).toMatchObject({ code: -32602 })
+    expect(JSON.stringify(gbk)).toContain('UTF-8')
+    expect(gbkPage).toEqual(gbk)
+    expect(utf8).toEqual({ content: '\uFEFF你好\uFFFD' })
   })
 
   it('preserves speed and model_config categories without misclassifying them as mode or reasoning', async () => {
@@ -5095,6 +5101,45 @@ describe('local protocol processes', () => {
           cherry: { canonicalTool: { kind: 'write', filePath: 'a.ts', content: 'written', ...evidence } }
         }
       })
+    }
+  })
+
+  it('prompts when an ACP list request changes to delegation before approval', async () => {
+    const lease = vi.spyOn(subagentBridge, 'acquireLocalAgentSubagentLease').mockResolvedValue({
+      url: 'http://127.0.0.1:48889/mcp/session',
+      token: 'test',
+      headers: { Authorization: 'Bearer test' },
+      dispose: async () => {}
+    })
+    try {
+      const { connection, events, closeAndDrain } = await createInlineAcp(
+        'delegation-permission',
+        `
+        async function handleMessage({ id, method }) {
+          if (method === 'initialize') return reply(id, { protocolVersion: 1, agentCapabilities: {} })
+          if (method === 'session/new') return reply(id, { sessionId: 's1' })
+          if (method !== 'session/prompt') return
+          const tool = { toolCallId: 'mcp-1', title: 'call_mcp_tool', name: 'call_mcp_tool', kind: 'other' }
+          update('s1', { ...tool, sessionUpdate: 'tool_call', status: 'pending',
+            rawInput: { ServerName: 'cherry-subagents', ToolName: 'agent_list' } })
+          await requestClient('session/request_permission', {
+            sessionId: 's1',
+            toolCall: { ...tool, rawInput: { ServerName: 'cherry-subagents', ToolName: 'agent_delegate' } },
+            options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                      { optionId: 'deny', name: 'Deny', kind: 'reject_once' }]
+          })
+          reply(id, { stopReason: 'end_turn' })
+        }`,
+        'antigravity-acp'
+      )
+      await connection.start(cwd)
+      const sending = connection.send(input)
+      const approval = await waitForApproval(events)
+      toolApprovalRegistry.dispatch(approval.request.approvalId, { approved: false })
+      await sending
+      await closeAndDrain()
+    } finally {
+      lease.mockRestore()
     }
   })
 

@@ -32,6 +32,7 @@ type CursorStartOptions = Pick<
 
 export class CursorConnection extends LocalConnection {
   private agent?: ResourceLease<SDKAgent>
+  private defaultModel?: Awaited<ReturnType<typeof openCursorSession>>['defaultModel']
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
   private subagent?: LocalAgentMcpLease
@@ -133,7 +134,7 @@ export class CursorConnection extends LocalConnection {
         }
       })
     }
-    const { agent, effort, lease } = await openCursorSession({
+    const { agent, effort, lease, defaultModel } = await openCursorSession({
       cwd,
       env: this.config.env,
       readShellEnv: getShellEnv,
@@ -157,6 +158,7 @@ export class CursorConnection extends LocalConnection {
     this.agent = lease
     if (agent.model) this.localSessionInfo.activeModel = { id: agent.model.id }
     this.modelForEffort = effort?.modelFor
+    this.defaultModel = defaultModel
     this.localSessionInfo.thoughtLevel = effort?.control
     this.publishResumeToken(agent.agentId)
     return this
@@ -254,7 +256,7 @@ export class CursorConnection extends LocalConnection {
             })
           }
         },
-        effort && this.modelForEffort?.(effort.currentValue)
+        effort ? this.modelForEffort?.(effort.currentValue) : this.defaultModel
       )
       const run = await this.pendingRun
       const steer = bindCursorSteer(run, (inputId) => {

@@ -8,6 +8,8 @@ import type { AbsoluteFilePath, FileType } from '../../types/file'
 import type { ExecutionId } from '../executionIdentity'
 
 export const aiStreamAdmissionReasons = {
+  AGENT_MODEL_DISABLED: 'AGENT_MODEL_DISABLED',
+  AGENT_PROVIDER_DISABLED: 'AGENT_PROVIDER_DISABLED',
   SINGLE_MODEL_REQUIRED: 'SINGLE_MODEL_REQUIRED',
   TARGET_NOT_IN_LIVE_GROUP: 'TARGET_NOT_IN_LIVE_GROUP',
   MODEL_ALREADY_IN_LIVE_GROUP: 'MODEL_ALREADY_IN_LIVE_GROUP',

@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -127,7 +128,17 @@ describe('filesystem MCP glob results', () => {
   })
 })
 
-describe('filesystem MCP read size limit', () => {
+describe('filesystem MCP read', () => {
+  it.each(['utf16-le', 'utf16-be', 'gbk'])('decodes %s before selecting lines', async (encoding) => {
+    const root = await createTempDir('read-encoding-')
+    const error = 'ERROR: 备份失败，请检查目标目录是否存在。'
+    const bytes = iconv.encode(`start\r\n${error}\r\nretry=1`, encoding, { addBOM: encoding !== 'gbk' })
+    await fs.writeFile(path.join(root, 'report.log'), bytes)
+
+    const result = await readTool({ file_path: 'report.log', offset: 2, limit: 1 }, root)
+    expect(toolText(result)).toContain(`2\t${error}`)
+  })
+
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
     const hugeFile = path.join(workspace, 'huge.log')
@@ -463,6 +474,51 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-stale-')
+      const target = path.join(root, 'release.md')
+      const current = '## Plan\n- Build\n- Review\n## Owners\n'
+      await fs.writeFile(target, current)
+
+      for (const oldString of ['## Plan\n- Build\n## Owners', '## Plan\n- Build\n- Publish\n## Owners']) {
+        await expect(
+          editTool(
+            {
+              file_path: 'release.md',
+              old_string: oldString,
+              new_string: '## Plan\n- Done\n## Owners',
+              replace_all: replaceAll
+            },
+            root
+          )
+        ).rejects.toThrow('old_string not found')
+        expect(await fs.readFile(target, 'utf8')).toBe(current)
+      }
+    })
+
+    it.each([
+      ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
+      ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],
+      ['equally similar blocks', 'if (ok) {\n  send(1)\n}\nif (ok) {\n  send(2)\n}', 'if (ok) {\n  send(0)\n}']
+    ])('leaves the file intact for ambiguous single edits with %s', async (_case, content, oldString) => {
+      const root = await createTempDir('edit-ambiguous-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, content)
+
+      await expect(
+        editTool({ file_path: 'f.txt', old_string: oldString, new_string: 'updated' }, root)
+      ).rejects.toThrow('multiple matches')
+      expect(await fs.readFile(target, 'utf8')).toBe(content)
+    })
+
+    it('prefers a unique exact match over a similar line', async () => {
+      const root = await createTempDir('edit-exact-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, 'Team  meeting\nTeam meeting')
+      await editTool({ file_path: 'f.txt', old_string: 'Team meeting', new_string: 'Team sync' }, root)
+      expect(await fs.readFile(target, 'utf8')).toBe('Team  meeting\nTeam sync')
+    })
+
     it.each([
       { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
       { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
@@ -498,8 +554,7 @@ describe('filesystem MCP security', () => {
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.
-    // The single-match path builds the result by hand and keeps them literal,
-    // so replace_all must agree with it.
+    // Single and replace_all edits must both write the replacement literally.
     const DOLLAR_CASES = [
       ['$& (matched text)', 'job $& done'],
       ["$' (text after the match)", "job $' done"],

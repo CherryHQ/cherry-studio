@@ -22,6 +22,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 
 import {
   createDurableBackend,
+  isDurableStoreDefect,
   openDurableStorage,
   prepareDurableRoot,
   probeDurableStoreFile,
@@ -395,6 +396,34 @@ describe('durable publication and recovery filesystem handling', () => {
     }
   )
 
+  it('marks a bound store with a null backend identity value unavailable for rebuild', async () => {
+    await createDurableBackend(backend.id)
+    const raw = new DatabaseSync(target)
+    try {
+      const doc = raw
+        .prepare("SELECT id FROM documents WHERE kind = ? AND scope_kind = 'session'")
+        .get(JSON.stringify('cherry.runtime-backend')) as { id: number } | undefined
+      expect(doc?.id).toBeTruthy()
+      const base = raw
+        .prepare("SELECT seq FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1")
+        .get(doc!.id) as { seq: number } | undefined
+      expect(base?.seq).toBeTypeOf('number')
+      raw
+        .prepare("UPDATE document_revisions SET content = 'null' WHERE document_id = ? AND seq = ?")
+        .run(doc!.id, base!.seq)
+    } finally {
+      raw.close()
+    }
+
+    await expect(openDurableStorage(contexts.durableStore(backend.id))).rejects.toThrow(
+      'Native backend identity does not match'
+    )
+    await expect(prepareDurableRoot(contextId)).resolves.toMatchObject({
+      status: 'native-context-unavailable',
+      reason: 'Durable store is corrupted or invalid'
+    })
+  })
+
   it('reuses a valid creating store and leaves unmarked creating residue untouched for rebuild', async () => {
     await createDurableBackend(backend.id)
     const winner = join(directory, 'winner.sqlite')
@@ -509,6 +538,14 @@ describe('durable publication and recovery filesystem handling', () => {
       await rebuilt.storage.close(BACKGROUND_CONTEXT)
     }
     expect(fs.readFileSync(`${target}-wal`)).toEqual(walBytes)
+  })
+
+  it('classifies corrupted durable document revisions as store defects', () => {
+    expect(isDurableStoreDefect(new Error('Document 42 is missing a required base'))).toBe(true)
+    expect(isDurableStoreDefect(new Error('Document 42 crosses a stored version boundary without a base'))).toBe(true)
+    expect(isDurableStoreDefect(new Error('unresolvable path: ["contextId"]'))).toBe(true)
+    expect(isDurableStoreDefect(new Error('Fork source document 42 cannot be read'))).toBe(true)
+    expect(isDurableStoreDefect(new Error('unrelated internal error'))).toBe(false)
   })
 
   it('distinguishes missing, non-file, present, and inaccessible states in probeDurableStoreFile', () => {
