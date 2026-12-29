@@ -99,6 +99,7 @@ const translations: Record<string, string> = {
   'library.config.tools.mode.disabled.label': 'Disabled',
   'library.config.tools.mode.manual.label': 'Manual',
   'agent.settings.tooling.mcp.toggle': 'Toggle MCP server',
+  'common.enabled': 'Enabled',
   'common.save_failed': 'Save failed',
   'settings.quickPanel.mcp.disabled': 'MCP is disabled for this assistant',
   'settings.quickPanel.mcp.manageCurrentAgent': 'Manage current Agent MCP servers',
@@ -162,13 +163,12 @@ describe('mcpStatusTool', () => {
         server({ id: 'review', name: 'GitHub', type: 'inMemory', sourcePluginId: 'cherry.github', isActive: true }),
         server({ id: 'local', name: 'GitHub', type: 'stdio', sourcePluginId: 'local', isActive: true })
       ],
-      mcpStatuses: {},
+      mcpStatuses: { review: status('ready') },
       t
     }
-    expect(buildMcpStatusItems({ ...options, scope: TopicType.Session }).map((item) => item.id)).toEqual([
-      'mcp-status:review',
-      'mcp-status:local'
-    ])
+    const rows = buildMcpStatusItems({ ...options, scope: TopicType.Session })
+    expect(rows.map((item) => item.id)).toEqual(['mcp-status:review', 'mcp-status:local'])
+    expect(rows[0].description).toBe('Enabled')
     for (const mcpMode of ['auto', 'manual'] as const) {
       const assistant = { settings: { mcpMode }, mcpServerIds: ['review'] } as Assistant
       const items = buildMcpStatusItems({ ...options, scope: TopicType.Chat, assistant })
