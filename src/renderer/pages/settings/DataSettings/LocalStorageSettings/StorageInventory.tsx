@@ -1,4 +1,4 @@
-import { ArrowLeft, Copy, FolderOpen, RefreshCw } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowLeft, ArrowUpNarrowWide, Copy, FolderOpen, RefreshCw } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -13,7 +13,7 @@ import { handleOpenPath, shortenHome } from './storageDisplay'
 
 const logger = loggerService.withContext('StorageInventory')
 
-export const initialInventory = { query: '', filter: 'all' }
+export const initialInventory = { query: '', filter: 'all', descending: true }
 export type InventoryState = typeof initialInventory
 
 export function useInventory<T>(load: () => Promise<T>, tick: number) {
@@ -42,6 +42,14 @@ export function useInventory<T>(load: () => Promise<T>, tick: number) {
     }
   }, [load, tick, retry])
   return { snapshot, loading, refresh: () => setRetry((n) => n + 1) }
+}
+
+export function bySize(descending: boolean) {
+  return (a: { sizeBytes: number | null }, b: { sizeBytes: number | null }) => {
+    if (a.sizeBytes === null) return b.sizeBytes === null ? 0 : 1
+    if (b.sizeBytes === null) return -1
+    return descending ? b.sizeBytes - a.sizeBytes : a.sizeBytes - b.sizeBytes
+  }
 }
 
 export function StoragePath({ path, home, missing }: { path: string; home?: string; missing?: boolean }) {
@@ -200,6 +208,10 @@ export function InventoryList({
     </div>
   ) : null
   if (empty) return warning ?? <EmptyState compact title={empty} description={description} />
+  const sortLabel = state.descending
+    ? t('settings.data.local_storage.sort.smallest_first')
+    : t('settings.data.local_storage.sort.largest_first')
+  const SortIcon = state.descending ? ArrowDownWideNarrow : ArrowUpNarrowWide
   return (
     <>
       {warning}
@@ -230,6 +242,18 @@ export function InventoryList({
           containerClassName="h-8 min-w-32 flex-1 basis-44 @xl/settings:max-w-52"
           className="text-xs"
         />
+        <Tooltip content={sortLabel} asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8"
+            aria-label={sortLabel}
+            onClick={() => onChange({ ...state, descending: !state.descending })}>
+            <SortIcon className="size-4" />
+            {t('files.size')}
+          </Button>
+        </Tooltip>
         {action}
       </div>
       <SettingDivider className={settingsFlatDividerClassName} />
@@ -248,7 +272,7 @@ export function InventoryList({
   )
 }
 
-export function InventoryActions({ size, path, children }: { size: string; path?: string; children?: ReactNode }) {
+export function InventoryActions({ size, path, children }: { size: string; path?: string; children: ReactNode }) {
   const { t } = useTranslation()
   return (
     <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -268,7 +292,7 @@ export function InventoryActions({ size, path, children }: { size: string; path?
           </Tooltip>
         )}
       </div>
-      {children && <div className="flex min-w-20 justify-end">{children}</div>}
+      <div className="flex min-w-20 justify-end">{children}</div>
     </div>
   )
 }

@@ -5565,6 +5565,8 @@
   "settings.data.local_storage.repos.title": "Depozite clonate",
   "settings.data.local_storage.repos.unused": "Fără referințe",
   "settings.data.local_storage.search_placeholder": "Caută depozit, ramură sau cale",
+  "settings.data.local_storage.sort.largest_first": "Arată întâi cele mai mari",
+  "settings.data.local_storage.sort.smallest_first": "Arată întâi cele mai mici",
   "settings.data.local_storage.status.inaccessible": "Inaccesibil",
   "settings.data.local_storage.status.missing": "Director lipsă",
   "settings.data.local_storage.status.orphan": "Neurmărit",

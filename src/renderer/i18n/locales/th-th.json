@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "รีโพซิทอรีที่โคลน",
   "settings.data.local_storage.repos.unused": "ไม่มีการอ้างอิง",
   "settings.data.local_storage.search_placeholder": "ค้นหารีโพ สาขา หรือเส้นทาง",
+  "settings.data.local_storage.sort.largest_first": "แสดงขนาดใหญ่ที่สุดก่อน",
+  "settings.data.local_storage.sort.smallest_first": "แสดงขนาดเล็กที่สุดก่อน",
   "settings.data.local_storage.status.inaccessible": "เข้าถึงไม่ได้",
   "settings.data.local_storage.status.missing": "ไม่พบโฟลเดอร์",
   "settings.data.local_storage.status.orphan": "ไม่ได้ติดตาม",

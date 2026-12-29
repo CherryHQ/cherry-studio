@@ -5642,6 +5642,8 @@
   "settings.data.local_storage.repos.title": "Клонированные репозитории",
   "settings.data.local_storage.repos.unused": "Без ссылок",
   "settings.data.local_storage.search_placeholder": "Поиск репо, ветки или пути",
+  "settings.data.local_storage.sort.largest_first": "Сначала большие",
+  "settings.data.local_storage.sort.smallest_first": "Сначала меньшие",
   "settings.data.local_storage.status.inaccessible": "Недоступно",
   "settings.data.local_storage.status.missing": "Каталог отсутствует",
   "settings.data.local_storage.status.orphan": "Неотслеживаемый",

@@ -1064,4 +1064,46 @@ describe('LocalStorageSettings', () => {
       }
     })
   })
+
+  it('keeps repository size order and search on return, with unknown sizes last in either direction', async () => {
+    const item = mockOverview.clonedRepos[0]
+    const repos = [null, 256, 2048].map((sizeBytes, i) => ({
+      ...item,
+      path: item.path + i,
+      displayPath: 'test/repo-' + i,
+      sizeBytes
+    }))
+    requestMock.mockImplementation(async (route: string) => {
+      if (route === 'app.local_storage.list_repos') return { completeness: 'complete', repos }
+      if (route === 'app.local_storage.inspect_overview') return mockOverview
+      return undefined
+    })
+    const order = () => screen.getAllByText(/^test\/repo-/).map((row) => row.textContent)
+    render(<SettingsRoute view="repos" />)
+    await screen.findByText('test/repo-1')
+    expect(order()).toEqual(['test/repo-2', 'test/repo-1', 'test/repo-0'])
+    fireEvent.change(screen.getByPlaceholderText('settings.data.local_storage.search_placeholder'), {
+      target: { value: 'test/' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.sort.smallest_first' }))
+    expect(order()).toEqual(['test/repo-1', 'test/repo-2', 'test/repo-0'])
+    fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+    const row = document.getElementById('setting-data-local-storage-repos')!
+    fireEvent.click(within(row).getByText('settings.data.local_storage.action.manage'))
+    await screen.findByDisplayValue('test/')
+    expect(order()).toEqual(['test/repo-1', 'test/repo-2', 'test/repo-0'])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.sort.largest_first' }))
+    expect(order()).toEqual(['test/repo-2', 'test/repo-1', 'test/repo-0'])
+  })
+
+  it('sorts filtered environments without losing the current search', async () => {
+    render(<SettingsRoute view="worktrees" />)
+    const search = await screen.findByPlaceholderText('settings.data.local_storage.search_placeholder')
+    fireEvent.change(search, { target: { value: 'feat/' } })
+    const order = () => screen.getAllByText(/^feat\//).map((row) => row.textContent)
+    expect(order()).toEqual(['feat/live', 'feat/safe', 'feat/risky'])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.sort.smallest_first' }))
+    expect(order()).toEqual(['feat/safe', 'feat/risky', 'feat/live'])
+    expect(screen.queryByText('orphan-dir')).not.toBeInTheDocument()
+  })
 })

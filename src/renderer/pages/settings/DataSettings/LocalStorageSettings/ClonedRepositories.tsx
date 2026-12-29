@@ -10,6 +10,7 @@ import type { LocalStorageClonedRepo, LocalStorageOverview } from '@shared/types
 import { dataSettingsFirstGroupClassName } from '../dataSettingsStyles'
 import { formatBytes } from './storageDisplay'
 import {
+  bySize,
   InventoryActions,
   InventoryHeader,
   InventoryList,
@@ -44,7 +45,9 @@ export function ClonedRepositories({
   const repos = (snapshot?.repos ?? []).filter((repo) =>
     [repo.name, repo.path, repo.displayPath].join(' ').toLowerCase().includes(query)
   )
-  const visible = repos.filter((repo) => state.filter === 'all' || status(repo) === state.filter)
+  const visible = repos
+    .filter((repo) => state.filter === 'all' || status(repo) === state.filter)
+    .sort(bySize(state.descending))
 
   const tabs = [
     { id: 'all', label: t('common.all') },

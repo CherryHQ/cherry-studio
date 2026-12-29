@@ -5560,6 +5560,8 @@
   "settings.data.local_storage.repos.title": "Cloned repositories",
   "settings.data.local_storage.repos.unused": "Unreferenced",
   "settings.data.local_storage.search_placeholder": "Search repo, branch, or path",
+  "settings.data.local_storage.sort.largest_first": "Show largest first",
+  "settings.data.local_storage.sort.smallest_first": "Show smallest first",
   "settings.data.local_storage.status.inaccessible": "Inaccessible",
   "settings.data.local_storage.status.missing": "Directory missing",
   "settings.data.local_storage.status.orphan": "Untracked",
