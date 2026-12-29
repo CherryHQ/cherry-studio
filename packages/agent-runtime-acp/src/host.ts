@@ -90,6 +90,12 @@ export function connectAcpManagementStdio(
           await agent.logout()
           return { status: 'confirmed', value: undefined }
         },
+        forkSession: agent.fork
+          ? async (cwd: string, sessionId: string, signal?: AbortSignal) => {
+              const { session, configuration } = await agent.fork!({ sessionId, cwd, mcpServers: [] }, signal)
+              return { sessionId: session.id, configuration, closeSession: session.close }
+            }
+          : undefined,
         async readModels(cwd: string, discovery?: { read?: AcpModelCatalogReader; legacyModes?: 'effort' }) {
           const advertised = discovery?.read && (await agent.readModelCatalog(discovery.read))
           if (advertised) return { ...advertised, closeSession: undefined }

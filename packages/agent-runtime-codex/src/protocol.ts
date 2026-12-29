@@ -494,6 +494,10 @@ export type ThreadUnsubscribeParams = {
   threadId: string
 }
 
+export type ThreadUnarchiveParams = {
+  threadId: string
+}
+
 export type ThreadForkParams = {
   threadId: string
   experimentalPredictionMode?: boolean
@@ -1387,6 +1391,7 @@ export interface CodexRequestParams {
   'thread/read': ThreadReadParams
   'thread/resume': ThreadResumeParams
   'thread/unsubscribe': ThreadUnsubscribeParams
+  'thread/unarchive': ThreadUnarchiveParams
   'thread/fork': ThreadForkParams
   'thread/name/set': ThreadSetNameParams
   'thread/compact/start': ThreadCompactStartParams

@@ -71,7 +71,7 @@ export type CodexSessionEvent =
     }
   | { type: 'subagent-item'; threadId: string; item: Record<string, unknown>; complete: boolean }
   | { type: 'subagent-text-delta'; threadId: string; itemId: string; kind: 'agentMessage' | 'reasoning'; delta: string }
-  | { type: 'finished'; error?: Error; reason: 'stop' | 'cancelled' }
+  | { type: 'finished'; error?: Error; reason: 'stop' | 'cancelled'; threadId?: string; turnId?: string }
   | { type: 'disconnected'; error: Error }
   | { type: 'options-changed' }
   | { type: 'session-title'; title: string }
@@ -923,7 +923,9 @@ export class CodexSession {
     this.host.emit({
       type: 'finished',
       error: error ?? (reason === 'stop' ? turn.unattendedDenial : undefined),
-      reason
+      reason,
+      threadId: this.id,
+      ...(turn.id ? { turnId: turn.id } : {})
     })
     if (turn.nativeStarted) this.host.emit({ type: 'native-finish' })
   }

@@ -116,6 +116,42 @@ export function launchCodexAppServer(
 
 export type CodexProbeClient = Pick<CodexAppServerClient, 'listModels'>
 
+export interface CodexForkThreadOptions {
+  readonly threadId: string
+  readonly lastTurnId?: string
+  readonly cwd?: string
+}
+
+const ARCHIVED_THREAD_PATTERN = /\bsession \S+ is archived\b|\bcodex unarchive\b/i
+
+export function forkCodexThread(
+  target: CodexLaunch,
+  host: CodexProcessHost,
+  options: CodexForkThreadOptions,
+  signal: AbortSignal
+): Promise<{ threadId: string }> {
+  return withManagementClient(target, host, signal, async (client) => {
+    const requestFork = () =>
+      client.request('thread/fork', {
+        threadId: options.threadId,
+        ...(options.lastTurnId ? { lastTurnId: options.lastTurnId } : {}),
+        ...(options.cwd ? { cwd: options.cwd } : {}),
+        ...(client.atLeast(145) ? { excludeTurns: true } : {})
+      })
+    let response
+    try {
+      response = await requestFork()
+    } catch (error) {
+      if (!(error instanceof CodexRequestError) || !ARCHIVED_THREAD_PATTERN.test(error.message)) throw error
+      await client.request('thread/unarchive', { threadId: options.threadId })
+      response = await requestFork()
+    }
+    const forkedId = response.thread.id.trim()
+    if (!forkedId) throw new Error('Codex returned an empty forked thread ID')
+    return { threadId: forkedId }
+  })
+}
+
 export function withCodexAppServer<T>(
   target: CodexLaunch,
   host: CodexProcessHost,

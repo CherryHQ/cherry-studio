@@ -41,6 +41,22 @@ function readSessionUpdateKind(params: unknown): string | undefined {
   return typeof update.sessionUpdate === 'string' ? update.sessionUpdate : undefined
 }
 
+export type AcpForkSessionRequest = {
+  sessionId: string
+  cwd: string
+  mcpServers: NewSessionRequest['mcpServers']
+  additionalDirectories?: NewSessionRequest['additionalDirectories']
+  _meta?: Record<string, unknown> | null
+}
+
+const forkSessionResponseSchema = z.looseObject({
+  sessionId: z.string().min(1),
+  configOptions: z.unknown().optional(),
+  modes: z.unknown().optional(),
+  models: z.unknown().optional(),
+  _meta: z.record(z.string(), z.unknown()).nullish()
+})
+
 const legacyModelsSchema = z.object({
   currentModelId: z.string(),
   availableModels: z.array(
@@ -163,41 +179,57 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
     )
   }
   const fields = harness?.toolFields
-  const readable =
-    orderedSessionUpdateMethod || fields
-      ? stream.readable.pipeThrough(
-          new TransformStream<WireMessage, WireMessage>({
-            transform(message, controller) {
-              if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-                if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
-                if (message.method === methods.client.session.update) {
-                  const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
-                  if (
-                    fields &&
-                    (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
-                    'params' in message &&
-                    isPlainRecord(message.params) &&
-                    isPlainRecord(message.params.update)
-                  ) {
-                    const update = message.params.update
-                    if (fields.input && update.rawInput == null && fields.input in update)
-                      update.rawInput = update[fields.input]
-                    if (fields.output && update.rawOutput == null && fields.output in update)
-                      update.rawOutput = update[fields.output]
-                  }
-                  if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
-                    // Route non-standard session updates through SDK notification dispatch to preserve
-                    // wire order and isolate schema validation errors without a flush counter.
-                    controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
-                    return
-                  }
-                }
-              }
-              controller.enqueue(message)
+  // Stable @agentclientprotocol/sdk strips unstable sessionCapabilities.fork; observe the raw initialize frame.
+  let advertisesFork = false
+  const readable = stream.readable.pipeThrough(
+    new TransformStream<WireMessage, WireMessage>({
+      transform(message, controller) {
+        if (
+          message &&
+          typeof message === 'object' &&
+          'result' in message &&
+          isPlainRecord(message.result) &&
+          isPlainRecord(message.result.agentCapabilities)
+        ) {
+          const caps = message.result.agentCapabilities
+          const sessionCaps = isPlainRecord(caps.sessionCapabilities)
+            ? caps.sessionCapabilities
+            : isPlainRecord(caps.session_capabilities)
+              ? caps.session_capabilities
+              : undefined
+          if (sessionCaps && 'fork' in sessionCaps && sessionCaps.fork != null) {
+            advertisesFork = true
+          }
+        }
+        if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
+          if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
+          if (message.method === methods.client.session.update) {
+            const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+            if (
+              fields &&
+              (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
+              'params' in message &&
+              isPlainRecord(message.params) &&
+              isPlainRecord(message.params.update)
+            ) {
+              const update = message.params.update
+              if (fields.input && update.rawInput == null && fields.input in update)
+                update.rawInput = update[fields.input]
+              if (fields.output && update.rawOutput == null && fields.output in update)
+                update.rawOutput = update[fields.output]
             }
-          })
-        )
-      : stream.readable
+            if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+              // Route non-standard session updates through SDK notification dispatch to preserve
+              // wire order and isolate schema validation errors without a flush counter.
+              controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+              return
+            }
+          }
+        }
+        controller.enqueue(message)
+      }
+    })
+  )
   const connection = app.connect({ readable, writable: stream.writable })
   const { agent } = connection
   const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)
@@ -348,6 +380,21 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
           ? async (config: ResumeSessionRequest, signal?: AbortSignal) => {
               const configuration = await agent.request(methods.agent.session.resume, config, requestOptions(signal))
               return { configuration, session: bindSession(config.sessionId, configuration, config.cwd) }
+            }
+          : undefined,
+        fork: advertisesFork
+          ? async (config: AcpForkSessionRequest, signal?: AbortSignal) => {
+              const raw = await agent.request('session/fork', config, requestOptions(signal))
+              const parsed = forkSessionResponseSchema.safeParse(raw)
+              if (!parsed.success) throw new Error('Agent returned an invalid ACP session/fork response')
+              const configuration = parsed.data as LoadSessionResponse & {
+                sessionId: string
+                _meta?: NewSessionResponse['_meta']
+              }
+              return {
+                configuration,
+                session: bindSession(configuration.sessionId, configuration, config.cwd, configuration._meta)
+              }
             }
           : undefined
       }

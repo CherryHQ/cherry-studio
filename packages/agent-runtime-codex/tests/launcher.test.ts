@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import type { LaunchSpec, StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 
 import {
+  forkCodexThread,
   launchCodexAppServer,
   readCodexAccount,
   readCodexSubscriptionUsage,
@@ -217,4 +218,51 @@ it('queries ChatGPT account even when shell OPENAI_API_KEY exists unless explici
     )
   ).resolves.toEqual({ status: 'unknown' })
   expect(explicit.command()).toBeUndefined()
+})
+
+it('forks a Codex thread at lastTurnId with cwd and excludeTurns, unarchiving if archived', async () => {
+  const f = fixture()
+  const forked = forkCodexThread(
+    f.target,
+    f.host,
+    { threadId: 'thread-src', lastTurnId: 'turn-2', cwd: '/repo/fork' },
+    new AbortController().signal
+  )
+  await f.peer.handshake('codex/0.180.0')
+  const firstFork = await f.peer.read()
+  expect(firstFork.method).toBe('thread/fork')
+  expect(firstFork.params).toEqual({
+    threadId: 'thread-src',
+    lastTurnId: 'turn-2',
+    cwd: '/repo/fork',
+    excludeTurns: true
+  })
+  f.peer.send({ id: firstFork.id, error: { code: -32000, message: 'session thread-src is archived' } })
+  const unarchive = await f.peer.read()
+  expect(unarchive.method).toBe('thread/unarchive')
+  expect(unarchive.params).toEqual({ threadId: 'thread-src' })
+  f.peer.send({ id: unarchive.id, result: { thread: { id: 'thread-src' } } })
+  const retryFork = await f.peer.read()
+  expect(retryFork.method).toBe('thread/fork')
+  f.peer.send({ id: retryFork.id, result: { thread: { id: 'thread-child' } } })
+
+  await expect(forked).resolves.toEqual({ threadId: 'thread-child' })
+  await f.reaped
+})
+
+it('omits excludeTurns when forking against an older Codex app-server', async () => {
+  const f = fixture()
+  const forked = forkCodexThread(
+    f.target,
+    f.host,
+    { threadId: 'thread-src', lastTurnId: 'turn-1', cwd: '/repo' },
+    new AbortController().signal
+  )
+  await f.peer.handshake('codex/0.140.0')
+  const req = await f.peer.read()
+  expect(req.method).toBe('thread/fork')
+  expect(req.params).toEqual({ threadId: 'thread-src', lastTurnId: 'turn-1', cwd: '/repo' })
+  f.peer.send({ id: req.id, result: { thread: { id: 'thread-child-old' } } })
+  await expect(forked).resolves.toEqual({ threadId: 'thread-child-old' })
+  await f.reaped
 })
