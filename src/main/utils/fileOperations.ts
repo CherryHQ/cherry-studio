@@ -126,7 +126,10 @@ export async function copyDirectoryRecursive(
         // Recursively copy subdirectory
         await copyDirectoryRecursive(sourcePath, destPath, options, depth + 1)
       } else if (entryStats.isFile()) {
-        // Installers must not publish a partial copy if an entry disappears.
+        // Installers must not publish a partial copy if an entry disappears (or through
+        // a destination symlink): a vanished source file rejects the whole copy instead
+        // of being silently skipped, so snapshots and installs never publish incomplete
+        // trees. Callers copying a live directory retry or abort on that rejection.
         await assertDestinationNotSymlink(destPath, false)
         await fs.promises.copyFile(sourcePath, destPath)
         await fs.promises.chmod(destPath, entryStats.mode)

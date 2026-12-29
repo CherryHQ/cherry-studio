@@ -378,4 +378,89 @@ describe('PluginSkillDistribution legacy remote updates', () => {
     ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_UNSUPPORTED })
     expect(fetchRemoteSkillMock).not.toHaveBeenCalled()
   })
+
+  it('reports a legacy baseline with an edited managed copy and unchanged source as up_to_date', async () => {
+    const skillDir = path.join(skillsRoot, 'writer')
+    await writeSkill(skillDir, { supportingContent: 'echo baseline\n' })
+    const legacyBaseline = await installer.computeLegacyContentHash(skillDir)
+    await seedSkill(SKILL_ID, 'writer', { contentHash: legacyBaseline })
+    // Managed edit after the legacy install.
+    await fs.promises.writeFile(path.join(skillDir, 'scripts', 'run.sh'), 'echo local\n', 'utf-8')
+    fetchRemoteSkillMock.mockImplementation(() => createFetchedSkill('1.0.0', 'echo baseline\n'))
+
+    const check = await checkLegacySkillRemoteUpdate(SKILL_ID)
+    expect(check).toMatchObject({ state: 'up_to_date', localChanges: true })
+
+    // No `available` revision is issued for an unchanged source, so any apply is stale.
+    if (check.state === 'available') throw new Error('Expected up_to_date for an unchanged legacy source')
+    await expect(
+      applyLegacySkillRemoteUpdate({ skillId: SKILL_ID, revision: 'stale', overwriteLocalChanges: true })
+    ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_STALE })
+    await expect(fs.promises.readFile(path.join(skillDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo local\n')
+  })
+
+  it('applies system file source changes while preserving skill identity', async () => {
+    const { pathToFileURL } = await import('node:url')
+    const sourceDir = await makeTempDir('system-source-')
+    await writeSkill(sourceDir, { name: 'syswriter', supportingContent: 'echo v1\n' })
+    const skillDir = path.join(skillsRoot, 'syswriter')
+    await writeSkill(skillDir, { name: 'syswriter', supportingContent: 'echo v1\n' })
+    const sourceUrl = pathToFileURL(await fs.promises.realpath(sourceDir)).href
+    await seedSkill(SKILL_ID, 'syswriter', { source: 'system', sourcePluginId: null, sourceUrl })
+
+    // Source changes to v2; managed copy is clean so no overwrite flag is needed.
+    await fs.promises.writeFile(path.join(sourceDir, 'scripts', 'run.sh'), 'echo v2\n', 'utf-8')
+    const check = await checkLegacySkillRemoteUpdate(SKILL_ID)
+    expect(check).toMatchObject({ state: 'available', localChanges: false })
+    if (check.state !== 'available') throw new Error('Expected an available system update')
+
+    const updated = await applyLegacySkillRemoteUpdate({
+      skillId: SKILL_ID,
+      revision: check.revision,
+      overwriteLocalChanges: false
+    })
+    expect(updated.id).toBe(SKILL_ID)
+    await expect(fs.promises.readFile(path.join(skillDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo v2\n')
+    const row = dbh.db.select().from(agentGlobalSkillTable).where(eq(agentGlobalSkillTable.id, SKILL_ID)).get()
+    expect(row?.contentHash).toBe(await installer.computeContentHash(skillDir))
+  })
+
+  it('ignores nested git metadata and requires overwrite for locally added repositories', async () => {
+    const { pathToFileURL } = await import('node:url')
+    const sourceDir = await makeTempDir('system-git-source-')
+    await writeSkill(sourceDir, { name: 'gitwriter', supportingContent: 'echo v1\n' })
+    // A checked-out submodule carries nested `.git`; staging strips every `.git`
+    // recursively so it must not poison the install baseline.
+    await fs.promises.mkdir(path.join(sourceDir, 'vendor', 'helper', '.git'), { recursive: true })
+    await fs.promises.writeFile(path.join(sourceDir, 'vendor', 'helper', '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    await fs.promises.writeFile(path.join(sourceDir, 'vendor', 'helper', 'helper.txt'), 'helper\n')
+    const skillDir = path.join(skillsRoot, 'gitwriter')
+    await writeSkill(skillDir, { name: 'gitwriter', supportingContent: 'echo v1\n' })
+    await fs.promises.mkdir(path.join(skillDir, 'vendor', 'helper'), { recursive: true })
+    await fs.promises.writeFile(path.join(skillDir, 'vendor', 'helper', 'helper.txt'), 'helper\n')
+    const sourceUrl = pathToFileURL(await fs.promises.realpath(sourceDir)).href
+    await seedSkill(SKILL_ID, 'gitwriter', { source: 'system', sourcePluginId: null, sourceUrl })
+
+    // Nested `.git` in the source is excluded from both hashes: no false update.
+    await expect(checkLegacySkillRemoteUpdate(SKILL_ID)).resolves.toMatchObject({
+      state: 'up_to_date',
+      localChanges: false
+    })
+
+    // A locally added repository (`git init` in the managed copy) is an explicit local
+    // change: applying an upstream update without overwrite must be rejected.
+    await fs.promises.mkdir(path.join(skillDir, '.git'))
+    await fs.promises.writeFile(path.join(skillDir, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    await fs.promises.writeFile(path.join(sourceDir, 'scripts', 'run.sh'), 'echo v2\n', 'utf-8')
+    const check = await checkLegacySkillRemoteUpdate(SKILL_ID)
+    expect(check).toMatchObject({ state: 'available', localChanges: true })
+    if (check.state !== 'available') throw new Error('Expected an available update over a local git repo')
+    await expect(
+      applyLegacySkillRemoteUpdate({
+        skillId: SKILL_ID,
+        revision: check.revision,
+        overwriteLocalChanges: false
+      })
+    ).rejects.toMatchObject({ code: skillErrorCodes.REMOTE_LOCAL_CHANGES })
+  })
 })

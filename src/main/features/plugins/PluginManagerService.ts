@@ -34,6 +34,7 @@ import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcpServer'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
+import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { PluginCatalogItem, PluginInstallPreview, PluginInstallSourceRequest } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 import type {
@@ -158,6 +159,124 @@ function normalizeIdentityUrl(rawUrl?: string | null): string | undefined {
       .replace(/\.git$/i, '')
       .toLowerCase()
   }
+}
+
+interface PostSwapTreeFile {
+  readonly relPath: string
+  readonly fullPath: string
+  readonly mode: number
+  readonly size: number
+}
+
+function canonicalPostSwapTreeKey(relPath: string): string {
+  // Only the root descriptor is renamed `skill.md` -> `SKILL.md` during reconcile,
+  // so only the root name may be canonicalized. Nested `SKILL.md`/`skill.md` files
+  // are distinct files on case-sensitive filesystems (the installer keys them by
+  // their exact nested paths); canonicalizing those would conflate two different
+  // helpers and make an edit to one invisible to rollback preservation.
+  if (!relPath.includes('/') && relPath.toLowerCase() === 'skill.md') {
+    return 'SKILL.md'
+  }
+  return relPath
+}
+
+async function collectPostSwapTreeFiles(rootDir: string): Promise<Map<string, PostSwapTreeFile>> {
+  const files = new Map<string, PostSwapTreeFile>()
+  const walk = async (dir: string, relDir: string): Promise<void> => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
+      const fullPath = path.join(dir, entry.name)
+      const stats = await fs.promises.lstat(fullPath)
+      if (stats.isSymbolicLink()) continue
+      if (stats.isDirectory()) {
+        await walk(fullPath, relPath)
+      } else if (stats.isFile()) {
+        files.set(canonicalPostSwapTreeKey(relPath), { relPath, fullPath, mode: stats.mode, size: stats.size })
+      }
+    }
+  }
+  await walk(rootDir, '')
+  return files
+}
+
+async function postSwapFilesMatch(a: PostSwapTreeFile, b: PostSwapTreeFile): Promise<boolean> {
+  if (a.size !== b.size || (a.mode & 0o111) !== (b.mode & 0o111)) return false
+  const [aContent, bContent] = await Promise.all([fs.promises.readFile(a.fullPath), fs.promises.readFile(b.fullPath)])
+  return aContent.equals(bContent)
+}
+
+/**
+ * Preserve external edits saved into a just-published package tree when the commit is
+ * rolled back. Files in the swapped tree that differ from the staged package (or that
+ * the staged package lacks) are post-swap edits: merging them into the quarantined
+ * backup restores them at the installed path instead of deleting them with the
+ * rejected replacement. Identical files — the unpublished-version bytes themselves —
+ * are never merged.
+ *
+ * A post-swap edit is merged only when doing so cannot destroy a distinct incumbent
+ * version: the backup has no file at that path, or the backup file is byte-identical
+ * to the staged file (so overwriting it loses nothing that the staged package does
+ * not already carry). When the backup holds a different version — e.g. a first editor
+ * saved into the incumbent tree before the swap and a second editor saved a different
+ * version into the published replacement — the backup is left untouched and the
+ * swapped file is reported as unpreserved instead of being copied over the only copy
+ * of the first edit. Likewise, a merge that fails (e.g. the backup holds a regular
+ * file `helpers` where the replacement has a directory `helpers/`, so the destination
+ * directory cannot be created) marks that file unpreserved rather than aborting the
+ * remaining files. The caller retains the rejected swapped tree whenever this returns
+ * true, so unpreserved edits survive on disk instead of being deleted with it.
+ */
+async function preservePostSwapEdits(swappedDir: string, stagedDir: string, backupDir: string): Promise<boolean> {
+  const [swappedFiles, stagedFiles, backupFiles] = await Promise.all([
+    collectPostSwapTreeFiles(swappedDir),
+    collectPostSwapTreeFiles(stagedDir),
+    collectPostSwapTreeFiles(backupDir)
+  ])
+  let unpreserved = false
+  for (const [key, entry] of swappedFiles) {
+    try {
+      const stagedEntry = stagedFiles.get(key)
+      if (stagedEntry && (await postSwapFilesMatch(entry, stagedEntry))) continue
+      const backupEntry = backupFiles.get(key)
+      if (backupEntry && (await postSwapFilesMatch(entry, backupEntry))) continue
+      const canMergeIntoBackup =
+        !backupEntry || (stagedEntry !== undefined && (await postSwapFilesMatch(backupEntry, stagedEntry)))
+      if (!canMergeIntoBackup) {
+        // Both trees carry a distinct version of this path; overwriting the backup
+        // would destroy the incumbent edit. Leave the backup untouched and let the
+        // caller retain the swapped tree.
+        unpreserved = true
+        continue
+      }
+      const destRelPath = backupEntry ? backupEntry.relPath : entry.relPath
+      const destPath = path.join(backupDir, ...destRelPath.split('/'))
+      await fs.promises.mkdir(path.dirname(destPath), { recursive: true })
+      await fs.promises.copyFile(entry.fullPath, destPath)
+      await fs.promises.chmod(destPath, entry.mode).catch(() => undefined)
+    } catch {
+      // A single file that cannot be merged (path-type conflict, vanishing entry,
+      // ...) must not abort preservation of the remaining files; retain the tree.
+      unpreserved = true
+    }
+  }
+  for (const [key, stagedEntry] of stagedFiles) {
+    if (swappedFiles.has(key)) continue
+    // The staged file was deleted from the published replacement after the swap.
+    // Propagate that deletion to the backup only when the backup copy is identical
+    // to the staged file; a distinct incumbent version is retained instead of being
+    // deleted by a deletion it never saw.
+    const backupEntry = backupFiles.get(key)
+    if (!backupEntry) continue
+    try {
+      if (await postSwapFilesMatch(backupEntry, stagedEntry)) {
+        await fs.promises.rm(path.join(backupDir, ...backupEntry.relPath.split('/')), { force: true })
+      }
+    } catch {
+      // Retaining the backup file is the data-preserving outcome; nothing to record.
+    }
+  }
+  return unpreserved
 }
 
 function extractRemoteRepoIdentity(sourceUrl?: string | null): string | undefined {
@@ -1030,6 +1149,31 @@ export class PluginManagerService extends BaseService {
     readonly allowUpgrade?: boolean
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
+    /**
+     * Re-validate the previous package tree after it has been renamed aside (but before
+     * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
+     * restores the previous package, so an external edit that landed after
+     * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
+     * being deleted with the backup. Edits saved into the published replacement while
+     * this guard runs are likewise preserved on rollback: files that diverge from the
+     * staged package are merged into the backup before restoring it, unless the backup
+     * holds a distinct version of the same path or the merge cannot be represented
+     * there, in which case the backup is restored untouched and the rejected tree is
+     * retained as a `.preserved-` sibling rather than deleted. This covers writes the
+     * guards can observe through the installed/backup paths; a write through a file
+     * descriptor held open across the rename, landing after the final inspection,
+     * cannot be detected by path-based hashing.
+     */
+    readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -1056,7 +1200,12 @@ export class PluginManagerService extends BaseService {
       minProjectedSkills: options.minProjectedSkills,
       allowUpgrade: options.allowUpgrade,
       initialEnabled: options.initialEnabled,
-      initialMcpEnabled: options.initialMcpEnabled
+      initialMcpEnabled: options.initialMcpEnabled,
+      expectExistingInstallation: options.expectExistingInstallation,
+      expectedSkillIds: options.expectedSkillIds,
+      expectedSkillContentHashes: options.expectedSkillContentHashes,
+      beforeSwapGuard: options.beforeSwapGuard,
+      afterSwapGuard: options.afterSwapGuard
     })
   }
 
@@ -1075,6 +1224,31 @@ export class PluginManagerService extends BaseService {
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
     readonly senderId?: WindowId | null
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
+    /**
+     * Re-validate caller-owned state (e.g. the installed skill tree on disk) inside the
+     * plugin commit lock, immediately before the package swap. Throwing aborts the commit
+     * with the installed package untouched.
+     */
+    readonly beforeSwapGuard?: () => Promise<void>
+    /**
+     * Re-validate the previous package tree after it has been renamed aside (but before
+     * any DB commit) inside the plugin commit lock. Throwing aborts the commit and
+     * restores the previous package, so an external edit that landed after
+     * `beforeSwapGuard` read that tree (but before the rename) is preserved instead of
+     * being deleted with the backup. Edits saved into the published replacement while
+     * this guard runs are likewise preserved on rollback: files that diverge from the
+     * staged package are merged into the backup before restoring it, unless the backup
+     * holds a distinct version of the same path or the merge cannot be represented
+     * there, in which case the backup is restored untouched and the rejected tree is
+     * retained as a `.preserved-` sibling rather than deleted. This covers writes the
+     * guards can observe through the installed/backup paths; a write through a file
+     * descriptor held open across the rename, landing after the final inspection,
+     * cannot be detected by path-based hashing.
+     */
+    readonly afterSwapGuard?: (previousPackageDir: string) => Promise<void>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -1104,6 +1278,29 @@ export class PluginManagerService extends BaseService {
       const tmpDest = `${finalPackageDir}.tmp-${randomUUID()}`
       const backupDir = `${finalPackageDir}.bak-${randomUUID()}`
       const previousRow = pluginInstallationService.getById(pluginId)
+      // A staged refresh must not resurrect a concurrently uninstalled plugin: fail inside
+      // the plugin commit lock instead of creating a fresh installation.
+      if (!previousRow && params.expectExistingInstallation) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${pluginId}" was uninstalled; refresh aborted instead of recreating it`
+        )
+      }
+      // Overlapping refreshes serialize on this lock, so re-check the checked baseline here:
+      // the loser must abort stale instead of overwriting the winner's committed tree.
+      if (params.expectedSkillContentHashes) {
+        for (const [expectedSkillId, expectedContentHash] of params.expectedSkillContentHashes) {
+          const currentSkill = agentGlobalSkillService.getById(expectedSkillId)
+          if (!currentSkill || currentSkill.contentHash !== expectedContentHash) {
+            // A newer refresh already committed: report stale (like the caller's own
+            // revision checks) so the renderer re-checks instead of surfacing a generic failure.
+            throw new IpcError(
+              skillErrorCodes.REMOTE_STALE,
+              `Plugin "${pluginId}" refresh aborted: skill "${expectedSkillId}" baseline changed since it was checked`
+            )
+          }
+        }
+      }
       if (previousRow) {
         if (params.isUpgrade === false) {
           throw new IpcError(
@@ -1117,7 +1314,12 @@ export class PluginManagerService extends BaseService {
             `Plugin "${pluginId}" is already installed; confirm upgrade via preview before replacing it`
           )
         }
-        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched)
+        await this.assertCompatibleUpgradeIdentity(previousRow, params.parsed, params.fetched, {
+          // Only a staged refresh of the already-registered package (system-skill Apply /
+          // re-import) may carry a bare-SKILL.md author-only change; an ordinary previewed
+          // install with a different author is a different package and must not replace it.
+          allowBareSkillAuthorChange: params.expectExistingInstallation === true
+        })
       }
       const enabled = previousRow ? previousRow.installState === 'installed-enabled' : (params.initialEnabled ?? true)
       const initialMcpEnabled = params.initialMcpEnabled ?? true
@@ -1131,12 +1333,25 @@ export class PluginManagerService extends BaseService {
       try {
         await copyDirectoryRecursive(params.fetched.packageRoot, tmpDest)
 
+        // Last-moment filesystem re-validation inside the plugin lock: an external edit
+        // saved while the package was parsed/copied must abort here, not be swapped away.
+        await params.beforeSwapGuard?.()
+
         if (await this.pathExists(finalPackageDir)) {
           await fs.promises.rename(finalPackageDir, backupDir)
           hasBackup = true
         }
         await fs.promises.rename(tmpDest, finalPackageDir)
         swapped = true
+
+        // The previous tree is now quarantined in `backupDir`: path-based external
+        // writers can no longer reach it, so re-validating it here closes the window
+        // between `beforeSwapGuard` finishing its reads and the rename above. A throw
+        // lands in the catch below, which removes the new package and restores the
+        // backup (with any intervening edit) to the installed path.
+        if (hasBackup) {
+          await params.afterSwapGuard?.(backupDir)
+        }
 
         // Re-parse against the final installed packagePath and pluginDataDir
         finalParsed = await parsePluginPackage(finalPackageDir, {
@@ -1193,6 +1408,20 @@ export class PluginManagerService extends BaseService {
           )
         }
 
+        // A staged refresh must preserve the expected skill identity inside this lock,
+        // before any DB commit, instead of leaving a recreated installation behind.
+        if (params.expectedSkillIds && params.expectedSkillIds.length > 0) {
+          const projectedIds = new Set(preparedSkills.skills.map((entry) => entry.id))
+          for (const expectedId of params.expectedSkillIds) {
+            if (!projectedIds.has(expectedId)) {
+              throw new IpcError(
+                IpcErrorCode.VALIDATION_FAILED,
+                `Plugin "${pluginId}" refresh changed skill identity; expected ${expectedId} to be preserved`
+              )
+            }
+          }
+        }
+
         savedRow = application.get('DbService').withWriteTx((tx) => {
           const row = pluginInstallationService.upsertTx(tx, {
             id: pluginId,
@@ -1213,7 +1442,47 @@ export class PluginManagerService extends BaseService {
         this.metadataCache.delete(pluginId)
         await fs.promises.rm(tmpDest, { recursive: true, force: true }).catch(() => {})
         if (swapped) {
-          await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
+          // Preserve post-swap external edits (saved into the published replacement
+          // while guards, parsing or projection ran) by merging them into the
+          // quarantined backup before deleting the rejected tree, so rollback
+          // restores them at the installed path instead of erasing them. Edits that
+          // cannot be merged without overwriting a distinct incumbent version (or
+          // whose merge fails, e.g. a file-vs-directory path conflict) are not
+          // silently dropped: the rejected tree is retained next to the installed
+          // path as a `.preserved-` sibling instead of being deleted, and the backup
+          // is restored untouched for those paths.
+          let retainSwappedTree = false
+          if (hasBackup) {
+            retainSwappedTree = await preservePostSwapEdits(
+              finalPackageDir,
+              params.fetched.packageRoot,
+              backupDir
+            ).catch((preserveError) => {
+              logger.warn('Failed to preserve post-swap edits during plugin rollback', {
+                pluginId,
+                error: preserveError
+              })
+              return true
+            })
+          }
+          if (!retainSwappedTree) {
+            await fs.promises.rm(finalPackageDir, { recursive: true, force: true }).catch(() => {})
+          } else {
+            const preservedDir = `${finalPackageDir}.preserved-${randomUUID()}`
+            const retained = await fs.promises
+              .rename(finalPackageDir, preservedDir)
+              .then(() => preservedDir)
+              .catch(() => null)
+            // If the rename itself fails, leave the rejected tree in place: deleting
+            // it would destroy the only copy of the unpreserved edit, and the backup
+            // restore below is skipped while the installed path is still occupied.
+            logger.warn(
+              retained
+                ? 'Retained rejected plugin package with unpreserved post-swap edits during rollback'
+                : 'Failed to retain rejected plugin package during rollback; leaving it in place',
+              { pluginId, preservedDir: retained ?? preservedDir }
+            )
+          }
         }
         if (hasBackup && !(await this.pathExists(finalPackageDir))) {
           await fs.promises.rename(backupDir, finalPackageDir).catch(() => {})
@@ -1897,7 +2166,8 @@ export class PluginManagerService extends BaseService {
   private async assertCompatibleUpgradeIdentity(
     existingRow: InstalledPlugin,
     incomingParsed: ParsedPluginPackage,
-    incomingFetched: FetchedPluginSource
+    incomingFetched: FetchedPluginSource,
+    options?: { readonly allowBareSkillAuthorChange?: boolean }
   ): Promise<void> {
     const existingPackageDir = application.getPath('feature.plugins.packages', existingRow.id)
     const existingDataDir = application.getPath('feature.plugins.data', existingRow.id)
@@ -1942,7 +2212,16 @@ export class PluginManagerService extends BaseService {
         mismatch()
       }
     } else {
-      if (existingDev && incomingDev && existingDev !== incomingDev) {
+      // A bare SKILL.md package copies the mutable skill `author` frontmatter into
+      // developerName. Only a staged refresh of the already-registered package (whose
+      // provenance was re-validated by the caller) may treat an author-only change as the
+      // same package; an ordinary previewed install by a different author must not
+      // silently replace the registered one while keeping its skill id and enablement.
+      const isBareSkillPackage =
+        options?.allowBareSkillAuthorChange === true &&
+        existingParsed.manifestSource === 'SKILL.md' &&
+        incomingParsed.manifestSource === 'SKILL.md'
+      if (!isBareSkillPackage && existingDev && incomingDev && existingDev !== incomingDev) {
         mismatch()
       }
       if (existingRepo && incomingRepo && existingRepo !== incomingRepo) {

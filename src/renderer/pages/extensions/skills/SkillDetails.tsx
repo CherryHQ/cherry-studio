@@ -37,6 +37,7 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import { skillErrorCodes } from '@shared/ipc/errors/skill'
 import type { SkillRemoteUpdateCheck } from '@shared/types/skill'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+import { hasSkillLocalUpdateProvenance } from '@shared/utils/skillMarketplace'
 
 import { SkillFileBrowser, type SkillFileBrowserHandles } from './SkillFileBrowser'
 
@@ -291,7 +292,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                   <FolderOpen size={14} />
                   {t('library.skill_detail.open_folder')}
                 </DropdownMenuItem>
-                {skill.source === 'marketplace' ? (
+                {(skill.source === 'marketplace' && !skill.sourcePluginId) || hasSkillLocalUpdateProvenance(skill) ? (
                   <DropdownMenuItem
                     disabled={checkingRemote || applyingRemote}
                     onSelect={() => void checkRemoteUpdate()}>
