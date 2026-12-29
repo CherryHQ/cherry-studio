@@ -115,8 +115,8 @@ SessionViewState(E) = (epoch, historyRevision, H(historyRevision), liveRevision,
 
 - **有界域：** 2 个独立客户端（`Clients = {1, 2}`，可持有相同 `(epoch, historyRevision)` 与不同 `liveRevision`）、`MaxRev = 4`、`MaxEpoch = 2`、`DeltaWindow = 2`、`MaxLiveRev = 3`，在 `tla@0.0.22` 下目标去重状态数控制在 5,000–30,000。
 - **可乱序在途状态：** 为每个客户端维护有界无序集合 `inflightFrames[c]`（允许乱序、迟到或丢弃的在线 `delta` 与 `LivePartPatch` 帧）、`inflightAttach[c]`（在途 `attach` 响应）以及 `inflightLoadOlder[c]`（携带发起时的 `(epoch, resetGeneration)`）。
-- **受检状态转移：** `AppendMsg`、`UpdateSettledMsg`、`PartOnDoneWhileLive`、`EmitLivePartPatch`、`TerminalCommitAtomic`、`TerminalPersistFail`、`BranchReset`、`EvictIdleLRU`、`DbRestore`、`ClientDetach`、`ClientAttach`、`DropOrReorderFrame`、`ForceLiveReattach`（缺口或非法定位触发）、`DeliverOnlineFrame`、`StartLoadOlder` 与 `CompleteLoadOlder`。
-- **弱公平性活性（`EventuallyConverges`）：** 在客户端保持挂载且主进程写入/重置趋于静止的前提下，对 `DeliverOnlineFrame`、`ForceLiveReattach`、`ClientAttach` 与 `DeliverAttachResponse` 施加 `WF_vars`，保证所有在线客户端最终收敛到主进程权威的 `(dbRows, live)`。仿照 `tests/fixtures/approval/Approval.tla:56` 与 `scripts/__tests__/approvalModel.test.ts:158–166`，刻意移除 `WF_vars` 的变异必须触发活性反例。
+- **受检状态转移：** `AppendMsg`、`UpdateSettledMsg`、`PartOnDoneWhileLive`、`EmitLivePartPatch`、`TerminalCommitAtomic`、`TerminalPersistFail`、`BranchReset`、`EvictIdleLRU`、`DbRestore`、`ClientDetach`、`ClientAttach`、`DeliverAttachResponse`、`DropOrReorderFrame`、`ForceLiveReattach`（缺口或非法定位触发）、`DeliverOnlineFrame`、`StartLoadOlder` 与 `CompleteLoadOlder`。
+- **弱公平性活性（`EventuallyConverges`）：** 在客户端保持挂载且主进程写入/重置趋于静止的前提下，对 `DeliverOnlineFrame`、`ForceLiveReattach`、`ClientAttach` 与 `DeliverAttachResponse` 施加 `WF_vars`，保证所有在线客户端最终收敛到主进程权威的 `(dbRows, live)`。仿照 `tests/fixtures/approval/Approval.tla:56` 与 `scripts/__tests__/approvalModel.test.ts:158–166`，刻意移除 `WF_vars` 的变异必须以退出码 `13` 失败（`Temporal property EventuallyConverges was violated`）。
 - **生产轨迹精化字母表：** 真实 SQLite + IPC 集成测试采集的标注边必须精化映射到 `Attach304`、`AttachDelta`、`AttachSnapshot`、`OnlineDelta`、`LivePatch`、`ForceLiveReattach`、`TerminalAtomic`、`BranchReset`、`EvictLRU`、`DbRestore`、`LoadOlderCommit` 与 `LoadOlderDiscard`。
 
 ### 编译期与运行期防漂移护栏
@@ -138,7 +138,8 @@ SessionViewState(E) = (epoch, historyRevision, H(historyRevision), liveRevision,
 
 | 事件 | 主进程行为 | 渲染进程行为 |
 | --- | --- | --- |
-| 首次挂载（无游标 `attach`） | 若不存在则懒分配协调器 `(epoch, historyRevision = 1)`；读取热窗口首页（`firstPage`、`deferToolOutputs: true`、`historyActions`、`turnOrigins`）+ 当前 `LiveMap`；登记订阅租约。 | 将 `snapshot` 装入扁平有序列表 + ID 索引 + `olderCursor`；为活跃行接入 `ProjectionRowLayout`。 |
+| 首次持久化写入或无头轮次启动（零窗口挂载） | 若协调器尚未分配，懒分配 `(epoch, historyRevision = 1)`，在每次持久化提交时推进 `historyRevision` 并记录有界 delta 元数据（活跃期间维护 `LiveMap`），闲置后落入 Idle LRU；零 IPC 构造开销。 | 无渲染进程挂载；此后首个无游标 `attach` 始终获得覆盖全部既有提交与当前活跃 `LiveMap` 的完整权威 `snapshot`。 |
+| 首次挂载（无游标 `attach`） | 复用已有协调器（若不存在则懒分配 `(epoch, historyRevision = 1)`）；读取热窗口首页（`firstPage`、`deferToolOutputs: true`、`historyActions`、`turnOrigins`）+ 当前 `LiveMap`；登记订阅租约。 | 将 `snapshot` 装入扁平有序列表 + ID 索引 + `olderCursor`；为活跃行接入 `ProjectionRowLayout`。 |
 | `<Activity mode="hidden">`（解绑） | 移除推送租约；协调器元数据保留在有界 **Idle LRU**（256–512 个闲置实体，仅存元数据、零消息正文）；活跃执行不受影响。 | 解除 IPC 订阅，本地保留扁平列表、`(epoch, historyRevision)` 及最后应用的 `liveRevision`（闲置时为 `undefined`）。 |
 | `<Activity mode="visible">`（恢复，无变更） | `epoch`、`historyRevision` 与 `sinceLiveRevision`（同为闲置或相同 `liveRevision`）均一致且 `!forceLiveBaseline` → 返回 `{ kind: 'unchanged' }`（0 SQLite 查询、0 序列化）。 | 重新挂接在线监听；零状态更新、零重渲染。 |
 | `<Activity mode="visible">`（恢复，后台有追加/更新或流式期间推进） | 合并 `(sinceHistoryRevision, currentHistoryRevision]` 受影响 ID；非空时执行受控 O(1) 常量次批量 SQLite 查询（`WHERE id IN (...)`、`deferToolOutputs: true` + 复用协调器缓存 `agentId` 归属的边界列，零全页扫描）；若仅 `live` 推进则跳过 SQLite 直接返回 `{ kind: 'delta', appended: [], updated: [], invalidatedToolResults: [], live: { liveRevision, executions } }`。 | 执行 `applySessionViewDelta`：尾部追加、按 ID 原地更新已加载行（含较老已加载页，忽略未加载老行）、用 `delta.invalidatedToolResults` 失效 `ToolResultService`、安装所覆盖的 `{ liveRevision, executions }` 基线。 |
@@ -148,7 +149,8 @@ SessionViewState(E) = (epoch, historyRevision, H(historyRevision), liveRevision,
 | 轮次终端持久化失败 | 在 `LiveMap` 保留可读内容并标记 `status: 'unresolved'` 与 `persistenceError`；发布执行态更新（不宣称 DB 交接成功）。 | 保留可读实时输出并展示可恢复错误提示。 |
 | `LivePartPatch` 帧号缺口或非法定位 | 收到携当前 `(epoch, historyRevision)` 与 `forceLiveBaseline: true` 的 `attach`；若 `historyRevision` 未变则跳过 SQLite 直接返回 `{ kind: 'delta', appended: [], updated: [], invalidatedToolResults: [], live: { liveRevision, executions } }`。 | 执行 owner 级 `ToolResultService` 详情缓存失效，并安装最新 `{ liveRevision, executions }` 基线，不重读未变更历史行。 |
 | 活跃会话命令（`ai.stream.abort`、`ai.tool.respond_approval`） | 接收 `sessionId`（或规范 `agent-session:<id>`），内部解析当前活跃/副上下文并执行，结果经同一视图流广播。 | 仅按 `sessionId` 发命令，不再查询 `streamTopicId` 或轮询 `SharedCache` 等待轮次结束。 |
-| 多窗口 / 零窗口（无头运行） | 多窗口共享同一协调器，一次读取扇出同一不可变帧；零在线窗口时照常推进版本与完成轮次且零 IPC 构造开销。 | 所有在线窗口严格收敛至同一 `(epoch, historyRevision)` 视图。 |
+| 归属智能体被归档（移入回收站）、恢复或永久删除且保留其会话（`AgentService`，含无活跃 delivery 场景） | 通过规范 post-`withWriteTx` 变更源为每个受影响保留会话发射 `'reset'`，清除协调器缓存的 `agentId` 可用性并推进 `historyRevision`（防止隐藏标签页误命中 304，并向在线标签页推送最新 `historyActions`）。 | 在线标签页收到含最新 `historyActions` 的 `snapshot`；已解绑标签页恢复时因 `historyRevision` 变化获得最新 `snapshot`。 |
+| 多窗口 / 零窗口（无头运行） | 多窗口共享同一协调器，一次读取扇出同一不可变帧；零在线窗口时照常懒分配/推进版本与完成轮次且零 IPC 构造开销。 | 所有在线窗口严格收敛至同一 `(epoch, historyRevision)` 视图。 |
 
 ## 可证伪假设与重审条件
 
@@ -173,9 +175,9 @@ SessionViewState(E) = (epoch, historyRevision, H(historyRevision), liveRevision,
 2. **Layer 2（`#30861` 前半 —— 共享协议 + 零依赖纯核 + `tla-ts` 形式化证明）：**
    - 新增 `src/shared/ai/sessionView.ts`，严格仅包含跨进程线协议契约与游标品牌类型（`SessionEntityId`、`SessionViewEpoch`、`HistoryRevision`、`LiveRevision`、`AttachRequest`、`AttachResponse`、`SessionViewFrame`、`LiveOverlaySnapshot`）；主进程专用的 `ScopedStreamTopicId` 置于 `src/main/ai/sessionView/`，渲染进程专用的 `AssistantRowBinding` 置于渲染层读取侧（`src/renderer/types/` 或 `src/renderer/services/aiTransport/`）。
    - 新增零运行时依赖纯核模块（`planAttachResponse` + delta 合并、`applySessionViewDelta` + `loadOlder` `resetGen` 守卫）。
-   - 新增有界原生 `tests/fixtures/sessionView/SessionViewProtocol.tla`（含每客户端无序在途集合 `inflightFrames[c]`、`inflightAttach[c]`、`inflightLoadOlder[c]`、同持久游标异实时游标双客户端与显式 `WF_vars`）、直连生产纯核的 `sessionViewCore.tla.ts` 及 `scripts/__tests__/sessionViewModel.test.ts`（锁定 `tla@0.0.22`），穷举证明 Safety（`NoFalse304`、`SumTypeExclusivity`、`LoadOlderBranchSafety`、`OnlineConvergence`）、Ghost Counter 复杂度上界（`unchanged ⇒ dbReads == 0`、`delta(历史未变) ⇒ dbReads == 0`、`delta(历史变更) ⇒ 常量次批量读`、`PartOnDoneWhileLive ⇒ rowBroadcasts == 0`）、Liveness（`EventuallyConverges`）及 5 个刻意触发 `exit 12` 的变异反例（去掉 `epoch`、去掉 `sinceLiveRevision`/`forceLiveBaseline`、去掉 `resetGen`、拆散原子交接或放开 live per-part 整行广播，以及移除 `WF_vars` 触发活性反例）。
+   - 新增有界原生 `tests/fixtures/sessionView/SessionViewProtocol.tla`（含每客户端无序在途集合 `inflightFrames[c]`、`inflightAttach[c]`、`inflightLoadOlder[c]`、同持久游标异实时游标双客户端与显式 `WF_vars`）、直连生产纯核的 `sessionViewCore.tla.ts` 及 `scripts/__tests__/sessionViewModel.test.ts`（锁定 `tla@0.0.22`），穷举证明 Safety（`NoFalse304`、`SumTypeExclusivity`、`LoadOlderBranchSafety`、`OnlineConvergence`）、Ghost Counter 复杂度上界（`unchanged ⇒ dbReads == 0`、`delta(历史未变) ⇒ dbReads == 0`、`delta(历史变更) ⇒ 常量次批量读`、`PartOnDoneWhileLive ⇒ rowBroadcasts == 0`）、Liveness（`EventuallyConverges`）及 5 项刻意故障变异测试：4 项 Safety 变异以退出码 `12` 失败（去掉 `epoch`、去掉 `sinceLiveRevision`/`forceLiveBaseline`、去掉 `resetGen`、拆散原子交接或放开 live per-part 整行广播），1 项移除 `WF_vars` 的 Liveness 变异以退出码 `13` 失败（`Temporal property EventuallyConverges was violated`）。
 3. **Layer 3（`#30861` 后半 —— 主进程 `SessionViewService` + 写入收口 + 命令路由）：**
-   - 将 `AgentSessionMessageService` 13 处写入（同步修复审计出的 3 处 `entityIds`/`routeParams` 缺口）以及 `AgentChatContextProvider`、`AiUsageRecordService`、`AgentSessionService.notifyPurged` 统一收敛至强类型 post-`withWriteTx` 规范会话变更源（`'append' | 'update' | 'reset'`，过滤 off-branch，带 `parentId === activeBranchHead` 运行期守卫）。
+   - 将 `AgentSessionMessageService` 13 处写入（同步修复审计出的 3 处 `entityIds`/`routeParams` 缺口）以及 `AgentChatContextProvider`、`AiUsageRecordService`、`AgentSessionService.notifyPurged` 和 `AgentService` 影响保留会话的归档/恢复/永久删除生命周期变更（即使无活跃 delivery 也逐会话发射 `'reset'`）统一收敛至强类型 post-`withWriteTx` 规范会话变更源（`'append' | 'update' | 'reset'`，过滤 off-branch，带 `parentId === activeBranchHead` 运行期守卫）。
    - 基于传输无关 `SessionSink` 实现 `SessionViewService`（Idle LRU 且 DB 恢复清空、多执行 `LiveMap`、live 期 per-part `onDone` 静默、原子 `live → settled` / `unresolved` 交接、`deferToolOutputs: true`、`readHistoryActions`、`turnOrigins`、`invalidatedToolResults`）。
    - 在主进程按 `sessionId` 路由 `ai.stream.abort` 与 `ai.tool.respond_approval`，并向 `#26918` 暴露规范领域变更源。
    - 落地 Oxlint 规则 `session-view/single-mutation-publisher`、扩展 `scripts/lint/incremental-projection.mjs`，并补充 SQLite（`setupTestDatabase()`）、确定性查询/广播次数断言与 `SessionViewProtocol.tla` Trace 回放校验。
@@ -196,10 +198,10 @@ SessionViewState(E) = (epoch, historyRevision, H(historyRevision), liveRevision,
 
 ## 验收标准
 
-- AC1 — 原生 `SessionViewProtocol.tla`（含有界无序在途帧/重连/分页集合、不同 live 游标双客户端与显式 `WF_vars`）与直连生产代码的 `sessionViewCore.tla.ts` 在 `tla@0.0.22` 下穷举验证通过 `NoFalse304`、`SumTypeExclusivity`、`LoadOlderBranchSafety`、`OnlineConvergence`、`ComplexityBounds` 幽灵计数及 `EventuallyConverges` 活性，且 5 项刻意故障变异（含移除 `WF_vars`）均以退出码 12 命中预期违背（验证：unit）
+- AC1 — 原生 `SessionViewProtocol.tla`（含有界无序在途帧/重连/分页集合、显式 `DeliverAttachResponse` 转移、不同 live 游标双客户端与显式 `WF_vars`）与直连生产代码的 `sessionViewCore.tla.ts` 在 `tla@0.0.22` 下穷举验证通过 `NoFalse304`、`SumTypeExclusivity`、`LoadOlderBranchSafety`、`OnlineConvergence`、`ComplexityBounds` 幽灵计数及 `EventuallyConverges` 活性；4 项 Safety 故障变异以退出码 12 命中预期不变量违背，移除 `WF_vars` 以退出码 13 命中时序活性违背（验证：unit）
 - AC2 — 从 `<Activity mode="hidden">` 恢复且 `epoch`、`historyRevision` 与 `liveRevision`（或闲置态）全部一致且 `!forceLiveBaseline` 时，通过主进程 Idle LRU 返回 `{ kind: 'unchanged' }`，达成零 SQLite 查询、零载荷序列化与零渲染行重渲染；流式期间两个共享 `(epoch, historyRevision)` 的窗口中，仅错过 `LivePartPatch` 的窗口收到最新 `{ liveRevision, executions }` 实时基线（零 SQLite 查询），未掉队窗口返回 `{ kind: 'unchanged' }`（验证：unit）
 - AC3 — 后台在保留 delta 窗口内发生 `append` 或 `update` 后恢复挂载时，主进程合并受影响 ID 并在受控 O(1) 常量级 SQLite 语句预算内完成读取（计入所有嵌套服务调用含 `historyActions` 与其边界回退路径、`deferToolOutputs: true`、`turnOrigins`，零全页扫描且与历史规模 $N$ 和 $|\Delta|$ 无关），渲染层保持未变更行的 `Object.is` 引用不变，原地更新已加载老行并忽略未加载老行（验证：unit）
-- AC4 — 切分支、删除、Idle LRU 淘汰（`epoch` 不匹配）、delta 窗口溢出或数据库恢复均干净退回 `{ kind: 'snapshot' }` 并递增 `resetGeneration`，丢弃任何在途旧分支 `loadOlder` 响应而不发生错位拼接（验证：unit）
+- AC4 — 切分支、删除、归属智能体归档/恢复/永久删除且保留会话（含无活跃 delivery）、Idle LRU 淘汰（`epoch` 不匹配）、delta 窗口溢出或数据库恢复均干净推进持久修订号/epoch、返回 `{ kind: 'snapshot' }`（更新 `historyActions` 且不发生假阳性 304）并递增 `resetGeneration`，丢弃任何在途旧分支 `loadOlder` 响应而不发生错位拼接（验证：unit）
 - AC5 — 处于活跃 `live` 态消息的中间单 part `onDone` SQLite 落盘产生零次整行 `delta.updated` 广播，同时 `LivePartPatch` 在 20,000+ 已完成 part 场景下以 O(1) 仅唤醒目标 part 订阅者（验证：renderer）
 - AC6 — 终端持久化提交后发出单帧原子 `live → settled` 交付已提交行（含关联用户消息的 `historyActions`）并移除实时执行；持久化失败则在 `status: 'unresolved'` 下保留可读输出；切换瞬间 `MessagePartsRenderer` 保持 React 组件树与 `partId` key 不变（`mountCount === 1`），无滚动锚点跳动或选区丢失（验证：Electron）
 - AC7 — 活跃智能体会话的订阅与命令（`ai.stream.abort`、`ai.tool.respond_approval`、朗读、完成回调）仅按 `sessionId` 寻址，主进程内部路由 `:ctx:<ctxId>` 副上下文，消息列表数据路径彻底移除 `streamTopicId` 与逐条 `turnOrigin` `SharedCache` 读取（验证：Electron）
