@@ -10,12 +10,12 @@ Status: implemented
 
 ## 决策
 
-`inferCustomModelReasoning` 在模型显式声明 REASONING 能力但未命中任何 PROFILE 规则时，合成 effort 控件 `[low, medium, high, none]`（`none` 追加在末尾，使旧式以首项为回退的逻辑仍落在 `low`）。命中 PROFILE 但本身无档位（如 `step-3`）属于有意的固定推理模型，保持无档位而不回退——除非该行存有 provider 声明的 controls，它们在所有读取路径上都优先于无档位启发式与当前的 REASONING 能力。已识别的家族词汇在创建与读取两条路径上优先于 Ollama 通用回退。已有的 wire 投影仍会对该档位做过滤：无法编码 effort（或“关闭”）的端点会丢掉不支持的档位，被禁用的 wire 解析为空，控件保持隐藏。`ModelService` 在 Ollama 上保留更丰富的 `toggle + [low, medium, high]` 描述符（包括 `magistral` 等无档位 PROFILE 家族，其本地端点仍可切换思考），其关闭思考的能力不变。默认档位的推导保持无状态：在 enrichment 阶段按当前能力实时推导（不持久化），移除 REASONING 后即清除；`CreateModelDto`/`UpdateModelDto` 约定不变（intrinsic controls 仍归 catalog 所有，行数据只携带 `defaultEffort`）。
+`inferCustomModelReasoning` 在模型显式声明 REASONING 能力但未命中任何 PROFILE 规则时，合成 effort 控件 `[low, medium, high]`。该档位不包含 `none`：未命中的 ID 无法证明端点支持关闭推理，提供“Off”选项会发送不受支持的 `reasoning_effort: 'none'`（如 Prime INTELLECT-4 只接受 `low`/`high`/`max`）。命中 PROFILE 但本身无档位（如 `step-3`）属于有意的固定推理模型，保持无档位而不回退——除非该行存有 provider 声明的 controls，它们在所有读取路径上都优先于无档位启发式与当前的 REASONING 能力。已识别的家族词汇在创建与读取两条路径上优先于 Ollama 通用回退。已有的 wire 投影仍会对该档位做过滤：无法编码 effort（或“关闭”）的端点会丢掉不支持的档位，被禁用的 wire 解析为空，控件保持隐藏。`ModelService` 在 Ollama 上保留更丰富的 `toggle + [low, medium, high]` 描述符（包括 `magistral` 等无档位 PROFILE 家族，其本地端点仍可切换思考），其关闭思考的能力不变。默认档位的推导保持无状态：在 enrichment 阶段按当前能力实时推导（不持久化），移除 REASONING 后即清除；`CreateModelDto`/`UpdateModelDto` 约定不变（intrinsic controls 仍归 catalog 所有，行数据只携带 `defaultEffort`）。
 
 ## 考虑过的替代方案
 
 - 通过模型 DTO 持久化用户可编辑的 controls：否决。无状态回退已覆盖需求，没有必要扩大创建/更新契约；intrinsic controls 按设计归 catalog 所有。
-- 为所有格式都加上独立的 toggle 控件（关闭开关）：否决。这与 gpt-oss、o1/o3/o4 等内置最小档位（只有 effort 档、没有 toggle）不一致。合成档位改为把 `none` 作为追加的 effort 值，由 wire 投影仅在端点能编码“关闭”时才暴露——这样用户自定义的 `reasoning_effort: 'none'` opt-out 不会被合成档位当作不支持而剥除。
+- 为所有格式都加上独立的 toggle 控件（或追加 `none` 档位）：否决。这与 gpt-oss、o1/o3/o4 等内置最小档位（只有 effort 档、没有关闭开关）不一致；且通用 wire 能编码“关闭”并不等于未识别模型接受它——因此合成档位保持 `[low, medium, high]`，与内置最小档位一致。（Ollama 保留 toggle，因为其本地 `think` wire 确实可以切换。）
 - 自定义档位值或参数名（issue 中的“更佳”期望）：延后。目前尚无对应的 UI 与 DTO 契约。
 
 ## 后果

@@ -2181,15 +2181,14 @@ describe('ModelService — reasoning descriptor enrichment', () => {
       }
     ])
 
-    // `none` is appended last (index-0 fallbacks stay on `low`) and the
-    // OpenAI-chat wire can encode "off", so it stays selectable — a user's
-    // custom `reasoning_effort: 'none'` opt-out is then not stripped as
-    // unsupported by buildAgentParams.
-    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high', 'none'] }])
-    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
+    // No `none`: an unmatched id gives no evidence the endpoint can encode
+    // "off", so the synthetic ladder must not offer an Off option that
+    // would send an unsupported `reasoning_effort: 'none'`.
+    expect(created.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high'] }])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
 
     const [listed] = modelService.list({ providerId: 'my-compat' })
-    expect(listed.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
+    expect(listed.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
   })
 
   it('leaves an unknown custom id without declared reasoning untouched (#25203)', async () => {
@@ -2233,7 +2232,7 @@ describe('ModelService — reasoning descriptor enrichment', () => {
         }
       }
     ])
-    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high', 'none'])
+    expect(created.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
 
     const updated = modelService.update('my-compat', 'acme-custom-reasoner-xyz', { capabilities: [] })
     expect(updated.reasoning).toBeUndefined()
