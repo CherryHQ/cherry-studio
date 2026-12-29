@@ -1,6 +1,6 @@
-import * as SwitchPrimitive from '@radix-ui/react-switch'
 import { cva } from 'class-variance-authority'
 import { CircleHelp } from 'lucide-react'
+import * as SwitchPrimitive from 'radix-ui/switch'
 import * as React from 'react'
 import { useId } from 'react'
 
