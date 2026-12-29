@@ -38,7 +38,7 @@ vi.mock('@main/core/platform', () => ({
     return mocks.isWin
   }
 }))
-vi.mock('@main/services/codeCli', () => ({ getHermesHome: mocks.getHermesHome }))
+vi.mock('@main/services/localRuntime', () => ({ getHermesHome: mocks.getHermesHome }))
 vi.mock('@main/utils/processRunner', async (importOriginal) => ({
   ...(await importOriginal<typeof ProcessRunner>()),
   crossPlatformSpawn: mocks.spawn
@@ -51,6 +51,11 @@ vi.mock('@main/utils/shellEnv', () => ({
 const { HermesDashboardService } = await import('../HermesDashboardService')
 
 class FakeChild extends EventEmitter {
+  override once(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'spawn' && this.pid) queueMicrotask(() => this.emit('spawn'))
+    return super.once(event, listener)
+  }
+
   pid = 43001
   exitCode: number | null = null
   signalCode: NodeJS.Signals | null = null
@@ -64,16 +69,22 @@ class FakeChild extends EventEmitter {
   }
 }
 
+const { ProcessManager } = await import('@main/services/process')
+let processManager: InstanceType<typeof ProcessManager>
+
 describe('HermesDashboardService', () => {
   let child: FakeChild
 
   beforeEach(() => {
     BaseService.resetInstances()
+    processManager = new ProcessManager()
     vi.clearAllMocks()
     mocks.isWin = false
     child = new FakeChild()
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       if (name === 'BinaryManager') {
         return {
           getToolSnapshots: vi.fn(async () => ({
@@ -170,7 +181,9 @@ describe('HermesDashboardService', () => {
 
   it('pins the spawned Dashboard to the session Hermes home, replacing inherited variants', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({
           hermes: { availability: { source: 'mise', path: '/managed/bin/hermes' } }
@@ -225,9 +238,35 @@ describe('HermesDashboardService', () => {
     await expect(new HermesDashboardService().start()).resolves.toMatchObject({ success: true })
   })
 
+  it('fails startup without spawning when the agent installation is being updated', async () => {
+    mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
+      if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') {
+        return {
+          acquirePresetLaunchLease: () => {
+            throw new Error('Local agent is being updated')
+          }
+        }
+      }
+      throw new Error(`Unexpected application.get(${name})`)
+    })
+    const service = new HermesDashboardService()
+
+    await expect(service.start()).resolves.toEqual({
+      success: false,
+      reason: 'startup_failed',
+      message: 'Local agent is being updated'
+    })
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(service.getStatus()).toEqual({ status: 'error' })
+  })
+
   it('reports a missing Hermes binary without spawning a process', async () => {
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return {
         getToolSnapshots: vi.fn(async () => ({ hermes: { availability: { source: 'none' } } }))
       }
@@ -290,7 +329,9 @@ describe('HermesDashboardService', () => {
         })
     )
     mocks.appGet.mockImplementation((name: string) => {
+      if (name === 'ProcessManager') return processManager
       if (name === 'CacheService') return { setShared: mocks.cacheSetShared }
+      if (name === 'LocalAgentInstallService') return { acquirePresetLaunchLease: vi.fn(() => ({ dispose: vi.fn() })) }
       return { getToolSnapshots }
     })
     const service = new HermesDashboardService()
@@ -307,6 +348,45 @@ describe('HermesDashboardService', () => {
     })
     await expect(stopping).resolves.toBeUndefined()
     expect(mocks.spawn).not.toHaveBeenCalled()
+  })
+
+  it('aborts a pending status request on stop and ignores a late success', async () => {
+    const service = new HermesDashboardService()
+    const pending = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const starting = service.start()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const signal = vi.mocked(fetch).mock.calls[0][1]?.signal
+
+    await service.stop()
+    await expect(starting).resolves.toMatchObject({ success: false, reason: 'cancelled' })
+    expect(signal?.aborted).toBe(true)
+    expect(processManager.get('hermes-dashboard')).toBeUndefined()
+    pending.resolve(Response.json({ hermes_home: '/home/test/.hermes', gateway_running: false }))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(service.getStatus()).toEqual({ status: 'stopped' })
+    expect(mocks.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('allows a retry after a spawn error even if the old streams close later', async () => {
+    const service = new HermesDashboardService()
+    const failed = child
+    failed.pid = 0
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('not ready'))
+    const starting = service.start()
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce())
+    failed.emit('error', new Error('spawn ENOENT'))
+    await expect(starting).resolves.toMatchObject({ success: false, message: expect.stringContaining('ENOENT') })
+    expect(service.isRunning()).toBe(false)
+    expect(process.kill).not.toHaveBeenCalled()
+
+    child = new FakeChild()
+    mocks.spawn.mockReturnValue(child)
+    await expect(service.start()).resolves.toMatchObject({ success: true })
+    failed.close()
+    expect(service.getStatus().status).toBe('running')
+    await service.stop()
+    expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
   })
 
   it('rejects new dashboards once lifecycle shutdown begins', async () => {

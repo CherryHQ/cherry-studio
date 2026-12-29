@@ -24,6 +24,7 @@ function bucket(date: string, totalTokens: number, overrides: Partial<AiUsageRec
     totalCost: 0,
     recordCount: 1,
     requestCount: 1,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 0,
     ...overrides
@@ -145,6 +146,22 @@ describe('buildChartSeries', () => {
         values: [10, 0, 5],
         total: 15
       }
+    ])
+  })
+
+  it('keeps provider-model groups separate when their IDs contain the grouping separator', () => {
+    const series = buildChartSeries(
+      [
+        bucket('2026-03-01', 30, { providerId: 'local', modelId: 'custom---::-chat' }),
+        bucket('2026-03-02', 10, { providerId: 'local---::-custom', modelId: 'chat' })
+      ],
+      periods,
+      options
+    )
+
+    expect(series).toMatchObject([
+      { identity: { providerId: 'local', modelId: 'custom---::-chat' }, values: [30, 0, 0], total: 30 },
+      { identity: { providerId: 'local---::-custom', modelId: 'chat' }, values: [0, 10, 0], total: 10 }
     ])
   })
 

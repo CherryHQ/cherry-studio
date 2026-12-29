@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import type { ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { jsonRpcResponseSchema } from '@cherrystudio/remote-protocol'
 import { interactionFormSchema } from '@cherrystudio/remote-protocol/agent'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import type { AgentConfigChangePreview } from '@shared/ai/agentConfigToolOutput'
-import type { LocalPermissionOption } from '@shared/ai/localAgent'
 
 import { projectInteractionContent, sha256 } from '../agentQueries'
 import {
@@ -99,7 +99,7 @@ describe('remote interaction projection', () => {
     const networkPolicy = JSON.stringify({
       applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.org', action: 'deny' } }
     })
-    const localPermissionOptions: LocalPermissionOption[] = [
+    const localPermissionOptions: ToolApprovalOption[] = [
       { optionId: 'acceptForSession', decision: 'acceptForSession', label: 'allow_session', name: 'For session' },
       {
         optionId: execPolicy,
@@ -137,7 +137,7 @@ describe('remote interaction projection', () => {
   })
 
   it('shows arbitrary ACP choices and persistence warnings, and maps Local Claude’s session button', () => {
-    const options: LocalPermissionOption[] = [
+    const options: ToolApprovalOption[] = [
       {
         optionId: 'native-persist',
         decision: 'acceptAlways',
@@ -148,13 +148,39 @@ describe('remote interaction projection', () => {
       { optionId: 'native-reject', decision: 'decline', name: 'Reject this request' }
     ]
     const acp = { localAcpTool: { title: 'Archive', rawInput: { targets: ['tmp'] } }, localPermissionOptions: options }
-    const acpForm = projectInteractionForm('ACP: Archive', acp)
+    const acpForm = projectInteractionForm('ACP: run_command', acp)
+    expect(acpForm?.title).toBe('ACP: Archive')
     expect(acpForm?.actions[0]).toMatchObject({ id: 'native-persist', label: 'Always for this project' })
     expect(acpForm?.notices).toEqual([
       { actionId: 'native-persist', tone: 'warning', text: 'Trust the project first' },
       { actionId: 'native-persist', tone: 'info', text: expect.any(String) }
     ])
     expect(acpForm?.blocks).toEqual([{ kind: 'json', value: acp.localAcpTool }])
+
+    const external = {
+      externalTool: { title: 'Archive', rawInput: { targets: ['tmp'] } },
+      localPermissionOptions: options
+    }
+    const externalForm = projectInteractionForm('run_command', external)
+    expect(externalForm?.title).toBe('ACP: Archive')
+    expect(externalForm?.blocks).toEqual([{ kind: 'json', value: external.externalTool }])
+
+    const hostWriteForm = projectInteractionForm('Write', {
+      path: '/tmp/out.txt',
+      content: 'hello',
+      externalTool: { title: 'Write', name: 'Write', kind: 'edit', locations: [{ path: '/tmp/out.txt' }] },
+      localPermissionOptions: options
+    })
+    expect(hostWriteForm?.title).toBe('ACP: Write')
+    expect(hostWriteForm?.blocks).toEqual([
+      {
+        kind: 'kv',
+        entries: [
+          { label: 'path', value: '/tmp/out.txt' },
+          { label: 'content', value: 'hello' }
+        ]
+      }
+    ])
     const claude = {
       localPermissionOptions: [
         { optionId: 'allow', decision: 'accept', name: 'Allow' },
@@ -216,6 +242,37 @@ describe('remote interaction projection', () => {
   it('keeps single-question header as subtitle', () => {
     const form = projectInteractionForm('AskUserQuestion', { questions: [firstQuestion] })
     expect(form).toMatchObject({ presentation: 'sheet', subtitle: 'Scope' })
+  })
+
+  it('omits customText and preserves option ids when allowCustomAnswer is false', () => {
+    const form = projectInteractionForm('AskUserQuestion', {
+      responseMode: 'native-request',
+      questions: [
+        {
+          id: 'interaction_1',
+          question: 'Choose target',
+          header: 'Question',
+          allowCustomAnswer: false,
+          options: [
+            { id: 'opt-a', label: 'Same' },
+            { id: 'opt-b', label: 'Same' }
+          ],
+          multiSelect: false
+        }
+      ]
+    })
+    expect(form?.formType).toBe('native-question')
+    if (!form?.fields?.length) throw new Error('Expected projected form fields')
+    const [field] = form.fields
+    expect(field).toMatchObject({
+      id: 'interaction_1',
+      kind: 'select',
+      options: [
+        { value: 'opt-a', label: 'Same' },
+        { value: 'opt-b', label: 'Same' }
+      ]
+    })
+    expect('customText' in field ? field.customText : undefined).toBeUndefined()
   })
 
   it('returns classic answers and supplemental notes, and allows cancellation with empty fields', () => {

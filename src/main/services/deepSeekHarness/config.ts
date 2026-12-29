@@ -6,12 +6,12 @@ import path from 'node:path'
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
+import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
-import { CLI_CONFIG_FILE_SPECS } from '@shared/utils/cliConfig'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -26,6 +26,7 @@ export interface DeepSeekHarnessProjection {
   model: Model
   modelId: string
   agentPreset: DeepSeekHarnessAgentPreset
+  supportsDeveloperRole?: boolean
 }
 
 interface FileSnapshot {
@@ -248,7 +249,10 @@ function projectReasoningEfforts(model: Model): false | Record<string, string | 
 
 function updateManagedModel(
   document: Document,
-  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'>,
+  projection: Pick<DeepSeekHarnessProjection, 'model' | 'modelId' | 'route'> & {
+    protocol?: DeepSeekHarnessProtocol
+    supportsDeveloperRole?: boolean
+  },
   modelsPath: (string | number)[]
 ): void {
   if (!document.hasIn(modelsPath)) document.setIn(modelsPath, document.createNode([]))
@@ -274,6 +278,24 @@ function updateManagedModel(
   const reasoningEfforts = projectReasoningEfforts(projection.model)
   if (reasoningEfforts === undefined) model.delete('reasoningEfforts')
   else model.set('reasoningEfforts', reasoningEfforts)
+  const supportsOpenAiCompat =
+    projection.protocol === 'openai-completions' || projection.protocol === 'openai-responses'
+  if (supportsOpenAiCompat && projection.supportsDeveloperRole !== undefined) {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.set('supportsDeveloperRole', projection.supportsDeveloperRole)
+    } else {
+      model.set('compat', document.createNode({ supportsDeveloperRole: projection.supportsDeveloperRole }))
+    }
+  } else {
+    const existingCompat = model.get('compat', true)
+    if (isMap(existingCompat)) {
+      existingCompat.delete('supportsDeveloperRole')
+      if (existingCompat.items.length === 0) model.delete('compat')
+    } else if (!supportsOpenAiCompat && projection.protocol !== undefined) {
+      model.delete('compat')
+    }
+  }
 }
 
 function updateManagedProvider(
@@ -383,10 +405,10 @@ function renderProfile(
 
 function renderGatewayPatch(
   sources: readonly (readonly [id: string, file: FileSnapshot & { written: string }])[],
-  route: string,
-  baseUrl: string,
+  projection: Pick<DeepSeekHarnessProjection, 'route' | 'baseUrl' | 'modelId' | 'model'>,
   credentialRef: string,
-  catalog?: readonly { apiModel: { id: string }; model: Model }[]
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): string {
   const patch = new Document([])
   // Cordis replaces plugin configs wholesale; carry forward each effective config.
@@ -396,11 +418,15 @@ function renderGatewayPatch(
     if (!isMap(entry)) throw new Error(`Missing DeepSeek Harness ${id} configuration`)
     patch.add(patch.createNode({ id, config: entry.get('config', true)?.clone() }))
   }
-  const provider = [sources.length - 1, 'config', 'providers', route]
-  patch.setIn([...provider, 'baseURL'], baseUrl)
+  const provider = [sources.length - 1, 'config', 'providers', projection.route]
+  patch.setIn([...provider, 'baseURL'], projection.baseUrl)
   patch.setIn([...provider, 'apiKeyEnv'], credentialRef)
+  if (options?.replaceRouteModels) {
+    patch.setIn([...provider, 'models'], patch.createNode([]))
+    updateManagedModel(patch, projection, [...provider, 'models'])
+  }
   for (const { apiModel, model } of catalog ?? []) {
-    updateManagedModel(patch, { route, modelId: apiModel.id, model }, [...provider, 'models'])
+    updateManagedModel(patch, { route: projection.route, modelId: apiModel.id, model }, [...provider, 'models'])
   }
   return patch.toString()
 }
@@ -414,7 +440,8 @@ export async function renderDeepSeekHarnessGatewayPatch(
   projection: DeepSeekHarnessProjection,
   plugin: 'acp' | 'agent-default-model',
   credentialRef: string,
-  catalog?: readonly { apiModel: { id: string }; model: Model }[]
+  catalog?: readonly { apiModel: { id: string }; model: Model }[],
+  options?: { replaceRouteModels?: boolean }
 ): Promise<string> {
   const files = configFiles(configDir)
   const [settings, profile, acp] = await Promise.all([
@@ -429,10 +456,10 @@ export async function renderDeepSeekHarnessGatewayPatch(
       [plugin, selection],
       ['llm-pi-ai', rendered]
     ],
-    projection.route,
-    projection.baseUrl,
+    projection,
     credentialRef,
-    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId)
+    catalog?.filter(({ apiModel }) => apiModel.id !== projection.modelId),
+    options
   )
 }
 

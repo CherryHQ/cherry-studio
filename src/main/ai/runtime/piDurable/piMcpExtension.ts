@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 
-import { CHERRY_MCP_SERVER, toCherryBuiltinRuntimeName } from '@main/ai/toolApproval/builtinToolPolicy'
 import { t } from '@main/i18n'
-import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 export function resolvePiDisabledTools(
@@ -21,12 +20,26 @@ export function resolvePiDisabledTools(
   return disabled
 }
 
+declare const PI_MCP_NAMESPACE_BRAND: unique symbol
+declare const PI_MCP_TOOL_NAME_BRAND: unique symbol
+
+/** Sanitized Pi MCP namespace identifier (`mcp__<server>`), distinct from raw server IDs and tool names. */
+export type PiMcpNamespace = string & { readonly [PI_MCP_NAMESPACE_BRAND]: true }
+
+/** Sanitized Pi MCP runtime tool name (`mcp__<server>__<tool>`), distinct from raw MCP tool names. */
+export type PiMcpToolName = string & { readonly [PI_MCP_TOOL_NAME_BRAND]: true }
+
+/** Namespace identifier matching Pi's `mcp__<server>__<tool>` tool prefix. */
+export function buildPiMcpNamespace(serverId: string): PiMcpNamespace {
+  return `mcp__${serverId}`.replace(/[^A-Za-z0-9_]/g, '_') as PiMcpNamespace
+}
+
 /** Match Pi's native MCP identifiers for policy and stored disabled-tool lookups. */
-export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): string {
+export function buildPiMcpToolName(serverName: string, toolName: string, collides = false): PiMcpToolName {
   const name = `mcp__${serverName}__${toolName}`.replace(/[^A-Za-z0-9_]/g, '_')
-  if (name.length <= 64 && !collides) return name
+  if (name.length <= 64 && !collides) return name as PiMcpToolName
   const hash = createHash('sha256').update(`${serverName}\0${toolName}`).digest('hex').slice(0, 8)
-  return `${name.slice(0, 55)}_${hash}`
+  return `${name.slice(0, 55)}_${hash}` as PiMcpToolName
 }
 
 export function isPiToolDisabled(
@@ -40,14 +53,16 @@ export function isPiToolDisabled(
   const functionCallName = buildFunctionCallToolName(tool.serverName, tool.name)
   const serverToolName = `mcp__${serverId}__${tool.name}`
   const serverNamedTool = `mcp__${tool.serverName}__${tool.name}`
+  const strippedLegacy = new Set<string>()
+  for (const entry of disabledTools) {
+    if (entry.startsWith(LEGACY_DSH_TOOL_PREFIX)) strippedLegacy.add(entry.slice(LEGACY_DSH_TOOL_PREFIX.length))
+  }
   return (
     disabledTools.has(functionCallName) ||
-    disabledTools.has(serverToolName) ||
+    isAgentMcpToolDisabled(serverToolName, disabledTools, serverId) ||
+    (strippedLegacy.size > 0 && isAgentMcpToolDisabled(serverToolName, strippedLegacy, serverId)) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${functionCallName}`) ||
     disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverToolName}`) ||
-    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`) ||
-    (serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
-      (tool.name === KB_LIST_TOOL_NAME || tool.name === KB_READ_TOOL_NAME) &&
-      disabledTools.has(toCherryBuiltinRuntimeName(KB_SEARCH_TOOL_NAME)))
+    disabledTools.has(`${LEGACY_DSH_TOOL_PREFIX}${serverNamedTool}`)
   )
 }

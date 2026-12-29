@@ -238,6 +238,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
   }, [compact, focus, setTimeoutTimer])
 
   const groupStyle = compact ? { padding: 0, border: 'none', background: 'transparent' } : undefined
+  const dividerClassName = compact ? undefined : 'bg-border/70'
 
   const ContainerComponent = compact ? SettingContainer : SettingsContentColumn
   const containerProps = compact ? { style: { padding: 0, background: 'transparent' } } : {}
@@ -246,7 +247,11 @@ const ModelSettings: FC<ModelSettingsProps> = ({
     <div className={cn('relative flex min-h-0 flex-1', className)}>
       <ContainerComponent theme={theme} {...containerProps}>
         {!compact && <SettingsPageHeader title={t('settings.model')} description={t('settings.models.description')} />}
-        <SettingGroup theme={theme} style={groupStyle} className={compact ? 'space-y-3' : undefined}>
+        <SettingGroup
+          theme={theme}
+          variant={compact ? 'card' : 'plain'}
+          style={groupStyle}
+          className={compact ? 'space-y-3' : 'mt-0 border-t-0 px-4 pt-0'}>
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-default-assistant-model'}
@@ -265,7 +270,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
               placeholder={t('settings.models.empty')}
             />
           </ModelSettingRow>
-          {showDividers && <SettingDivider />}
+          {showDividers && <SettingDivider className={dividerClassName} />}
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-quick-model'}
@@ -299,7 +304,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
               placeholder={t('settings.models.empty')}
             />
           </ModelSettingRow>
-          {showDividers && <SettingDivider />}
+          {showDividers && <SettingDivider className={dividerClassName} />}
           <ModelSettingRow
             compact={compact}
             id={compact ? undefined : 'setting-model-translate-model'}
@@ -342,7 +347,7 @@ const ModelSettings: FC<ModelSettingsProps> = ({
           </ModelSettingRow>
           {showPaintingModel && (
             <>
-              <SettingDivider />
+              <SettingDivider className={dividerClassName} />
               <ModelSettingRow
                 compact={compact}
                 id={compact ? undefined : 'setting-model-painting-model'}

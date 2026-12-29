@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Guards the assistant message-id hunk in patches/@ai-sdk__openai@3.0.137.patch (#20237).
+ * Guards the assistant message-id hunk in patches/@ai-sdk__openai@3.0.149.patch (#20237).
  *
  * Contract: Responses message item ids from OpenAI start with `msg_`. Compatible gateways
  * may return a non-empty UUID instead. Inbound parsing must accept that id, but with

@@ -54,6 +54,21 @@ export interface EffectivePolicy {
   channel: SandboxSpec['channel']
 }
 
+export type SandboxHostSupport =
+  | {
+      supported: true
+      platform: string
+      osRelease: string
+      limitations: readonly string[]
+    }
+  | {
+      supported: false
+      platform: string
+      osRelease: string
+      code: 'UNSUPPORTED_PLATFORM' | 'UNSUPPORTED_OS_VERSION' | 'UNSUPPORTED_NODE_VERSION'
+      reason: string
+    }
+
 export type SandboxProbe = {
   environment: { id: string; kind: 'native'; os: string }
   checks: readonly { feature: string; status: 'supported' | 'unsupported' | 'unknown'; reason?: string }[]

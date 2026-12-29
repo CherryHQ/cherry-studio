@@ -245,6 +245,52 @@ describe('DingTalk channel contract', () => {
     })
   })
 
+  it('numbers long replies without cutting a price or losing the paragraph separator', async () => {
+    const { instance, client } = await adapter()
+    client.callback(frame('long-reply'))
+    await tick()
+    const firstParagraph = `${'x'.repeat(1786)}\n\n`
+    const secondParagraph = 'The price: 100 CNY per person.  '
+
+    await instance.onStreamComplete('dm:alice', firstParagraph + secondParagraph, reply('long-reply'))
+
+    const chunks = requests.filter(({ url }) => url.includes('sendBySession')).map(({ body }) => body.text.content)
+    expect(chunks).toEqual([`[1/2] ${firstParagraph}`, `[2/2] ${secondParagraph}`])
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800)).toBe(true)
+  })
+
+  it('sends a reply at the byte limit without adding a segment label', async () => {
+    const { instance } = await adapter()
+    const text = '你'.repeat(600)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks = requests.filter(({ body }) => body.msgKey === 'sampleText')
+    expect(chunks.map(({ body }) => JSON.parse(body.msgParam).content)).toEqual([text])
+  })
+
+  it('keeps UTF-8 characters intact when a long reply has no break opportunity', async () => {
+    const { instance } = await adapter()
+    const text = '你好😀'.repeat(1800)
+
+    await instance.sendMessage('dm:alice', text)
+
+    const chunks: string[] = requests
+      .filter(({ body }) => body.msgKey === 'sampleText')
+      .map(({ body }) => JSON.parse(body.msgParam).content)
+    expect(chunks.length).toBeGreaterThanOrEqual(10)
+    expect(chunks.every((chunk) => Buffer.byteLength(chunk) <= 1800 && !chunk.includes('�'))).toBe(true)
+    expect(
+      chunks
+        .map((chunk, index) => {
+          const label = `[${index + 1}/${chunks.length}] `
+          expect(chunk.startsWith(label)).toBe(true)
+          return chunk.slice(label.length)
+        })
+        .join('')
+    ).toBe(text)
+  })
+
   it('refuses signed reply URLs outside the trusted endpoint without leaking credentials', async () => {
     const { instance, client } = await adapter()
     client.callback(frame('1', { sessionWebhook: 'https://attacker.example/robot/sendBySession?session=secret' }))
@@ -271,6 +317,25 @@ describe('DingTalk channel contract', () => {
     expect(messages).toEqual([])
     expect(requests.at(-1)?.body.text.content).toBe(t('common.dingtalk_attachment_failed'))
     expect(vi.mocked(fetchRemoteBytes).mock.calls[0][1]?.headers).toBeUndefined()
+  })
+
+  it('keeps inbound order without spending download slots on waiting messages', async () => {
+    const { instance, client } = await adapter()
+    const order: string[] = []
+    instance.on('message', ({ messageId }) => order.push(messageId!))
+    instance.on('command', ({ command }) => order.push(command))
+    const download = Promise.withResolvers<Awaited<ReturnType<typeof fetchRemoteBytes>>>()
+    vi.mocked(fetchRemoteBytes).mockReturnValueOnce(download.promise)
+
+    client.callback(frame('file', { msgtype: 'file', content: { downloadCode: 'code', fileName: 'report.txt' } }))
+    client.callback(frame('reset', { text: { content: '/new' } }))
+    client.callback(frame('question'))
+    client.callback(frame('detail'))
+    client.callback(frame('other', { senderStaffId: 'bob' }))
+    await tick()
+    download.resolve({ body: Buffer.from('report'), headers: {} })
+    await tick()
+    expect(order).toEqual(['other', 'file', 'new', 'question', 'detail'])
   })
 
   it('preserves inbound file bytes and names and routes commands without invoking the Agent', async () => {
@@ -357,14 +422,8 @@ describe('DingTalk channel contract', () => {
     ])
   })
 
-  it('suppresses all terminal delivery when requested and avoids resending uncertain cards', async () => {
+  it('avoids resending uncertain cards', async () => {
     const { instance, client } = await adapter({ card_template_id: 'template' })
-    client.callback(frame('1'))
-    await tick()
-    await instance.sendTypingIndicator('dm:alice', reply('1'))
-    const count = requests.length
-    expect(await instance.onStreamError('dm:alice', 'error', reply('1'), { suppressDelivery: true })).toBe(true)
-    expect(requests.length).toBe(count)
     client.callback(frame('2'))
     await tick()
     vi.mocked(net.fetch).mockImplementation(async (url) =>

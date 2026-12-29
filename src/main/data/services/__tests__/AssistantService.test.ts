@@ -1034,6 +1034,47 @@ describe('AssistantDataService', () => {
       expect(result.modelName).toBe('Claude 3')
     })
 
+    it('normalizes the persisted reasoning effort when settings change the assistant model', async () => {
+      const source = createUniqueModelId('anthropic', 'custom-reasoner')
+      const target = createUniqueModelId('openai', 'custom-low-reasoner')
+      await dbh.db.insert(userModelTable).values([
+        {
+          id: source,
+          providerId: 'anthropic',
+          modelId: 'custom-reasoner',
+          name: 'Custom reasoner',
+          capabilities: ['reasoning'],
+          reasoning: { controls: [{ kind: 'effort', values: ['high'] }] },
+          supportsStreaming: true,
+          orderKey: 'z0'
+        },
+        {
+          id: target,
+          providerId: 'openai',
+          modelId: 'custom-low-reasoner',
+          name: 'Custom low reasoner',
+          capabilities: ['reasoning'],
+          reasoning: { controls: [{ kind: 'effort', values: ['low'] }] },
+          supportsStreaming: true,
+          orderKey: 'z1'
+        }
+      ])
+      await seedAssistantRow({
+        id: 'ast-1',
+        modelId: source,
+        settings: { ...DEFAULT_ASSISTANT_SETTINGS, reasoning_effort: 'high' }
+      })
+
+      assistantDataService.update('ast-1', { modelId: target, settings: { temperature: 0.5 } })
+      expect(assistantDataService.getById('ast-1')).toMatchObject({
+        modelId: target,
+        settings: { reasoning_effort: 'low', temperature: 0.5 }
+      })
+
+      assistantDataService.update('ast-1', { modelId: 'openai::gpt-4' })
+      expect(assistantDataService.getById('ast-1').settings.reasoning_effort).toBe('default')
+    })
+
     it('should return changed modelName from the update transaction snapshot', async () => {
       await seedAssistantRow({ id: 'ast-1', name: 'test', modelId: 'openai::gpt-4' })
       const realTransaction = dbh.db.transaction.bind(dbh.db)
@@ -1304,6 +1345,57 @@ describe('AssistantDataService', () => {
 
       const mcpRows = await dbh.db.select().from(assistantMcpServerTable)
       expect(mcpRows).toHaveLength(0)
+    })
+  })
+
+  describe('moveActiveToModel', () => {
+    const source = createUniqueModelId('openai', 'gpt-4')
+    const target = createUniqueModelId('openai', 'custom-low-reasoner')
+
+    beforeEach(async () => {
+      await seedAssistantRow([
+        { id: 'ast-plain', modelId: source },
+        { id: 'ast-high', modelId: source, settings: { ...DEFAULT_ASSISTANT_SETTINGS, reasoning_effort: 'high' } },
+        { id: 'ast-deleted', modelId: source, deletedAt: Date.now() },
+        { id: 'ast-other', modelId: createUniqueModelId('anthropic', 'claude-3') }
+      ])
+      notifyDataApiDataChangeMock.mockClear()
+    })
+
+    it('moves only the active assistants on a source model, fits their reasoning effort and notifies once', async () => {
+      await dbh.db.insert(userModelTable).values({
+        id: target,
+        providerId: 'openai',
+        modelId: 'custom-low-reasoner',
+        name: 'Custom low reasoner',
+        capabilities: ['reasoning'],
+        reasoning: { controls: [{ kind: 'effort', values: ['low'] }] },
+        supportsStreaming: true,
+        orderKey: 'z1'
+      })
+
+      expect(assistantDataService.moveActiveToModel([source], target).sort()).toEqual(['ast-high', 'ast-plain'])
+
+      const rows = await dbh.db.select().from(assistantTable)
+      expect(Object.fromEntries(rows.map((row) => [row.id, row.modelId]))).toEqual({
+        'ast-plain': target,
+        'ast-high': target,
+        'ast-deleted': source,
+        'ast-other': createUniqueModelId('anthropic', 'claude-3')
+      })
+      expect(assistantDataService.getById('ast-high').settings.reasoning_effort).toBe('low')
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: expect.arrayContaining(['ast-plain', 'ast-high']) },
+        { endpoint: '/assistants/:id', entityIds: expect.arrayContaining(['ast-plain', 'ast-high']) }
+      ])
+    })
+
+    it('rejects a target that is not a registered model and moves nothing', async () => {
+      expect(() => assistantDataService.moveActiveToModel([source], target)).toThrow(/not registered/)
+
+      const rows = await dbh.db.select().from(assistantTable)
+      expect(rows.filter((row) => row.modelId === target)).toHaveLength(0)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
     })
   })
 

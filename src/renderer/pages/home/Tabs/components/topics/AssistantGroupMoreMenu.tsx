@@ -1,22 +1,18 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useCallback } from 'react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 
 export function AssistantGroupMoreMenu({
   assistantId,
   assistantIconType,
-  buttonClassName,
   deleteAssistantDisabled,
   deleteTopicsDisabled,
   disabled,
@@ -35,7 +31,6 @@ export function AssistantGroupMoreMenu({
 }: {
   assistantId: string
   assistantIconType: AssistantIconType
-  buttonClassName?: string
   deleteAssistantDisabled?: boolean
   deleteTopicsDisabled?: boolean
   disabled?: boolean
@@ -46,65 +41,43 @@ export function AssistantGroupMoreMenu({
   onDeleteAllTopics: (assistantId: string) => void | Promise<void>
   onPermanentDeleteAssistant?: (assistantId: string) => void | Promise<void>
   permanentDeleteShortcut?: string
-  onEdit: (assistantId: string) => void
+  onEdit: (assistantId: string, trigger: HTMLButtonElement | null) => void
   onSetAssistantIconType: (iconType: AssistantIconType) => void | Promise<void>
   onToggleGrouping: () => void | Promise<void>
   onTogglePin: (assistantId: string) => void | Promise<void>
   onToggleSidebar: (assistantId: string) => void | Promise<void>
 }) {
+  const sidebarAvailable = useSidebarAvailable()
   const { t } = useTranslation()
-  const getExtraItems = useCallback(() => {
-    const actionContext: AssistantGroupActionContext = {
-      assistantId,
-      assistantIconType,
-      deleteAssistantDisabled,
-      deleteTopicsDisabled,
-      disabled,
-      isGroupGrouping,
-      onDeleteAssistant,
-      onDeleteAllTopics,
-      onPermanentDeleteAssistant,
-      permanentDeleteShortcut,
-      onEdit,
-      onSetAssistantIconType,
-      onToggleGrouping,
-      onTogglePin,
-      onToggleSidebar,
-      pinned,
-      sidebarPinned,
-      t
-    }
-    const actions = resolveAssistantGroupActions(actionContext)
-    return actionsToCommandMenuExtraItems(actions, (action) => {
-      void executeAssistantGroupAction(action, actionContext)
-    })
-  }, [
-    assistantIconType,
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const actionContext: AssistantGroupActionContext = {
     assistantId,
+    assistantIconType,
     deleteAssistantDisabled,
     deleteTopicsDisabled,
     disabled,
     isGroupGrouping,
-    onDeleteAllTopics,
     onDeleteAssistant,
-    onEdit,
+    onDeleteAllTopics,
     onPermanentDeleteAssistant,
+    permanentDeleteShortcut,
+    onEdit: (id) => onEdit(id, triggerRef.current),
     onSetAssistantIconType,
     onToggleGrouping,
     onTogglePin,
-    onToggleSidebar,
-    permanentDeleteShortcut,
+    onToggleSidebar: sidebarAvailable ? onToggleSidebar : undefined,
     pinned,
     sidebarPinned,
     t
-  ])
+  }
+  const binding = useActionMenu(assistantGroupMenu(actionContext))
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
+        ref={triggerRef}
         type="button"
         aria-label={t('common.more')}
-        className={buttonClassName}
         onClick={(event) => event.stopPropagation()}>
         <MoreHorizontal className="block" />
       </ResourceList.GroupHeaderActionButton>

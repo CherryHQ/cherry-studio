@@ -160,7 +160,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       closeOnOverlayClick,
       ...props
     }: React.HTMLAttributes<HTMLDivElement> & { closeOnOverlayClick?: boolean }) => {
-      void closeOnOverlayClick
       return (
         <div role="dialog" {...props}>
           {children}
@@ -238,8 +237,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string; variant?: string }
     ) => {
       const { children, selectedValue, size, variant, ...buttonProps } = props
-      void size
-      void variant
 
       return (
         <button type="button" {...buttonProps} disabled={selectMockState.disabled}>
@@ -286,7 +283,7 @@ describe('processing settings pages', () => {
     loggerWarnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
     ipcRequestMock.mockReset()
     ipcRequestMock.mockResolvedValue({
-      processorIds: ['system', 'tesseract', 'paddleocr', 'mineru', 'doc2x', 'mistral', 'open-mineru']
+      processorIds: ['system', 'tesseract', 'paddleocr', 'mineru', 'doc2x', 'minicpm', 'mistral', 'jina', 'open-mineru']
     })
   })
 
@@ -316,7 +313,54 @@ describe('processing settings pages', () => {
         defaultImageProcessor: 'mistral'
       })
     })
-    expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toBeInTheDocument()
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toBeInTheDocument()
+  })
+
+  it('saves a self-hosted MiniCPM endpoint and model without an API key', async () => {
+    const user = userEvent.setup()
+    render(<OcrSettings />)
+    await user.click(await screen.findByRole('button', { name: /processors.minicpm.name/ }))
+    expect(setPreferencesMock).toHaveBeenCalledWith({ defaultImageProcessor: 'minicpm' })
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('')
+
+    const host = screen.getByLabelText('settings.tool.file_processing.fields.api_base_url')
+    const model = screen.getByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('minicpm-ocr')
+    fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
+    fireEvent.blur(model)
+    fireEvent.blur(host)
+    fireEvent.change(host, { target: { value: 'http://localhost:11434/v1' } })
+    fireEvent.blur(host)
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { apiHost: 'http://localhost:11434/v1' } } }
+      })
+    )
+    expect(setOverridesMock).toHaveBeenCalledTimes(1)
+    fireEvent.change(model, { target: { value: '  my-ocr  ' } })
+    fireEvent.blur(model)
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { modelId: 'my-ocr' } } }
+      })
+    )
+  })
+
+  it('removes a cleared MiniCPM model override and keeps the server', async () => {
+    preferencesMock.defaultImageProcessor = 'minicpm'
+    const apiHost = 'http://localhost:11434/v1'
+    overridesMock.value = { minicpm: { capabilities: { image_to_text: { apiHost, modelId: 'custom' } } } }
+    render(<OcrSettings />)
+    const model = await screen.findByLabelText('models.detail.model_id')
+    expect(model).toHaveValue('custom')
+    fireEvent.change(model, { target: { value: ' ' } })
+    fireEvent.blur(model)
+    expect(model).toHaveValue('minicpm-ocr')
+    await waitFor(() =>
+      expect(setOverridesMock).toHaveBeenCalledWith({
+        minicpm: { capabilities: { image_to_text: { apiHost } } }
+      })
+    )
   })
 
   it('selects a document processor and makes it the document-to-markdown default', async () => {
@@ -339,11 +383,30 @@ describe('processing settings pages', () => {
     ).toBeInTheDocument()
   })
 
+  it('offers Jina only for documents and selects it as the default', async () => {
+    const user = userEvent.setup()
+    const ocr = render(<OcrSettings />)
+    await screen.findByText('settings.tool.file_processing.features.image_to_text.title')
+    expect(
+      screen.queryByRole('button', { name: /settings.tool.file_processing.processors.jina.name/ })
+    ).not.toBeInTheDocument()
+    ocr.unmount()
+    render(<DocumentProcessingSettings />)
+    await user.click(await screen.findByRole('button', { name: /settings.tool.file_processing.processors.jina.name/ }))
+    expect(setPreferencesMock).toHaveBeenCalledWith({ defaultDocumentProcessor: 'jina' })
+    expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('settings.provider.api_host')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'settings.provider.get_api_key' })).toHaveAttribute(
+      'href',
+      'https://jina.ai'
+    )
+    expect(screen.queryByText('settings.tool.file_processing.fields.model')).not.toBeInTheDocument()
+  })
+
   it('shows only the processors for the selected feature', async () => {
     const ocrSettings = render(<OcrSettings />)
 
     expect(await screen.findByText('settings.tool.file_processing.features.image_to_text.title')).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.image_to_text.tooltip')).toBeInTheDocument()
     expect(
       screen.queryByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).not.toBeInTheDocument()
@@ -360,7 +423,6 @@ describe('processing settings pages', () => {
     expect(
       await screen.findByText('settings.tool.file_processing.features.document_to_markdown.title')
     ).toBeInTheDocument()
-    expect(screen.getByText('settings.tool.file_processing.features.document_to_markdown.tooltip')).toBeInTheDocument()
     expect(screen.queryByText('settings.tool.file_processing.features.image_to_text.title')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /settings.tool.file_processing.processors.system.name/ })
@@ -551,7 +613,7 @@ describe('processing settings pages', () => {
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
     expect(screen.queryByText('settings.tool.file_processing.fields.model_id')).not.toBeInTheDocument()
-    const apiKeysInput = await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')
+    const apiKeysInput = await screen.findByLabelText('settings.tool.file_processing.fields.api_key')
     await user.type(apiKeysInput, ' key-1, key-2 ')
     await user.tab()
 
@@ -576,10 +638,10 @@ describe('processing settings pages', () => {
     fireEvent.change(apiHostInput, {
       target: { value: 'https://draft.example.com' }
     })
-    fireEvent.change(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'), {
+    fireEvent.change(screen.getByLabelText('settings.tool.file_processing.fields.api_key'), {
       target: { value: 'key-1' }
     })
-    fireEvent.blur(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'))
+    fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
 
     await waitFor(() => {
       expect(setOverridesMock).toHaveBeenCalledWith({
@@ -675,10 +737,7 @@ describe('processing settings pages', () => {
     await user.click(
       await screen.findByRole('button', { name: /settings.tool.file_processing.processors.mistral.name/ })
     )
-    await user.type(
-      await screen.findByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder'),
-      ' key-1, key-2 '
-    )
+    await user.type(await screen.findByLabelText('settings.tool.file_processing.fields.api_key'), ' key-1, key-2 ')
     await user.click(screen.getByRole('button', { name: 'settings.provider.api.key.list.open' }))
 
     // The real popup mounts under PopupHost: it carries the mistral-scoped title and lists the
@@ -730,9 +789,7 @@ describe('processing settings pages', () => {
 
     // The API key field now reflects the saved keys with the comma escaped.
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('settings.tool.file_processing.fields.api_keys_placeholder')).toHaveValue(
-        'key\\,1, key2'
-      )
+      expect(screen.getByLabelText('settings.tool.file_processing.fields.api_key')).toHaveValue('key\\,1, key2')
     })
 
     // Close the popup so single-flight resets, then let the exit phase remove the entry.

@@ -1,23 +1,72 @@
 import type { ClaudeControl, ClaudeResultFailure, ClaudeTaskFact } from '@cherrystudio/agent-runtime-claude-code'
+import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import type { ErrorCategory } from '@shared/utils/errorCategory'
 
 import type { AgentRuntimeEvent } from '../types'
+import { type ClaudeRefusalAttribution, formatClaudeRefusalMessage } from './refusalPresentation'
 import { claudeMessageStats } from './usage'
+
+export interface ClaudeCodeResultErrorOptions {
+  readonly refusalAttribution?: ClaudeRefusalAttribution
+  readonly refusalOriginalModel?: string
+}
+
+function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeResultFailure {
+  if (failure.statusCode !== 400) return failure
+  const message = stripClaudeCodeRejectionPrefix(failure.message)
+  const errors = failure.errors.map(stripClaudeCodeRejectionPrefix)
+  if (message === PROXY_413_ERROR_MESSAGE || errors.includes(PROXY_413_ERROR_MESSAGE)) {
+    return { ...failure, message, errors, statusCode: undefined }
+  }
+  return failure
+}
 
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
+  readonly startupReason: ClaudeResultFailure['startupReason']
+  readonly unchecked: ClaudeResultFailure['unchecked']
   readonly subtype: ClaudeResultFailure['subtype']
   readonly errors: readonly string[]
   readonly terminalReason: ClaudeResultFailure['terminalReason']
   readonly statusCode: ClaudeResultFailure['statusCode']
+  readonly finishReason?: string
+  readonly providerErrorCategory?: ErrorCategory
 
-  constructor(failure: ClaudeResultFailure) {
-    super(failure.message)
+  constructor(failure: ClaudeResultFailure, options?: ClaudeCodeResultErrorOptions) {
+    const normalized = normalizeGatewayProxy413Failure(failure)
+    const confirmedRefusal = normalized.stopReason === 'refusal' || options?.refusalOriginalModel !== undefined
+    const formatted =
+      !confirmedRefusal && normalized.statusCode != null
+        ? { text: normalized.message, isRefusal: false, rewritten: false }
+        : formatClaudeRefusalMessage({
+            text: normalized.message,
+            attribution: options?.refusalAttribution,
+            originalModel: options?.refusalOriginalModel,
+            confirmedRefusal
+          })
+    super(formatted.text)
     this.name = 'ClaudeCodeResultError'
+    this.startupReason = failure.startupReason
+    this.unchecked = failure.unchecked
     this.subtype = failure.subtype
-    this.errors = failure.errors
+    this.errors = formatted.isRefusal
+      ? normalized.errors.map(
+          (entry) =>
+            formatClaudeRefusalMessage({
+              text: entry,
+              attribution: options?.refusalAttribution,
+              originalModel: options?.refusalOriginalModel,
+              confirmedRefusal: true
+            }).text
+        )
+      : normalized.errors
     this.terminalReason = failure.terminalReason
-    this.statusCode = failure.statusCode
+    this.statusCode = normalized.statusCode
+    if (formatted.isRefusal) {
+      this.finishReason = 'refusal'
+      this.providerErrorCategory = 'content'
+    }
   }
 }
 

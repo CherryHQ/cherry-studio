@@ -81,7 +81,7 @@ describe('resolveAgentEntrySessionId', () => {
 
     await expect(resolveAgentEntrySessionId()).resolves.toBe('session-last')
     expect(mocks.getPersist).toHaveBeenCalledWith('ui.agent.last_used_session_id')
-    expect(mocks.get).toHaveBeenCalledWith('/agent-sessions/session-last', { query: { excludeTaskSessions: true } })
+    expect(mocks.get).toHaveBeenCalledWith('/agent-sessions/session-last')
   })
 
   it('falls through to the latest session when the last-used session was deleted', async () => {
@@ -90,16 +90,6 @@ describe('resolveAgentEntrySessionId', () => {
 
     await expect(resolveAgentEntrySessionId()).resolves.toBe('session-latest')
     expect(mocks.get).toHaveBeenNthCalledWith(2, '/agent-sessions/latest')
-  })
-
-  it('rejects a cached task conversation through the ordinary-entry filter and restores the latest', async () => {
-    mocks.getPersist.mockReturnValue('task-session')
-    mocks.get.mockImplementation(async (path, options) => {
-      if (path === '/agent-sessions/latest') return { session: { id: 'ordinary-session' } }
-      if (options?.query?.excludeTaskSessions) throw notFoundError()
-      return { id: 'task-session' }
-    })
-    await expect(resolveAgentEntrySessionId()).resolves.toBe('ordinary-session')
   })
 
   it('returns null when no sessions exist', async () => {

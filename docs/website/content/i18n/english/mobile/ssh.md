@@ -8,7 +8,7 @@ SSH authenticates a direct connection to a configured server for file browsing, 
 
 ## Save a connection
 
-1. Open **Plugins** and add an entry in **SSH connections**.
+1. Open **More → Plugins → SSH connections** and tap **Add SSH connection**.
 2. Enter its name, server hostname/IP, port, and username. The default port is 22; use the server's actual setting.
 3. Choose password or private-key authentication and enter credentials in their dedicated fields, including a key passphrase if required.
 4. Save and check the connection. Verify the server fingerprint before first trust; investigate changes if the server/key was not intentionally replaced.

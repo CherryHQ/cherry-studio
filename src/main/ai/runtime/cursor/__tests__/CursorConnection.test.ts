@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { leaseResource } from '@cherrystudio/agent-runtime'
 import { openCursorSession, sendCursorTurn, type Run, type SDKAgent } from '@cherrystudio/agent-runtime-cursor'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -48,15 +49,20 @@ function userInput(id: string, text = 'hello'): AgentRuntimeUserInput {
   } as unknown as AgentRuntimeUserInput
 }
 
-async function createCursorSession(nativeModel?: string) {
+async function createCursorSession(nativeModel?: string, resume?: string, defaultModel?: SDKAgent['model']) {
   vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   const agent: SDKAgent = {
-    agentId: 'cursor-agent-1',
+    agentId: resume ?? 'cursor-agent-1',
     model: nativeModel ? { id: nativeModel } : undefined,
     close: vi.fn(),
     send: vi.fn()
   } as unknown as SDKAgent
-  vi.mocked(openCursorSession).mockResolvedValue({ agent, effort: undefined })
+  vi.mocked(openCursorSession).mockResolvedValue({
+    agent,
+    defaultModel,
+    effort: undefined,
+    lease: leaseResource('in-process', { ownership: 'owned', resource: agent, close: async () => agent.close() })
+  })
 
   const launch = localLaunch({
     presetId: 'cursor',
@@ -71,7 +77,7 @@ async function createCursorSession(nativeModel?: string) {
     for await (const event of connection.events) events.push(event)
   })()
 
-  await connection.start('/tmp/cursor-workspace')
+  await connection.start('/tmp/cursor-workspace', resume)
   return {
     connection,
     events,
@@ -136,6 +142,19 @@ describe('CursorConnection', () => {
         changes: expect.arrayContaining([expect.objectContaining({ text: 'Reviewed with the selected Skill' })])
       })
     )
+  })
+
+  it('forwards the catalog defaults when the session has no effort control', async () => {
+    const model = { id: 'composer-2.5', params: [{ id: 'fast', value: 'false' }] }
+    const { connection, closeAndDrain } = await createCursorSession(model.id, undefined, model)
+    onTestFinished(closeAndDrain)
+    vi.mocked(sendCursorTurn).mockResolvedValueOnce({
+      status: 'completed',
+      wait: async () => ({ id: 'run-1', status: 'completed', model })
+    } as unknown as Run)
+
+    await connection.send(userInput('msg-1'))
+    expect(vi.mocked(sendCursorTurn).mock.calls[0][4]).toEqual(model)
   })
 
   it('reports the last model call as context usage and keeps the turn total for billing', async () => {
@@ -261,6 +280,20 @@ describe('CursorConnection', () => {
           }
         }
       }
+    ])
+  })
+
+  it('passes session nativeModel to openCursorSession on both initial create and resume', async () => {
+    const first = await createCursorSession('claude-sonnet-4-6')
+    await first.closeAndDrain()
+    const resumed = await createCursorSession('claude-sonnet-4-6', 'cursor-agent-1')
+    await resumed.closeAndDrain()
+
+    expect(
+      vi.mocked(openCursorSession).mock.calls.map(([arg]) => ({ model: arg.model, agentId: arg.agentId }))
+    ).toEqual([
+      { model: 'claude-sonnet-4-6', agentId: undefined },
+      { model: 'claude-sonnet-4-6', agentId: 'cursor-agent-1' }
     ])
   })
 })

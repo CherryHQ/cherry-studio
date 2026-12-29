@@ -11,18 +11,22 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { pinTable } from '@data/db/schemas/pin'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { assistantDataService } from '@data/services/AssistantService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
 
@@ -139,6 +143,34 @@ describe('ProviderService.delete — preset protection boundary', () => {
     const rows = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'my-local-llm'))
     expect(rows).toHaveLength(0)
   })
+
+  it.each(['chat.default_model_id', 'feature.quick_assistant.model_id', 'feature.translate.model_id'] as const)(
+    'blocks deletion while the provider owns the default model for %s',
+    async (key) => {
+      const id = createUniqueModelId('office', 'gpt-4o')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'office', name: 'Office', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id,
+        providerId: 'office',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const preferences = application.get('PreferenceService')
+      const previous = preferences.get(key)
+      try {
+        await preferences.set(key, id)
+        expect(() => providerService.delete('office')).toThrow(/default model/)
+        expect(dbh.db.select().from(userModelTable).where(eq(userModelTable.id, id)).get()).toBeDefined()
+        await preferences.set(key, createUniqueModelId('personal', 'gpt-4o'))
+        expect(() => providerService.delete('office')).not.toThrow()
+      } finally {
+        await preferences.set(key, previous)
+      }
+    }
+  )
 
   it('should bulk purge pins for models owned by the deleted provider', async () => {
     const [openaiWorkOrderKey, anthropicWorkOrderKey, gpt4oOrderKey, o3OrderKey, claudeOrderKey] =
@@ -370,7 +402,176 @@ describe('ProviderService.delete — preset protection boundary', () => {
     ])
   })
 
+  it('clears local_model on sessions using deleted provider models while preserving native and other Cherry models', async () => {
+    const workGpt4 = createUniqueModelId('openai-work', 'gpt-4o')
+    const workOther = createUniqueModelId('openai-work', 'o3')
+    const otherClaude = createUniqueModelId('anthropic-other', 'claude-sonnet')
+    const [p1, p2, m1, m2, m3] = generateOrderKeySequence(5)
+
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'openai-work', name: 'OpenAI Work', orderKey: p1 },
+      { providerId: 'anthropic-other', name: 'Anthropic Other', orderKey: p2 }
+    ])
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: workGpt4,
+        providerId: 'openai-work',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m1
+      },
+      {
+        id: workOther,
+        providerId: 'openai-work',
+        modelId: 'o3',
+        name: 'o3',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m2
+      },
+      {
+        id: otherClaude,
+        providerId: 'anthropic-other',
+        modelId: 'claude-sonnet',
+        name: 'Claude',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: m3
+      }
+    ])
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local-del', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    await dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-local-del', name: 'WS', path: '/ws-local-del', orderKey: 'a0' })
+    await dbh.db.insert(agentSessionTable).values([
+      {
+        id: 'session-work-1',
+        name: 'W1',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a0',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workGpt4 }
+      },
+      {
+        id: 'session-work-2',
+        name: 'W2',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a1',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: workOther }
+      },
+      {
+        id: 'session-other-cherry',
+        name: 'Other',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a2',
+        lastActivityAt: 1,
+        localModel: { kind: 'cherry', modelId: otherClaude }
+      },
+      {
+        id: 'session-native',
+        name: 'Native',
+        agentId: 'agent-local-del',
+        workspaceId: 'ws-local-del',
+        orderKey: 'a3',
+        lastActivityAt: 1,
+        localModel: { kind: 'native', modelId: 'gpt-4o' }
+      }
+    ])
+    notifyDataApiDataChangeMock.mockClear()
+
+    providerService.delete('openai-work')
+
+    const sessions = await dbh.db.select().from(agentSessionTable)
+    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+    expect(byId.get('session-work-1')).toBeNull()
+    expect(byId.get('session-work-2')).toBeNull()
+    expect(byId.get('session-other-cherry')).toEqual({ kind: 'cherry', modelId: otherClaude })
+    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+    const notifiedSessionIds = notifyDataApiDataChangeMock.mock.calls
+      .flatMap(([events]) => events)
+      .filter((event: { endpoint: string }) => event.endpoint === '/agent-sessions/:sessionId')
+      .flatMap((event: { entityIds?: string[] }) => event.entityIds ?? [])
+    expect(notifiedSessionIds.sort()).toEqual(['session-work-1', 'session-work-2'])
+  })
+
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
+  })
+
+  it('clears only assistant compression models owned by the deleted provider', async () => {
+    const assistants: Assistant[] = []
+    for (const [providerId, orderKey] of [
+      ['openai', 'a0'],
+      ['openai-work', 'a1']
+    ]) {
+      const modelId = createUniqueModelId(providerId, 'gpt-4o')
+      await dbh.db.insert(userProviderTable).values({ providerId, name: providerId, orderKey })
+      await dbh.db.insert(userModelTable).values({
+        id: modelId,
+        providerId,
+        modelId: 'gpt-4o',
+        presetModelId: 'gpt-4o',
+        orderKey: 'a0'
+      })
+      assistants.push(
+        assistantDataService.create({
+          name: providerId,
+          settings: { ...DEFAULT_ASSISTANT_SETTINGS, contextSettings: { compress: { modelId } } }
+        })
+      )
+    }
+
+    providerService.delete('openai-work')
+
+    expect(
+      assistants.map(({ id }) => assistantDataService.getById(id).settings.contextSettings?.compress?.modelId)
+    ).toEqual(['openai::gpt-4o', null])
+  })
+
+  it('clears the saved compression model preference atomically and syncs PreferenceService when deleting its provider', async () => {
+    const [openaiWorkOrderKey, gpt4oOrderKey] = generateOrderKeySequence(2)
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'openai-work',
+      presetProviderId: 'openai',
+      name: 'OpenAI Work',
+      orderKey: openaiWorkOrderKey
+    })
+    const targetModelId = createUniqueModelId('openai-work', 'gpt-4o')
+    await dbh.db.insert(userModelTable).values({
+      id: targetModelId,
+      providerId: 'openai-work',
+      modelId: 'gpt-4o',
+      name: 'GPT-4o',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: gpt4oOrderKey
+    })
+    await dbh.db.insert(preferenceTable).values({
+      scope: 'default',
+      key: 'chat.context_settings.compress.model_id',
+      value: targetModelId
+    })
+
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+    providerService.delete('openai-work')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(eq(preferenceTable.key, 'chat.context_settings.compress.model_id'))
+      .get()
+    expect(row?.value).toBeNull()
+    expect(syncCommittedValue).toHaveBeenCalledTimes(1)
+    expect(syncCommittedValue).toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
   })
 })

@@ -66,6 +66,16 @@ export default defineCreator({
       maxOutputTokens: 65536
     },
     {
+      id: 'hy4.1-flash',
+      name: 'Hunyuan 4.1 Flash',
+      capabilities: ['reasoning', 'function-call', 'structured-output', 'image-recognition'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['text'],
+      contextWindow: 1048576,
+      // The listed prices apply to the OpenRouter offer.
+      pricing: undefined
+    },
+    {
       id: 'hy4-preview',
       name: 'Hunyuan 4 Preview',
       capabilities: ['reasoning', 'function-call', 'structured-output'],

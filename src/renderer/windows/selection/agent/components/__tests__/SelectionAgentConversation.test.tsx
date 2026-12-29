@@ -1,4 +1,4 @@
-import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import type { ComposerSerializedDraft } from '@renderer/components/composer/toke
 import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/agent/agentDraftCache'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
 import { takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import type { TopicStreamStatus } from '@shared/ai/transport'
 
 const mocks = vi.hoisted(() => ({
@@ -23,7 +24,8 @@ const mocks = vi.hoisted(() => ({
     | undefined,
   sessionModel: undefined as string | undefined,
   model: undefined as { id: string } | undefined,
-  sendMessage: vi.fn(async () => true)
+  sendMessage: vi.fn(async () => true),
+  messageListSend: undefined as ((text: string) => Promise<boolean>) | undefined
 }))
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -55,7 +57,12 @@ vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest },
   useIpcOn: (event: string, handler: (payload: never) => void) => mocks.ipcHandlers.set(event, handler)
 }))
-vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({ default: () => null }))
+vi.mock('@renderer/pages/agents/components/AgentSessionMessages', () => ({
+  default: (props: { sendMessage?: (text: string) => Promise<boolean> }) => {
+    mocks.messageListSend = props.sendMessage
+    return null
+  }
+}))
 vi.mock('@renderer/pages/agents/AgentComposerSlot', () => ({ default: () => null }))
 vi.mock('../SelectionAgentHeader', () => ({
   SelectionAgentHeader: (props: { onOpenInMainWindow?: () => void }) => {
@@ -96,9 +103,20 @@ describe('SelectionAgentConversation', () => {
     mocks.approvalAnchors = []
     mocks.editing = undefined
     mocks.ipcRequest.mockReset()
-    MockUseCacheUtils.resetMocks()
+    MockCacheUtils.resetMocks()
     MockUsePreferenceUtils.resetMocks()
     takeAgentDraftHandoffs('session-1')
+  })
+
+  it('lets the message list send text, so inline UI Buttons can submit', async () => {
+    renderConversation()
+    await act(async () => {})
+    mocks.sendMessage.mockClear()
+
+    await act(async () => {
+      await mocks.messageListSend?.('Book the 9:00 train')
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledExactlyOnceWith({ text: 'Book the 9:00 train' })
   })
 
   it('sends the first message once, keeping its quote token, and keeps nothing back once accepted', async () => {
@@ -209,7 +227,7 @@ describe('SelectionAgentConversation', () => {
       mocks.ipcRequest.mock.calls.filter(([route]) => route === 'selection.set_agent_window_replaceable').at(-1)?.[1]
     const pressEscape = () => act(() => void fireEvent.keyDown(window, { key: 'Escape' }))
     const setDraft = (draft: { text?: string; files?: unknown[] }) =>
-      MockUseCacheUtils.setCacheValue(getAgentDraftCacheKey('session-1'), {
+      composerDraftService.write(getAgentDraftCacheKey('session-1'), {
         text: draft.text ?? '',
         tokens: [],
         files: (draft.files ?? []) as never[],
@@ -406,7 +424,7 @@ describe('SelectionAgentConversation', () => {
     }
 
     it('hands the unsent draft to the main window, then closes', async () => {
-      MockUseCacheUtils.setCacheValue(getAgentDraftCacheKey('session-1'), {
+      composerDraftService.write(getAgentDraftCacheKey('session-1'), {
         text: 'And the tests?',
         tokens: [],
         files: [pasted],
@@ -445,6 +463,27 @@ describe('SelectionAgentConversation', () => {
         ]
       ])
       expect(closeRequests()).toHaveLength(1)
+    })
+
+    it('transfers the latest text even if draft presence has not changed', async () => {
+      const key = getAgentDraftCacheKey('session-1')
+      const draft = {
+        text: 'first',
+        tokens: [],
+        files: [],
+        knowledgeBaseIds: [],
+        agentId: 'agent-1',
+        workspaceKey: 'ws'
+      }
+      composerDraftService.write(key, draft)
+      renderConversation()
+      const transfer = mocks.openInMainWindow
+      act(() => {
+        composerDraftService.write(key, { ...draft, text: 'latest' })
+      })
+      await act(async () => transfer?.())
+
+      expect(focusRequests()[0][1]).toMatchObject({ draft: { text: 'latest' } })
     })
 
     it('sends no draft when the composer is empty', async () => {

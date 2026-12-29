@@ -1,16 +1,19 @@
-import { Linter } from 'eslint'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
-import plugin from '../scroll-area.mjs'
+import { lintFixture } from './lint-fixture'
 
-function lint(source: string) {
-  return new Linter().verify(source, {
-    languageOptions: { ecmaVersion: 'latest', sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
-    plugins: { 'cherry-scroll-area': plugin },
-    rules: { 'cherry-scroll-area/no-container-padding': 'error' }
+function lint(source: string, filename = 'example.tsx') {
+  return lintFixture(source, filename, {
+    jsPlugins: [fileURLToPath(new URL('../scroll-area.mjs', import.meta.url))],
+    rules: {
+      'cherry-scroll-area/no-container-padding': 'error',
+      'cherry-scroll-area/no-native-scroll': 'error',
+      'cherry-scroll-area/no-viewport-overflow-hide': 'error'
+    }
   })
 }
-
 const named = 'import { ScrollArea } from "@cherrystudio/ui";'
 
 describe('ScrollArea content padding ownership', () => {
@@ -116,5 +119,98 @@ describe('ScrollArea content padding ownership', () => {
     expect(
       lint(`${source}function Panel(DynamicVirtualList) { return <DynamicVirtualList className="p-3" /> }`)
     ).toEqual([])
+  })
+})
+
+describe('Native scroll boundaries', () => {
+  it('flags both nested native scrollers, including class helpers and variants', () => {
+    expect(
+      lint(
+        'const cls = "max-h-60 overflow-auto"; <div className={cls}><pre className={cn(active && "md:overflow-y-scroll!")} /></div>'
+      )
+    ).toHaveLength(2)
+    expect(lint('<section className="[overflow-y:auto]" />')).toHaveLength(1)
+  })
+
+  it('follows inline styles and spreads', () => {
+    expect(lint('const props = {style: {overflowY: "auto"}}; <div {...props} />')).toHaveLength(1)
+    expect(lint('<ul style={{overflow: active ? "scroll" : "hidden"}} />')).toHaveLength(1)
+  })
+
+  it('allows editor surfaces, horizontal code overflow and shared components', () => {
+    expect(
+      lint(
+        named +
+          '<><textarea className="overflow-auto"/><div contentEditable className="overflow-y-auto"/><pre className="overflow-x-auto"/><div className="overflow-hidden [&_pre]:overflow-auto"/><ScrollArea className="max-h-60" /></>'
+      )
+    ).toEqual([])
+    expect(lint('<div contentEditable={false} className="overflow-y-auto" />')).toHaveLength(1)
+  })
+})
+
+describe('ScrollArea viewport overflow and scrollbar synchronization', () => {
+  it.each([
+    'overflow-y-hidden',
+    'overflow-y-hidden!',
+    'group-hover/outline:overflow-y-clip',
+    'overflow-hidden',
+    '[overflow-y:hidden]',
+    '[overflow:clip]'
+  ])('rejects hiding active vertical overflow via viewportProps.className (%s)', (token) => {
+    const messages = lint(`${named}<ScrollArea viewportProps={{ className: "${token}" }} />`)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].ruleId).toBe('cherry-scroll-area/no-viewport-overflow-hide')
+    expect(messages[0].message).toContain('orientation="none"')
+  })
+
+  it('rejects hiding active overflow via viewportProps.style including conditional styles', () => {
+    expect(
+      lint(`${named}<ScrollArea viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }} />`)
+    ).toHaveLength(1)
+    expect(
+      lint(`${named}<ScrollArea orientation="horizontal" viewportProps={{ style: { overflowX: 'clip' } }} />`)
+    ).toHaveLength(1)
+    expect(
+      lint(`${named}<ScrollArea orientation="both" viewportProps={{ style: { overflow: 'hidden auto' } }} />`)
+    ).toHaveLength(1)
+  })
+
+  it('allows hiding inactive cross-axis overflow and allows orientation="none"', () => {
+    expect(lint(`${named}<ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} />`)).toEqual([])
+    expect(
+      lint(
+        `${named}<ScrollArea orientation="horizontal" viewportProps={{ style: { overflowX: 'auto', overflowY: 'hidden' } }} />`
+      )
+    ).toEqual([])
+    expect(
+      lint(`${named}<ScrollArea orientation="none" viewportProps={{ className: 'overflow-y-hidden' }} />`)
+    ).toEqual([])
+    expect(lint(`${named}<ScrollArea className="overflow-hidden" />`)).toEqual([])
+    expect(lint(`${named}<ScrollArea viewportProps={{ className: '[&_div]:overflow-hidden' }} />`)).toEqual([])
+  })
+
+  it('checks orientation branches when orientation is dynamic', () => {
+    expect(
+      lint(
+        `${named}<ScrollArea orientation={expanded ? 'vertical' : 'none'} viewportProps={{ className: 'overflow-y-hidden' }} />`
+      )
+    ).toHaveLength(1)
+    expect(
+      lint(
+        `${named}<ScrollArea orientation={expanded ? 'vertical' : 'none'} viewportProps={{ className: 'overflow-x-hidden' }} />`
+      )
+    ).toEqual([])
+  })
+
+  it('rejects CSS slot overrides hiding scroll-area-scrollbar or hiding scroll-area-viewport overflow', () => {
+    expect(
+      lint(
+        `${named}<ScrollArea className={cn('min-w-0', isCompact && '[&>[data-slot=scroll-area-scrollbar]]:hidden')} />`
+      )
+    ).toHaveLength(1)
+    expect(lint('<div className="[&_.box>[data-slot=scroll-area-viewport]]:overflow-y-hidden!" />')).toHaveLength(1)
+    expect(lint(`${named}<ScrollArea className="[&>[data-slot=scroll-area-scrollbar]]:z-40" />`)).toEqual([])
+    expect(lint('<div className="[&_[data-slot=scroll-area-scrollbar]]:[-webkit-app-region:no-drag]" />')).toEqual([])
+    expect(lint('<div className="[&>[data-slot=scroll-area-viewport]_div]:overflow-hidden" />')).toEqual([])
   })
 })

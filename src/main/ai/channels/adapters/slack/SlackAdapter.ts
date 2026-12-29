@@ -10,19 +10,41 @@ import {
 } from '@main/utils/downloadAsBase64'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import {
-  ChannelAdapter,
-  type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
-  type SendMessageOptions
-} from '../../ChannelAdapter'
-import { isSlashCommand } from '../../constants'
+import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import { getSlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
-import { splitMessage } from '../../utils'
+import { splitMarkdownMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
 
 const SLACK_API_BASE = 'https://slack.com/api'
 const SLACK_MAX_LENGTH = 4000
+const DEDUP_TTL_MS = 60_000
+const DEDUP_MAX_ENTRIES = 500
+
+const FATAL_SLACK_AUTH_ERRORS = new Set([
+  'invalid_auth',
+  'not_authed',
+  'token_revoked',
+  'token_expired',
+  'account_inactive',
+  'missing_scope'
+])
+
+class FatalSlackAuthError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'FatalSlackAuthError'
+  }
+}
+
+function isTrustedSlackFileUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' && parsed.host === 'files.slack.com' && !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
 
 /**
  * Slack rate limit for chat.update: ~1 per second per channel.
@@ -37,6 +59,8 @@ type SlackFile = {
   name: string
   mimetype: string
   size: number
+  is_external?: boolean
+  mode?: string
   url_private: string
 }
 
@@ -83,6 +107,7 @@ class SlackStreamingController {
   constructor(
     private readonly channelId: string,
     private readonly apiRequest: SlackAdapter['apiRequest'],
+    private readonly postRemaining: (chunks: string[]) => Promise<void>,
     private readonly log: Record<string, (msg: string, meta?: Record<string, unknown>) => void>
   ) {
     this.flush = new FlushController(() => this.performFlush())
@@ -111,36 +136,25 @@ class SlackStreamingController {
 
     await this.flush.waitForFlush()
 
+    const [first, ...remaining] = splitMarkdownMessage(toSlackMarkdown(finalText), SLACK_MAX_LENGTH)
     try {
-      this.currentText = finalText
-      await this.editMessage(finalText)
-      return true
+      await this.editMessage(first)
     } catch (error) {
       this.log.warn('Failed to finalize Slack stream', {
         error: error instanceof Error ? error.message : String(error)
       })
       return false
     }
+    // The draft already holds the first chunk. A failed continuation must not replay the whole reply.
+    await this.postRemaining(remaining)
+    return true
   }
 
-  async error(errorMessage: string): Promise<void> {
-    if (this._completed) return
-    this._completed = true
-    this.flush.complete()
-
-    if (this.messageCreationPromise) await this.messageCreationPromise
-    if (!this.messageTs) return
-
-    await this.flush.waitForFlush()
-
-    try {
-      const displayText = this.currentText
-        ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
-        : `**Error**: ${errorMessage}`
-      await this.editMessage(displayText)
-    } catch {
-      // Best-effort error update
-    }
+  error(errorMessage: string): Promise<boolean> {
+    const displayText = this.currentText
+      ? `${this.currentText}\n\n---\n**Error**: ${errorMessage}`
+      : `**Error**: ${errorMessage}`
+    return this.complete(displayText)
   }
 
   dispose(): void {
@@ -165,7 +179,7 @@ class SlackStreamingController {
     try {
       const data = await this.apiRequest('chat.postMessage', {
         channel: this.channelId,
-        text: toSlackMarkdown(this.currentText) || '...'
+        text: this.previewText() || '...'
       })
       this.messageTs = (data as { ts?: string }).ts ?? null
     } catch (error) {
@@ -175,14 +189,14 @@ class SlackStreamingController {
     }
   }
 
-  private async editMessage(text: string): Promise<void> {
-    if (!this.messageTs) return
-    const converted = toSlackMarkdown(text)
-    // Keep a surrogate pair at the cut whole so we never send a lone surrogate.
-    const content =
-      converted.length > SLACK_MAX_LENGTH
-        ? converted.slice(0, clampSurrogateBoundary(converted, SLACK_MAX_LENGTH - 3)) + '...'
-        : converted
+  private previewText(): string {
+    const text = toSlackMarkdown(this.currentText)
+    return text.length > SLACK_MAX_LENGTH
+      ? text.slice(0, clampSurrogateBoundary(text, SLACK_MAX_LENGTH - 3)) + '...'
+      : text
+  }
+
+  private async editMessage(content: string): Promise<void> {
     await this.apiRequest('chat.update', {
       channel: this.channelId,
       ts: this.messageTs,
@@ -193,7 +207,7 @@ class SlackStreamingController {
   private async performFlush(): Promise<void> {
     if (!this.messageTs) return
     try {
-      await this.editMessage(this.currentText || t('common.channel_processing'))
+      await this.editMessage(this.previewText() || t('common.channel_processing'))
     } catch {
       // Swallow flush errors — FlushController will reflush if needed
     }
@@ -211,6 +225,10 @@ class SlackAdapter extends ChannelAdapter {
   private botUserId: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private reconnectAbort: AbortController | null = null
+  // Bumped on disconnect and each startSocketMode attempt so unsettled fetches cannot hijack a newer session.
+  private connectAttemptId = 0
+  private isConnecting = false
   private shouldStop = false
   private pingTimer: ReturnType<typeof setInterval> | null = null
   /** User info cache: Slack user ID → display name */
@@ -221,6 +239,8 @@ class SlackAdapter extends ChannelAdapter {
   private readonly streamingControllers = new Map<string, SlackStreamingController>()
   /** Track the latest incoming message ts per chatId for reaction acknowledgment */
   private readonly pendingReactions = new Map<string, string>()
+  private readonly seenEnvelopeIds = new Map<string, number>()
+  private readonly seenMessageKeys = new Map<string, number>()
 
   constructor(config: ChannelAdapterConfig<'slack'>) {
     super(config)
@@ -239,6 +259,10 @@ class SlackAdapter extends ChannelAdapter {
     if (!this.botToken) throw new Error('Slack bot token (xoxb-...) is required')
     if (!this.appToken) throw new Error('Slack app-level token (xapp-...) is required for Socket Mode')
     this.shouldStop = false
+    this.reconnectAttempts = 0
+    this.seenEnvelopeIds.clear()
+    this.seenMessageKeys.clear()
+    this.abortReconnect()
     await this.fetchBotUserId(signal)
     if (signal.aborted || this.shouldStop) return
     await this.startSocketMode(signal)
@@ -247,13 +271,23 @@ class SlackAdapter extends ChannelAdapter {
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.abortReconnect()
     for (const controller of this.streamingControllers.values()) {
       controller.dispose()
     }
     this.streamingControllers.clear()
     this.pendingReactions.clear()
+    this.seenEnvelopeIds.clear()
+    this.seenMessageKeys.clear()
     this.cleanup()
     this.log.info('Slack bot stopped')
+  }
+
+  override abortConnect(): void {
+    super.abortConnect()
+    this.abortReconnect()
   }
 
   // ─── Socket Mode Connection ─────────────────────────────────
@@ -287,29 +321,41 @@ class SlackAdapter extends ChannelAdapter {
 
     const data = (await response.json()) as { ok: boolean; url?: string; error?: string }
     if (!data.ok || !data.url) {
-      throw new Error(`Socket Mode connection failed: ${data.error ?? 'no URL returned'}`)
+      const message = `Socket Mode connection failed: ${data.error ?? 'no URL returned'}`
+      if (data.error && FATAL_SLACK_AUTH_ERRORS.has(data.error)) {
+        throw new FatalSlackAuthError(message)
+      }
+      throw new Error(message)
     }
 
     return data.url
   }
 
   private async startSocketMode(signal?: AbortSignal): Promise<void> {
-    if (this.shouldStop) return
+    if (this.isConnecting || this.shouldStop || signal?.aborted) return
+    this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
 
     try {
       this.cleanup()
 
       const wsUrl = await this.getSocketModeUrl(signal)
-      if (signal?.aborted || this.shouldStop) return
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.info('Connecting to Slack Socket Mode')
 
       const ws = new WebSocket(wsUrl)
       this.ws = ws
 
       ws.on('open', () => {
+        if (this.ws !== ws || this.shouldStop) return
         this.log.info('Slack WebSocket connected')
+        this.clearPingTimer()
         // Slack Socket Mode requires periodic pings to keep alive
         this.pingTimer = setInterval(() => {
+          if (this.ws !== ws || this.shouldStop) {
+            this.clearPingTimer()
+            return
+          }
           if (ws.readyState === WebSocket.OPEN) {
             ws.ping()
           }
@@ -317,7 +363,8 @@ class SlackAdapter extends ChannelAdapter {
       })
 
       ws.on('message', (data: Buffer) => {
-        this.handleSocketMessage(data).catch((err) => {
+        if (this.ws !== ws) return
+        this.handleSocketMessage(ws, data).catch((err) => {
           this.log.error('Error handling Socket Mode message', {
             error: err instanceof Error ? err.message : String(err)
           })
@@ -325,32 +372,48 @@ class SlackAdapter extends ChannelAdapter {
       })
 
       ws.on('close', (code, reason) => {
+        if (this.ws !== ws) return
+        this.ws = null
+        this.clearPingTimer()
         this.markDisconnected(`WebSocket closed: ${code}`)
         this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
         this.scheduleReconnect()
       })
 
       ws.on('error', (err) => {
+        if (this.ws !== ws) return
         this.log.error('Slack WebSocket error', { error: err.message })
       })
     } catch (error) {
-      if (signal?.aborted) return
-      this.log.error('Failed to start Slack Socket Mode', {
-        error: error instanceof Error ? error.message : String(error)
-      })
+      if (signal?.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      const message = error instanceof Error ? error.message : String(error)
+      if (error instanceof FatalSlackAuthError) {
+        this.log.error('Fatal Slack Socket Mode auth error; not reconnecting', { error: message })
+        this.markDisconnected(message)
+        return
+      }
+      this.log.error('Failed to start Slack Socket Mode', { error: message })
       this.scheduleReconnect()
+    } finally {
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+        if (this.reconnectAbort?.signal === signal) {
+          this.reconnectAbort = null
+        }
+      }
     }
   }
 
   // ─── Socket Mode Message Handling ───────────────────────────
 
-  private async handleSocketMessage(data: Buffer): Promise<void> {
+  private async handleSocketMessage(ws: WebSocket, data: Buffer): Promise<void> {
     let envelope: SlackSocketEnvelope
     try {
       envelope = JSON.parse(data.toString())
     } catch {
       return
     }
+    if (this.ws !== ws) return
 
     // Acknowledge the envelope immediately (Slack requires ACK within 3s)
     if (envelope.envelope_id) {
@@ -365,14 +428,22 @@ class SlackAdapter extends ChannelAdapter {
         break
       case 'disconnect':
         this.log.info('Slack requested disconnect, will reconnect')
-        this.ws?.close(1000, 'Server requested disconnect')
+        this.closeActiveSocket(1000, 'Server requested disconnect')
+        this.markDisconnected('Server requested disconnect')
+        this.scheduleReconnect()
         break
       case 'events_api':
+        if (envelope.envelope_id && this.recordSeen(this.seenEnvelopeIds, envelope.envelope_id)) {
+          return
+        }
         if (envelope.payload?.event) {
-          await this.handleEvent(envelope.payload.event)
+          await this.handleEvent(envelope.payload.event, (envelope.retry_attempt ?? 0) > 0)
         }
         break
       case 'slash_commands':
+        if (envelope.envelope_id && this.recordSeen(this.seenEnvelopeIds, envelope.envelope_id)) {
+          return
+        }
         if (envelope.payload) {
           await this.handleSlashCommand(envelope.payload)
         }
@@ -380,7 +451,7 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
-  private async handleEvent(event: SlackMessageEvent): Promise<void> {
+  private async handleEvent(event: SlackMessageEvent, isRetry = false): Promise<void> {
     if (event.type !== 'message') return
     // Ignore subtypes (edits, deletes, bot_message, etc.) but allow file_share
     if (event.subtype && event.subtype !== 'file_share') return
@@ -390,6 +461,13 @@ class SlackAdapter extends ChannelAdapter {
     const chatId = event.channel
     if (!this.isAllowed(chatId)) return
 
+    if (event.ts) {
+      const messageKey = `${chatId}:${event.ts}`
+      if (isRetry && this.hasRecent(this.seenMessageKeys, messageKey)) return
+      this.recordSeen(this.seenMessageKeys, messageKey)
+    }
+
+    using delivery = this.reserveInbound(chatId)
     // Add 👀 reaction to acknowledge receipt
     await this.addReaction(chatId, event.ts)
 
@@ -406,9 +484,11 @@ class SlackAdapter extends ChannelAdapter {
 
     if (event.files?.length) {
       for (const file of event.files) {
+        if (!file.url_private || file.is_external || file.mode === 'external') continue
+        if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE_BYTES) continue
         if (file.mimetype?.startsWith('image/')) {
           imageUrls.push(file.url_private)
-        } else if (file.size <= MAX_FILE_SIZE_BYTES) {
+        } else {
           fileAttachments.push({ url: file.url_private, filename: file.name, size: file.size })
         }
       }
@@ -416,12 +496,16 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
+    // Slack also accepts /new@cherrybot and /whoami? in message text.
+    const token = text.split(/\s/, 1)[0]
+    const cmd = getSlashCommandName(token.replace(/(?:@\w+|\?)$/, ''))
+    if (cmd) {
+      if (cmd === 'whoami') {
         await this.sendWhoami(chatId)
         return
       }
-      const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', { chatId, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
@@ -441,6 +525,9 @@ class SlackAdapter extends ChannelAdapter {
         if (downloaded.length > 0) files = downloaded
       }
 
+      if (!text && !images && !files) return
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('message', { chatId, userId, userName, text, images, files })
     }
   }
@@ -460,6 +547,9 @@ class SlackAdapter extends ChannelAdapter {
     }
 
     if (['new', 'compact', 'help'].includes(command)) {
+      using delivery = this.reserveInbound(chatId)
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', {
         chatId,
         userId,
@@ -493,18 +583,53 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
+  private hasRecent(map: Map<string, number>, key: string): boolean {
+    const existing = map.get(key)
+    return existing !== undefined && Date.now() - existing < DEDUP_TTL_MS
+  }
+
+  private recordSeen(map: Map<string, number>, key: string): boolean {
+    const now = Date.now()
+    const existing = map.get(key)
+    if (existing !== undefined && now - existing < DEDUP_TTL_MS) {
+      return true
+    }
+    map.set(key, now)
+    if (map.size > DEDUP_MAX_ENTRIES) {
+      for (const [k, ts] of map) {
+        if (now - ts >= DEDUP_TTL_MS || map.size > DEDUP_MAX_ENTRIES) {
+          map.delete(k)
+        }
+        if (map.size <= DEDUP_MAX_ENTRIES) break
+      }
+    }
+    return false
+  }
+
   /**
    * Download a Slack private file URL using bot token authorization.
    * Slack file URLs (url_private) require Bearer auth.
    */
   private async downloadSlackFile(url: string): Promise<ImageAttachment | null> {
+    if (!isTrustedSlackFileUrl(url)) {
+      this.log.warn('Refused to download Slack image from untrusted URL')
+      return null
+    }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
-      if (!response.ok) return null
-      const contentType = response.headers.get('content-type') || 'image/png'
-      const mediaType = contentType.split(';')[0].trim()
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const contentType = response.headers.get('content-type')
+      const mediaType = (contentType?.split(';')[0].trim() || 'image/png').toLowerCase()
+      if (!mediaType.startsWith('image/')) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
       const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
       if (!buffer) return null
       return { data: buffer.toString('base64'), media_type: mediaType }
@@ -514,15 +639,27 @@ class SlackAdapter extends ChannelAdapter {
   }
 
   private async downloadSlackFileAsAttachment(url: string, filename: string): Promise<FileAttachment | null> {
+    if (!isTrustedSlackFileUrl(url)) {
+      this.log.warn('Refused to download Slack file from untrusted URL')
+      return null
+    }
     try {
       const response = await net.fetch(url, {
+        redirect: 'error',
         headers: { Authorization: `Bearer ${this.botToken}` }
       })
-      if (!response.ok) return null
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const contentType = response.headers.get('content-type') || 'application/octet-stream'
+      const mediaType = contentType.split(';')[0].trim().toLowerCase()
+      if (mediaType === 'text/html' && !/\.html?$/i.test(filename)) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
       const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
       if (!buffer) return null
-      const contentType = response.headers.get('content-type') || 'application/octet-stream'
-      const mediaType = contentType.split(';')[0].trim()
       return { filename, data: buffer.toString('base64'), media_type: mediaType, size: buffer.length }
     } catch {
       return null
@@ -559,18 +696,18 @@ class SlackAdapter extends ChannelAdapter {
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
     await this.removeReaction(chatId)
 
-    const mrkdwn = toSlackMarkdown(text)
-    const chunks = splitMessage(mrkdwn, SLACK_MAX_LENGTH)
+    await this.postChunks(chatId, splitMarkdownMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH))
+  }
 
+  private async postChunks(chatId: string, chunks: string[], continuing = false): Promise<void> {
     for (let i = 0; i < chunks.length; i++) {
+      if (continuing || i > 0) {
+        await new Promise((resolve) => setTimeout(resolve, continuing ? SLACK_STREAM_THROTTLE_MS : 100))
+      }
       await this.apiRequest('chat.postMessage', {
         channel: chatId,
         text: chunks[i]
       })
-
-      if (i < chunks.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
     }
   }
 
@@ -585,7 +722,12 @@ class SlackAdapter extends ChannelAdapter {
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
-      controller = new SlackStreamingController(chatId, this.apiRequest.bind(this), this.log)
+      controller = new SlackStreamingController(
+        chatId,
+        this.apiRequest.bind(this),
+        (chunks) => this.postChunks(chatId, chunks, true),
+        this.log
+      )
       this.streamingControllers.set(chatId, controller)
     }
     await controller.onText(fullText)
@@ -598,25 +740,18 @@ class SlackAdapter extends ChannelAdapter {
       await this.removeReaction(chatId)
       return await controller.complete(finalText)
     } finally {
-      this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
     }
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    _opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
+  override async onStreamError(chatId: string, error: string, _opts?: SendMessageOptions): Promise<boolean> {
     const controller = this.streamingControllers.get(chatId)
     if (!controller) return false
     try {
       await this.removeReaction(chatId)
-      if (options?.suppressDelivery) controller.dispose()
-      else await controller.error(error)
-      return true
+      return await controller.error(error)
     } finally {
-      this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
     }
   }
 
@@ -678,25 +813,41 @@ class SlackAdapter extends ChannelAdapter {
 
   // ─── Lifecycle Helpers ──────────────────────────────────────
 
+  private clearPingTimer(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer)
+      this.pingTimer = null
+    }
+  }
+
+  private closeActiveSocket(code?: number, reason?: string): void {
+    this.clearPingTimer()
+    const ws = this.ws
+    this.ws = null
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      if (code !== undefined) {
+        ws.close(code, reason)
+      } else {
+        ws.close()
+      }
+    }
+  }
+
+  private abortReconnect(): void {
+    this.reconnectAbort?.abort()
+    this.reconnectAbort = null
+  }
+
   private cleanup(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer)
-      this.pingTimer = null
-    }
-    if (this.ws) {
-      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
-        this.ws.close()
-      }
-      this.ws = null
-    }
+    this.closeActiveSocket()
   }
 
   private scheduleReconnect(): void {
-    if (this.shouldStop) return
+    if (this.shouldStop || this.reconnectTimer) return
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       this.markDisconnected('Max reconnect attempts reached')
@@ -711,8 +862,10 @@ class SlackAdapter extends ChannelAdapter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      if (!this.shouldStop) {
-        this.startSocketMode().catch((err) => {
+      if (!this.shouldStop && !this.isConnecting) {
+        const controller = new AbortController()
+        this.reconnectAbort = controller
+        this.startSocketMode(controller.signal).catch((err) => {
           this.log.error('Reconnect failed', {
             error: err instanceof Error ? err.message : String(err)
           })

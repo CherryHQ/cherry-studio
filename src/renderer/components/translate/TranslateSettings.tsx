@@ -447,7 +447,7 @@ const TranslatePromptField: FC = () => {
           <button
             type="button"
             onClick={onReset}
-            className="rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:outline-none">
+            className="rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline">
             {t('common.reset')}
           </button>
         )
@@ -455,7 +455,7 @@ const TranslatePromptField: FC = () => {
       <textarea
         value={local}
         onChange={(e) => schedulePersist(e.target.value)}
-        className="min-h-30 w-full resize-y rounded-md border border-border-subtle bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground transition-colors outline-none focus:border-ring"
+        className="min-h-30 w-full resize-y rounded-md border border-border-subtle bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground transition-colors focus:border-ring"
       />
     </PageSidePanelSection>
   )
@@ -717,7 +717,7 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
             size="xs"
             onClick={() => setEditing(true)}
             aria-label={t('common.edit')}
-            className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-transparent">
+            className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-transparent focus-visible:opacity-100">
             <PenLine size={10} />
           </IconButton>
           <IconButton
@@ -725,7 +725,7 @@ const CustomLanguageRow: FC<{ language: TranslateLanguage }> = ({ language }) =>
             tone="destructive"
             onClick={() => setConfirmOpen(true)}
             aria-label={t('common.delete')}
-            className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-transparent">
+            className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-transparent focus-visible:opacity-100">
             <X size={10} />
           </IconButton>
         </div>
@@ -799,10 +799,7 @@ const EmojiPicker: FC<{ value: string; onChange: (value: string) => void }> = ({
           <ChevronDown className={cn('size-2.5 text-muted-foreground transition-transform', open && 'rotate-180')} />
         </InputGroupButton>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        sideOffset={4}
-        className="w-36 rounded-md border border-border bg-popover p-1 shadow-xl">
+      <PopoverContent align="start" sideOffset={4} className="w-36 p-1">
         <div className="grid grid-cols-4 gap-1">
           {EMOJI_OPTIONS.map((emoji) => (
             <button

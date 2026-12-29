@@ -10,11 +10,13 @@ interface Props {
   onCancel: (reason: 'escape' | 'blur') => void
   /** Submitting with no text quotes the target without a comment. */
   allowEmpty?: boolean
+  /** Optional human-readable target range label shown above the input (e.g. `L4–8`). */
+  rangeLabel?: string
   className?: string
 }
 
 /** A comment for the agent about part of a file: Cmd/Ctrl+Enter or the button submits, Escape or clicking away cancels. */
-export default function FileCommentBox({ onSubmit, onCancel, allowEmpty = false, className }: Props) {
+export default function FileCommentBox({ onSubmit, onCancel, allowEmpty = false, rangeLabel, className }: Props) {
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
@@ -43,6 +45,7 @@ export default function FileCommentBox({ onSubmit, onCancel, allowEmpty = false,
   }, [])
   return (
     <div
+      data-file-comment-box=""
       className={cn('relative rounded-md', className)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.key !== 'Escape') return
@@ -56,6 +59,15 @@ export default function FileCommentBox({ onSubmit, onCancel, allowEmpty = false,
         if (event.currentTarget.contains(event.relatedTarget) || !document.hasFocus()) return
         finish(() => onCancel('blur'))
       }}>
+      {rangeLabel ? (
+        <div className="mb-1 flex items-center gap-1.5 font-sans text-xs text-muted-foreground">
+          <span
+            data-file-comment-range=""
+            className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+            {rangeLabel}
+          </span>
+        </div>
+      ) : null}
       <Textarea.Input
         ref={input}
         rows={2}

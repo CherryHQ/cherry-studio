@@ -265,44 +265,40 @@ export function WebviewNavigation({
   const addressDisplay = addressTitle ? `${addressHost} / ${addressTitle}` : addressHost
 
   return (
-    <div className="flex h-8.75 shrink-0 items-center gap-2 border-border-subtle border-b bg-background px-2">
+    <div
+      data-right-pane-header
+      className="flex h-8.75 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-background px-2 dark:[[data-workbench-group]_&]:bg-transparent group-data-[transparent=true]/right-pane:bg-transparent">
       <div className="flex shrink-0 items-center gap-0.5">
-        <Tooltip content={t('webview.navigation.back')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady || !canGoBack}
-            onClick={handleGoBack}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.back')}>
-            <ArrowLeft size={14} />
-          </Button>
-        </Tooltip>
-        <Tooltip content={t('webview.navigation.forward')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady || !canGoForward}
-            onClick={handleGoForward}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.forward')}>
-            <ArrowRight size={14} />
-          </Button>
-        </Tooltip>
-        <Tooltip content={t('webview.navigation.reload')} placement="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            disabled={!isWebviewReady}
-            onClick={handleReload}
-            className={navigationButtonClassName}
-            aria-label={t('webview.navigation.reload')}>
-            <RotateCw size={14} />
-          </Button>
-        </Tooltip>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady || !canGoBack}
+          onClick={handleGoBack}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.back')}>
+          <ArrowLeft size={14} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady || !canGoForward}
+          onClick={handleGoForward}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.forward')}>
+          <ArrowRight size={14} />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={!isWebviewReady}
+          onClick={handleReload}
+          className={navigationButtonClassName}
+          aria-label={t('webview.navigation.reload')}>
+          <RotateCw size={14} />
+        </Button>
       </div>
 
       <Popover open={showHistory} onOpenChange={setHistoryOpen}>
@@ -355,7 +351,7 @@ export function WebviewNavigation({
               autoCorrect="off"
               spellCheck={false}
               className={cn(
-                'h-7 truncate rounded-md border-input bg-background px-2.5 text-xs shadow-none',
+                'h-7 truncate rounded-md border-input bg-background px-2.5 text-xs shadow-none dark:[[data-workbench-group]_&]:bg-input/30',
                 isAddressFocused ? 'text-foreground' : 'text-transparent'
               )}
             />
@@ -376,17 +372,18 @@ export function WebviewNavigation({
         </PopoverAnchor>
         <PopoverContent
           align="start"
-          className="w-[var(--radix-popover-trigger-width)] p-1"
+          className="w-[var(--radix-popover-trigger-width)] p-0"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
             if (event.target === addressInputRef.current) event.preventDefault()
           }}>
+          {/* The padding sits inside the scroller so the active option's forced-colors outline isn't clipped. */}
           <div
             id={historyListId}
             role="listbox"
             aria-label={t('settings.browser.history')}
-            className="max-h-80 overflow-y-auto">
+            className="max-h-82 overflow-y-auto p-1">
             {suggestions.map((visit, index) => (
               <Button
                 key={visit.url}
@@ -398,7 +395,8 @@ export function WebviewNavigation({
                 variant="ghost"
                 className={cn(
                   'h-auto w-full justify-start gap-2 px-2 py-2 text-start',
-                  index === activeSuggestion && 'bg-accent'
+                  // Focus stays in the address input; forced colors drop the fill, so outline the active option.
+                  index === activeSuggestion && 'bg-accent forced-colors:outline-2'
                 )}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => navigateToAddress(visit.url)}>
@@ -462,6 +460,6 @@ export function WebviewNavigation({
 }
 
 const navigationButtonClassName = cn(
-  'rounded text-muted-foreground shadow-none active:scale-95',
-  'hover:text-foreground disabled:cursor-default disabled:active:scale-100 disabled:hover:bg-transparent'
+  'rounded text-muted-foreground! shadow-none active:scale-95',
+  'hover:text-foreground! focus-visible:text-foreground! disabled:cursor-default disabled:active:scale-100 disabled:hover:bg-transparent'
 )

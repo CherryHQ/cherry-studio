@@ -2,20 +2,26 @@ import { ChevronDown, Loader2 } from 'lucide-react'
 import { type ComponentProps, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { qwenPreset } from '@cherrystudio/agent-runtime-qwen-acp'
 import { Button } from '@cherrystudio/ui'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import { LocalAgentModelSelector } from '@renderer/components/LocalAgentModelSelector'
+import { ReasoningEffortControl } from '@renderer/components/ModelSpeedControl'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
-import { getLocalAgentProtocol, type LocalAgentSessionInfo, type LocalAgentSessionView } from '@shared/ai/localAgent'
+import {
+  getLocalRuntimeCapabilities,
+  isAcpLocalAgentProtocol,
+  type LocalAgentSessionInfo,
+  type LocalAgentSessionView
+} from '@shared/ai/localAgent'
+import { formatLocalAgentGatewayModelAlias } from '@shared/ai/localAgentModel'
 import type { AgentEntity } from '@shared/data/types/agent'
 import { parseUniqueModelId } from '@shared/data/types/model'
-import { formatGatewayModelId } from '@shared/utils/apiGateway'
 
 import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
@@ -23,29 +29,39 @@ import {
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS
 } from '../shared/ComposerControlScaffolding'
+import { type LocalAgentThoughtControlConfig, useLocalAgentThoughtControl } from './LocalAgentThoughtControl'
 
 type LocalAgentModelControlProps = {
   agent: AgentEntity
   info?: LocalAgentSessionInfo | null
+  cachedInfo?: LocalAgentSessionInfo
   connecting?: boolean
   sessionId?: string
   disabled: boolean
   side: 'top' | 'bottom'
+  align?: 'start' | 'center' | 'end'
+  compact?: boolean
   iconOnly?: boolean
+  thoughtControl?: LocalAgentThoughtControlConfig
 } & Pick<LocalAgentSessionView, 'providerId' | 'presetId'>
 export function LocalAgentModelControl({
   agent,
   info,
+  cachedInfo,
   connecting,
   providerId,
   presetId: sessionPresetId,
   sessionId,
   disabled,
   side,
-  iconOnly = false
+  align = 'start',
+  compact = false,
+  iconOnly = false,
+  thoughtControl
 }: LocalAgentModelControlProps) {
   const { t } = useTranslation()
   const [saving, setSaving] = useState(false)
+  const thoughtState = useLocalAgentThoughtControl(thoughtControl)
   const separateProvider = !!providerId && providerId !== agent.localRuntime?.providerId
   const config = separateProvider ? undefined : agent.localRuntime
   const presetId = providerId ? sessionPresetId : config?.presetId
@@ -55,15 +71,22 @@ export function LocalAgentModelControl({
     false,
     agent
   )
-  const isQwen = presetId === qwenPreset.id
-  const status = info?.modelSelection
-  const isAcp = getLocalAgentProtocol(presetId) === 'acp'
-  const awaitingSession = (isAcp || (separateProvider && !info)) && !!sessionId && !status
-  const sessionPicker = !!info && !!status && (separateProvider || (isAcp && !(isQwen && status === 'current-only')))
-  const awaitingModelOptions = awaitingSession && (connecting === true || !!info)
+  const effectiveInfo = info ?? cachedInfo ?? null
+  const capabilities = getLocalRuntimeCapabilities(presetId)
+  const defersCatalog = isAcpLocalAgentProtocol(presetId)
+  const hideCurrentOnly = capabilities.modelPicker?.hideWhenCurrentOnly === true
+  const ignoreLiveModels = capabilities.modelPicker?.ignoreLiveModelsInCatalogPicker === true
+  const status = effectiveInfo?.modelSelection
   const catalogModels = (freshCatalog ?? catalog)?.models ?? []
-  const liveModels = isQwen ? undefined : info?.models
-  let nativeModels = sessionPicker ? info.models : awaitingSession ? [] : catalogModels
+  const awaitingSession =
+    (defersCatalog || (separateProvider && !effectiveInfo)) && !!sessionId && !status && catalogModels.length === 0
+  const sessionPicker =
+    !!effectiveInfo &&
+    !!status &&
+    (separateProvider || (defersCatalog && !(hideCurrentOnly && status === 'current-only')))
+  const awaitingModelOptions = awaitingSession && (connecting === true || !!effectiveInfo)
+  const liveModels = ignoreLiveModels ? undefined : effectiveInfo?.models
+  let nativeModels = sessionPicker ? effectiveInfo.models : awaitingSession ? [] : catalogModels
   if (!awaitingSession && !sessionPicker && liveModels?.length) {
     const catalogById = new Map(catalogModels.map((model) => [model.id, model]))
     nativeModels = liveModels.map((model) => {
@@ -71,22 +94,25 @@ export function LocalAgentModelControl({
       return entry ? { ...entry, ...model, registryModel: entry.registryModel ?? model.registryModel } : model
     })
   }
-  const selection = useLocalAgentModelSelection(config, nativeModels, sessionPicker ? info.activeModel?.id : undefined)
+  const selection = useLocalAgentModelSelection(
+    config,
+    nativeModels,
+    sessionPicker ? effectiveInfo.activeModel?.id : undefined
+  )
   const sourceModel =
-    isQwen && config?.sourceModelViaGateway && config.sourceModelId
-      ? parseUniqueModelId(config.sourceModelId)
-      : undefined
+    config?.sourceModelViaGateway && config.sourceModelId ? parseUniqueModelId(config.sourceModelId) : undefined
   const gatewayOption = sourceModel && selection.models.find(({ id }) => id === selection.value)
-  const gatewayAlias =
-    sourceModel && !sourceModel.providerId.includes(':')
-      ? qwenPreset.catalogId(
-          formatGatewayModelId(sourceModel.providerId, gatewayOption?.apiModelId ?? sourceModel.modelId)
-        )
-      : undefined
+  const gatewayAlias = sourceModel
+    ? formatLocalAgentGatewayModelAlias(
+        presetId,
+        sourceModel.providerId,
+        gatewayOption?.apiModelId ?? sourceModel.modelId
+      )
+    : undefined
   const models = selection.models.filter(
     ({ id, source }) => source === 'gateway' || (!awaitingSession && id !== gatewayAlias)
   )
-  const activeModel = sessionPicker || separateProvider ? info?.activeModel : undefined
+  const activeModel = sessionPicker || separateProvider ? effectiveInfo?.activeModel : undefined
   const activeGateway =
     config?.sourceModelViaGateway &&
     config.sourceModelId &&
@@ -110,7 +136,7 @@ export function LocalAgentModelControl({
       : separateProvider
         ? t('local_agents.session_model.current_only')
         : selection.sourceRestrictions?.native
-  const footer = nativeRestriction ?? (info?.resume === false ? t('local_agents.no_resume') : undefined)
+  const footer = nativeRestriction ?? (effectiveInfo?.resume === false ? t('local_agents.no_resume') : undefined)
 
   async function selectModel(modelId?: string) {
     if (disabled || saving) return false
@@ -123,7 +149,7 @@ export function LocalAgentModelControl({
       }
       return !!config && !!(await selection.select(agent, modelId))
     } catch (error) {
-      toast.error(String(error))
+      toast.error(getErrorMessage(error))
       return false
     } finally {
       setSaving(false)
@@ -132,39 +158,55 @@ export function LocalAgentModelControl({
 
   if (!agent.localRuntime) return null
   return (
-    <LocalAgentModelSelector
-      models={models}
-      presetId={presetId}
-      sourceRestrictions={{ ...selection.sourceRestrictions, native: nativeRestriction }}
-      followCliLabel={followCliLabel}
-      value={awaitingSession && !selectedModel ? undefined : value}
-      disabled={disabled || saving}
-      loading={awaitingSession ? awaitingModelOptions : !sessionPicker && loading}
-      loaded={
-        separateProvider ||
-        awaitingSession ||
-        sessionPicker ||
-        !!freshCatalog ||
-        !!liveModels?.some((model) => model.registryModel)
-      }
-      error={sessionPicker || awaitingSession ? undefined : refreshError}
-      onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
-      side={side}
-      onLoad={() => refresh().catch(() => {})}
-      onSelect={selectModel}
-      footer={footer && <p className="text-xs text-muted-foreground">{footer}</p>}
-      trigger={
-        <ModelControlButton
-          model={selectedModel ?? (value ? { id: value, name: label } : undefined)}
-          presetId={presetId}
-          label={label}
-          saving={saving}
-          disabled={disabled || saving}
+    <div className="inline-flex min-w-0 shrink-0 items-center gap-0.5">
+      <LocalAgentModelSelector
+        models={models}
+        presetId={presetId}
+        sourceRestrictions={{ ...selection.sourceRestrictions, native: nativeRestriction }}
+        followCliLabel={followCliLabel}
+        value={awaitingSession && !selectedModel ? undefined : value}
+        disabled={disabled || saving}
+        loading={awaitingSession ? awaitingModelOptions : !sessionPicker && loading}
+        loaded={
+          separateProvider ||
+          awaitingSession ||
+          sessionPicker ||
+          !!freshCatalog ||
+          !!liveModels?.some((model) => model.registryModel)
+        }
+        error={sessionPicker || awaitingSession ? undefined : refreshError}
+        onOpenSettings={() => openRoute('/settings/local-agents', { id: agent.localRuntime?.presetId ?? agent.id })}
+        side={side}
+        align={align}
+        onLoad={() => refresh().catch(() => {})}
+        onSelect={selectModel}
+        footer={footer && <p className="text-xs text-muted-foreground">{footer}</p>}
+        trigger={
+          <ModelControlButton
+            model={selectedModel ?? (value ? { id: value, name: label } : undefined)}
+            presetId={presetId}
+            label={label}
+            saving={saving}
+            disabled={disabled || saving}
+            side={side}
+            compact={compact}
+            iconOnly={iconOnly}
+          />
+        }
+      />
+      {thoughtState && !iconOnly ? (
+        <ReasoningEffortControl
+          options={thoughtState.options}
+          currentValue={thoughtState.currentValue}
+          disabled={thoughtState.disabled}
+          readOnlyNotice={thoughtState.readOnlyNotice}
           side={side}
-          iconOnly={iconOnly}
+          align={align}
+          compact={compact}
+          onChange={thoughtState.onChange}
         />
-      }
-    />
+      ) : null}
+    </div>
   )
 }
 
@@ -175,6 +217,7 @@ function ModelControlButton({
   saving,
   disabled,
   side,
+  compact,
   iconOnly,
   className,
   ...buttonProps
@@ -185,6 +228,7 @@ function ModelControlButton({
   saving: boolean
   disabled: boolean
   side: 'top' | 'bottom'
+  compact: boolean
   iconOnly: boolean
 }) {
   const { t } = useTranslation()
@@ -195,8 +239,14 @@ function ModelControlButton({
       size="sm"
       disabled={disabled}
       aria-label={t('button.select_model')}
+      data-composer-model-picker={compact || undefined}
+      title={compact ? label : undefined}
       className={cn(
-        side === 'bottom' ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS : COMPOSER_SELECTOR_BUTTON_CLASS,
+        compact
+          ? 'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+          : side === 'bottom'
+            ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
+            : COMPOSER_SELECTOR_BUTTON_CLASS,
         iconOnly && COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
         className
       )}>
@@ -205,10 +255,16 @@ function ModelControlButton({
       ) : (
         <LocalAgentModelAvatar model={model} presetId={presetId} size={20} />
       )}
-      <span title={label} className={cn('max-w-40 truncate text-xs', iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS)}>
+      <span
+        title={compact ? undefined : label}
+        className={cn(
+          'max-w-40 truncate text-xs',
+          compact && 'group-data-[composer-model-icon-only]/composer:sr-only',
+          iconOnly && COMPOSER_ICON_ONLY_LABEL_CLASS
+        )}>
         {label}
       </span>
-      <ChevronDown size={14} className={cn('text-muted-foreground', iconOnly && 'hidden')} />
+      {!compact && !iconOnly && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 }

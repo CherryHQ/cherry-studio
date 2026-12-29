@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
@@ -18,28 +19,6 @@ vi.mock('@renderer/services/toast', () => ({
   }
 }))
 
-vi.mock('../PrivacyPolicyDialog', () => ({
-  PrivacyPolicyDialog: ({
-    open,
-    onAccept,
-    onDecline
-  }: {
-    open: boolean
-    onAccept: () => void
-    onDecline: () => void
-  }) =>
-    open ? (
-      <div data-testid="full-policy">
-        <button type="button" onClick={onAccept}>
-          accept-policy
-        </button>
-        <button type="button" onClick={onDecline}>
-          decline-policy
-        </button>
-      </div>
-    ) : null
-}))
-
 import { PrivacyPolicyUpdateGate } from '../PrivacyPolicyUpdateGate'
 
 describe('PrivacyPolicyUpdateGate', () => {
@@ -53,18 +32,25 @@ describe('PrivacyPolicyUpdateGate', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
   })
 
-  it('shows an acknowledgement notice and opens the full policy', () => {
+  it('keeps the notice open for retry and acknowledgement when opening the external policy fails', async () => {
+    const user = userEvent.setup()
+    const request = vi.mocked(window.api.ipcApi.request)
+    request.mockRejectedValueOnce(new Error('Browser unavailable')).mockResolvedValueOnce({ ok: true, data: undefined })
     render(<PrivacyPolicyUpdateGate />)
 
-    expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
-    expect(screen.queryByTestId('full-policy')).not.toBeInTheDocument()
-
     const policyButton = screen.getByRole('button', { name: 'privacy_policy_update.policy' })
+    await user.click(policyButton)
+    expect(toastErrorMock).toHaveBeenCalledWith('privacy_policy.load_failed')
 
-    fireEvent.click(policyButton)
-
-    expect(screen.getByTestId('full-policy')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'privacy_policy_update.title' })).not.toBeInTheDocument()
+    await user.click(policyButton)
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      'system.shell.open_external_website',
+      'https://cherryai.com/legal/cherrystudio/privacy'
+    )
+    expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(true)
   })
 
   it('does not show the gate when the latest policy is already acknowledged', () => {
@@ -84,17 +70,15 @@ describe('PrivacyPolicyUpdateGate', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
   })
 
-  it('acknowledges the update from the notice without changing data collection', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
+  it('offers acknowledgement without a decline action and leaves data collection unchanged', async () => {
+    const user = userEvent.setup()
     render(<PrivacyPolicyUpdateGate />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.privacy.accept_and_continue' }))
+    expect(screen.queryByRole('button', { name: 'common.decline' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'privacy_policy_update.acknowledge' }))
 
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(
-        LATEST_PRIVACY_POLICY_VERSION
-      )
-    )
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(LATEST_PRIVACY_POLICY_VERSION)
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(true)
   })
 
@@ -102,7 +86,7 @@ describe('PrivacyPolicyUpdateGate', () => {
     MockUsePreferenceUtils.mockPreferenceError('app.privacy.policy_version', new Error('write failed'))
     render(<PrivacyPolicyUpdateGate />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'onboarding.privacy.accept_and_continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'privacy_policy_update.acknowledge' }))
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('privacy_policy_update.acknowledge_failed'))
     expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
@@ -116,53 +100,5 @@ describe('PrivacyPolicyUpdateGate', () => {
 
     expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
-  })
-
-  it('continues without consent after disabling data collection', async () => {
-    MockUsePreferenceUtils.setPreferenceValue('app.privacy.data_collection.enabled', true)
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.decline' }))
-
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
-    )
-    expect(screen.queryByRole('heading', { name: 'privacy_policy_update.title' })).not.toBeInTheDocument()
-    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe('')
-  })
-
-  it('keeps the notice open when data collection cannot be disabled', async () => {
-    MockUsePreferenceUtils.mockPreferenceError('app.privacy.data_collection.enabled', new Error('write failed'))
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.decline' }))
-
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('privacy_policy_update.acknowledge_failed'))
-    expect(screen.getByRole('heading', { name: 'privacy_policy_update.title' })).toBeInTheDocument()
-  })
-
-  it('acknowledges the update after reviewing the full policy', async () => {
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'privacy_policy_update.policy' }))
-    fireEvent.click(screen.getByRole('button', { name: 'accept-policy' }))
-
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(
-        LATEST_PRIVACY_POLICY_VERSION
-      )
-    )
-  })
-
-  it('continues without consent after reviewing the full policy', async () => {
-    render(<PrivacyPolicyUpdateGate />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'privacy_policy_update.policy' }))
-    fireEvent.click(screen.getByRole('button', { name: 'decline-policy' }))
-
-    await waitFor(() =>
-      expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
-    )
-    expect(screen.queryByTestId('full-policy')).not.toBeInTheDocument()
   })
 })

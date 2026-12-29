@@ -1,13 +1,15 @@
 import fs from 'node:fs'
 
-import { knowledgeItemService } from '@data/services/KnowledgeItemService'
+import { and, eq, ne, sql } from 'drizzle-orm'
+
+import { application } from '@application'
+import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowledge'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CompletedKnowledgeBase, KnowledgeBase } from '@shared/data/types/knowledge'
 import { isCompletedKnowledgeBase } from '@shared/data/types/knowledge'
 
-import { isIndexableKnowledgeItem } from '../../items'
 import { deleteKnowledgeBaseDir, getKnowledgeVectorStoreFilePathSync } from '../../pathStorage'
 import { createKnowledgeIndexStoreAtPath } from './indexStore/createIndexStore'
 import type { KnowledgeIndexStore } from './indexStore/KnowledgeIndexStore'
@@ -41,6 +43,7 @@ export class KnowledgeVectorStoreService extends BaseService {
   // same base can ever observe an in-flight open, and a failed open never gets
   // cached (the throw happens before .set() below runs).
   private instanceCache = new Map<string, KnowledgeIndexStore>()
+  private readonly pendingDeletions = new Set<Promise<void>>()
 
   /** Open (or reuse) the base's index store, ensuring its schema exists. */
   getIndexStore(base: KnowledgeBase): KnowledgeIndexStore {
@@ -83,16 +86,24 @@ export class KnowledgeVectorStoreService extends BaseService {
    * (`feature.knowledgebase.data/{baseId}`) — source files, processed artifacts
    * and `index.sqlite` alike. Only safe when deleting the whole base.
    */
-  async deleteStore(baseId: string): Promise<void> {
+  deleteStore(baseId: string): Promise<void> {
     const store = this.instanceCache.get(baseId)
 
     try {
       this.closeStoreInstance(store)
-      await deleteKnowledgeBaseDir(baseId)
-      logger.info('Deleted knowledge index store', { baseId, hadCachedStore: Boolean(store) })
     } finally {
       this.instanceCache.delete(baseId)
     }
+
+    const deletion = deleteKnowledgeBaseDir(baseId).then(() => {
+      logger.info('Deleted knowledge index store', { baseId, hadCachedStore: Boolean(store) })
+    })
+    this.pendingDeletions.add(deletion)
+    void deletion.then(
+      () => this.pendingDeletions.delete(deletion),
+      () => this.pendingDeletions.delete(deletion)
+    )
+    return deletion
   }
 
   protected async onStop(): Promise<void> {
@@ -107,6 +118,7 @@ export class KnowledgeVectorStoreService extends BaseService {
           logger.error('Failed to close knowledge index store', error as Error, { baseId })
         }
       }
+      await Promise.allSettled(this.pendingDeletions)
     } finally {
       this.instanceCache.clear()
       logger.info('Stopped knowledge index stores', { storeCount })
@@ -145,8 +157,31 @@ export class KnowledgeVectorStoreService extends BaseService {
       return
     }
 
-    const items = knowledgeItemService.getItemsByBaseId(baseId)
-    if (items.some((item) => isIndexableKnowledgeItem(item) && item.status === 'completed')) {
+    const db = application.get('DbService').getDb()
+    // Check base existence first so an open racing deleteBase fails loudly with NOT_FOUND.
+    const baseRow = db
+      .select({ id: knowledgeBaseTable.id })
+      .from(knowledgeBaseTable)
+      .where(eq(knowledgeBaseTable.id, baseId))
+      .limit(1)
+      .get()
+    if (!baseRow) {
+      throw DataApiErrorFactory.notFound('KnowledgeBase', baseId)
+    }
+
+    const completedItem = db
+      .select({ one: sql<number>`1` })
+      .from(knowledgeItemTable)
+      .where(
+        and(
+          eq(knowledgeItemTable.baseId, baseId),
+          ne(knowledgeItemTable.type, 'directory'),
+          eq(knowledgeItemTable.status, 'completed')
+        )
+      )
+      .limit(1)
+      .get()
+    if (completedItem) {
       logger.error(
         'Index store mounted with zero materials while the base has completed items — the index file was deleted, blanked or replaced; search will return empty results until the base is reindexed',
         { baseId }

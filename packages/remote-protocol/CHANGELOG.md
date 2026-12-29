@@ -6,6 +6,24 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.14.2
+
+### Patch Changes
+
+- [#30706](https://github.com/CherryHQ/cherry-studio/pull/30706) [`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9) Thanks [@DeJeune](https://github.com/DeJeune)! - Modularize Agent RPC primitives and derive `AgentMutation` automatically from command method descriptors while preserving all existing wire schemas and exports.
+
+## 0.14.1
+
+### Patch Changes
+
+- [`273d46e`](https://github.com/CherryHQ/cherry-studio/commit/273d46e3842dc9a9749c9cabb6b9373f980a0a74) Thanks [@DeJeune](https://github.com/DeJeune)! - Document that a cancelled scheduled task run's `finishedAt` timestamp records when its stop was requested, since job recovery may settle the Job only at the next launch.
+
+## 0.14.0
+
+### Minor Changes
+
+- [#27214](https://github.com/CherryHQ/cherry-studio/pull/27214) [`1ea723c`](https://github.com/CherryHQ/cherry-studio/commit/1ea723c336c983f2ccc064f1841b4077272194d7) Thanks [@zhangjiadi225](https://github.com/zhangjiadi225)! - Advertise content-addressed Local Agent avatars and return exact user turn counts on the first page of remote session history.
+
 ## 0.13.0
 
 ### Minor Changes
