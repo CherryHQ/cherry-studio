@@ -44,17 +44,30 @@ const geminiModel = {
   endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
 } as unknown as Model
 
-const openaiProvider = {
+const openaiResponsesProvider = {
   providerId: 'openai',
   name: 'OpenAI',
   defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
 } as unknown as Provider
-const openaiModel = {
+const openaiResponsesModel = {
   id: 'openai::gpt-5',
   providerId: 'openai',
   modelId: 'gpt-5',
   name: 'GPT-5',
   endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES]
+} as unknown as Model
+
+const openaiChatProvider = {
+  providerId: 'deepseek',
+  name: 'DeepSeek',
+  defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+} as unknown as Provider
+const openaiChatModel = {
+  id: 'deepseek::deepseek-chat',
+  providerId: 'deepseek',
+  modelId: 'deepseek-chat',
+  name: 'DeepSeek Chat',
+  endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
 } as unknown as Model
 
 describe('remoteTextCount', () => {
@@ -114,9 +127,45 @@ describe('remoteTextCount', () => {
     expect(await tryRemoteTextTokenCount('hello', geminiProvider, geminiModel)).toBeUndefined()
   })
 
-  it('skips remote counting for OpenAI dialect and uses 1.0 local BPE scale', async () => {
-    expect(await tryRemoteTextTokenCount('hello', openaiProvider, openaiModel)).toBeUndefined()
-    const counter = await createTextTokenCounter({ provider: openaiProvider, model: openaiModel })
+  it('calls OpenAI Responses /responses/input_tokens and falls back cleanly on error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ object: 'response.input_tokens', input_tokens: 432 })
+    })
+    mocks.providerToAiSdkConfig.mockResolvedValue({
+      providerSettings: {
+        baseURL: 'https://api.openai.com/v1',
+        apiKey: 'sk-test',
+        headers: { 'x-org': 'org-1' },
+        fetch: fetchMock
+      }
+    })
+
+    const count = await tryRemoteTextTokenCount('hello responses', openaiResponsesProvider, openaiResponsesModel)
+    expect(count).toBe(432)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.openai.com/v1/responses/input_tokens',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          authorization: 'Bearer sk-test',
+          'x-org': 'org-1'
+        }),
+        body: JSON.stringify({ model: 'gpt-5', input: 'hello responses' })
+      })
+    )
+
+    const counter = await createTextTokenCounter({ provider: openaiResponsesProvider, model: openaiResponsesModel })
+    expect(counter.remoteCount).toBeDefined()
+    expect(counter.fallbackScale).toBe(1)
+
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 404 })
+    expect(await tryRemoteTextTokenCount('hello', openaiResponsesProvider, openaiResponsesModel)).toBeUndefined()
+  })
+
+  it('skips remote counting for OpenAI Chat Completions and uses 1.0 local BPE scale', async () => {
+    expect(await tryRemoteTextTokenCount('hello', openaiChatProvider, openaiChatModel)).toBeUndefined()
+    const counter = await createTextTokenCounter({ provider: openaiChatProvider, model: openaiChatModel })
     expect(counter.remoteCount).toBeUndefined()
     expect(counter.fallbackScale).toBe(1)
     expect(counter.localCount('hello world')).toBeGreaterThan(0)

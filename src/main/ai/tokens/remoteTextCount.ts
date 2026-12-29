@@ -1,7 +1,7 @@
 import { loggerService } from '@logger'
 import { providerToAiSdkConfig } from '@main/ai/provider/config'
 import { resolveEffectiveEndpoint, resolveWireModelId } from '@main/ai/provider/endpoint'
-import type { Model } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { resolveEndpointTokenDialect, type TokenDialect } from './dialect'
@@ -70,10 +70,68 @@ async function tryRemoteGeminiCount(
   }
 }
 
+async function tryRemoteOpenAiResponsesCount(
+  text: string,
+  provider: Provider,
+  model: Model,
+  apiModelId: string,
+  signal?: AbortSignal
+): Promise<number | undefined> {
+  try {
+    const cfg = await providerToAiSdkConfig(provider, model)
+    const settings = cfg.providerSettings as {
+      baseURL?: string
+      apiKey?: string
+      headers?: Record<string, string>
+      fetch?: typeof globalThis.fetch
+    }
+    const apiKey = settings.apiKey
+    const baseURL = settings.baseURL?.replace(/\/$/, '')
+    if (!apiKey || !baseURL) return undefined
+
+    const fetchFn = settings.fetch ?? globalThis.fetch
+    const timeoutSignal = AbortSignal.timeout(REMOTE_COUNT_TIMEOUT_MS)
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const url = `${baseURL}/responses/input_tokens`
+    const response = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+        ...settings.headers
+      },
+      body: JSON.stringify({
+        model: apiModelId,
+        input: text
+      }),
+      signal: combinedSignal
+    })
+    if (!response.ok) return undefined
+    const payload = (await response.json()) as { input_tokens?: unknown }
+    return typeof payload.input_tokens === 'number' &&
+      Number.isFinite(payload.input_tokens) &&
+      payload.input_tokens >= 0
+      ? payload.input_tokens
+      : undefined
+  } catch (error) {
+    logger.warn('remote OpenAI responses/input_tokens failed, falling back to local estimate', error as Error)
+    return undefined
+  }
+}
+
+function supportsRemoteTextCount(endpointType: EndpointType | undefined): boolean {
+  return (
+    endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES ||
+    endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ||
+    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  )
+}
+
 /**
  * Best-effort authoritative token count for plain text against endpoints that support native
- * counting (Anthropic `/v1/messages/count_tokens`, Gemini `:countTokens`). Returns `undefined`
- * on unsupported dialects or any failure so callers fall back to local BPE counting.
+ * counting (Anthropic `/v1/messages/count_tokens`, Gemini `:countTokens`, OpenAI Responses
+ * `/v1/responses/input_tokens`). Returns `undefined` on unsupported endpoints or any failure so
+ * callers fall back to local BPE counting.
  */
 export async function tryRemoteTextTokenCount(
   text: string,
@@ -83,13 +141,15 @@ export async function tryRemoteTextTokenCount(
 ): Promise<number | undefined> {
   if (!text) return 0
   const { endpointType } = resolveEffectiveEndpoint(provider, model)
-  const dialect = resolveEndpointTokenDialect(endpointType)
   const apiModelId = resolveWireModelId(model, endpointType)
-  if (dialect === 'anthropic') {
+  if (endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
     return tryRemoteAnthropicCount({ messages: [{ role: 'user', content: text }] }, provider, model, apiModelId, signal)
   }
-  if (dialect === 'google') {
+  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
     return tryRemoteGeminiCount(text, provider, model, apiModelId, signal)
+  }
+  if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
+    return tryRemoteOpenAiResponsesCount(text, provider, model, apiModelId, signal)
   }
   return undefined
 }
@@ -112,15 +172,15 @@ export interface CreateTextTokenCounterOptions {
 
 export async function createTextTokenCounter(options?: CreateTextTokenCounterOptions): Promise<TextTokenCounter> {
   const tokenizer = await resolveLocalBpeTokenizer()
-  const dialect =
-    options?.dialect ??
-    (options?.provider && options?.model
-      ? resolveEndpointTokenDialect(resolveEffectiveEndpoint(options.provider, options.model).endpointType)
-      : undefined)
+  const endpointType =
+    options?.provider && options?.model
+      ? resolveEffectiveEndpoint(options.provider, options.model).endpointType
+      : undefined
+  const dialect = options?.dialect ?? (endpointType ? resolveEndpointTokenDialect(endpointType) : undefined)
   const fallbackScale = dialect === 'anthropic' || dialect === 'google' ? CROSS_DIALECT_FALLBACK_SCALE : 1
   const remoteCount =
     options?.remoteCountTokens ??
-    (options?.provider && options?.model && (dialect === 'anthropic' || dialect === 'google')
+    (options?.provider && options?.model && supportsRemoteTextCount(endpointType)
       ? (text: string, signal?: AbortSignal) => tryRemoteTextTokenCount(text, options.provider!, options.model!, signal)
       : undefined)
 
