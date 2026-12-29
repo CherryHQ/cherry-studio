@@ -1,6 +1,6 @@
 # Agent Note: Updating official plugins independently of Cherry Studio
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-29-official-plugin-online-updates.zh.md)
 
@@ -12,9 +12,9 @@ A user reviewing PR 42 wants a GitHub plugin fix without upgrading Cherry Studio
 
 At `001c222ca864`, changing only the [GitHub manifest](../../../../plugins/github/plugin.json) version from `1.0.0` to `1.1.0` passes the [offline parser](../../../../src/main/features/plugins/package/official/manifest.ts). Adding `extensions["com.cherryai.github"]` leaves the host projection unchanged. Adding `metadata` inside `com.cherryai.studio` or changing just the nested schema tag to `schema-v1.0.1` fails.
 
-The [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) already filters compatible releases. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) drops installed IDs and the [IPC handler](../../../../src/main/ipc/handlers/plugin.ts) forces `installOnly: true`. The [restart test](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts) stages an update by calling the manager directly. [Activation](../../../../src/main/features/plugins/package/official/OfficialActivation.ts) picks it up during recovery. The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) receives explicit Worker approval only in the isolated trial.
+At that revision the [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) filtered compatible releases, but the [manager](../../../../src/main/features/plugins/PluginManagerService.ts) removed installed IDs and the [IPC handler](../../../../src/main/ipc/handlers/plugin.ts) forced `installOnly: true`. The [restart test](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts) bypassed IPC to stage an update. Only the isolated trial supplied Worker approval.
 
-The [preview](../../../../src/shared/ipc/schemas/plugin.ts) shows `hostAccess`, but the loader does not pass that list to the registry. Hook registration checks the server module’s own declaration. Git and GitHub both currently declare `agent.context.provide` in both places.
+The [preview](../../../../src/shared/ipc/schemas/plugin.ts) showed `hostAccess`, but the loader did not pass that list to the registry. Hook registration relied on the server declaration. Git and GitHub declared `agent.context.provide` in both places, masking the missing check.
 
 ## Bounded context and domain model
 
@@ -34,7 +34,7 @@ Publishing advances the signed catalog. Updating changes the installed release. 
 | Publisher | Publishes an immutable package, compatible engine ranges, signed catalog record and any explicit execution approvals. The host verifies them. |
 | Plugin author | Owns business logic, bundled pages, styles and registrations through [`setup(ctx)`](../../../../packages/plugin-sdk/src/server/index.ts). The host owns the available APIs and slot types. |
 | Plugin manager | Selects offers, binds consent to a window and base, serializes changes by plugin ID and owns the installation commit. Windows display its state. |
-| Activation and [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) | Stop new calls, release the old generation, prepare registrations privately and publish committed ones. The [window host](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md) retires views and action bindings. |
+| Activation and [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) | Stop new calls, release the old generation, prepare registrations privately and publish committed ones. The [window host](2026-12-27-plugin-ui-surfaces.md) retires views and action bindings. |
 
 ## Invariants
 
@@ -54,12 +54,13 @@ flowchart TD
   Pending -->|Disabled| Enable[Wait for explicit enablement]
   Pending -->|Enabled| Gate{Recheck eligibility}
   Enable -->|User enables| Gate
-  Gate -->|Busy or restart needed| Wait[Defer update]
+  Gate -->|Busy, expired or restart needed| Wait[Defer update]
+  Gate -->|Base revoked| Stop[Stop dispatch and recover]
   Wait -->|Retry or restart| Gate
   Gate -->|Live switch allowed| Drain[Retire old generation]
   Gate -->|Clean start| Trial[Prepare privately and revalidate]
   Drain -->|Released| Trial
-  Drain -->|Cleanup failed| Stop[Stop dispatch and recover]
+  Drain -->|Cleanup failed| Stop
   Trial -->|Healthy| Commit[Commit installation]
   Trial -->|Failed after code ran| Stop
   Commit --> Publish[Publish new generation]
@@ -81,47 +82,53 @@ Reuse the existing `pending.json` phases. Mark `trial` before executing candidat
 
 Requiring a restart for every update simplifies recovery but interrupts routine UI fixes. Replacing only HTML or Worker files can pair a new view with old actions. Accepting arbitrary execution fields hides author mistakes. Enumerating every plugin command in the desktop forces a host release for ordinary business changes.
 
-## Proposal
+## Decision
 
 ### Keep the install contract small
 
-Keep the upstream root and the [first-release format](../../implemented/simplification/2026-12-28-official-plugin-contract-v1.md). Validate identity, version, engines, executable entries, requested host access and Worker protocol offline. Accept compatible minor and patch tags of the known Cherry schema major at the canonical repository and path. Never fetch a schema during installation. Reject unknown execution fields, unknown requested privileges, unsupported majors and missing requirements. Keep optional author data in sibling extension namespaces. It confers no rights.
+Keep the upstream root and the [first-release format](../simplification/2026-12-28-official-plugin-contract-v1.md). Validate identity, version, engines, executable entries, requested host access and Worker protocol offline. Accept compatible minor and patch tags of the known Cherry schema major at the canonical repository and path. Never fetch a schema during installation. Reject unknown execution fields, unknown requested privileges, unsupported majors and missing requirements. Keep optional author data in sibling extension namespaces. It confers no rights.
 
 Use one semantic validator for CLI, publishing and installation. Reject malformed or unsatisfiable ranges, report the offending JSON Pointer and distinguish an incompatible target from an invalid package. The generated schema alone currently accepts SDK `1.2.3.4`. A release requiring a new host API must raise its engine minimum. An optional feature can check for the API at runtime and omit its contribution on older hosts.
 
-Register RPC, providers, hooks and explicit slot contributions in `setup(ctx)`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. Hosted MCP would first need a host adapter for scoped registration and per-Agent mounting. This proposal keeps the existing rejection of official manifest `mcpServers` and leaves community preview unchanged.
+Register RPC, providers, hooks and explicit slot contributions in `setup(ctx)`. Adding a PR action, changing a WebView layout or composing existing GenUI components needs only a plugin release. A new native slot or host API requires host support. Hosted MCP would first need a host adapter for scoped registration and per-Agent mounting. The host keeps the existing rejection of official manifest `mcpServers` and leaves community preview unchanged.
 
 ### Offer an update to an installed plugin
 
-Preserve [first-install consent](../../implemented/architecture/2026-12-28-plugin-host-extensions.md). On a catalog check, compare eligible versions with the installed official version, including disabled plugins. Show the highest newer match, size and current version. Keep initial installation and update distinct in IPC. Main must reject a stale base, a duplicate pending update, a downgrade or a change of source. Do not download automatically.
+Preserve [first-install consent](2026-12-28-plugin-host-extensions.md). On a catalog check, compare eligible versions with the installed official version, including disabled plugins. Show the highest newer match, size and current version. Keep initial installation and update distinct in IPC. Main must reject a stale base, a duplicate pending update, a downgrade or a change of source. Do not download automatically.
+
+The [installer](../../../../src/main/features/plugins/package/official/OfficialInstaller.ts) binds `plugin.official.preview_update` to the installed version and digest. Only `plugin.official.confirm_update` can stage that preview. The [settings panel](../../../../src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx) reads pending state from the installation and retries without downloading a second copy.
 
 Show access changes and expected activation timing before the user confirms the update. Bind the short-lived preview to its window, base, candidate and access digest. Reuse only still-granted access. Require explicit consent for additions and drop removed access on commit. Refusal keeps the eligible base. A disabled plugin stays disabled. Uninstall invalidates previews and pending work.
 
+The installed package records what the user accepted. Per-plugin opt-outs in `plugin.official.denied_access` can only narrow that set. Main checks the [effective grant](../../../../src/main/features/plugins/package/official/access.ts) for protected hooks and host calls. A renderer RPC must name its activation generation.
+
 ### Switch a complete release
 
-The [existing release process](../../../../docs/dev/references/plugin/publishing.md) may publish one signed approval file alongside the catalog. The catalog remains readable by clients that reject unknown fields. Bind the file to the current catalog sequence, and each decision to the plugin ID, version and archive digest. Verify it with the pinned key. A declaration in the package cannot approve itself.
+The [existing release process](../../../../docs/dev/references/plugin/publishing.md) publishes a separately signed `approvals.json` alongside the catalog. The catalog remains readable by clients that reject unknown fields. Bind the file to the current catalog sequence, and each decision to the plugin ID, version and archive digest. Verify it with the pinned key. A declaration in the package cannot approve itself.
 
-Review live replacement and [Worker execution](../../implemented/architecture/2026-12-27-plugin-slot-web-worker.md) independently. Missing, stale or invalid evidence denies only the corresponding option. Without live approval, use restart activation. Without Worker approval, render the validated static GenUI document.
+Review live replacement and [Worker execution](2026-12-27-plugin-slot-web-worker.md) independently. Missing, stale or invalid evidence denies only the corresponding option. Without live approval, use restart activation. Without Worker approval, render the validated static GenUI document.
+
+The [client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) keeps approvals in memory and rechecks them even on a catalog HTTP 304. [Activation](../../../../src/main/features/plugins/package/official/OfficialActivation.ts) revalidates active packages on refresh. A Worker grant change refreshes mounted slot documents without replacing the server or reassigning page selections.
 
 Switch live only when both releases have approval, the host can track all resources and no work or edits would be lost. Otherwise show “Update pending” with the reason and offer retry or restart. After releasing the old instance, reuse the startup path. Prepare privately without exposing hooks, sending business events or making irreversible writes. Revalidate, commit and publish across windows. Show the version as active only after publication. Restore a destination only after a fresh read confirms the same target.
 
 ## Compatibility and migration
 
-Expose the existing restart path through the update UI first, then enable live switching for reviewed releases. Once a desktop build supports these operations, compatible plugins can ship independently. Preserve existing signed bytes, installation rows, pending descriptors and immutable schema tags. Clients predating this change keep their original limits. A development build number alone cannot establish installer availability.
+This host accepts compatible plugins independently of the desktop release cycle. Existing signed bytes, installation rows, pending descriptors and immutable schema tags remain valid under the same eligibility rules. The new generated contract uses `schema-v1.1.0`. Git and GitHub keep their original manifests and SDK range. Older clients retain their previous limits. A development build number alone cannot establish installer availability.
 
-The [distribution decision](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md) still owns signing, offline recovery and revocation. Retain restart-only switching and the first-release URL check until each replacement ships.
+The [distribution decision](2026-12-18-official-plugin-distribution-and-server.md) still owns signing, offline recovery and revocation.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — On one desktop build, GitHub `1.0.0` offers compatible `1.1.0` even when a newer release requires another SDK. Git stays installed at its own version. No package is fetched before Download. (verification: installer owner, packaged Electron with a signed fixture catalog)
-- AC2 — CLI and host accept compatible schema patches and sibling metadata, reject unknown executable entries and unsatisfiable version ranges, and point a missing `hostAccess` at that field. Inspection runs no entry. (verification: packaging owner, schema and archive fixtures)
-- AC3 — After a confirmed update and restart of the same build, the new RPC action works. An undeclared protected hook, denied access and a stale-generation call produce no host effect. (verification: SDK owner, registry and installer integration)
-- AC4 — Cancellation, competing windows, changed grants and an intervening uninstall cannot apply a stale update. Declining extra access preserves the eligible base. Updating a disabled plugin starts no code until explicit enablement. (verification: installation owner, IPC and SQLite integration)
-- AC5 — With both approvals, two windows use the updated GitHub page and Worker without restarting Cherry Studio. A late PR 42 click cannot act on PR 17. Repeated switches leave one active GitHub registration and no old Workers. (verification: UI owner, packaged Electron)
-- AC6 — An approved update waits for a running clone or unsaved review. Without live approval, toggling the plugin off and on cannot switch versions in place. A mismatched Worker approval leaves the static document. (verification: runtime owner, packaged Electron)
-- AC7 — Interrupting drain, trial, commit or publication recovers one eligible version or a visible fault. An expired catalog defers the update. A revoked base never resumes and an accepted command runs at most once. (verification: activation owner, fault injection and offline restart)
-- AC8 — Older clients can still read a renewed catalog. Approval from a previous sequence or another archive enables neither live replacement nor Worker execution. A valid approval for one grants only that option. (verification: publishing owner, signed fixtures)
+A trusted plugin can hold resources outside the registry. Untracked providers require a restart, and every open plugin page counts as busy because the host cannot reliably identify unsaved edits. Users can close the page and retry. A delayed approval can temporarily remove interaction. A verified catalog revocation still takes effect when the approval request times out.
 
-## Risks
+## Verification
 
-A trusted server may hold resources outside the registry. Default to restart when teardown is uncertain. Catalog renewal must carry forward only approvals still valid for those exact archives. If the approval file lags behind, live switching and Workers may be temporarily unavailable. Archive verification remains mandatory.
+- AC1 — `trial.sh --updates` offered GitHub 1.1.0 ahead of incompatible 1.2.0. Only Download fetched the tarball. Git stayed at 1.0.0.
+- AC2 — `officialManifest.test.ts`, `officialArchive.test.ts` and `schemas.test.ts` exercised canonical v1 tags, sibling metadata, rejected entries, missing `hostAccess`, invalid ranges and inspection without execution.
+- AC3 — `PluginManagerService.test.ts`, `hostApi.test.ts` and `PluginHostIntegration.test.tsx` exercised the new RPC after restart and blocked undeclared hooks, denied host calls and obsolete handles.
+- AC4 — `PluginManagerService.test.ts` and `ExtensionsCenter.test.tsx` covered cancellation, competing senders, changed grants, uninstall, additional consent and deferred activation for disabled installations.
+- AC5 — `trial.sh --updates` switched two windows to 1.1.0 and 1.3.0. Each showed matching page and Worker versions with one registration. The previous PR 42 action failed after PR 17 replaced it.
+- AC6 — `trial.sh --updates` preserved an unsaved selection, waited for clone cancellation and kept 1.4.0 pending across disable and enable. After restart the static slot regained interaction when the matching approval arrived.
+- AC7 — `PluginManagerService.test.ts` injected drain, trial, commit and publication failures and exercised expiry and revocation. `trial.sh --verify` recorded one approved creation across crash recovery and offline restart.
+- AC8 — The `b6f6a4bcfdbe` catalog verifier accepted renewed Git and GitHub catalogs. `release.test.ts` and `officialDownload.test.ts` checked separate flags, stale sequences, wrong archives and revocation despite a late approval timeout.

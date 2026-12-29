@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
-The [online update proposal](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
+The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) removes implicit panels and launchers. The host still owns placement and user overrides.
 

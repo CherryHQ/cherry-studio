@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
-[在线更新提案](../../proposed/architecture/2026-12-29-official-plugin-online-updates.md)拟为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。
+[在线更新决策](2026-12-29-official-plugin-online-updates.md)为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)移除隐式面板与启动项。宿主仍负责展示位置和用户偏好覆盖。
 

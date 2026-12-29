@@ -62,9 +62,7 @@ sources:
 
 Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需要桌面端提供官方安装器和宿主 SDK `^1.0.0`。只安装 GitHub 也能读取远程拉取请求。要使用本地分支、变更、工作树和审查差异，请启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)在归属明确时将原内置插件的工作树记录交给 `cherry.git`，保留路径和会话。[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会对待回滚的记录做同样的归属检查，并在 Git 激活时重试。用户自行决定是否安装、启用 Git，启用后需重新配置。
 
-打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
-
-启动时若无法刷新目录，即使上次签名的目录已过期，宿主也可以恢复原先已启用的版本。宿主会重新验证本地安装包、已知的撤销记录和最低安全版本。安装、重新启用和更新都需要有效的目录。如果宿主用过期目录离线恢复了原版本，已批准的更新会留到后续重启时再尝试。
+首次安装请打开**插件 → 安装插件 → 官方目录**，更新时可在插件设置中选择**检查更新**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)列出兼容版本。下载并查看权限后再确认。新安装的插件默认停用。待生效更新、重试和离线恢复见[验证更新](publishing.md#verify-an-update)。
 
 [GitHub 构建](../../../../plugins/github/vite.config.ts)将私有依赖打包进唯一的服务端入口。宿主提供 SDK 和 GenUI JSX 运行时。[服务端](../../../../plugins/github/src/server/official.ts)发布设置、操作和实时摘要。
 
@@ -80,7 +78,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，两个包都需
 
 运行 `pnpm plugin:schemas <directory>`，为静态和交互插槽生成同一份官方 schema。每个官方插件都要声明 `native.server`。如需 Worker，还要在 `hostAccess` 中请求 `ui.worker`，并将 `workers.protocol` 设为 `1`。每个插槽都要声明贡献 ID 和独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
-用户同意安装后，受信任的启动代码还须批准插件 ID 和确切的归档摘要。目前只有隔离试跑提供这项批准。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
+运行 Worker 需要用户授予 `ui.worker` 权限，还要有与目录序号、插件 ID、版本和归档完整性值匹配的[签名审批](publishing.md)。撤销其中任一项，宿主都会停止 Worker 并恢复静态文档。刷新目录后，已打开的窗口可以恢复获批的 Worker。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 
 每个入口最多 512 KiB，每个插槽的属性序列化后最多 65,536 个 UTF-16 码元，每帧最多 262,144 个码元和 1,024 个投影元素。每个[渲染进程](../../../../src/renderer/services/SurfaceWorker.ts)最多同时挂载八个实例，每个实例每秒最多 60 帧。徽标和固定入口不启动 Worker。未获批准、崩溃、帧无效或等待超出三秒时，服务端文档仍可用。读取失败会禁用动作，折叠区块会终止对应的 Worker。
 
