@@ -4,5 +4,6 @@ export type {
   BooleanPersistCacheKey,
   GuideEligibilityResult,
   SpotlightGuidePlacement,
+  SpotlightGuidePlacementResolver,
   SpotlightOnboardingGuide
 } from './types'

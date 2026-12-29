@@ -17,6 +17,10 @@ export interface SpotlightGuidePlacement {
   cutoutRadiusClassName?: string
 }
 
+export type SpotlightGuidePlacementResolver =
+  | SpotlightGuidePlacement
+  | ((target: HTMLElement) => SpotlightGuidePlacement)
+
 export interface SpotlightOnboardingGuide {
   id: string
   priority?: number
@@ -26,6 +30,7 @@ export interface SpotlightOnboardingGuide {
   titleKey: string
   descriptionKey: string
   actionKey: string
-  placement?: SpotlightGuidePlacement
+  onAction?: () => void
+  placement?: SpotlightGuidePlacementResolver
   cutoutTestId?: string
 }

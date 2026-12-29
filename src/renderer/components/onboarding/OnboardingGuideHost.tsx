@@ -235,6 +235,7 @@ export function OnboardingGuideHost({ guides }: OnboardingGuideHostProps) {
           description={t(activeGuide.descriptionKey)}
           actionLabel={t(activeGuide.actionKey)}
           onDismiss={handleDismissActive}
+          onAction={activeGuide.onAction}
           placement={activeGuide.placement}
           cutoutTestId={activeGuide.cutoutTestId}
         />
