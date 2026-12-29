@@ -1,4 +1,5 @@
 import fs from 'fs/promises'
+import { utimesSync, writeFileSync } from 'node:fs'
 import os from 'os'
 import path from 'path'
 
@@ -474,6 +475,60 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('rejects stale whitespace inside the edit range (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-spacing-')
+      const target = path.join(root, 'release.py')
+      const old = 'report_dir = "Release  Reports"\ndry_run = True'
+      const current = old.replace('  ', ' ')
+      await fs.writeFile(target, old)
+      expect(toolText(await readTool({ file_path: 'release.py' }, root))).toContain('Release  Reports')
+      await fs.writeFile(target, current)
+
+      await expect(
+        editTool(
+          {
+            file_path: 'release.py',
+            old_string: old,
+            new_string: old.replace('True', 'False'),
+            replace_all: replaceAll
+          },
+          root
+        )
+      ).rejects.toThrow('old_string not found')
+      expect(await fs.readFile(target, 'utf8')).toBe(current)
+    })
+
+    it('preserves CRLF and changes outside a matching block', async () => {
+      const root = await createTempDir('edit-crlf-')
+      const target = path.join(root, 'config.ini')
+      await fs.writeFile(target, 'owner=Sam\r\n[deploy]\r\nport=3000\r\n')
+      await editTool(
+        { file_path: 'config.ini', old_string: '[deploy]\nport=3000', new_string: '[deploy]\nport=4000' },
+        root
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\r\n[deploy]\r\nport=4000\r\n')
+    })
+
+    it('keeps a same-size save made after edit reads the file', async () => {
+      const root = await createTempDir('edit-race-')
+      const target = path.join(root, 'config.txt')
+      await fs.writeFile(target, 'owner=Ann\nport=3000')
+      const timestamp = new Date('2026-01-01T00:00:00Z')
+      await fs.utimes(target, timestamp, timestamp)
+      const replace = types.replaceWithFuzzyMatch
+      vi.spyOn(types, 'replaceWithFuzzyMatch').mockImplementationOnce((...args) => {
+        writeFileSync(target, 'owner=Sam\nport=3000')
+        utimesSync(target, timestamp, timestamp)
+        return replace(...args)
+      })
+
+      await expect(editTool({ file_path: 'config.txt', old_string: '3000', new_string: '4000' }, root)).rejects.toThrow(
+        'changed'
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\nport=3000')
+      expect(await fs.readdir(root)).toEqual(['config.txt'])
+    })
+
     it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
       const root = await createTempDir('edit-stale-')
       const target = path.join(root, 'release.md')
