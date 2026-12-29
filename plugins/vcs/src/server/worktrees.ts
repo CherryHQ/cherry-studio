@@ -52,9 +52,14 @@ function toWorktreeInfo(raw: RawWorktree, isMain: boolean): VcsWorktreeInfo {
   return { path: raw.path, head, isMain, isLocked: raw.locked, isPrunable: raw.prunable }
 }
 
-export async function listWorktrees(git: Git, repoRoot: string, signal?: AbortSignal): Promise<VcsWorktreeInfo[]> {
+export async function listWorktrees(
+  git: Git,
+  repoRoot: string,
+  signal?: AbortSignal,
+  timeoutMs?: number
+): Promise<VcsWorktreeInfo[]> {
   const args = ['worktree', 'list', '--porcelain']
-  const options = { cwd: repoRoot, signal }
+  const options = { cwd: repoRoot, signal, timeoutMs }
   let records: RawWorktree[]
   try {
     // NUL records preserve newlines and trailing whitespace in worktree paths.

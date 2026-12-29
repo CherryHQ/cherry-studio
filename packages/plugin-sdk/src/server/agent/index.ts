@@ -120,6 +120,29 @@ export interface AgentWorkspaceStorageProvider {
 export const agentWorkspaceStorageProviderToken =
   defineProvider<AgentWorkspaceStorageProvider>('agent.workspace.storage')
 
+export interface AgentManagedRepository {
+  readonly name: string
+  readonly displayPath: string
+  readonly path: string
+  readonly hasLocalWork: boolean
+  readonly hasActiveCloneLock: boolean
+  readonly inUse: boolean
+}
+
+/** Repository dependencies and removal are independent of environment provisioning. */
+export interface AgentRepositoryStorageProvider {
+  readonly id: string
+  getRoot(ctx: CallContext): Promise<string>
+  listRepos(ctx: CallContext): Promise<readonly AgentManagedRepository[]>
+  removeRepo(
+    input: { readonly path: string; readonly protectedPaths: readonly string[]; readonly confirmLocalWork?: boolean },
+    ctx: CallContext
+  ): Promise<void>
+}
+
+export const agentRepositoryStorageProviderToken =
+  defineProvider<AgentRepositoryStorageProvider>('agent.repository.storage')
+
 export interface AgentContextInput {
   /** The Agent's working directory for this runtime connection. */
   readonly workspacePath: string

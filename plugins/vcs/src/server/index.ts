@@ -17,6 +17,7 @@ import {
   writeWorkspaceDefaultMode
 } from './projectSettings'
 import { switchBranch } from './refs'
+import { createRepositoryStorageProvider } from './repositoryStorageProvider'
 import { vcsRpcContract } from './rpcContract'
 import { DEFAULT_VCS_SETTINGS, readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
@@ -29,6 +30,7 @@ import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktre
 const {
   agentContextProviderHook,
   agentWorkspaceProvisionerToken,
+  agentRepositoryStorageProviderToken,
   agentWorkspaceStorageProviderToken,
   agentTurnBeforeHook,
   agentTurnAfterHook
@@ -93,6 +95,12 @@ export default defineServerPlugin({
           getSettings: () => readVcsSettings(ctx.storage),
           logger: ctx.logger
         })
+      )
+    }
+    if (agentRepositoryStorageProviderToken) {
+      ctx.registerProvider(
+        agentRepositoryStorageProviderToken,
+        createRepositoryStorageProvider({ git, reposRoot, activeCloneDirs, logger: ctx.logger })
       )
     }
     ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
