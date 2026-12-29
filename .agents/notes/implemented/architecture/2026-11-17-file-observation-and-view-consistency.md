@@ -12,7 +12,7 @@ The original implementation exhibited two independently reproduced failures: an 
 
 A bounded TLA+ model exposes both failures and checks a candidate target's safety invariants. Its finite versions, abstract reads, and lack of fairness do not prove implementation correctness, timing, or eventual convergence. The pre-fix filesystem/IPC replay identifies the defects; the implementation evidence appears under Verification.
 
-This is a new owner for observation and projection consistency. It partially supersedes the observation deferral in [independent editing instances](../../proposed/architecture/2026-10-23-independent-file-edit-lifecycle.md), while retaining independent drafts, existing write leases, conditional saves, and recovery. The [earlier lifecycle proposal](../../proposed/architecture/2026-10-22-file-edit-session-lifecycle.md) remains a source of alternatives, not an additional delivery checklist. This decision does not reinstate shared drafts, alias merging, writer election, or a window-close coordinator.
+This is a new owner for observation and projection consistency. It partially supersedes the observation deferral in [independent editing instances](../../implemented/architecture/2026-10-23-independent-file-edit-lifecycle.md), while retaining independent drafts, existing write leases, conditional saves, and recovery. The [earlier lifecycle proposal](../../rejected/architecture/2026-10-22-file-edit-session-lifecycle.md) remains a source of alternatives, not an additional delivery checklist. This decision does not reinstate shared drafts, alias merging, writer election, or a window-close coordinator.
 
 ## Decision
 

@@ -6,7 +6,7 @@ import { application } from '@application'
 import { WindowType, type WindowOptions } from '@main/core/window/types'
 import { injectSavedBounds } from '@main/core/window/windowBoundsTracker'
 
-import { fitMainWindowBounds, resolveMainWindowOptions } from '../mainWindowBounds'
+import { expandMainWindowBoundsToMinimum, fitMainWindowBounds, resolveMainWindowOptions } from '../mainWindowBounds'
 
 vi.mock('electron', () => ({ screen: { getPrimaryDisplay: vi.fn(), getDisplayMatching: vi.fn() } }))
 
@@ -102,6 +102,49 @@ describe('main window initial bounds', () => {
       y: 440,
       width: 960,
       height: 600
+    })
+  })
+})
+
+describe('expandMainWindowBoundsToMinimum', () => {
+  it('leaves a restored window larger than the work area unchanged', () => {
+    const bounds = { x: 0, y: 0, width: 1100, height: 800 }
+    expect(expandMainWindowBoundsToMinimum(bounds, display(1024, 768).workArea)).toBe(bounds)
+  })
+
+  it('leaves a window that meets the minimum unchanged even when offset from the work area', () => {
+    const bounds = { x: 0, y: 0, width: 1000, height: 700 }
+    expect(expandMainWindowBoundsToMinimum(bounds, display(1872, 1048, 48, 32).workArea)).toBe(bounds)
+  })
+
+  it('expands only the axis below the minimum without shrinking the other axis', () => {
+    expect(
+      expandMainWindowBoundsToMinimum({ x: 100, y: 0, width: 800, height: 820 }, display(1024, 768).workArea)
+    ).toEqual({
+      x: 64,
+      y: 0,
+      width: 960,
+      height: 820
+    })
+  })
+
+  it('repositions a compact window expanded near the bottom-right corner', () => {
+    expect(expandMainWindowBoundsToMinimum({ x: 1700, y: 900, width: 520, height: 300 }, display().workArea)).toEqual({
+      x: 960,
+      y: 440,
+      width: 960,
+      height: 600
+    })
+  })
+
+  it('expands a compact window only up to a clamped small work area floor', () => {
+    expect(
+      expandMainWindowBoundsToMinimum({ x: 100, y: 100, width: 520, height: 400 }, display(800, 540, 0, 25).workArea)
+    ).toEqual({
+      x: 0,
+      y: 25,
+      width: 800,
+      height: 540
     })
   })
 })

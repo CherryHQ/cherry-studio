@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { ToolSet } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -76,6 +77,34 @@ describe('assembleSystemPrompt', () => {
     })
     expect(out).toContain('## Inline UI\n`render_ui` draws UI')
     expect(out).toContain('fields and Buttons in a Card')
+  })
+
+  // Catches picture guidance tied to the inline UI switch, or sent where the model has no way to look a picture up.
+  it('asks for pictures whenever the request can search the web, with or without render_ui', async () => {
+    const assistant = makeAssistant({ prompt: 'base' })
+    const tools = { render_ui: {} } as unknown as ToolSet
+
+    expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true })).toContain('## Pictures')
+    expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true, tools })).toContain('## Pictures')
+    expect(await assembleSystemPrompt({ assistant, model, tools })).not.toContain('## Pictures')
+  })
+
+  it('keeps the search date for native providers without the disabled Web Search picture guidance', async () => {
+    mockBuiltinPlugins(['builtin.web-search'])
+    try {
+      const prompt = await assembleSystemPrompt({ model, webSearchEnabled: true })
+      expect(prompt).toContain('<current-date>')
+      expect(prompt).not.toContain('## Pictures')
+    } finally {
+      mockBuiltinPlugins([])
+    }
+  })
+
+  it('limits citations to the lookup tools selected for this request', async () => {
+    const out = await assembleSystemPrompt({ model, citableTools: ['kb_read'] })
+    expect(out).toContain('kb_read')
+    expect(out?.match(/\[cite:ID\]/g)).toHaveLength(1)
+    expect(out).not.toMatch(/web_search|web_fetch|kb_search/)
   })
 
   describe('reply language', () => {

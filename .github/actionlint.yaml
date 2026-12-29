@@ -17,3 +17,5 @@ paths:
     ignore: *concurrency-queue-ignore
   .github/workflows/backport-release-fixes.yml:
     ignore: *concurrency-queue-ignore
+  .github/workflows/plugin-release.yml:
+    ignore: *concurrency-queue-ignore

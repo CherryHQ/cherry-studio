@@ -52,33 +52,33 @@ vi.mock('@renderer/services/EventService', () => ({
 
 vi.mock('@renderer/components/command', async (importOriginal) => {
   const React = await import('react')
-  type MockExtraItem = {
+  type MockMenuAction = {
     id?: string
     label?: string
     enabled?: boolean
     description?: React.ReactNode
-    onSelect?: () => void
+    run?: () => void
   }
 
   return {
     ...(await importOriginal<typeof CommandComponents>()),
     CommandContextMenu: ({
       children,
-      getExtraItems,
+      resolveContributions,
       onOpenChange
     }: {
       children: React.ReactNode
-      getExtraItems?: (event: React.MouseEvent) => MockExtraItem[]
+      resolveContributions?: (event: React.MouseEvent) => MockMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
-      const [items, setItems] = React.useState<MockExtraItem[]>([])
+      const [items, setItems] = React.useState<MockMenuAction[]>([])
       return (
         <div
           data-testid="topic-branch-context-menu-host"
           onContextMenu={(event) => {
             event.preventDefault()
             onOpenChange?.(true)
-            setItems((getExtraItems?.(event) ?? []).filter((item) => item.id))
+            setItems((resolveContributions?.(event) ?? []).filter((item) => item.id))
           }}>
           {children}
           <div data-testid="topic-branch-context-menu">
@@ -89,7 +89,7 @@ vi.mock('@renderer/components/command', async (importOriginal) => {
                 disabled={item.enabled === false}
                 data-description={typeof item.description === 'string' ? item.description : undefined}
                 onClick={() => {
-                  item.onSelect?.()
+                  item.run?.()
                   onOpenChange?.(false)
                 }}>
                 {item.label}

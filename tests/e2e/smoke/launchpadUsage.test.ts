@@ -4,7 +4,6 @@ import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
 const usageTile = (page: Page) =>
@@ -12,10 +11,7 @@ const usageTile = (page: Page) =>
     .locator('button[data-dnd-row-control]')
     .filter({ hasText: uiLocale['settings.usage.title'] })
 
-const sidebarUsageEntry = (page: Page) =>
-  uiLocator(page, 'app.sidebar').getByLabel(uiLocale['settings.usage.title'], { exact: true })
-
-const usageOverview = (page: Page) => page.locator('#setting-usage-overview:visible').first()
+const usageOverview = (page: Page) => uiLocator(page, 'settings.content').locator('#setting-usage-overview:visible')
 
 async function waitForShell(page: Page) {
   await expect(uiLocator(page, 'app.content').first()).toBeVisible({ timeout: 60000 })
@@ -39,52 +35,33 @@ async function openLaunchpad(page: Page) {
   await expect(page.getByRole('heading', { name: uiLocale['launchpad.apps'], exact: true })).toBeVisible()
 }
 
-test('launchpad opens the usage page from its tile', async ({ mainWindow: page }) => {
+test('launchpad omits the usage tile and /app/usage redirects to Settings › Usage', async ({ mainWindow: page }) => {
   await prepare(page)
   await openLaunchpad(page)
 
-  const tile = usageTile(page)
-  await expect(tile).toBeVisible()
-  await tile.click()
-  await expect(page.locator('#setting-usage-overview')).toBeVisible()
+  await expect(usageTile(page)).toHaveCount(0)
+
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/usage' }))
+  await expect(usageOverview(page)).toBeVisible()
+  const usageNavButton = uiLocator(page, 'settings.navigation').getByRole('button', {
+    name: uiLocale['settings.usage.title'],
+    exact: true
+  })
+  await expect(usageNavButton).toBeVisible()
+
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/general' }))
+  await expect(usageOverview(page)).toHaveCount(0)
+  await usageNavButton.click()
+  await expect(usageOverview(page)).toBeVisible()
 })
 
-test('usage pins to the sidebar and unpins back to the launchpad', async ({ mainWindow: page }) => {
-  await prepare(page)
-  await openLaunchpad(page)
-
-  const tile = usageTile(page)
-  await expect(tile).toBeVisible()
-  await tile.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: uiLocale['launchpad.pin_to_sidebar'], exact: true }).click()
-
-  const sidebarEntry = sidebarUsageEntry(page)
-  await expect(sidebarEntry).toBeVisible()
-  await sidebarEntry.click()
-  await expect(page.locator('#setting-usage-overview')).toBeVisible()
-
-  await openLaunchpad(page)
-  await usageTile(page).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: uiLocale['launchpad.unpin_from_sidebar'], exact: true }).click()
-  await expect(usageTile(page)).toBeVisible()
-  await expect(sidebarUsageEntry(page)).toHaveCount(0)
-
-  // Settings › Usage remains a working entry to the same page (AC3).
-  await openSettings(page)
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['settings.usage.title'], exact: true })
-    .click()
-  await expect(uiLocator(page, 'settings.content').locator('#setting-usage-overview')).toBeVisible()
-})
-
-test('usage page renders in light and dark themes', async ({ mainWindow: page }, testInfo) => {
+test('usage page renders in Settings across light and dark themes', async ({ mainWindow: page }, testInfo) => {
   await prepare(page)
 
   await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), ThemeMode.dark)
   await page.reload()
   await waitForShell(page)
-  await openLaunchpad(page)
-  await usageTile(page).click()
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/usage' }))
   await expect(usageOverview(page)).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/dark/)
   const darkScreenshot = testInfo.outputPath('usage-dark.png')
@@ -94,8 +71,7 @@ test('usage page renders in light and dark themes', async ({ mainWindow: page },
   await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), ThemeMode.light)
   await page.reload()
   await waitForShell(page)
-  await openLaunchpad(page)
-  await usageTile(page).click()
+  await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/usage' }))
   await expect(usageOverview(page)).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/light/)
   const lightScreenshot = testInfo.outputPath('usage-light.png')

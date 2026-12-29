@@ -14,6 +14,7 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import type { NotesSortType } from '@renderer/types/note'
 
 interface HeaderIconButtonProps extends ComponentPropsWithRef<typeof Button> {
@@ -27,9 +28,9 @@ const HeaderIconButton = ({ ref, label, children, className, ...props }: HeaderI
       ref={ref}
       type="button"
       variant="ghost"
-      size="icon-sm"
+      size="icon-navbar"
       aria-label={label}
-      className={cn('size-6 text-muted-foreground hover:text-foreground', className)}
+      className={cn(workspaceToolClassName, className)}
       {...props}>
       {children}
     </Button>
@@ -75,11 +76,9 @@ const NotesSidebarHeader: FC<NotesSidebarHeaderProps> = ({
   ]
 
   return (
-    <div
-      className={`flex h-(--navbar-height) border-b border-border px-3 py-2 ${
-        isShowStarred || isShowSearch ? 'justify-start' : 'justify-center'
-      }`}>
-      <div className="flex items-center gap-1">
+    <div className="flex h-(--navbar-height) shrink-0 items-center border-b-[0.5px] border-border px-2">
+      <div
+        className={cn('flex w-full min-w-0 items-center gap-1', !isShowStarred && !isShowSearch && 'justify-center')}>
         {!isShowStarred && !isShowSearch && (
           <>
             <HeaderIconButton label={t('notes.new_note')} onClick={onCreateNote}>
@@ -133,12 +132,12 @@ const NotesSidebarHeader: FC<NotesSidebarHeaderProps> = ({
             <HeaderIconButton label={t('common.back')} onClick={onToggleSearchView}>
               <ArrowLeft size={18} />
             </HeaderIconButton>
-            <div className="relative ml-2 max-w-45 flex-1">
+            <div className="relative min-w-0 flex-1">
               <Input
                 placeholder={t('knowledge.search_placeholder')}
                 value={searchKeyword}
                 onChange={(e) => onSetSearchKeyword(e.target.value)}
-                className="h-7 pr-7 text-sm"
+                className="h-8 rounded-lg pr-7 text-[13px] md:text-[13px]"
                 autoFocus
               />
               {searchKeyword && (

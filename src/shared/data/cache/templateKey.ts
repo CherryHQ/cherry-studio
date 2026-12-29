@@ -52,7 +52,7 @@ export function templateToRegex(template: string): RegExp {
  * instance — callers use it to look up the template's default value.
  */
 export function findMatchingSharedCacheSchemaKey(key: string): keyof SharedCacheSchema | undefined {
-  if (key in DefaultSharedCache) {
+  if (Object.hasOwn(DefaultSharedCache, key)) {
     return key as keyof SharedCacheSchema
   }
 

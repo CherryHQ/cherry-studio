@@ -30,6 +30,11 @@ function lastRequest(fetchMock: MockInstance<typeof fetch>): { url: string; init
   return { url: call[0], init: call[1], body: call[1].body ? JSON.parse(call[1].body as string) : undefined }
 }
 
+const endsWithLoneHighSurrogate = (value: string) => {
+  const last = value.charCodeAt(value.length - 1)
+  return last >= 0xd800 && last <= 0xdbff
+}
+
 describe('TokenhubTransport', () => {
   afterEach(() => {
     vi.restoreAllMocks()
@@ -179,6 +184,33 @@ describe('TokenhubTransport', () => {
       .catch((e) => e)
     expect(unauthorized).toMatchObject({ code: 'REQ_ERROR_TOKEN' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a surrogate pair intact when truncating a long transient error body', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + '😀' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 503 }))
+
+    const error = await transport
+      .submit({ ...baseInput, modelId: 'hy-image-v3', modelDescriptor: HUNYUAN, prompt: 'x' })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(TokenhubApiError)
+    expect((error as Error).message).toBe(`TokenHub API error: 503 - ${'a'.repeat(499)}`)
+    expect(endsWithLoneHighSurrogate((error as Error).message)).toBe(false)
+  })
+
+  it('still truncates a transient error body to 500 code units when no surrogate pair is split', async () => {
+    const transport = createTokenhubTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + 'b' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 503 }))
+
+    const error = await transport
+      .submit({ ...baseInput, modelId: 'hy-image-v3', modelDescriptor: HUNYUAN, prompt: 'x' })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(TokenhubApiError)
+    expect((error as Error).message).toBe(`TokenHub API error: 503 - ${'a'.repeat(499)}b`)
   })
 
   describe('poll', () => {

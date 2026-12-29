@@ -34,6 +34,7 @@ import {
   mkdir as fsMkdirPromise,
   open as fsOpen,
   readFile,
+  readlink as fsReadlink,
   realpath as fsRealpath,
   rename,
   rm as fsRm,
@@ -109,6 +110,17 @@ export async function readChunk(
   }
 }
 
+/** The whole lines within the last `maxBytes` of a UTF-8 text file, oldest first, without the trailing empty line. */
+export async function readTailLines(path: AbsoluteFilePath, maxBytes: number): Promise<string[]> {
+  const { size } = await fsStat(path)
+  // One byte before the window tells whether its first line starts exactly at the edge.
+  const start = Math.max(0, size - maxBytes - 1)
+  const lines = new TextDecoder().decode(await readChunk(path, start, size - start)).split('\n')
+  if (size > maxBytes) lines.shift()
+  if (lines.at(-1) === '') lines.pop()
+  return lines
+}
+
 /** Returns true iff the path exists and is readable by the current process. */
 export async function exists(path: AbsoluteFilePath): Promise<boolean> {
   try {
@@ -176,6 +188,18 @@ export async function write(target: AbsoluteFilePath, data: string | Uint8Array)
 
 function tmpNameFor(target: string): string {
   return `${target}.tmp-${randomUUID()}`
+}
+
+/** The tmp file's mode: the caller's, else an existing target's (POSIX only), else the umask default. */
+async function tmpFileMode(target: string, mode: number | undefined): Promise<number | undefined> {
+  if (mode !== undefined || process.platform === 'win32') return mode
+  try {
+    return (await fsStat(target)).mode & 0o777
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code !== 'ENOENT') logger.warn('tmpFileMode: stat failed, using umask default', { target, code, err })
+    return undefined
+  }
 }
 
 /**
@@ -291,7 +315,16 @@ async function bestEffortUnlinkTmp(tmp: string): Promise<void> {
  *
  * `options.mode` applies to the tmp file at open(2), so secret-bearing content
  * is never on disk under a looser mode; the rename carries the mode to the
- * target, replacing whatever mode a pre-existing target had.
+ * target, replacing whatever mode a pre-existing target had. Without an
+ * explicit mode (POSIX), an existing target keeps its current mode across the
+ * rename (through the umask, so it can only narrow), so saving a file never
+ * widens the permissions its owner gave it; a new target gets the umask
+ * default. Only this buffer path inherits: the stream variants open with the
+ * umask default when `options.mode` is omitted.
+ *
+ * A final symlink in `target` is followed: the linked file is replaced and the
+ * link stays. Only this buffer path follows links; the stream variants rename
+ * over the link itself.
  */
 /** Shared option shape of the atomic-write family; see `atomicWriteFile` for the mode contract. */
 type AtomicWriteModeOptions = { mode?: number }
@@ -335,6 +368,11 @@ export interface ReadableFileSnapshot {
  * replacement.
  */
 export async function openReadableFileSnapshot(target: AbsoluteFilePath): Promise<ReadableFileSnapshot> {
+  /**
+   * @quirk ntfs-bigint-file-snapshot-identity: Read path/handle dev+ino with { bigint: true } but read mtimeMs from a Number stat and floor it
+   * @why Windows NTFS 64-bit file IDs exceed 2^53 and collide as JS Numbers, while BigInt mtimeMs truncation can disagree with Number rounding at millisecond boundaries
+   * @revisit Remove dual stat only if Node guarantees lossless Number mtimeMs parity with BigInt stat and optimistic-write version checks migrate to BigInt
+   */
   const pathStat = await fsLstat(target, { bigint: true })
   if (!pathStat.isFile()) throw new Error('Snapshot source is not a regular file')
 
@@ -378,6 +416,7 @@ export type PreparedAtomicWriteState = 'prepared' | 'committed' | 'aborted'
  * immediately and preserve their existing one-step API.
  */
 export interface PreparedAtomicWrite {
+  /** The path the rename lands on: `target` with a final symlink resolved. */
   readonly target: AbsoluteFilePath
   readonly size: number
   readonly contentHash: ContentHash
@@ -454,18 +493,68 @@ class PreparedAtomicWriteImpl implements PreparedAtomicWrite {
   }
 }
 
-/** Prepare an in-memory payload without replacing `target` yet. */
+/** Links the by-hand dangling-chain walk follows before failing with `ELOOP`, like Linux MAXSYMLINKS. */
+const MAX_SYMLINK_HOPS = 40
+
+/**
+ * Where an atomic write to `target` really lands. A final symlink is followed so the
+ * rename replaces the linked file and leaves the link standing, as configWriter and
+ * FileEditService already do for their own writes. A dangling link is followed to the
+ * end of its chain and the file it names is created. Any other resolution failure
+ * (`ELOOP`, `EACCES`) propagates as-is.
+ */
+async function resolveWriteTarget(target: AbsoluteFilePath): Promise<AbsoluteFilePath> {
+  try {
+    if (!(await fsLstat(target)).isSymbolicLink()) return target
+  } catch {
+    return target
+  }
+  try {
+    return await realpath(target)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  // realpath cannot walk a dangling chain, so follow the links by hand to the missing file.
+  // A chain turned into a loop after realpath returned ENOENT would otherwise spin forever;
+  // cap the walk like the kernel does (Linux MAXSYMLINKS).
+  let hop = target
+  for (let hops = 0; ; hops++) {
+    if (hops > MAX_SYMLINK_HOPS) {
+      throw Object.assign(new Error(`ELOOP: too many symbolic links encountered, lstat '${hop}'`), {
+        code: 'ELOOP'
+      })
+    }
+    try {
+      hop = AbsoluteFilePathSchema.parse(path.resolve(path.dirname(hop), await fsReadlink(hop)))
+      if (!(await fsLstat(hop)).isSymbolicLink()) return hop
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return hop
+      throw err
+    }
+  }
+}
+
+/**
+ * Prepare an in-memory payload without replacing `target` yet. A final symlink in
+ * `target` is followed: the linked file is the one replaced.
+ */
 export async function prepareAtomicWrite(
   target: AbsoluteFilePath,
   data: string | Uint8Array,
   options?: AtomicWriteModeOptions
 ): Promise<PreparedAtomicWrite> {
+  target = await resolveWriteTarget(target)
   const tmp = tmpNameFor(target)
-  const tmpHandle = await fsOpen(tmp, 'w', options?.mode)
+  const tmpHandle = await fsOpen(tmp, 'w', await tmpFileMode(target, options?.mode))
   const bytes = typeof data === 'string' ? Buffer.from(data) : data
   try {
     try {
       await tmpHandle.writeFile(bytes)
+      /**
+       * @quirk atomic-write-flush-open-handle: Sync the original write fd before closing instead of reopening r+ on commit
+       * @why GVfs/SMB shares reject r+ reopen with ENOTSUP after sequential write, and Node WriteStream autoClose does not guarantee fsync before handoff
+       * @revisit Never remove unless GVfs/SMB supports r+ reopen and Node stream commit guarantees fd fsync
+       */
       await tmpHandle.sync()
     } catch (err) {
       await tmpHandle.close().catch(() => undefined)
@@ -700,7 +789,7 @@ export async function atomicWriteIfUnchanged(
     // The payload may take arbitrarily long to materialize. Validate only
     // after it is durable and immediately before the atomic rename so an
     // edit that lands during preparation is not silently overwritten.
-    await assertPathVersionUnchanged(target, expected, expectedContentHash)
+    await assertPathVersionUnchanged(prepared.target, expected, expectedContentHash)
     return await prepared.commit()
   } catch (error) {
     await prepared.abort()

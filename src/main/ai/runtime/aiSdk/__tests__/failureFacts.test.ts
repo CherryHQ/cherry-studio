@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { customFetch } from '@main/ai/utils/customFetch'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
-import { classifyAiSdkFailure } from '../failureFacts'
+import { classifyAiSdkFailure, recoverableModelTransportFailure } from '../failureFacts'
 import { createRetryableWrap } from '../retry/createRetryableWrap'
 
 describe('AI SDK failure classification', () => {
@@ -25,6 +25,30 @@ describe('AI SDK failure classification', () => {
     })
     expect(shouldReportFailure(classifyAiSdkFailure(error))).toBe(false)
   })
+
+  it.each([
+    ['net::ERR_HTTP2_PROTOCOL_ERROR', 'stream'],
+    ['net::ERR_HTTP2_PING_FAILED', 'stream'],
+    ['net::ERR_HTTP2_SERVER_REFUSED_STREAM', 'stream'],
+    ['net::ERR_INCOMPLETE_CHUNKED_ENCODING', 'network'],
+    ['net::ERR_EMPTY_RESPONSE', 'network']
+  ] as const)(
+    'classifies %s as an interrupted recoverable transport failure and wraps via customFetch (%s)',
+    async (message, expectedReason) => {
+      const original = new Error(message)
+      expect(recoverableModelTransportFailure(original)).toBe('interrupted')
+
+      vi.mocked(net.fetch).mockRejectedValueOnce(original)
+      const wrapped = await customFetch('https://provider.invalid').catch((error: unknown) => error)
+      expect(wrapped).toMatchObject({ name: 'ProviderTransportError', reason: expectedReason, cause: original })
+      expect(recoverableModelTransportFailure(wrapped)).toBe('interrupted')
+      expect(classifyAiSdkFailure(wrapped)).toMatchObject({
+        source: 'environment',
+        kind: 'expected',
+        reason: expectedReason
+      })
+    }
+  )
 
   it.each([
     'net::ERR_CONNECTION_REFUSED',
@@ -87,6 +111,37 @@ describe('AI SDK failure classification', () => {
     ]) {
       vi.mocked(net.fetch).mockRejectedValueOnce(error)
       await expect(customFetch('https://provider.invalid')).rejects.toBe(error)
+    }
+  })
+
+  it.each([413, '413'])('keeps a streamed payload rejection with code %j out of telemetry', (code) => {
+    const failure = classifyAiSdkFailure({ code, message: 'Request body exceeds the provider maximum size' })
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'payload' })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it('keeps a streamed provider overload event out of telemetry', () => {
+    const failure = classifyAiSdkFailure({
+      code: 'server_busy',
+      message:
+        '服务器繁忙，请稍后重试。如果持续出现，请联系客服并提供请求 ID。The server is busy. Please try again later. If this keeps happening, contact support with the request ID.'
+    })
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'server' })
+    expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it('does not let a local plain-object failure inherit provider classification from its message', () => {
+    const failure = classifyAiSdkFailure({
+      errorSource: 'local',
+      message: 'The server is busy. Please try again later.'
+    })
+    expect(shouldReportFailure(failure)).toBe(true)
+  })
+
+  it('does not suppress application errors or treat a conflicting provider code as the HTTP status', () => {
+    const event = { code: 413, message: 'Unexpected failure' }
+    for (const error of [{ ...event, errorSource: 'local' }, { ...event, statusCode: 400 }, { code: 413 }]) {
+      expect(shouldReportFailure(classifyAiSdkFailure(error))).toBe(true)
     }
   })
 

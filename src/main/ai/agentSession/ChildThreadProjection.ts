@@ -30,12 +30,15 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
+import { disposeRetentions, hasInlineToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { MessageProjection } from '@main/ai/messages/MessageProjection'
+import type { Disposable } from '@main/core/lifecycle'
 import { projectAgentNonTextPart, type PublishedPartPatch } from '@main/utils/messageOutputProjection'
 import type { AgentChildUpdate, AgentChildView } from '@shared/ai/agentChildProjection'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { updatedPartValue, type ChildProjectionState, type ChildPartPlacement } from '@shared/ai/messageProjection'
+import type { PersistedMessageParts } from '@shared/ai/toolMediaRef'
 import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
@@ -43,6 +46,11 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { childTimelines } from './childTimelines'
 import { isExplicitContextUsageInvalidation } from './contextUsageInvalidation'
 import { markLocalInput } from './nativeSubmission'
+import {
+  preparePersistedMessageParts,
+  preparePersistedMessagePartsSync,
+  savePreparedMessagesTx
+} from './persistence/AgentSessionMessageWriter'
 import { ThreadMessageProjection, type MessageDecorator } from './ThreadMessageProjection'
 
 const logger = loggerService.withContext('ChildThreadProjection')
@@ -180,6 +188,15 @@ export class ChildThreadProjection {
         this.contextVersion++
         this.persistContextUsage(event.result)
         return
+      }
+      if (event.type === 'gap' && event.reason === 'overflow') {
+        // An overflow collapse may have dropped an explicit invalidation frame (e.g. a Pi Durable
+        // `committed` followed by a failed remeasurement publishing `native-error`), leaving only a
+        // recovery snapshot whose transient result would retain the stale pre-gap reading (#26743).
+        // The missed frames make the cached usage uncertain, so clear it; the recovery snapshot
+        // repopulates it with the latest reading.
+        this.contextVersion++
+        application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(this.context.sessionId))
       }
       if (event.type === 'snapshot' && event.contextUsage) {
         this.contextVersion++
@@ -597,65 +614,83 @@ export class ChildThreadProjection {
         .map((message) => mappings.get(message.id))
     )
     for (const id of this.materialized.keys()) if (!retainedSources.has(id)) this.materialized.delete(id)
-    const changed = [...next.values()].filter((message) => !storedEqual(message, this.saved.get(message.id)))
-    const reordered = !isDeepStrictEqual(order, [...this.saved.keys()])
-    const durable = new Set(Object.values(this.nativeIds))
-    const uncommitted = [...this.productIds.values()].some((id) => !durable.has(id))
-    const checkpoint = {
-      sources: this.nativeIds,
-      gap: this.archiveGap ?? current.gap ?? (uncommitted ? 'mapping-reset' : undefined),
-      removed: [...this.removed],
-      composition: this.composition
-    }
-    const checkpointChanged = !isDeepStrictEqual(checkpoint, this.savedCheckpoint)
-    if (changed.length || reordered || checkpointChanged) {
-      const positions = new Map(order.map((id, index) => [id, index]))
-      application.get('DbService').withWriteTx((tx) => {
-        for (const message of changed) {
-          const at = positions.get(message.id)!
-          const before = this.saved.get(message.id)
-          const unchangedToolCallIds = new Set(
-            message.parts.flatMap((part, index) =>
-              part === before?.parts[index] && part.type === 'dynamic-tool' && part.state === 'output-available'
-                ? [part.toolCallId]
-                : []
+    const retentions: Disposable[] = []
+    const preparedParts = new Map<string, PersistedMessageParts>()
+    try {
+      for (const [id, message] of next) {
+        if (!hasInlineToolOutputMedia(message.parts)) continue
+        const before = this.saved.get(id)
+        const prepared = await preparePersistedMessageParts(message.parts, {
+          retentions,
+          ...(before ? { reuse: before.parts } : {})
+        })
+        preparedParts.set(id, prepared)
+        if (prepared.parts === message.parts) continue
+        next.set(id, { ...message, parts: prepared.parts })
+      }
+      const changed = [...next.values()].filter((message) => !storedEqual(message, this.saved.get(message.id)))
+      const reordered = !isDeepStrictEqual(order, [...this.saved.keys()])
+      const durable = new Set(Object.values(this.nativeIds))
+      const uncommitted = [...this.productIds.values()].some((id) => !durable.has(id))
+      const checkpoint = {
+        sources: this.nativeIds,
+        gap: this.archiveGap ?? current.gap ?? (uncommitted ? 'mapping-reset' : undefined),
+        removed: [...this.removed],
+        composition: this.composition
+      }
+      const checkpointChanged = !isDeepStrictEqual(checkpoint, this.savedCheckpoint)
+      if (changed.length || reordered || checkpointChanged) {
+        const positions = new Map(order.map((id, index) => [id, index]))
+        application.get('DbService').withWriteTx((tx) => {
+          for (const message of changed) {
+            const at = positions.get(message.id)!
+            const before = this.saved.get(message.id)
+            const unchangedToolCallIds = new Set(
+              message.parts.flatMap((part, index) =>
+                part === before?.parts[index] && part.type === 'dynamic-tool' && part.state === 'output-available'
+                  ? [part.toolCallId]
+                  : []
+              )
             )
-          )
-          messages.saveMessagesTx(tx, {
-            sessionId: this.context.sessionId,
-            parentId: at === 0 ? ensureAgentSessionRootTx(tx, this.context.sessionId) : order[at - 1],
-            unchangedToolCallIds: new Map([[message.id, unchangedToolCallIds]]),
-            partIdsByMessage: message.partIds && new Map([[message.id, message.partIds]]),
-            messages: [
-              {
-                id: message.id,
-                role: message.role,
-                data: { parts: message.parts },
-                status: message.metadata?.status ?? 'success'
-              }
-            ]
-          })
-        }
-        if (reordered)
-          messages.orderChildArchiveTx(
-            tx,
-            this.context.sessionId,
-            order,
-            [...this.saved.keys()].filter((id) => !next.has(id))
-          )
-        if (checkpointChanged)
-          contexts.saveProjectionTx(
-            tx,
-            this.context.id,
-            checkpoint.sources,
-            checkpoint.gap,
-            checkpoint.removed,
-            checkpoint.composition
-          )
-      })
-      if (checkpointChanged) this.savedCheckpoint = checkpointOf(checkpoint)
-      this.saved.clear()
-      for (const [id, message] of next) this.saved.set(id, message)
+            const prepared = preparedParts.get(message.id) ?? preparePersistedMessagePartsSync(message.parts)
+            savePreparedMessagesTx(tx, {
+              sessionId: this.context.sessionId,
+              parentId: at === 0 ? ensureAgentSessionRootTx(tx, this.context.sessionId) : order[at - 1],
+              unchangedToolCallIds: new Map([[message.id, unchangedToolCallIds]]),
+              partIdsByMessage: message.partIds && new Map([[message.id, message.partIds]]),
+              messages: [
+                {
+                  id: message.id,
+                  role: message.role,
+                  data: { parts: prepared },
+                  status: message.metadata?.status ?? 'success'
+                }
+              ]
+            })
+          }
+          if (reordered)
+            messages.orderChildArchiveTx(
+              tx,
+              this.context.sessionId,
+              order,
+              [...this.saved.keys()].filter((id) => !next.has(id))
+            )
+          if (checkpointChanged)
+            contexts.saveProjectionTx(
+              tx,
+              this.context.id,
+              checkpoint.sources,
+              checkpoint.gap,
+              checkpoint.removed,
+              checkpoint.composition
+            )
+        })
+        if (checkpointChanged) this.savedCheckpoint = checkpointOf(checkpoint)
+        this.saved.clear()
+        for (const [id, message] of next) this.saved.set(id, message)
+      }
+    } finally {
+      disposeRetentions(retentions)
     }
     const topicId = buildAgentSessionTopicId(this.context.sessionId)
     const changedResults: DeferredToolResultRef[] = []

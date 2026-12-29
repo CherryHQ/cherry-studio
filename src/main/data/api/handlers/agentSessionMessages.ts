@@ -45,13 +45,14 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
   '/agent-sessions/:sessionId/messages': {
     GET: async ({ params, query }) => {
       // Message routes scope like session reads: background sessions are not addressable here.
-      agentSessionService.getConversationById(params.sessionId)
+      const session = agentSessionService.getConversationById(params.sessionId)
       const parsed = AgentSessionMessagesListQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
       const response = agentSessionMessageService.listSessionMessages(params.sessionId, parsed.data)
       const actions = readHistoryActions(
         params.sessionId,
-        response.items.map((item) => item.id)
+        response.items.map((item) => item.id),
+        session
       )
       const items = response.items.map((item) => ({
         ...item,
@@ -64,12 +65,12 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
   '/agent-sessions/:sessionId/messages/:messageId': {
     GET: async ({ params, query }) => {
       const { sessionId, messageId } = params
-      agentSessionService.getConversationById(sessionId)
+      const session = agentSessionService.getConversationById(sessionId)
       const parsed = AgentSessionMessageReadQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
       const row = agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data)
       if (!parsed.data.deferToolOutputs) return row
-      return { ...row, historyActions: readHistoryActions(sessionId, [messageId]).get(messageId) }
+      return { ...row, historyActions: readHistoryActions(sessionId, [messageId], session).get(messageId) }
     },
 
     PATCH: async ({ params, body }) => {

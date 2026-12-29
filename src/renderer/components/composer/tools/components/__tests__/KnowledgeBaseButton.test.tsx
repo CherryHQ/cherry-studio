@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@renderer/components/QuickPanel', () => ({
-  useQuickPanel: () => mocks.quickPanel
+  useQuickPanelSession: () => mocks.quickPanel
 }))
 
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({

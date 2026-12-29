@@ -12,9 +12,11 @@ import type {
 
 import type {
   AgentRuntime,
+  PlacementRequest,
   LookupInput,
   BackendId,
   ThreadInput,
+  RuntimeCapabilities,
   RuntimeMessage,
   InputId,
   Observation,
@@ -45,10 +47,12 @@ export type ClaudeSessionOptions = Omit<
 > & { cwd: string }
 
 export interface ClaudeCodeRuntimeOptions {
+  readonly placement?: PlacementRequest
   readonly backendId: BackendId
   readonly configDir: string
+  readonly capabilities?: RuntimeCapabilities
   /** Authoritative capacity supplied for an externally routed model. */
-  readonly contextWindow?: { readonly model: string; readonly tokens: number }
+  readonly contextWindow?: { readonly model: string; readonly tokens: number; readonly outputReservation?: number }
   /** Resolve the configuration of this exact saved root, without starting execution. */
   readonly load?: (root: Thread) => Promise<ClaudeSessionOptions | undefined>
   readonly onError?: (error: unknown) => void
@@ -161,10 +165,15 @@ export interface ClaudeThreadHandle extends ThreadHandle {
   }
 }
 
-export interface ClaudeCodeRuntime extends AgentRuntime {
+export interface ClaudeCodeRuntime extends AgentRuntime<
+  ClaudeSessionOptions,
+  ClaudeSessionOptions,
+  ClaudeThreadHandle
+> {
+  readonly capabilities: RuntimeCapabilities
   readonly lookupInput: LookupInput
   /** Join admitted native input and background work without closing the owner. */
   settled(): Promise<void>
   create(options: ClaudeSessionOptions): Promise<OperationResult<ClaudeThreadHandle>>
-  open(thread: Thread): Promise<OperationResult<ClaudeThreadHandle>>
+  open(thread: Thread, options?: ClaudeSessionOptions): Promise<OperationResult<ClaudeThreadHandle>>
 }

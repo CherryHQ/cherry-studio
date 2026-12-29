@@ -19,9 +19,12 @@ export interface CacheEntry<T = any> {
  * Cache synchronization message for IPC communication
  */
 export interface CacheSyncMessage {
-  type: 'shared' | 'persist'
+  type: 'shared' | 'persist' | 'plugin-persist'
   key: string
   value: any
+  entryKey?: string
+  deleted?: boolean
+  logicEpoch?: number
   expireAt?: number // Absolute Unix timestamp for precise cross-window sync
 }
 

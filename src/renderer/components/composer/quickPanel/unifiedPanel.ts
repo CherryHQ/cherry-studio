@@ -11,37 +11,20 @@ import {
   type QuickPanelTriggerInfo
 } from '@renderer/components/QuickPanel'
 
-import type { ComposerToolLauncher, ComposerToolLauncherSource } from '../toolLauncher'
+import type {
+  ComposerToolLauncher,
+  ComposerToolLauncherActionOptions,
+  ComposerToolLauncherSource
+} from '../toolLauncher'
 import { ComposerPanelSymbol } from './symbols'
 
-export type ComposerUnifiedPanelSection = 'primary-tools' | 'commands' | 'resources'
-
-interface ComposerUnifiedPanelSortMetadata {
-  section: ComposerUnifiedPanelSection
-  order: number
-}
-
-const ComposerUnifiedPanelSortMetadataSymbol = Symbol('ComposerUnifiedPanelSortMetadata')
+const COMPOSER_UNIFIED_PANEL_ORDER_SYMBOL = Symbol('ComposerUnifiedPanelOrder')
 const ComposerUnifiedPanelRootSearchItemSymbol = Symbol('ComposerUnifiedPanelRootSearchItem')
 
 type ComposerUnifiedPanelSortedItem = QuickPanelListItem & {
-  [ComposerUnifiedPanelSortMetadataSymbol]?: ComposerUnifiedPanelSortMetadata
+  [COMPOSER_UNIFIED_PANEL_ORDER_SYMBOL]?: number
   [ComposerUnifiedPanelRootSearchItemSymbol]?: boolean
 }
-
-export interface ComposerUnifiedPanelResourceContext {
-  inputAdapter?: QuickPanelInputAdapter
-  quickPanel: QuickPanelContextType
-  triggerInfo?: QuickPanelTriggerInfo
-  parentPanel?: QuickPanelOpenOptions
-  queryAnchor?: number
-  searchText?: string
-}
-
-export type ComposerUnifiedPanelResourceProvider = (
-  query: string,
-  context: ComposerUnifiedPanelResourceContext
-) => Promise<QuickPanelListItem[]> | QuickPanelListItem[]
 
 export interface ComposerUnifiedPanelControl {
   available: boolean
@@ -50,22 +33,14 @@ export interface ComposerUnifiedPanelControl {
 
 export type ComposerUnifiedPanelSelectHandler = (
   launcher: ComposerToolLauncher,
-  options: {
-    source: ComposerToolLauncherSource
-    inputAdapter?: QuickPanelInputAdapter
-    quickPanel: QuickPanelContextType
-    triggerInfo?: QuickPanelTriggerInfo
-    parentPanel?: QuickPanelOpenOptions
-    queryAnchor?: number
-    searchText?: string
-  }
+  options: ComposerToolLauncherActionOptions
 ) => void
 
 export function prepareComposerQuickPanelSearch({
   inputAdapter,
   queryAnchor,
   triggerInfo
-}: Pick<ComposerUnifiedPanelResourceContext, 'inputAdapter' | 'queryAnchor' | 'triggerInfo'>) {
+}: Pick<ComposerToolLauncherActionOptions, 'inputAdapter' | 'queryAnchor' | 'triggerInfo'>) {
   const text = inputAdapter?.getText()
   const cursorOffset = inputAdapter ? (inputAdapter.getCursorOffset?.() ?? text?.length ?? 0) : undefined
   let searchAnchor =
@@ -127,24 +102,6 @@ function getLauncherDescription(launcher: ComposerToolLauncher) {
   return launcher.description
 }
 
-function getUnifiedPanelSortLayer(section?: ComposerUnifiedPanelSection) {
-  return section === 'resources' ? 1 : 0
-}
-
-function withUnifiedPanelSortMetadata(
-  item: QuickPanelListItem,
-  metadata: ComposerUnifiedPanelSortMetadata
-): QuickPanelListItem {
-  return {
-    ...item,
-    [ComposerUnifiedPanelSortMetadataSymbol]: metadata
-  } as ComposerUnifiedPanelSortedItem
-}
-
-function getUnifiedPanelSortMetadata(item: QuickPanelListItem) {
-  return (item as ComposerUnifiedPanelSortedItem)[ComposerUnifiedPanelSortMetadataSymbol]
-}
-
 function isUnifiedPanelRootSearchItem(item: QuickPanelListItem) {
   return Boolean((item as ComposerUnifiedPanelSortedItem)[ComposerUnifiedPanelRootSearchItemSymbol])
 }
@@ -156,19 +113,6 @@ function asUnifiedPanelRootSearchItem(item: QuickPanelListItem): QuickPanelListI
   } as ComposerUnifiedPanelSortedItem
 }
 
-function tagUnifiedPanelSectionItems(
-  items: readonly QuickPanelListItem[] | undefined,
-  section: ComposerUnifiedPanelSection,
-  nextOrder: { value: number }
-) {
-  return (items ?? []).map((item) =>
-    withUnifiedPanelSortMetadata(item, {
-      section,
-      order: nextOrder.value++
-    })
-  )
-}
-
 const sortUnifiedQuickPanelItems: QuickPanelSortFn = (items, searchText) => {
   if (!searchText) return items
 
@@ -177,20 +121,9 @@ const sortUnifiedQuickPanelItems: QuickPanelSortFn = (items, searchText) => {
       item,
       index,
       score: calculateMatchScore(item, searchText),
-      metadata: getUnifiedPanelSortMetadata(item)
+      order: (item as ComposerUnifiedPanelSortedItem)[COMPOSER_UNIFIED_PANEL_ORDER_SYMBOL] ?? index
     }))
-    .sort((a, b) => {
-      if (a.score !== b.score) return b.score - a.score
-
-      const layerDiff = getUnifiedPanelSortLayer(a.metadata?.section) - getUnifiedPanelSortLayer(b.metadata?.section)
-      if (layerDiff !== 0) return layerDiff
-
-      const orderA = a.metadata?.order ?? a.index
-      const orderB = b.metadata?.order ?? b.index
-      if (orderA !== orderB) return orderA - orderB
-
-      return a.index - b.index
-    })
+    .sort((a, b) => b.score - a.score || a.order - b.order || a.index - b.index)
     .map(({ item }) => item)
 }
 
@@ -340,6 +273,14 @@ function createUnifiedPanelListItem(
   }
 }
 
+function hasLoadingRootSearchItems(launcher: ComposerToolLauncher, ancestors?: ReadonlySet<string>): boolean {
+  if (launcher.disabled || ancestors?.has(launcher.id)) return false
+  if (launcher.rootSearchLoading) return true
+  if (!launcher.submenu?.length) return false
+  const seen = new Set(ancestors).add(launcher.id)
+  return getUnifiedChildren(launcher, seen).some((child) => hasLoadingRootSearchItems(child, seen))
+}
+
 function createUnifiedPanelRootSearchItems(
   launcher: ComposerToolLauncher,
   options: {
@@ -433,7 +374,8 @@ function createUnifiedSectionItems(
     getRootPanelOptions?: () => QuickPanelOpenOptions
   }
 ) {
-  return launchers.flatMap((launcher) => {
+  let isLoading = false
+  const items = launchers.flatMap((launcher) => {
     if (launcher.hidden || options.seenLauncherIds.has(launcher.id) || options.excludedLauncherIds?.has(launcher.id)) {
       return []
     }
@@ -444,6 +386,7 @@ function createUnifiedSectionItems(
     if (!supportsSource && children.length === 0) return []
 
     options.seenLauncherIds.add(launcher.id)
+    isLoading ||= hasLoadingRootSearchItems(launcher)
     const rootItem = createUnifiedPanelListItem(
       { ...launcher, submenu: getUnifiedChildren(launcher) },
       {
@@ -459,6 +402,7 @@ function createUnifiedSectionItems(
 
     return [rootItem, ...rootSearchItems]
   })
+  return { items, isLoading }
 }
 
 function hasUnifiedSectionItems(
@@ -484,12 +428,10 @@ export function hasUnifiedQuickPanelRootContent(
   options: {
     leadingItems?: readonly QuickPanelListItem[]
     additionalItems?: readonly QuickPanelListItem[]
-    resourceItems?: readonly QuickPanelListItem[]
   } = {}
 ) {
   if ((options.leadingItems?.length ?? 0) > 0) return true
   if ((options.additionalItems?.length ?? 0) > 0) return true
-  if ((options.resourceItems?.length ?? 0) > 0) return true
 
   const seenLauncherIds = new Set<string>()
   return (
@@ -507,7 +449,6 @@ export function createUnifiedQuickPanelOpenOptions(
     title?: string
     leadingItems?: readonly QuickPanelListItem[]
     additionalItems?: readonly QuickPanelListItem[]
-    resourceItems?: readonly QuickPanelListItem[]
     queryAnchor?: number
     triggerInfo?: QuickPanelTriggerInfo
     initialSearchText?: string
@@ -551,19 +492,18 @@ export function createUnifiedQuickPanelOpenOptions(
   const leadingItems = options.excludedLauncherIds
     ? options.leadingItems?.filter((item) => !item.id || !options.excludedLauncherIds?.has(item.id))
     : options.leadingItems
-  const nextSortOrder = { value: 0 }
   const list = [
-    ...tagUnifiedPanelSectionItems(leadingItems, 'primary-tools', nextSortOrder),
-    ...tagUnifiedPanelSectionItems(primaryItems, 'primary-tools', nextSortOrder),
-    ...tagUnifiedPanelSectionItems(commandItems, 'commands', nextSortOrder),
-    ...tagUnifiedPanelSectionItems(options.additionalItems, 'commands', nextSortOrder),
-    ...tagUnifiedPanelSectionItems(trailingCommandItems, 'commands', nextSortOrder),
-    ...tagUnifiedPanelSectionItems(options.resourceItems, 'resources', nextSortOrder)
-  ]
+    ...(leadingItems ?? []),
+    ...primaryItems.items,
+    ...commandItems.items,
+    ...(options.additionalItems ?? []),
+    ...trailingCommandItems.items
+  ].map((item, order) => ({ ...item, [COMPOSER_UNIFIED_PANEL_ORDER_SYMBOL]: order }))
 
   return {
     title: options.title,
     list,
+    ...(primaryItems.isLoading || commandItems.isLoading || trailingCommandItems.isLoading ? { isLoading: true } : {}),
     symbol: ComposerPanelSymbol.Root,
     queryAnchor: options.queryAnchor,
     triggerInfo: options.triggerInfo ?? { type: 'button' },

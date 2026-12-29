@@ -70,7 +70,7 @@ When an embedded host owns in-app file navigation, wrap the preview in `FilePrev
 the workspace root and its absolute-path opener. The Markdown plugin then resolves schemeless links relative to that
 workspace root and returns the absolute target to the host. Absolute links and relative links that lexically escape
 with `..` can resolve outside that root; this provider does not enforce workspace containment, so the host owns any
-access policy. Without this capability, previews retain Streamdown's default safe link treatment.
+access policy. Without this capability, previews retain the default safe link treatment.
 
 Use `type="artifact"` for an explicit development-artifact surface whose host owns editing. Markdown and HTML then
 stay in rendered preview mode unless a source location is requested, and omit their preview/source switch. Without a location, HTML uses the interactive artifact sandbox
@@ -80,6 +80,9 @@ transforms.
 All other callers default to `type="file"`. That type treats local HTML as untrusted, renders it with the
 script-less sandbox and strict CSP, and keeps the plugin-owned preview/source switch. Do not mark an arbitrary local
 file as an artifact merely to enable scripts.
+
+Markdown files with at least 4,096 potential math delimiters open in source mode to avoid synchronous typesetting
+on load. The toolbar still offers rendered preview. This count is a heuristic and can include examples in code blocks.
 
 ## Tab Preview
 
@@ -191,7 +194,7 @@ export const filePreviewRegistry = createFilePreviewRegistry({
 
 ## Composition Rules
 
-Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `refreshKey`, optional `type`, and
+Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `origin`, optional `refreshKey`, optional `type`, and
 optional `onSelectionReference`, `onLineComment`, and `onLoadStateChange`. Follow these boundaries when adding formats or capabilities:
 
 - Express format differences as independent plugins. Do not add booleans such as `isPdf` or `isImage` to `FilePreview`.
@@ -303,7 +306,7 @@ The host acquires [file observation](../../../../docs/dev/references/file/file-o
 | Existing text file with a registered text plugin | Registered plugin after content sniff | Inline preview |
 | Existing text file with no registered extension | Text fallback plugin | Source preview |
 | Existing binary file with no registered plugin | Unsupported | Explanation plus safe default-app action |
-| Missing or inaccessible path | Unavailable | Explanation without an open action |
+| Missing or inaccessible path | Unavailable | Explanation without an open action. With `origin="internal"`, the description says the in-app file may be missing or damaged and points to Files for deletion. |
 | Invalid or non-absolute path | Invalid | Explanation without an open action |
 
 - Markdown previews read the complete document without a fixed file-size rejection limit.

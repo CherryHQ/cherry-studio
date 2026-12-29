@@ -163,6 +163,7 @@ export class SessionJournal {
     {
       messageId: string
       input: unknown
+      providerMetadata?: unknown
       description: ReturnType<typeof describeInteraction>
     }
   >()
@@ -192,7 +193,7 @@ export class SessionJournal {
       !this.execution &&
       !this.observers.size &&
       !application.get('AiStreamManager').hasUnsettledTopicWork(this.topicId) &&
-      !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+      !application.get('AgentSessionRuntimeService').getSessionBusyState(this.sessionId, { scope: 'foreground' }).busy
     )
   }
 
@@ -318,7 +319,7 @@ export class SessionJournal {
       if (!(this.execution && this.listener) && !this.pendingSettlement) return
       const settled =
         !hasUnsettledTopicWork(manager, this.topicId) &&
-        !application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+        !application.get('AgentSessionRuntimeService').getSessionBusyState(this.sessionId, { scope: 'foreground' }).busy
       if (this.execution && this.listener && settled) {
         this.listener.dispose()
         this.abandonExecution(this.execution.executionId, new Error('Live stream ended without terminal event'))
@@ -356,7 +357,7 @@ export class SessionJournal {
     this.execution = undefined
     const unsettled =
       hasUnsettledTopicWork(application.get('AiStreamManager'), this.topicId) ||
-      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+      application.get('AgentSessionRuntimeService').getSessionBusyState(this.sessionId, { scope: 'foreground' }).busy
     this.pendingSettlement = unsettled
     const message = error instanceof Error ? error.message : String(error)
     const persistenceFailure = toExecutionFailure(
@@ -486,7 +487,9 @@ export class SessionJournal {
     details.description = describeInteraction(
       { ...current, revision: this.next(), status },
       current.toolName,
-      details.input
+      details.input,
+      undefined,
+      details.providerMetadata
     )
     this.append({ kind: 'interaction.updated', payload: details.description.summary })
   }
@@ -846,7 +849,12 @@ export class SessionJournal {
           tool?.commandPolicy,
           tool?.providerMetadata
         )
-        this.interactionDetails.set(chunk.approvalId, { messageId, input, description })
+        this.interactionDetails.set(chunk.approvalId, {
+          messageId,
+          input,
+          providerMetadata: tool?.providerMetadata,
+          description
+        })
         execution.approvals.set(chunk.approvalId, { toolCallId: chunk.toolCallId, status: 'pending' })
         this.append({ kind: 'interaction.updated', payload: description.summary })
         this.setStatus(execution, 'awaiting-approval')
@@ -998,7 +1006,7 @@ export class SessionJournal {
     const manager = application.get('AiStreamManager')
     const unsettled =
       hasUnsettledTopicWork(manager, this.topicId) ||
-      application.get('AgentSessionRuntimeService').isSessionBusy(this.sessionId)
+      application.get('AgentSessionRuntimeService').getSessionBusyState(this.sessionId, { scope: 'foreground' }).busy
     if (this.pendingSettlement) {
       if (unsettled) return
       this.pendingSettlement = false
@@ -1386,7 +1394,7 @@ export class RemoteAgentHub {
     if (journal) return journal.activeExecutionId
     const busy =
       application.get('AiStreamManager').hasLiveStream(buildAgentSessionTopicId(sessionId)) ||
-      application.get('AgentSessionRuntimeService').isSessionBusy(sessionId)
+      application.get('AgentSessionRuntimeService').getSessionBusyState(sessionId, { scope: 'foreground' }).busy
     return busy ? this.journal(sessionId).activeExecutionId : undefined
   }
 

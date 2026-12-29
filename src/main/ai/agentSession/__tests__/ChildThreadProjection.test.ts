@@ -1293,6 +1293,84 @@ it('clears a confirmed child reading on a Pi Durable commit invalidation but ret
   expect(cache.getShared(key)).toEqual({ result: committed, sessionId: f.context.sessionId })
 })
 
+it('clears a confirmed child reading when feed overflow drops the commit invalidation (#26743)', async () => {
+  // Stall archive publication so the bounded feed collapses its backlog: the `committed`
+  // invalidation and the following failed-remeasurement frame are dropped, leaving only an
+  // overflow gap and a recovery snapshot carrying `native-error`. The stale confirmed reading
+  // must not survive recovery.
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let stall = false
+  const f = fixture(async () => {
+    if (!stall) return
+    started.resolve()
+    await release.promise
+  })
+  const confirmed = {
+    status: 'confirmed' as const,
+    value: {
+      model: 'child-model',
+      revision: 'child-current',
+      contextWindow: 1000,
+      used: { tokens: 25, precision: 'reported' as const },
+      basis: 'current-context' as const
+    }
+  }
+  const feed = new ThreadFeed(
+    {
+      type: 'snapshot',
+      messages: [],
+      inputs: [],
+      activity: { state: 'active' },
+      contextUsage: confirmed
+    },
+    () => {}
+  )
+  f.handle.contextUsage = async () => confirmed
+  f.handle.observe = async (sink) => ({ status: 'confirmed', value: feed.observe(sink) })
+  await f.projection.attach()
+  const key = `agent.session.context_usage.${f.context.sessionId}` as const
+  const cache = application.get('CacheService')
+  expect(cache.getShared(key)).toEqual({ result: confirmed, sessionId: f.context.sessionId })
+
+  stall = true
+  feed.publish({
+    type: 'snapshot',
+    messages: [f.item('live', 'start', 'partial')],
+    inputs: [],
+    activity: { state: 'active' },
+    contextUsage: confirmed
+  })
+  // A live part for an unmaterialized row makes the sink await the stalled archive flush.
+  feed.publishPart({
+    type: 'message.parts',
+    ref: { session: f.handle.thread, id: runtimeId<'item'>('live') },
+    changes: [{ type: 'append', part: 0, text: 'x' }]
+  })
+  await started.promise
+  feed.publish({
+    type: 'context.changed',
+    result: {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'committed', message: 'Pi Durable contextUsage: committed' }
+    }
+  })
+  const failed = {
+    status: 'unknown' as const,
+    error: { operation: 'contextUsage', code: 'native-error', message: 'remeasurement failed' }
+  }
+  feed.publish({ type: 'context.changed', result: failed })
+  for (let index = 0; index < 110; index++)
+    feed.publishPart({
+      type: 'message.parts',
+      ref: { session: f.handle.thread, id: runtimeId<'item'>('live') },
+      changes: [{ type: 'append', part: 0, text: 'x' }]
+    })
+  release.resolve()
+  await f.projection.drain()
+  expect(cache.getShared(key)).toEqual({ result: failed, sessionId: f.context.sessionId })
+})
+
 // Catches archive rereads that redecorate or rewrite unchanged history, and incremental state a reopen would not rebuild.
 it('decorates and saves only changed committed history and matches a reopened projection', async () => {
   const decorated: string[] = []

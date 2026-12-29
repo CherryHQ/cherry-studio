@@ -10,15 +10,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { defaultMarkdownPlugins, Markdown, StreamingMarkdown, withMath } from '@cherrystudio/ui'
 import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
 
-import { createLatexMarkdownBlockParser } from '../parseLatexMarkdownBlocks'
-
 vi.unmock('@cherrystudio/ui')
 
 function parse(source: string, gfm = false): Root {
   const processor = unified().use(remarkParse).use(remarkLatexMath)
   if (gfm) processor.use(remarkGfm)
   const math = withMath({ singleDollar: true })
-  if (!math) throw new Error('Expected the Streamdown math plugin')
+  if (!math) throw new Error('Expected the markdown math plugin')
   processor.use({ plugins: [math.remarkPlugin] })
   return processor.runSync(processor.parse(source), source)
 }
@@ -120,7 +118,6 @@ describe('remarkLatexMath', () => {
         id: 'split-line-equation',
         plugins: { ...defaultMarkdownPlugins, math: withMath({ singleDollar: true }) },
         remarkPlugins: [remarkLatexMath],
-        parseMarkdownIntoBlocksFn: createLatexMarkdownBlockParser(),
         children: `## Before formula\n\n\\[${value}\\]\n\n## Next section`.replaceAll('\n', eol)
       })
     )
@@ -630,7 +627,6 @@ describe('remarkLatexMath', () => {
         id: 'reported-display-integral',
         plugins: { ...defaultMarkdownPlugins, math: withMath({ singleDollar: true }) },
         remarkPlugins: [remarkLatexMath],
-        parseMarkdownIntoBlocksFn: createLatexMarkdownBlockParser(),
         children: source
       })
     )
@@ -664,6 +660,52 @@ describe('remarkLatexMath', () => {
       {
         type: 'list',
         children: [{ type: 'listItem', checked: false, children: [{ type: 'math', value: '\\tag{1} x=1' }] }]
+      }
+    ])
+  })
+
+  it.each([
+    ['- [ ] $$x$$', false],
+    ['- [\t] $$x$$', false],
+    ['- [x] $$x$$', true],
+    ['- [X] $$x$$', true]
+  ] as const)('promotes dollar math inside GFM task item %j', (source, checked) => {
+    expect(parse(source, true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [{ type: 'listItem', checked, children: [{ type: 'math', value: 'x' }] }]
+      }
+    ])
+  })
+
+  it('keeps dollar math inline when uppercase task marker is outside a task item or followed by prose', () => {
+    expect(parse('[X] $$x$$', true).children).toMatchObject([
+      {
+        type: 'paragraph',
+        children: [
+          { type: 'text', value: '[X] ' },
+          { type: 'inlineMath', value: 'x' }
+        ]
+      }
+    ])
+    expect(parse('- [X] $$x$$ after', true).children).toMatchObject([
+      {
+        type: 'list',
+        children: [
+          {
+            type: 'listItem',
+            checked: true,
+            children: [
+              {
+                type: 'paragraph',
+                children: [
+                  { type: 'inlineMath', value: 'x' },
+                  { type: 'text', value: ' after' }
+                ]
+              }
+            ]
+          }
+        ]
       }
     ])
   })

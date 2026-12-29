@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
   >(() => clientMock)
   return {
     providerStore,
+    disposeSessionResources: vi.fn(),
     refreshMock,
     afterPersistMock,
     createClientMock,
@@ -61,6 +62,7 @@ vi.mock('../providerDefinitions', () => ({
       providerId: 'codex',
       clientId: 'codex-client',
       clearDisablesProvider: true,
+      disposeSessionResources: h.disposeSessionResources,
       transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: 'http://127.0.0.1/cb' },
       createClient: (context?: { signal?: AbortSignal }) => h.createClientMock(context),
       extractAccountId: () => null
@@ -102,6 +104,7 @@ describe('OAuthRuntimeService', () => {
   beforeEach(() => {
     h.providerStore.clear()
     vi.clearAllMocks()
+    h.disposeSessionResources.mockReset()
     h.refreshMock.mockReset()
     h.afterPersistMock.mockReset()
     h.createClientMock.mockReset().mockReturnValue(h.clientMock)
@@ -112,6 +115,21 @@ describe('OAuthRuntimeService', () => {
     vi.mocked(shell.openExternal).mockReset().mockResolvedValue()
     service = new TestOAuthRuntimeService()
     service.initializeForTest()
+  })
+
+  it('releases provider resources after a successful login, logout and a single shutdown', async () => {
+    h.clientMock.exchangeCode.mockResolvedValue({ access_token: 'new', refresh_token: 'r' })
+    const stored: unknown[] = []
+    h.disposeSessionResources.mockImplementation(() => stored.push(h.providerStore.get('codex')?.authConfig))
+    await service.signIn('win-1', 'codex', 'login')
+    await service.logout('codex')
+    await service.stopForTest()
+    await service.stopForTest()
+    expect(stored).toEqual([
+      expect.objectContaining({ type: 'oauth', accessToken: 'new' }),
+      { type: 'api-key' },
+      { type: 'api-key' }
+    ])
   })
 
   it('does not open the browser until the callback port is listening', async () => {
@@ -270,6 +288,7 @@ describe('OAuthRuntimeService', () => {
     expect(await service.getValidAccessToken('codex')).toBeNull()
     const stored = h.providerStore.get('codex')
     expect(stored?.authConfig).toMatchObject({ type: 'oauth', accessToken: 'new-login', refreshToken: 'r-new' })
+    expect(h.disposeSessionResources).not.toHaveBeenCalled()
     expect(stored?.isEnabled).not.toBe(false)
   })
 
@@ -281,6 +300,22 @@ describe('OAuthRuntimeService', () => {
     expect(h.refreshMock).toHaveBeenCalledTimes(1)
     expect(a?.accessToken).toBe('new')
     expect(b?.accessToken).toBe('new')
+  })
+
+  it.each([false, true])('blocks dispatch after shutdown during refresh (after 401: %s)', async (retry) => {
+    seedOAuth('codex', { accessToken: 'tok', refreshToken: 'r', expiresAt: retry ? FUTURE() : PAST(), accountId: null })
+    const refresh = Promise.withResolvers<unknown>()
+    h.refreshMock.mockReturnValue(refresh.promise)
+    const cancel = vi.fn()
+    const doFetch = vi.fn().mockResolvedValue({ status: 200 })
+    if (retry) doFetch.mockResolvedValueOnce({ status: 401, body: { cancel } })
+    const pending = service.authenticatedFetch('codex', () => ({ input: 'x', init: {} }), doFetch)
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledOnce())
+    await service.stopForTest()
+    refresh.resolve({ access_token: 'tok2', refresh_token: 'r2', expires_in: 3600 })
+    await expect(pending).rejects.toThrow('OAuth runtime is stopping')
+    expect(doFetch).toHaveBeenCalledTimes(retry ? 1 : 0)
+    if (retry) expect(cancel).toHaveBeenCalledOnce()
   })
 
   // W3: a server-revoked token 401s before local expiry; authenticatedFetch

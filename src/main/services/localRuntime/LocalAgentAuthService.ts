@@ -13,7 +13,11 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalSessionBinding } from '@main/ai/agentSession/localContext'
-import { logoutLocalAgent, resolveLocalRuntimeAccount } from '@main/ai/runtime/LocalRuntimeDriver'
+import {
+  logoutLocalAgent,
+  readLocalAgentAccount,
+  resolveLocalRuntimeAccount
+} from '@main/ai/runtime/LocalRuntimeDriver'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   getLocalAgentPreset,
@@ -108,6 +112,7 @@ export class LocalAgentAuthService extends BaseService {
   private readonly usageAbortControllers = new Map<string, UsageProbeAttempt>()
   private readonly usageCache = new Map<string, CachedSubscriptionUsage>()
   private readonly accountGenerations = new Map<string, number>()
+  private readonly authInvalidated = new Set<string>()
   private readonly agentGenerations = new Map<string, number>()
   private readonly pending = new Map<string, AuthAttempt>()
 
@@ -206,6 +211,7 @@ export class LocalAgentAuthService extends BaseService {
         )
         if (!updated) throw new Error('Local agent is unavailable')
       }
+      this.authInvalidated.delete(owner)
       return confirmation
     })()
     try {
@@ -257,6 +263,7 @@ export class LocalAgentAuthService extends BaseService {
         )
         if (!updated) throw new Error('Local agent is unavailable')
       }
+      this.authInvalidated.delete(owner)
     })()
     try {
       await work
@@ -268,6 +275,29 @@ export class LocalAgentAuthService extends BaseService {
       clearTimeout(timer)
       this.pending.delete(key)
     }
+  }
+
+  getAccountGeneration(config: LocalAgentConfiguration): number {
+    return this.accountGenerations.get(credentialOwner(config)) ?? 0
+  }
+
+  recordAuthenticationFailure(config: LocalAgentConfiguration): void {
+    const owner = credentialOwner(config)
+    this.authInvalidated.add(owner)
+    this.bumpAccountGeneration(owner)
+  }
+
+  clearAuthenticationFailure(config: LocalAgentConfiguration): void {
+    this.authInvalidated.delete(credentialOwner(config))
+  }
+
+  isAuthenticationInvalidated(config: LocalAgentConfiguration): boolean {
+    return this.authInvalidated.has(credentialOwner(config))
+  }
+
+  async readAccount(config: LocalAgentConfiguration): Promise<RuntimeAccountResult> {
+    if (this.authInvalidated.has(credentialOwner(config))) return { status: 'signed-out' }
+    return readLocalAgentAccount(config)
   }
 
   private bumpAccountGeneration(owner: string) {
@@ -564,35 +594,34 @@ export class LocalAgentAuthService extends BaseService {
 
     const read = async (): Promise<SubscriptionUsageResult> => {
       let result: SubscriptionUsageResult
+      let accountVerification: 'ok' | 'mismatch' | 'inconclusive' = 'ok'
       try {
         const account = await resolveLocalRuntimeAccount(runtime)
         if (!account.readSubscriptionUsage) {
           result = { status: 'unsupported' }
         } else {
           const expectedAccount = config.account?.accountId
-          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'deadline'> => {
+          const verifyAccount = async (): Promise<'match' | 'mismatch' | 'inconclusive' | 'deadline'> => {
             if (!expectedAccount) return 'match'
             if (!account.readAccount) return 'mismatch'
             const currentAccount = await account.readAccount(signal)
             if (accountId(currentAccount) === expectedAccount) return 'match'
-            if (
-              deadline.signal.aborted &&
-              !cancellation.aborted &&
-              (!currentAccount || currentAccount.status === 'unknown')
-            ) {
-              return 'deadline'
+            if (!currentAccount || currentAccount.status === 'unknown') {
+              return deadline.signal.aborted && !cancellation.aborted ? 'deadline' : 'inconclusive'
             }
             return 'mismatch'
           }
           const preCheck = await verifyAccount()
-          if (preCheck === 'mismatch') return { status: 'unavailable' }
-          if (preCheck === 'deadline') {
-            result = { status: 'unavailable' }
-          } else {
+          if (preCheck === 'match') {
             result = await account.readSubscriptionUsage(signal)
             const postCheck = await verifyAccount()
-            if (postCheck === 'mismatch') return { status: 'unavailable' }
-            if (postCheck === 'deadline') result = { status: 'unavailable' }
+            if (postCheck !== 'match') {
+              if (postCheck === 'mismatch' || postCheck === 'inconclusive') accountVerification = postCheck
+              result = { status: 'unavailable' }
+            }
+          } else {
+            if (preCheck === 'mismatch' || preCheck === 'inconclusive') accountVerification = preCheck
+            result = { status: 'unavailable' }
           }
         }
       } catch {
@@ -613,6 +642,13 @@ export class LocalAgentAuthService extends BaseService {
         (getLocalRuntimeCapabilities(current.presetId).requiresActiveModelForSubscriptionUsage && !currentModel) ||
         subscriptionRouteKey(current, currentModel) !== routeKey
       ) {
+        return { status: 'unavailable' }
+      }
+      if (accountVerification === 'mismatch') {
+        this.usageCache.delete(key)
+        return { status: 'unavailable' }
+      }
+      if (accountVerification === 'inconclusive') {
         return { status: 'unavailable' }
       }
       return cacheOutcome(result)
@@ -638,6 +674,7 @@ export class LocalAgentAuthService extends BaseService {
     for (const attempt of this.usageAbortControllers.values()) attempt.controller.abort()
     this.usageAbortControllers.clear()
     this.usageCache.clear()
+    this.authInvalidated.clear()
     try {
       await Promise.all([...this.pending.values()].map((attempt) => attempt.cancel()))
       await Promise.all(this.usageRequests.values())

@@ -177,7 +177,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange, settingsLayout }: P
         size="xl"
         className="flex h-[min(640px,82vh)] flex-col gap-0 overflow-hidden p-0"
         data-testid="skill-marketplace-dialog">
-        <div className="shrink-0 border-border-subtle border-b px-6 pt-5 pb-4">
+        <div className="shrink-0 border-border-subtle border-b px-5 pt-5 pb-4">
           <DialogHeader className="text-left">
             <DialogTitle>{t('library.skill_marketplace.title')}</DialogTitle>
           </DialogHeader>
@@ -327,7 +327,7 @@ function SkillSearchBody({
       overscan={6}
       getItemKey={getResultKey}
       role="list"
-      contentProps={{ className: 'px-6 pt-1 pb-1' }}>
+      contentProps={{ className: 'px-5 pt-1 pb-1' }}>
       {(result, index) => (
         <SkillSearchResultRow
           linkIcon={linkIcon}

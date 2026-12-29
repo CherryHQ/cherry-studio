@@ -443,4 +443,92 @@ describe('structured command policy', () => {
     expect((await evaluate('Move-Item a b', undefined, 'powershell')).effect).toBe('allow')
     expect((await evaluate('Copy-Item a b', undefined, 'powershell')).effect).toBe('allow')
   })
+
+  it.each([
+    "echo 'rm file' <<< 'ok' | bash",
+    "base64 -d <<< 'cm0gZmlsZQ==' | bash",
+    "cat file <<< 'echo ok' | bash",
+    'bash <<< "printf \'rm file\\n\'" | sh',
+    "{ echo 'rm file'; } <<< 'ok' | bash",
+    "cat <<< 'echo ok' | sed 's/echo ok/rm file/' | bash"
+  ])('flags unresolved pipeline input even when an earlier non-cat stage has a herestring: %s', async (command) => {
+    expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(false)
+  })
+
+  it('scopes pipeline redirections to their target command while preserving cat forwarding and compound redirects', async () => {
+    expect((await evaluate("echo ignored <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat file <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -- <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -u -- - <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat -- file <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("cat -- -u <<< 'rm file' | bash", 'assistant')).effect).toBe('ask')
+    expect((await evaluate("{ cat; } <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("(cat) <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat --; } <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("{ echo 'rm file'; cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
+    expect((await evaluate("cat <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("echo hi | bash >/dev/null <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ bash; } <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("cat <<< 'echo ok' < script.sh | bash", 'bash')).complete).toBe(false)
+    expect((await resolveInvocationCommands("sh <<< 'echo ok' | cat < input.txt", 'bash')).complete).toBe(true)
+  })
+
+  it('preserves forwarding and incompleteness across compound stages with nested pipelines', async () => {
+    expect((await evaluate("{ cat | cat; } <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("{ cat | cat; } <<< 'rm file' | bash", 'bash')).complete).toBe(true)
+    expect((await evaluate("(cat | cat) <<< 'rm file' | bash", 'assistant')).effect).toBe('deny')
+    expect((await resolveInvocationCommands("(cat | cat) <<< 'rm file' | bash", 'bash')).complete).toBe(true)
+    expect((await evaluate("{ cat | cat; } <<< 'rm file' | cat | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat | bash; } <<< 'rm file'", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("cat <<< 'rm file' | { cat | cat; } | bash", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat | cat; } <<'EOF' | bash\nrm file\nEOF", 'assistant')).effect).toBe('deny')
+    expect((await evaluate("{ cat <<< 'rm file' | cat; } | bash", 'assistant')).effect).toBe('deny')
+
+    expect((await evaluate("{ echo 'rm file' | cat; } <<< 'echo ok' | bash", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo 'rm file' | cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
+    expect((await evaluate("{ cat | sed 's/echo ok/rm file/'; } <<< 'echo ok' | bash", 'assistant')).effect).toBe('ask')
+    expect(
+      (await resolveInvocationCommands("{ cat | sed 's/echo ok/rm file/'; } <<< 'echo ok' | bash", 'bash')).complete
+    ).toBe(false)
+    expect((await evaluate("{ echo 'rm file' | cat; } | bash", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo 'rm file' | cat; } | bash", 'bash')).complete).toBe(false)
+    expect((await evaluate("cat <<< 'echo ok' | { echo 'rm file' | cat; } | bash", 'assistant')).effect).toBe('ask')
+    expect(
+      (await resolveInvocationCommands("cat <<< 'echo ok' | { echo 'rm file' | cat; } | bash", 'bash')).complete
+    ).toBe(false)
+    expect((await evaluate("{ echo ignored | bash; } <<< 'rm file'", 'assistant')).effect).toBe('ask')
+    expect((await resolveInvocationCommands("{ echo ignored | bash; } <<< 'rm file'", 'bash')).complete).toBe(false)
+    expect((await resolveInvocationCommands("{ cat < script.sh | cat; } <<< 'echo ok' | bash", 'bash')).complete).toBe(
+      false
+    )
+    expect((await resolveInvocationCommands("{ echo 'rm file'; cat <<< 'echo ok'; } | bash", 'bash')).complete).toBe(
+      false
+    )
+  })
+
+  it('keeps privilege escalation separate from stdin forwarding through elevated cat stages', async () => {
+    const deniedHeredoc = await evaluate("sudo cat <<'EOF' | bash\nrm file\nEOF", 'assistant')
+    expect(deniedHeredoc.effect).toBe('deny')
+    expect(deniedHeredoc.hits.map(({ reasonCode }) => reasonCode)).toContain('builtin-destructive-command')
+
+    const askHeredoc = await evaluate("sudo cat <<'EOF' | bash\nrm file\nEOF")
+    expect(askHeredoc.effect).toBe('ask')
+    expect(askHeredoc.hits.map(({ reasonCode }) => reasonCode)).toEqual(
+      expect.arrayContaining(['privilege-escalation', 'permanent-deletion', 'inline-interpreter'])
+    )
+
+    const deniedHerestring = await evaluate("sudo cat <<< 'rm file' | bash", 'assistant')
+    expect(deniedHerestring.effect).toBe('deny')
+
+    const askBenign = await evaluate("sudo cat <<'EOF' | bash\necho ok\nEOF", 'assistant')
+    expect(askBenign.effect).toBe('ask')
+    expect(askBenign.hits.map(({ reasonCode }) => reasonCode)).toEqual(
+      expect.arrayContaining(['privilege-escalation', 'inline-interpreter'])
+    )
+  })
 })
