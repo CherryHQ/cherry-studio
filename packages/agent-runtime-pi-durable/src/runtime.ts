@@ -168,7 +168,11 @@ export type PiDurableSessionOptions = ConversationCreateOptions
 export interface PiDurableInputDraft extends InputDraft {
   readonly images?: readonly ImageContent[]
 }
+type PiDurableCompact = (
+  instructions?: string
+) => Promise<OperationResult<{ compacted: boolean; summary?: string; firstKeptMessageId?: string }>>
 export interface PiDurableThreadHandle extends ThreadHandle {
+  readonly compact?: PiDurableCompact
   readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
     submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
@@ -206,9 +210,7 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     seedReference(seedId: string, text: string): Promise<SeedReferenceResult>
     /** Admit model-only delta reference text at any point; idempotent per deltaId. */
     syncDelta(deltaId: string, text: string): Promise<void>
-    compact(
-      instructions?: string
-    ): Promise<OperationResult<{ compacted: boolean; summary?: string; firstKeptMessageId?: string }>>
+    compact: PiDurableCompact
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
   }
