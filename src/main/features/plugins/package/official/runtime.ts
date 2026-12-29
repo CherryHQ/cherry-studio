@@ -30,13 +30,8 @@ export function createOfficialClient() {
   return host && new OfficialPluginClient(pinnedCatalogKey(), host)
 }
 
-/** Only trusted bootstrap can approve a reviewed archive for the renderer's Worker environment. */
-export async function prepareOfficialServer(
-  pkg: VerifiedPackage,
-  signal: AbortSignal,
-  generation: number,
-  approval?: { pluginId: string; digest: string }
-) {
+/** The signed approval applies only to the verified archive. */
+export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortSignal, generation: number) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
@@ -52,7 +47,7 @@ export async function prepareOfficialServer(
       pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
   }
   let workers: SurfaceWorkers | undefined
-  if (extension.workers && approval?.pluginId === pluginId && approval.digest === pkg.archive.digest) {
+  if (extension.workers && pkg.approval?.worker) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
     for (const slot of ['summary', 'header'] as const) {
       const worker = extension.workers[slot]

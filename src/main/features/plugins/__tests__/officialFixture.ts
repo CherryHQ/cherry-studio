@@ -4,9 +4,16 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import { type Catalog, type Release, workerEntries } from '../package/official/contracts'
+import { type Catalog, type ExecutionApprovals, type Release, workerEntries } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
-import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
+import {
+  approvalsHeader,
+  approvalsUrl,
+  assetUrl,
+  capabilityDigest,
+  catalogUrl,
+  catalogHeader
+} from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
 export async function officialFixture(entries?: { server: string; worker?: string }, extraId?: string) {
@@ -75,6 +82,12 @@ export async function officialFixture(entries?: { server: string; worker?: strin
       .sign(catalog.privateKey)
     assets.set(catalogUrl, Buffer.from(JSON.stringify(signed)))
   }
+  async function approve(sequence: number, entries: ExecutionApprovals['entries']) {
+    const signed = await new FlattenedSign(Buffer.from(JSON.stringify({ sequence, entries })))
+      .setProtectedHeader(approvalsHeader)
+      .sign(catalog.privateKey)
+    assets.set(approvalsUrl, Buffer.from(JSON.stringify(signed)))
+  }
   await publish(1)
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
     const raw = assets.get(String(url))
@@ -83,6 +96,7 @@ export async function officialFixture(entries?: { server: string; worker?: strin
   })
   return {
     client: (request?: typeof globalThis.fetch) => new OfficialPluginClient(catalog.publicKey, host, request),
+    approve,
     publish,
     releases,
     fetch,

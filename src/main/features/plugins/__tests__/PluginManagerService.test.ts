@@ -34,7 +34,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import type { PrepareOfficialPlugin } from '../package/official/OfficialActivation'
 import { prepareOfficialServer } from '../package/official/runtime'
-import { catalogUrl } from '../package/official/trust'
+import { approvalsUrl, catalogUrl } from '../package/official/trust'
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
 import { officialFixture } from './officialFixture'
@@ -281,11 +281,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
     const target = { pluginId: id, version: '1.1.0' }
     expect(await list()).toEqual([{ ...target, tarballLength: releases[1].tarballLength }])
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
     expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview
     const consent = { previewId, capabilityDigest }
@@ -316,7 +316,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     fetch.mockClear()
     await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
     await manager.setEnabled(id, false)
 
     clock.mockReturnValue(later + 2 * 3600_000)
@@ -328,7 +328,7 @@ describe('PluginManagerService (SQLite integration)', () => {
 
   it('requires both install consent and host approval of these exact Worker bytes on each activation', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id } = await officialFixture({
+    const { client, id, approve, releases } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -342,10 +342,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         } })
       `
     })
-    let approval: { pluginId: string; digest: string } | undefined
-    manager.configureOfficialPlugins(client(), (pkg, signal, generation) =>
-      prepareOfficialServer(pkg, signal, generation, approval)
-    )
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
     await manager.refreshOfficialCatalog()
     const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
     expect(preview.hostAccess).toContain('ui.worker')
@@ -360,13 +357,21 @@ describe('PluginManagerService (SQLite integration)', () => {
         logoDataUrl: expect.stringMatching(/^data:image\/svg\+xml;base64,/)
       }
     })
-    const grant = { pluginId: id, digest: preview.digest }
-    for (approval of [
+    const grant = {
+      pluginId: id,
+      version: preview.version,
+      integrity: releases[0].integrity,
+      worker: true,
+      live: false
+    }
+    for (const approval of [
       undefined,
-      { ...grant, digest: 'b'.repeat(128) },
+      { ...grant, integrity: releases[1].integrity },
       { ...grant, pluginId: 'cherry.other' },
       grant
     ]) {
+      await approve(1, approval ? [approval] : [])
+      await manager.refreshOfficialCatalog()
       const { generation } = await manager.setEnabled(id, true)
       const manifest = await manager.readUiManifest(id)
       expect(manifest).toMatchObject({
