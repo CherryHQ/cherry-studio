@@ -574,9 +574,12 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       id?: string
     ) {
       if (id) grants.delete(id)
-      const mount = hostedApproval(identity?.(ctx.toolName), session, !!ctx.fromSubagent)
+      const target = identity?.(ctx.toolName)
+      const mount = hostedApproval(target, session, !!ctx.fromSubagent)
       const native = await evaluateToolGuards(rules, ctx)
-      if (mount && !mount.valid()) return { effect: 'deny' as const, reason: changed, ruleId: 'mcp' }
+      // Discovery can finish while guards wait. A newly bound name has not passed the caller's mount check.
+      if (!isDeepStrictEqual(target, identity?.(ctx.toolName)) || (mount && !mount.valid()))
+        return { effect: 'deny' as const, reason: changed, ruleId: 'mcp' }
       if (native?.effect === 'deny') return native
       const reviewed = review(ctx.toolName, ctx.input, ctx.permissionMode, ctx.interaction, identity, id)
       if (reviewed?.decision.kind === 'block')

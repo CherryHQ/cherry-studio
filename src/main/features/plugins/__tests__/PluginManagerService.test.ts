@@ -35,13 +35,17 @@ import { pluginStorageService } from '@data/services/PluginStorageService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
+import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
 import { createDurableMcp } from '@main/ai/runtime/piDurable/durableMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
 import { createPiInteractionPorts } from '@main/ai/toolApproval/piToolGate'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { createClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import {
+  type ClaudeAgentToolPolicySnapshot,
+  createClaudeAgentToolPolicySnapshot
+} from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService } from '@main/core/lifecycle'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
@@ -147,6 +151,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
+  const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
   let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
   let volatileCache: Map<string, unknown>
@@ -161,6 +166,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     deniedAccess = {}
     volatileCache = new Map()
     catalogServiceOverride = null
+    getToolPolicySnapshot.mockReset()
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
     broadcastSpy = vi.fn()
@@ -188,6 +194,9 @@ describe('PluginManagerService (SQLite integration)', () => {
           onWindowReleasedToPool: subscribe
         }
       }
+      if (name === 'ClaudeCodeSessionStateService') return { getToolPolicySnapshot }
+      if (name === 'AgentSessionRuntimeService')
+        return { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -1429,29 +1438,42 @@ describe('PluginManagerService (SQLite integration)', () => {
       const toolName = `mcp__${server.id}__get_pull_request`
       expect(snapshot.mcpIdentity(toolName)).toBeUndefined()
       await catalog.refreshTools(server.id)
-      await snapshot.update(agent)
-      expect(snapshot.mcpIdentity(toolName)).toMatchObject({ serverId: server.id, name: 'get_pull_request' })
       const input = { number: 42 }
+      snapshot.setPermissionMode('auto')
+      getToolPolicySnapshot.mockReturnValue(snapshot)
+      const hook = buildClaudeCodeHooks({
+        sessionId: 'one',
+        cwd: tempRoot,
+        agentDataPath: tempRoot,
+        builtinRole: undefined,
+        mountedServers: new Set(),
+        pluginDirectories: new Map(),
+        supportsImages: false,
+        sandboxed: false,
+        gate
+      })!.PreToolUse![0].hooks[0]
       const request = (fromSubagent: boolean) =>
-        gate.guard(
-          [],
+        hook(
           {
-            toolName,
-            input,
-            fromSubagent,
-            permissionMode: 'auto',
-            builtinRole: undefined,
+            hook_event_name: 'PreToolUse',
+            session_id: 'one',
+            transcript_path: '',
             cwd: tempRoot,
-            agentDataPath: tempRoot,
-            pluginDirectories: new Map(),
-            interaction: { currentTurn: 'interactive', userResponse: 'stream' },
-            isDisabled: snapshot.isDisabled
+            tool_name: toolName,
+            tool_input: input,
+            tool_use_id: 'native',
+            ...(fromSubagent && { agent_id: 'child' })
           },
-          snapshot.mcpIdentity,
-          'native'
+          'native',
+          { signal: new AbortController().signal }
         )
       const consume = () => gate.consume(server.id, 'get_pull_request', input, { 'claudecode/toolUseId': 'native' })
-      expect(await request(true)).toMatchObject({ effect: 'deny' })
+      const duringDiscovery = request(true)
+      await snapshot.update(agent)
+      expect(snapshot.mcpIdentity(toolName)).toMatchObject({ serverId: server.id, name: 'get_pull_request' })
+      expect(await duringDiscovery).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+      expect(consume).toThrow()
+      expect(await request(true)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
       expect(consume).toThrow()
       await request(false)
       agentService.updateAgent(a, { mcps: [] })
