@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-scheduled-task-notification-tabs.md
+2026-12-22-scheduled-task-notification-tabs.md: 3b5cec9990c388efaedbb75336caffe4147862b8
+2026-12-22-scheduled-task-notification-tabs.zh.md: 2026b497fa455801d26b698117e615f8c35c7a53
