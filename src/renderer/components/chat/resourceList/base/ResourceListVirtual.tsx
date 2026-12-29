@@ -206,7 +206,11 @@ function buildVirtualGroups<T extends ResourceListItemBase>(
         groups.push({
           group: toSectionVirtualGroup(section.section),
           header: { type: 'section', section: section.section },
-          items: []
+          items: [],
+          footer:
+            showEmptyGroups && view.items.length === 0 && view.groups.length === 0 && !section.collapsed
+              ? { group: section.section, groupCollapsed: false, groupId: section.section.id, kind: 'empty' }
+              : undefined
         })
 
         if (section.collapsed) continue
