@@ -172,6 +172,13 @@ export async function findCommandInShellEnv(
     return absoluteCommand
   }
 
+  // Missing absolute paths must not fall through to the bare-name validation:
+  // it logs a misleading "Invalid command name" warning for a path that does not exist.
+  if (path.isAbsolute(command.trim())) {
+    logger.warn(`Command path does not exist or is not a file: '${command}'`)
+    return null
+  }
+
   // Validate command name to prevent command injection
   if (!VALID_COMMAND_NAME_REGEX.test(command)) {
     logger.warn(

@@ -4,6 +4,7 @@ import fs from 'fs'
 import type * as UtilModule from 'node:util'
 import path from 'path'
 
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import which from 'which'
 
@@ -937,6 +938,23 @@ describe('findCommandInShellEnv', () => {
 
       await expect(findCommandInShellEnv(absolute, {})).resolves.toBeNull()
       expect(commandLookup()).not.toHaveBeenCalled()
+    })
+
+    it('reports a missing absolute path instead of an invalid command name', async () => {
+      const absolute = 'C:\\missing\\uvx.exe'
+      vi.mocked(path.isAbsolute).mockReturnValue(true)
+      vi.mocked(path.resolve).mockReturnValue(absolute)
+      vi.mocked(fs.existsSync).mockReturnValue(false)
+      vi.mocked(fs.statSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error('not found'), { code: 'ENOENT' })
+      })
+      mockMainLoggerService.warn.mockClear()
+
+      await expect(findCommandInShellEnv(absolute, {})).resolves.toBeNull()
+      expect(commandLookup()).not.toHaveBeenCalled()
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        "Command path does not exist or is not a file: 'C:\\missing\\uvx.exe'"
+      )
     })
 
     it('does not claim an inaccessible absolute executable is missing', async () => {
