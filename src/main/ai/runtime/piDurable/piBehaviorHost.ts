@@ -50,13 +50,13 @@ export function createPiBehaviorHost(options: HostOptions): {
           .filter(({ model, provider }) => provider.isEnabled && isPiCompatibleModel(provider, model))
         return candidates.flatMap(({ model, provider }) => {
           const raw = getRawModelId(model)
-          const key =
-            model.id === options.model.id
-              ? rootKey
-              : `${model.providerId}/${formatGatewayModelId(model.providerId, raw)}`
+          const gatewayId = formatGatewayModelId(model.providerId, raw)
+          const key = model.id === options.model.id ? rootKey : `${model.providerId}/${gatewayId}`
           models.set(key, model)
           const match = matchPiSubagentModel(query, {
             key,
+            gatewayId,
+            providerId: model.providerId,
             id: model.id,
             rawId: raw,
             modelName: model.name,

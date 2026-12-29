@@ -142,6 +142,16 @@ describe('Pi behavior host model lookup', () => {
     expect(candidates).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
   })
 
+  it('resolves copied gateway IDs to the original binding keys across providers sharing a model ID', async () => {
+    const { host, configureChild } = await createHost()
+    const matches = await host.models.find('router:sonnet', root)
+    expect(matches).toEqual([{ key: openRouterKey, provider: 'router', model: 'sonnet', exact: true }])
+    expect((await configureChild({ thread: child, modelKey: matches[0].key })).model.id).toBe('router::sonnet')
+    expect(await host.models.find('anthropic:sonnet', root)).toEqual([
+      { key: anthropicKey, provider: 'anthropic', model: 'sonnet', exact: true }
+    ])
+  })
+
   it('leaves duplicate bare names ambiguous for the decision owner', async () => {
     const { host } = await createHost()
     const candidates = await host.models.find('Claude Sonnet 4.5', root)
