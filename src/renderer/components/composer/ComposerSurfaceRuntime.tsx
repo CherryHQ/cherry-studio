@@ -2712,15 +2712,12 @@ export default function ComposerSurfaceRuntime({
           style={isCompact ? compactFrameStyle : frameStyle}>
           <ScrollArea
             type="auto"
-            className={cn(
-              'min-w-0 flex-1 [-webkit-app-region:no-drag]',
-              isCompact && '[&>[data-slot=scroll-area-scrollbar]]:hidden'
-            )}
+            orientation={isCompact ? 'none' : 'vertical'}
+            className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
             style={{
               ...(markdownLivePreview && codeBlockStyle),
               ...(isCompact ? compactEditorContentStyle : editorContentStyle)
             }}
-            viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }}
             contentProps={{ className: 'grid min-h-full min-w-0 grid-cols-[minmax(0,1fr)]' }}>
             <EditorContent
               editor={editor}

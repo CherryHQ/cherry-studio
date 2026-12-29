@@ -139,6 +139,14 @@ re-export chains, imported class maps, unknown function results, or runtime muta
 It cannot decide whether an ancestor's inset is intentional. It reports without an automatic fix:
 class movement can affect nested layouts, virtual lists, and scroll anchoring.
 
+The `no-viewport-overflow-hide` rule prevents desynchronizing Radix custom scrollbars from
+viewport scrollability. It rejects hiding overflow (`overflow-hidden`, `overflow-clip`,
+`overflow-y-hidden`, `overflow-x-hidden`, or equivalent inline styles) on an active scroll axis of
+`ScrollArea`, `SettingsContentColumn`, or virtual list wrappers, and rejects CSS slot overrides
+that hide `[data-slot="scroll-area-scrollbar"]` or hide overflow on `[data-slot="scroll-area-viewport"]`.
+Pass `orientation="none"` (or narrow `orientation` to the active scroll axis) so Radix unmounts
+inactive scrollbars and sets viewport overflow atomically.
+
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
