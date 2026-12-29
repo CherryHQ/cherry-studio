@@ -793,3 +793,193 @@ it('lazily skips hydrating middle turns in long sessions instead of loading ever
   expect(text).toContain('LongSessionAssistant_31_')
   expect(text).not.toContain('LongSessionAssistant_10_')
 })
+
+it('uses the latest standalone compaction checkpoint summary instead of replaying folded pre-compaction turns', async () => {
+  save('assistant', [{ type: 'text', text: 'Pre-compaction early answer' }])
+  save('user', [{ type: 'text', text: 'Pre-compaction turn 2' }])
+  save('assistant', [{ type: 'text', text: 'Pre-compaction detailed tool trace' }])
+  messages.saveMessage({
+    sessionId: 'session',
+    message: {
+      role: 'system',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'data-compaction-anchor',
+            data: {
+              phase: 'agent-session',
+              status: 'done',
+              trigger: 'manual',
+              summary: 'COMPACTED_SUMMARY_V1: user chose mango and fixed payment retries.'
+            }
+          }
+        ]
+      }
+    }
+  })
+  save('user', [{ type: 'text', text: 'Post-compaction follow-up question' }])
+  save('assistant', [{ type: 'text', text: 'Post-compaction follow-up answer' }])
+  const current = save('user', [{ type: 'text', text: 'Next agent turn' }])
+
+  const history = await readSessionHistory('session', current.id)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('[Compacted conversation summary]')
+  expect(text).toContain('COMPACTED_SUMMARY_V1: user chose mango and fixed payment retries.')
+  expect(text).toContain('Post-compaction follow-up question')
+  expect(text).toContain('Post-compaction follow-up answer')
+  expect(text).not.toContain('Remember mango')
+  expect(text).not.toContain('Pre-compaction detailed tool trace')
+})
+
+it('delivers the compaction summary even when switching immediately after standalone compaction with no subsequent turns', async () => {
+  messages.saveMessage({
+    sessionId: 'session',
+    message: {
+      role: 'system',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'data-compaction-anchor',
+            data: {
+              phase: 'agent-session',
+              status: 'done',
+              summary: 'ONLY_SUMMARY_CHECKPOINT: database schema migrated to v4.'
+            }
+          }
+        ]
+      }
+    }
+  })
+  const current = save('user', [{ type: 'text', text: 'Continue on another agent' }])
+
+  const history = await readSessionHistory('session', current.id)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('ONLY_SUMMARY_CHECKPOINT: database schema migrated to v4.')
+  expect(text).not.toContain('Remember mango')
+})
+
+it('preserves the triggering user turn on turn-start auto-compaction and slices mid-turn compaction parts', async () => {
+  save('assistant', [{ type: 'text', text: 'Old turn before auto-compact' }])
+  save('user', [{ type: 'text', text: 'Triggering user question for turn-start compaction' }])
+  save('assistant', [
+    {
+      type: 'data-compaction-anchor',
+      data: {
+        phase: 'agent-session',
+        status: 'done',
+        trigger: 'auto',
+        summary: 'AUTO_COMPACT_SUMMARY: earlier work finished.'
+      }
+    },
+    { type: 'text', text: 'Answer generated right after turn-start auto-compaction' }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Hand off now' }])
+
+  const turnStartHistory = await readSessionHistory('session', current.id)
+  const turnStartText = turnStartHistory?.[0].type === 'text' ? turnStartHistory[0].text : ''
+  expect(turnStartText).toContain('AUTO_COMPACT_SUMMARY: earlier work finished.')
+  expect(turnStartText).toContain('Triggering user question for turn-start compaction')
+  expect(turnStartText).toContain('Answer generated right after turn-start auto-compaction')
+  expect(turnStartText).not.toContain('Old turn before auto-compact')
+  expect(turnStartText.indexOf('AUTO_COMPACT_SUMMARY')).toBeLessThan(
+    turnStartText.indexOf('Triggering user question for turn-start compaction')
+  )
+
+  // Now add a mid-turn compaction (anchor at partIndex > 0): pre-anchor parts must be dropped, post-anchor kept.
+  save('assistant', [
+    { type: 'text', text: 'PRE_ANCHOR_MID_TURN_NOISE' },
+    {
+      type: 'data-compaction-anchor',
+      data: {
+        phase: 'agent-session',
+        status: 'done',
+        trigger: 'auto',
+        summary: 'MID_TURN_COMPACT_SUMMARY: folded pre-anchor tool loop.'
+      }
+    },
+    { type: 'text', text: 'POST_ANCHOR_MID_TURN_ANSWER' }
+  ])
+  const afterMidTurn = save('user', [{ type: 'text', text: 'Hand off after mid-turn compaction' }])
+
+  const midTurnHistory = await readSessionHistory('session', afterMidTurn.id)
+  const midTurnText = midTurnHistory?.[0].type === 'text' ? midTurnHistory[0].text : ''
+  expect(midTurnText).toContain('MID_TURN_COMPACT_SUMMARY: folded pre-anchor tool loop.')
+  expect(midTurnText).toContain('POST_ANCHOR_MID_TURN_ANSWER')
+  expect(midTurnText).not.toContain('PRE_ANCHOR_MID_TURN_NOISE')
+  expect(midTurnText).not.toContain('AUTO_COMPACT_SUMMARY')
+})
+
+it('does not discard earlier history when a compaction anchor lacks a summary or is in-loop / non-done', async () => {
+  save('assistant', [{ type: 'text', text: 'Essential earlier context' }])
+  save('assistant', [
+    {
+      type: 'data-compaction-anchor',
+      data: { phase: 'agent-session', status: 'done' }
+    },
+    {
+      type: 'data-compaction-anchor',
+      data: { phase: 'in-loop', status: 'done', summary: 'IN_LOOP_SHOULD_NOT_FOLD' }
+    },
+    {
+      type: 'data-compaction-anchor',
+      data: { phase: 'agent-session', status: 'compacting', summary: 'PENDING_SHOULD_NOT_FOLD' }
+    },
+    { type: 'text', text: 'Later answer' }
+  ])
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+
+  const history = await readSessionHistory('session', current.id)
+  const text = history?.[0].type === 'text' ? history[0].text : ''
+  expect(text).toContain('Remember mango')
+  expect(text).toContain('Essential earlier context')
+  expect(text).toContain('Later answer')
+  expect(text).not.toContain('IN_LOOP_SHOULD_NOT_FOLD')
+  expect(text).not.toContain('PENDING_SHOULD_NOT_FOLD')
+})
+
+it('respects data-clear over prior compactions and folds delta slices that contain a compaction checkpoint', async () => {
+  const anchor = save('assistant', [{ type: 'text', text: 'Native turn before switch' }])
+  save('user', [{ type: 'text', text: 'Other agent early turn 1' }])
+  save('assistant', [{ type: 'text', text: 'Other agent verbose work' }])
+  messages.saveMessage({
+    sessionId: 'session',
+    message: {
+      role: 'system',
+      status: 'success',
+      data: {
+        parts: [
+          {
+            type: 'data-compaction-anchor',
+            data: {
+              phase: 'agent-session',
+              status: 'done',
+              summary: 'DELTA_COMPACT_SUMMARY: other agent completed auth refactor.'
+            }
+          }
+        ]
+      }
+    }
+  })
+  save('user', [{ type: 'text', text: 'Other agent post-compact check' }])
+  const back = save('user', [{ type: 'text', text: 'Back to original agent' }])
+
+  const delta = await readSessionHistory('session', back.id, undefined, false, { afterMessageId: anchor.id })
+  const deltaText = delta?.[0].type === 'text' ? delta[0].text : ''
+  expect(deltaText).toContain('DELTA_COMPACT_SUMMARY: other agent completed auth refactor.')
+  expect(deltaText).toContain('Other agent post-compact check')
+  expect(deltaText).not.toContain('Other agent verbose work')
+
+  // A subsequent /clear invalidates earlier compaction checkpoints.
+  messages.saveMessage({
+    sessionId: 'session',
+    message: { role: 'system', status: 'success', data: { parts: [{ type: 'data-clear', data: {} }] } }
+  })
+  save('user', [{ type: 'text', text: 'Brand new topic after clear' }])
+  const afterClear = save('user', [{ type: 'text', text: 'Next turn' }])
+  const postClear = await readSessionHistory('session', afterClear.id)
+  const postClearText = postClear?.[0].type === 'text' ? postClear[0].text : ''
+  expect(postClearText).toContain('Brand new topic after clear')
+  expect(postClearText).not.toContain('DELTA_COMPACT_SUMMARY')
+})

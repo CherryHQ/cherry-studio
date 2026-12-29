@@ -1857,4 +1857,111 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
       notes: 'Zero repair churn; sustained >90% prefix KV cache across all follow-up turns'
     })
   })
+
+  // =========================================================================
+  // TC-13: Compaction checkpoint handoff — reuses compaction summary instead of replaying 35 folded turns
+  // =========================================================================
+  it('TC-13: Compaction checkpoint with summary folds 35 pre-compaction turns into summary + 5 post-compaction turns on 32K Pi', async () => {
+    seedAgent('pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Pi Compact CP')
+    seedSession('s-tc13', 'pi-compact-cp')
+
+    // Seed 35 pre-compaction turns with deferred tool outputs
+    for (let i = 0; i < 35; i += 1) {
+      messages.saveMessage({
+        sessionId: 's-tc13',
+        message: {
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `PRE_COMPACT_USER_${i}: ${'历史排查日志 '.repeat(35)}` }] }
+        }
+      })
+      const reply = messages.saveMessage({
+        sessionId: 's-tc13',
+        message: {
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `PRE_COMPACT_REPLY_${i}` }] }
+        }
+      })
+      dbh.db
+        .insert(agentSessionToolOutputTable)
+        .values({
+          sessionId: 's-tc13',
+          messageId: reply.id,
+          toolCallId: `pre-compact-tool-${i}`,
+          partId: `pre-p-${i}`,
+          output: `PRE_COMPACT_DEFERRED_${i}_` + 'x'.repeat(2_000)
+        })
+        .run()
+    }
+
+    // Completed compaction anchor with authoritative summary
+    messages.saveMessage({
+      sessionId: 's-tc13',
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'auto',
+                summary:
+                  'COMPACTION_CHECKPOINT_SUMMARY: Completed root-cause analysis of payment deadlock; fixed lock ordering in SettlementRepo.ts and added regression tests.'
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // 5 concise post-compaction turns
+    for (let i = 0; i < 5; i += 1) {
+      messages.saveMessage({
+        sessionId: 's-tc13',
+        message: {
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `POST_COMPACT_USER_${i}` }] }
+        }
+      })
+      messages.saveMessage({
+        sessionId: 's-tc13',
+        message: {
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `POST_COMPACT_REPLY_${i}` }] }
+        }
+      })
+    }
+
+    await runRealTurn('s-tc13', 'pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Draft release notes')
+    await runRealTurn('s-tc13', 'pi-compact-cp', 'pi-durable', 'p-chat-32k::deepseek-audit-32k', 'Add rollback notes')
+
+    const req1 = generationSamples[0]
+    const req2 = generationSamples[1]
+    expect(req1.canonicalPrompt).toContain('[Compacted conversation summary]')
+    expect(req1.canonicalPrompt).toContain('COMPACTION_CHECKPOINT_SUMMARY')
+    expect(req1.canonicalPrompt).toContain('POST_COMPACT_REPLY_4')
+    expect(req1.canonicalPrompt).not.toContain('PRE_COMPACT_USER_')
+    expect(req1.canonicalPrompt).not.toContain('PRE_COMPACT_DEFERRED_')
+    expect(req1.inputTokens).toBeLessThan(10_000) // much smaller than 15K trimmed raw history!
+    expect(req2.prefixHitRate!).toBeGreaterThan(0.95)
+
+    auditRows.push({
+      id: 'TC-13',
+      scenario: '35 pre-compact + checkpoint + 5 post -> M3 32K',
+      handoffMode: 'full (compaction CP)',
+      window: '32K',
+      remoteCounts: remoteCountSamples.length,
+      inputTokens: `${req1.inputTokens}→${req2.inputTokens}`,
+      windowPct: `${((req1.inputTokens / 32_000) * 100).toFixed(1)}%`,
+      wireKB: `${(req1.wireBytes / 1024).toFixed(1)}KB`,
+      kvHitRates: `t2:${fmtPct(req2.prefixHitRate)}`,
+      notes: 'Folded 35 pre-compact turns into summary; 0 pre-compact leak; tiny 24% window usage'
+    })
+  })
 })

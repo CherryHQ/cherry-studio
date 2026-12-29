@@ -158,6 +158,54 @@ function makeSerializedEntry(
 
 type StoredPathRow = ReturnType<typeof readStoredAgentSessionPath>[number]
 
+const COMPACTION_SUMMARY_PREFIX = '[Compacted conversation summary]\n'
+
+interface CompactionCheckpoint {
+  readonly rowIndex: number
+  readonly partIndex: number
+  readonly summary: string
+  readonly row: StoredPathRow
+}
+
+function isCompactionCheckpointPart(
+  part: CherryMessagePart
+): part is Extract<CherryMessagePart, { type: 'data-compaction-anchor' }> {
+  return (
+    part.type === 'data-compaction-anchor' &&
+    part.data.status === 'done' &&
+    part.data.phase !== 'in-loop' &&
+    typeof part.data.summary === 'string' &&
+    part.data.summary.trim().length > 0
+  )
+}
+
+function isCompactCommandRow(row: StoredPathRow): boolean {
+  if (row.role !== 'user') return false
+  const text = (row.data.parts ?? [])
+    .filter((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n')
+    .trim()
+  return /^\/compact(?:\s|$)/.test(text)
+}
+
+function findLatestCompactionCheckpoint(rows: readonly StoredPathRow[]): CompactionCheckpoint | undefined {
+  for (let rowIndex = rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
+    const row = rows[rowIndex]
+    if (row.role === 'system' && row.status !== 'success') continue
+    if (row.role === 'assistant' && !isReferenceHistoryRow(row)) continue
+    if (row.role !== 'system' && row.role !== 'assistant') continue
+    const parts = row.data.parts ?? []
+    for (let partIndex = parts.length - 1; partIndex >= 0; partIndex -= 1) {
+      const part = parts[partIndex]
+      if (isCompactionCheckpointPart(part)) {
+        return { rowIndex, partIndex, summary: part.data.summary!.trim(), row }
+      }
+    }
+  }
+  return undefined
+}
+
 function isCandidateHistoryRow(row: StoredPathRow): boolean {
   if (row.role === 'user' || row.role === 'assistant') return isReferenceHistoryRow(row)
   if (row.role === 'system' && row.provenance) {
@@ -357,7 +405,7 @@ function fitEntriesToBudget(
   footer: string,
   tokenBudget: number,
   countTokens: (value: string) => number,
-  preserveFirstUser: boolean,
+  preserveHead: boolean,
   hasUnloadedMiddle: boolean
 ): { text: string; trimmed: boolean } {
   const fullAttachments = entries.flatMap((entry) => entry.attachments)
@@ -377,18 +425,21 @@ function fitEntriesToBudget(
   const baseOverhead = countTokens([header, BUDGET_OMITTED_MARKER, footer].join('\n')) + 4
   let remaining = Math.max(0, tokenBudget - baseOverhead)
 
-  const firstUserIdx = preserveFirstUser ? entries.findIndex((entry) => entry.role === 'user') : -1
+  const hasCompactedHead = entries[0]?.role === 'system' && entries[0]?.status === 'compacted'
+  const headIdx = preserveHead ? (hasCompactedHead ? 0 : entries.findIndex((entry) => entry.role === 'user')) : -1
   let headEntry: SerializedHistoryEntry | undefined
   let tailStartBoundary = 0
-  if (firstUserIdx >= 0 && remaining > 0) {
-    const headCap = entries.length === 1 ? remaining : Math.min(remaining, Math.max(128, Math.floor(remaining * 0.25)))
-    const fittedHead = fitSingleEntryToBudget(entries[firstUserIdx], headCap, countTokens)
+  if (headIdx >= 0 && remaining > 0) {
+    const headRatio = hasCompactedHead ? 0.4 : 0.25
+    const headCap =
+      entries.length === 1 ? remaining : Math.min(remaining, Math.max(128, Math.floor(remaining * headRatio)))
+    const fittedHead = fitSingleEntryToBudget(entries[headIdx], headCap, countTokens)
     if (fittedHead) {
       const headCost = countTokens(fittedHead.line) + 1
       if (headCost <= remaining) {
         headEntry = fittedHead
         remaining -= headCost
-        tailStartBoundary = firstUserIdx + 1
+        tailStartBoundary = headIdx + 1
       }
     }
   }
@@ -554,14 +605,49 @@ export async function readSessionHistory(
   const prefix = path.slice(boundary + 1, sliceEnd).filter((row, index) => {
     if (row.role === 'user') locallyHandled = row.data.locallyHandled === true
     if (isDelta && boundary + 1 + index <= afterIndex) return false
+    if (row.role === 'system' && row.data.parts?.some(isCompactionCheckpointPart)) return true
     return !locallyHandled
   })
   if (!isDelta && prefix.some((row) => Boolean(row.contextId || row.inputContextId)) && !hasPendingHandoff) {
     return
   }
 
-  const candidates = prefix.filter(isCandidateHistoryRow)
-  if (!candidates.length) return
+  const checkpoint = findLatestCompactionCheckpoint(prefix)
+  let checkpointEntry: SerializedHistoryEntry | undefined
+  let candidates: StoredPathRow[]
+  if (checkpoint) {
+    checkpointEntry = makeSerializedEntry(
+      'system',
+      'compacted',
+      [{ type: 'text', text: `${COMPACTION_SUMMARY_PREFIX}${checkpoint.summary}` }],
+      []
+    )
+    const postRows: StoredPathRow[] = []
+    // Turn-start auto-compaction runs before admitting the triggering user turn, so keep that user row.
+    if (checkpoint.row.role === 'assistant' && checkpoint.partIndex === 0 && checkpoint.rowIndex > 0) {
+      const prevRow = prefix[checkpoint.rowIndex - 1]
+      if (prevRow.role === 'user' && isCandidateHistoryRow(prevRow) && !isCompactCommandRow(prevRow)) {
+        postRows.push(prevRow)
+      }
+    }
+    if (checkpoint.row.role === 'assistant') {
+      const remainingParts = (checkpoint.row.data.parts ?? []).slice(checkpoint.partIndex + 1)
+      if (remainingParts.length > 0) {
+        postRows.push({
+          ...checkpoint.row,
+          ...(checkpoint.row.partIds ? { partIds: checkpoint.row.partIds.slice(checkpoint.partIndex + 1) } : {}),
+          data: { ...checkpoint.row.data, parts: remainingParts }
+        })
+      }
+    }
+    for (const row of prefix.slice(checkpoint.rowIndex + 1)) {
+      if (isCandidateHistoryRow(row)) postRows.push(row)
+    }
+    candidates = postRows
+  } else {
+    candidates = prefix.filter(isCandidateHistoryRow)
+  }
+  if (!checkpointEntry && !candidates.length) return
 
   const tokenBudget = resolveHandoffTokenBudget(isDelta, options)
   if (tokenBudget <= 0) return
@@ -572,13 +658,11 @@ export async function readSessionHistory(
     remoteCountTokens: options?.remoteCountTokens
   })
 
-  const { entries, hasUnloadedMiddle } = hydrateAndSerializeCandidates(
-    db,
-    candidates,
-    tokenBudget,
-    counter.localCount,
-    !isDelta
-  )
+  const hydrated = candidates.length
+    ? hydrateAndSerializeCandidates(db, candidates, tokenBudget, counter.localCount, !isDelta && !checkpointEntry)
+    : { entries: [] as SerializedHistoryEntry[], hasUnloadedMiddle: false }
+  const entries = checkpointEntry ? [checkpointEntry, ...hydrated.entries] : hydrated.entries
+  const hasUnloadedMiddle = hydrated.hasUnloadedMiddle
   if (!entries.length) return
 
   const header = isDelta ? DELTA_HISTORY_HEADER : FULL_HISTORY_HEADER
@@ -586,7 +670,16 @@ export async function readSessionHistory(
     ? 'End of conversation updates. Continue with the new user message below.'
     : 'End of previous conversation. Continue with the new user message below.'
 
-  let fitted = fitEntriesToBudget(entries, header, footer, tokenBudget, counter.localCount, !isDelta, hasUnloadedMiddle)
+  const preserveHead = !isDelta || Boolean(checkpointEntry)
+  let fitted = fitEntriesToBudget(
+    entries,
+    header,
+    footer,
+    tokenBudget,
+    counter.localCount,
+    preserveHead,
+    hasUnloadedMiddle
+  )
   const localTokens = counter.localCount(fitted.text)
 
   if (counter.remoteCount && (fitted.trimmed || localTokens > Math.floor(tokenBudget * 0.5))) {
@@ -600,7 +693,7 @@ export async function readSessionHistory(
           footer,
           tokenBudget,
           (text) => Math.ceil(counter.localCount(text) * scale),
-          !isDelta,
+          preserveHead,
           hasUnloadedMiddle
         )
       }
@@ -611,7 +704,7 @@ export async function readSessionHistory(
         footer,
         tokenBudget,
         (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
-        !isDelta,
+        preserveHead,
         hasUnloadedMiddle
       )
     }
@@ -626,7 +719,7 @@ export async function readSessionHistory(
       footer,
       tokenBudget,
       (text) => Math.ceil(counter.localCount(text) * counter.fallbackScale),
-      !isDelta,
+      preserveHead,
       hasUnloadedMiddle
     )
   }
