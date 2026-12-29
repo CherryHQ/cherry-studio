@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url'
 
-import type { McpServer, Server } from '@modelcontextprotocol/server'
+import { type McpServer, Server } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
@@ -30,9 +30,10 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { isBrowserMcpServer, isHostedMcpServer } from '@shared/utils/mcp'
 
 import { createMcpBridgeServer } from './createMcpBridgeServer'
+import { bindHostedMount } from './hostedMount'
 import { LOCAL_AGENT_AUTOMATION_SERVER_NAME } from './localAgentBrowserBridge'
 import type { LocalAgentMcpServerLease } from './LocalAgentMcpBridgeService'
 import { createExtensionsServer } from './servers/extensionsServer'
@@ -346,13 +347,23 @@ export async function acquireLocalAgentCapabilityLeases({
         resolvePolicyTool: (toolName) => resolveCatalogTools().get(toolName) ?? { name: toolName }
       }
       try {
+        const hosted = isHostedMcpServer(snapshot)
+        const mount = hosted ? bindHostedMount(snapshot, sessionId, agentId) : undefined
+        if (hosted && (!mount || mount.scope.workspacePath !== workingDirectory)) continue
         const lease = await bridge.issueServerLease({
           name: wireServerName,
           createServer: () => {
+            // Stateless requests rebuild the server. An expired mount can only advertise an empty tool list.
+            if (mount && !mount.live()) {
+              const expired = new Server({ name: wireServerName, version: '1' }, { capabilities: { tools: {} } })
+              expired.setRequestHandler('tools/list', async () => ({ tools: [] }))
+              return expired
+            }
             const server = createMcpBridgeServer(snapshot.id, snapshot, {
               // Stateless HTTP leases cannot deliver server->client list_changed notifications.
               listChanged: false,
               audience: 'model',
+              mount,
               interactionContext
             })
             server.use('tools/list', async (request, ctx, next) => {

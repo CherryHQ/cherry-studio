@@ -23,6 +23,13 @@ const codexRuntime = {
 } satisfies LocalAgentRuntime
 
 const agentOf = (type: AgentType, builtinRole?: BuiltinAgentRole) => ({
+  id: 'agent',
+  name: 'Test agent',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  orderKey: 'a0',
+  model: null,
+  modelName: null,
   type,
   configuration: builtinRole ? { builtin_role: builtinRole } : {},
   localRuntime: type === 'local' ? codexRuntime : undefined
