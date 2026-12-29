@@ -3781,6 +3781,157 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
     })
 
+    it('folds a pure-reasoning group closed before turn end when live grouping splits it apart', () => {
+      const parts = [
+        { type: 'reasoning', text: 'First thought', state: 'done' },
+        { type: 'text', text: 'Moving on.' },
+        { type: 'reasoning', text: 'Second thought', state: 'done' },
+        { type: 'text', text: 'done' }
+      ] as unknown as CherryMessagePart[]
+      // Agent sessions keep intermediate text inline only while live, so the
+      // two thoughts mount in separate live groups but one settled group.
+      const config = {
+        ...defaultMessageRenderConfig,
+        expandToolSteps: false,
+        thoughtAutoCollapse: true,
+        keepLiveIntermediateAssistantText: true,
+        keepIntermediateAssistantText: false
+      }
+      const activeMessage = msg({ status: 'pending', isBeforeLatestRunInput: true })
+      const finishedMessage = msg({ isBeforeLatestRunInput: true })
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={parts}>
+          {renderPartsTree(parts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const liveTriggers = screen.getAllByTestId('completed-process-trigger')
+      expect(liveTriggers).toHaveLength(2)
+      const secondTrigger = liveTriggers[1]
+      fireEvent.click(secondTrigger)
+      expect(secondTrigger).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(screen.getByTestId('mock-thinking-block'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
+
+      // Closing the live group unmounts its thought; the settled group has a
+      // different key, so the fold must reach the live outer choice.
+      fireEvent.click(secondTrigger)
+      expect(secondTrigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={parts}>
+          {renderPartsTree(parts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const settledTrigger = screen.getByTestId('completed-process-trigger')
+      expect(settledTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(settledTrigger)
+      for (const block of screen.getAllByTestId('mock-thinking-block')) {
+        expect(block).toHaveAttribute('aria-expanded', 'false')
+      }
+    })
+
+    it('folds only inner reasoning of a mixed group closed before turn end when live grouping splits it apart', () => {
+      const parts = [
+        { type: 'reasoning', text: 'First thought', state: 'done' },
+        toolPart('read-1', 'output-available', 'Read'),
+        { type: 'text', text: 'Moving on.' },
+        { type: 'reasoning', text: 'Second thought', state: 'done' },
+        toolPart('read-2', 'output-available', 'Read'),
+        { type: 'text', text: 'done' }
+      ] as unknown as CherryMessagePart[]
+      const config = {
+        ...defaultMessageRenderConfig,
+        expandToolSteps: false,
+        thoughtAutoCollapse: true,
+        keepLiveIntermediateAssistantText: true,
+        keepIntermediateAssistantText: false
+      }
+      const activeMessage = msg({ status: 'pending', isBeforeLatestRunInput: true })
+      const finishedMessage = msg({ isBeforeLatestRunInput: true })
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={parts}>
+          {renderPartsTree(parts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const liveTriggers = screen.getAllByTestId('completed-process-trigger')
+      expect(liveTriggers).toHaveLength(2)
+      const secondTrigger = liveTriggers[1]
+      fireEvent.click(secondTrigger)
+      expect(secondTrigger).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(screen.getByTestId('mock-thinking-block'))
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
+
+      fireEvent.click(secondTrigger)
+      expect(secondTrigger).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('mock-thinking-block')).toBeNull()
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={parts}>
+          {renderPartsTree(parts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const settledTrigger = screen.getByTestId('completed-process-trigger')
+      expect(settledTrigger).toHaveAttribute('aria-expanded', 'false')
+      // Reopening shows both tool steps again, with only reasoning folded.
+      fireEvent.click(settledTrigger)
+      expect(screen.getAllByTestId('mock-message-tools')).toHaveLength(2)
+      for (const block of screen.getAllByTestId('mock-thinking-block')) {
+        expect(block).toHaveAttribute('aria-expanded', 'false')
+      }
+    })
+
+    it('collapses a pure-reasoning thought opened from the live preview when the turn finishes', () => {
+      const liveParts = [
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
+        { type: 'text', text: 'Answer streaming', state: 'streaming' }
+      ] as unknown as CherryMessagePart[]
+      const settledParts = [
+        { type: 'reasoning', text: 'Deep thought', state: 'done' },
+        { type: 'text', text: 'Answer streaming' }
+      ] as unknown as CherryMessagePart[]
+      const config = { ...defaultMessageRenderConfig, expandToolSteps: false, thoughtAutoCollapse: true }
+      const activeMessage = msg({ status: 'pending' })
+      const finishedMessage = msg()
+
+      activateTurn('streaming')
+      const { rerender } = render(
+        <MessagePartsScopeProvider messageId={activeMessage.id} parts={liveParts}>
+          {renderPartsTree(liveParts, activeMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      // The finished thought shows in the collapsed live group's preview row.
+      // Opening it records no outer choice; the group opens through the
+      // descendant rule in useMessageDisclosureState.
+      const previewThought = within(screen.getByTestId('live-process-latest-row')).getByTestId('mock-thinking-block')
+      fireEvent.click(previewThought)
+      expect(screen.getByTestId('live-tool-group-header')).toHaveAttribute('aria-expanded', 'true')
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'true')
+
+      finishTurn('done')
+      rerender(
+        <MessagePartsScopeProvider messageId={finishedMessage.id} parts={settledParts}>
+          {renderPartsTree(settledParts, finishedMessage, {}, config)}
+        </MessagePartsScopeProvider>
+      )
+
+      const settledTrigger = screen.getByTestId('completed-process-trigger')
+      expect(settledTrigger).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(settledTrigger)
+      expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('aria-expanded', 'false')
+    })
+
     it('keeps a manually opened mixed intent-bearing group open at turn end but folds its inner reasoning', () => {
       const withIntent = (id: string) => ({ ...toolPart(id), input: { path: `${id}.txt`, intent: `check ${id}` } })
       const parts = [
