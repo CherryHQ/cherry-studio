@@ -2781,4 +2781,55 @@ describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', (
       fs.rmSync(oauthDir, { recursive: true, force: true })
     }
   })
+
+  it('retains the pending scope challenge when step-up authorization fails to satisfy requiredScope', async () => {
+    const service = new McpRuntimeService()
+    const resourceMetadataUrl = new URL('https://mcp.example.com/.well-known/oauth-protected-resource')
+    const initialChallenge = new InsufficientScopeError({
+      requiredScope: 'write',
+      resourceMetadataUrl
+    })
+    const unmetChallenge = new InsufficientScopeError({
+      requiredScope: 'write',
+      resourceMetadataUrl,
+      errorDescription: 'AS only granted read'
+    })
+    const initialConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(initialChallenge),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const upgradedConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] }),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(initialConnection).mockResolvedValue(upgradedConnection)
+    connectionFactoryMocks.authorizeExternalScope.mockRejectedValueOnce(unmetChallenge).mockResolvedValueOnce(undefined)
+
+    await expect(service.callTool({ serverId: oauthServer.id, name: 'write_tool', args: {} })).rejects.toBe(
+      initialChallenge
+    )
+
+    // First authorizeServer receives an unmet scope escalation and must retain the pending challenge.
+    await expect(service.authorizeServer(oauthServer.id, 'window-1')).rejects.toBe(unmetChallenge)
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${oauthServer.id}`)
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+
+    // A subsequent retry still runs authorizeExternalMcpScope with the retained requiredScope.
+    await expect(service.authorizeServer(oauthServer.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(2)
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requiredScope: 'write',
+        resourceMetadataUrl
+      })
+    )
+    expect(status()).toMatchObject({ state: 'connected' })
+  })
 })

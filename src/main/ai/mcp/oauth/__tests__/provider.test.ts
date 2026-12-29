@@ -927,6 +927,56 @@ describe('McpOAuthClientProvider pre-configured OAuth & manual fallback', () => 
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
+  it('follows authServerMetadataUrl redirects with redirect: manual and rejects non-HTTPS redirect targets', async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = []
+    const httpsRedirectFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect)
+      const url = input.toString()
+      if (url === 'https://mcp.example.com/custom-as-metadata') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://auth.example.com/.well-known/oauth-authorization-server' }
+        })
+      }
+      if (url === 'https://auth.example.com/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          response_types_supported: ['code']
+        })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'meta-redirect-https',
+      configDir,
+      authServerMetadataUrl: 'https://mcp.example.com/custom-as-metadata',
+      fetchFn: httpsRedirectFetch
+    })
+
+    const state = await provider.discoveryState()
+    expect(state?.authorizationServerUrl).toBe('https://auth.example.com')
+    expect(seenRedirects).toEqual(['manual', 'manual'])
+
+    const downgradeFetch = vi.fn(async () => {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://insecure.example.com/.well-known/oauth-authorization-server' }
+      })
+    })
+    const downgradeProvider = new McpOAuthClientProvider({
+      serverUrlHash: 'meta-redirect-downgrade',
+      configDir,
+      authServerMetadataUrl: 'https://mcp.example.com/custom-as-metadata',
+      fetchFn: downgradeFetch
+    })
+
+    await expect(downgradeProvider.discoveryState()).rejects.toThrow(/HTTPS/i)
+    expect(downgradeFetch).toHaveBeenCalledTimes(1)
+  })
+
   it('reports authorizationUrl when open succeeds or fails while onAuthorizationUrl is registered', async () => {
     const provider = new McpOAuthClientProvider({ serverUrlHash: 'manual-fallback', configDir })
     provider.prepareAuthorization = async () => undefined

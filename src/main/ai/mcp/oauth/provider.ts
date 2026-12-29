@@ -39,6 +39,8 @@ export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL = 'https://cherryai.com/oauth
 export const MCP_OAUTH_CLIENT_METADATA_URL_ENV = 'CHERRY_MCP_OAUTH_CLIENT_METADATA_URL'
 
 const DISABLED_ENV_VALUES = new Set(['off', 'none', 'false'])
+const MAX_METADATA_REDIRECTS = 10
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 function resolveClientMetadataUrl(configuredUrl: string | null | undefined, redirectUrl: string): string | undefined {
   if (configuredUrl === null) return undefined
@@ -255,9 +257,31 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     if (!this.config.authServerMetadataUrl) return undefined
     if (flow?.discovery) return flow.discovery
 
-    const response = await this.fetchFn(this.config.authServerMetadataUrl, {
-      headers: { Accept: 'application/json' }
-    })
+    // Follow metadata redirects hop-by-hop with redirect: 'manual' so every hop enforces HTTPS
+    // and re-runs fetchFn's same-origin header scoping.
+    let currentUrl = this.config.authServerMetadataUrl
+    let response: Response
+    for (let hop = 0; ; hop++) {
+      response = await this.fetchFn(currentUrl, {
+        headers: { Accept: 'application/json' },
+        redirect: 'manual'
+      })
+      const location = response.headers.get('location')
+      if (!REDIRECT_STATUSES.has(response.status) || !location) {
+        break
+      }
+      await response.body?.cancel().catch(() => undefined)
+      if (hop >= MAX_METADATA_REDIRECTS) {
+        throw new Error(
+          `Too many redirects loading OAuth authorization server metadata from ${this.config.authServerMetadataUrl}`
+        )
+      }
+      const nextUrl = new URL(location, currentUrl)
+      if (nextUrl.protocol !== 'https:') {
+        throw new Error(`OAuth authServerMetadataUrl redirect must use HTTPS, got: ${nextUrl.toString()}`)
+      }
+      currentUrl = nextUrl.toString()
+    }
     if (!response.ok) {
       await response.text?.().catch(() => undefined)
       throw new Error(

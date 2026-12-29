@@ -3,7 +3,13 @@ import { createServer, type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
-import { SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client'
+import {
+  InsufficientScopeError,
+  SdkError,
+  SdkErrorCode,
+  SdkHttpError,
+  UnauthorizedError
+} from '@modelcontextprotocol/client'
 import { createMcpHandler, Server } from '@modelcontextprotocol/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1774,8 +1780,10 @@ describe('ExternalMcpConnection per-server OAuth enhancements', () => {
       const handler = createLegacyHandler()
       const seenHeaders: Array<{ url: string; proxyHeader: string | null }> = []
 
+      let lastRequestedScope: string | null = null
       openMock.mockImplementation(async (rawUrl: string) => {
         const authUrl = new URL(rawUrl)
+        lastRequestedScope = authUrl.searchParams.get('scope')
         const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
         cb.searchParams.set('code', 'proxy-code')
         cb.searchParams.set('state', authUrl.searchParams.get('state')!)
@@ -1809,7 +1817,11 @@ describe('ExternalMcpConnection per-server OAuth enhancements', () => {
           })
         }
         if (req.url === `${asOrigin}/token`) {
-          return Response.json({ access_token: 'proxy-token', token_type: 'Bearer', scope: 'read' })
+          return Response.json({
+            access_token: 'proxy-token',
+            token_type: 'Bearer',
+            scope: lastRequestedScope ?? 'read'
+          })
         }
         if (req.url === mcpUrl) {
           if (req.headers.get('authorization') !== 'Bearer proxy-token') {
@@ -1911,7 +1923,7 @@ describe('ExternalMcpConnection per-server OAuth enhancements', () => {
           })
         }
         if (req.url === `${asOrigin}/token`) {
-          return Response.json({ access_token: 'redirect-tok', token_type: 'Bearer', scope: 'read' })
+          return Response.json({ access_token: 'redirect-tok', token_type: 'Bearer', scope: 'read write' })
         }
         throw new Error(`Unexpected URL: ${req.url}`)
       })
@@ -1944,6 +1956,73 @@ describe('ExternalMcpConnection per-server OAuth enhancements', () => {
       expect(seenHops.find((h) => h.url === `${asOrigin}/oauth-metadata`)?.proxyHeader).toBeNull()
 
       // Escalation preserves requiredScope ('write') alongside configured scopes ('read').
+      expect(seenAuthorizeScopes[0]?.split(' ').sort()).toEqual(['read', 'write'])
+    })
+  })
+
+  it('rejects scope escalation with InsufficientScopeError when the AS does not grant requiredScope', async () => {
+    await withTempOAuthDir(async () => {
+      const mcpUrl = 'https://mcp-downscope.test/mcp'
+      const asOrigin = 'https://downscope-as.test'
+      const seenAuthorizeScopes: Array<string | null> = []
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        seenAuthorizeScopes.push(authUrl.searchParams.get('scope'))
+        const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
+        cb.searchParams.set('code', 'downscope-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        await fetch(cb)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        if (req.url === 'https://mcp-downscope.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({ resource: mcpUrl, authorization_servers: [asOrigin] })
+        }
+        if (req.url === `${asOrigin}/.well-known/oauth-authorization-server`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256'],
+            authorization_response_iss_parameter_supported: true
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'downscope-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          // AS ignores 'write' and returns only 'read'.
+          return Response.json({ access_token: 'read-only-tok', token_type: 'Bearer', scope: 'read' })
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      const server: McpServer = {
+        id: 'downscope-srv',
+        name: 'Downscope Server',
+        type: 'streamableHttp',
+        baseUrl: mcpUrl,
+        oauth: { scopes: 'read' },
+        isActive: true
+      }
+
+      await expect(
+        authorizeExternalMcpScope({
+          server,
+          requiredScope: 'write'
+        })
+      ).rejects.toBeInstanceOf(InsufficientScopeError)
+
       expect(seenAuthorizeScopes[0]?.split(' ').sort()).toEqual(['read', 'write'])
     })
   })

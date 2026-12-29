@@ -10,6 +10,7 @@ import {
   computeScopeUnion,
   discoverOAuthServerInfo,
   extractWWWAuthenticateParams,
+  InsufficientScopeError,
   isStrictScopeSuperset,
   OAuthError,
   SdkError,
@@ -202,10 +203,14 @@ function createOAuthFetch(
     const baseHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
 
     try {
-      if (!hasOriginScopedHeaders || init?.redirect === 'manual' || init?.redirect === 'error') {
+      if (!hasOriginScopedHeaders) {
+        return await net.fetch(input instanceof Request ? input : initialUrl, init)
+      }
+      if (init?.redirect === 'manual' || init?.redirect === 'error') {
         const headers = applySameOriginHeaders(initialUrl, baseHeaders)
-        const requestInit = hasOriginScopedHeaders ? { ...init, headers } : init
-        return await net.fetch(initialUrl, requestInit)
+        return input instanceof Request
+          ? await net.fetch(new Request(input, { ...init, headers }))
+          : await net.fetch(initialUrl, { ...init, headers })
       }
 
       // Follow redirects manually when origin-scoped headers apply so a 3xx jump cannot leak them cross-origin.
@@ -499,9 +504,17 @@ export async function authorizeExternalMcpScope({
         challenge: { resourceMetadataUrl, scope }
       })
     })
+    const grantedScope = (await authProvider.tokens())?.scope
+    if (requiredScope && grantedScope && isStrictScopeSuperset(requiredScope, grantedScope)) {
+      throw new InsufficientScopeError({
+        requiredScope,
+        resourceMetadataUrl,
+        errorDescription: `OAuth server granted scope "${grantedScope}", which does not satisfy required scope "${requiredScope}"`
+      })
+    }
     log?.info('Completed OAuth scope step-up authorization', {
       requiredScope: requiredScope ?? null,
-      grantedScope: (await authProvider.tokens())?.scope ?? null
+      grantedScope: grantedScope ?? null
     })
   } catch (error) {
     authError = error
