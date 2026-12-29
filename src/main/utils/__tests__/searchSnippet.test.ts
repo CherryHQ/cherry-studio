@@ -65,7 +65,7 @@ describe('searchSnippet', () => {
   it('keeps code identifiers searchable inside quoted fences', () => {
     const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
 
-    expect(stripMarkdownFormatting(text)).toContain('<MCV_QuotedCheckout />')
+    expect(stripMarkdownFormatting(text)).toBe('> <MCV_QuotedCheckout />\n')
     expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
   })
 
