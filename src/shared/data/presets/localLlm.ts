@@ -17,10 +17,17 @@ import type { LocalModelBundleId } from './localModel'
  * installations appear in model queries.
  */
 export const LOCAL_LLM_PROVIDER_ID = 'local-llm' as const
+export const localLlmProgressKey = (sessionId: string) => `agent.session.local_model.${sessionId}` as const
 export const LOCAL_LLM_PROVIDER_NAME = 'Local Models' as const
-export const DEFAULT_IDLE_UNLOAD_MINUTES = 10
+export const DEFAULT_IDLE_UNLOAD_MINUTES = 5
+// A standard Agent prompt with tool definitions alone takes about 20K tokens.
+export const MIN_RECOMMENDED_AGENT_CONTEXT = 32_768
+
+export const localMemoryModeSchema = z.enum(['balanced', 'performance', 'cpu'])
+export type LocalMemoryMode = z.infer<typeof localMemoryModeSchema>
 
 const chatSettingsFields = z.object({
+  memoryMode: localMemoryModeSchema.optional(),
   // Node timers accept a signed 32-bit delay in milliseconds.
   idleUnloadMinutes: z
     .int32()
@@ -51,6 +58,8 @@ export interface LocalLlmModel {
   contextWindow: number
   inputModalities: readonly ('text' | 'image' | 'audio' | 'video')[]
   functionCall?: boolean
+  supportsToolChoice?: boolean
+  supportsGenerationControls?: boolean
   thinkingToggle?: boolean
 }
 
@@ -73,7 +82,7 @@ export function localLlmModelFromRelease(entry: LocalModelRelease): LocalLlmMode
     group,
     contextWindow,
     inputModalities,
-    functionCall: entry.functionCall,
+    functionCall: entry.functionCall ?? false,
     ...(thinkingToggle && { thinkingToggle })
   }
 }

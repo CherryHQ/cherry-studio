@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -1796,23 +1796,26 @@ describe('AgentSessionMessageService', () => {
           })
           const operations = new AgentSessionForkOperations()
           if (storedType === 'claude-code') {
+            // A missing native transcript falls back to rebuilding the child from product history.
             fork.mockRejectedValueOnce(new AgentSessionForkError('history_missing'))
-            await expect(operations.fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-              reason: 'history_missing'
-            })
-            expect(await readdir(directory)).toEqual([])
-            expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
+            const rebuiltId = await operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            expect(agentSessionMessageService.listSessionMessages(rebuiltId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
+            expect(fork).toHaveBeenCalledTimes(1)
           }
           const operation = operations.fork('fork-source', ASSISTANT_MESSAGE_ID)
           if (storedType === 'pi-durable') {
-            await expect(operation).rejects.toMatchObject({ reason: 'unsupported_checkpoint' })
+            const rebuiltId = await operation
             expect(fork).not.toHaveBeenCalled()
+            expect(agentSessionMessageService.getLastRuntimeResumeToken(rebuiltId)).toBeNull()
+            const rebuilt = agentSessionMessageService.listSessionMessages(rebuiltId).items[0]
+            expect(rebuilt.data.parts?.map((part) => part.type)).toEqual(['text', 'data-agent-session-fork'])
           } else {
             const childId = await operation
             expect(agentSessionService.getById(childId)).toMatchObject({
               agentId: 'fork-agent',
               workspaceId: 'workspace-fork-source',
-              name: 'Source (1)'
+              name: storedType === 'claude-code' ? 'Source (2)' : 'Source (1)'
             })
             const child = agentSessionMessageService.listSessionMessages(childId).items[0]
             expect(child.id).not.toBe(ASSISTANT_MESSAGE_ID)
@@ -2086,50 +2089,53 @@ describe('AgentSessionMessageService', () => {
     })
 
     it.each([
-      ['missing native identifier', undefined, 'legacy_history'],
-      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }, 'unsupported_checkpoint']
-    ] as const)(
-      'reports %s when fork is requested without publishing a session',
-      async (_label, runtimeAnchor, reason) => {
-        runtimeDriverRegistry.register({
-          type: 'claude-code',
-          validateSession: vi.fn(),
-          connect: vi.fn(),
-          fork: vi.fn()
-        })
-        await seedAgent('fork-agent', 'Fork Agent')
-        dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
-        runtimeDriverRegistry.register({
-          type: 'pi-durable',
-          validateSession() {},
-          isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-          async connect() {
-            throw new Error('History validation must not connect')
-          },
-          async fork() {
-            throw new Error('Invalid checkpoints must not reach native preparation')
-          }
-        })
-        await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
-        const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
-        const context = agentSessionContextService.reserveBranchTx(dbh.db, {
-          sessionId: 'fork-source',
-          runtimeKind: 'pi-durable',
-          durableStoreId: store.id,
-          nativeThreadId: '1',
-          status: 'active'
-        })
-        agentSessionMessageService.saveMessage({
-          sessionId: 'fork-source',
-          contextId: context.id,
-          message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
-        })
-        if (runtimeAnchor !== undefined) {
-          agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      ['missing native identifier', undefined],
+      ['invalid native identifier', { checkpoint: { runtime: 'pi-durable' } }]
+    ] as const)('rebuilds %s into a child without native history', async (_label, runtimeAnchor) => {
+      runtimeDriverRegistry.register({
+        type: 'claude-code',
+        validateSession: vi.fn(),
+        connect: vi.fn(),
+        fork: vi.fn()
+      })
+      await seedAgent('fork-agent', 'Fork Agent')
+      dbh.db.update(agentTable).set({ type: 'pi-durable' }).where(eq(agentTable.id, 'fork-agent')).run()
+      runtimeDriverRegistry.register({
+        type: 'pi-durable',
+        validateSession() {},
+        isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
+        async connect() {
+          throw new Error('History validation must not connect')
+        },
+        async fork() {
+          throw new Error('Invalid checkpoints must not reach native preparation')
         }
-        await expect(new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)).rejects.toMatchObject({
-          reason
-        })
+      })
+      await seedSession({ id: 'fork-source', agentId: 'fork-agent', name: 'Source', orderKey: 'fork-order' })
+      const store = agentSessionContextService.createDurableStoreTx(dbh.db, 'fork-source.sqlite', 'bound')
+      const context = agentSessionContextService.reserveBranchTx(dbh.db, {
+        sessionId: 'fork-source',
+        runtimeKind: 'pi-durable',
+        durableStoreId: store.id,
+        nativeThreadId: '1',
+        status: 'active'
+      })
+      agentSessionMessageService.saveMessage({
+        sessionId: 'fork-source',
+        contextId: context.id,
+        message: { id: ASSISTANT_MESSAGE_ID, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      if (runtimeAnchor !== undefined) {
+        agentSessionContextService.saveCheckpointTx(dbh.db, context.id, ASSISTANT_MESSAGE_ID, runtimeAnchor)
+      }
+      const directory = await mkdtemp(path.join(tmpdir(), 'rebuild-fork-'))
+      const getPath = vi
+        .spyOn(application, 'getPath')
+        .mockImplementation((_key, filename) => (filename ? path.join(directory, filename) : directory))
+      try {
+        const childId = await new AgentSessionForkOperations().fork('fork-source', ASSISTANT_MESSAGE_ID)
+        expect(agentSessionMessageService.getLastRuntimeResumeToken(childId)).toBeNull()
+        expect(agentSessionMessageService.listSessionMessages(childId).items[0].id).not.toBe(ASSISTANT_MESSAGE_ID)
         expect(
           dbh.db
             .select()
@@ -2137,9 +2143,12 @@ describe('AgentSessionMessageService', () => {
             .all()
             .map((row) => row.id)
             .sort()
-        ).toEqual(['fork-source', SESSION_ID])
+        ).toEqual(['fork-source', SESSION_ID, childId].sort())
+      } finally {
+        getPath.mockRestore()
+        await rm(directory, { recursive: true, force: true })
       }
-    )
+    })
 
     it.each(['edit', 'delete'])('rolls back checkpoint invalidation and %s without notifying windows', (operation) => {
       const context = agentSessionContextService.reserveBranchTx(dbh.db, {
@@ -4696,6 +4705,21 @@ describe('AgentSessionMessageService', () => {
     expect(result.items[0].snippet).toContain('unique needle')
   })
 
+  it('finds code in an inline example by type name', () => {
+    agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: USER_MESSAGE_ID,
+        role: 'user',
+        data: { parts: [{ type: 'text', text: 'Use `std::vector<order_item>`.' }] }
+      }
+    })
+
+    expect(agentSessionMessageService.search({ q: 'order_item' }).items).toMatchObject([
+      { messageId: USER_MESSAGE_ID, snippet: 'Use std::vector<order_item>.' }
+    ])
+  })
+
   it.each(['équipe', 'é', 'İstanbul', 'ΟΣ', 'თბილისი'])('finds Unicode text in a session message for %s', (q) => {
     const text = 'Équipe produit · İstanbul · ΚΟΣΜΟΣ · ᲗᲑᲘᲚᲘᲡᲘ'
     agentSessionMessageService.saveMessage({
@@ -5975,6 +5999,207 @@ describe('AgentSessionMessageService', () => {
         toolCallId: 'legacy-call',
         output: oversizedOutputA
       })
+    })
+  })
+
+  it('keeps edit version stable across passive context_usage updates and clears persisted context on branch switch or edit replacement', () => {
+    const userA = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      message: {
+        id: '11111111-1111-4111-8111-111111111111',
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'first prompt' }] }
+      }
+    })
+    const replyA = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: userA.id,
+      message: {
+        id: '11111111-1111-4111-8111-111111111112',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'first answer' }] }
+      }
+    })
+    const replyB = agentSessionMessageService.saveMessage({
+      sessionId: SESSION_ID,
+      parentId: userA.id,
+      message: {
+        id: '11111111-1111-4111-8111-111111111113',
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'sibling answer' }] }
+      }
+    })
+
+    const savedSnapshot = {
+      sessionId: SESSION_ID,
+      result: {
+        status: 'confirmed' as const,
+        value: {
+          model: 'gpt-5',
+          revision: 'rev-branch',
+          contextWindow: 200_000,
+          used: { tokens: 40_000, precision: 'reported' as const },
+          basis: 'current-context' as const
+        }
+      }
+    }
+    agentSessionService.saveContextUsage(SESSION_ID, savedSnapshot)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toEqual(savedSnapshot)
+
+    const activeHead = agentSessionMessageService.captureHead(SESSION_ID)
+    const siblingHead = activeHead === replyA.id ? replyB.id : replyA.id
+
+    // Selecting the already-active branch keeps persisted context usage intact.
+    agentSessionMessageService.selectBranch(SESSION_ID, activeHead)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toEqual(savedSnapshot)
+
+    // Switching to another sibling branch clears stale persisted context usage.
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionMessageService.selectBranch(SESSION_ID, siblingHead)
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toBeNull()
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: SESSION_ID } }
+      ])
+    )
+
+    // Passive context_usage refresh during edit must not invalidate the captured edit version.
+    agentSessionService.saveContextUsage(SESSION_ID, savedSnapshot)
+    const editSnapshot = dbh.db.transaction((tx) =>
+      agentSessionMessageService.readEditSnapshotTx(tx, SESSION_ID, userA.id)
+    )
+    agentSessionService.saveContextUsage(SESSION_ID, {
+      ...savedSnapshot,
+      result: {
+        status: 'confirmed',
+        value: {
+          ...savedSnapshot.result.value,
+          revision: 'rev-hover',
+          used: { tokens: 45_000, precision: 'reported' }
+        }
+      }
+    })
+    expect(() =>
+      dbh.db.transaction((tx) => agentSessionMessageService.replaceEditBranchTx(tx, SESSION_ID, editSnapshot.plan))
+    ).not.toThrow()
+    expect(agentSessionService.getContextUsage(SESSION_ID)).toBeNull()
+  })
+
+  describe('listPendingApprovalParts and listPendingApprovalIdsBySessionIds', () => {
+    function saveApprovalMessage(
+      sessionId: string,
+      messageId: string,
+      approvalId: string,
+      state = 'approval-requested'
+    ) {
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'paused',
+          data: {
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolName: 'bash',
+                toolCallId: `tc-${approvalId}`,
+                state,
+                input: { command: `echo ${approvalId}` },
+                approval: { id: approvalId, ...(state !== 'approval-requested' ? { approved: true } : {}) }
+              } as CherryMessagePart
+            ]
+          }
+        }
+      })
+    }
+
+    it('enforces all four session and agent eligibility predicates and supports filters', async () => {
+      await seedAgent('agent-active', 'Active Agent')
+      await seedAgent('agent-other', 'Other Agent')
+      await seedAgent('agent-deleted', 'Deleted Agent', Date.now())
+
+      await seedSessions([
+        { id: 'sess-active-1', agentId: 'agent-active', name: 'Active 1', type: 'conversation', orderKey: 'b1' },
+        { id: 'sess-active-2', agentId: 'agent-other', name: 'Active 2', type: 'conversation', orderKey: 'b2' },
+        { id: 'sess-bg', agentId: 'agent-active', name: 'Background', type: 'background', orderKey: 'b3' },
+        { id: 'sess-trashed', agentId: 'agent-active', name: 'Trashed', type: 'conversation', orderKey: 'b4' },
+        { id: 'sess-orphan', agentId: null, name: 'Orphan', type: 'conversation', orderKey: 'b5' },
+        { id: 'sess-del-agent', agentId: 'agent-deleted', name: 'Deleted Agent', type: 'conversation', orderKey: 'b6' }
+      ])
+
+      saveApprovalMessage('sess-active-1', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e001', 'ap-active-1')
+      saveApprovalMessage('sess-active-1', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e002', 'ap-resolved', 'output-available')
+      saveApprovalMessage('sess-active-2', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e003', 'ap-active-2')
+      saveApprovalMessage('sess-bg', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e004', 'ap-bg')
+      saveApprovalMessage('sess-trashed', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e005', 'ap-trashed')
+      saveApprovalMessage('sess-orphan', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e006', 'ap-orphan')
+      saveApprovalMessage('sess-del-agent', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e007', 'ap-del-agent')
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ deletedAt: Date.now() })
+        .where(eq(agentSessionTable.id, 'sess-trashed'))
+
+      const all = agentSessionMessageService.listPendingApprovalParts()
+      expect(all.map((row) => row.approvalId).sort()).toEqual(['ap-active-1', 'ap-active-2'])
+
+      const filteredAgent = agentSessionMessageService.listPendingApprovalParts({ agentId: 'agent-active' })
+      expect(filteredAgent.map((row) => row.approvalId)).toEqual(['ap-active-1'])
+
+      const limited = agentSessionMessageService.listPendingApprovalParts({ limit: 1 })
+      expect(limited).toHaveLength(1)
+
+      const bySession = agentSessionMessageService.listPendingApprovalIdsBySessionIds([
+        'sess-active-1',
+        'sess-active-2',
+        'sess-bg',
+        'sess-trashed',
+        'sess-orphan',
+        'sess-del-agent'
+      ])
+      expect(bySession.get('sess-active-1')).toEqual(new Set(['ap-active-1']))
+      expect(bySession.get('sess-active-2')).toEqual(new Set(['ap-active-2']))
+      expect(bySession.has('sess-bg')).toBe(false)
+      expect(bySession.has('sess-trashed')).toBe(false)
+      expect(bySession.has('sess-orphan')).toBe(false)
+      expect(bySession.has('sess-del-agent')).toBe(false)
+      expect(agentSessionMessageService.listPendingApprovalIdsBySessionIds([])).toEqual(new Map())
+    })
+
+    it('uses the agent_session_message_part_approval_requested_idx partial index without scanning parts or messages', async () => {
+      await seedAgent('agent-plan', 'Plan Agent')
+      await seedSession({ id: 'sess-plan', agentId: 'agent-plan', name: 'Plan', type: 'conversation', orderKey: 'p1' })
+      saveApprovalMessage('sess-plan', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e010', 'ap-plan')
+
+      const plan: string[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes("'approval-requested'")) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+          plan.push(...rows.map((row) => row.detail))
+          return all(...params)
+        }
+        return statement
+      })
+
+      try {
+        const rows = agentSessionMessageService.listPendingApprovalParts()
+        expect(rows.map((row) => row.approvalId)).toEqual(['ap-plan'])
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(plan.some((line) => line.includes('USING INDEX agent_session_message_part_approval_requested_idx'))).toBe(
+        true
+      )
+      expect(plan).not.toContain('SCAN agent_session_message_part')
+      expect(plan).not.toContain('SCAN agent_session_message')
     })
   })
 })

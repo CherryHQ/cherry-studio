@@ -4,11 +4,16 @@ import type { ComponentProps } from 'react'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 type ScrollAreaProps = ComponentProps<typeof ScrollAreaPrimitive.Root> & {
-  orientation?: 'vertical' | 'horizontal' | 'both'
+  orientation?: 'vertical' | 'horizontal' | 'both' | 'none'
   viewportProps?: ComponentProps<'div'> & { [key: `data-${string}`]: string | number | boolean | undefined }
   contentProps?: ComponentProps<'div'>
 }
 
+/**
+ * @quirk radix-scroll-area-stable-wheel-listener: Rely on patched @radix-ui/react-scroll-area@1.4.0 storing maxScrollPos in a ref
+ * @why Unpatched ScrollAreaScrollbarImpl depends on maxScrollPos in its effect, tearing down and re-adding document wheel listeners on every streaming chunk
+ * @revisit When upstream @radix-ui/react-scroll-area removes maxScrollPos from the wheel listener effect deps
+ */
 function ScrollArea({
   className,
   children,
@@ -20,7 +25,12 @@ function ScrollArea({
   contentProps,
   ...props
 }: ScrollAreaProps) {
-  const axes = orientation === 'both' ? (['vertical', 'horizontal'] as const) : [orientation]
+  const axes =
+    orientation === 'none'
+      ? ([] as const)
+      : orientation === 'both'
+        ? (['vertical', 'horizontal'] as const)
+        : [orientation]
 
   return (
     <ScrollAreaPrimitive.Root
@@ -43,7 +53,10 @@ function ScrollArea({
         <ScrollAreaPrimitive.Content
           {...contentProps}
           data-slot="scroll-area-content"
-          style={{ display: orientation === 'vertical' ? undefined : 'table', ...contentProps?.style }}>
+          style={{
+            display: orientation === 'horizontal' || orientation === 'both' ? 'table' : undefined,
+            ...contentProps?.style
+          }}>
           {children}
         </ScrollAreaPrimitive.Content>
       </ScrollAreaPrimitive.Viewport>

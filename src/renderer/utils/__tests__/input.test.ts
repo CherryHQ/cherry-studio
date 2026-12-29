@@ -16,10 +16,8 @@ vi.mock('@renderer/config/logger', () => ({
   default: { error: vi.fn() }
 }))
 
-vi.mock('@renderer/utils/platform', () => ({
-  isMac: false,
-  isWin: true
-}))
+const platform = vi.hoisted(() => ({ isMac: false, isWin: true }))
+vi.mock('@renderer/utils/platform', () => platform)
 
 // Mock window.api
 const mockGetPathForFile = vi.fn()
@@ -57,6 +55,8 @@ describe('input', () => {
   })
 
   afterEach(() => {
+    platform.isMac = false
+    platform.isWin = true
     vi.restoreAllMocks()
   })
 
@@ -146,6 +146,18 @@ describe('input', () => {
   })
 
   describe('getComposerShortcutLabel', () => {
+    it('uses the Return glyph only in Chinese macOS hints, keeping keypad Enter distinct', () => {
+      expect(getComposerShortcutLabel(['CommandOrControl', 'Enter'], 'zh-CN')).toBe('Ctrl+Enter')
+      platform.isMac = true
+      platform.isWin = false
+      expect(getComposerShortcutLabel(['Enter'], 'zh-CN')).toBe('↩︎')
+      expect(getComposerShortcutLabel(['CommandOrControl', 'Enter'], 'zh-CN')).toBe('⌘↩︎')
+      expect(getComposerShortcutLabel(['Shift', 'Enter'], 'zh-TW')).toBe('⇧↩︎')
+      expect(getComposerShortcutLabel(['CommandOrControl', 'numenter'], 'zh-CN')).toBe('⌘Enter')
+      expect(getComposerShortcutLabel(['CommandOrControl', 'Enter'], 'en-US')).toBe('⌘Return')
+      expect(getComposerShortcutLabel(['Enter'])).toBe('Return')
+    })
+
     it('formats bindings with the shared shortcut vocabulary', () => {
       expect(getComposerShortcutLabel(['Enter'])).toBe('Enter')
       // CommandOrControl renders as the platform key: Ctrl here, Command on macOS.

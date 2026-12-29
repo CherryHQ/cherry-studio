@@ -65,6 +65,7 @@ export interface ClaudeResultFailure {
   readonly startupReason?: SDKStartupFailureReason
   readonly unchecked?: SDKPermissionDenial['auto_mode_unchecked']
   readonly terminalReason?: SDKResultMessage['terminal_reason']
+  readonly stopReason?: SDKResultMessage['stop_reason']
   readonly statusCode?: number | null
 }
 
@@ -144,6 +145,7 @@ function resultFailure(message: SDKResultMessage): ClaudeResultFailure | undefin
     subtype: message.subtype,
     errors,
     terminalReason: message.terminal_reason,
+    ...(message.stop_reason ? { stopReason: message.stop_reason } : {}),
     startupReason,
     unchecked,
     statusCode: apiErrorStatus

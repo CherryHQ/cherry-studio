@@ -160,6 +160,7 @@ export function LocalAgentLogin({
     },
     opencode: { 'opencode-login': `OpenCode · ${t('local_agents.sign_in')}` },
     kilo: { 'kilo-login': `Kilo · ${t('local_agents.sign_in')}` },
+    mimocode: { 'mimocode-login': `MiMoCode · ${t('local_agents.sign_in')}` },
     hermes: { custom: t('local_agents.auth_runtime_credentials') }
   }
   const loginMethod = (id: string | undefined) =>
@@ -201,7 +202,7 @@ export function LocalAgentLogin({
   }>()
   const canReadAccount = account?.canReadAccount || !!preset?.accountProbe
   const currentAccount = accountRead?.signature === signature ? accountRead.result : cachedAccounts.get(signature)
-  const status = authFailed && !canReadAccount ? 'signed-out' : (currentAccount?.status ?? 'unknown')
+  const status = authFailed ? 'signed-out' : (currentAccount?.status ?? 'unknown')
   const signedIn = status === 'signed-in'
   const identity = signedIn && currentAccount?.status === 'signed-in' ? currentAccount.account : undefined
   const accountLabel = identity?.email || identity?.displayName || identity?.id

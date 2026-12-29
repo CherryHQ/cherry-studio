@@ -85,9 +85,15 @@ export function SessionBrowserView({
   ]
   const executing = pages.find((page) => page.executing)
   return (
-    <div className={cn('flex h-full min-h-0 flex-col overflow-hidden', props.header === undefined && 'bg-background')}>
+    <div
+      className={cn(
+        'flex h-full min-h-0 flex-col overflow-hidden',
+        props.header === undefined && 'bg-background group-data-[transparent=true]/right-pane:bg-transparent'
+      )}>
       {props.header === undefined ? (
-        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
+        <div
+          data-right-pane-header
+          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
           <RightPaneTabs
             tabs={pages.map((page) => ({
               key: page.pageId,

@@ -64,6 +64,7 @@ interface PluginCatalogRowProps {
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
+  readonly updateBadgeLabel?: string
   readonly skillsBadgeLabel?: string
   readonly mcpBadgeLabel?: string
   readonly onOpenDetail: (pluginId: string) => void
@@ -78,6 +79,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   buttonLabel,
   pending,
   builtinBadgeLabel,
+  updateBadgeLabel,
   skillsBadgeLabel,
   mcpBadgeLabel,
   onOpenDetail,
@@ -106,7 +108,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-4 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain [color-scheme:light] dark:[color-scheme:dark]"
               />
             ) : (
               <PluginIcon
@@ -121,7 +123,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
+                  <span className="max-w-full text-xs wrap-anywhere text-muted-foreground tabular-nums">
+                    v{item.version}
+                  </span>
                 )}
                 {item.builtin && (
                   <Badge
@@ -130,6 +134,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                     {builtinBadgeLabel}
                   </Badge>
                 )}
+                {updateBadgeLabel && <Badge variant="secondary">{updateBadgeLabel}</Badge>}
                 {skillsBadgeLabel && (
                   <Badge
                     variant="secondary"
@@ -184,21 +189,25 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
   const [searchText, setSearchText] = useState('')
   const deferredSearchText = useDeferredValue(searchText)
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
-  const catalogIdsRef = useRef<Set<string>>(new Set())
-  catalogIdsRef.current = useMemo(() => new Set(catalog.map((item) => item.id)), [catalog])
+  const pendingCatalogReadsRef = useRef(new Map<string, symbol>())
 
   useIpcOn('plugin.state_changed', (summary) => {
+    if (rawCatalog === undefined) {
+      void refresh()
+      return
+    }
     if (summary.installState === 'uninstalled') {
+      pendingCatalogReadsRef.current.delete(summary.id)
       removePlugin(summary.id)
       return
     }
-    if (catalogIdsRef.current.has(summary.id)) {
-      patchPlugin(summary.id, summary)
-      return
-    }
+    patchPlugin(summary.id, summary)
+    const request = Symbol()
+    pendingCatalogReadsRef.current.set(summary.id, request)
     void ipcApi
       .request('plugin.get', { pluginId: summary.id })
       .then((item) => {
+        if (pendingCatalogReadsRef.current.get(summary.id) !== request) return
         if (!item) {
           void refresh()
           return
@@ -206,7 +215,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
         upsertPlugin(item)
       })
       .catch(() => {
-        void refresh()
+        if (pendingCatalogReadsRef.current.get(summary.id) === request) void refresh()
       })
   })
 
@@ -303,6 +312,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
+            updateBadgeLabel={
+              entry.item.official?.pending &&
+              t('extensions.install.official.update.pending', { version: entry.item.official.pending.version })
+            }
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
             }

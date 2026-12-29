@@ -4,12 +4,22 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import type { Catalog, Release } from '../package/official/contracts'
+import { type Catalog, type ExecutionApprovals, type Release, workerEntries } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
-import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
+import {
+  approvalsHeader,
+  approvalsUrl,
+  assetUrl,
+  capabilityDigest,
+  catalogUrl,
+  catalogHeader
+} from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture() {
+export async function officialFixture(
+  entries?: { server: string | ((version: string) => string); worker?: string; access?: (version: string) => string[] },
+  extraId?: string
+) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
@@ -19,15 +29,29 @@ export async function officialFixture() {
   } as const
   const assets = new Map<string, Buffer>()
   const releases: Release[] = []
-  const manifest = JSON.parse(readFileSync('plugins/github/plugin.json', 'utf8'))
-  for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+  const manifest = JSON.parse(readFileSync('scripts/official-plugins/github.example.json', 'utf8'))
+  const extra = new Map<string, Buffer>()
+  if (entries?.worker) {
+    const extension = manifest.extensions['com.cherryai.studio']
+    extension.hostAccess.push('ui.worker')
+    extension.workers = { protocol: 1, summary: { id: 'list', entry: workerEntries.summary } }
+    extra.set(
+      'com.cherryai.studio/assets/icon.svg',
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>')
+    )
+    extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
+    extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
+  }
+  const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
+  if (extraId) targets.push({ name: extraId, version: '1.0.0' })
+  for (const { name, version } of targets) {
+    const server = typeof entries?.server === 'function' ? entries.server(version) : entries?.server
+    if (entries?.access) manifest.extensions['com.cherryai.studio'].hostAccess = entries.access(version)
     const archive = packFixture(
       new Map([
-        ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, version }))],
-        ...['server', 'ui'].map(
-          (side) =>
-            [`com.cherryai.studio/${side}/index.mjs`, Buffer.from('throw new Error("unexpected execution")')] as const
-        )
+        ...extra,
+        ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
+        ['com.cherryai.studio/server/index.mjs', Buffer.from(server ?? 'throw new Error("unexpected execution")')]
       ])
     )
     const sourceSha = 'b'.repeat(40)
@@ -35,7 +59,7 @@ export async function officialFixture() {
     releases.push({
       integrity: archive.integrity,
       tarballLength: archive.bytes.length,
-      pluginId: manifest.name,
+      pluginId: name,
       version,
       sourceSha,
       channel: 'stable',
@@ -52,13 +76,19 @@ export async function officialFixture() {
       expiresAt: Math.floor(Date.now() / 1000) + 3600,
       releases,
       revocations: [],
-      minimumSafeVersions: { [manifest.name]: '1.0.0' },
+      minimumSafeVersions: Object.fromEntries(targets.map(({ name }) => [name, '1.0.0'])),
       ...change
     }
     const signed = await new FlattenedSign(Buffer.from(JSON.stringify(value)))
       .setProtectedHeader(catalogHeader)
       .sign(catalog.privateKey)
     assets.set(catalogUrl, Buffer.from(JSON.stringify(signed)))
+  }
+  async function approve(sequence: number, entries: ExecutionApprovals['entries']) {
+    const signed = await new FlattenedSign(Buffer.from(JSON.stringify({ sequence, entries })))
+      .setProtectedHeader(approvalsHeader)
+      .sign(catalog.privateKey)
+    assets.set(approvalsUrl, Buffer.from(JSON.stringify(signed)))
   }
   await publish(1)
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
@@ -67,7 +97,8 @@ export async function officialFixture() {
     return new Response(new Uint8Array(raw), { headers: { etag: '"revision"' } })
   })
   return {
-    client: () => new OfficialPluginClient(catalog.publicKey, host),
+    client: (request?: typeof globalThis.fetch) => new OfficialPluginClient(catalog.publicKey, host, request),
+    approve,
     publish,
     releases,
     fetch,

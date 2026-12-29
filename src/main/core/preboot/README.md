@@ -102,9 +102,9 @@ uses `{profileRoot}/logs` on every platform).
 preboot/
 ├── singleInstance.ts    claims Electron's single-instance lock and exits
 │                        second instances. Runs after userData resolution so
-│                        dev instances with different profile roots or
-│                        userData suffixes use isolated locks.
-├── userDataLocation.ts  resolves userData (dev profile root, suffix, or
+│                        dev instances with different profile roots use
+│                        isolated locks.
+├── userDataLocation.ts  resolves userData (dev profile root, default Dev path, or
 │                        BootConfig) and exports the shared isUsableDataDir(p) validator
 │                        used by legacy profile detection
 ├── chromiumFlags.ts     Chromium startup flags that must run before
@@ -138,41 +138,21 @@ than a subdirectory.
 
 Unpackaged development runs never read the BootConfig userData mapping
 (`app.user_data_path`).
-Instead, `userDataLocation.ts` appends a suffix to Electron's default
-userData directory before the path registry and single-instance lock are
-initialized. The default suffix is `Dev`.
+Without a profile root, `userDataLocation.ts` appends `Dev` to Electron's
+default `userData` directory before the single-instance lock and path
+registry are initialized.
 
 Set `CS_DEV_PROFILE_ROOT` to an absolute directory when the entire writable
 development profile must be isolated. Cherry home, BootConfig, legacy config
 discovery, Electron `userData`, and logs are placed below that root. Relative
 paths and the filesystem root abort startup. Packaged builds ignore the
-variable. When set, it takes precedence over `CS_DEV_USER_DATA_SUFFIX`.
+variable. Use a different root for each instance that needs its own data and lock.
 Electron's temporary directory is explicitly set to `{profileRoot}/home/temp`
 before the path registry is initialized; macOS does not honor `TMPDIR` for this API.
 
 ```bash
 CS_DEV_PROFILE_ROOT=/absolute/path/to/cherry-profile pnpm dev
 ```
-
-Set `CS_DEV_USER_DATA_SUFFIX` to run multiple development instances with
-isolated app data and locks. Use `.env` for a persistent local default:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito
-```
-
-Or pass it inline for a single dev process:
-
-```bash
-CS_DEV_USER_DATA_SUFFIX=DevQuito pnpm dev
-```
-
-The trimmed suffix is appended to the default path. It must be a single path
-component — no path separator, drive colon, Windows-reserved character
-(`* ? " < > |`), control character, or trailing dot. Empty or whitespace-only
-values fall back to `Dev`; a value breaking those rules aborts startup rather
-than falling back, since silently reusing `Dev` would merge an instance meant
-to be isolated into the shared dev directories.
 
 ### No barrel export
 

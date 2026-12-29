@@ -204,6 +204,18 @@ describe('settings search index', () => {
       description: t('settings.messages.user_content.default_expanded.hint')
     })
   })
+
+  it.each([
+    { locale: enUS, query: 'Tool approval wait timeout', focusId: 'setting-general-tool-approval-timeout' },
+    { locale: zhCN, query: '工具审批等待超时', focusId: 'setting-general-tool-approval-timeout' },
+    { locale: enUS, query: 'Stream idle timeout', focusId: 'setting-general-stream-idle-timeout' },
+    { locale: zhCN, query: '流空闲超时', focusId: 'setting-general-stream-idle-timeout' }
+  ])('finds the runtime timeout setting for "$query"', ({ locale, query, focusId }) => {
+    const t = (key: string) => String(lookup(locale, key) ?? key)
+    expect(rankEntries(query, settingsSearchSections, t)).toContainEqual(
+      expect.objectContaining({ route: '/settings/general', focusId })
+    )
+  })
 })
 
 // Chinese queries must hit their rows via aliases even under the en-US catalog:

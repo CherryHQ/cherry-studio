@@ -47,9 +47,11 @@ import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { useLatest } from '@renderer/hooks/useLatest'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
+import type { FileLocation } from '@renderer/types/fileLocation'
 import { isComposerInputTokenKind, isComposerSkillCommandToken } from '@renderer/utils/composerTokenPolicy'
 import { readTextFile } from '@renderer/utils/file'
 import {
@@ -90,7 +92,11 @@ import { createComposerEditorPreset } from './composerPreset'
 import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { ComposerSurfaceFrame, ComposerTools } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
-import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
+import {
+  COMPOSER_TOKEN_NODE_NAME,
+  type ComposerTokenRenderer,
+  resolveComposerTokenDeletionEnd
+} from './ComposerTokenNode'
 import {
   ComposerToolFooterActionsSync,
   ComposerToolMenu,
@@ -99,7 +105,11 @@ import {
 } from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
 import { createComposerFolderToken } from './folderToken'
-import { type InputHistoryDirection, shouldHandleInputHistoryNavigation } from './inputHistoryNavigation'
+import {
+  type InputHistoryDirection,
+  matchesHistoryRecallShortcut,
+  shouldHandleInputHistoryNavigation
+} from './inputHistoryNavigation'
 import { handleMarkdownCodeKey } from './markdownLivePreview/codeBlockKeys'
 import { hasMarkdownLivePreview, isMarkdownFencedCodePosition } from './markdownLivePreview/livePreviewPlugin'
 import { handleMarkdownFormatKey } from './markdownLivePreview/selectionFormatKeys'
@@ -135,7 +145,7 @@ import {
   type ComposerSerializedToken,
   createComposerSkillCommandToken
 } from './tokens'
-import { FileComposerToken } from './tokenView'
+import { FileComposerToken, ReferenceComposerToken } from './tokenView'
 import type { ComposerToolLauncher } from './toolLauncher'
 import { useCompactComposerPresentation } from './useCompactComposerPresentation'
 import { useComposerEditorFrameSizing } from './useComposerEditorFrameSizing'
@@ -300,14 +310,14 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
           aria-controls={contentId}
           title={reasoning.actionLabel}
           onClick={() => setExpanded((value) => !value)}
-          className="text-muted-foreground flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs transition-colors hover:text-foreground focus-visible:bg-accent/50">
+          className="flex min-w-0 items-center gap-1.5 rounded-md text-left text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-accent/50">
           <ChevronRight
             aria-hidden="true"
             className={cn('size-3.5 shrink-0 transition-transform', expanded && 'rotate-90')}
           />
           <span className="font-medium">{reasoning.label}</span>
         </button>
-        <span className="text-muted-foreground truncate text-[11px]">{reasoning.title}</span>
+        <span className="truncate text-[11px] text-muted-foreground">{reasoning.title}</span>
       </div>
       {expanded ? (
         <div id={contentId} className="mt-2">
@@ -321,9 +331,9 @@ function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEdit
             aria-label={reasoning.label}
             disabled={reasoning.disabled}
             rows={6}
-            className="placeholder:text-muted-foreground w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full resize-y rounded-lg border border-border bg-background p-2 text-xs leading-5 font-[var(--font-family)] text-foreground placeholder:text-muted-foreground focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60"
           />
-          <p className="text-muted-foreground mt-1 text-[11px] leading-4">{reasoning.hint}</p>
+          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{reasoning.hint}</p>
         </div>
       ) : null}
     </div>
@@ -338,6 +348,8 @@ type ComposerSurfaceSendAccessoryRenderer = (
 export interface ComposerSurfaceProps {
   text: string
   onTextChange: (text: string) => void
+  onDraftChange?: (draft: ComposerSerializedDraft) => void
+  onCompositionChange?: (composing: boolean) => void
   tokens: readonly ComposerDraftToken[]
   draftTokens?: readonly ComposerSerializedToken[]
   managedTokenKinds: readonly ComposerDraftToken['kind'][]
@@ -357,6 +369,7 @@ export interface ComposerSurfaceProps {
   supportedExts: string[]
   setFiles: React.Dispatch<React.SetStateAction<ComposerAttachment[]>>
   previewInputFile?: ComposerInputFilePreviewAction
+  onLocateFileRange?: (path: string, location: FileLocation) => void
   filesCount: number
   isExpanded: boolean
   onExpandedChange: (expanded: boolean) => void
@@ -419,6 +432,7 @@ export interface ComposerSurfaceProps {
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
   sendAccessory?: React.ReactNode | ComposerSurfaceSendAccessoryRenderer
+  renderPrimaryAction?: (defaultAction: React.ReactNode, inputAdapter?: QuickPanelInputAdapter) => React.ReactNode
   deferQuickPanel?: boolean
   initialTextSelection?: { start: number; end: number }
   deferredIntent?: ComposerDeferredIntent
@@ -468,7 +482,10 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
     })
     const token = draft.tokens[0]
     if (token && shouldRemove(token)) {
-      ranges.push({ from: position, to: position + node.nodeSize })
+      ranges.push({
+        from: position,
+        to: position + node.nodeSize
+      })
     }
   })
 
@@ -476,7 +493,7 @@ function removeComposerTokens(editor: Editor, shouldRemove: (token: ComposerSeri
 
   const transaction = editor.state.tr
   for (const range of ranges.reverse()) {
-    transaction.delete(range.from, range.to)
+    transaction.delete(range.from, resolveComposerTokenDeletionEnd(transaction.doc, range.from, range.to))
   }
   editor.view.dispatch(transaction)
 }
@@ -681,6 +698,8 @@ const COMPOSER_EDITING_BORDER_HIGHLIGHT_TIMER_KEY = 'composerEditingBorderHighli
 export default function ComposerSurfaceRuntime({
   text,
   onTextChange,
+  onDraftChange,
+  onCompositionChange,
   tokens,
   draftTokens,
   managedTokenKinds,
@@ -699,6 +718,7 @@ export default function ComposerSurfaceRuntime({
   supportedExts,
   setFiles,
   previewInputFile,
+  onLocateFileRange,
   filesCount,
   isExpanded,
   onExpandedChange,
@@ -739,14 +759,17 @@ export default function ComposerSurfaceRuntime({
   markdownLivePreview = false,
   renderCompactControls,
   sendAccessory,
+  renderPrimaryAction,
   deferQuickPanel = false,
   initialTextSelection,
   deferredIntent
 }: ComposerSurfaceProps) {
+  const minimalHome = useIsMinimalHome()
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
   const sendMessageShortcut = _sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
+  const [historyRecall] = usePreference('chat.input.history_recall')
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
   const [pasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
@@ -764,6 +787,7 @@ export default function ComposerSurfaceRuntime({
   const pinnedLauncherIds = useComposerPinnedTools()
   const pinnedLauncherIdSet = useMemo(() => new Set(pinnedLauncherIds), [pinnedLauncherIds])
   const [composing, setComposing] = useState(false)
+  const compositionChangeRef = useLatest(onCompositionChange)
   const promptSuggestionRef = useRef({ text: promptSuggestion, dismiss: onDismissPromptSuggestion })
   promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
@@ -771,6 +795,7 @@ export default function ComposerSurfaceRuntime({
   const editorRef = useRef<Editor | null>(null)
   const textRef = useRef(text)
   const pendingLocalTextEchoRef = useRef<string | null>(null)
+  const draftResetRef = useRef(false)
   // The most recent full document serialization; served by getDraft() once the editor is gone.
   const lastSerializedDraftRef = useRef<ComposerSerializedDraft | null>(null)
   const inputListenersRef = useRef(new Set<(event?: QuickPanelInputEvent) => void>())
@@ -780,6 +805,7 @@ export default function ComposerSurfaceRuntime({
   const sendDisabledRef = useRef(sendDisabled)
   const sendBlockedReasonRef = useRef(sendBlockedReason)
   const sendMessageShortcutRef = useRef(sendMessageShortcut)
+  const historyRecallRef = useRef(historyRecall)
   const newlineShortcutRef = useRef(newlineShortcut)
   const steerShortcutRef = useRef(steerShortcut)
   const markdownLivePreviewRef = useRef(markdownLivePreview)
@@ -806,6 +832,7 @@ export default function ComposerSurfaceRuntime({
     sendDisabledRef.current = sendDisabled
     sendBlockedReasonRef.current = sendBlockedReason
     sendMessageShortcutRef.current = sendMessageShortcut
+    historyRecallRef.current = historyRecall
     newlineShortcutRef.current = newlineShortcut
     steerShortcutRef.current = steerShortcut
     markdownLivePreviewRef.current = markdownLivePreview
@@ -815,6 +842,7 @@ export default function ComposerSurfaceRuntime({
     isInputHistoryActiveRef.current = isInputHistoryActive
     onInputHistoryNavigateRef.current = onInputHistoryNavigate
   }, [
+    historyRecall,
     filesCount,
     steerShortcut,
     markdownLivePreview,
@@ -844,8 +872,13 @@ export default function ComposerSurfaceRuntime({
     if (panel.isVisible) panel.close('composer_override')
   }, [getQuickPanel, layerActive])
 
+  // A parent can replace the draft in its layout effect. Ignore that commit's stale text and tokens.
+  useLayoutEffect(() => {
+    draftResetRef.current = false
+  })
+
   useEffect(() => {
-    textRef.current = text
+    if (!draftResetRef.current) textRef.current = text
   }, [text])
 
   useEffect(() => {
@@ -891,11 +924,14 @@ export default function ComposerSurfaceRuntime({
       if (nextText === currentText) return
       textRef.current = nextText
       pendingLocalTextEchoRef.current = nextText
-      onTextChange(nextText)
       const nextContent = createPromptVariableContent(nextText)
-      if (editor) setComposerEditorContent(editor, lastSerializedDraftRef, nextContent)
+      const draft = serializeComposerDocument(nextContent)
+      lastSerializedDraftRef.current = draft
+      if (onDraftChange) onDraftChange(draft)
+      else onTextChange(nextText)
+      editor?.commands.setContent(nextContent, { emitUpdate: false })
     },
-    [onTextChange]
+    [onDraftChange, onTextChange]
   )
 
   const insertFolderToken = useCallback((path: string) => {
@@ -1007,8 +1043,6 @@ export default function ComposerSurfaceRuntime({
   const compactMeasurementInputsRef = useRef({
     draftTokens,
     fontSize,
-    renderCompactControls,
-    sendAccessory,
     text,
     tokens
   })
@@ -1018,21 +1052,17 @@ export default function ComposerSurfaceRuntime({
     const inputsChanged =
       previousInputs.draftTokens !== draftTokens ||
       previousInputs.fontSize !== fontSize ||
-      previousInputs.renderCompactControls !== renderCompactControls ||
-      previousInputs.sendAccessory !== sendAccessory ||
       previousInputs.text !== text ||
       previousInputs.tokens !== tokens
 
     compactMeasurementInputsRef.current = {
       draftTokens,
       fontSize,
-      renderCompactControls,
-      sendAccessory,
       text,
       tokens
     }
     if (inputsChanged) requestCompactMeasurement()
-  }, [draftTokens, fontSize, renderCompactControls, requestCompactMeasurement, sendAccessory, text, tokens])
+  }, [draftTokens, fontSize, requestCompactMeasurement, text, tokens])
   const toggleEditorExpandedRef = useRef(toggleEditorExpanded)
 
   useLayoutEffect(() => {
@@ -1129,6 +1159,7 @@ export default function ComposerSurfaceRuntime({
       pendingLocalTextEchoRef.current = null
 
       if (options?.resetHistory) {
+        draftResetRef.current = true
         resetManualHeight()
         const panel = getQuickPanel()
         if (panel.isVisible) panel.close('external')
@@ -1167,29 +1198,6 @@ export default function ComposerSurfaceRuntime({
     },
     [getQuickPanel, markdownLivePreview, resetManualHeight]
   )
-
-  useEffect(() => {
-    onActionsChange?.({
-      focus: focusEditor,
-      onTextChange: handleTextChangeFromTool,
-      replaceDraft,
-      appendText,
-      toggleExpanded: toggleEditorExpanded,
-      removeToken,
-      insertToken,
-      getDraft
-    })
-  }, [
-    focusEditor,
-    getDraft,
-    handleTextChangeFromTool,
-    insertToken,
-    onActionsChange,
-    removeToken,
-    replaceDraft,
-    appendText,
-    toggleEditorExpanded
-  ])
 
   const rootPanelOpenRefreshRequestedRef = useRef(false)
   const unifiedPanelListRefreshKeyRef = useRef<
@@ -1663,10 +1671,29 @@ export default function ComposerSurfaceRuntime({
   const activateFilePreview = useCallback<ComposerInputFilePreviewAction>((input) => {
     return previewInputFileRef.current?.(input)
   }, [])
+  const onLocateFileRangeRef = useRef(onLocateFileRange)
+  useLayoutEffect(() => {
+    onLocateFileRangeRef.current = onLocateFileRange
+  }, [onLocateFileRange])
+  const locateFileRange = useCallback((path: string, location: FileLocation) => {
+    onLocateFileRangeRef.current?.(path, location)
+  }, [])
 
   const renderComposerToken = useCallback<ComposerTokenRenderer>(
     (token, { selected, nodeViewProps }) => {
       const currentToken = tokenByIdRef.current.get(token.id) ?? token
+      if (currentToken.kind === 'reference' && onLocateFileRangeRef.current) {
+        const referenceToken = currentToken as ComposerDraftToken & { kind: 'reference' }
+        return (
+          <ReferenceComposerToken
+            token={referenceToken}
+            selected={selected}
+            onLocateFileRange={locateFileRange}
+            onRemove={() => removeToken(referenceToken.id)}
+            removeLabel={t('common.delete')}
+          />
+        )
+      }
       if (currentToken.kind !== 'file') return undefined
 
       const fileToken = currentToken as ComposerDraftToken & { kind: 'file' }
@@ -1684,7 +1711,7 @@ export default function ComposerSurfaceRuntime({
                 type="button"
                 variant="link"
                 size="sm"
-                className="text-link hover:text-link focus-visible:text-link h-auto min-h-0 w-fit justify-start gap-0 border-0 p-0 text-left text-xs leading-4 font-medium shadow-none focus-visible:border-0 focus-visible:underline focus-visible:ring-0 focus-visible:ring-offset-0"
+                className="h-auto min-h-0 w-fit justify-start gap-0 border-0 p-0 text-left text-xs leading-4 font-medium text-link shadow-none hover:text-link focus-visible:border-0 focus-visible:text-link focus-visible:underline focus-visible:ring-0 focus-visible:ring-offset-0"
                 onMouseDown={(event) => {
                   event.preventDefault()
                   event.stopPropagation()
@@ -1701,7 +1728,7 @@ export default function ComposerSurfaceRuntime({
         />
       )
     },
-    [activateFilePreview, handleShowPastedTextFileInInput, previewInputFile, removeToken, t]
+    [activateFilePreview, handleShowPastedTextFileInInput, locateFileRange, previewInputFile, removeToken, t]
   )
 
   const editorExtensions = useMemo(
@@ -1722,17 +1749,24 @@ export default function ComposerSurfaceRuntime({
       COMPOSITION_END_NOTIFY_TIMER_KEY,
       () => {
         const editor = editorRef.current
-        if (!editor || editor.isDestroyed) return
+        if (!editor || editor.isDestroyed) {
+          compositionChangeRef.current?.(false)
+          return
+        }
         // Typing fast enough starts the next composition before this fires; announcing "not composing"
         // then would run the close checks against a half-typed pinyin.
         if (editor.view.composing) return
+        compositionChangeRef.current?.(false)
         inputListenersRef.current.forEach((listener) =>
           listener({ isComposing: false, cause: isSyncingTokensRef.current ? 'state-sync' : 'user-input' })
         )
       },
       COMPOSITION_END_SETTLE_MS
     )
-  }, [setTimeoutTimer])
+  }, [compositionChangeRef, setTimeoutTimer])
+
+  // Release any active composition lock if the runtime remounts mid-composition (e.g. preview toggle).
+  useEffect(() => () => compositionChangeRef.current?.(false), [compositionChangeRef])
 
   const memoizedEditorProps = useMemo(
     () => ({
@@ -1741,7 +1775,7 @@ export default function ComposerSurfaceRuntime({
         // Keep the input focusable while a send temporarily makes it read-only.
         tabindex: '0',
         class:
-          'composer-tiptap box-border block w-full rounded-none break-words whitespace-pre-wrap text-foreground transition-none! outline-none',
+          'composer-tiptap box-border block w-full min-w-0 rounded-none break-words whitespace-pre-wrap text-foreground transition-none! outline-none',
         style: 'text-align: start'
       },
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => {
@@ -1764,27 +1798,28 @@ export default function ComposerSurfaceRuntime({
           }
         }
 
-        if (
-          (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.shiftKey &&
-          shouldHandleInputHistoryNavigation({
-            ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
-            isComposing: event.isComposing,
-            isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
-            key: event.key,
-            text: textRef.current
-          })
-        ) {
-          const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
-          const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
-          if (handled) {
-            if (exactCommandPanel) qp.close()
-            event.preventDefault()
-            event.stopPropagation()
-            return true
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          const historyRecall = historyRecallRef.current
+          const isHistoryShortcut = historyRecall !== 'off' && matchesHistoryRecallShortcut(event, historyRecall)
+          if (
+            isHistoryShortcut &&
+            shouldHandleInputHistoryNavigation({
+              ...getComposerSelectionState(view, event.key, isInputHistoryActiveRef.current),
+              isHistoryShortcut,
+              isComposing: event.isComposing,
+              isQuickPanelVisible: qp.isVisible && !exactCommandPanel,
+              key: event.key,
+              text: textRef.current
+            })
+          ) {
+            const direction: InputHistoryDirection = event.key === 'ArrowUp' ? 'up' : 'down'
+            const handled = onInputHistoryNavigateRef.current?.(direction) ?? false
+            if (handled) {
+              if (exactCommandPanel) qp.close()
+              event.preventDefault()
+              event.stopPropagation()
+              return true
+            }
           }
         }
 
@@ -1939,6 +1974,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionstart: () => {
+          compositionChangeRef.current?.(true)
           setComposing(true)
           const editor = editorRef.current
           if (!editor || editor.isDestroyed) return false
@@ -1982,7 +2018,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
+    [compositionChangeRef, getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(
@@ -2112,10 +2148,12 @@ export default function ComposerSurfaceRuntime({
       const nextText = draft.text
       textRef.current = nextText
       pendingLocalTextEchoRef.current = nextText
-      onTextChange(nextText)
+      if (onDraftChange) onDraftChange(draft)
+      else onTextChange(nextText)
       const inputEventCause = isSyncingTokensRef.current ? 'state-sync' : 'user-input'
       if (!updatedEditor.view.composing && inputEventCause === 'user-input') {
         clearTimeoutTimer(COMPOSITION_END_NOTIFY_TIMER_KEY)
+        compositionChangeRef.current?.(false)
       }
       inputListenersRef.current.forEach((listener) =>
         listener({ isComposing: updatedEditor.view.composing, cause: inputEventCause })
@@ -2143,6 +2181,32 @@ export default function ComposerSurfaceRuntime({
     editorRef.current = editor
   }, [editor])
 
+  // One-shot consumers may invoke an action as soon as it is published.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    onActionsChange?.({
+      focus: focusEditor,
+      onTextChange: handleTextChangeFromTool,
+      replaceDraft,
+      appendText,
+      toggleExpanded: toggleEditorExpanded,
+      removeToken,
+      insertToken,
+      getDraft
+    })
+  }, [
+    editor,
+    focusEditor,
+    getDraft,
+    handleTextChangeFromTool,
+    insertToken,
+    onActionsChange,
+    removeToken,
+    replaceDraft,
+    appendText,
+    toggleEditorExpanded
+  ])
+
   // The fallback textarea is removed in the same commit that attaches this view, so focus has to
   // land on it before paint — a deferred restore would leave a keystroke with nowhere to go.
   const focusHandoffDoneRef = useRef(false)
@@ -2169,7 +2233,7 @@ export default function ComposerSurfaceRuntime({
   }, [deferredIntent, editor, frameRef, initialTextSelection])
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return
+    if (!editor || editor.isDestroyed || draftResetRef.current) return
     const currentText = serializeComposerDocument(editor).text
     if (currentText === text) {
       pendingLocalTextEchoRef.current = null
@@ -2196,7 +2260,7 @@ export default function ComposerSurfaceRuntime({
   }, [editingHighlightKey, focusEditor])
 
   useEffect(() => {
-    if (!editor || editor.isDestroyed) return
+    if (!editor || editor.isDestroyed || draftResetRef.current) return
     const draft = serializeComposerDocument(editor)
     const desiredTokenIds = getTokenIds(tokens)
     isSyncingTokensRef.current = true
@@ -2378,7 +2442,7 @@ export default function ComposerSurfaceRuntime({
   const unifiedPanelAvailable = useMemo(() => {
     // Recompute when runtime launchers register or unregister.
     toolLaunchersVersion
-    if (!quickPanelReady || !quickPanelEnabled) return false
+    if (!quickPanelEnabled || (!isCompact && !quickPanelReady)) return false
 
     return hasUnifiedQuickPanelRootContent(getToolLaunchers?.() ?? [], {
       leadingItems: rootPanelLeadingItems,
@@ -2386,6 +2450,7 @@ export default function ComposerSurfaceRuntime({
     })
   }, [
     getToolLaunchers,
+    isCompact,
     quickPanelReady,
     quickPanelEnabled,
     rootPanelAdditionalItems,
@@ -2501,7 +2566,10 @@ export default function ComposerSurfaceRuntime({
     )
   }, [deferredIntent, editor, setTimeoutTimer, unifiedPanelAvailable, unifiedPanelOpen])
 
-  const quickPanelElement = quickPanelReady && quickPanelEnabled ? <QuickPanelView inputAdapter={inputAdapter} /> : null
+  const quickPanelElement =
+    quickPanelEnabled && (quickPanelReady || (isCompact && quickPanel.isVisible)) ? (
+      <QuickPanelView inputAdapter={inputAdapter} />
+    ) : null
   const showPauseButton = isLoading && sendDisabled
   const leftControls = renderLeftControls?.(inputAdapter, unifiedPanelControl)
   const aboveControls = renderAboveControls?.(inputAdapter, unifiedPanelControl)
@@ -2514,7 +2582,7 @@ export default function ComposerSurfaceRuntime({
     <button
       data-ui="chat.composer.action.pause"
       type="button"
-      className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+      className="flex size-7.5 shrink-0 items-center justify-center rounded-full text-error hover:bg-accent"
       aria-label={t('chat.input.pause')}
       onClick={() => void onPause()}>
       <CirclePause size={20} />
@@ -2528,13 +2596,14 @@ export default function ComposerSurfaceRuntime({
       label={editingState?.sendLabel}
     />
   )
+  const primaryAction = renderPrimaryAction ? renderPrimaryAction(sendAction, inputAdapter) : sendAction
   const editingModeHeader = editingState ? (
     <div
       role="status"
       aria-live="polite"
       aria-label={editingState.description ?? t('chat.input.editing_message')}
       data-composer-editing-header=""
-      className="text-muted-foreground flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-transparent px-3 text-xs">
+      className="flex h-9 shrink-0 items-center justify-between border-b border-border-subtle bg-transparent px-3 text-xs text-muted-foreground">
       <div className="flex min-w-0 items-center gap-1.5">
         <Pencil aria-hidden="true" data-composer-editing-icon="" className="size-3.5 shrink-0" />
         <span className="min-w-0 font-medium">{editingState.description ?? t('chat.input.editing')}</span>
@@ -2547,7 +2616,7 @@ export default function ComposerSurfaceRuntime({
               onClick={editingState.onLocate}
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+              className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
               aria-label={t('chat.input.locate_editing_message')}>
               <LocateFixed size={14} />
             </Button>
@@ -2559,7 +2628,7 @@ export default function ComposerSurfaceRuntime({
             onClick={saveEditingDraft}
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+            className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
             aria-label={t('common.save')}>
             <Check size={14} />
           </Button>
@@ -2570,7 +2639,7 @@ export default function ComposerSurfaceRuntime({
           disabled={editingState.cancelDisabled}
           variant="ghost"
           size="icon-sm"
-          className="text-muted-foreground! shrink-0 rounded-full hover:bg-accent hover:text-foreground!"
+          className="shrink-0 rounded-full text-muted-foreground! hover:bg-accent hover:text-foreground!"
           aria-label={t('chat.input.cancel_editing')}>
           <X size={14} />
         </Button>
@@ -2585,7 +2654,11 @@ export default function ComposerSurfaceRuntime({
       onPointerDownCapture={onVoiceTargetInteraction}
       onFocusCapture={onVoiceTargetInteraction}
       className={cn(
-        'transition-all duration-200 ease-in-out',
+        // Let route visibility take effect before tab activation tries to focus the editor.
+        'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
+        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
+        minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
         !embedded && (belowControls ? 'mb-0.5' : 'mb-3'),
         isEditingBorderHighlighted && !isDragging && 'border-primary ring-2 ring-primary/20',
@@ -2609,7 +2682,7 @@ export default function ComposerSurfaceRuntime({
             onMouseDown={startEditorResize}
             onKeyDown={handleResizeKeyDown}
             className="group/composer-resize-handle absolute top-0 right-4 left-4 z-3 h-2 cursor-row-resize [-webkit-app-region:no-drag] focus-visible:outline-none focus-visible:before:pointer-events-none focus-visible:before:absolute focus-visible:before:-inset-x-[16.5px] focus-visible:before:-top-[0.5px] focus-visible:before:h-5 focus-visible:before:rounded-t-[20px] focus-visible:before:border-t-2 focus-visible:before:border-ring">
-            <div className="group-data-[resizing=true]/composer-resize-handle:bg-border-strong absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:opacity-100" />
+            <div className="absolute top-0 right-0 left-0 h-0.5 rounded-full bg-border opacity-0 transition-opacity group-hover/composer-resize-handle:opacity-100 group-focus/composer-resize-handle:opacity-100 group-focus-visible/composer-resize-handle:opacity-0 group-data-[resizing=true]/composer-resize-handle:bg-border-strong group-data-[resizing=true]/composer-resize-handle:opacity-100" />
           </div>
           {!editingState ? (
             <div data-composer-expand-corner="" className="group/expand-corner absolute top-px right-px z-4 size-8">
@@ -2623,7 +2696,7 @@ export default function ComposerSurfaceRuntime({
                 onClick={handleExpandControlClick}
                 variant="ghost"
                 size="icon-sm"
-                className="text-muted-foreground pointer-events-none absolute top-1 right-1 size-5.5 translate-x-2.5 -translate-y-2.5 scale-80 rotate-[-8deg] rounded-full bg-transparent opacity-0 shadow-none transition-[opacity,translate,scale,rotate,color,background-color] duration-300 ease-out group-focus-within/expand-corner:pointer-events-auto group-focus-within/expand-corner:translate-x-0 group-focus-within/expand-corner:translate-y-0 group-focus-within/expand-corner:scale-100 group-focus-within/expand-corner:rotate-0 group-focus-within/expand-corner:bg-accent/80 group-focus-within/expand-corner:text-foreground group-focus-within/expand-corner:opacity-100 group-hover/expand-corner:pointer-events-auto group-hover/expand-corner:translate-x-0 group-hover/expand-corner:translate-y-0 group-hover/expand-corner:scale-100 group-hover/expand-corner:rotate-0 group-hover/expand-corner:bg-accent/80 group-hover/expand-corner:text-foreground group-hover/expand-corner:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:translate-y-0 focus-visible:scale-100 focus-visible:rotate-0 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 [&_svg]:!size-3"
+                className="pointer-events-none absolute top-1 right-1 size-5.5 translate-x-2.5 -translate-y-2.5 scale-80 rotate-[-8deg] rounded-full bg-transparent text-muted-foreground opacity-0 shadow-none transition-[opacity,translate,scale,rotate,color,background-color] duration-300 ease-out group-focus-within/expand-corner:pointer-events-auto group-focus-within/expand-corner:translate-x-0 group-focus-within/expand-corner:translate-y-0 group-focus-within/expand-corner:scale-100 group-focus-within/expand-corner:rotate-0 group-focus-within/expand-corner:bg-accent/80 group-focus-within/expand-corner:text-foreground group-focus-within/expand-corner:opacity-100 group-hover/expand-corner:pointer-events-auto group-hover/expand-corner:translate-x-0 group-hover/expand-corner:translate-y-0 group-hover/expand-corner:scale-100 group-hover/expand-corner:rotate-0 group-hover/expand-corner:bg-accent/80 group-hover/expand-corner:text-foreground group-hover/expand-corner:opacity-100 hover:bg-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:translate-x-0 focus-visible:translate-y-0 focus-visible:scale-100 focus-visible:rotate-0 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100 [&_svg]:!size-3"
                 aria-pressed={hasCustomHeight}
                 aria-label={hasCustomHeight ? t('chat.input.restore') : t('chat.input.expand')}>
                 <ExpandIcon className="transition-[scale] duration-300 ease-out group-focus-within/expand-corner:scale-110 group-hover/expand-corner:scale-110" />
@@ -2637,8 +2710,14 @@ export default function ComposerSurfaceRuntime({
       {topContent}
       <div
         data-composer-compact-row={isCompact ? '' : undefined}
-        className={isCompact ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents'}>
-        {isCompact ? <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} /> : null}
+        className={cn(
+          isCompact ? 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 px-2 py-1' : 'contents',
+          isCompact && unifiedPanelControl.available && 'grid-cols-[auto_minmax(0,1fr)_auto]',
+          isCompact && minimalHome && 'gap-1.5 py-1.5'
+        )}>
+        {isCompact && unifiedPanelControl.available && (
+          <ComposerToolMenu inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+        )}
         <div
           ref={frameRef}
           data-ui="part:composer-input"
@@ -2651,19 +2730,16 @@ export default function ComposerSurfaceRuntime({
           style={isCompact ? compactFrameStyle : frameStyle}>
           <ScrollArea
             type="auto"
-            className={cn(
-              'min-w-0 flex-1 [-webkit-app-region:no-drag]',
-              isCompact && '[&>[data-slot=scroll-area-scrollbar]]:hidden'
-            )}
+            orientation={isCompact ? 'none' : 'vertical'}
+            className="min-w-0 flex-1 [-webkit-app-region:no-drag]"
             style={{
               ...(markdownLivePreview && codeBlockStyle),
               ...(isCompact ? compactEditorContentStyle : editorContentStyle)
             }}
-            viewportProps={{ style: isCompact ? { overflowY: 'hidden' } : undefined }}
-            contentProps={{ className: 'grid min-h-full' }}>
+            contentProps={{ className: 'grid min-h-full min-w-0 grid-cols-[minmax(0,1fr)]' }}>
             <EditorContent
               editor={editor}
-              className="grid min-w-0"
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)]"
               onFocus={() => {
                 onVoiceTargetInteraction?.()
                 onFocus?.()
@@ -2715,7 +2791,7 @@ export default function ComposerSurfaceRuntime({
                 )}>
                 {sendAccessoryElement}
               </div>
-              <div className="flex shrink-0 items-center">{sendAction}</div>
+              <div className="flex shrink-0 items-center">{primaryAction}</div>
             </div>
           </ComposerTools>
         </div>

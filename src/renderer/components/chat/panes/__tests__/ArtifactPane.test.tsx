@@ -452,7 +452,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 // ArtifactPane renders markdown files through the shared StaticMarkdown renderer;
-// stub it so this unit test doesn't pull in the full Streamdown component graph.
+// stub it so this unit test doesn't pull in the full markdown component graph.
 vi.mock('@renderer/components/markdown', () => ({
   StaticMarkdown: ({ id, children }: { id: string; children: string }) => (
     <div data-testid="markdown" data-md-id={id}>
@@ -1400,6 +1400,17 @@ describe('ArtifactPane', () => {
 
     fireEvent.click(within(overlay).getByRole('button', { name: 'Open in Finder' }))
     await waitFor(() => expect(mocks.showInFolder).toHaveBeenCalledWith('/Users/suyao/Desktop/记忆商人.md'))
+  })
+
+  it('lets the preview header actions wrap and shrink so a narrow pane cannot clip them', async () => {
+    render(<ArtifactPaneHarness previewFileSelection={{ workspacePath: '/tmp/workspace', filePath: 'report.docx' }} />)
+    await screen.findByTestId('artifact-file-preview-overlay')
+
+    // Regression: a no-wrap `shrink-0` group ran past the overlay's clipped edge below ~440px,
+    // leaving refresh, open-in-app and the format toolbar's trailing buttons unclickable.
+    const actions = screen.getByTestId('artifact-file-preview-actions')
+    expect(actions).toHaveClass('flex-wrap', 'min-w-0', 'max-w-full')
+    expect(actions).not.toHaveClass('shrink-0')
   })
 
   it('focuses the preview overlay after file-tree selection and closes it with Escape', async () => {

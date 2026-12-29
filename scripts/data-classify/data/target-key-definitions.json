@@ -6,6 +6,13 @@
   },
   "definitions": [
     {
+      "targetKey": "plugin.official.denied_access",
+      "type": "Record<string, string[]>",
+      "defaultValue": {},
+      "status": "classified",
+      "description": "Host permissions turned off by the user for each official plugin"
+    },
+    {
       "targetKey": "feature.api_gateway.lan_http_enabled",
       "type": "boolean",
       "defaultValue": false,
@@ -95,6 +102,13 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Allow agents to control their visible browser pane (v2 new feature, no v1 source)"
+    },
+    {
+      "targetKey": "app.browser.open_chat_links_in_right_panel",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Open links from Chat messages in the topic browser pane (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "app.browser.open_links_in_browser",
@@ -286,6 +300,20 @@
       "description": "Enable supported hardware acceleration for local embedding and OCR inference (v2 new feature, no v1 source)"
     },
     {
+      "targetKey": "feature.local_model.download_source",
+      "type": "PreferenceTypes.LocalModelDownloadSource",
+      "defaultValue": "auto",
+      "status": "classified",
+      "description": "Preferred mirror source for downloading local model weights (auto, huggingface, hf-mirror, modelscope)"
+    },
+    {
+      "targetKey": "feature.local_model.idle_unload_minutes",
+      "type": "number",
+      "defaultValue": 5,
+      "status": "classified",
+      "description": "Default idle unload timeout in minutes for local chat models when not overridden per model"
+    },
+    {
       "targetKey": "chat.message.keep_intermediate_text",
       "type": "boolean",
       "defaultValue": false,
@@ -354,6 +382,13 @@
       "defaultValue": [],
       "status": "classified",
       "description": "Agent directory order shared by Code Mate and settings; installation and enabled groups take precedence"
+    },
+    {
+      "targetKey": "feature.code_cli.auto_update",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Automatically update enabled local agent CLIs when a newer in-app upgradeable version is available"
     },
     {
       "targetKey": "feature.code_cli.configs",
@@ -458,6 +493,13 @@
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
     },
     {
+      "targetKey": "ui.mode",
+      "type": "'efficiency' | 'minimal'",
+      "defaultValue": "efficiency",
+      "status": "classified",
+      "description": "Main window interface mode; efficiency preserves the full workspace navigation"
+    },
+    {
       "targetKey": "ui.tabs.connected",
       "type": "boolean",
       "defaultValue": false,
@@ -519,6 +561,20 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Exponential backoff between retry attempts (v2 新增，非迁移)"
+    },
+    {
+      "targetKey": "chat.stream.approval_idle_timeout_minutes",
+      "type": "number",
+      "defaultValue": 120,
+      "status": "classified",
+      "description": "Idle timeout in minutes while a tool call is awaiting human approval (0 disables timeout during approval wait)"
+    },
+    {
+      "targetKey": "chat.stream.idle_timeout_minutes",
+      "type": "number",
+      "defaultValue": 120,
+      "status": "classified",
+      "description": "Idle timeout in minutes for chat and agent streams when no chunks arrive (overridden by per-request timeout)"
     },
     {
       "targetKey": "image.retry.max_attempts",
@@ -1244,6 +1300,13 @@
       "defaultValue": "VALUE: null",
       "status": "classified",
       "description": "A second send-style shortcut that, in Agent mode while the session is streaming, sends the draft straight into the running turn instead of queueing it. No stored default: the effective default is platform-dependent (Command+Enter on macOS, Ctrl+Enter elsewhere) and resolved at read time. Send / newline / steer shortcuts are mutually exclusive."
+    },
+    {
+      "targetKey": "chat.input.history_recall",
+      "type": "PreferenceTypes.ComposerHistoryRecall",
+      "defaultValue": "arrow",
+      "status": "classified",
+      "description": "Composer input history recall policy; defaults to plain Up/Down"
     },
     {
       "targetKey": "chat.input.newline_shortcut",

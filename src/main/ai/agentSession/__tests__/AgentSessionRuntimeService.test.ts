@@ -3,6 +3,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
@@ -17,8 +18,10 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import type * as ForkDataModule from '@data/services/AgentSessionForkService'
 import type * as SessionMessageModule from '@data/services/AgentSessionMessageService'
 import type * as SessionModule from '@data/services/AgentSessionService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
+import { getAgentSessionRuntimeTurns } from '@main/ai/agentSession/agentSessionRuntimeState'
 import type { AgentSessionForkResources } from '@main/ai/agentSession/fork/resources'
 import {
   ACP_HOST_PERMISSION_MODE_ID,
@@ -40,10 +43,19 @@ import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
 import { AGENT_SESSION_API_RETRY_CACHE_KEY } from '@shared/ai/agentSessionApiRetry'
+import {
+  AGENT_SESSION_BUSY_REASONS,
+  AGENT_SESSION_BUSY_SCOPES,
+  AGENT_SESSION_READINESS_CACHE_KEY,
+  type AgentSessionBusyReason,
+  type AgentSessionBusyScope
+} from '@shared/ai/agentSessionReadiness'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
-import type { LocalAgentSelection } from '@shared/ai/localAgent'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { LocalAgentSelection, LocalAgentSessionView } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import { CodeCli } from '@shared/types/codeCli'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeUserInput } from '../../runtime/types'
@@ -63,6 +75,7 @@ const mocks = vi.hoisted(() => ({
   findStoredToolOwners: vi.fn(),
   hasSessionMessages: vi.fn<(_sessionId: string) => boolean>(),
   hasSessionMessage: vi.fn<(_sessionId: string, _messageId: string) => boolean>(() => true),
+  stagedFollowups: vi.fn<(_sessionId: string) => Array<{ messageId: string; contextId: string | null }>>(() => []),
   applyToolApprovalDecision: vi.fn(),
   applyPendingToolApprovalDecision: vi.fn(),
   retireAbandonedApproval: vi.fn(),
@@ -159,12 +172,14 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       lastTimelinePosition: () => 0,
       replaceMessageParts: mocks.replaceMessageParts,
       markAssistantMessageTerminalError: vi.fn(),
+      getHistoryRevisionTimestamp: () => undefined,
       getSessionMessage: mocks.getSessionMessage,
       getStoredMessagePart: mocks.getStoredMessagePart,
       getStoredMessageParts: mocks.getStoredMessageParts,
       findStoredToolOwners: mocks.findStoredToolOwners,
       hasSessionMessages: mocks.hasSessionMessages,
       hasSessionMessage: mocks.hasSessionMessage,
+      stagedFollowups: mocks.stagedFollowups,
       hasContextModelInput: agentSessionMessageService.hasContextModelInput.bind(agentSessionMessageService),
       applyToolApprovalDecision: mocks.applyToolApprovalDecision,
       applyPendingToolApprovalDecision: mocks.applyPendingToolApprovalDecision,
@@ -220,9 +235,10 @@ vi.mock('@application', async () => {
 const realFs = await vi.importActual<typeof FsPromises>('node:fs/promises')
 const { AgentSessionForkOperations } = await import('../fork')
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
+const { ComposerFollowupQueueService } = await import('../../ComposerFollowupQueueService')
 const { runtimeDriverRegistry } = await import('../../runtime/registry')
 const { toolApprovalRegistry } = await import('../../toolApproval/ToolApprovalRegistry')
-const busyScopes = ['foreground', 'runtime', 'archive', 'idle'] as const
+const busyScopes = AGENT_SESSION_BUSY_SCOPES
 const followupQueue = defaultServiceInstances.ComposerFollowupQueueService.hasQueuedItemsForSession
 
 function registerPendingApproval() {
@@ -612,7 +628,7 @@ describe('AgentSessionForkOperations recovery', () => {
     expect(journals.has(journal.operationId)).toBe(false)
   })
 
-  it('rejects a missing checkpoint before creating fork artifacts or rebuilding history', async () => {
+  it('rejects a pending assistant message before creating fork artifacts', async () => {
     const messageId = randomUUID()
     mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
     runtimeDriverRegistry.register({
@@ -623,17 +639,17 @@ describe('AgentSessionForkOperations recovery', () => {
         throw new Error('History validation must not connect')
       },
       async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
+        throw new Error('Pending messages must not reach native preparation')
       }
     })
     forkRecoveryMocks.read.mockReturnValue({
       agent: { id: 'fork-agent' },
-      messages: [{ id: messageId, role: 'assistant', status: 'success', data: {} }]
+      messages: [{ id: messageId, role: 'assistant', status: 'pending', data: {} }]
     })
 
     await expect(new AgentSessionForkOperations().fork(randomUUID(), messageId)).rejects.toMatchObject({
       name: 'AgentSessionForkError',
-      reason: 'legacy_history'
+      reason: 'not_turn_boundary'
     })
     await expect(lstat(forkRoot)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(lstat(workspaceRoot)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -714,6 +730,7 @@ describe('AgentSessionRuntimeService', () => {
           setShared: mocks.cacheSetShared,
           getShared: mocks.cacheGetShared,
           deleteShared: mocks.cacheDeleteShared,
+          subscribeSharedChange: vi.fn(() => () => {}),
           getPersist: vi.fn((key: string) => mocks.cachePersist.get(key) ?? {}),
           setPersist: vi.fn((key: string, value: unknown) => {
             mocks.cachePersist.set(key, value)
@@ -732,6 +749,7 @@ describe('AgentSessionRuntimeService', () => {
       if (name === 'WindowManager') return { ...defaultServiceInstances.WindowManager, getWindow: mocks.getWindow }
       if (name === 'IpcApiService') return { broadcast: mocks.broadcast, send: vi.fn(), broadcastToType: vi.fn() }
       if (name === 'ComposerFollowupQueueService') return defaultServiceInstances.ComposerFollowupQueueService
+      if (name === 'JobManager') return { registerHandler: vi.fn(), enqueue: vi.fn() }
       throw new Error(`Unexpected application.get(${name})`)
     })
   })
@@ -1103,16 +1121,212 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks a secondary root for archive while idle teardown selects the primary entry', async () => {
+    it('enforces the exhaustive reason x scope busy contract matrix', async () => {
+      const matrix: Record<AgentSessionBusyReason, Record<AgentSessionBusyScope, boolean>> = {
+        close_failed: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        edit_in_progress: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        workspace_change: { foreground: true, runtime: true, archive: false, idle: true, teardown: true },
+        shutting_down: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        write_quiesced: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        closing: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        stopping: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        connecting: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        fork_pending: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        pending_approval: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        slash_command_pending: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        foreground_busy: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
+        queued_followups: { foreground: false, runtime: false, archive: true, idle: true, teardown: true },
+        background_work: { foreground: false, runtime: true, archive: true, idle: true, teardown: true }
+      }
+
+      const setupReason: Record<
+        AgentSessionBusyReason,
+        (service: InstanceType<typeof AgentSessionRuntimeService>) => () => void
+      > = {
+        close_failed: (service) => {
+          ;(service as any).failedClosures.set('session-1', new Set([{}]))
+          return () => (service as any).failedClosures.clear()
+        },
+        edit_in_progress: (service) => {
+          ;(service as any).forks.edits.set('session-1', { operationId: 'op-1' })
+          return () => (service as any).forks.edits.delete('session-1')
+        },
+        workspace_change: (service) => {
+          ;(service as any).workspaceChanges.add('session-1')
+          return () => (service as any).workspaceChanges.delete('session-1')
+        },
+        shutting_down: (service) => {
+          ;(service as any).isShuttingDown = true
+          return () => {
+            ;(service as any).isShuttingDown = false
+          }
+        },
+        write_quiesced: (service) => {
+          const hold = service.pause('matrix')
+          return () => hold.dispose()
+        },
+        closing: (service) => {
+          const entry = getEntry(service)
+          entry.closing = true
+          return () => {
+            delete entry.closing
+          }
+        },
+        stopping: (service) => {
+          const entry = getEntry(service)
+          entry.stopping = { connection: entry.connection }
+          return () => {
+            delete entry.stopping
+          }
+        },
+        connecting: (service) => {
+          const entry = getEntry(service)
+          ;(service as any).connectionAttempts.set(entry, { id: 'attempt-1', promise: Promise.resolve(true) })
+          return () => (service as any).connectionAttempts.delete(entry)
+        },
+        fork_pending: (service) => {
+          ;(service as any).forks.pending.set('fork-1', { sourceSessionId: 'session-1' })
+          return () => (service as any).forks.pending.delete('fork-1')
+        },
+        pending_approval: () => {
+          registerPendingApproval()
+          return () => toolApprovalRegistry.clear('matrix')
+        },
+        slash_command_pending: (service) => {
+          const entry = getEntry(service)
+          entry.slashCommandRequestId = 'cmd-1'
+          return () => {
+            delete entry.slashCommandRequestId
+          }
+        },
+        foreground_busy: (service) => {
+          service.beginTurn(baseTurnInput)
+          return () => service.markTurnTerminal('session-1', 'success')
+        },
+        queued_followups: () => {
+          followupQueue.mockReturnValue(true)
+          return () => followupQueue.mockReturnValue(false)
+        },
+        background_work: (service) => {
+          const entry = getEntry(service)
+          ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+          return () => (service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
+        }
+      }
+
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      getEntry(service).connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      try {
+        for (const reason of AGENT_SESSION_BUSY_REASONS) {
+          const teardown = setupReason[reason](service)
+          try {
+            for (const scope of AGENT_SESSION_BUSY_SCOPES) {
+              const expected = matrix[reason][scope]
+              const actual = service.getSessionBusyState('session-1', { scope })
+              expect(actual, `${reason} x ${scope}`).toEqual(expected ? { busy: true, reason } : { busy: false })
+            }
+          } finally {
+            teardown()
+          }
+        }
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('broadcasts readiness snapshots for fresh turns, background work, workspace change, approvals, and queued follow-ups', async () => {
+      const queueService = new ComposerFollowupQueueService()
+      const previousGet = mocks.applicationGet.getMockImplementation()
+      mocks.applicationGet.mockImplementation((name: string) =>
+        name === 'ComposerFollowupQueueService' ? queueService : previousGet?.(name)
+      )
+      const service = new AgentSessionRuntimeService()
+      await (service as any).onInit()
+      const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY('session-1')
+      try {
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        service.beginTurn(baseTurnInput)
+        expect(mocks.cacheSetShared).toHaveBeenCalledWith(readinessKey, { busy: true, reason: 'foreground_busy' })
+
+        const entry = getEntry(service)
+        entry.connection = { close: vi.fn(), events: [] }
+        service.markTurnTerminal('session-1', 'success')
+        expect(mocks.cacheDeleteShared).toHaveBeenCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: true })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'background_work' })
+        ;(service as any).handleRuntimeEvent(entry, { type: 'background-work-state', active: false })
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        registerPendingApproval()
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'pending_approval' })
+        toolApprovalRegistry.clear('readiness-test')
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        await service.changeWorkspace('session-1', async () => {
+          expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, {
+            busy: true,
+            reason: 'workspace_change'
+          })
+        })
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
+
+        mocks.cacheSetShared.mockClear()
+        mocks.cacheDeleteShared.mockClear()
+        const topicId = buildAgentSessionTopicId('session-1')
+        const queued = queueService.enqueue({
+          topicId,
+          draft: { text: 'follow up', tokens: [] },
+          payload: { text: 'follow up', userMessageParts: [{ type: 'text', text: 'follow up' }] }
+        })
+        expect(mocks.cacheSetShared).toHaveBeenLastCalledWith(readinessKey, { busy: true, reason: 'queued_followups' })
+        expect(queueService.remove(topicId, queued.id)).toBe(true)
+        expect(mocks.cacheDeleteShared).toHaveBeenLastCalledWith(readinessKey)
+      } finally {
+        await service.closeSession('session-1')
+        mocks.applicationGet.mockImplementation(previousGet!)
+      }
+    })
+
+    it('does not re-broadcast readiness for retired sessions on pause and resume', async () => {
+      const service = new AgentSessionRuntimeService()
+      const readinessKey = AGENT_SESSION_READINESS_CACHE_KEY('session-1')
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.connection = { close: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+      await service.closeSession('session-1')
+
+      mocks.cacheSetShared.mockClear()
+      mocks.cacheDeleteShared.mockClear()
+      const hold = service.pause('test-quiesce')
+      hold.dispose()
+
+      expect(mocks.cacheSetShared).not.toHaveBeenCalledWith(readinessKey, expect.anything())
+      expect(mocks.cacheDeleteShared).not.toHaveBeenCalledWith(readinessKey)
+    })
+
+    it('closes idle primary and secondary entries only after checking archive busy state', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
       const secondary = getEntry(service)
       secondary.secondaryContextId = 'secondary-context'
-      secondary.connection = { close: vi.fn(), events: [] }
+      const secondaryClose = vi.fn()
+      secondary.connection = { close: secondaryClose, events: [] }
       service['entries'].delete('session-1')
       service.beginTurn(baseTurnInput)
       const primary = getEntry(service)
-      primary.connection = { close: vi.fn(), events: [] }
+      const primaryClose = vi.fn()
+      primary.connection = { close: primaryClose, events: [] }
       service.markTurnTerminal('session-1', 'success')
       service['secondaryRoots'].set(secondary.secondaryContextId, secondary)
       try {
@@ -1123,18 +1337,21 @@ describe('AgentSessionRuntimeService', () => {
           busy: true,
           reason: 'foreground_busy'
         })
-        const closeSession = vi.spyOn(service, 'closeSession').mockResolvedValue(undefined)
-        try {
-          await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(true)
-          expect(closeSession).toHaveBeenCalledExactlyOnceWith('session-1')
-          service['entries'].delete('session-1')
-          closeSession.mockClear()
-          await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
-          expect(closeSession).not.toHaveBeenCalled()
-        } finally {
-          service['entries'].set('session-1', primary)
-          closeSession.mockRestore()
-        }
+        expect(service.getSessionBusyState('session-1', { scope: 'teardown' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
+        await expect(service.closeIdleSessions(['session-1', 'unowned-session'])).resolves.toBe(false)
+        expect(primaryClose).not.toHaveBeenCalled()
+        expect(secondaryClose).not.toHaveBeenCalled()
+
+        const secondaryTurn = getAgentSessionRuntimeTurns(secondary.runtimeState)[0] as { turnId: string }
+        service.markTurnTerminal('session-1', 'success', secondaryTurn.turnId)
+        await expect(service.closeIdleSessions(['session-1'])).resolves.toBe(true)
+        expect(primaryClose).toHaveBeenCalledTimes(1)
+        expect(secondaryClose).toHaveBeenCalledTimes(1)
+        expect(service['secondaryRoots'].size).toBe(0)
+        expect(service['entries'].has('session-1')).toBe(false)
       } finally {
         await service.closeSession('session-1')
       }
@@ -1162,15 +1379,240 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks composer follow-ups after foreground work and only for idle readiness', async () => {
+    it('checks composer follow-ups after foreground work for idle and archive readiness', async () => {
       const service = new AgentSessionRuntimeService()
       followupQueue.mockReturnValue(true)
       expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'queued_followups' })
       expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
       service.beginTurn(baseTurnInput)
       try {
         expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'foreground_busy' })
+        expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('emits onFollowupsChanged and atomically edits followups with cancel-edit cleanup', async () => {
+      const service = new AgentSessionRuntimeService()
+      const changed: string[] = []
+      const sub = service.onFollowupsChanged((id) => changed.push(id))
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const calls: Array<{ type: string; token?: string; ownerLive?: boolean }> = []
+      let failEdit = false
+      let rejectBegin = false
+      const changeFollowups = vi.fn(async (change: any, _activeRun?: any, editor?: any) => {
+        calls.push({ type: change.type, token: change.token, ownerLive: editor?.isLive('desktop-window') })
+        if (change.type === 'begin-edit') return !rejectBegin
+        if (change.type === 'edit') {
+          if (failEdit) throw new Error('edit failed')
+          return true
+        }
+        return true
+      })
+      entry.connection = { close: vi.fn(), changeFollowups, events: [] }
+      try {
+        expect(service.getFollowupQueueRevision('session-1')).toBe(0)
+        // Fire followup-queue update -> bumps revision and emits onFollowupsChanged.
+        ;(service as any).handleRuntimeEvent(
+          entry,
+          {
+            type: 'followup-queue',
+            queue: [{ id: 'f1', revision: 0, parts: [{ type: 'text', text: 'initial' }] }],
+            paused: false
+          },
+          entry.connection
+        )
+        expect(service.getFollowupQueueRevision('session-1')).toBe(1)
+        expect(changed).toEqual(['session-1'])
+
+        // Atomic headless edit succeeds via begin-edit -> edit without stealing desktop edit locks.
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'updated' }])
+        ).resolves.toEqual({ ok: true })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit'])
+        expect(calls[0].ownerLive).toBe(true)
+
+        // Conflict when Desktop holds lock or revision drifted.
+        calls.length = 0
+        rejectBegin = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'conflict' }])
+        ).resolves.toEqual({ ok: false, reason: 'conflict' })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit'])
+
+        // Failure during edit always invokes cancel-edit cleanup.
+        calls.length = 0
+        rejectBegin = false
+        failEdit = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'boom' }])
+        ).rejects.toThrow('edit failed')
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit', 'cancel-edit'])
+        expect(calls[0].token).toBe(calls[2].token)
+
+        // Connection reset clears followups cache and emits onFollowupsChanged.
+        ;(service as any).resetConnectionRuntimeState(entry, entry.connection)
+        expect(service.getFollowupQueueRevision('session-1')).toBe(2)
+        expect(changed).toEqual(['session-1', 'session-1'])
+      } finally {
+        sub.dispose()
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('reports canSteerFollowups and getActiveSteerableTurnId only when the live connection exposes native steer', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      try {
+        // Active turn without a steerable connection (e.g. Copilot ACP) reports false.
+        entry.connection = { close: vi.fn(), contextId: 'ctx-1', events: [] }
+        entry.connectionGeneration = 'gen-1'
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+
+        // Active turn with native threadInput.steer.submit reports true and returns turnId.
+        entry.connection = {
+          close: vi.fn(),
+          contextId: 'ctx-1',
+          events: [],
+          threadInput: {
+            steer: { whenIdle: 'reject', submit: vi.fn() }
+          }
+        }
+        expect(service.canSteerFollowups('session-1')).toBe(true)
+        expect(service.getActiveSteerableTurnId('session-1')).toBe(handle.turnId)
+
+        // Once the turn ends, steering is no longer available.
+        service.markTurnTerminal('session-1', 'success')
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('blocks archive readiness when cold durable staged follow-ups exist without a live cache entry', () => {
+      const service = new AgentSessionRuntimeService()
+      mocks.stagedFollowups.mockReturnValueOnce([{ messageId: 'staged-1', contextId: 'ctx-1' }])
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
+      // An explicit empty live cache snapshot overrides cold fallback without querying SQLite.
+      mocks.stagedFollowups.mockClear()
+      mocks.cacheGetShared.mockReturnValueOnce({ items: [], paused: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(mocks.stagedFollowups).not.toHaveBeenCalled()
+    })
+
+    it('validates steer config compatibility, mid-turn model drift, and durable steer execution fencing', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({
+        ...baseTurnInput,
+        reasoningEffort: 'high',
+        serviceTier: 'flex',
+        fastMode: true,
+        userMessage: userMessage('user-1')
+      })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      const changeFollowups = vi.fn(async () => true)
+      entry.connection = {
+        close: vi.fn(),
+        contextId: 'ctx-1',
+        events: [],
+        changeFollowups,
+        threadInput: { steer: { whenIdle: 'reject', submit: vi.fn() } }
+      }
+      entry.connectionGeneration = 'gen-1'
+      try {
+        expect(service.getActiveSteerableTurnConfig('session-1')).toEqual({
+          turnId: handle.turnId,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: true
+        })
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(true)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'default',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: false
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            knowledgeBaseIds: ['kb-extra']
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            headless: true
+          })
+        ).toBe(false)
+
+        // Durable steer respects expectedTurnId and verifyExecution fences inside changeFollowups.
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: 'wrong-turn',
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(false)
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => false
+          })
+        ).resolves.toBe(false)
+        expect(changeFollowups).not.toHaveBeenCalled()
+
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(true)
+        expect(changeFollowups).toHaveBeenCalledTimes(1)
+
+        // Mid-turn model override change invalidates native steer eligibility.
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
       } finally {
         await service.closeSession('session-1')
       }
@@ -1244,32 +1686,22 @@ describe('AgentSessionRuntimeService', () => {
 
   it('blocks edits only on the source session until its fork settles', async () => {
     const service = new AgentSessionRuntimeService()
-    mocks.getAgent.mockReturnValueOnce({ id: 'fork-agent', type: 'pi-durable' })
-    runtimeDriverRegistry.register({
-      type: 'pi-durable',
-      validateSession() {},
-      isForkCheckpoint: (value) => DurableForkCheckpointSchema.safeParse(value).success,
-      async connect() {
-        throw new Error('History validation must not connect')
-      },
-      async fork() {
-        throw new Error('Missing checkpoints must not reach native preparation')
-      }
-    })
-    forkRecoveryMocks.read.mockReturnValueOnce({
-      agent: { id: 'fork-agent' },
-      messages: [{ id: 'assistant-1', role: 'assistant', status: 'success', data: {} }]
-    })
-    const fork = service.forkSession('session-1', 'assistant-1')
-    const settled = expect(fork).rejects.toMatchObject({ reason: 'legacy_history' })
-    expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
-    expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-    expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
-    expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
-    expect(() => service.assertSessionEditable('session-2')).not.toThrow()
-    await settled
-    expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    const gate = Promise.withResolvers<string>()
+    const run = vi.spyOn(service['forks'] as any, 'run').mockReturnValue(gate.promise)
+    try {
+      const fork = service.forkSession('session-1', 'assistant-1')
+      expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'fork_pending' })
+      expect(service.getSessionBusyState('session-2')).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
+      expect(() => service.assertSessionEditable('session-2')).not.toThrow()
+      gate.resolve('forked-session')
+      await fork
+      expect(() => service.assertSessionEditable('session-1')).not.toThrow()
+    } finally {
+      run.mockRestore()
+    }
   })
 
   describe('idle-required slash commands', () => {
@@ -1754,6 +2186,52 @@ describe('AgentSessionRuntimeService', () => {
   })
 
   describe('respondToolApproval', () => {
+    it.each([
+      { local: true, reason: undefined, expected: 'stop' },
+      { local: true, reason: '  ', expected: 'stop' },
+      { local: true, reason: 'Explain the change without writing.', expected: 'text-only' },
+      { local: false, reason: undefined, expected: undefined }
+    ])(
+      'limits an explicit refusal to the current local reply (local: $local, reason: $reason)',
+      async ({ local, reason, expected }) => {
+        await defaultServiceInstances.PreferenceService.set('agent.input.suggestions.enabled', true)
+        const service = new AgentSessionRuntimeService()
+        const input = {
+          ...baseTurnInput,
+          agentType: 'pi-durable',
+          modelId: local ? localLlmUniqueModelId('qwen3.5-9b-q4_0') : baseTurnInput.modelId
+        }
+        service.beginTurn(input)
+        const predictPrompt = vi.fn(async () => 'run tests')
+        getEntry(service).connection = { close: vi.fn(), send: vi.fn(), events: [], predictPrompt }
+        toolApprovalRegistry.register({
+          approvalId: 'decline-write',
+          sessionId: input.sessionId,
+          toolCallId: 'tool-write',
+          toolName: 'write',
+          originalInput: { path: 'result.txt', content: '13' },
+          resolve: vi.fn()
+        })
+        expect(service.respondToolApproval('decline-write', { approved: false, reason })).toEqual({ ok: true })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBe(expected)
+        service.markTurnTerminal(input.sessionId, 'success')
+        const prediction = (replyId: string) =>
+          service.predictPrompt({
+            sessionId: input.sessionId,
+            replyId,
+            modelId: input.modelId,
+            requestId: crypto.randomUUID()
+          })
+        expect(await prediction(input.assistantMessageId)).toEqual({ supported: true, text: local ? '' : 'run tests' })
+        expect(predictPrompt).toHaveBeenCalledTimes(local ? 0 : 1)
+        service.beginTurn({ ...input, assistantMessageId: 'next-reply' })
+        expect(service.getInteractionState(input.sessionId).localToolRefusal).toBeUndefined()
+        service.markTurnTerminal(input.sessionId, 'success')
+        expect(await prediction('next-reply')).toEqual({ supported: true, text: 'run tests' })
+        await service.closeSession(input.sessionId)
+      }
+    )
+
     it('clears the live awaiting-approval anchor as soon as the decision is dispatched', () => {
       const resolve = vi.fn()
       toolApprovalRegistry.register({
@@ -2507,6 +2985,36 @@ describe('AgentSessionRuntimeService', () => {
       expect(entry.currentTurn.headless).toBe(true)
       expect(entry.pendingTurns).toHaveLength(0)
       expect(service.getInteractionState('session-1').currentTurn).toBe('headless')
+    })
+
+    it('reports current-turn attachment paths for read-only approval roots', () => {
+      const service = new AgentSessionRuntimeService()
+      const attachment = path.join(tmpdir(), 'photo.jpg')
+      const message = userMessage('user-attachment')
+      message.data.parts.push({
+        type: 'file',
+        url: pathToFileURL(attachment).href,
+        mediaType: 'image/jpeg',
+        filename: 'photo.jpg'
+      })
+
+      service.beginTurn({
+        ...baseTurnInput,
+        headless: true,
+        autoApproveHeadlessTools: true,
+        userMessage: message
+      })
+
+      expect(service.getInteractionState('session-1')).toEqual({
+        currentTurn: 'headless',
+        userResponse: 'unavailable',
+        autoApproveHeadlessTools: true,
+        attachmentPaths: [attachment]
+      })
+      service.markTurnTerminal('session-1', 'success')
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('attachmentPaths')
+      service.beginTurn(baseTurnInput)
+      expect(service.getInteractionState('session-1')).not.toHaveProperty('attachmentPaths')
     })
 
     it('uses the session override for interactive and headless delivery enqueues', () => {
@@ -5690,13 +6198,16 @@ describe('AgentSessionRuntimeService', () => {
 
     const closing = service.closeSession('session-1')
 
-    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.closing.session-1', true)
+    expect(mocks.cacheSetShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'), {
+      busy: true,
+      reason: 'closing'
+    })
     expect(() => service.assertSessionEditable('session-1')).toThrow('busy')
 
     closed.resolve()
     await closing
 
-    expect(mocks.cacheSetShared).toHaveBeenCalledWith('agent.session.closing.session-1', false)
+    expect(mocks.cacheDeleteShared).toHaveBeenCalledWith(AGENT_SESSION_READINESS_CACHE_KEY('session-1'))
     expect(() => service.assertSessionEditable('session-1')).not.toThrow()
   })
 
@@ -6302,6 +6813,7 @@ describe('AgentSessionRuntimeService', () => {
     it('discards a late reading after the connection was replaced mid-read', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
+      mocks.cacheSetShared.mockClear()
       const entry = getEntry(service)
       const lateReading = reading(11, 'old-model')
       const late = createDeferred<typeof lateReading>()
@@ -6318,6 +6830,7 @@ describe('AgentSessionRuntimeService', () => {
     it('drops the reading once the session entry is gone', async () => {
       const service = new AgentSessionRuntimeService()
       service.beginTurn(baseTurnInput)
+      mocks.cacheSetShared.mockClear()
       const entry = getEntry(service)
       const late = createDeferred<ReturnType<typeof reading>>()
       entry.connection = { getContextUsage: vi.fn().mockReturnValue(late.promise) } as any
@@ -7094,6 +7607,73 @@ describe('AgentSessionRuntimeService', () => {
       sessionId: 'session-1',
       result: usage
     })
+  })
+
+  it('preserves cached context usage across same-model reconnects and deduplicates local session info broadcasts', () => {
+    const service = new AgentSessionRuntimeService()
+    service.beginTurn(baseTurnInput)
+    const entry = getEntry(service)
+    entry.agentType = 'local'
+    entry.contextUsageModel = baseTurnInput.modelId
+    const connection = { close: vi.fn(), send: vi.fn(), events: [] }
+    entry.connection = connection
+    mocks.cacheDeleteShared.mockClear()
+
+    ;(service as any).resetConnectionRuntimeState(entry, connection, { preserveContextUsage: true })
+    expect(mocks.cacheDeleteShared).not.toHaveBeenCalledWith('agent.session.context_usage.session-1')
+
+    mocks.broadcast.mockClear()
+    const info = { models: [], images: true, resume: true }
+    ;(service as any).publishLocalSessionInfo(entry, info)
+    ;(service as any).publishLocalSessionInfo(entry, { ...info })
+
+    const sessionUpdates = mocks.broadcast.mock.calls.filter(([event]) => event === 'ai.local_agents.session_updated')
+    expect(sessionUpdates).toHaveLength(1)
+  })
+
+  it('keeps persisted context usage across failed compaction and clears it when compaction commits or native model changes', () => {
+    const saveContextUsageSpy = vi.spyOn(agentSessionService, 'saveContextUsage').mockImplementation(() => {})
+    try {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.agentType = 'local'
+      entry.contextUsageModel = baseTurnInput.modelId
+      entry.connection = { close: vi.fn(), send: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+
+      // Compaction start fences live cache without erasing persisted SQLite context usage.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      expect(mocks.cacheDeleteShared).toHaveBeenCalledWith('agent.session.context_usage.session-1')
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Failed compaction leaves the persisted SQLite snapshot intact.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-error', error: 'Cursor compaction failed' })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Committed compaction (status: done) clears the stale persisted snapshot.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'compaction-complete',
+        anchor: { status: 'done', phase: 'agent-session', trigger: 'auto' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+
+      // Native ACP model switch via localSessionInfo clears persisted context usage.
+      saveContextUsageSpy.mockClear()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-a', name: 'Native A' }
+      })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-b', name: 'Native B' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+    } finally {
+      saveContextUsageSpy.mockRestore()
+    }
   })
 
   it('clears session-scoped shared cache entries when closing a session', async () => {
@@ -9491,6 +10071,416 @@ describe('AgentSessionRuntimeService', () => {
     )
     expect(mocks.broadcastTopicError).not.toHaveBeenCalled()
     expect(service.isSessionBusy('session-1')).toBe(false)
+  })
+
+  it('fires onLocalSessionUpdated, prepares window-free local controls, enforces confirmation checks, and handles setSessionModel', async () => {
+    const { agentSessionService: sessionSvc } = await import('@data/services/AgentSessionService')
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-local', type: 'local', name: 'Local ACP', instructions: '', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-local', name: 'Workspace', path: '/workspace', type: 'user', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'session-1',
+        agentId: 'agent-local',
+        workspaceId: 'ws-local',
+        type: 'conversation',
+        name: 'Local Session',
+        orderKey: 'a0'
+      })
+      .run()
+    const getConversationSpy = vi.spyOn(sessionSvc, 'getConversationById').mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-local',
+      workspace: { path: '/workspace' }
+    } as never)
+    mocks.getSessionById.mockReturnValue({ id: 'session-1', agentId: 'agent-local', workspace: { path: '/workspace' } })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-local',
+      type: 'local',
+      model: null,
+      localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} }
+    })
+
+    const liveInfo = {
+      models: [
+        { id: 'model-a', name: 'Model A' },
+        { id: 'model-b', name: 'Model B' }
+      ],
+      activeModel: { id: 'model-a', name: 'Model A' },
+      images: true,
+      resume: true,
+      configOptions: [
+        {
+          id: 'allow_all',
+          name: 'Allow All',
+          type: 'boolean' as const,
+          currentValue: false,
+          confirmationValue: true
+        },
+        {
+          id: 'risk_mode',
+          name: 'Risk Mode',
+          type: 'select' as const,
+          currentValue: 'safe',
+          options: [
+            { value: 'safe', name: 'Safe' },
+            { value: 'danger', name: 'Danger', requiresConfirmation: true as const }
+          ]
+        }
+      ],
+      thoughtLevel: {
+        id: 'acp-effort',
+        application: 'session' as const,
+        currentValue: 'default',
+        options: [
+          { value: 'default', name: 'Default' },
+          { value: 'high', name: 'High' }
+        ]
+      }
+    }
+    const selectModel = vi.fn(async (modelId: string) => {
+      liveInfo.activeModel = { id: modelId, name: modelId }
+      return liveInfo
+    })
+    const syncLocalModelTarget = vi.fn()
+    const setConfigOption = vi.fn(async (configId: string, value: string | boolean) => {
+      const opt = liveInfo.configOptions.find((item) => item.id === configId)
+      if (opt && opt.type === 'boolean' && typeof value === 'boolean') opt.currentValue = value
+      if (opt && opt.type === 'select' && typeof value === 'string') opt.currentValue = value
+      return liveInfo
+    })
+    const setThoughtLevel = vi.fn(async (_id: string, val: string) => {
+      liveInfo.thoughtLevel.currentValue = val
+      return liveInfo
+    })
+    const updateLocalModelSpy = vi.spyOn(sessionSvc, 'updateLocalModel').mockImplementation(
+      () =>
+        ({
+          id: 'session-1',
+          agentId: 'agent-local',
+          workspace: { path: '/workspace' }
+        }) as never
+    )
+    const getLocalModelSpy = vi.spyOn(sessionSvc, 'getLocalModel').mockReturnValue(undefined)
+    const connectionQueue = createAsyncQueue<any>()
+    const connectSpy = vi.fn().mockResolvedValue({
+      ...connectionQueue,
+      reconcile: vi.fn().mockResolvedValue('current'),
+      localRuntime: { providerId: 'provider-acp', presetId: 'opencode', enabled: true, args: [], env: {} },
+      localSessionInfo: liveInfo,
+      selectModel,
+      syncLocalModelTarget,
+      setConfigOption,
+      setThoughtLevel
+    })
+
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-local',
+      commands: () => ({ liveCatalog: 'push' }),
+      connect: connectSpy,
+      validateSession: vi.fn()
+    })
+
+    const service = new AgentSessionRuntimeService()
+    const localEvents: Array<{ sessionId: string; view: LocalAgentSessionView }> = []
+    const sub = service.onLocalSessionUpdated((event) => localEvents.push(event))
+
+    try {
+      // Pre-saved effort override with empty configId replays on first connect.
+      service.saveLocalSessionEffortOverride('session-1', { configId: '', value: 'high' })
+
+      const view = await service.prepareLocalSessionControls('session-1')
+      expect(view.info?.activeModel?.id).toBe('model-a')
+      expect(setThoughtLevel).toHaveBeenCalledWith('acp-effort', 'high')
+      expect(localEvents.some((e) => e.sessionId === 'session-1')).toBe(true)
+
+      // Finding #5: in-place mutation of connection.localSessionInfo must not suppress subsequent local-session-info events.
+      const countBeforeMutation = localEvents.length
+      liveInfo.thoughtLevel.currentValue = 'default'
+      // oxlint-disable-next-line no-restricted-globals -- Mirror AcpConnection emitting a cloned snapshot after mutating localSessionInfo in place.
+      connectionQueue.push({ type: 'local-session-info', info: structuredClone(liveInfo) })
+      await vi.waitFor(() => {
+        expect(localEvents.length).toBeGreaterThan(countBeforeMutation)
+      })
+      expect(localEvents.at(-1)?.view.info?.thoughtLevel?.currentValue).toBe('default')
+
+      // Full access confirmation check in owner layer.
+      expect(() => service.assertFullAccessConfirmation('bypassPermissions')).toThrow(/confirmation/i)
+      expect(() => service.assertFullAccessConfirmation('bypassPermissions', true)).not.toThrow()
+      expect(() => service.assertFullAccessConfirmation('auto')).not.toThrow()
+
+      // Risk confirmation for boolean confirmationValue & select requiresConfirmation.
+      await expect(
+        service.setLocalConfigOption('session-1', 'allow_all', true, { enforceRiskConfirmation: true })
+      ).rejects.toThrow(/confirm/i)
+      await service.setLocalConfigOption('session-1', 'allow_all', true, {
+        enforceRiskConfirmation: true,
+        confirmedRisk: true
+      })
+      expect(setConfigOption).toHaveBeenCalledWith('allow_all', true)
+
+      await expect(
+        service.setLocalConfigOption('session-1', 'risk_mode', 'danger', { enforceRiskConfirmation: true })
+      ).rejects.toThrow(/confirm/i)
+      await service.setLocalConfigOption('session-1', 'risk_mode', 'danger', {
+        enforceRiskConfirmation: true,
+        confirmedRisk: true
+      })
+      expect(setConfigOption).toHaveBeenCalledWith('risk_mode', 'danger')
+
+      // Finding #10: live ACP setSessionModel calls selectModel, updates DB via updateLocalModel, and syncs connection target.
+      await service.setSessionModel('session-1', { kind: 'local', selection: { kind: 'native', modelId: 'model-b' } })
+      expect(selectModel).toHaveBeenCalledWith('model-b')
+      expect(updateLocalModelSpy).toHaveBeenCalledWith('session-1', { kind: 'native', modelId: 'model-b' })
+      expect(syncLocalModelTarget).toHaveBeenCalledWith({ kind: 'native', modelId: 'model-b' })
+
+      // Finding #6: Desktop selectLocalSessionModel syncs persisted override via updateLocalModel (not setLocalModel).
+      updateLocalModelSpy.mockClear()
+      syncLocalModelTarget.mockClear()
+      getLocalModelSpy.mockReturnValue({ kind: 'native', modelId: 'model-b' })
+      await service.selectLocalSessionModel('session-1', 'model-a')
+      expect(updateLocalModelSpy).toHaveBeenCalledWith('session-1', { kind: 'native', modelId: 'model-a' })
+      expect(syncLocalModelTarget).toHaveBeenCalledWith({ kind: 'native', modelId: 'model-a' })
+    } finally {
+      sub.dispose()
+      getConversationSpy.mockRestore()
+      updateLocalModelSpy.mockRestore()
+      getLocalModelSpy.mockRestore()
+      await service.closeSession('session-1')
+    }
+  })
+
+  it('returns immediately from prepareLocalSessionControls for built-in and non-ACP local sessions without connecting', async () => {
+    const { agentSessionService: sessionSvc } = await import('@data/services/AgentSessionService')
+    const connectSpy = vi.fn()
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-non-acp',
+      commands: () => ({}),
+      connect: connectSpy,
+      validateSession: vi.fn()
+    })
+
+    const getConversationSpy = vi.spyOn(sessionSvc, 'getConversationById').mockReturnValue({
+      id: 'session-non-acp',
+      agentId: 'agent-non-acp',
+      workspace: { path: '/workspace' }
+    } as never)
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-non-acp',
+      agentId: 'agent-non-acp',
+      workspace: { path: '/workspace' }
+    })
+
+    const service = new AgentSessionRuntimeService()
+    try {
+      // Built-in agent returns idle view immediately without connecting or throwing.
+      mocks.getAgent.mockReturnValue({
+        id: 'agent-non-acp',
+        type: 'claude-code',
+        model: baseTurnInput.modelId
+      })
+      const builtinView = await service.prepareLocalSessionControls('session-non-acp')
+      expect(builtinView.info).toBeNull()
+      expect(connectSpy).not.toHaveBeenCalled()
+
+      // Non-ACP Local (codex, claude, cursor) returns idle view immediately without connecting.
+      for (const presetId of ['codex', 'claude', 'cursor'] as const) {
+        mocks.getAgent.mockReturnValue({
+          id: 'agent-non-acp',
+          type: 'local',
+          model: null,
+          localRuntime: { providerId: `provider-${presetId}`, presetId, enabled: true, args: [], env: {} }
+        })
+        const localView = await service.prepareLocalSessionControls('session-non-acp')
+        expect(localView.info).toBeNull()
+        expect(connectSpy).not.toHaveBeenCalled()
+      }
+    } finally {
+      getConversationSpy.mockRestore()
+    }
+  })
+
+  it('restores persisted idle Cursor effort overrides through real CursorConnection.setThoughtLevel on first connect, and matches Claude alias overrides across resolvedModel', async () => {
+    const { CursorConnection } = await import('@main/ai/runtime/cursor/CursorConnection')
+
+    // 1. Real CursorConnection first-connect restore: canonicalized dynamic parameter id ('reasoning_effort') reaches CursorConnection.setThoughtLevel.
+    const cursorConfig = {
+      providerId: 'provider-cursor',
+      presetId: 'cursor' as const,
+      enabled: true,
+      nativeModel: 'composer',
+      args: [],
+      env: {}
+    }
+    const cursorConn = new CursorConnection('session-cursor-restore', 'agent-cursor', cursorConfig, {
+      kind: 'new',
+      providerId: 'provider-cursor',
+      env: {},
+      encryptedEnv: null,
+      model: { kind: 'native', modelId: 'composer' },
+      sessionModelOverride: false
+    })
+    cursorConn.localSessionInfo.activeModel = { id: 'composer' }
+    cursorConn.localSessionInfo.thoughtLevel = {
+      id: 'reasoning_effort',
+      modelId: 'composer',
+      application: 'next-turn',
+      currentValue: 'low',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'xhigh', name: 'Extra high' }
+      ]
+    }
+    vi.spyOn(cursorConn, 'reconcile').mockResolvedValue('current')
+    const setThoughtSpy = vi.spyOn(cursorConn, 'setThoughtLevel')
+
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-cursor-restore',
+      agentId: 'agent-cursor',
+      workspace: { id: 'ws-1', path: '/workspace', type: 'user' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-cursor',
+      type: 'local',
+      model: null,
+      localRuntime: cursorConfig
+    })
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-cursor',
+      commands: () => ({ liveCatalog: 'push' }),
+      connect: vi.fn().mockResolvedValue(cursorConn),
+      validateSession: vi.fn()
+    })
+
+    const service = new AgentSessionRuntimeService()
+    try {
+      service.setIdleLocalThoughtLevel('session-cursor-restore', {
+        configId: 'reasoning_effort',
+        value: 'xhigh',
+        modelId: 'composer'
+      })
+      await service.refreshSessionCommands('session-cursor-restore')
+      expect(setThoughtSpy).toHaveBeenCalledWith('reasoning_effort', 'xhigh')
+      expect(cursorConn.localSessionInfo.thoughtLevel?.currentValue).toBe('xhigh')
+    } finally {
+      await service.closeSession('session-cursor-restore')
+    }
+
+    // 2. Claude alias modelId ('sonnet') restores cleanly onto a live connection whose activeModel/thoughtLevel resolved to 'claude-sonnet-5'.
+    const claudeInfo = {
+      models: [{ id: 'sonnet', name: 'Sonnet', resolvedModel: 'claude-sonnet-5' }],
+      activeModel: { id: 'claude-sonnet-5' },
+      images: true,
+      resume: true,
+      thoughtLevel: {
+        id: 'claude-effort',
+        application: 'session' as const,
+        modelId: 'claude-sonnet-5',
+        currentValue: 'default',
+        options: [
+          { value: 'default', name: 'Default' },
+          { value: 'high', name: 'High' }
+        ]
+      }
+    }
+    const claudeSetThought = vi.fn(async (_id: string, val: string) => {
+      claudeInfo.thoughtLevel.currentValue = val
+      return claudeInfo
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-claude-alias',
+      agentId: 'agent-claude-alias',
+      workspace: { id: 'ws-1', path: '/workspace', type: 'user' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-claude-alias',
+      type: 'local',
+      model: null,
+      localRuntime: {
+        providerId: 'provider-claude',
+        presetId: 'claude',
+        enabled: true,
+        nativeModel: 'sonnet',
+        args: [],
+        env: {}
+      }
+    })
+    runtimeDriverRegistry.register({
+      type: 'local',
+      getExecutionId: () => 'runtime:agent-claude-alias',
+      commands: () => ({ liveCatalog: 'push' }),
+      connect: vi.fn().mockResolvedValue({
+        ...createAsyncQueue<any>(),
+        reconcile: vi.fn().mockResolvedValue('current'),
+        localSessionInfo: claudeInfo,
+        setThoughtLevel: claudeSetThought
+      }),
+      validateSession: vi.fn()
+    })
+
+    try {
+      service.setIdleLocalThoughtLevel('session-claude-alias', {
+        configId: 'claude-effort',
+        value: 'high',
+        modelId: 'sonnet'
+      })
+      await service.refreshSessionCommands('session-claude-alias')
+      expect(claudeSetThought).toHaveBeenCalledWith('claude-effort', 'high')
+      expect(claudeInfo.thoughtLevel.currentValue).toBe('high')
+    } finally {
+      await service.closeSession('session-claude-alias')
+    }
+
+    // 3. Idle ACP cachedInfo reflects wildcard configId ('') saved during agent.sessions.create before first connect.
+    const { recordAcpCapabilities } = await import('@main/ai/runtime/acp/AcpCapabilityCache')
+    const acpConfig = {
+      providerId: 'provider-acp-wildcard',
+      presetId: 'opencode' as const,
+      enabled: true,
+      nativeModel: 'opencode-a',
+      args: [],
+      env: {}
+    }
+    recordAcpCapabilities(acpConfig, {
+      models: [{ id: 'opencode-a', name: 'OpenCode A' }],
+      activeModel: { id: 'opencode-a', name: 'OpenCode A' },
+      images: true,
+      resume: true,
+      thoughtLevel: {
+        id: 'acp-effort',
+        modelId: 'opencode-a',
+        application: 'session',
+        currentValue: 'low',
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'high', name: 'High' }
+        ]
+      }
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-acp-wildcard',
+      agentId: 'agent-acp-wildcard',
+      workspace: { id: 'ws-1', path: '/workspace', type: 'user' }
+    })
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-acp-wildcard',
+      type: 'local',
+      model: null,
+      localRuntime: acpConfig
+    })
+    service.saveLocalSessionEffortOverride('session-acp-wildcard', { configId: '', value: 'high' })
+    const idleAcpView = service.getLocalSessionView('session-acp-wildcard')
+    expect(idleAcpView.info).toBeNull()
+    expect(idleAcpView.cachedInfo?.thoughtLevel?.currentValue).toBe('high')
   })
 })
 

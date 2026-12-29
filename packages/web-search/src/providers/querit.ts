@@ -102,19 +102,21 @@ export const querit: WebSearchProviderModule = {
         QueritSearchResponseSchema,
         (value) => checkQueritError(context, value)
       )
-      return payload.results.result.flatMap((item) => {
-        const url = item.url?.trim()
-        return url
-          ? [
-              {
-                title: item.title?.trim() || item.site_name?.trim() || item.snippet?.trim() || url,
-                content: item.snippet || '',
-                url,
-                sourceInput: call.input
-              }
-            ]
-          : []
-      })
+      return payload.results.result
+        .flatMap((item) => {
+          const url = item.url?.trim()
+          return url
+            ? [
+                {
+                  title: item.title?.trim() || item.site_name?.trim() || item.snippet?.trim() || url,
+                  content: item.snippet || '',
+                  url,
+                  sourceInput: call.input
+                }
+              ]
+            : []
+        })
+        .slice(0, call.config.maxResults)
     }
     const payload = await requestJson(
       context,

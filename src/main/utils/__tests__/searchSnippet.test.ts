@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
 
 const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
 describe('searchSnippet', () => {
   it('strips markdown before snippet matching', () => {
@@ -31,6 +32,53 @@ describe('searchSnippet', () => {
       expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
     }
   )
+
+  it('preserves code inside formatted prose without exposing the link destination', () => {
+    expect(stripMarkdownFormatting('**See** [`List<Order>`](https://example.com) and `unit * count * tax`.')).toBe(
+      'See List<Order> and unit * count * tax.'
+    )
+  })
+
+  it('keeps inline code searchable after an escaped backtick', () => {
+    const text = 'Use \\` to show a backtick, then `<MCV_EscapedBeforeWidget />`.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use \\` to show a backtick, then <MCV_EscapedBeforeWidget />.')
+    expect(buildSearchSnippet(text, ['MCV_EscapedBeforeWidget'], 'substring')).toContain('<MCV_EscapedBeforeWidget />')
+  })
+
+  it('keeps markup literal inside tilde fences and strips tags in prose', () => {
+    const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
+    expect(
+      stripMarkdownFormatting(text)
+        .trim()
+        .split(/\s*\n\s*/)
+    ).toEqual(['<input name="address">', 'Name'])
+  })
+
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
+  })
+
+  it('keeps code identifiers searchable inside quoted fences', () => {
+    const text = '> ```jsx\n> <MCV_QuotedCheckout />\n> ```'
+
+    expect(stripMarkdownFormatting(text)).toBe('> <MCV_QuotedCheckout />\n')
+    expect(buildSearchSnippet(text, ['MCV_QuotedCheckout'], 'substring')).toContain('<MCV_QuotedCheckout />')
+  })
+
+  it('preserves literal markers and backticks in a multi-backtick span', () => {
+    expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
+  })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
@@ -97,6 +145,29 @@ describe('searchSnippet', () => {
 
     expect(snippet).toContain('needle')
     expect(snippet).toContain('target')
+  })
+
+  it('does not split surrogate pairs when truncating long lines', () => {
+    const unmatched = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(40)}`, ['needle'], 'substring')
+
+    expect(unmatched).toBe(`${'a'.repeat(159)}...`)
+    expect(LONE_SURROGATE.test(unmatched)).toBe(false)
+  })
+
+  it('does not split surrogate pairs at fragment boundaries', () => {
+    const line = `${'a'.repeat(120)}😀${'x'.repeat(39)}needle${'b'.repeat(80)}`
+    const snippet = buildSearchSnippet(line, ['needle'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet).toContain('😀')
+    expect(snippet).toContain('needle')
+  })
+
+  it('does not split surrogate pairs when capping the combined snippet', () => {
+    const snippet = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(120)}`, ['a'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet.endsWith('...')).toBe(true)
   })
 
   it('keeps hashes inside the text when stripping markdown', () => {

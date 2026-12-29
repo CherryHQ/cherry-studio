@@ -9,17 +9,27 @@ import { application } from '@application'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import type { Release } from './contracts'
+import type { Release, ExecutionApprovals } from './contracts'
 import {
+  approvalsUrl,
   catalogUrl,
+  isCatalogExpired,
+  readCatalogCheckpoint,
   maxCatalogBytes,
   type ReleaseRequest,
+  type ReleaseUse,
+  releaseAvailable,
   selectRelease,
+  verifyApprovals,
   verifyCatalog,
   verifyOfficialRelease
 } from './trust'
 
 export type OfficialHost = Omit<ReleaseRequest, 'pluginId' | 'version'>
+function compatible(host: OfficialHost, release: Release) {
+  return semver.satisfies(host.sdk, release.engines.sdk) && semver.satisfies(host.cherry, release.engines.cherry)
+}
+
 export interface OfficialPayload {
   bytes: Uint8Array
 }
@@ -46,6 +56,7 @@ async function readCheckpoint() {
 }
 
 async function download(
+  request: typeof fetch,
   url: string,
   limit: number,
   signal: AbortSignal,
@@ -54,7 +65,7 @@ async function download(
   let retried = false
   for (;;) {
     signal.throwIfAborted()
-    const response = await fetch(url, {
+    const response = await request(url, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -93,6 +104,7 @@ async function download(
 
 export interface VerifiedPackage extends OfficialPayload {
   release: Release
+  approval?: ExecutionApprovals['entries'][number]
   archive: Awaited<ReturnType<typeof verifyOfficialRelease>>
 }
 
@@ -100,45 +112,91 @@ export interface VerifiedPackage extends OfficialPayload {
 export class OfficialPluginClient {
   private readonly policy = new Mutex()
   private readonly transfer = new Mutex()
-  private readonly stop = new AbortController()
-  private refreshing?: Promise<Release[]>
+  private session: {
+    stop: AbortController
+    refreshing?: Promise<Release[]>
+    approvals?: ExecutionApprovals & { expiresAt: number }
+  } = {
+    stop: new AbortController()
+  }
   constructor(
     private readonly key: KeyObject,
-    private readonly host: OfficialHost
+    private readonly host: OfficialHost,
+    private readonly request: typeof fetch = fetch
   ) {}
 
+  get signal() {
+    return this.session.stop.signal
+  }
+
+  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
+    const { approvals } = this.session
+    if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
+    const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
+    return approvals.entries.some(
+      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
+    )
+  }
+
   close() {
-    this.stop.abort()
+    this.session.stop.abort()
+  }
+
+  reopen() {
+    if (this.signal.aborted) this.session = { stop: new AbortController() }
+  }
+
+  async needsCatalogRefresh() {
+    const cached = await readCheckpoint()
+    return !cached || isCatalogExpired(await readCatalogCheckpoint(cached.raw, this.key))
   }
 
   refresh() {
-    this.refreshing ??= this.refreshOnce().finally(() => {
-      this.refreshing = undefined
+    const session = this.session
+    session.refreshing ??= this.refreshOnce().finally(() => {
+      session.refreshing = undefined
     })
-    return this.refreshing
+    return session.refreshing
   }
 
   private async refreshOnce() {
-    const previous = await readCheckpoint()
-    const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(30000)])
-    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const lifetime = this.signal
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(30000)])
+    // A previous session may still be finishing an atomic checkpoint write.
+    const previous = await this.policy.runExclusive(readCheckpoint)
+    const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const raw = result?.raw ?? previous?.raw
+    if (!raw) throw new Error('Missing catalog')
+    const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
+    signal.throwIfAborted()
+    // A missing or lagging sidecar must never hold back a revocation or authorize execution.
+    const approvals = await download(
+      this.request,
+      approvalsUrl,
+      maxCatalogBytes,
+      AbortSignal.any([signal, AbortSignal.timeout(3000)])
+    )
+      .then((file) => file && verifyApprovals(file.raw, this.key, catalog))
+      .catch(() => undefined)
     return this.policy.runExclusive(async () => {
-      const raw = result?.raw ?? previous?.raw
-      if (!raw) throw new Error('Missing catalog')
-      const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
-      signal.throwIfAborted()
+      lifetime.throwIfAborted()
+      if (isCatalogExpired(catalog)) throw new Error('Expired catalog')
       if (result) {
         const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })
         await mkdir(application.getPath('feature.plugins.packages'), { recursive: true })
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
-      return catalog.releases
+      lifetime.throwIfAborted()
+      this.session.approvals = approvals ? { ...approvals, expiresAt: catalog.expiresAt } : undefined
+      return catalog.releases.filter(
+        (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
+      )
     })
   }
 
   async download(pluginId: string, version: string, options: DownloadOptions = {}) {
     const signal = AbortSignal.any([
-      this.stop.signal,
+      this.signal,
       AbortSignal.timeout(90000),
       ...(options.signal ? [options.signal] : [])
     ])
@@ -153,12 +211,10 @@ export class OfficialPluginClient {
       if (!cached) throw new Error('Refresh the official catalog first')
       const request = { ...this.host, pluginId, version }
       const release = selectRelease(await verifyCatalog(cached.raw, this.key), request)
-      if (
-        !semver.satisfies(request.sdk, release.engines.sdk) ||
-        !semver.satisfies(request.cherry, release.engines.cherry)
-      )
-        throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.tarballLength, signal, { progress: options.progress })
+      if (!compatible(request, release)) throw new Error('Incompatible release')
+      const pkg = await download(this.request, release.assetUrl, release.tarballLength, signal, {
+        progress: options.progress
+      })
       if (!pkg) throw new Error('Missing npm package')
       return this.withVerified(pluginId, version, { bytes: pkg.raw }, (verified) => {
         signal.throwIfAborted()
@@ -173,15 +229,24 @@ export class OfficialPluginClient {
     pluginId: string,
     version: string,
     payload: OfficialPayload,
-    commit: (verified: VerifiedPackage) => T
+    commit: (verified: VerifiedPackage) => T,
+    use: ReleaseUse = 'admission'
   ) {
+    const signal = this.signal
     return this.policy.runExclusive(async () => {
       const cached = await readCheckpoint()
       if (!cached) throw new Error('Missing catalog')
       const request = { ...this.host, pluginId, version }
-      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request })
-      this.stop.signal.throwIfAborted()
-      return commit({ ...payload, archive, release: archive.release })
+      const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
+      signal.throwIfAborted()
+      const { approvals } = this.session
+      const approval =
+        approvals?.sequence === archive.sequence && archive.expiresAt > Date.now() / 1000
+          ? approvals.entries.find(
+              (a) => a.pluginId === pluginId && a.version === version && a.integrity === archive.integrity
+            )
+          : undefined
+      return commit({ ...payload, archive, release: archive.release, approval })
     })
   }
 }

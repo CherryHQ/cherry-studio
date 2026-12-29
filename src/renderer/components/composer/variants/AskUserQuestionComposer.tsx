@@ -4,11 +4,18 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { parseAskUserQuestionOptionLabel } from '@renderer/components/chat/messages/tools/shared/askUserQuestionOption'
+import { AskUserQuestionRecommendedIcon } from '@renderer/components/chat/messages/tools/shared/AskUserQuestionRecommendedIcon'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import { elicitationChoices, elicitationContent, elicitationValidator } from '@shared/ai/elicitation'
+import {
+  elicitationChoices,
+  elicitationContent,
+  elicitationQuestionSlots,
+  elicitationValidator
+} from '@shared/ai/elicitation'
 import type { NativeQuestionReply, InterviewAction } from '@shared/ai/nativeInteraction'
 
 import type { ComposerOverride } from '../ComposerContext'
@@ -41,6 +48,7 @@ export function createAskUserQuestionComposerOverride({
   return {
     id: `ask-user-question:${request.approvalId}`,
     priority: 100,
+    composerWidth: true,
     render: ({ className }) => (
       <AskUserQuestionComposer request={request} onRespond={onRespond} className={className} conversationShortcuts />
     )
@@ -56,6 +64,7 @@ export default function AskUserQuestionComposer({
   const { t } = useTranslation()
   const questions = request.input.questions
   const form = request.input.elicitation?.schema
+  const slots = useMemo(() => (form ? elicitationQuestionSlots(form) : []), [form])
   const interviewActions = request.input.responseMode === 'native-request' ? request.input.interviewActions : undefined
   const validator = useMemo(() => (form ? elicitationValidator(form) : undefined), [form])
   const [invalidFields, setInvalidFields] = useState<string[]>([])
@@ -66,11 +75,15 @@ export default function AskUserQuestionComposer({
     if (!form) return draft
     const selectedAnswers: AnswersByIndex = {}
     const customAnswers: Record<number, string> = {}
-    Object.values(form.properties).forEach((field, index) => {
-      if (field.default == null) return
-      if (elicitationChoices(field).length)
-        selectedAnswers[index] = Array.isArray(field.default) ? field.default : [String(field.default)]
-      else customAnswers[index] = String(field.default)
+    elicitationQuestionSlots(form).forEach(({ field, otherField }, index) => {
+      if (field.default != null) {
+        if (elicitationChoices(field).length)
+          selectedAnswers[index] = Array.isArray(field.default) ? field.default : [String(field.default)]
+        else customAnswers[index] = String(field.default)
+      }
+      if (otherField?.default != null && customAnswers[index] === undefined) {
+        customAnswers[index] = String(otherField.default)
+      }
     })
     return {
       ...draft,
@@ -117,9 +130,11 @@ export default function AskUserQuestionComposer({
   }, [currentIndex, customAnswers, request.approvalId, selectedAnswers])
 
   const currentQuestion = questions[currentIndex]
-  const field = form ? Object.values(form.properties)[currentIndex] : undefined
+  const slot = slots[currentIndex]
+  const field = slot?.field
   const choicesOnly =
-    currentQuestion?.allowCustomAnswer === false || Boolean(form && (!field || elicitationChoices(field).length > 0))
+    currentQuestion?.allowCustomAnswer === false ||
+    Boolean(form && (!field || (elicitationChoices(field).length > 0 && !slot?.otherField)))
   const totalQuestions = questions.length
   const isFirstQuestion = currentIndex === 0
   const isLastQuestion = currentIndex === totalQuestions - 1
@@ -143,7 +158,15 @@ export default function AskUserQuestionComposer({
   const needsInterviewDecision = isLastQuestion && !!interviewActions?.length
   const customActionSubmitsAll = isLastQuestion && (form != null || hasAnyAnswerValue || needsInterviewDecision)
   const hasCurrentAnswer = hasAnswerAt(currentIndex)
-  const isPrimaryAction = form != null || hasCurrentAnswer || (isLastQuestion && hasAnyAnswerValue)
+  const isPrimaryAction = hasCurrentAnswer || (isLastQuestion && (form != null || hasAnyAnswerValue))
+  const isActionDisabled = isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)
+  const showActionShortcut = !(needsInterviewDecision && !hasAnyAnswerValue)
+  const actionLabel =
+    customActionSubmitsAll || isPrimaryAction
+      ? isLastQuestion
+        ? t('agent.askUserQuestion.submit')
+        : t('agent.askUserQuestion.next')
+      : t('agent.askUserQuestion.skip')
 
   const buildAnswers = useCallback(
     (answersByIndex: AnswersByIndex = selectedAnswers) => {
@@ -332,7 +355,7 @@ export default function AskUserQuestionComposer({
   )
 
   const handleCustomAction = useCallback(async () => {
-    if (isSubmitting) return
+    if (isActionDisabled) return
 
     if (customActionSubmitsAll) {
       await submitAnswers(selectedAnswers)
@@ -344,7 +367,7 @@ export default function AskUserQuestionComposer({
     } else {
       setCurrentIndex((index) => index + 1)
     }
-  }, [customActionSubmitsAll, handleDismiss, isLastQuestion, isSubmitting, selectedAnswers, submitAnswers])
+  }, [customActionSubmitsAll, handleDismiss, isActionDisabled, isLastQuestion, selectedAnswers, submitAnswers])
 
   if (!currentQuestion) return null
 
@@ -362,6 +385,11 @@ export default function AskUserQuestionComposer({
           const option = currentQuestion.options[index]
           if (!option || isSubmitting) return false
           handleSelectOption(option.id ?? option.label)
+          return true
+        }}
+        onEnterShortcut={() => {
+          if (isActionDisabled) return false
+          void handleCustomAction()
           return true
         }}
         title={
@@ -431,7 +459,18 @@ export default function AskUserQuestionComposer({
                   setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
                 },
                 onKeyDown: (event) => {
-                  if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    isActionDisabled
+                  )
+                    return
                   event.preventDefault()
                   void handleCustomAction()
                 }
@@ -464,24 +503,22 @@ export default function AskUserQuestionComposer({
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
               )}
               loading={customActionSubmitsAll && isSubmitting}
-              disabled={isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)}
+              disabled={isActionDisabled}
               onClick={handleCustomAction}>
-              {customActionSubmitsAll || isPrimaryAction
-                ? isLastQuestion
-                  ? t('agent.askUserQuestion.submit')
-                  : t('agent.askUserQuestion.next')
-                : t('agent.askUserQuestion.skip')}
+              <span>{actionLabel}</span>
+              {showActionShortcut && (
+                <Kbd
+                  aria-hidden="true"
+                  className={cn(
+                    'shrink-0',
+                    isPrimaryAction ? 'bg-current/10 text-current' : 'bg-muted text-muted-foreground'
+                  )}>
+                  Enter
+                </Kbd>
+              )}
             </Button>
           </div>
         }>
-        {request.input.elicitation && (
-          <div className="min-w-0 px-1 pb-2 text-sm">
-            <div className="text-xs text-muted-foreground">{request.input.elicitation.agentName}</div>
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {request.input.elicitation.message}
-            </div>
-          </div>
-        )}
         <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
           {currentQuestion.question}
           {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
@@ -497,6 +534,14 @@ export default function AskUserQuestionComposer({
           <div className="mt-2 flex min-w-0 flex-col gap-0.5">
             {currentQuestion.options.map((option, optionIndex) => {
               const isSelected = selectedForCurrent.includes(option.id ?? option.label)
+              const rawLabel =
+                field?.type === 'boolean'
+                  ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
+                  : option.label
+              const { label: displayLabel, recommended: isRecommended } = parseAskUserQuestionOptionLabel(
+                rawLabel,
+                option.recommended
+              )
 
               return (
                 <Button
@@ -522,9 +567,8 @@ export default function AskUserQuestionComposer({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-                      {field?.type === 'boolean'
-                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
-                        : option.label}
+                      {displayLabel}
+                      {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
                       <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">

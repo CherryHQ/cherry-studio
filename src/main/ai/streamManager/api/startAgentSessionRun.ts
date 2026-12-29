@@ -23,6 +23,7 @@ export type StartAgentSessionRunResult =
 
 export async function startAgentSessionRun(input: {
   sessionId: string
+  runId?: string
   userParts: CherryMessagePart[]
   listeners: StreamListener[]
   headless?: boolean
@@ -62,7 +63,7 @@ export async function startAgentSessionRun(input: {
     if (input.requireIdle) {
       if (
         manager.hasLiveStream(topicId) ||
-        application.get('AgentSessionRuntimeService').isSessionBusy(input.sessionId)
+        application.get('AgentSessionRuntimeService').getSessionBusyState(input.sessionId, { scope: 'foreground' }).busy
       ) {
         result = { mode: 'not-started', reason: 'busy' }
         return
@@ -121,6 +122,7 @@ export async function startAgentSessionRun(input: {
 
     manager.send({
       topicId: prepared.topicId,
+      ...(input.runId !== undefined ? { runId: input.runId } : {}),
       models: prepared.models,
       listeners: input.requireIdle
         ? [primary, ...extras, ...prepared.listeners.filter((listener) => listener.id !== primary.id)]
