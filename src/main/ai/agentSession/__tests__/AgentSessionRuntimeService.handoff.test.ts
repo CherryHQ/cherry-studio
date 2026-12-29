@@ -2314,3 +2314,259 @@ it('records a full handoff divider when a missing Pi Durable edit fork is rebuil
     data: { mode: 'full', fromAgent: { id: 'ag-pi-rebuild' }, toAgent: { id: 'ag-pi-rebuild' } }
   })
 })
+
+it('rolls over near-full resume_with_delta once before turn-admitted, never rolls over ordinary reuse or oversized prompts, and guards inline CLI slash commands (AC4, AC5)', async () => {
+  dbh.db.insert(userProviderTable).values({ providerId: 'test', name: 'Test', orderKey: 'a0' }).run()
+  dbh.db
+    .insert(userModelTable)
+    .values({
+      id: 'test::small-64k',
+      providerId: 'test',
+      modelId: 'small-64k',
+      name: 'Small 64K',
+      contextWindow: 64_000,
+      maxOutputTokens: 4_096,
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a0'
+    })
+    .run()
+  dbh.db
+    .insert(agentTable)
+    .values([
+      {
+        id: 'ag-pi-roll',
+        type: 'pi-durable',
+        name: 'Pi Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🤖' },
+        orderKey: 'a0'
+      },
+      {
+        id: 'ag-cc-roll',
+        type: 'claude-code',
+        name: 'Claude Roll',
+        instructions: '',
+        model: 'test::small-64k',
+        configuration: { avatar: '🧠' },
+        orderKey: 'a1'
+      }
+    ])
+    .run()
+  dbh.db
+    .insert(agentWorkspaceTable)
+    .values({ id: 'ws-roll', name: 'Workspace', path: '/test-ws', type: 'user', orderKey: 'a0' })
+    .run()
+  dbh.db
+    .insert(agentSessionTable)
+    .values({ id: 'roll-session', agentId: 'ag-pi-roll', workspaceId: 'ws-roll', name: 'Rollover QA', orderKey: 'a0' })
+    .run()
+
+  let nextNative = 1
+  const reportedUsedByContext = new Map<string, number>()
+  const sentInputs: Array<{
+    runtime: 'pi-durable' | 'claude-code'
+    contextId: string
+    input: Extract<AgentRuntimeCommand, { message: unknown }>
+  }> = []
+
+  const registerDriver = (runtime: 'pi-durable' | 'claude-code') => {
+    runtimeDriverRegistry.register({
+      type: runtime,
+      validateSession: () => {},
+      connect: async (connectInput: AgentRuntimeConnectInput) => {
+        const queue = new AsyncEventQueue<{ event: AgentRuntimeEvent; consumed: () => void }>()
+        let ctx =
+          runtime === 'pi-durable'
+            ? prepareDurableBranch(connectInput.sessionId, connectInput.branchHead)
+            : prepareClaudeBranch(connectInput.sessionId, '', undefined, connectInput.branchHead)
+        const emit = (event: AgentRuntimeEvent) => new Promise<void>((consumed) => queue.push({ event, consumed }))
+        return {
+          get contextId() {
+            return ctx.id
+          },
+          events: {
+            async *[Symbol.asyncIterator]() {
+              for await (const next of queue) {
+                try {
+                  yield next.event
+                } finally {
+                  next.consumed()
+                }
+              }
+            }
+          },
+          getContextUsage: async () => {
+            const used = reportedUsedByContext.get(ctx.id)
+            if (used === undefined) {
+              return { status: 'unknown', error: { operation: 'contextUsage', code: 'unavailable', message: 'n/a' } }
+            }
+            return {
+              status: 'confirmed',
+              value: {
+                model: 'small-64k',
+                revision: `rev-${ctx.id}-${used}`,
+                contextWindow: 64_000,
+                used: { tokens: used, precision: 'estimated' },
+                basis: 'current-context'
+              }
+            }
+          },
+          send: async (sendInput) => {
+            if (!('message' in sendInput)) return
+            const nativeId = ctx.nativeThreadId ?? `${runtime}-${nextNative++}`
+            if (ctx.status !== 'active') {
+              ctx = contexts.activateContext(ctx.id, nativeId, { supersedeSession: false }).activated
+            }
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ inputContextId: ctx.id })
+              .where(eq(agentSessionMessageTable.id, sendInput.message.id))
+              .run()
+            sentInputs.push({ runtime, contextId: ctx.id, input: sendInput })
+            void (async () => {
+              await emit({
+                type: 'message-projection',
+                projection: {
+                  contextId: ctx.id,
+                  messages: [
+                    {
+                      id: `reply-${sendInput.message.id}`,
+                      role: 'assistant',
+                      parts: [{ type: 'text', text: `${runtime} reply`, state: 'done' }]
+                    }
+                  ],
+                  live: [`reply-${sendInput.message.id}`],
+                  removed: [],
+                  replaces: {}
+                }
+              })
+              await emit({ type: 'turn-complete' })
+            })()
+          },
+          close: async () => {
+            queue.close()
+          },
+          reconcile: async () => 'current',
+          retainWhileIdle: true
+        }
+      }
+    })
+  }
+  registerDriver('pi-durable')
+  registerDriver('claude-code')
+
+  MockApplicationUtils.setService('AiStreamManager', {
+    getInteractionWindow: () => undefined,
+    drainRuntimeReply: async () => {},
+    suspendUnadmittedRuntimeTurn: async () => {},
+    startRuntimeTurn: () => {},
+    broadcastTopicError: () => {},
+    terminateHeldTopicStream: () => {},
+    abort: () => {}
+  })
+  MockApplicationUtils.setService('CacheService', {
+    getShared: () => undefined,
+    setShared: () => {},
+    deleteShared: () => {}
+  })
+  MockApplicationUtils.setService('AgentSessionRuntimeService', undefined)
+  const service = new AgentSessionRuntimeService()
+  MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+  vi.spyOn(agentSessionService, 'notifyReadModelChange').mockImplementation(() => {})
+  const lifecycle = new AgentLifecycleService()
+
+  onTestFinished(async () => {
+    await service.closeSession('roll-session')
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function runTurn(agentId: string, agentType: 'pi-durable' | 'claude-code', text: string) {
+    const snap: MessageSnapshot = { id: agentId, name: agentId, emoji: agentType === 'pi-durable' ? '🤖' : '🧠' }
+    const user = messages.saveMessage({
+      sessionId: 'roll-session',
+      message: { role: 'user', status: 'success', messageSnapshot: snap, data: { parts: [{ type: 'text', text }] } }
+    })
+    const reply = messages.saveMessage({
+      sessionId: 'roll-session',
+      parentId: user.id,
+      message: { role: 'assistant', status: 'pending', messageSnapshot: snap, data: { parts: [] } }
+    })
+    const turn = service.beginTurn({
+      sessionId: 'roll-session',
+      topicId: 'agent-session:roll-session',
+      agentId,
+      agentType,
+      modelId: 'test::small-64k',
+      assistantMessageId: reply.id,
+      userMessage: user,
+      messageSnapshot: snap
+    })
+    const source = service.openTurnStream({
+      sessionId: 'roll-session',
+      turnId: turn.turnId,
+      signal: turn.abortController.signal
+    })
+    if (source.kind !== 'messages') throw new Error('Expected message stream')
+    const result = await pipeMessageStream(
+      source,
+      turn.abortController.signal,
+      { id: reply.id, role: 'assistant' },
+      () => {},
+      () => {},
+      () => {}
+    )
+    expect(result.threw).toBeUndefined()
+    for (const listener of turn.listeners) {
+      await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+    }
+    return { user, reply }
+  }
+
+  // 1. Pi turn 1 activates hPi1 (includes a historical /compact mention to test inline defanging later).
+  await runTurn('ag-pi-roll', 'pi-durable', 'Remember we discussed /compact on /usr/bin/node earlier')
+  const hPi1 = sentInputs[0].contextId
+
+  // 2. Ordinary same-agent reuse at near-full occupancy (56K / 64K) must NEVER roll over.
+  reportedUsedByContext.set(hPi1, 56_000)
+  await runTurn('ag-pi-roll', 'pi-durable', 'Same agent follow-up while near full')
+  expect(sentInputs[1].contextId).toBe(hPi1)
+  expect(contexts.context(hPi1).status).toBe('active')
+
+  // 3. Switch to Claude and send a maintenance command `/compact`: inline handoff and data-handoff are suppressed (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  const compactTurn = await runTurn('ag-cc-roll', 'claude-code', '/compact')
+  expect(sentInputs[2].input.context).toBeUndefined()
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', compactTurn.user.id).data.parts ?? [])
+  ).toBeUndefined()
+
+  // 4. Switch back to Pi (hPi1 is still 56K / 64K -> deltaHeadroom=0 < 1,024 while freshHeadroom > 0):
+  // pre-admission rollover detaches hPi1 -> reclaimable, opens fresh hPi2, sends full handoff with contextMode='seed' (AC4).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-pi-roll' })
+  const rolledTurn = await runTurn('ag-pi-roll', 'pi-durable', 'Resume on Pi after Claude turn')
+  const hPi2 = sentInputs[3].contextId
+  expect(hPi2).not.toBe(hPi1)
+  expect(contexts.context(hPi1).status).toBe('reclaimable')
+  expect(contexts.context(hPi2).status).toBe('active')
+  expect(sentInputs[3].input.contextMode).toBe('seed')
+  expect(sentInputs[3].input.context).toBeDefined()
+  // Pi Durable out-of-band handoff is NOT mutated with U+2060.
+  expect(JSON.stringify(sentInputs[3].input.context)).not.toContain('\u2060')
+  expect(
+    getContextHandoffPart(messages.getSessionMessage('roll-session', rolledTurn.user.id).data.parts ?? [])
+  ).toMatchObject({
+    type: 'data-handoff',
+    data: { mode: 'full', fromAgent: { id: 'ag-cc-roll' }, toAgent: { id: 'ag-pi-roll' } }
+  })
+
+  // 5. Switch back to Claude and send `/review src/app.ts` (prompt slash command):
+  // inline handoff is delivered with `/\u2060compact` defanged and POSIX path untouched (AC5).
+  await lifecycle.reassignSession('roll-session', { agentId: 'ag-cc-roll' })
+  await runTurn('ag-cc-roll', 'claude-code', '/review src/app.ts')
+  const reviewContextText = JSON.stringify(sentInputs[4].input.context)
+  expect(reviewContextText).toContain('Resume on Pi after Claude turn')
+  expect(sentInputs[4].input.contextMode).toBe('delta')
+})

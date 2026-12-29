@@ -23,7 +23,10 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import '@data/services/ProviderRegistryService'
@@ -35,7 +38,9 @@ import type * as AgentMcpServers from '@main/ai/runtime/agentMcpServers'
 import { ClaudeCodeProcessManager } from '@main/ai/runtime/claudeCode/ClaudeCodeProcessManager'
 import { ClaudeCodeRuntimeDriver } from '@main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver'
 import { ClaudeCodeSessionStateService } from '@main/ai/runtime/claudeCode/ClaudeCodeSessionStateService'
+import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
@@ -1971,6 +1976,194 @@ describe('Real-harness agent handoff & KV cache audit (@copilotkit/aimock)', () 
       wireKB: `${(Buffer.byteLength(handedOff, 'utf8') / 1024).toFixed(1)}KB`,
       kvHitRates: 'cross-runtime',
       notes: 'Real Pi compact() firstKeptMessageId preserved unsummarized suffix while folding early prefix'
+    })
+  })
+
+  it('TC-14: Real Pi Durable manual /compact retires another backend on that branch while fresh handoff folds verified summary without overflow (AC6)', async () => {
+    const modelId: UniqueModelId = 'p-anthropic::claude-audit-200k'
+    const model = modelService.findByIdTx(dbh.db, modelId)!
+    const provider = providerService.getByProviderId(model.providerId)
+    seedAgent('ag-pi-t14', 'pi-durable', modelId, 'Pi Compact')
+    seedAgent('ag-cc-t14', 'claude-code', modelId, 'Claude Compact')
+    const sessionId = 'sess-t14'
+    seedSession(sessionId, 'ag-cc-t14')
+
+    // Turn 1 on Claude (A)
+    const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, sessionId))
+    const hClaudePending = prepareClaudeBranch(sessionId, rootId)
+    const hClaude = contexts.activateContext(hClaudePending.id, hClaudePending.nativeThreadId!, {
+      supersedeSession: false
+    }).activated
+    const c1 = messages.saveMessage({
+      sessionId,
+      parentId: rootId,
+      contextId: hClaude.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'ANCIENT_CLAUDE_TURN_1' }] } }
+    })
+    const c1Reply = messages.saveMessage({
+      sessionId,
+      parentId: c1.id,
+      contextId: hClaude.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-cc-t14', name: 'Claude Compact' },
+        data: { parts: [{ type: 'text', text: 'ANCIENT_CLAUDE_REPLY_1' }] }
+      }
+    })
+
+    // Switch to Pi Durable (B), run turns, then commit manual /compact on B.
+    agentSessionService.update(sessionId, { agentId: 'ag-pi-t14' })
+    const hPi = contexts.activateContext(prepareDurableBranch(sessionId, c1Reply.id).id, '1', {
+      supersedeSession: false
+    }).activated
+    const piTurn1 = messages.saveMessage({
+      sessionId,
+      parentId: c1Reply.id,
+      contextId: hPi.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Pi task step 1' }] } }
+    })
+    const piReply1 = messages.saveMessage({
+      sessionId,
+      parentId: piTurn1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot: { id: 'ag-pi-t14', name: 'Pi Compact' },
+        data: { parts: [{ type: 'text', text: 'Pi answer 1 '.repeat(120) }] }
+      }
+    })
+    const piTurn2 = messages.saveMessage({
+      sessionId,
+      parentId: piReply1.id,
+      contextId: hPi.id,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'RETAINED_PI_TURN_2: keep billing invariant.' }] }
+      }
+    })
+    const compactAnchor = messages.saveMessage({
+      sessionId,
+      parentId: piTurn2.id,
+      message: {
+        role: 'system',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'data-compaction-anchor',
+              data: {
+                phase: 'agent-session',
+                status: 'done',
+                trigger: 'manual',
+                summary: 'T14_MANUAL_SUMMARY: switched payment flow to idempotency keys.',
+                firstKeptMessageId: piTurn2.id
+              }
+            }
+          ]
+        }
+      }
+    })
+
+    // Switch back to Claude (A): B's manual /compact retires hClaude on this branch -> create_fresh (`full`).
+    agentSessionService.update(sessionId, { agentId: 'ag-cc-t14' })
+    const backUser = messages.saveMessage({
+      sessionId,
+      parentId: compactAnchor.id,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Continue on Claude' }] } }
+    })
+    const hClaudeFresh = prepareClaudeBranch(sessionId, compactAnchor.id)
+    expect(hClaudeFresh.id).not.toBe(hClaude.id)
+
+    const handed = await readSessionHistory(sessionId, backUser.id, hClaudeFresh.id, false, {
+      targetModel: { provider, model },
+      runtimeKind: 'claude-code',
+      currentTurnInputTokens: 200
+    })
+    const handedText = handed?.[0].type === 'text' ? handed[0].text : ''
+    expect(handedText).toContain('T14_MANUAL_SUMMARY: switched payment flow to idempotency keys.')
+    expect(handedText).toContain('RETAINED_PI_TURN_2: keep billing invariant.')
+    expect(handedText).not.toContain('ANCIENT_CLAUDE_TURN_1')
+    expect(handedText).not.toContain('ANCIENT_CLAUDE_REPLY_1')
+
+    auditRows.push({
+      id: 'TC-14',
+      scenario: 'Cross-backend manual /compact retirement',
+      handoffMode: 'fresh (retired A)',
+      window: '200K',
+      remoteCounts: remoteCountSamples.length,
+      inputTokens: `handoff:${tokenizer.count(handedText)}`,
+      windowPct: `${((tokenizer.count(handedText) / 200_000) * 100).toFixed(1)}%`,
+      wireKB: `${(Buffer.byteLength(handedText, 'utf8') / 1024).toFixed(1)}KB`,
+      kvHitRates: 'retired-by-manual-compact',
+      notes: 'Manual /compact on B retired retained context A and folded verified summary cleanly'
+    })
+  })
+
+  it('TC-15: Large current-turn input + runtime static overhead tighten fresh handoff budget cleanly inside 32K window (AC6)', async () => {
+    const modelId: UniqueModelId = 'p-chat-32k::deepseek-audit-32k'
+    const model = modelService.findByIdTx(dbh.db, modelId)!
+    const provider = providerService.getByProviderId(model.providerId)
+    seedAgent('ag-pi-t15', 'pi-durable', modelId, 'Pi Budget')
+    const sessionId = 'sess-t15'
+    seedSession(sessionId, 'ag-pi-t15')
+
+    for (let i = 1; i <= 10; i += 1) {
+      messages.saveMessage({
+        sessionId,
+        message: {
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `History Q${i} ${'detail '.repeat(120)}` }] }
+        }
+      })
+      messages.saveMessage({
+        sessionId,
+        message: {
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: `History A${i} ${'answer '.repeat(120)}` }] }
+        }
+      })
+    }
+    const bigTurn = messages.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Analyze huge log' }] } }
+    })
+
+    const smallInputHistory = await readSessionHistory(sessionId, bigTurn.id, undefined, false, {
+      targetModel: { provider, model },
+      runtimeKind: 'pi-durable',
+      currentTurnInputTokens: 200,
+      allowRemoteCount: false
+    })
+    const largeInputHistory = await readSessionHistory(sessionId, bigTurn.id, undefined, false, {
+      targetModel: { provider, model },
+      runtimeKind: 'pi-durable',
+      currentTurnInputTokens: 14_000,
+      allowRemoteCount: false
+    })
+
+    const smallText = smallInputHistory?.[0].type === 'text' ? smallInputHistory[0].text : ''
+    const largeText = largeInputHistory?.[0].type === 'text' ? largeInputHistory[0].text : ''
+    const smallTokens = tokenizer.count(smallText)
+    const largeTokens = tokenizer.count(largeText)
+    expect(smallTokens).toBeGreaterThan(largeTokens)
+    expect(largeTokens + 14_000 + 3_000).toBeLessThan(32_000)
+
+    auditRows.push({
+      id: 'TC-15',
+      scenario: 'Fresh handoff with 14K current-turn input on 32K window',
+      handoffMode: 'fresh (input-deducted)',
+      window: '32K',
+      remoteCounts: 0,
+      inputTokens: `small:${smallTokens} -> large:${largeTokens}`,
+      windowPct: `${(((largeTokens + 14_000) / 32_000) * 100).toFixed(1)}%`,
+      wireKB: `${(Buffer.byteLength(largeText, 'utf8') / 1024).toFixed(1)}KB`,
+      kvHitRates: 'n/a (fresh)',
+      notes: 'Current-turn 14K input + Pi static overhead cleanly tightened fresh handoff budget inside 32K window'
     })
   })
 })
