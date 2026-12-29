@@ -5,8 +5,10 @@ import { setupAiPipeline } from '@test-helpers/ai'
 import { setupTestDatabase, withRoot } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { tool } from 'ai'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as z from 'zod'
 
 import { application } from '@application'
 import { bundledCatalog } from '@cherrystudio/provider-registry/data'
@@ -18,7 +20,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { messageService } from '@data/services/MessageService'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
+import { Agent, buildAgentParams } from '@main/ai/runtime/aiSdk'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
 import { processMessage } from '@main/features/apiGateway/proxyStream'
@@ -36,6 +40,7 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
         : undefined
   })
   const audio = createUniqueModelId('openrouter', 'openai/gpt-audio')
+  const turbo = createUniqueModelId('qwencloud', 'qwen-omni-turbo')
 
   beforeEach(() => {
     const cache = dirname(dbh.sqlite.name)
@@ -45,7 +50,7 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
       key === 'feature.provider_registry.override' ? resolve(cache, file ?? '') : getPath(key, file)
     )
     const models = bundledCatalog.models.models
-      .filter(({ id }) => ['gpt-realtime-2', 'gpt-audio', 'qwen3-omni-flash'].includes(id))
+      .filter(({ id }) => ['gpt-realtime-2', 'gpt-audio', 'qwen3-omni-flash', 'qwen-omni-turbo'].includes(id))
       .map((model) => ({ ...model, realtimeOnly: undefined }))
     writeFileSync(resolve(cache, 'models.json'), JSON.stringify({ version: 'legacy', models }))
     writeFileSync(resolve(cache, 'provider-models.json'), JSON.stringify(bundledCatalog.providerModels))
@@ -93,6 +98,17 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
         })
         .run()
     }
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: turbo,
+        providerId: 'qwencloud',
+        modelId: 'qwen-omni-turbo',
+        presetModelId: 'qwen-omni-turbo',
+        isEnabled: true,
+        orderKey: 'a1'
+      })
+      .run()
     dbh.db.insert(topicTable).values({ id: 'topic-1', activeNodeId: 'reply', orderKey: 'a0' }).run()
     dbh.db
       .insert(messageTable)
@@ -169,6 +185,63 @@ describe('persistent compression with a cached catalog predating realtimeOnly', 
       expect.objectContaining({ type: 'text', text: expect.stringContaining('Saved summary') })
     )
   })
+
+  it('respects a compressor output ceiling below the usual minimum at turn start', async () => {
+    ai.on({ model: 'qwen-omni-turbo' }, { content: 'Saved summary' })
+    const model = await dispatch(turbo)
+    expect(ai.wireRequests[0].body).toMatchObject({ model: 'qwen-omni-turbo', stream: true, max_tokens: 2048 })
+    expect(model.compactionAnchors).toMatchObject([{ data: { status: 'done', summary: 'Saved summary' } }])
+  })
+
+  it.each(['tool continuation', 'overflow retry', 'failed tool-loop summary'])(
+    'caps the streaming summary on %s',
+    async (scenario) => {
+      await startManager()
+      MockMainPreferenceServiceUtils.setPreferenceValue('chat.context_settings.compress.model_id', turbo)
+      const failed = scenario === 'failed tool-loop summary'
+      ai.on(
+        { model: 'qwen-omni-turbo' },
+        failed ? { error: { message: 'Unavailable' }, status: 400 } : { content: 'Earlier context' }
+      )
+      let first = true
+      ai.on({ model: 'openai/gpt-audio' }, () => {
+        if (!first) return { content: 'Continued answer' }
+        first = false
+        return scenario === 'overflow retry'
+          ? { error: { message: 'context_length_exceeded' }, status: 400 }
+          : { toolCalls: [{ name: 'lookup', arguments: '{}' }] }
+      })
+      const { sdkConfig, plugins, hookParts, options } = await buildAgentParams({
+        request: { conversation: { id: 'topic-1', topicId: 'topic-1' }, messageId: 'reply' },
+        signal: undefined,
+        provider: providerService.getByProviderId('openrouter'),
+        model: modelService.getByKey('openrouter', 'openai/gpt-audio')
+      })
+      const agent = new Agent({
+        ...sdkConfig,
+        plugins,
+        hookParts,
+        options,
+        tools: { lookup: tool({ inputSchema: z.object({}), execute: async () => 'evidence '.repeat(3000) }) }
+      })
+      const result = await agent.generate(
+        {
+          messages: [
+            { role: 'user', content: 'old '.repeat(600) },
+            { role: 'assistant', content: 'prior reply' },
+            { role: 'user', content: 'Continue' }
+          ]
+        },
+        undefined,
+        'stream'
+      )
+      expect(ai.wireRequests[1].body).toMatchObject({ model: 'qwen-omni-turbo', stream: true, max_tokens: 2048 })
+      const continued = JSON.stringify(ai.wireRequests[2].body.messages)
+      expect(continued).toContain(failed ? 'old old old' : 'Earlier context')
+      if (scenario !== 'overflow retry') expect(continued).toContain('evidence')
+      expect(result.text).toBe('Continued answer')
+    }
+  )
 
   it.each([
     [{ content: 'Truncated summary', finishReason: 'length' }, 'summary-failed'],

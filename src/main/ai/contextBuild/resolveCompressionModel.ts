@@ -41,6 +41,7 @@ export interface CompressionModelDescriptor {
   readonly languageModel: LanguageModelV3
   readonly stream?: boolean
   readonly contextWindow: number | null
+  readonly maxOutputTokens?: number
 }
 
 export async function resolveCompressionModel(
@@ -92,7 +93,8 @@ export async function resolveCompressionModel(
         : languageModel,
       // Omni chat endpoints can require streaming even for text-only summaries.
       stream: model.supportsStreaming && isGenerateAudioModel(model),
-      contextWindow: resolveContextWindow(model.contextWindow)
+      contextWindow: resolveContextWindow(model.contextWindow),
+      maxOutputTokens: model.maxOutputTokens
     }
   } catch (error) {
     logger.warn('compression model resolution failed', {

@@ -68,15 +68,16 @@ const COMPRESSION_OUTPUT_WINDOW_RATIO = 0.25
 /**
  * Output budget for a compression call against a model with `contextWindow`.
  * Scales with the window and is clamped to the range the prompt actually needs.
- * With no window known, falls back to the floor.
+ * The model's output ceiling also applies to the fallback when the window is unknown.
  */
-export function resolveCompressionOutputTokens(contextWindow?: number): number {
+export function resolveCompressionOutputTokens(contextWindow?: number, maxOutputTokens?: number): number {
+  const modelLimit = maxOutputTokens !== undefined && maxOutputTokens >= 1 ? Math.floor(maxOutputTokens) : Infinity
   if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0) {
-    return COMPRESSION_MIN_OUTPUT_TOKENS
+    return Math.min(modelLimit, COMPRESSION_MIN_OUTPUT_TOKENS)
   }
   const share = Math.floor(contextWindow * COMPRESSION_OUTPUT_WINDOW_RATIO)
   // Never hand out more than the window itself can hold.
-  const ceiling = Math.min(COMPRESSION_MAX_OUTPUT_TOKENS, Math.max(1, contextWindow - 1))
+  const ceiling = Math.min(modelLimit, COMPRESSION_MAX_OUTPUT_TOKENS, Math.max(1, contextWindow - 1))
   return Math.min(ceiling, Math.max(COMPRESSION_MIN_OUTPUT_TOKENS, share))
 }
 

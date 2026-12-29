@@ -1087,7 +1087,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // model's: an explicitly picked 8k compressor on a 128k chat would
       // otherwise be handed a 128k-derived budget and overflow immediately.
       const compressionWindow = compressionModel.contextWindow ?? minContextWindow
-      const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
+      const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow, compressionModel.maxOutputTokens)
       compactionSink(anchorId, { status: 'compacting', phase: 'turn-start', startedAt })
       const summary = await summarizeModelMessages(modelMessages, compressionModel.languageModel, {
         stream: compressionModel.stream,

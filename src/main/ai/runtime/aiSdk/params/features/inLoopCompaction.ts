@@ -161,7 +161,7 @@ export const inLoopCompactionFeature: RequestFeature = {
     const window =
       resolveContextWindow(compressor?.contextWindow ?? undefined) ?? resolveContextWindow(scope.model.contextWindow)
     if (!compressor || !window) return []
-    const maxOutputTokens = resolveCompressionOutputTokens(window)
+    const maxOutputTokens = resolveCompressionOutputTokens(window, compressor.maxOutputTokens)
     const middleware = createOverflowRecoveryMiddleware(async (prompt, signal) => {
       const history = fromAISDK(prompt)
       const conversation = history.filter((message) => message.role !== 'system')
@@ -321,7 +321,7 @@ export const inLoopCompactionFeature: RequestFeature = {
         // Same budgeting as the turn-start path: the summarize call is itself a
         // window-bound request, so cap its input and size its output from the
         // window instead of a fixed constant.
-        const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow)
+        const maxOutputTokens = resolveCompressionOutputTokens(compressionWindow, compressor.maxOutputTokens)
         // Summarizing is a full model round-trip in the middle of a tool loop —
         // seconds of apparent silence. Announce it so the UI can say so; the
         // same part id is replaced by the `done` event below.
