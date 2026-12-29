@@ -169,7 +169,9 @@ Calls
 
 ### MCP 能力贡献
 
-官方包暂缓采用以下设计。其他包格式的独立服务使用 `mcp.json`。已有入口继续兼容历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT。托管服务通过生成的组件引用注册连接工厂。拒绝两种形式之间的重名键。宿主按需创建和关闭连接，无需开放公共监听。共享服务不能保存可变的当前会话。安装服务不会为所有智能体自动挂载。
+官方包仍拒绝托管 MCP 声明。[按智能体挂载的提案](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md)涵盖运行时注册和 Tools。下文其他扩展能力在官方包中继续暂缓。其他包格式的独立服务保留已有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
+
+宿主按需创建和关闭连接，无需开放公共监听。拒绝重复的组件键。共享服务不能保存可变的当前会话。安装服务不会自动为任何智能体挂载。
 
 ```text
 PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
@@ -190,7 +192,9 @@ PR page -> plugin RPC --------> GitHub domain service <------ hosted review serv
 
 MCP 任务跟踪已提交的操作，事件报告随后可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业调度或跟踪工作。通过标识关联，避免重复调度同一操作。插件停用关闭 App 交互并停止新投递。区分远端继续、已确认取消和结果未知。不能因断连而重发写入。
 
-通过类型化 SDK 提供方暴露托管工厂。例如 `ctx.registerProvider(manifest.mcpServers.review, factory)` 返回释放句柄。工厂为每个连接创建服务实例，共用 GitHub 领域服务。拒绝清单外工厂。[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)、[Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) 和 [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) 协议细节由适配器处理。缺少扩展时保留普通工具输出或报告不支持的操作。禁止自动开放公共端口、远端回调或向其他桌面客户端授权。
+早期设想把类型化提供方绑定到清单生成的组件引用，以便宿主拒绝清单外的工厂。这条路径没有落地。新提案将工厂绑定到已验证的激活代次，仍为每条连接创建一个服务实例，共用 GitHub 领域服务。
+
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)、[Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) 和 [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) 协议细节由适配器处理。缺少扩展时保留普通工具输出或报告不支持的操作。禁止自动开放公共端口、远端回调或向其他桌面客户端授权。
 
 ### 合并、总结和归档
 
@@ -226,7 +230,7 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 - AC5 — 拒绝扩权保留旧版。在暂存、试运行、提交和清理时中断，恢复为唯一一致的安装与 MCP 投影或安全停用状态。撤销版本永不启动。(verification: 故障注入，安装负责人)
 - AC6 — 无静态 GitHub 的打包宿主只加载一次独立 UI，在双窗口和深浅主题下保留所有评审入口，停用 Git 仍能远端浏览。(verification: Electron 前后对照，GitHub UI 负责人)
 - AC7 — 实际 Harness 请求中的唯一标记证明跨输入、重试、子级、换页和撤权均无泄漏。覆盖排队、同文输入、重启与 Pi 扩展替换。(verification: 运行时请求记录，智能体负责人)
-- AC8 — 只有选定智能体看到一次工具。未挂载或子智能体、App 专用操作与切换后的账号均不能绕过授权。(verification: Pi 与 Claude Code 集成，MCP 策略负责人)
+- AC8 — 工具只向已挂载的智能体及其委派的子任务提供一次。子任务沿用普通 MCP 审批。未挂载的智能体、App 专用操作与切换后的账号均不能绕过授权。(verification: Pi 与 Claude Code 集成，MCP 策略负责人)
 - AC9 — 扫描中关闭页面仍可唤醒一次。支持恢复时重启只重连，不重新提交。App 编辑在原生页面重开后可见。历史不重复写入。(verification: 任务与 App 集成，MCP 负责人)
 - AC10 — 本机、网页、排队合并与重复观察在中断后结果一致。普通归档不调用模型，要求总结时先完成总结。恢复后不重复归档。(verification: 投递竞态，GitHub 与智能体负责人)
 - AC11 — 活跃工作和关联任务阻止自动归档。可恢复、共享、未提交、未推送或无法核验的工作树均在清理后保留。(verification: 真实 Git 仓库与 SQLite，工作区负责人)

@@ -169,7 +169,9 @@ Keep [Pi Durable assembly](../../../../src/main/ai/runtime/piDurable/durableDesk
 
 ### MCP contributions
 
-The following design is deferred for official packages. Independent servers use `mcp.json` in other package formats. Preserve historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT imports through existing paths. A hosted server registers a connection factory using its generated component reference. Reject duplicate keys across forms. The host creates and closes connections on demand without opening a public listener. Do not retain a mutable current session in shared services. Installing a server does not mount it for every Agent.
+Official packages still reject hosted MCP declarations. The [per-Agent mounting proposal](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md) covers runtime registration and Tools. The broader capabilities below remain deferred for official packages. Independent servers in other package formats keep their existing `mcp.json`, historical `mcpServers`, stdio, Streamable HTTP, SSE and MCPB/DXT import paths.
+
+The host creates and closes connections on demand without opening a public listener. Reject duplicate component keys. Do not retain a mutable current session in shared services. Installing a server does not mount it for any Agent.
 
 ```text
 PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
@@ -190,7 +192,9 @@ PR page -> plugin RPC --------> GitHub domain service <------ hosted review serv
 
 An MCP task tracks an operation already submitted. An event reports a fact that may happen later. Agent tasks express user goals, Pi tasks run Harness steps and Cherry jobs schedule or monitor work. Correlate identifiers instead of scheduling the same operation repeatedly. Plugin disablement closes App interaction and stops new delivery. Distinguish remote continuation, confirmed cancellation and unknown outcome. Never resubmit a write just because a connection closed.
 
-Expose the hosted factory through a typed SDK provider. For example, `ctx.registerProvider(manifest.mcpServers.review, factory)` returns a disposable. The factory creates a server for each connection with access to the shared GitHub service. Reject factories outside the manifest. Keep [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), [Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) and [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) protocol details in adapters. A missing extension preserves plain tool output or reports the unsupported operation. No automatic public port, remote callback, or grant to another desktop client.
+The original sketch tied a typed provider to a manifest-generated component reference so the host could reject undeclared factories. That path never shipped. The new proposal binds the factory to a verified activation and keeps one server instance per connection with access to the shared GitHub service.
+
+Keep [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), [Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) and [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) protocol details in adapters. A missing extension preserves plain tool output or reports the unsupported operation. No automatic public port, remote callback, or grant to another desktop client.
 
 ### Merge, summarize and archive
 
@@ -226,7 +230,7 @@ These entries retain the original acceptance targets and verification owners. [E
 - AC5 — Declining expanded access keeps the old release. Interrupting staging, trial, commit and cleanup yields one consistent installation and MCP projection or a safe disabled state. Revoked releases never start. (verification: fault injection, installation owner)
 - AC6 — A packaged host without static GitHub loads the independent UI once, preserves all review surfaces in two windows and both themes, and supports remote browsing without Git. (verification: before and after Electron captures, GitHub UI owner)
 - AC7 — Unique markers in actual Harness requests show no cross-input, retry, child, navigation or revocation leaks. Cover queued inputs, identical text, restart and Pi extension replacement. (verification: runtime request traces, Agent owner)
-- AC8 — Only the selected Agent sees a tool once. Unmounted or child Agents, App-only actions and changed accounts cannot bypass authorization. (verification: Pi and Claude Code integration, MCP policy owner)
+- AC8 — A mounted Agent and its delegated tasks each see the tool once. Child calls follow normal MCP approval. Unmounted Agents, App-only actions and changed accounts cannot bypass authorization. (verification: Pi and Claude Code integration, MCP policy owner)
 - AC9 — Closing the page during a scan still allows one wakeup. Restart reattaches without resubmission when supported. App edits survive reopening the native page. History never repeats a write. (verification: task and App integration, MCP owner)
 - AC10 — Local, web, queued and duplicate merge observations converge after interruption. Basic archive makes no model call. Requested summaries finish first. Restore does not trigger a second archive. (verification: delivery races, GitHub and Agent owners)
 - AC11 — Active work and linked tasks block automatic archive. Recoverable, shared, dirty, unpushed or unverifiable worktrees survive cleanup. (verification: real Git repositories and SQLite, Workspace owner)

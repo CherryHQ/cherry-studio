@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-16-plugin-ownership-and-lifecycle.zh.md)
 
+The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) would retire the executable UI manifest and its lazy command worker. It preserves declarative UI, programmatic commands, atomic window publication and activation cleanup.
+
 ## Problem
 
 Disabling a package must preserve individual MCP choices, stop new calls and remove UI entries from every window. Before the refactor those outcomes depended on several independent writes. A failed second MCP update could leave the installation disabled, one server active and windows uninformed. A renderer could observe a menu before a later shortcut fails validation. An old RPC could report success after disposal.
