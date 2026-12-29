@@ -308,6 +308,28 @@ function StepHarness({
       <button type="button" onClick={() => form.setValue('avatarImage', UPLOADED_AVATAR, { shouldDirty: true })}>
         upload avatar
       </button>
+      <button
+        type="button"
+        onClick={() => {
+          form.setValue('name', 'My Local Codex')
+          form.setValue('agentType', 'local')
+          form.setValue('localProviderId', 'prov-codex')
+          form.setValue('localPresetId', 'codex')
+          form.setValue('modelId', null)
+        }}>
+        pick local codex
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          form.setValue('name', 'My Local OpenClaw')
+          form.setValue('agentType', 'local')
+          form.setValue('localProviderId', 'prov-openclaw')
+          form.setValue('localPresetId', 'openclaw')
+          form.setValue('modelId', null)
+        }}>
+        pick local openclaw
+      </button>
       {(['pi-durable', 'claude-code'] as const).map((runtime) => (
         <button
           key={runtime}
@@ -1777,6 +1799,49 @@ describe('ResourceCreateWizard auto create', () => {
     expect(screen.queryByText(PERMISSION_ROW)).not.toBeInTheDocument()
     expect(screen.queryByText(SKILLS_ROW)).not.toBeInTheDocument()
   })
+
+  it('allows auto-creating a local runtime agent without a picked model and summarizes the runtime', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue('local-auto-1')
+    autoConfigure.generate.mockResolvedValue(generated)
+    render(<ResultHost kind="agent" onSubmit={onSubmit} />)
+
+    await user.click(screen.getByRole('button', { name: 'pick local codex' }))
+    expect(screen.getByRole('button', { name: AUTO })).toBeEnabled()
+    await describePurpose(user)
+    await user.click(screen.getByRole('button', { name: AUTO }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(autoConfigure.generate.mock.calls[0][0]).toMatchObject({
+      agentType: 'local',
+      purpose: 'Review my GitHub PRs',
+      name: 'My Local Codex'
+    })
+    expect(onSubmit).toHaveBeenCalledWith({
+      ...DEFAULT_AGENT_SETTINGS_PAYLOAD,
+      avatar: '🔍',
+      agentType: 'local',
+      permissionMode: 'auto',
+      name: 'My Local Codex',
+      modelId: null,
+      localRuntime: {
+        providerId: 'prov-codex',
+        presetId: 'codex',
+        enabled: true
+      },
+      description: 'Reviews pull requests',
+      prompt: 'You review pull requests.',
+      knowledgeBaseIds: ['kb-docs'],
+      skillIds: ['skill-review'],
+      mcpServerIds: ['mcp-github'],
+      enableWebSearch: false
+    })
+    expect(
+      await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
+    ).toBeVisible()
+    expect(summaryValue('library.config.dialogs.create.runtime.label')).toHaveTextContent('Codex')
+    expect(screen.queryByText('common.model')).not.toBeInTheDocument()
+  })
 })
 
 describe('ResourceCreateWizard result page', () => {
@@ -2040,6 +2105,81 @@ describe('ResourceCreateWizard uploaded avatar', () => {
     // The generated emoji is still stored as the fallback behind the image.
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ avatar: '🔍', avatarImage: UPLOADED_AVATAR.data }))
     expect(avatarImage()).toHaveAttribute('src', UPLOADED_AVATAR.previewUrl)
+  })
+
+  it('switches to the 7-step local flow and submits a custom local runtime agent with modelId null and shared capabilities', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue('local-custom-1')
+    render(<ResultHost kind="agent" onSubmit={onSubmit} />)
+
+    await user.click(screen.getByRole('button', { name: MANUAL }))
+    await user.click(screen.getByRole('button', { name: 'pick local codex' }))
+
+    // basic -> tools -> skills -> knowledge -> mcp -> channels -> advanced
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    expect(screen.getByTestId('capability-step')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'select skill' }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    expect(screen.getByTestId('knowledge-step')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'select knowledge base' }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: 'select MCP server' }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: 'reply in Japanese' }))
+    await user.click(screen.getByRole('button', { name: CREATE }))
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'My Local Codex',
+          agentType: 'local',
+          modelId: null,
+          localRuntime: {
+            providerId: 'prov-codex',
+            presetId: 'codex',
+            enabled: true
+          },
+          skillIds: ['skill-review'],
+          mcpServerIds: ['mcp-github'],
+          knowledgeBaseIds: ['knowledge-draft'],
+          agentSettings: expect.objectContaining({
+            languageMode: 'custom',
+            languageCustom: '日本語'
+          })
+        })
+      )
+    )
+  })
+
+  it('collapses to basic -> channels -> advanced when a local runtime does not support session MCP', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue('local-openclaw-1')
+    render(<ResultHost kind="agent" onSubmit={onSubmit} />)
+
+    await user.click(screen.getByRole('button', { name: MANUAL }))
+    await user.click(screen.getByRole('button', { name: 'pick local openclaw' }))
+
+    expect(screen.queryByRole('button', { name: /library\.config\.dialogs\.edit\.tools_tab$/ })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /library\.config\.dialogs\.create\.step\.capability$/ })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: KNOWLEDGE })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /library\.config\.agent\.section\.tools\.tab\.mcp$/ })
+    ).not.toBeInTheDocument()
+
+    // basic -> channels -> advanced
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    await user.click(screen.getByRole('button', { name: CREATE }))
+
+    await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
+    expect(screen.queryByText(TOOLS_ROW)).not.toBeInTheDocument()
+    expect(screen.queryByText(SKILLS_ROW)).not.toBeInTheDocument()
+    expect(screen.queryByText(MCP_ROW)).not.toBeInTheDocument()
+    expect(screen.queryByText(KNOWLEDGE_ROW)).not.toBeInTheDocument()
   })
 })
 
