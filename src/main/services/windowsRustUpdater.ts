@@ -374,16 +374,26 @@ export function stageWindowsRustUpdate(params: {
   return { child, promise, cancel }
 }
 
+export interface LaunchWindowsRustApplyOptions {
+  silent?: boolean
+  noRelaunch?: boolean
+  spawnFn?: typeof spawn
+}
+
 /**
  * Spawn `<InstallRoot>\updater.exe apply` detached with `--wait-pid` so it waits for
  * Electron to exit, atomically promotes the staged version, refreshes Shell metadata,
- * and relaunches `<InstallRoot>\Cherry Studio.exe`.
+ * and optionally relaunches `<InstallRoot>\Cherry Studio.exe`.
  */
 export function launchWindowsRustApply(
   staged: StagedWindowsRustUpdate,
   context: WindowsLauncherContext,
-  spawnFn: typeof spawn = spawn
+  optionsOrSpawnFn?: LaunchWindowsRustApplyOptions | typeof spawn
 ): void {
+  const options: LaunchWindowsRustApplyOptions =
+    typeof optionsOrSpawnFn === 'function' ? { spawnFn: optionsOrSpawnFn } : (optionsOrSpawnFn ?? {})
+  const { silent = false, noRelaunch = false, spawnFn = spawn } = options
+
   const args = [
     'apply',
     '--install-dir',
@@ -397,17 +407,21 @@ export function launchWindowsRustApply(
     '--wait-pid',
     String(process.pid)
   ]
+  if (silent) args.push('--silent')
+  if (noRelaunch) args.push('--no-relaunch')
 
   logger.info('Launching Windows Rust updater apply', {
     version: staged.version,
     updaterExe: context.updaterExe,
-    installDir: context.installDir
+    installDir: context.installDir,
+    silent,
+    noRelaunch
   })
 
   const child = spawnFn(context.updaterExe, args, {
     detached: true,
     stdio: 'ignore',
-    windowsHide: false
+    windowsHide: silent
   })
   child.unref()
 }

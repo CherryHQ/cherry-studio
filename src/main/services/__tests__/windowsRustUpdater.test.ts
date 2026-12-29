@@ -10,9 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type ChildProcessModule = { spawn: typeof nodeSpawn }
 
-const { netFetchMock, platformState, spawnMock, trackAppUpdateMock } = vi.hoisted(() => ({
+const { netFetchMock, platformState, registerShutdownHandlerMock, spawnMock, trackAppUpdateMock } = vi.hoisted(() => ({
   netFetchMock: vi.fn(),
   platformState: { isWin: true, isPortable: false },
+  registerShutdownHandlerMock: vi.fn(),
   spawnMock: vi.fn(),
   trackAppUpdateMock: vi.fn()
 }))
@@ -48,6 +49,9 @@ vi.mock('@application', async () => {
   result.application.get.mockImplementation((name: string) => {
     if (name === 'AnalyticsService') {
       return { trackAppUpdate: trackAppUpdateMock }
+    }
+    if (name === 'PowerService') {
+      return { registerShutdownHandler: registerShutdownHandlerMock }
     }
     return originalGet(name)
   })
@@ -195,6 +199,7 @@ describe('windowsRustUpdater', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     MockMainPreferenceServiceUtils.resetMocks()
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.auto_update.enabled', true)
     MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.enabled', false)
     MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.test_plan.channel', UpgradeChannel.LATEST)
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
@@ -357,9 +362,44 @@ describe('windowsRustUpdater', () => {
     expect(customSpawn).toHaveBeenCalledWith(
       config.context.updaterExe,
       expect.arrayContaining(['apply', '--install-dir', config.context.installDir, '--wait-pid', String(process.pid)]),
-      expect.objectContaining({ detached: true, stdio: 'ignore' })
+      expect.objectContaining({ detached: true, stdio: 'ignore', windowsHide: false })
     )
     expect(fakeApply.unref).toHaveBeenCalledOnce()
+
+    // Silent quit-apply passes --silent, --no-relaunch, and windowsHide: true.
+    const silentApply = new FakeChildProcess()
+    customSpawn.mockReturnValueOnce(silentApply as unknown as ChildProcess)
+    launchWindowsRustApply(
+      {
+        version: '2.3.1',
+        manifestFile: path.join(installDir, 'staging', '2.3.1.manifest.json'),
+        bundleUrl: 'https://releases.cherry-ai.com/Cherry-Studio-2.3.1-x64-update.csbundle',
+        publicKeyB64: config.publicKeyB64,
+        updateInfo: {
+          version: '2.3.1',
+          files: [],
+          path: 'Cherry-Studio-2.3.1-x64-update.csbundle',
+          sha512: 'a'.repeat(64),
+          releaseDate: '2026-12-29T00:00:00.000Z'
+        }
+      },
+      config.context,
+      { silent: true, noRelaunch: true, spawnFn: customSpawn as unknown as typeof nodeSpawn }
+    )
+    expect(customSpawn).toHaveBeenLastCalledWith(
+      config.context.updaterExe,
+      expect.arrayContaining([
+        'apply',
+        '--install-dir',
+        config.context.installDir,
+        '--wait-pid',
+        String(process.pid),
+        '--silent',
+        '--no-relaunch'
+      ]),
+      expect.objectContaining({ detached: true, stdio: 'ignore', windowsHide: true })
+    )
+    expect(silentApply.unref).toHaveBeenCalledOnce()
   })
 
   describe('AppUpdaterService Rust updater integration', () => {
@@ -459,6 +499,112 @@ describe('windowsRustUpdater', () => {
         'app.updater.not_available',
         { isCurrent: false }
       )
+    })
+
+    it('silently applies a staged Windows update on normal quit when auto_update is enabled and never double-launches', async () => {
+      const manifest = makeSignedManifest('2.3.1')
+      netFetchMock.mockResolvedValueOnce(new Response(JSON.stringify(manifest), { status: 200 }))
+      const stageChild = new FakeChildProcess()
+      const silentApplyChild = new FakeChildProcess()
+      spawnMock.mockReturnValueOnce(stageChild).mockReturnValueOnce(silentApplyChild)
+
+      const service = new AppUpdaterService()
+      await service.checkForUpdates()
+      stageChild.emit('close', 0)
+      await vi.waitFor(() =>
+        expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+          WindowType.Main,
+          'app.updater.downloaded',
+          expect.objectContaining({ version: '2.3.1' })
+        )
+      )
+
+      await (service as unknown as { onStop: () => Promise<void> }).onStop()
+      // Second onStop call must be a no-op.
+      await (service as unknown as { onStop: () => Promise<void> }).onStop()
+
+      expect(spawnMock).toHaveBeenCalledTimes(2)
+      expect(spawnMock).toHaveBeenLastCalledWith(
+        updaterExe,
+        expect.arrayContaining([
+          'apply',
+          '--install-dir',
+          installDir,
+          '--wait-pid',
+          String(process.pid),
+          '--silent',
+          '--no-relaunch'
+        ]),
+        expect.objectContaining({ detached: true, stdio: 'ignore', windowsHide: true })
+      )
+      expect(silentApplyChild.unref).toHaveBeenCalledOnce()
+    })
+
+    it('does not double-launch silent apply in onStop after explicit quitAndInstall()', async () => {
+      const manifest = makeSignedManifest('2.3.1')
+      netFetchMock.mockResolvedValueOnce(new Response(JSON.stringify(manifest), { status: 200 }))
+      const stageChild = new FakeChildProcess()
+      const applyChild = new FakeChildProcess()
+      spawnMock.mockReturnValueOnce(stageChild).mockReturnValueOnce(applyChild)
+
+      const service = new AppUpdaterService()
+      await service.checkForUpdates()
+      stageChild.emit('close', 0)
+      await vi.waitFor(() =>
+        expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+          WindowType.Main,
+          'app.updater.downloaded',
+          expect.objectContaining({ version: '2.3.1' })
+        )
+      )
+
+      service.quitAndInstall()
+      await new Promise((resolve) => setImmediate(resolve))
+      await (service as unknown as { onStop: () => Promise<void> }).onStop()
+
+      expect(spawnMock).toHaveBeenCalledTimes(2)
+      const applyArgs = spawnMock.mock.calls[1][1] as string[]
+      expect(applyArgs).not.toContain('--silent')
+      expect(applyArgs).not.toContain('--no-relaunch')
+    })
+
+    it('skips silent apply on quit during OS shutdown or when auto_update is disabled', async () => {
+      const manifest = makeSignedManifest('2.3.1')
+      netFetchMock.mockResolvedValue(new Response(JSON.stringify(manifest), { status: 200 }))
+
+      // Case 1: auto_update disabled
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.auto_update.enabled', false)
+      const stageChild1 = new FakeChildProcess()
+      spawnMock.mockReturnValueOnce(stageChild1)
+      const service1 = new AppUpdaterService()
+      await service1.checkForUpdates()
+      stageChild1.emit('close', 0)
+      await vi.waitFor(() =>
+        expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+          WindowType.Main,
+          'app.updater.downloaded',
+          expect.objectContaining({ version: '2.3.1' })
+        )
+      )
+      await (service1 as unknown as { onStop: () => Promise<void> }).onStop()
+      expect(spawnMock).toHaveBeenCalledTimes(1)
+
+      // Case 2: OS shutdown handler fired
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.dist.auto_update.enabled', true)
+      netFetchMock.mockResolvedValueOnce(new Response(JSON.stringify(manifest), { status: 200 }))
+      const stageChild2 = new FakeChildProcess()
+      spawnMock.mockReturnValueOnce(stageChild2)
+      const service2 = new AppUpdaterService()
+      await (service2 as unknown as { onAllReady: () => Promise<void> }).onAllReady()
+      await service2.checkForUpdates()
+      stageChild2.emit('close', 0)
+      await vi.waitFor(() => expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledTimes(4))
+      const shutdownCb = registerShutdownHandlerMock.mock.calls[0]?.[0] as (() => void) | undefined
+      expect(shutdownCb).toBeTypeOf('function')
+      shutdownCb?.()
+
+      await (service2 as unknown as { onStop: () => Promise<void> }).onStop()
+      expect(spawnMock).toHaveBeenCalledTimes(2)
     })
   })
 })
