@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 import { lt, valid } from 'semver'
@@ -27,6 +28,7 @@ import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { isSameOrInside } from '@main/utils/file'
 import { executeCommand } from '@main/utils/processRunner'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
@@ -52,6 +54,7 @@ import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeServic
 import {
   expandCustomLocalSkillPrompt,
   isLocalAgentSystemWorkspace,
+  localAgentSkillMountRoot,
   mountedSkillsDirectory
 } from '../localAgentSkillMount'
 import type {
@@ -370,6 +373,16 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
             : { behavior: 'deny' as const, message: answer.reason ?? 'Denied by user' }
         }
 
+        // Resumed turns may request approval to read a plugin path from an earlier skill selection.
+        if (name === 'Read' && typeof input.file_path === 'string') {
+          const file = path.resolve(cwd, input.file_path)
+          if (
+            isSameOrInside(file, localAgentSkillMountRoot(agentId)) &&
+            (!localSkillPlugin || !isSameOrInside(file, localSkillPlugin))
+          ) {
+            return { behavior: 'deny', message: 'This skill is no longer mounted for the current task.' }
+          }
+        }
         const effectiveMode = this.effectivePermissionMode
         if (effectiveMode === 'bypassPermissions' || this.sessionAllowedTools.has(name)) {
           return { behavior: 'allow' as const, updatedInput: input }

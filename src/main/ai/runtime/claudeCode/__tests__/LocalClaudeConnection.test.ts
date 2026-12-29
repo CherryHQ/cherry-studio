@@ -314,6 +314,31 @@ describe('LocalClaudeConnection', () => {
     expect(events.some(({ type }) => type === 'autonomous-turn-state')).toBe(false)
   })
 
+  it('rejects a remembered detached skill path even when the user granted ordinary reads for the session', async () => {
+    const { agentId, events, createdConfig } = await startLocalClaude()
+    const signal = new AbortController().signal
+    const read = (filePath: string) =>
+      createdConfig.canUseTool('Read', { file_path: filePath }, { toolUseID: randomUUID(), signal })
+    const nativeRead = read('.claude/skills/project/references/stock.md')
+    const approval = await vi.waitFor(() => {
+      const event = events.find((e) => e.type === 'tool-approval-request')
+      if (!event) throw new Error('Waiting for project file approval')
+      return event.request
+    })
+    toolApprovalRegistry.dispatch(approval.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'allow_session' }
+    })
+    await expect(nativeRead).resolves.toMatchObject({ behavior: 'allow' })
+    const retired = application.getPath(
+      'feature.agents.data',
+      `${agentId}/skill-mounts/1234567890abcdef/claude-fdecba0987654321/skills/dispatch/references/stock.md`
+    )
+    await expect(read(retired)).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(read('notes.md')).resolves.toMatchObject({ behavior: 'allow' })
+    expect(events.filter((e) => e.type === 'tool-approval-request')).toHaveLength(1)
+  })
+
   it('emits unified decision options in canUseTool and caches session grants', async () => {
     const { events, createdConfig } = await startLocalClaude()
     const canUseTool = createdConfig.canUseTool
