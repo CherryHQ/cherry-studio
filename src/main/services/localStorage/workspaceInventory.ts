@@ -19,7 +19,7 @@ import type {
 } from '@shared/types/localStorage'
 
 import { inspectEnvironmentPathStatus } from './environmentActivity'
-import { mapInventory, measureDirectory, storageOwner } from './inventory'
+import { mapInventory, measureDirectory, readOwnedDirectories } from './inventory'
 
 const logger = loggerService.withContext('WorkspaceInventory')
 
@@ -37,42 +37,18 @@ export async function listEnvironments(): Promise<LocalStorageEnvironmentsSnapsh
   const registry = application.get('PluginRegistryService')
   const storageService = application.get('AgentWorkspaceStorageService')
 
-  let complete = roots.complete
-  const orphanBatches = await Promise.all(
-    roots.workspaces.map((entry) =>
-      registry
-        .runPluginOperation(entry.pluginId, (ctx) => entry.provider.scanOrphanDirectories({ excludedPaths }, ctx))
-        .then((orphanPaths) =>
-          orphanPaths
-            .filter((p) => {
-              if (storageOwner(roots, p) === entry) return true
-              complete = false
-              return false
-            })
-            .map((orphanPath) => ({ pluginId: entry.pluginId, providerId: entry.provider.id, orphanPath }))
-        )
-        .catch((error: unknown) => {
-          complete = false
-          logger.warn('Failed to scan orphan directories via plugin provider', {
-            pluginId: entry.pluginId,
-            error
-          })
-          return []
-        })
+  const { complete, directories } = await readOwnedDirectories(roots, roots.workspaces, async (entry) => {
+    const paths = await registry.runPluginOperation(entry.pluginId, (ctx) =>
+      entry.provider.scanOrphanDirectories({ excludedPaths }, ctx)
     )
-  )
-  const orphanEntries = orphanBatches
-    .flat()
-    .filter(({ orphanPath }) => !storageService.hasOverlappingReservation(orphanPath))
-    .sort((a, b) => a.orphanPath.localeCompare(b.orphanPath))
+    return paths.map((path) => ({ path }))
+  })
   const orphanDirectories: LocalStorageOrphanDirectory[] = await mapInventory(
-    orphanEntries,
-    async ({ orphanPath, pluginId, providerId }) => ({
-      pluginId,
-      providerId,
-      name: path.basename(orphanPath),
-      path: orphanPath,
-      ...(await measureDirectory(orphanPath))
+    directories.filter((item) => !storageService.hasOverlappingReservation(item.path)),
+    async (item) => ({
+      ...item,
+      name: path.basename(item.path),
+      ...(await measureDirectory(item.path))
     })
   )
 
