@@ -100,6 +100,7 @@ interface BranchPathRow {
   messageSnapshot: string | null
   depth: number
   stopHere: number
+  manualCompaction: number
 }
 
 interface BranchPathChunkRow extends BranchPathRow {
@@ -485,6 +486,30 @@ class AgentSessionContextService {
 
     const latestRow = candidates[0]
     matchingActiveRow ??= candidates.find((ctx) => ctx.status === 'active' && this.matchesBackendTuple(ctx, target))
+    if (matchingActiveRow) {
+      const scanLimit = lastSeenIdx >= 0 ? lastSeenIdx : pathRows.length
+      const resolveCompactionOwner = (compactionIdx: number): string | undefined => {
+        const row = pathRows[compactionIdx]
+        const direct = row.contextId ?? row.inputContextId
+        if (direct) return direct
+        for (let j = compactionIdx + 1; j < pathRows.length; j += 1) {
+          const candidate = pathRows[j].contextId ?? pathRows[j].inputContextId
+          if (candidate) return candidate
+        }
+        return undefined
+      }
+      // A completed manual /compact committed by another context strictly after this backend's last
+      // turn retires its resume_with_delta eligibility on this branch while leaving sibling branches intact.
+      for (let k = 0; k < scanLimit; k += 1) {
+        if (pathRows[k].manualCompaction !== 1) continue
+        const ownerContextId = resolveCompactionOwner(k)
+        if (ownerContextId && ownerContextId !== matchingActiveRow.id) {
+          matchingActiveRow = undefined
+          lastSeenIdx = -1
+          break
+        }
+      }
+    }
     const lastSeenMessageId = lastSeenIdx >= 0 ? pathRows[lastSeenIdx].id : null
 
     let deltaMessageCount = 0
@@ -662,7 +687,8 @@ class AgentSessionContextService {
         delivery_status,
         message_snapshot,
         depth,
-        stop_here
+        stop_here,
+        manual_compaction
       ) AS (
         SELECT
           m.id,
@@ -677,6 +703,15 @@ class AgentSessionContextService {
           0,
           CASE WHEN m.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
           ) THEN 1 ELSE 0 END
         FROM agent_session_message m
         WHERE m.session_id = ${sessionId} AND m.id = ${startId}
@@ -694,6 +729,15 @@ class AgentSessionContextService {
           path.depth + 1,
           CASE WHEN parent.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
+          ) THEN 1 ELSE 0 END,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = parent.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
           ) THEN 1 ELSE 0 END
         FROM path
         JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
@@ -710,7 +754,8 @@ class AgentSessionContextService {
         delivery_status AS deliveryStatus,
         message_snapshot AS messageSnapshot,
         depth,
-        stop_here AS stopHere
+        stop_here AS stopHere,
+        manual_compaction AS manualCompaction
       FROM path
       ORDER BY depth ASC
     `)
