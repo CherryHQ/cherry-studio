@@ -11,6 +11,23 @@ export {
   questionInputSchema,
   agentAuthorizationSchema,
   agentCursorSchema,
+  agentTypeSchema,
+  agentPermissionModeSchema,
+  reasoningEffortOptionSchema,
+  serviceTierSelectionSchema,
+  localAgentProtocolSchema,
+  modelSourceSchema,
+  modelDefaultKindSchema,
+  modelCapabilitySchema,
+  localModelSelectionStatusSchema,
+  controlApplicationSchema,
+  modelEffortOptionItemSchema,
+  modelEffortMetadataSchema,
+  modelServiceTierMetadataSchema,
+  sessionEffortControlSchema,
+  sessionConfigChoiceSchema,
+  sessionConfigOptionSchema,
+  sessionControlsSchema,
   sessionSchema,
   messageSchema,
   messageSummarySchema,
@@ -48,8 +65,42 @@ export type {
   InteractionForm,
   InteractionNotice,
   ContentRef,
-  CommandReceipt
+  CommandReceipt,
+  RemoteAgentType,
+  RemoteAgentPermissionMode,
+  RemoteReasoningEffortOption,
+  RemoteServiceTierSelection,
+  RemoteLocalAgentProtocol,
+  RemoteModelSource,
+  RemoteModelDefaultKind,
+  RemoteModelCapability,
+  RemoteLocalModelSelectionStatus,
+  RemoteModelSummary,
+  RemoteModelOption,
+  RemoteSessionEffortControl,
+  RemoteSessionConfigChoice,
+  RemoteSessionConfigOption,
+  RemoteSessionControls
 } from './agent/resources'
+export {
+  AGENT_INSTRUCTIONS_MAX_BYTES,
+  agentResourceRefSchema,
+  agentLocalRuntimeSummarySchema,
+  agentPermissionChoiceSchema,
+  agentPermissionControlSchema,
+  agentDetailSchema,
+  sessionCreateEffortSchema,
+  controlMethods
+} from './agent/controls'
+export type {
+  ControlMethod,
+  AgentResourceRef,
+  AgentLocalRuntimeSummary,
+  AgentPermissionChoice,
+  AgentPermissionControl,
+  AgentDetail,
+  SessionCreateEffort
+} from './agent/controls'
 export { agentAvatarSchema, agentMethods } from './agent/methods'
 export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
 export { sessionManagementMethods } from './agent/sessionManagement'

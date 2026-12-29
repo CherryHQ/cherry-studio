@@ -1024,15 +1024,24 @@ describe('AgentSessionService', () => {
     })
   })
 
-  it('creates and reuses a session-level trace id', async () => {
+  it('creates and reuses a session-level trace id without bumping updatedAt', async () => {
     const session = await createSession('Trace')
     expect(session.traceId ?? null).toBeNull()
+
+    const pinnedUpdatedAt = 1_700_000_000_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: pinnedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
 
     const traceId = agentSessionService.ensureTraceId(session.id)
 
     expect(traceId).toMatch(/^[0-9a-f]{32}$/)
     expect(agentSessionService.ensureTraceId(session.id)).toBe(traceId)
-    expect(agentSessionService.getById(session.id).traceId).toBe(traceId)
+    const updated = agentSessionService.getById(session.id)
+    expect(updated.traceId).toBe(traceId)
+    expect(updated.updatedAt).toBe(new Date(pinnedUpdatedAt).toISOString())
   })
 
   it('refuses to mutate a trashed session through the write paths that outlive it', async () => {
@@ -3237,5 +3246,108 @@ describe('AgentSessionService local session models', () => {
     })
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
+  })
+
+  it('updateLocalModel validates local bindings, rejects native-default, preserves updatedAt, and fires onSessionUpdated', async () => {
+    await dbh.db.insert(agentTable).values([
+      { id: 'local-upd', type: 'local', name: 'Local Upd', instructions: '', model: null, orderKey: 'c1' },
+      { id: 'builtin-upd', type: 'claude-code', name: 'Builtin Upd', instructions: '', model: null, orderKey: 'c2' }
+    ])
+    agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: true, args: [], env: {} })
+
+    const session = agentSessionService.create({
+      agentId: 'local-upd',
+      name: 'Local Chat',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 123_456
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((e) => updatedEvents.push(e))
+    try {
+      const withNative = agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'native', modelId: 'gpt-5.3-codex' })
+      expect(withNative.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+      expect(updatedEvents.at(-1)).toEqual({ sessionId: session.id })
+
+      const withCherry = agentSessionService.updateLocalModel(session.id, { kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(agentSessionService.getLocalModel(session.id)).toEqual({ kind: 'cherry', modelId: 'openai::gpt-5' })
+      expect(withCherry.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      const cleared = agentSessionService.updateLocalModel(session.id, null)
+      expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
+      expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+      expect(() => agentSessionService.updateLocalModel(session.id, { kind: 'native-default' })).toThrow(
+        /Invalid local session model override/
+      )
+
+      const builtinSession = agentSessionService.create({
+        agentId: 'builtin-upd',
+        name: 'Builtin Chat',
+        workspace: { type: 'system' }
+      })
+      expect(() =>
+        agentSessionService.updateLocalModel(builtinSession.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Only local agent sessions/)
+
+      // Disable local binding -> updateLocalModel must reject.
+      agentProviderService.setBindingTx(dbh.db, 'local-upd', { presetId: 'codex', enabled: false, args: [], env: {} })
+      expect(() =>
+        agentSessionService.updateLocalModel(session.id, { kind: 'native', modelId: 'gpt-5.3-codex' })
+      ).toThrow(/Local agent is disabled/)
+
+      // Missing / background sessions reject with NOT_FOUND.
+      expect(() => agentSessionService.updateLocalModel('missing-session', { kind: 'native', modelId: 'x' })).toThrow(
+        /not found/i
+      )
+    } finally {
+      sub.dispose()
+    }
+  })
+
+  it('preserves updatedAt when update patches only model on a built-in session', async () => {
+    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a1' })
+    await dbh.db.insert(userModelTable).values({
+      id: 'anthropic::claude-sonnet-4-5',
+      providerId: 'anthropic',
+      modelId: 'claude-sonnet-4-5',
+      name: 'Claude Sonnet 4.5',
+      capabilities: [],
+      supportsStreaming: true,
+      orderKey: 'a1'
+    })
+    await dbh.db.insert(agentTable).values({
+      id: 'builtin-preserve',
+      type: 'claude-code',
+      name: 'Builtin Preserve',
+      instructions: '',
+      model: null,
+      orderKey: 'c3'
+    })
+    const session = agentSessionService.create({
+      agentId: 'builtin-preserve',
+      name: 'Model Only Preservation',
+      workspace: { type: 'system' }
+    })
+    const fixedUpdatedAt = 555_000
+    dbh.db
+      .update(agentSessionTable)
+      .set({ updatedAt: fixedUpdatedAt })
+      .where(eq(agentSessionTable.id, session.id))
+      .run()
+
+    const updated = agentSessionService.update(session.id, { model: 'anthropic::claude-sonnet-4-5' })
+    expect(updated.model).toBe('anthropic::claude-sonnet-4-5')
+    expect(updated.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
+
+    const cleared = agentSessionService.update(session.id, { model: null })
+    expect(cleared.model).toBeNull()
+    expect(cleared.updatedAt).toBe(new Date(fixedUpdatedAt).toISOString())
   })
 })

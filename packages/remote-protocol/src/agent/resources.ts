@@ -10,6 +10,71 @@ export type { CommandReceipt }
 
 export const agentAuthorizationSchema = z.looseObject({ domain: z.literal('agent'), grantId: opaqueId })
 export const agentCursorSchema = z.strictObject({ sessionId: opaqueId, streamEpoch: opaqueId, seq: decimal })
+export const agentAvatarSchema = z.looseObject({
+  mediaType: z.enum(['image/webp', 'image/png']),
+  lightDigest: digest,
+  darkDigest: digest.optional()
+})
+export type AgentAvatar = z.infer<typeof agentAvatarSchema>
+
+export const agentTypeSchema = z.enum(['claude-code', 'pi-durable', 'local'])
+export const agentPermissionModeSchema = z.enum(['default', 'acceptEdits', 'bypassPermissions', 'plan', 'auto'])
+export const reasoningEffortOptionSchema = z.enum([
+  'default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'auto'
+])
+export const serviceTierSelectionSchema = z.enum(['standard', 'auto', 'fast', 'flex'])
+export const localAgentProtocolSchema = z.enum(['acp', 'claude', 'codex', 'cursor'])
+export const modelSourceSchema = z.enum(['cherry', 'local-native'])
+export const modelDefaultKindSchema = z.enum(['explicit', 'native-default', 'unconfigured'])
+export const modelCapabilitySchema = z.enum([
+  'function-call',
+  'reasoning',
+  'image-recognition',
+  'image-generation',
+  'audio-recognition',
+  'audio-generation',
+  'embedding',
+  'rerank',
+  'audio-transcript',
+  'video-recognition',
+  'video-generation',
+  'structured-output',
+  'file-input',
+  'code-execution',
+  'file-search',
+  'computer-use'
+])
+export const localModelSelectionStatusSchema = z.enum([
+  'selectable',
+  'current-only',
+  'empty',
+  'unsupported',
+  'sign-in-required'
+])
+export const controlApplicationSchema = z.enum(['session', 'next-turn', 'reconnect'])
+export const modelEffortOptionItemSchema = z.looseObject({
+  value: unicodeText.min(1).max(128),
+  name: unicodeText.min(1).max(256),
+  description: unicodeText.max(1024).optional()
+})
+export const modelEffortMetadataSchema = z.looseObject({
+  controlId: opaqueId.optional(),
+  options: z.array(modelEffortOptionItemSchema).max(32),
+  defaultValue: unicodeText.min(1).max(128).optional()
+})
+export const modelServiceTierMetadataSchema = z.looseObject({
+  default: serviceTierSelectionSchema,
+  options: z.array(serviceTierSelectionSchema).min(1).max(8)
+})
 export const contentRefSchema = z.strictObject({
   contentId: opaqueId,
   revision: decimal,
@@ -17,6 +82,80 @@ export const contentRefSchema = z.strictObject({
   mediaType: z.string().min(1).max(128),
   sha256: digest
 })
+
+/** Public model identity; no provider configuration or credentials. */
+export const modelSelectionSchema = z.strictObject({ modelId: unicodeText.min(1).max(2048), providerId: opaqueId })
+export const modelSummarySchema = z.looseObject({
+  ...modelSelectionSchema.shape,
+  name: unicodeText.min(1).max(2048),
+  source: modelSourceSchema.optional(),
+  iconModelId: unicodeText.min(1).max(2048).optional(),
+  providerIconHint: unicodeText.min(1).max(256).optional()
+})
+
+export const modelOptionSchema = modelSummarySchema.extend({
+  providerName: unicodeText.min(1).max(4096),
+  effort: modelEffortMetadataSchema.optional(),
+  serviceTier: modelServiceTierMetadataSchema.optional(),
+  capabilities: z.array(modelCapabilitySchema).max(32).optional()
+})
+
+export const sessionEffortControlSchema = z.looseObject({
+  controlId: opaqueId,
+  currentValue: unicodeText.min(1).max(128),
+  application: z.enum(['session', 'next-turn']),
+  modelId: unicodeText.min(1).max(2048).optional(),
+  options: z.array(modelEffortOptionItemSchema).max(32)
+})
+
+export const sessionConfigChoiceSchema = z.looseObject({
+  value: unicodeText.min(1).max(128),
+  name: unicodeText.min(1).max(256),
+  description: unicodeText.max(512).optional(),
+  group: unicodeText.min(1).max(128).optional(),
+  groupName: unicodeText.min(1).max(256).optional(),
+  permissionMode: agentPermissionModeSchema.optional(),
+  requiresConfirmation: z.boolean().optional()
+})
+
+const sessionConfigOptionBase = {
+  configId: opaqueId,
+  name: unicodeText.min(1).max(256),
+  description: unicodeText.max(512).optional(),
+  category: unicodeText.max(128).optional(),
+  role: z.enum(['mode', 'reasoning', 'security']).optional(),
+  application: controlApplicationSchema.optional(),
+  liveOnly: z.boolean().optional()
+}
+
+export const sessionConfigOptionSchema = z.discriminatedUnion('type', [
+  z.looseObject({
+    ...sessionConfigOptionBase,
+    type: z.literal('boolean'),
+    currentValue: z.boolean(),
+    confirmationValue: z.boolean().optional()
+  }),
+  z.looseObject({
+    ...sessionConfigOptionBase,
+    type: z.literal('select'),
+    currentValue: unicodeText.min(1).max(128),
+    options: z.array(sessionConfigChoiceSchema).max(32)
+  })
+])
+
+export const sessionControlsSchema = z.looseObject({
+  model: modelSummarySchema.nullable().optional(),
+  modelOverride: z.boolean().optional(),
+  modelSelection: localModelSelectionStatusSchema.optional(),
+  permissionMode: agentPermissionModeSchema.optional(),
+  reasoningEffort: reasoningEffortOptionSchema.optional(),
+  serviceTier: serviceTierSelectionSchema.optional(),
+  localState: z.enum(['connected', 'connecting', 'idle', 'unavailable']).optional(),
+  effort: sessionEffortControlSchema.optional(),
+  configOptions: z.array(sessionConfigOptionSchema).max(16).optional(),
+  configOptionsTruncated: z.boolean().optional()
+})
+
 export const sessionSchema = z.looseObject({
   sessionId: opaqueId,
   agentId: opaqueId,
@@ -27,6 +166,7 @@ export const sessionSchema = z.looseObject({
   historyRevision: decimal,
   activeExecutionId: opaqueId.optional(),
   idleRevision: decimal.optional(),
+  controls: sessionControlsSchema.optional(),
   pinned: z.boolean().optional(),
   completedAt: timestamp.nullable().optional(),
   linkedSource: z.enum(['scheduled', 'channel']).optional(),
@@ -86,15 +226,6 @@ export const messageUsageSchema = z.looseObject({
     .optional()
 })
 export type AgentMessageUsage = z.infer<typeof messageUsageSchema>
-
-/** Public model identity; no provider configuration or credentials. */
-export const modelSelectionSchema = z.strictObject({ modelId: unicodeText.min(1).max(2048), providerId: opaqueId })
-export const modelSummarySchema = z.looseObject({
-  ...modelSelectionSchema.shape,
-  name: unicodeText.min(1).max(2048)
-})
-
-export const modelOptionSchema = modelSummarySchema.extend({ providerName: unicodeText.min(1).max(4096) })
 
 const messageMetadataSchema = z
   .looseObject({
@@ -334,3 +465,18 @@ export type InteractionFieldValue = z.infer<typeof interactionFieldValueSchema>
 export type InteractionForm = z.infer<typeof interactionFormSchema>
 export type InteractionNotice = z.infer<typeof interactionNoticeSchema>
 export type ContentRef = z.infer<typeof contentRefSchema>
+export type RemoteAgentType = z.infer<typeof agentTypeSchema>
+export type RemoteAgentPermissionMode = z.infer<typeof agentPermissionModeSchema>
+export type RemoteReasoningEffortOption = z.infer<typeof reasoningEffortOptionSchema>
+export type RemoteServiceTierSelection = z.infer<typeof serviceTierSelectionSchema>
+export type RemoteLocalAgentProtocol = z.infer<typeof localAgentProtocolSchema>
+export type RemoteModelSource = z.infer<typeof modelSourceSchema>
+export type RemoteModelDefaultKind = z.infer<typeof modelDefaultKindSchema>
+export type RemoteModelCapability = z.infer<typeof modelCapabilitySchema>
+export type RemoteLocalModelSelectionStatus = z.infer<typeof localModelSelectionStatusSchema>
+export type RemoteModelSummary = z.infer<typeof modelSummarySchema>
+export type RemoteModelOption = z.infer<typeof modelOptionSchema>
+export type RemoteSessionEffortControl = z.infer<typeof sessionEffortControlSchema>
+export type RemoteSessionConfigChoice = z.infer<typeof sessionConfigChoiceSchema>
+export type RemoteSessionConfigOption = z.infer<typeof sessionConfigOptionSchema>
+export type RemoteSessionControls = z.infer<typeof sessionControlsSchema>

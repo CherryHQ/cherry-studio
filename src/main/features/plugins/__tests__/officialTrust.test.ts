@@ -20,7 +20,7 @@ const development = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
 const archive = packFixture(
   new Map([
-    ['plugin.json', readFileSync('plugins/github/plugin.json')],
+    ['plugin.json', readFileSync('scripts/official-plugins/github.example.json')],
     ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("never import")')]
   ])
 )
