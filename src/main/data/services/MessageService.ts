@@ -19,7 +19,7 @@ import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
-import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { buildSearchSnippet, buildSearchSnippetFromParts, type SearchSnippetPart } from '@main/utils/searchSnippet'
 import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
 import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -347,6 +347,40 @@ type MessageContentSearchInput = {
   limit?: number
   createdAtFrom?: string
   topicId?: string
+}
+
+function getPartDataText(data: unknown, key: string): string | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const value = (data as Record<string, unknown>)[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function toChatSnippetParts(parts: unknown, role: string): SearchSnippetPart[] {
+  if (!Array.isArray(parts)) return []
+  const textMode = role === 'assistant' ? 'markdown' : 'plain'
+  const snippetParts: SearchSnippetPart[] = []
+  for (const raw of parts) {
+    if (!raw || typeof raw !== 'object') continue
+    const part = raw as { type?: unknown; text?: unknown; data?: unknown }
+    if (part.type === 'text') {
+      if (typeof part.text === 'string') snippetParts.push({ text: part.text, mode: textMode })
+    } else if (part.type === 'data-code') {
+      const content = getPartDataText(part.data, 'content')
+      if (content !== undefined) snippetParts.push({ text: content, mode: 'literal' })
+    } else if (part.type === 'data-error') {
+      const message = getPartDataText(part.data, 'message')
+      if (message !== undefined) snippetParts.push({ text: message, mode: 'literal' })
+    } else if (part.type === 'data-translation') {
+      const content = getPartDataText(part.data, 'content')
+      if (content !== undefined) snippetParts.push({ text: content, mode: 'markdown' })
+    } else if (part.type === 'data-compact') {
+      const content = getPartDataText(part.data, 'content')
+      if (content !== undefined) snippetParts.push({ text: content, mode: 'markdown' })
+      const compactedContent = getPartDataText(part.data, 'compactedContent')
+      if (compactedContent !== undefined) snippetParts.push({ text: compactedContent, mode: 'literal' })
+    }
+  }
+  return snippetParts
 }
 
 export class MessageService {
@@ -863,6 +897,10 @@ export class MessageService {
   search(query: MessageContentSearchInput) {
     const db = application.get('DbService').getDb()
     const topicConditionForMessageAlias = query.topicId ? sql`message.topic_id = ${query.topicId}` : sql`1 = 1`
+    const readSnippetParts = (messageId: string, role: string): SearchSnippetPart[] => {
+      const row = db.select({ data: messageTable.data }).from(messageTable).where(eq(messageTable.id, messageId)).get()
+      return toChatSnippetParts(row?.data?.parts, role)
+    }
 
     return searchWithCursor<MessageSearchRow, TopicMessageContentSearchItem>({
       q: query.q,
@@ -912,7 +950,11 @@ export class MessageService {
       },
       getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.id }),
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (text, terms, matchMode, row) => {
+        const parts = readSnippetParts(row.id, row.role)
+        if (parts.length > 0) return buildSearchSnippetFromParts(parts, terms, matchMode)
+        return buildSearchSnippet(text, terms, matchMode, { markdown: row.role === 'assistant' })
+      },
       mapRow: (row, { snippet }) => ({
         item: {
           messageId: row.id,

@@ -7,7 +7,7 @@ import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 
-import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
+import { remarkLatexMath } from '@shared/utils/remarkLatexMath'
 
 export const READABLE_TEXT_CONFIRMATION_THRESHOLD = 5_000
 export const SPEECH_ADAPTER_TEXT_LIMIT = 10_000

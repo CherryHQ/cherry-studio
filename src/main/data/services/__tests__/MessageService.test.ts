@@ -1732,6 +1732,229 @@ describe('MessageService', () => {
       expect(result.items[0].snippet).toContain('searchableCodeNeedle')
     })
 
+    it('formats assistant text parts independently across a code fence boundary', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-parts', activeNodeId: 'm-snippet-parts', orderKey: 'sp0' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-parts', [
+          {
+            id: 'm-snippet-parts',
+            parentId: null,
+            topicId: 'topic-snippet-parts',
+            role: 'assistant',
+            data: {
+              parts: [
+                { type: 'text', text: 'Run this first:\n```bash\necho hi' },
+                { type: 'text', text: 'Then run `tail` and score \\< 100.' }
+              ] as MessageData['parts']
+            },
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const result = messageService.search({ q: 'Run tail' })
+
+      expect(result.items).toHaveLength(1)
+      expect(result.items[0].snippet).toBe('Run this first:\necho hi\nThen run tail and score < 100.')
+    })
+
+    it('keeps literal backslashes in assistant code parts while unescaping assistant Markdown prose', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-code', activeNodeId: 'm-snippet-code', orderKey: 's6' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-code', [
+          {
+            id: 'm-snippet-code',
+            parentId: null,
+            topicId: 'topic-snippet-code',
+            role: 'assistant',
+            data: {
+              parts: [
+                { type: 'text', text: 'If score \\< 100 and formula $ S = \\{ 1, 2 \\} $, threshold \\> 10.' },
+                { type: 'data-code', data: { content: 'const literalNeedle = /\\./;', language: 'ts' } }
+              ] as MessageData['parts']
+            },
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const proseResult = messageService.search({ q: 'threshold' })
+      const codeResult = messageService.search({ q: 'literalNeedle' })
+
+      expect(proseResult.items[0].snippet).toContain('If score < 100 and formula $ S = \\{ 1, 2 \\} $, threshold > 10.')
+      expect(codeResult.items[0].snippet).toContain('const literalNeedle = /\\./;')
+    })
+
+    it('formats translation, compact and error structured parts according to their renderer', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-structured', activeNodeId: 'm-snippet-structured', orderKey: 's8' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-structured', [
+          {
+            id: 'm-snippet-structured',
+            parentId: null,
+            topicId: 'topic-snippet-structured',
+            role: 'assistant',
+            data: {
+              parts: [
+                {
+                  type: 'data-translation',
+                  data: {
+                    content: '**ImportantThreshold**\nContinue processing',
+                    targetLanguage: 'en'
+                  }
+                },
+                {
+                  type: 'data-compact',
+                  data: {
+                    content: '**CompactSummary** with score \\< 5',
+                    compactedContent: 'literalCompacted = /\\./'
+                  }
+                },
+                {
+                  type: 'data-error',
+                  data: { message: 'Error code `E_STRICT` at \\\\server\\share' }
+                }
+              ] as MessageData['parts']
+            },
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const translationResult = messageService.search({ q: 'ImportantThreshold' })
+      const compactResult = messageService.search({ q: 'CompactSummary' })
+      const compactedResult = messageService.search({ q: 'literalCompacted' })
+      const errorResult = messageService.search({ q: 'E_STRICT' })
+
+      expect(translationResult.items[0].snippet).toContain('ImportantThreshold')
+      expect(translationResult.items[0].snippet).not.toContain('**ImportantThreshold**')
+      expect(translationResult.items[0].snippet).toContain('Continue processing')
+      expect(compactResult.items[0].snippet).toContain('CompactSummary with score < 5')
+      expect(compactResult.items[0].snippet).not.toContain('**CompactSummary**')
+      expect(compactedResult.items[0].snippet).toContain('literalCompacted = /\\./')
+      expect(errorResult.items[0].snippet).toContain('Error code `E_STRICT` at \\\\server\\share')
+    })
+
+    it('keeps embedded Markdown fences in structured code content literal', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-embedded-fence', activeNodeId: 'm-snippet-embedded-fence', orderKey: 's9' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-embedded-fence', [
+          {
+            id: 'm-snippet-embedded-fence',
+            parentId: null,
+            topicId: 'topic-snippet-embedded-fence',
+            role: 'assistant',
+            data: {
+              parts: [
+                {
+                  type: 'data-code',
+                  data: {
+                    content: '```ts\nconst embeddedFenceNeedle = /\\./;\n```',
+                    language: 'markdown'
+                  }
+                }
+              ] as MessageData['parts']
+            },
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const result = messageService.search({ q: 'embeddedFenceNeedle' })
+
+      expect(result.items).toHaveLength(1)
+      expect(result.items[0].snippet).toContain('```ts')
+      expect(result.items[0].snippet).toContain('const embeddedFenceNeedle = /\\./;')
+    })
+
+    it('does not derive structured snippet text for rejected search candidates', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-rejected', activeNodeId: 'm-snippet-rejected', orderKey: 's10' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-rejected', [
+          {
+            id: 'm-snippet-rejected',
+            parentId: null,
+            topicId: 'topic-snippet-rejected',
+            role: 'assistant',
+            data: {
+              parts: [
+                { type: 'text', text: 'Use `rejectedCandidateTerm` here.' },
+                { type: 'data-code', data: { content: 'const rejectedCandidateTerm = /\\./;', language: 'ts' } }
+              ] as MessageData['parts']
+            },
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const preparedSql: string[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        preparedSql.push(source)
+        return prepare(source)
+      })
+      let result: ReturnType<typeof messageService.search>
+      try {
+        result = messageService.search({ q: '`rejectedCandidateTerm`' })
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(result.items).toHaveLength(0)
+      expect(preparedSql.some((source) => /json_each|message\.data/i.test(source))).toBe(false)
+      expect(preparedSql.some((source) => /select\s+"?data"?\s+from\s+"?message"?/i.test(source))).toBe(false)
+    })
+
+    it('keeps literal backslashes in plain user messages', async () => {
+      await dbh.db
+        .insert(topicTable)
+        .values({ id: 'topic-snippet-user', activeNodeId: 'm-snippet-user', orderKey: 's7' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-snippet-user', [
+          {
+            id: 'm-snippet-user',
+            parentId: null,
+            topicId: 'topic-snippet-user',
+            role: 'user',
+            data: partsText('Open \\\\server\\share now.'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          }
+        ])
+      )
+
+      const result = messageService.search({ q: 'server' })
+
+      expect(result.items[0].snippet).toContain('\\\\server\\share')
+    })
+
     it('uses message id as the cursor tiebreaker when createdAt values match', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-page-tie', activeNodeId: 'm-page-tie-3', orderKey: 'st0' })
       await dbh.db.insert(messageTable).values(

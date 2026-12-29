@@ -15,9 +15,9 @@ import {
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { codeHighlightService } from '@renderer/services/CodeHighlightService'
 import { removeSvgEmptyLines } from '@renderer/utils/formats'
-import { remarkLatexMath } from '@renderer/utils/remarkLatexMath'
 import { streamFenceMarker } from '@renderer/utils/streamUnits'
 import { EXTERNAL_LINK_PROTOCOLS } from '@shared/utils/externalUrlSafety'
+import { remarkLatexMath } from '@shared/utils/remarkLatexMath'
 
 import { useMarkdownComponents } from './MarkdownRenderers'
 import { remarkLiteralAutolinkFix } from './remarkLiteralAutolinkFix'

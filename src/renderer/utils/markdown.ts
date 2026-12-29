@@ -5,8 +5,9 @@ import removeMarkdown from 'remove-markdown'
 import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
 
+import { remarkLatexMath } from '@shared/utils/remarkLatexMath'
+
 import { removeSvgEmptyLines } from './formats'
-import { remarkLatexMath } from './remarkLatexMath'
 
 // The lightweight Markdown chunk owns the transforms both runtimes need; this module adds only the
 // helpers that pull in remark/remove-markdown.

@@ -84,7 +84,7 @@ import {
   type MessagePartId,
   newMessagePartId
 } from '@main/utils/MessagePartBody'
-import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { buildSearchSnippet, buildSearchSnippetFromParts, type SearchSnippetPart } from '@main/utils/searchSnippet'
 import {
   hasTaskPlanToolPart,
   type LegacyTaskPlanHistoryItem,
@@ -159,6 +159,7 @@ import {
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
 import type { SerializedError } from '@shared/types/error'
+import type { KeywordMatchMode } from '@shared/utils/keywordSearch'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -503,6 +504,41 @@ type SessionMessageContentSearchInput = {
   limit?: number
   createdAtFrom?: string
   sessionId?: string
+}
+
+function readSessionTextSnippetParts(db: DbOrTx, messageId: string, role: string): SearchSnippetPart[] {
+  const rows = db
+    .select({ payload: sessionMessagePartsTable.payload })
+    .from(sessionMessagePartsTable)
+    .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.type, 'text')))
+    .orderBy(asc(sessionMessagePartsTable.seq))
+    .all()
+  const mode = role === 'assistant' ? 'markdown' : 'plain'
+  const parts: SearchSnippetPart[] = []
+  for (const row of rows) {
+    const payload = row.payload as unknown
+    if (!payload || typeof payload !== 'object') continue
+    const text = (payload as { text?: unknown }).text
+    if (typeof text === 'string') parts.push({ text, mode })
+  }
+  return parts
+}
+
+function buildSessionSearchSnippet(
+  db: DbOrTx,
+  row: SessionMessageSearchRow,
+  terms: string[],
+  matchMode: KeywordMatchMode,
+  preserveMarkdownEscapes = false
+): string {
+  const parts = readSessionTextSnippetParts(db, row.rowId, row.role)
+  if (parts.length > 0) {
+    return buildSearchSnippetFromParts(parts, terms, matchMode, { preserveMarkdownEscapes })
+  }
+  return buildSearchSnippet(row.searchableText, terms, matchMode, {
+    markdown: row.role === 'assistant',
+    preserveMarkdownEscapes
+  })
 }
 
 type RankedSessionMessageSearchInput = {
@@ -2852,7 +2888,7 @@ export class AgentSessionMessageService {
       },
       getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.rowId }),
       getSearchableText: (row) => row.searchableText,
-      buildSnippet: buildSearchSnippet,
+      buildSnippet: (_text, terms, matchMode, row) => buildSessionSearchSnippet(db, row, terms, matchMode),
       mapRow: (row, { snippet }) => ({
         item: mapSessionMessageSearchRow(row, snippet),
         sort: {
@@ -3005,8 +3041,12 @@ export class AgentSessionMessageService {
         ORDER BY "textLen", "createdAt" DESC, "rowId" DESC
         LIMIT ${limit}
       `)
+      const preserveMarkdownEscapes = query.q.includes('\\')
       return rows.map((row) =>
-        mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, terms, 'substring'))
+        mapSessionMessageSearchRow(
+          row,
+          buildSessionSearchSnippet(database, row, terms, 'substring', preserveMarkdownEscapes)
+        )
       )
     }
 
@@ -3015,8 +3055,12 @@ export class AgentSessionMessageService {
     if (rows.length === 0 && shortTerms.length > 0) {
       rows = fetchDistinctMatchRows([])
     }
+    const preserveMarkdownEscapes = query.q.includes('\\')
     return rows.map((row) =>
-      mapSessionMessageSearchRow(row, buildSearchSnippet(row.searchableText, snippetTerms, 'substring'))
+      mapSessionMessageSearchRow(
+        row,
+        buildSessionSearchSnippet(database, row, snippetTerms, 'substring', preserveMarkdownEscapes)
+      )
     )
   }
 
