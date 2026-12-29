@@ -152,6 +152,8 @@ export class AppUpdaterService extends BaseService {
   private updateCheckResult: UpdateCheckResult | null = null
   private activeRustStageTask: ActiveRustStageTask | null = null
   private stagedRustUpdate: StagedWindowsRustUpdate | null = null
+  private appliedRustUpdateOnQuit = false
+  private isSystemShuttingDown = false
   // Consecutive scheduled-check failures, drives backoff; reset on success.
   private updateCheckFailures = 0
 
@@ -190,6 +192,7 @@ export class AppUpdaterService extends BaseService {
 
   protected async onAllReady(): Promise<void> {
     application.get('PowerService').registerShutdownHandler(() => {
+      this.isSystemShuttingDown = true
       autoUpdater.autoDownload = false
     })
 
@@ -199,6 +202,30 @@ export class AppUpdaterService extends BaseService {
       return
     }
     this.scheduleNextUpdateCheck(INITIAL_CHECK_DELAY_MS)
+  }
+
+  protected async onStop(): Promise<void> {
+    this.applyStagedWindowsUpdateOnQuit()
+  }
+
+  private applyStagedWindowsUpdateOnQuit(): void {
+    if (!isWin || !this.stagedRustUpdate || this.appliedRustUpdateOnQuit || this.isSystemShuttingDown) {
+      return
+    }
+    if (!application.get('PreferenceService').get('app.dist.auto_update.enabled')) {
+      return
+    }
+    const context = resolveWindowsLauncherContext()
+    if (!context) {
+      return
+    }
+    this.appliedRustUpdateOnQuit = true
+    try {
+      // Quietly flip state.json after exit so the next launch opens the new version without a popup.
+      launchWindowsRustApply(this.stagedRustUpdate, context, { silent: true, noRelaunch: true })
+    } catch (error) {
+      logger.warn('Failed to launch silent Windows Rust update apply on quit', error as Error)
+    }
   }
 
   private async publishReleaseNotification(releaseInfo: UpdateInfo): Promise<void> {
@@ -510,6 +537,7 @@ export class AppUpdaterService extends BaseService {
           this.activeRustStageTask = null
         }
         this.stagedRustUpdate = staged
+        this.appliedRustUpdateOnQuit = false
         application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.downloaded', staged.updateInfo)
         logger.info('Windows Rust update staged', { version: staged.version })
       })
@@ -633,6 +661,7 @@ export class AppUpdaterService extends BaseService {
         logger.warn('Ignoring quitAndInstall on Windows: no staged Rust update is ready')
         return
       }
+      this.appliedRustUpdateOnQuit = true
       application.markQuitting()
       setImmediate(() => {
         launchWindowsRustApply(staged, context)
