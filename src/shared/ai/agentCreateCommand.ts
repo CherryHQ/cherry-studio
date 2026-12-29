@@ -1,7 +1,7 @@
 import { type AgentCreateSettings, buildAgentSettingsConfiguration } from '@shared/ai/agentForm'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentChannelDraft } from '@shared/data/api/schemas/agentChannels'
-import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import type { AgentPermissionMode, CreateLocalAgentBindingDto } from '@shared/data/api/schemas/agents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { CreateAgentCommand } from '@shared/ipc/schemas/ai'
@@ -17,7 +17,8 @@ export type AgentCreateValues = {
   permissionMode: AgentPermissionMode
   avatar: string
   name: string
-  modelId: UniqueModelId
+  modelId: UniqueModelId | null
+  localRuntime?: CreateLocalAgentBindingDto
   description: string
   prompt: string
   knowledgeBaseIds: string[]
@@ -32,27 +33,54 @@ export type AgentCreateValues = {
 
 /** Map the shared create values to the Agent create command. */
 export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentCommand {
+  const isCustomLocal = values.agentType === 'local' && Boolean(values.localRuntime)
   const caps = AGENT_RUNTIME_CAPABILITIES[values.agentType]
-  const permissionMode = caps.permissionModes.some((mode) => mode === values.permissionMode)
-    ? values.permissionMode
-    : caps.createDefaults.permissionMode
+  const hasExplicitSupportedPermission = caps.permissionModes.some((mode) => mode === values.permissionMode)
+  const permissionMode = hasExplicitSupportedPermission ? values.permissionMode : caps.createDefaults.permissionMode
+  const normalizedChannels = values.channels?.map((channel) =>
+    channel.permissionMode && !caps.permissionModes.some((mode) => mode === channel.permissionMode)
+      ? { ...channel, permissionMode: null }
+      : channel
+  )
+  if (isCustomLocal) {
+    return {
+      type: 'local',
+      ...(values.avatarImage ? { avatarImage: values.avatarImage } : {}),
+      name: values.name,
+      model: null,
+      localRuntime: values.localRuntime,
+      description: values.description,
+      instructions: values.prompt,
+      ...(caps.knowledgeBases ? { knowledgeBaseIds: values.knowledgeBaseIds } : {}),
+      ...(caps.skills ? { skillIds: values.skillIds } : {}),
+      ...(caps.mcp && values.mcpServerIds?.length ? { mcps: values.mcpServerIds } : {}),
+      ...(values.disabledTools?.length ? { disabledTools: values.disabledTools } : {}),
+      ...(normalizedChannels?.length ? { channels: normalizedChannels } : {}),
+      configuration: {
+        ...(values.agentSettings ? buildAgentSettingsConfiguration(values.agentSettings) : {}),
+        avatar: values.avatar,
+        ...(hasExplicitSupportedPermission ? { permission_mode: permissionMode } : {}),
+        local_profile: true
+      }
+    }
+  }
   return {
     type: values.agentType,
     ...(values.avatarImage ? { avatarImage: values.avatarImage } : {}),
     name: values.name,
     model: values.modelId,
-    ...(caps.modelTiers ? { planModel: values.modelId, smallModel: values.modelId } : {}),
+    ...(caps.modelTiers && values.modelId ? { planModel: values.modelId, smallModel: values.modelId } : {}),
     description: values.description,
     instructions: values.prompt,
     ...(caps.knowledgeBases ? { knowledgeBaseIds: values.knowledgeBaseIds } : {}),
     ...(caps.skills ? { skillIds: values.skillIds } : {}),
     ...(caps.mcp && values.mcpServerIds?.length ? { mcps: values.mcpServerIds } : {}),
     ...(values.disabledTools?.length ? { disabledTools: values.disabledTools } : {}),
-    ...(values.channels?.length ? { channels: values.channels } : {}),
+    ...(normalizedChannels?.length ? { channels: normalizedChannels } : {}),
     configuration: {
       ...(values.agentSettings ? buildAgentSettingsConfiguration(values.agentSettings) : {}),
       avatar: values.avatar,
-      permission_mode: permissionMode
+      ...(caps.permissionModes.length > 0 ? { permission_mode: permissionMode } : {})
     }
   }
 }
