@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-16-plugin-ownership-and-lifecycle.md) | 中文
 
+[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)计划移除可执行 UI 清单及其按需启动的命令 Worker。声明式界面、代码注册的命令、窗口原子发布和激活清理规则仍然有效。
+
 ## Problem
 
 停用一个包应保留用户对各 MCP 服务的选择、拒绝新调用，并让每个窗口撤下贡献。重构前，这些结果依赖多次独立写入。第二个 MCP 更新失败时，安装记录已停用，一个服务仍处于启用状态，窗口也没收到通知。渲染进程能在后续快捷键校验失败前看到菜单。旧 RPC 也可能在实例释放后报告成功。

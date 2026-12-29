@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-24-agent-builtin-plugin-tool-catalog.zh.md)
 
+The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) would replace full inventory parity with checks on user-configurable tools and groups. Synchronous settings, runtime policy and saved choices stay in scope here.
+
 ## Problem
 
 The Agent edit dialog built its Built-in tools list from per-runtime catalogs (`AgentRuntimeCapabilities.builtinTools`). Claude Code's registry included hand-copied in-process MCP tools from built-in plugins, while Pi Durable listed only its native tools and borrowed the two `kb_*` rows from Claude Code's catalog. Built-in plugin tools such as web search, image generation, schedules and Gen UI therefore appeared in one runtime's list or none, even though the session policy already applied per-Agent `disabledTools` to all of them. Adding a plugin tool or a runtime did not update the dialog consistently.

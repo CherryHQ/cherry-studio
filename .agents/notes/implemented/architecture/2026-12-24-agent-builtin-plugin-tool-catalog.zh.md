@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-24-agent-builtin-plugin-tool-catalog.md) | 中文
 
+[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)计划把全量一致性检查收窄到用户可配置的工具和分组。设置的同步读取、运行时策略和已保存的选择仍由本决策约束。
+
 ## Problem
 
 智能体编辑弹窗的内置工具列表来自各运行时自己的目录（`AgentRuntimeCapabilities.builtinTools`）。Claude Code 的 registry 里手抄了一部分内置插件的进程内 MCP 工具，而 Pi Durable 只列出原生工具，再从 Claude Code 的目录里借来两个 `kb_*` 条目。结果是联网搜索、图像生成、定时任务、Gen UI 等内置插件工具只在某一个运行时出现，或者两边都没有，尽管会话策略已经对它们统一应用了 per-Agent 的 `disabledTools`。新增插件工具或运行时都不会同步更新这个弹窗。
