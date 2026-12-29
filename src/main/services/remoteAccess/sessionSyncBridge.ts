@@ -3,7 +3,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { pinService } from '@data/services/PinService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import type { Disposable } from '@main/core/lifecycle'
+import type { Disposable, Event } from '@main/core/lifecycle'
 import { extractAgentContextId, extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 
 import type { RemoteAgentHub } from './agentJournal'
@@ -65,6 +65,17 @@ export function attachSessionSyncBridge(
     toolApprovalRegistry.onAborted(({ sessionId }) => publishAttentionChange(sessionId)),
     toolApprovalRegistry.onAutoResolved(({ sessionId }) => publishAttentionChange(sessionId))
   ]
+  const publishFollowupChange = (sessionId: string) => {
+    catalogTracker.record({ domains: ['sessions'], sessionIds: [sessionId] })
+    hub.publishSession(sessionId, false)
+  }
+
+  const composerFollowups = application.get('ComposerFollowupQueueService') as {
+    onSessionChanged?: Event<string>
+  }
+  if (composerFollowups.onSessionChanged) {
+    disposables.push(composerFollowups.onSessionChanged(publishFollowupChange))
+  }
 
   const streamManager = application.get('AiStreamManager')
   if (streamManager.onTopicActivityChanged) {
@@ -78,8 +89,14 @@ export function attachSessionSyncBridge(
     )
   }
 
-  const runtime =
-    application.getExisting?.('AgentSessionRuntimeService') ?? application.get('AgentSessionRuntimeService')
+  const runtime = (application.getExisting?.('AgentSessionRuntimeService') ??
+    application.get('AgentSessionRuntimeService')) as {
+    onFollowupsChanged?: Event<string>
+    onLocalSessionUpdated?: Event<{ sessionId: string }>
+  }
+  if (runtime?.onFollowupsChanged) {
+    disposables.push(runtime.onFollowupsChanged(publishFollowupChange))
+  }
   if (runtime?.onLocalSessionUpdated) {
     disposables.push(runtime.onLocalSessionUpdated(({ sessionId }) => hub.publishSession(sessionId, false)))
   }

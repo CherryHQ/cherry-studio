@@ -35,6 +35,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
+import { agentFollowupService, type AgentFollowupSummaryView } from '@main/ai/agentSession/AgentFollowupService'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
@@ -442,6 +443,8 @@ export function toSessionSummary(
     pendingInteractionCount?: number
     pinned?: boolean
     historyRevision?: string
+    agentType?: AgentType
+    precomputedFollowups?: AgentFollowupSummaryView
   }
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
@@ -449,6 +452,15 @@ export function toSessionSummary(
   const idleRevision = revisionOf(session.updatedAt)
   const pinned = options?.pinned ?? pinService.isPinned('session', session.id)
   const linkedSource = mapLinkedSource(session.linkedSource)
+  const resolvedAgentType = options?.agentType ?? agentService.getAgent(session.agentId)?.type
+  const followupsSummary =
+    session.deletedAt != null
+      ? undefined
+      : (options?.precomputedFollowups ??
+        agentFollowupService.getSummary(session.id, {
+          agentType: resolvedAgentType,
+          hasActiveExecution: Boolean(activeExecutionId)
+        }))
   const controls = options?.includeControls ? projectSessionControls(session) : undefined
   return {
     sessionId: session.id,
@@ -467,11 +479,23 @@ export function toSessionSummary(
     ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {}),
     ...(options?.pendingInteractionCount !== undefined
       ? { pendingInteractionCount: options.pendingInteractionCount }
+      : {}),
+    ...(followupsSummary
+      ? {
+          followups: {
+            revision: String(followupsSummary.revision),
+            count: followupsSummary.count,
+            paused: followupsSummary.paused,
+            persistence: followupsSummary.persistence,
+            canPause: followupsSummary.canPause,
+            canSteer: followupsSummary.canSteer
+          }
+        }
       : {})
   }
 }
 
-/** Batch-friendly projection entrypoint for paginated session lists; omits heavy controls to stay within page budgets. */
+/** Batch-friendly projection entrypoint for paginated session lists; omits heavy controls and avoids per-row N+1 lookups. */
 export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
@@ -480,15 +504,36 @@ export function buildSessionSummaries(
   const pinnedIds = pinService.getPinnedEntityIds('session', sessionIds)
   const historyRevisions = agentSessionMessageService.getHistoryRevisionTimestamps(sessionIds)
   const pendingCounts = countPendingInteractionsBySessionIds(sessionIds)
+  const agentTypes = new Map<string, AgentType | undefined>()
+  const activeExecutionIds = new Map<string, string | undefined>()
+  const followupBatch: Array<{ sessionId: string; agentType?: AgentType; hasActiveExecution: boolean }> = []
+  for (const session of sessions) {
+    if (!session.agentId) continue
+    if (!agentTypes.has(session.agentId)) {
+      agentTypes.set(session.agentId, agentService.getAgent(session.agentId)?.type)
+    }
+    const activeExecutionId = resolveActiveExecutionId(session.id)
+    activeExecutionIds.set(session.id, activeExecutionId)
+    if (session.deletedAt == null) {
+      followupBatch.push({
+        sessionId: session.id,
+        agentType: agentTypes.get(session.agentId),
+        hasActiveExecution: Boolean(activeExecutionId)
+      })
+    }
+  }
+  const followupsBySessionId = agentFollowupService.getSummaries(followupBatch)
   return sessions.flatMap((session) => {
+    if (!session.agentId) return []
     const historyRevision = String(Math.max(historyRevisions.get(session.id) ?? 0, Date.parse(session.createdAt)))
-    return (
-      toSessionSummary(session, resolveActiveExecutionId(session.id), {
-        pinned: pinnedIds.has(session.id),
-        historyRevision,
-        pendingInteractionCount: pendingCounts.get(session.id) ?? 0
-      }) ?? []
-    )
+    const summary = toSessionSummary(session, activeExecutionIds.get(session.id), {
+      pinned: pinnedIds.has(session.id),
+      historyRevision,
+      pendingInteractionCount: pendingCounts.get(session.id) ?? 0,
+      agentType: agentTypes.get(session.agentId),
+      precomputedFollowups: followupsBySessionId.get(session.id)
+    })
+    return summary ? [summary] : []
   })
 }
 

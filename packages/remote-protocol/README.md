@@ -252,6 +252,49 @@ They must never replace expired upload references inside an already submitted co
 Uploaded file history uses a revision-bound content reference, never a desktop filesystem path.
 Content pages are read under the current Agent grant and checked against the complete digest.
 
+## In-flight follow-up queue and steering
+
+The Agent export defines the in-flight follow-up queue and steering contract under the existing
+Agent grant (`packages/remote-protocol/src/agent/followups.ts`). No new `connection.hello`
+capability flag is added; clients rely on additive follow-up fields and events
+(`sessionSchema.followups` and `session.updated`) and JSON-RPC `METHOD_NOT_FOUND` on older hosts.
+Session snapshots carry an optional bounded `sessionSchema.followups` summary
+(`revision`, `count`, `paused`, `persistence: 'durable' | 'memory'`, `canPause`, `canSteer`)
+without leaking queued message bodies, attachments, or internal host identifiers.
+
+Read queued items with `agent.followups.list` (`{ sessionId, cursor?, limit? }`), which returns
+a page of `AgentFollowupItem` entries (`followupId`, `revision`, `text`, `attachments`,
+`state: 'queued' | 'editing' | 'sending'`) alongside `queueRevision`, `paused`, `persistence`,
+`canPause`, and `canSteer`. Six durable `commandId`-backed mutations manage the queue:
+
+- `agent.followups.enqueue`: stages text and/or uploaded `attachments` (`uploadReferencesSchema`)
+  with optional `selectionId`, `mode: 'queue' | 'steer'` (default `'queue'`), and
+  `expectedExecutionId`. Requires an active execution (idle sessions submit via
+  `agent.messages.send` with `expectedIdleRevision`); `mode: 'steer'` requires `canSteer: true`
+  on the active execution and rejects with `CONFLICT` otherwise. Applied receipts carry
+  `userMessageId` to correlate the eventual user message and clear or link `selectionId` presence.
+- `agent.followups.steer`: promotes a queued item into the active execution, guarded by
+  `followupId`, `expectedRevision`, and `expectedExecutionId`, and revalidated against the active
+  execution and native steer capability at dispatch admission.
+- `agent.followups.edit`: updates queued `text` and/or attachments (`retainAttachmentIds`,
+  `addAttachments`), guarded by `followupId` and `expectedRevision`, rejecting empty results with
+  `CONFLICT` and enforcing the aggregate per-message attachment count (8 files) and total byte
+  (2 GiB) budget across retained and newly added attachments (`RESOURCE_EXHAUSTED`).
+- `agent.followups.reorder`: applies a permutation from `expectedOrder` to `order`.
+- `agent.followups.withdraw`: removes a queued item by `followupId` with optional `expectedRevision`.
+- `agent.followups.setPaused`: toggles queue drain with optional `expectedQueueRevision`; requesting
+  `paused: true` when `canPause: false` returns `CONFLICT` with `details.code: 'PAUSE_UNSUPPORTED'`.
+
+Queued attachment metadata (`followupAttachmentSchema`) exposes only opaque `attachmentId`,
+`filename`, `mediaType`, and optional `byteLength` / `sha256`—never host filesystem paths or
+internal URLs. Staging or mutating follow-ups emits `session.updated` with the updated `followups`
+summary without advancing `historyRevision` until a follow-up is promoted into conversation history.
+
+All added schemas use `.looseObject()` and optional fields (`sessionSchema.followups`), preserving
+v1 backward compatibility: older clients ignore the summary and continue using existing
+`agent.messages.send` flows, while newer clients rely on additive follow-up fields/events and
+JSON-RPC `METHOD_NOT_FOUND` on older hosts rather than a new `connection.hello` capability flag.
+
 ## Cross-session attention and catalog sync
 
 Cross-session attention discovery and incremental catalog sync extend the existing Agent grant

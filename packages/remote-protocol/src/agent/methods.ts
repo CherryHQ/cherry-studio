@@ -5,6 +5,7 @@ import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './at
 import { attentionMethods } from './attention'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
 import { controlMethods, sessionCreateEffortSchema } from './controls'
+import { followupMethods } from './followups'
 import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
   agentAvatarSchema,
@@ -43,6 +44,7 @@ export const agentMethods = {
   ...controlMethods,
   ...sessionManagementMethods,
   ...attentionMethods,
+  ...followupMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
     pageOf(

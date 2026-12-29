@@ -22,6 +22,7 @@ import {
   registryInteractionExecutionId
 } from './agentAttentionQueries'
 import { createControlHandlers, resolveInitialEffortControlId } from './agentControlHandlers'
+import { createFollowupHandlers } from './agentFollowupHandlers'
 import {
   type AgentAccess,
   type AgentHandlerMap,
@@ -85,6 +86,7 @@ export function registerAgentMethods(
     ...createControlHandlers(ctx),
     ...createSessionManagementHandlers(ctx),
     ...attentionHandlers,
+    ...createFollowupHandlers(ctx),
     'agent.agents.list': async ({ cursor, limit }) => {
       const page = await listAgents(cursor, limit)
       access.requireAgent()
