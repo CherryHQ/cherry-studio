@@ -136,8 +136,15 @@ export const parseManifest = (content: string): PairingManifest => {
 const underRoot = (file: string, root: string): boolean =>
   file === root || file.startsWith(`${root.replace(/\/$/, '')}/`)
 
+const ARCHIVED_NOTES_PREFIX = '.agents/notes/archived/'
+
+export const isArchivedAgentNote = (source: string): boolean =>
+  normalizeRepoPath(source).startsWith(ARCHIVED_NOTES_PREFIX)
+
 export const isInScope = (source: string, manifest: PairingManifest): boolean =>
-  manifest.roots.some((root) => underRoot(source, root)) && !manifest.excluded.includes(source)
+  !isArchivedAgentNote(source) &&
+  manifest.roots.some((root) => underRoot(source, root)) &&
+  !manifest.excluded.includes(source)
 
 export const isExcluded = (source: string, manifest: PairingManifest): boolean => manifest.excluded.includes(source)
 

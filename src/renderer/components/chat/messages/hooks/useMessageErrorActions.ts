@@ -31,10 +31,15 @@ export function useMessageErrorActions(options: MessageErrorActionOptions): Mess
     async (input) => {
       const { showErrorDetailPopup } = await import('@renderer/components/ErrorDetailModal')
       const model = getMessageListItemModel(input.message)
+      const traceAttemptId = input.error?.traceAttemptId
       showErrorDetailPopup({
         error: input.error,
         subject: getDoctorSubject(input.message),
-        incident: { topicId: input.message.topicId, messageId: input.message.sourceMessageId ?? input.message.id },
+        incident: {
+          topicId: input.message.topicId,
+          messageId: input.message.sourceMessageId ?? input.message.id,
+          ...(typeof traceAttemptId === 'string' && { traceAttemptId })
+        },
         diagnosisContext: { providerId: model?.provider, modelId: model?.id },
         localizedErrorMessage: input.localizedErrorMessage,
         diagnosticReport

@@ -12,7 +12,13 @@ import { createPaddleClient, PADDLE_MAX_FILE_SIZE } from '../client'
  * not the plain OCR task (`ocr`). Kept in sync with `isDocumentParsingModel`
  * in `@paddleocr/api-sdk` (PP-StructureV3 + PaddleOCR-VL series).
  */
-const DOCUMENT_PARSING_MODELS = new Set(['PP-StructureV3', 'PaddleOCR-VL', 'PaddleOCR-VL-1.5', 'PaddleOCR-VL-1.6'])
+const DOCUMENT_PARSING_MODELS = new Set([
+  'PP-StructureV3',
+  'PaddleOCR-VL',
+  'PaddleOCR-VL-1.5',
+  'PaddleOCR-VL-1.6',
+  'PaddleOCR-VL-1.8'
+])
 
 /** Capability handler that extracts text from images via PaddleOCR. */
 export const paddleImageToTextHandler: FileProcessingCapabilityHandler<'image_to_text'> = {
@@ -45,9 +51,26 @@ export const paddleImageToTextHandler: FileProcessingCapabilityHandler<'image_to
         }
 
         const result = await client.ocr({ filePath: file.path, model }, { signal: executionContext.signal })
+        if (!Array.isArray(result.pages)) {
+          throw new Error('PaddleOCR image OCR returned malformed pages (expected an array)')
+        }
         const text = result.pages
           .flatMap((p) => {
-            const recTexts = (p.prunedResult as { rec_texts?: unknown })?.rec_texts
+            // The SDK types `prunedResult` as `unknown` and forwards present
+            // values unchecked, so a non-object container (e.g. the string
+            // `"recognized text"`) is malformed output, not a blank image.
+            if (!p || typeof p !== 'object') {
+              throw new Error('PaddleOCR image OCR returned malformed page (expected an object)')
+            }
+            const prunedResult: unknown = p.prunedResult
+            if (
+              prunedResult !== undefined &&
+              (typeof prunedResult !== 'object' || prunedResult === null || Array.isArray(prunedResult))
+            ) {
+              throw new Error('PaddleOCR image OCR returned malformed prunedResult (expected an object)')
+            }
+            const recTexts =
+              prunedResult !== undefined && 'rec_texts' in prunedResult ? prunedResult.rec_texts : undefined
             if (recTexts === undefined) return []
             // A present-but-malformed rec_texts is a processor failure, not a
             // blank image: keep it out of the empty-result message so chat

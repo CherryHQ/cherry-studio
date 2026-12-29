@@ -59,6 +59,22 @@ describe('nextFreeKnowledgeRelativePath', () => {
     expect(result).not.toMatch(/[\s.]$/)
   })
 
+  it('keeps a surrogate pair whole when shortening a deduplicated filename stem', () => {
+    const relativePath = `sub/${'a'.repeat(248)}😀a.pdf`
+
+    const result = nextFreeKnowledgeRelativePath(relativePath, free([relativePath]))
+
+    expect(result).toBe(`sub/${'a'.repeat(248)}_1.pdf`)
+  })
+
+  it('keeps a surrogate pair whole when shortening an extension', () => {
+    const relativePath = `a.${'x'.repeat(251)}😀`
+
+    const result = nextFreeKnowledgeRelativePath(relativePath, free([relativePath]))
+
+    expect(result).toBe(`_1.${'x'.repeat(251)}`)
+  })
+
   it('appends the suffix after a dotted name when splitExtension is false', () => {
     // A directory prefix is not a filename: `report.v2` must dedupe to `report.v2_1`,
     // not `report_1.v2` (which would split a meaningful name on a non-extension dot).

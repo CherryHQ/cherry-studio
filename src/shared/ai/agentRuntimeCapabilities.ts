@@ -1,8 +1,6 @@
 import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
-import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
-import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
@@ -22,8 +20,6 @@ export interface AgentRuntimeCapabilities {
   permissionModes: readonly AgentPermissionMode[]
   /** plan/small model fields. */
   modelTiers: boolean
-  /** Heartbeat orchestration. */
-  heartbeat: boolean
   knowledgeBases: boolean
   mcp: boolean
   skills: boolean
@@ -38,15 +34,6 @@ export interface AgentRuntimeCapabilities {
   isModelCompatible: ((provider: Provider | undefined, model: Model) => boolean) | null
   /** providerMetadata.cherry.transport tag stamped by the runtime's stream adapter. */
   transport: string
-  /** Edit-dialog catalog rows. */
-  builtinTools: (platform?: string) => readonly {
-    id: string
-    labelKey: string
-    descriptionKey: string
-    labelFallback?: string
-    descriptionFallback?: string
-    category: string
-  }[]
 }
 
 const ALL_PERMISSION_MODES = [
@@ -78,7 +65,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    heartbeat: false,
     knowledgeBases: false,
     mcp: false,
     skills: false,
@@ -86,15 +72,13 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
     isModelCompatible: () => false,
-    transport: 'local-agent',
-    builtinTools: () => []
+    transport: 'local-agent'
   },
   'claude-code': {
     labelKey: 'library.config.agent.field.runtime.option.claude_code',
     labelFallback: 'Claude Agent',
     permissionModes: ALL_PERMISSION_MODES,
     modelTiers: true,
-    heartbeat: true,
     knowledgeBases: true,
     mcp: true,
     skills: true,
@@ -104,16 +88,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // Claude Code reaches non-native providers through the local API Gateway, so its picker must use
     // the same routability rule as the gateway model catalog.
     isModelCompatible: (_provider, model) => isGatewayRoutableModel(model),
-    transport: 'claude-agent',
-    builtinTools: () =>
-      claudeUserFacingTools().map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.key}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.key}.description`,
-        labelFallback: tool.label,
-        descriptionFallback: tool.description,
-        category: tool.category
-      }))
+    transport: 'claude-agent'
   },
   'pi-durable': {
     labelKey: 'library.config.agent.field.runtime.option.pi_durable',
@@ -122,7 +97,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // not Claude's model-side classifier — same user-facing promise, different mechanism.
     permissionModes: ALL_PERMISSION_MODES.filter((mode) => mode !== 'plan'),
     modelTiers: false,
-    heartbeat: true,
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,
@@ -137,18 +111,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
       !!provider &&
       isPiCompatibleModel(provider, model) &&
       !isManagedCherryAiDefaultModel(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId),
-    transport: 'pi-agent',
-    builtinTools: (platform?: string) =>
-      PI_BUILTIN_TOOLS.filter(
-        (tool) =>
-          tool.name !== PI_TOOL_RECALL_TOOL_NAME &&
-          (platform === undefined || !('platform' in tool) || tool.platform === platform)
-      ).map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.name}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.name}.description`,
-        category: tool.category
-      }))
+    transport: 'pi-agent'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
 

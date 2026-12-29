@@ -1,4 +1,23 @@
-export const settingsFlatGroupClassName = 'mt-12 border-t-0 px-4 pt-0'
+import { workspaceMenuItemClassName, workspaceMenuListClassName } from './workspaceLayoutStyles'
+
+export const settingsSubmenuHeaderClassName = 'flex h-12 shrink-0 items-center border-b border-border-subtle'
+
+export const settingsSubmenuScrollClassName = 'min-h-0 w-(--settings-width) shrink-0 border-border border-r-[0.5px]'
+
+export const settingsSubmenuListClassName = `${workspaceMenuListClassName} pt-1.5`
+
+export const settingsSubmenuItemClassName = workspaceMenuItemClassName
+
+export const settingsSubmenuItemLabelClassName = 'group-data-[active=true]:font-medium'
+
+export const settingsSubmenuSectionTitleClassName =
+  'px-2.5 pt-2 pb-0.5 text-xs leading-5 text-muted-foreground first:pt-0'
+
+export const settingsSubmenuDividerClassName = 'my-0 bg-transparent'
+
+export const settingsSelectContentClassName = 'w-(--radix-select-trigger-width) min-w-0'
+
+export const settingsFlatGroupClassName = 'mt-9 border-t-0 px-4 pt-0'
 export const settingsFlatDividerClassName = 'my-2 bg-border/70'
 export const settingsFlatFieldClassName = 'w-56 max-w-full min-w-0'
 

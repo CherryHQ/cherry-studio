@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
+import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const preset = (name: string) => PRESET_MCP_SERVERS.find((server) => server.name === name)
 
 describe('PRESET_MCP_SERVERS', () => {
+  it('freezes approval defaults for every preset', () => {
+    for (const server of PRESET_MCP_SERVERS) {
+      if (server.toolSettings) expect(Object.isFrozen(server.toolSettings)).toBe(true)
+    }
+  })
+
   it('ships the filesystem server with no platform-shaped baseDir default', () => {
     expect(preset(BuiltinMcpServerNames.filesystem)?.args ?? []).toEqual([])
   })
@@ -37,6 +44,174 @@ describe('PRESET_MCP_SERVERS', () => {
         isActive: false
       })
     )
+  })
+
+  it.each([
+    ['@cherry/kling', 'https://kling.ai/mcp/plugin'],
+    ['@cherry/kling-cn', 'https://klingai.com/mcp/plugin']
+  ])(
+    'keeps %s opt-in and prompts before spending credits or deleting assets on the correct regional server',
+    (name, baseUrl) => {
+      const server = preset(name)!
+      expect(server).toMatchObject({ type: 'streamableHttp', baseUrl, isActive: false })
+      const installed = { ...server, id: 'kling', isActive: true }
+      for (const tool of [
+        'text_to_image',
+        'image_to_image',
+        'text_to_video',
+        'image_to_video',
+        'omni_ref_video',
+        'motion_control',
+        'draft_to_final_video',
+        'text_to_audio',
+        'audio_edit',
+        'element_delete',
+        'voice_delete'
+      ]) {
+        expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+      }
+      expect(resolveMcpSourceToolAccess(installed, { name: 'query_tasks' })).toEqual({
+        enabled: true,
+        approval: 'auto'
+      })
+    }
+  )
+
+  it('keeps HypePaper opt-in and prompts before spending AI credits or changing account state', () => {
+    const server = preset('@cherry/hypepaper')!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://api.hypepaper.app/api/v1/mcp/oauth',
+      isActive: false
+    })
+    const installed = { ...server, id: 'hypepaper', isActive: true }
+    for (const tool of [
+      'expert_ask',
+      'api_get_llm',
+      'library_synthesize_papers',
+      'library_compare_methods',
+      'sota_alarm_watch',
+      'sota_alarm_unwatch',
+      'sota_alarm_ack'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
+  })
+
+  it('keeps SupaBird opt-in and prompts before publishing, scheduling, deleting or spending credits', () => {
+    const server = preset(BuiltinMcpServerNames.supabird)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://api.supabird.io/mcp', isActive: false })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'supabird', isActive: true }
+    for (const tool of [
+      'schedule_post',
+      'schedule_saved_post',
+      'cross_post',
+      'unschedule_post',
+      'edit_post',
+      'save_draft',
+      'reply_to_comment',
+      'reply_to_discover_post',
+      'set_comment_rules',
+      'remove_posting_slot',
+      'delete_content_machine_search',
+      'generate_ideas',
+      'search_tweets'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'get_drafts',
+      'get_scheduled_posts',
+      'get_connected_socials',
+      'get_posting_slots',
+      'check_job_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
+  it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
+    const server = preset(BuiltinMcpServerNames.empiriolabs)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.empiriolabs.ai/mcp',
+      isActive: false
+    })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(Object.keys(server.headers ?? {}).map((name) => name.toLowerCase())).not.toContain('authorization')
+    const installed = { ...server, id: 'empiriolabs', isActive: true }
+    for (const tool of [
+      'chat',
+      'embeddings',
+      'rerank',
+      'decide',
+      'web_search',
+      'web_research',
+      'web_answer',
+      'analyze_image',
+      'detect_ai_text',
+      'transcribe_audio',
+      'read_document',
+      'run_agent_task',
+      'stop_agent_task',
+      'generate_image',
+      'edit_image',
+      'generate_video',
+      'compose_video',
+      'generate_3d',
+      'text_to_speech',
+      'generate_audio',
+      'delete_voice',
+      'remove_face_data',
+      'remove_verified_portrait',
+      'upload_batch_file',
+      'delete_batch_file',
+      'create_batch',
+      'cancel_batch',
+      'cancel_job',
+      'order_gpu_cluster',
+      'create_gpu_volume',
+      'delete_gpu_volume',
+      'deploy_gpu_instance',
+      'destroy_gpu_instance',
+      'create_gpu_ssh_key',
+      'delete_gpu_ssh_key',
+      'add_gpu_ssh_key',
+      'set_gpu_instance_ssh_keys',
+      'run_gpu_command',
+      'gpu_instance_action',
+      'set_gpu_instance_max_runtime',
+      'gpu_workload_send',
+      'create_hosted_agent',
+      'delete_hosted_agent',
+      'rename_hosted_agent',
+      'hosted_agent_action',
+      'message_hosted_agent',
+      'save_hosted_agent_integration',
+      'disconnect_hosted_agent_integration',
+      'set_hosted_agent_channel_behavior',
+      'set_hosted_agent_model',
+      'set_hosted_agent_access',
+      'add_hosted_agent_skill',
+      'remove_hosted_agent_skill',
+      'add_hosted_agent_mcp_connector',
+      'remove_hosted_agent_mcp_connector'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'list_models',
+      'get_model',
+      'list_jobs',
+      'get_job',
+      'get_account_usage',
+      'get_platform_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
   })
 
   it('gives every non in-memory preset what it needs to connect', () => {

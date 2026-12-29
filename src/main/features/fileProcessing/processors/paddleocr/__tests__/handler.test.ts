@@ -9,6 +9,7 @@ const {
   getStatusMock,
   submitDocumentParsingMock,
   waitDocumentParsingResultMock,
+  parseDocumentMock,
   ocrMock,
   netFetchMock,
   PaddleOCRClientMock
@@ -16,6 +17,7 @@ const {
   const getStatusMock = vi.fn()
   const submitDocumentParsingMock = vi.fn()
   const waitDocumentParsingResultMock = vi.fn()
+  const parseDocumentMock = vi.fn()
   const ocrMock = vi.fn()
   const netFetchMock = vi.fn()
 
@@ -23,6 +25,7 @@ const {
     getStatusMock,
     submitDocumentParsingMock,
     waitDocumentParsingResultMock,
+    parseDocumentMock,
     ocrMock,
     netFetchMock,
     PaddleOCRClientMock: vi.fn(function PaddleOCRClientMock() {
@@ -30,6 +33,7 @@ const {
         getStatus: getStatusMock,
         submitDocumentParsing: submitDocumentParsingMock,
         waitDocumentParsingResult: waitDocumentParsingResultMock,
+        parseDocument: parseDocumentMock,
         ocr: ocrMock
       }
     })
@@ -111,6 +115,33 @@ describe('paddleocr handlers', () => {
     ).resolves.toEqual({ kind: 'text', text: 'hello\nworld' })
   })
 
+  it.each(['PaddleOCR-VL-1.6', 'PaddleOCR-VL-1.8'])(
+    'extracts text from images via document parsing for %s',
+    async (model) => {
+      const prepared = await paddleImageToTextHandler.prepare(imageFile, createConfig('image_to_text', model))
+      if (prepared.mode !== 'background') {
+        throw new Error('Expected paddle image handler to prepare a background task')
+      }
+
+      parseDocumentMock.mockResolvedValueOnce({
+        pages: [{ markdownText: '# Title' }, { markdownText: 'Body' }]
+      })
+
+      await expect(
+        prepared.execute({
+          signal: new AbortController().signal,
+          reportProgress: vi.fn()
+        })
+      ).resolves.toEqual({ kind: 'text', text: '# Title\n\nBody' })
+
+      expect(parseDocumentMock).toHaveBeenCalledWith(
+        { filePath: '/tmp/input.png', model },
+        { signal: expect.any(AbortSignal) }
+      )
+      expect(ocrMock).not.toHaveBeenCalled()
+    }
+  )
+
   it('fails when image OCR returns empty text content', async () => {
     const prepared = await paddleImageToTextHandler.prepare(imageFile, createConfig('image_to_text', 'PP-OCRv6'))
     if (prepared.mode !== 'background') {
@@ -146,6 +177,27 @@ describe('paddleocr handlers', () => {
       })
     ).rejects.toThrow('PaddleOCR image OCR returned malformed rec_texts (expected a string array)')
   })
+
+  it.each(['recognized text', null, ['recognized text']])(
+    'fails as malformed, not empty, when prunedResult is not an object (%j)',
+    async (prunedResult) => {
+      const prepared = await paddleImageToTextHandler.prepare(imageFile, createConfig('image_to_text', 'PP-OCRv6'))
+      if (prepared.mode !== 'background') {
+        throw new Error('Expected paddle image handler to prepare a background task')
+      }
+
+      ocrMock.mockResolvedValueOnce({
+        pages: [{ prunedResult }]
+      })
+
+      await expect(
+        prepared.execute({
+          signal: new AbortController().signal,
+          reportProgress: vi.fn()
+        })
+      ).rejects.toThrow('PaddleOCR image OCR returned malformed prunedResult (expected an object)')
+    }
+  )
 
   it('fails when a completed document parsing job returns empty markdown', async () => {
     getStatusMock.mockResolvedValueOnce({ state: 'done' })
@@ -275,6 +327,7 @@ describe('paddleocr handlers', () => {
         getStatus: getStatusMock,
         submitDocumentParsing: submitDocumentParsingMock,
         waitDocumentParsingResult: waitDocumentParsingResultMock,
+        parseDocument: parseDocumentMock,
         ocr: ocrMock
       }
     })
@@ -361,8 +414,9 @@ describe('paddleocr handlers', () => {
 
       return {
         getStatus: getStatusMock,
-        submitDocumentParsing: vi.fn(),
+        submitDocumentParsing: submitDocumentParsingMock,
         waitDocumentParsingResult: waitDocumentParsingResultMock,
+        parseDocument: parseDocumentMock,
         ocr: ocrMock
       }
     })

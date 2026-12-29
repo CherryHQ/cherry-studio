@@ -10,6 +10,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -26,6 +27,10 @@ export type CodeBuddyToolName =
   | 'WebSearch'
   | 'WebFetch'
   | 'TodoWrite'
+  | 'TaskCreate'
+  | 'TaskUpdate'
+  | 'TaskList'
+  | 'TaskGet'
   | 'Task'
   | 'Agent'
   | 'AskUserQuestion'
@@ -43,6 +48,10 @@ const CODEBUDDY_TOOL_NAMES = new Set<string>([
   'WebSearch',
   'WebFetch',
   'TodoWrite',
+  'TaskCreate',
+  'TaskUpdate',
+  'TaskList',
+  'TaskGet',
   'Task',
   'Agent',
   'AskUserQuestion',
@@ -94,16 +103,23 @@ export function projectCodeBuddyToolCall(tool: AcpToolCallState, output?: unknow
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'Edit':
+    case 'Edit': {
+      const oldString = asString(args.old_string)
+      const newString = asString(args.new_string)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.old_string) !== undefined && { oldString: asString(args.old_string) }),
-        ...(asString(args.new_string) !== undefined && { newString: asString(args.new_string) }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replace_all) !== undefined && { replaceAll: asBoolean(args.replace_all) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'MultiEdit': {
       const edits = Array.isArray(args.edits)
         ? args.edits.flatMap((entry) => {
@@ -178,6 +194,32 @@ export function projectCodeBuddyToolCall(tool: AcpToolCallState, output?: unknow
         todos: normalizeAcpTodoItems(args.todos),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    case 'TaskCreate':
+    case 'TaskUpdate':
+    case 'TaskList':
+    case 'TaskGet': {
+      const actionMap = {
+        TaskCreate: 'create',
+        TaskUpdate: 'update',
+        TaskList: 'list',
+        TaskGet: 'get'
+      } as const
+      const taskId = nonEmptyString(args.taskId ?? args.task_id ?? args.id)
+      const subject = nonEmptyString(args.subject)
+      const description = nonEmptyString(args.description)
+      const statusValue = nonEmptyString(args.status)
+      return {
+        kind: 'task_control',
+        action: actionMap[typedName],
+        ...common,
+        ...(taskId && { taskId }),
+        ...(subject && { subject }),
+        ...(description && { description }),
+        ...(statusValue && { statusValue }),
+        ...(Object.keys(args).length > 0 && { rawInput: args }),
+        ...(resolvedOutput !== undefined && { output: resolvedOutput })
+      }
+    }
     case 'Task':
     case 'Agent': {
       const sessionId = resolveAcpSubagentSessionId(tool, resolvedOutput)

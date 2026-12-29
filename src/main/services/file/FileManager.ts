@@ -132,8 +132,8 @@ import { fileRefService } from '@data/services/FileRefService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
-import { stat as fsStat } from '@main/utils/file'
-import type { ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
+import { getPathStatus, stat as fsStat } from '@main/utils/file'
+import type { CleanupPolicy, ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { CreateInternalEntryInput } from '@shared/ipc/schemas/file'
@@ -264,7 +264,16 @@ function sweepConsumedItsWindow(report: FileSweepReport): boolean {
 
 // Main consumes the schema-derived transport type so validation and the
 // implementation cannot drift into accepting renderer-supplied metadata.
-export type CreateInternalEntryParams = CreateInternalEntryInput
+// Streams are Main-only and never cross IPC.
+export type CreateInternalEntryStreamParams = {
+  source: 'stream'
+  stream: Readable
+  name: string
+  ext: string | null
+  cleanupPolicy: CleanupPolicy
+  signal?: AbortSignal
+}
+export type CreateInternalEntryParams = CreateInternalEntryInput | CreateInternalEntryStreamParams
 export type EnsureExternalEntryParams = EnsureExternalEntryIpcParams
 
 // ─── Version types ───
@@ -444,11 +453,11 @@ export interface IFileManager {
   /**
    * Create a new Cherry-owned (internal) FileEntry.
    *
-   * `params` is a `source`-discriminated union (`'path' | 'url' | 'base64' | 'bytes'`)
-   * that type-gates which of `name`/`ext` each content source may supply —
-   * fields derivable from the source are **absent** from the branch; only
-   * non-derivable fields (e.g. `name` for base64 / bytes, `ext` for bytes) are
-   * exposed. See `@shared/types/file/ipc.ts` for the full matrix.
+   * `params` is a `source`-discriminated union (`'path' | 'url' | 'base64' | 'bytes'`,
+   * plus Main-only `'stream'`) that type-gates which of `name`/`ext` each content source
+   * may supply — fields derivable from the source are **absent** from the branch; only
+   * non-derivable fields (e.g. `name` for base64 / bytes / stream, `ext` for bytes / stream)
+   * are exposed. See `@shared/types/file/ipc.ts` for the IPC matrix.
    *
    * FileManager resolves the derived fields, writes bytes to
    * `{userData}/Data/Files/{newUuid}.{ext}`, and inserts a fresh DB row. No
@@ -638,7 +647,7 @@ export interface IFileManager {
 
   // ─── Dangling state ───
 
-  /** Resolve the current `DanglingState` for an entry. Hot path; see `DanglingCache.check`. */
+  /** Resolve presence using `DanglingCache` for external entries and a live probe for internal entries. */
   getDanglingState(params: { id: FileEntryId }): Promise<DanglingState>
 
   /** Batch form of `getDanglingState` keyed by id. */
@@ -1311,14 +1320,20 @@ export class FileManager extends BaseService implements IFileManager {
   // ─── Dangling state ───
 
   /**
-   * Resolve the current `DanglingState` for an entry. Hot path: `'present'`
-   * for any internal entry; cache hit for external; cold-stat fallback on
-   * miss. Unknown ids resolve to `'unknown'`.
+   * Resolve presence using `DanglingCache` for external entries and a live path
+   * probe for internal entries. Unknown ids and inaccessible paths resolve to `'unknown'`.
    */
   async getDanglingState(params: { id: FileEntryId }): Promise<DanglingState> {
     const entry = this.deps.fileEntryService.findById(params.id)
     if (!entry) return 'unknown'
-    return this.deps.danglingCache.check(entry)
+    if (entry.origin === 'external') return this.deps.danglingCache.check(entry)
+
+    const status = await getPathStatus(resolvePhysicalPath(entry))
+    if (status.ok) return 'present'
+    if (status.reason === 'missing') return 'missing'
+
+    fileManagerLogger.warn('Managed file path is inaccessible', { id: entry.id, code: status.code ?? 'UNKNOWN' })
+    return 'unknown'
   }
 
   /**
@@ -1335,19 +1350,11 @@ export class FileManager extends BaseService implements IFileManager {
   }
 
   /**
-   * Batch form of `getDanglingState`. Each requested id appears in the result;
-   * unknown ids map to `'unknown'`. Cache-hit entries return synchronously
-   * (microtask); cache-miss external entries run a single parallel `fs.stat`.
+   * Resolve presence in parallel using `DanglingCache` for external entries and live probes
+   * for internal entries. Each requested id appears in the result, including unknown ids.
    */
   async batchGetDanglingStates(params: { ids: FileEntryId[] }): Promise<Record<FileEntryId, DanglingState>> {
-    const entries = params.ids.map((id) => this.deps.fileEntryService.findById(id))
-    const pairs = await Promise.all(
-      entries.map(async (entry, index) => {
-        const id = params.ids[index]
-        const state: DanglingState = entry ? await this.deps.danglingCache.check(entry) : 'unknown'
-        return [id, state] as const
-      })
-    )
+    const pairs = await Promise.all(params.ids.map(async (id) => [id, await this.getDanglingState({ id })] as const))
     return Object.fromEntries(pairs)
   }
 }

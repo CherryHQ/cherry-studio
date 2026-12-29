@@ -121,6 +121,50 @@ describe('showNativePopupMenu', () => {
     await expect(result).resolves.toEqual({ type: 'custom', id: 'tool:web-search' })
   })
 
+  it('shows the disabled Edit reason in the native message popup', async () => {
+    const disabledReason = '此回复没有可编辑的文本。'
+    const result = showNativePopupMenu(
+      windowMock,
+      {
+        location: 'chat.message.context',
+        items: [{ type: 'custom', id: 'message.edit', label: '编辑', enabled: false, disabledReason }]
+      },
+      undefined,
+      neverExecute
+    )
+
+    expect(latestTemplate()[0]).toMatchObject({
+      label: process.platform === 'darwin' ? '编辑' : `编辑 — ${disabledReason}`,
+      enabled: false,
+      toolTip: disabledReason
+    })
+    popupMock.mock.calls.at(-1)?.[0].callback()
+    await expect(result).resolves.toBeUndefined()
+  })
+
+  it('preserves the disabled reason on native submenu entries', async () => {
+    const result = showNativePopupMenu(
+      windowMock,
+      {
+        location: 'topic.context',
+        items: [
+          {
+            type: 'submenu',
+            label: 'Share',
+            enabled: false,
+            disabledReason: 'Unavailable',
+            children: [{ type: 'custom', id: 'copy', label: 'Copy' }]
+          }
+        ]
+      },
+      undefined,
+      neverExecute
+    )
+    expect(latestTemplate()[0]).toMatchObject({ enabled: false, toolTip: 'Unavailable' })
+    popupMock.mock.calls.at(-1)?.[0].callback()
+    await expect(result).resolves.toBeUndefined()
+  })
+
   it('returns custom submenu item clicks to the caller', async () => {
     const result = showNativePopupMenu(
       windowMock,

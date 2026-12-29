@@ -12,6 +12,7 @@ import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
 import type { SpanEntity } from '@shared/data/types/trace'
 
+import { HTTP_TRACE_PRIVATE_DETAILS } from '../../constants'
 import { convertSpanToSpanEntity } from '../../core/spanConvert'
 import { TraceSpanStore } from '../TraceSpanStore'
 import { TraceStorageService } from '../TraceStorageService'
@@ -127,6 +128,48 @@ describe('TraceStorageService', () => {
       { id: 'history', name: 'live-wins' },
       { id: 'live', name: 'from-live' }
     ])
+  })
+
+  it('persists selected Trace metadata with developer mode off and omits bodies and event payloads', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
+    await service._doInit()
+    service.saveEntity(
+      span({
+        id: 'request',
+        name: 'http.request',
+        traceId: 'trace-a',
+        topicId: 'topic-a',
+        attributes: { 'http.status': 400, inputs: 'private request', outputs: 'private response' },
+        events: [timedEvent('private message')]
+      })
+    )
+    await service.saveSpans('topic-a')
+
+    const [persisted] = await service.getSpans('topic-a', 'trace-a')
+    expect(persisted?.attributes).toEqual({ 'http.status': 400 })
+    expect(persisted?.events).toBeUndefined()
+  })
+
+  it('restores successful HTTP details in the developer viewer after flushing metadata only', async () => {
+    await service._doInit()
+    const attributes = {
+      [HTTP_TRACE_PRIVATE_DETAILS]: true,
+      'http.status': 200,
+      'http.url': 'https://provider.test/chat',
+      'http.request.headers': '{"authorization":"<redacted>"}',
+      inputs: 'private request',
+      outputs: 'private response'
+    }
+    service.saveEntity(span({ id: 'request', traceId: 'trace-a', topicId: 'topic-a', attributes }))
+    await service.saveSpans('topic-a')
+
+    const [persisted] = await service.getSpans('topic-a', 'trace-a')
+    expect(persisted?.attributes).toEqual({ 'http.status': 200 })
+    const viewer = await service.getTraceData('topic-a', 'trace-a')
+    expect(viewer.spans[0]?.attributes).toMatchObject(attributes)
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', false)
+    const hidden = await service.getTraceData('topic-a', 'trace-a')
+    expect(hidden.spans[0]?.attributes).toEqual({ 'http.status': 200 })
   })
 
   it('returns one full snapshot followed by live deltas without rereading unchanged history', async () => {

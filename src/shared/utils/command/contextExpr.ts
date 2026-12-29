@@ -253,7 +253,7 @@ const readContextValue = (context: ContextReader, key: string): ContextValue => 
   if (context instanceof Map) {
     return context.get(key)
   }
-  return context[key]
+  return Object.hasOwn(context, key) ? context[key] : undefined
 }
 
 export const evaluateContextExpr = (expr: ContextExpr | undefined, context: ContextReader): boolean => {

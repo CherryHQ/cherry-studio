@@ -13,6 +13,7 @@ import {
   MINI_APP_GUEST_LIMITS,
   MINI_APP_STREAM_CHANNEL
 } from '@shared/ipc/schemas/miniAppBridge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 let seq = 0
 const streams = new Map<string, (chunk: string) => void>()
@@ -121,7 +122,8 @@ const gateFetch = (raw: { url?: unknown; method?: unknown; headers?: unknown; bo
 }
 
 /** Notifications truncate instead of throwing — the one exception, decided in §6.5. */
-const clip = (value: string, cap: number) => (value.length <= cap ? value : `${value.slice(0, cap - 1)}…`)
+const clip = (value: string, cap: number) =>
+  value.length <= cap ? value : `${value.slice(0, clampSurrogateBoundary(value, cap - 1))}…`
 
 /** Guest-side refusals use the SAME shape as main's — one error model, not two. */
 const guestRefusal = (message: string) => cherryError({ name: 'InvalidArgument', message })

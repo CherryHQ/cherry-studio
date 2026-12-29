@@ -103,6 +103,10 @@ Current Data API knowledge endpoints are read/update-only for database state tha
 - `GET /knowledge-bases/:id/items`
 - `GET /knowledge-items/:id`
 
+Knowledge base lists, discovery and entity search exclude IDs that do not match
+the UUIDv4 contract before counting and pagination. The rows stay in the
+database. File ownership checks still include all stored IDs.
+
 Base lifecycle, item workflow, source preview, chunk inspection, and direct
 search operations go through `KnowledgeService` IPC. Agent read/list/manage
 operations call the same service from the AI tool layer rather than adding a
@@ -147,7 +151,7 @@ Delete and reindex remain id-based because they operate on existing persisted it
 
 ```text
 delete-items(baseId, itemIds)
-reindex-items(baseId, itemIds)
+reindex-items(baseId, itemIds, force?)
 ```
 
 `KnowledgeService` collapses nested selected ids to top-level roots before calling the workflow service.
@@ -250,7 +254,7 @@ If enqueueing `knowledge.delete-subtree` fails, the shared transaction rolls bac
 2. Under the base mutation lock, orchestration rejects the request unless every selected subtree item is terminal: `completed` or `failed`.
 3. Still under that lock, the workflow service enqueues one `knowledge.reindex-subtree` job per root, so a delete or `replace` that cancels one root's job leaves the others running.
 4. The reindex job skips if delete won the race and its root is now `deleting` or gone.
-5. Under the base mutation lock, the reindex job activates the root (`preparing` or `processing`); it re-acquires the root's bytes off the lock; then, under the lock again, it re-checks for a delete, deletes old vectors, removes expanded descendants for a container root, and schedules the root through the workflow service.
+5. Under the base mutation lock, the reindex job activates the root (`preparing` or `processing`); it re-acquires the root's bytes off the lock; then, under the lock again, it re-checks for a delete, deletes old index entries for a container or forced root (other leaf roots keep theirs for [reuse](./operation-guards.md#vector-reuse-and-forced-reindex), except a file dropping its processed artifact whose index entry is removed atomically with the unpin in `scheduleItem`), removes expanded descendants for a container root, and schedules the root through the workflow service.
 
 Reindex is not a cancellation primitive. Delete is the operation that can preempt active work.
 
@@ -275,19 +279,23 @@ Base restore creates a new knowledge base from an existing base:
 ```text
 restore-base(sourceBaseId, embeddingModelId, dimensions)
  -> data service loads the source base
- -> data service loads source root items
+ -> data service loads root items and independently added documents inside folders
  -> orchestration creates a new base with source config plus the requested embedding model/dimensions
- -> orchestration adds each root item to the new base
+ -> orchestration adds each available source at the root of the new base
 ```
 
 `dimensions` must already be resolved for the selected `embeddingModelId` before calling `restore-base`. Automatic flows should fill it from AI Core dimension detection; manual flows accept the user-provided value and rely on the caller to confirm it matches the model. The restore backend only validates that `dimensions` is a positive integer and uses it to create the new vector store; it does not perform a second model probe. If the value does not match the model's actual embedding output size, the mismatch is expected to surface during the subsequent indexing/write-vector phase.
 
 The source base is preserved. Restore is allowed for failed bases and completed bases, including completed bases whose `embeddingModelId` and `dimensions` are unchanged. Same-config restore is a valid clone/rebuild workflow, not rejected as a no-op.
 
-Before creating the replacement base, restore probes each source root. Roots
-whose source is confirmed missing are skipped and counted in
-`skippedMissingSourceCount`; sources that are merely unverifiable remain in the
-restore attempt. If an accepted root cannot be added, orchestration best-effort
+Restore rescans folders to recreate their disk entries. Notes, URLs and files
+added individually to a folder go to the new base's root. Their original
+folder IDs belong to the source base, and the new folders are created later
+by the scan. These documents can still be restored if the folder is missing.
+
+Before creating the replacement base, restore probes each source independently.
+It counts only confirmed missing sources in `skippedMissingSourceCount` and
+still tries to restore unverifiable sources. If an accepted source cannot be added, orchestration best-effort
 deletes the new base and rethrows an `invalidOperation`. Later background
 indexing failures are recorded on item status.
 
@@ -323,11 +331,11 @@ The failed-base recovery path is `knowledge.restore_base`, not an in-place rebui
 user selects a valid embedding model for the failed base
  -> restore-base(sourceBaseId, embeddingModelId, dimensions)
  -> orchestration creates a new completed base using the source base config
- -> orchestration copies only source root items into the new base
+ -> orchestration restores available sources as described above
  -> add-items triggers the normal workflow indexing flow for the new base
 ```
 
-Only root items (`groupId = null`) are copied. Expanded directory children are intentionally not copied because they belong to the old base hierarchy and can be regenerated by the normal container preparation flow. The old failed base is left intact; product/UI code can decide whether to keep it for confirmation or delete it after a successful restore.
+The failed base stays intact so users can check the new base before deleting the old one.
 
 ## Search
 
@@ -337,8 +345,8 @@ Search is executed by `KnowledgeService.search(baseId, query)`:
 2. Reject queries without searchable tokens.
 3. Derive the retrieval mode from the base config and embed the query only for embedding-backed bases. Bases without an embedding model search BM25 only; embedding-backed bases use hybrid retrieval.
 4. Call `KnowledgeIndexStore.search` on the base's per-base index store with an over-fetched candidate limit (`topK × overfetch`, capped). The store runs the BM25 lane (`search_text_fts`, with a LIKE fallback for short CJK tokens) or fuses BM25 and brute-force vector results with RRF.
-5. Filter results whose source items are missing, outside the base, or `deleting`, then trim to `documentCount ?? 10`.
-6. Rerank when `base.rerankModelId` is configured.
+5. Filter out results whose source items are missing, outside the base, or not `completed` (including active, `failed`, and `deleting` items).
+6. Rerank when `base.rerankModelId` is configured, then trim to `documentCount ?? 10`.
 7. Apply `threshold` only to results whose `scoreKind` is `relevance`; BM25/hybrid `ranking` scores pass through.
 8. Assign ranks.
 

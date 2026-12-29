@@ -2,27 +2,29 @@ import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
 import { withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isMcpToolDisabledBySource, resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
+import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
-import { buildMcpToolWireId } from './mcpToolId'
 
 const logger = loggerService.withContext('McpCatalogService')
 const mcpToolsCacheKey = (serverId: string): SharedCacheKey => `mcp.tools.${serverId}`
 const failedToolsBackoffKey = (serverId: string) => `mcp:tools-failed-backoff:${serverId}`
-const PREWARM_CONCURRENCY = 3
+const DEFAULT_PREWARM_CONCURRENCY = 3
+const MAX_PREWARM_CONCURRENCY = 16
 const FAILED_TOOLS_RETRY_MS = 30 * 1000
 
 type ListToolsOptions = {
   includeDisabled?: boolean
   cacheMode?: CacheMode
-  windowId?: string | null
   audience?: McpToolAudience
 }
 
@@ -133,7 +135,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       latestServer = server
     }
-    return tools.filter((tool) => !isMcpToolDisabledBySource(latestServer, tool))
+    return tools.filter((tool) => mcpToolService.resolveExternal(latestServer, tool).enabled)
   }
 
   private projectTools(server: McpServer, tools: Tool[]): McpTool[] {
@@ -146,14 +148,9 @@ export class McpCatalogService extends BaseService {
     }))
   }
 
-  private async listToolsImpl(server: McpServer, cacheMode: CacheMode, windowId?: string | null): Promise<McpTool[]> {
+  private async listToolsImpl(server: McpServer, cacheMode: CacheMode): Promise<McpTool[]> {
     try {
-      const runtime = application.get('McpRuntimeService')
-      // A window context lets an OAuth-only server open the sign-in browser on first connect;
-      // background warmers still use the non-interactive path.
-      const tools = windowId
-        ? await runtime.listToolsWithContext(server.id, { windowId }, cacheMode)
-        : await runtime.listTools(server.id, cacheMode)
+      const tools = await application.get('McpRuntimeService').listTools(server.id, cacheMode)
       return this.projectTools(server, tools)
     } catch (error: unknown) {
       logger.error('Failed to list tools', error as Error, { serverId: server.id, serverName: server.name })
@@ -168,7 +165,7 @@ export class McpCatalogService extends BaseService {
       return []
     }
 
-    const listFunc = (server: McpServer) => this.listToolsImpl(server, options.cacheMode ?? 'use', options.windowId)
+    const listFunc = (server: McpServer) => this.listToolsImpl(server, options.cacheMode ?? 'use')
     const revision = this.projectionRevisions.get(server.id)
 
     try {
@@ -178,6 +175,20 @@ export class McpCatalogService extends BaseService {
       this.runtimeService().setServerStatus(server.id, 'connected')
       return options.includeDisabled ? tools : this.filterEnabledTools(server, tools)
     } catch (error) {
+      // Disabling the server mid-attempt aborts the connection work behind it, so the
+      // interrupted attempt must land on the state the user just chose instead of a
+      // startup failure they would have to dismiss.
+      let current: McpServer | undefined
+      try {
+        current = this.getServerById(server.id)
+      } catch {
+        current = undefined
+      }
+      if (current && !current.isActive) {
+        this.writeToolsCache(server.id, [])
+        this.runtimeService().setServerStatus(server.id, 'disabled')
+        return []
+      }
       if (this.projectionRevisions.get(server.id) !== revision) throw error
       this.writeToolsCache(server.id, [], FAILED_TOOLS_RETRY_MS)
       this.runtimeService().setServerStatus(server.id, 'error', error)
@@ -212,7 +223,7 @@ export class McpCatalogService extends BaseService {
     } catch {
       server = undefined
     }
-    return server ? tools.filter((tool) => !isMcpToolDisabledBySource(server, tool)) : tools
+    return server ? tools.filter((tool) => mcpToolService.resolveExternal(server, tool).enabled) : tools
   }
 
   /** Fill an empty snapshot; list_changed keeps a populated one fresh, and failed reads back off. */
@@ -239,20 +250,31 @@ export class McpCatalogService extends BaseService {
   }
 
   // Protocol freshness stays with the connection's SDK cache.
-  public async listResources(serverId: string): Promise<McpResource[]> {
-    return this.runtimeService().listResources(serverId)
+  public async listResources(serverId: string, signal?: AbortSignal): Promise<McpResource[]> {
+    return this.runtimeService().listResources(serverId, 'use', signal)
   }
 
-  public async listResourceTemplates(serverId: string) {
-    return this.runtimeService().listResourceTemplates(serverId)
+  public async listResourceTemplates(serverId: string, signal?: AbortSignal) {
+    return this.runtimeService().listResourceTemplates(serverId, 'use', signal)
   }
 
   public async listPrompts(serverId: string): Promise<McpPrompt[]> {
     return this.runtimeService().listPrompts(serverId)
   }
 
-  public async refreshTools(serverId: string, windowId?: string | null): Promise<void> {
-    await this.getCurrentTools(serverId, { includeDisabled: true, cacheMode: 'refresh', windowId })
+  public async listEvents(
+    serverId: string,
+    signal?: AbortSignal
+  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal)
+    return events.map((event) => ({
+      ...event,
+      desktopSupport: classifyDesktopEventSupport(event)
+    }))
+  }
+
+  public async refreshTools(serverId: string): Promise<void> {
+    await this.getCurrentTools(serverId, { includeDisabled: true, cacheMode: 'refresh' })
   }
 
   public async getCurrentTools(serverId: string, options: ListToolsOptions = {}): Promise<McpTool[]> {
@@ -262,22 +284,30 @@ export class McpCatalogService extends BaseService {
   private async prewarmActiveServerTools(): Promise<void> {
     try {
       const { items: servers } = mcpServerService.list({ isActive: true })
-      for (let index = 0; index < servers.length; index += PREWARM_CONCURRENCY) {
-        if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
-        const batch = servers.slice(index, index + PREWARM_CONCURRENCY)
-        const results = await Promise.allSettled(
-          batch.map((server) => this.listToolsForServer(server, { includeDisabled: true }))
-        )
-        results.forEach((result, resultIndex) => {
-          if (result.status === 'fulfilled') return
-          const server = batch[resultIndex]
-          logger.warn('Failed to prewarm MCP tools catalog', {
-            serverId: server.id,
-            serverName: server.name,
-            error: result.reason
-          })
-        })
+      const configured = Number(process.env.CHERRY_MCP_PREWARM_CONCURRENCY)
+      const concurrency =
+        Number.isSafeInteger(configured) && configured > 0
+          ? Math.min(configured, MAX_PREWARM_CONCURRENCY)
+          : DEFAULT_PREWARM_CONCURRENCY
+
+      // Claim a server before awaiting so a slow connection occupies only its own slot.
+      let next = 0
+      const worker = async () => {
+        while (next < servers.length) {
+          if (this.prewarmCancelled || this.isStopped || this.isDestroyed) return
+          const server = servers[next++]
+          try {
+            await this.listToolsForServer(server, { includeDisabled: true })
+          } catch (error) {
+            logger.warn('Failed to prewarm MCP tools catalog', {
+              serverId: server.id,
+              serverName: server.name,
+              error
+            })
+          }
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(concurrency, servers.length) }, worker))
     } catch (error) {
       logger.warn('Failed to load active MCP servers for tools prewarm', { error })
     }

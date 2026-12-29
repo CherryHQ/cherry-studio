@@ -103,6 +103,11 @@ const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchPro
     iconRef: providerIconRef('searxng'),
     officialWebsite: 'https://docs.searxng.org'
   },
+  serpapi: {
+    descriptionKey: 'settings.tool.websearch.provider_description.serpapi',
+    officialWebsite: 'https://serpapi.com',
+    apiKeyWebsite: 'https://serpapi.com/manage-api-key'
+  },
   serpkite: {
     descriptionKey: 'settings.tool.websearch.provider_description.serpkite',
     iconRef: providerIconRef('serpkite'),
@@ -150,8 +155,9 @@ export function getWebSearchProviderDescriptionKey(providerId: WebSearchProvider
   return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].descriptionKey
 }
 
-export function getWebSearchProviderIconRef(providerId: WebSearchProviderId): IconRef | undefined {
-  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId].iconRef
+export function getWebSearchProviderIconRef(providerId: string): IconRef | undefined {
+  if (!Object.hasOwn(WEB_SEARCH_PROVIDER_DISPLAY_META, providerId)) return undefined
+  return WEB_SEARCH_PROVIDER_DISPLAY_META[providerId as WebSearchProviderId].iconRef
 }
 
 export function getWebSearchProviderOfficialWebsite(providerId: WebSearchProviderId): string | undefined {

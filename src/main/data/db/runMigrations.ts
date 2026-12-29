@@ -18,6 +18,7 @@ import type { DbType } from './types'
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
   const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
+  const appliedBefore = getAppliedMigrationCount(db)
 
   // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
   // so dropping a rebuilt parent table cannot cascade-delete its children.
@@ -29,13 +30,28 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
     db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
   }
 
-  // Report dangling references without preventing the user from opening their database.
-  const violations = enforced ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
+  const appliedAfter = getAppliedMigrationCount(db)
+  const schemaChanged = repairedEdges > 0 || appliedAfter !== appliedBefore
 
-  for (const statement of CUSTOM_SQL_STATEMENTS) {
-    db.run(sql.raw(statement))
-  }
+  // Report dangling references after schema changes without scanning every table on clean boots.
+  const violations = enforced && schemaChanged ? db.all(sql.raw('PRAGMA foreign_key_check')) : []
+
+  // Batch idempotent custom SQL (FTS vtables + triggers) into one transaction so boot replay is 1 WAL commit.
+  db.transaction((tx) => {
+    for (const statement of CUSTOM_SQL_STATEMENTS) {
+      tx.run(sql.raw(statement))
+    }
+  })
   return { repairedEdges, violations }
+}
+
+function getAppliedMigrationCount(db: DbType): number {
+  const tableRow = db.get<{ name?: string }>(
+    sql.raw("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
+  )
+  if (!tableRow?.name) return 0
+  const countRow = db.get<{ count?: number }>(sql.raw('SELECT COUNT(*) AS count FROM "__drizzle_migrations"'))
+  return Number(countRow?.count ?? 0)
 }
 
 function isForeignKeysEnforced(db: DbType): boolean {

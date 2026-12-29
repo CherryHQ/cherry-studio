@@ -399,7 +399,11 @@ class DirectoryTreeBuilderImpl implements DirectoryTreeBuilder {
     const existing = this.map.get(absPath)
     if (existing) {
       if (stats && this.options.withStats) {
+        const statsChanged = existing.stats?.mtime !== stats.mtime || existing.stats?.birthtime !== stats.birthtime
         existing.stats = stats
+        if (emit && statsChanged) {
+          this.emitter.fire({ type: 'updated', path: absPath, stats })
+        }
       }
       return existing
     }

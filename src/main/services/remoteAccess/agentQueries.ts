@@ -41,10 +41,12 @@ import { type CherryFileMeta, readCherryCallMeta, readCherryMeta } from '@shared
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
 import type { SerializedError } from '@shared/types/error'
 import { createCherryCloudModelAccess } from '@shared/utils/cherryCloudModelAvailability'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { DEFAULT_PAGE, pageOf, queryPage } from './agentPagination'
 import { toMessageUsage } from './agentUsage'
 import { describeInteraction, interactionCommandPolicy } from './interactionProjection'
+import { resolveRemoteAgentAvatar } from './localAgentAvatars'
 import {
   isLocalAgentGatewayModelEligible,
   isLocalNativeProviderId,
@@ -337,6 +339,14 @@ export function toSessionSummary(session: AgentSessionEntity, activeExecutionId?
   }
 }
 
+/** Batch-friendly projection entrypoint for paginated session lists; extend here to avoid per-row N+1 lookups. */
+export function buildSessionSummaries(
+  sessions: readonly AgentSessionEntity[],
+  resolveActiveExecutionId: (sessionId: string) => string | undefined
+): AgentSession[] {
+  return sessions.flatMap((session) => toSessionSummary(session, resolveActiveExecutionId(session.id)) ?? [])
+}
+
 export function getSession(sessionId: string): AgentSessionEntity {
   return notFound(() => agentSessionService.getConversationById(sessionId))
 }
@@ -491,16 +501,14 @@ function defaultInlineFileName(mediaType: string | undefined): string {
 }
 
 export function decodeInlineDataUrl(url: string | undefined): Uint8Array | undefined {
-  if (!url || !url.startsWith('data:')) return undefined
-  const comma = url.indexOf(',')
-  if (comma < 0) return undefined
-  const header = url.slice(5, comma)
-  const payload = url.slice(comma + 1)
-  if (header.split(';').includes('base64')) {
-    return new Uint8Array(Buffer.from(payload, 'base64'))
+  if (!url) return undefined
+  const parsed = parseDataUrl(url)
+  if (!parsed) return undefined
+  if (parsed.isBase64) {
+    return new Uint8Array(Buffer.from(parsed.data, 'base64'))
   }
   try {
-    return utf8(decodeURIComponent(payload))
+    return utf8(decodeURIComponent(parsed.data))
   } catch {
     return undefined
   }
@@ -637,13 +645,16 @@ export function projectMessagePart(
 export function toMessageModel(
   message: Partial<Pick<AgentSessionMessageEntity, 'modelId' | 'messageSnapshot'>>
 ): AgentMessage['model'] {
-  const snapshot = message.messageSnapshot?.model
+  const answered = message.messageSnapshot?.answeredModel
+  const snapshot = answered ?? message.messageSnapshot?.model
   const parsedId = UniqueModelIdSchema.safeParse(message.modelId)
-  const identity = parsedId.success
-    ? parseUniqueModelId(parsedId.data)
-    : snapshot
-      ? { modelId: snapshot.id, providerId: snapshot.provider }
-      : undefined
+  const identity = answered
+    ? { modelId: answered.id, providerId: answered.provider }
+    : parsedId.success
+      ? parseUniqueModelId(parsedId.data)
+      : snapshot
+        ? { modelId: snapshot.id, providerId: snapshot.provider }
+        : undefined
   if (!identity) return undefined
   const name =
     snapshot?.id === identity.modelId && snapshot.provider === identity.providerId
@@ -688,11 +699,12 @@ export function listMessages(
   cursor?: string,
   limit?: number,
   partsMode?: 'paged'
-): { items: AgentMessageListItem[]; nextCursor: string | null } {
+): { items: AgentMessageListItem[]; nextCursor: string | null; userTurnCount?: number } {
   const session = getSession(sessionId)
   if (revisionOf(session.updatedAt) !== historyRevision)
     throw new RemoteRpcError('REVISION_EXPIRED', 'History revision expired')
-  return queryPage((attemptLimit) => {
+  const userTurnCount = cursor ? undefined : notFound(() => agentSessionMessageService.countSessionUserTurns(sessionId))
+  const page = queryPage<AgentMessageListItem>((attemptLimit) => {
     const page = notFound(() =>
       agentSessionMessageService.listSessionMessages(sessionId, { cursor, limit: attemptLimit })
     )
@@ -703,6 +715,7 @@ export function listMessages(
       nextCursor: page.nextCursor ?? null
     }
   }, limit)
+  return userTurnCount === undefined ? page : { ...page, userTurnCount }
 }
 
 export async function listParts(
@@ -827,7 +840,7 @@ function effectiveLocalAgentGatewayModelId(runtime: LocalAgentRuntime): UniqueMo
   return undefined
 }
 
-export function listAgents(cursor?: string, limit?: number) {
+export async function listAgents(cursor?: string, limit?: number) {
   const { agents } = agentService.listAgents()
   const localGatewayModelIds = new Map<string, UniqueModelId>()
   for (const agent of agents) {
@@ -839,38 +852,47 @@ export function listAgents(cursor?: string, limit?: number) {
     ...localGatewayModelIds.values()
   ])
   return pageOf(
-    agents.map((agent) => {
-      const emoji = agent.configuration?.avatar?.trim() || '🤖'
-      let model: NonNullable<AgentMessage['model']> | null = null
-      if (agent.type === 'local') {
-        const runtime = agent.localRuntime
-        if (runtime?.enabled) {
-          const gatewayModelId = localGatewayModelIds.get(agent.id)
-          if (gatewayModelId) {
-            const identity = parseUniqueModelId(gatewayModelId)
-            const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
-            const summary = modelSummarySchema.safeParse({
-              ...identity,
-              name: wireLabel(gatewayName, identity.modelId, 2048)
-            })
-            model = summary.success ? summary.data : null
-          } else if (runtime.nativeModel) {
-            const summary = modelSummarySchema.safeParse({
-              providerId: localNativeProviderId(runtime.providerId),
-              modelId: runtime.nativeModel,
-              name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
-            })
-            model = summary.success ? summary.data : null
+    await Promise.all(
+      agents.map(async (agent) => {
+        const emoji = agent.configuration?.avatar?.trim() || '🤖'
+        let model: NonNullable<AgentMessage['model']> | null = null
+        if (agent.type === 'local') {
+          const runtime = agent.localRuntime
+          if (runtime?.enabled) {
+            const gatewayModelId = localGatewayModelIds.get(agent.id)
+            if (gatewayModelId) {
+              const identity = parseUniqueModelId(gatewayModelId)
+              const gatewayName = gatewayModelNames.get(gatewayModelId)?.trim() || identity.modelId
+              const summary = modelSummarySchema.safeParse({
+                ...identity,
+                name: wireLabel(gatewayName, identity.modelId, 2048)
+              })
+              model = summary.success ? summary.data : null
+            } else if (runtime.nativeModel) {
+              const summary = modelSummarySchema.safeParse({
+                providerId: localNativeProviderId(runtime.providerId),
+                modelId: runtime.nativeModel,
+                name: wireLabel(runtime.nativeModel, runtime.nativeModel, 2048)
+              })
+              model = summary.success ? summary.data : null
+            }
           }
+        } else {
+          const identity = toMessageModel({ modelId: agent.model })
+          const named =
+            identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
+          model = named?.success ? named.data : (identity ?? null)
         }
-      } else {
-        const identity = toMessageModel({ modelId: agent.model })
-        const named =
-          identity && modelSummarySchema.safeParse({ ...identity, name: agent.modelName?.trim() || identity.name })
-        model = named?.success ? named.data : (identity ?? null)
-      }
-      return { agentId: agent.id, name: agent.name, emoji: emoji.length <= 64 ? emoji : '🤖', model }
-    }),
+        const avatar = await resolveRemoteAgentAvatar(agent)
+        return {
+          agentId: agent.id,
+          name: agent.name,
+          emoji: emoji.length <= 64 ? emoji : '🤖',
+          model,
+          ...(avatar && { avatar })
+        }
+      })
+    ),
     cursor,
     limit
   )
@@ -1003,9 +1025,7 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
     limit: query.limit ?? DEFAULT_PAGE
   }
   const page = notFound(() =>
-    query.taskId
-      ? agentTaskService.listTaskSessions(query.taskId, options)
-      : agentSessionService.listByCursor({ ...options, scope: 'all-conversations' })
+    query.taskId ? agentTaskService.listTaskSessions(query.taskId, options) : agentSessionService.listByCursor(options)
   )
   return {
     items: page.items,

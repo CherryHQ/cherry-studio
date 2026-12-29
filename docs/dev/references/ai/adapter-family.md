@@ -38,14 +38,14 @@ export function resolveAiSdkProviderId(provider, endpointType) {
   const adapterFamily = endpointType
     ? provider.endpointConfigs?.[endpointType]?.adapterFamily
     : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   return appProviderIds['openai-compatible']
 }
 ```
 
-One signal, no heuristics. Tested with 54 cases in
+One signal, no heuristics. Tested with 93 cases in
 `provider/__tests__/endpoint.test.ts`.
 
 ### New API image endpoints

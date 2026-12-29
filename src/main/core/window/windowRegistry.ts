@@ -1,9 +1,11 @@
 import { isDev, isLinux, isMac, isWin } from '@main/core/platform'
 import { type WindowOptions, WindowType, type WindowTypeMetadata } from '@main/core/window/types'
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/utils/window'
+import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, SUB_WINDOW_TITLE_BAR_HEIGHT } from '@shared/utils/window'
 
-// Matches the renderer's sub-window title bar (TITLE_BAR_HEIGHT_PX = 37.5px), rounded down to whole DIPs.
-const SUB_WINDOW_TITLE_BAR_HEIGHT = 37
+// Match the renderer's --app-top-chrome-height at 100% zoom.
+export const MAIN_TITLE_BAR_HEIGHT = 42
+
+export const SUB_WINDOW_DEFAULT_CONTENT_SIZE = { width: 1000, height: 720 } as const
 
 /**
  * Default window configuration.
@@ -74,13 +76,13 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 13, y: 16 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          // Center the 14 DIP traffic lights in the tab bar.
+          trafficLightPosition: { x: 13, y: (MAIN_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',
-          titleBarOverlay: { height: 44 }
+          titleBarOverlay: { height: MAIN_TITLE_BAR_HEIGHT }
         }
         // linux: WCO vs system frame honors `app.use_system_title_bar`, icon is nativeImage
         //        → both injected via args.options
@@ -92,6 +94,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
         webSecurity: false,
         webviewTag: true,
         allowRunningInsecureContent: true,
+        // Keep unthrottled during cold start so hidden rAF ('painted') settles; MainWindowService enables throttling after first paint.
         backgroundThrottling: false
         // zoomFactor depends on PreferenceService → injected via args.options
       }
@@ -216,8 +219,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     // preload omitted → defaults to 'preload.js' (full API preload).
     showMode: 'manual',
     windowOptions: {
-      width: 800,
-      height: 600,
+      ...SUB_WINDOW_DEFAULT_CONTENT_SIZE,
       minWidth: 400,
       minHeight: 300,
       useContentSize: true,
@@ -234,9 +236,8 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
       platformOverrides: {
         mac: {
           titleBarStyle: 'hidden',
-          trafficLightPosition: { x: 8, y: 13 },
-          // WCO height; consumed by renderer's env(titlebar-area-height)
-          titleBarOverlay: { height: 42 }
+          trafficLightPosition: { x: 8, y: (SUB_WINDOW_TITLE_BAR_HEIGHT - 14) / 2 },
+          titleBarOverlay: { height: SUB_WINDOW_TITLE_BAR_HEIGHT }
         },
         win: {
           titleBarStyle: 'hidden',
@@ -255,9 +256,7 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
         sandbox: false,
         webSecurity: false,
         webviewTag: true,
-        // REQUIRED: SubWindow hosts streaming LLM responses and WebSocket heartbeats;
-        // Chromium's background-tab throttling would freeze the UI for seconds after
-        // focus switches. Mirrors the Main window's choice above; do not remove.
+        // Keep unthrottled while hidden standby paints its initial frame; SubWindowService enables throttling on ready-to-show.
         backgroundThrottling: false
       }
     },
