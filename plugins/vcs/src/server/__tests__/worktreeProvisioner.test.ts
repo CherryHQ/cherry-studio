@@ -119,6 +119,73 @@ describe('worktree provisioner', () => {
     return result as typeof result & { state: WorktreeState }
   }
 
+  it('preserves ignored files, recent work and local branches during unattended cleanup', async () => {
+    await writeFile(path.join(repo, '.gitignore'), '.env\n')
+    sh(repo, 'add', '.gitignore')
+    sh(repo, 'commit', '-m', 'ignore env files')
+    const p = provisioner()
+    const created = await provision({ branch: 'feat/unattended' })
+    const ignored = path.join(created.path, '.env')
+    await writeFile(ignored, 'keep me')
+    expect((await p.inspectRelease(created, call())).risks).toEqual([])
+    const request = { ...created, force: false, options: {}, unattended: { cutoffMs: Date.now() + 60_000 } }
+    await expect(p.release(request, call())).rejects.toThrow(/ignored files/)
+    expect(readFileSync(ignored, 'utf8')).toBe('keep me')
+    await unlink(ignored)
+    await expect(p.release({ ...request, unattended: { cutoffMs: 0 } }, call())).rejects.toThrow(/recent or unknown/)
+    await expect(p.release({ ...request, force: true }, call())).rejects.toThrow(/Unsafe/)
+    await p.release(request, call())
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', 'feat/unattended')).toContain('feat/unattended')
+  })
+
+  it('cancels unattended removal when policy changes during Git command preparation', async () => {
+    const created = await provision({ branch: 'feat/pause' })
+    let removing = false
+    let enabled = true
+    const ready = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const realGit = createGit({
+      findExecutable: async () => gitPath,
+      shellEnv: async () => {
+        if (removing) {
+          ready.resolve()
+          await resume.promise
+        }
+        return cleanShellEnv
+      }
+    })
+    const p = createWorktreeProvisioner({
+      git: {
+        ...realGit,
+        run(args, opts) {
+          removing = args.includes('worktree') && args.includes('remove')
+          return realGit.run(args, opts)
+        }
+      },
+      worktreesRoot: root,
+      logger
+    })
+    const pending = p.release(
+      {
+        ...created,
+        force: false,
+        options: {},
+        unattended: { cutoffMs: Date.now() + 60_000 },
+        assertCurrent: () => {
+          if (!enabled) throw new Error('policy changed')
+        }
+      },
+      call()
+    )
+    await Promise.race([ready.promise, pending])
+    enabled = false
+    resume.resolve()
+    await expect(pending).rejects.toThrow('policy changed')
+    expect(readFileSync(path.join(created.path, 'a.txt'), 'utf8')).toBe('a')
+    expect(sh(repo, 'branch', '--list', 'feat/pause')).toContain('feat/pause')
+  })
+
   it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
     const events: Array<{ logLine?: string; completed?: number; total?: number }> = []
     const instrumented: Git = {
