@@ -4,19 +4,25 @@ import { decimal, digest, opaqueId, pageOf, pageParams, timestamp, unicodeText }
 import { attachmentSelectionSchema, attachmentDraftSubmissionSchema } from './attachmentDrafts'
 import { attentionMethods } from './attention'
 import { agentCheckpointDescriptorSchema, agentCheckpointPageSchema } from './checkpoints'
+import { controlMethods, sessionCreateEffortSchema } from './controls'
 import { commandMethod, method, sessionCommand, sessionTarget, subscriptionTarget } from './primitives'
 import {
+  agentAvatarSchema,
   agentCursorSchema,
+  agentPermissionModeSchema,
+  agentTypeSchema,
   commandReceiptSchema,
   interactionSchema,
   interactionResponseSchema,
   workspaceSelectionSchema,
   messageListItemSchema,
+  modelDefaultKindSchema,
   modelOptionSchema,
   modelSelectionSchema,
   modelSummarySchema,
   partSchema,
-  sessionSchema
+  sessionSchema,
+  type AgentAvatar
 } from './resources'
 import { taskMethods } from './tasks'
 import {
@@ -28,15 +34,12 @@ import {
   uploadCompleteSchema
 } from './uploads'
 
-export const agentAvatarSchema = z.looseObject({
-  mediaType: z.enum(['image/webp', 'image/png']),
-  lightDigest: digest,
-  darkDigest: digest.optional()
-})
-export type AgentAvatar = z.infer<typeof agentAvatarSchema>
+export { agentAvatarSchema }
+export type { AgentAvatar }
 
 export const agentMethods = {
   ...taskMethods,
+  ...controlMethods,
   ...attentionMethods,
   'agent.agents.list': method(
     z.strictObject(pageParams),
@@ -46,7 +49,11 @@ export const agentMethods = {
         name: unicodeText.max(4096),
         emoji: unicodeText.trim().min(1).max(64).optional(),
         avatar: agentAvatarSchema.optional(),
-        model: modelSummarySchema.nullable().optional()
+        model: modelSummarySchema.nullable().optional(),
+        agentType: agentTypeSchema.optional(),
+        presetId: opaqueId.optional(),
+        modelDefaultKind: modelDefaultKindSchema.optional(),
+        permissionMode: agentPermissionModeSchema.optional()
       })
     )
   ),
@@ -86,14 +93,16 @@ export const agentMethods = {
         agentId: opaqueId,
         workspace: workspaceSelectionSchema,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       }),
       z.strictObject({
         commandId: opaqueId,
         agentId: opaqueId,
         workspaceId: opaqueId,
         model: modelSelectionSchema.optional(),
-        title: unicodeText.max(4096).optional()
+        title: unicodeText.max(4096).optional(),
+        effort: sessionCreateEffortSchema.optional()
       })
     ])
   ),

@@ -187,6 +187,7 @@ it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
   async (reason) => {
     const { page, attach, guest, send, publication, release, destroyed, reset, scope } = await fixture()
     attach()
+    expect(publication.hasPages).toBe(true)
     await pluginHandlers['plugin.page.close']({ id: page.id }, { senderId: 'two' })
     expect(guest.close).not.toHaveBeenCalled()
     if (reason === 'owner reset') {
@@ -202,6 +203,7 @@ it.each(['pool', 'destroyed', 'retire', 'crash', 'owner reset', 'close'])(
     expect(guest.close).toHaveBeenCalledOnce()
     expect(scope.protocol.unhandle).toHaveBeenCalledWith('https')
     expect(send).toHaveBeenCalledWith('one', 'plugin.page.closed', { id: page.id })
+    expect(publication.hasPages).toBe(false)
     expect(attach().blocked).toBe(true)
   }
 )

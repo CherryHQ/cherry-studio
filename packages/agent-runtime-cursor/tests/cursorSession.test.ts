@@ -165,7 +165,11 @@ it.each(['selected', 'default'])('sets the requested effort and preserves the %s
   expect(await listCursorModels(env, readShellEnv, signal)).toMatchObject([
     {
       id: 'composer',
-      effort: { defaultValue: 'low', options: [{ value: 'low' }, { value: 'xhigh', name: 'Extra high' }] }
+      effort: {
+        id: 'reasoning_effort',
+        defaultValue: 'low',
+        options: [{ value: 'low' }, { value: 'xhigh', name: 'Extra high' }]
+      }
     }
   ])
   const recorded = new Error('Recorded SDK request')

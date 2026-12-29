@@ -26,6 +26,7 @@ on:
       - src/main/features/plugins/__tests__/officialTrust.test.ts
       - src/main/features/plugins/__tests__/officialDownload.test.ts
       - src/main/features/plugins/__tests__/officialFixture.ts
+      - src/shared/utils/pluginWorkerSlots.ts
       - package.json
       - pnpm-lock.yaml
 

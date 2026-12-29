@@ -361,7 +361,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const models = await this.handle!.claude.supportedModels()
     if (models.status === 'confirmed') {
       this.effortModels = models.value
-      this.localSessionInfo.models = models.value.map((m) => ({ id: m.value, name: m.displayName }))
+      this.localSessionInfo.models = models.value.map((m) => ({
+        id: m.value,
+        name: m.displayName,
+        ...(m.resolvedModel && { resolvedModel: m.resolvedModel })
+      }))
       const modelId = this.localSessionInfo.activeModel?.id ?? model
       if (modelId) this.updateActiveModel(modelId)
     }

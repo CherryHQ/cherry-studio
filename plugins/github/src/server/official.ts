@@ -5,7 +5,6 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { definition } from './index'
 import { createReviewSurfaces, reviewSelection, reviewTarget } from './surfaces'
 
-declare const __GITHUB_LIVE__: boolean
 declare const __GITHUB_LABELS__: Record<string, Record<string, string>>
 
 const savedReview = z.object({ account: z.string(), target: reviewTarget })
@@ -21,8 +20,7 @@ export default defineServerPlugin({
           const saved = savedReview.safeParse(record?.value)
           return saved.success && saved.data.account === account ? [saved.data.target] : []
         },
-        __GITHUB_LABELS__,
-        __GITHUB_LIVE__
+        __GITHUB_LABELS__
       )
       ctx.registerSurfaces({
         ...surfaces,

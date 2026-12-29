@@ -41,6 +41,13 @@ export function attachSessionSyncBridge(
         domains: kind === 'membership' ? ['agents', 'sessions', 'attention'] : ['agents']
       })
     }),
+    agentService.onAgentUpdated(({ agentId }) => {
+      hub.forEachOpenSession((sessionId) => {
+        if (hub.sessionAgentId(sessionId) === agentId) {
+          hub.publishSession(sessionId, false)
+        }
+      })
+    }),
     pinService.onPinsChanged(({ entityType, entityIds }) => {
       if (entityType === 'agent') {
         catalogTracker.record({ domains: ['agents'] })
@@ -65,6 +72,11 @@ export function attachSessionSyncBridge(
     )
   }
 
+  const runtime =
+    application.getExisting?.('AgentSessionRuntimeService') ?? application.get('AgentSessionRuntimeService')
+  if (runtime?.onLocalSessionUpdated) {
+    disposables.push(runtime.onLocalSessionUpdated(({ sessionId }) => hub.publishSession(sessionId, false)))
+  }
   return {
     dispose() {
       for (const disposable of disposables) disposable.dispose()

@@ -2,6 +2,7 @@ import * as z from 'zod'
 
 import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
   pageActionPreviewLimit,
   pageRoute,
@@ -85,8 +86,17 @@ export const pluginDiagnosticSchema = z.object({
   path: z.string().optional()
 })
 
+const updateTiming = z.enum(['disabled', 'restart', 'live', 'busy'])
 export const pluginCatalogItemSchema = pluginDescriptorSummarySchema.extend({
   source: z.enum(['builtin', 'remote', 'local', 'archive']),
+  official: z
+    .strictObject({
+      digest: officialPackageDigestSchema,
+      hostAccess: z.array(z.string()),
+      denied: z.array(z.string()),
+      pending: z.strictObject({ version: z.string(), timing: updateTiming.or(z.literal('expired')) }).optional()
+    })
+    .optional(),
   sourceUrl: z.string().nullable().optional(),
   manifestSource: z.string().optional(),
   display: pluginDisplayMetadataSchema,
@@ -133,9 +143,23 @@ const officialTarget = z.strictObject({
     .regex(/^cherry\.[a-z0-9][a-z0-9.-]*$/),
   version: z.string().min(1).max(256)
 })
-const officialRelease = officialTarget.extend({ tarballLength: z.int().positive() })
+const officialBase = z.strictObject({ version: officialTarget.shape.version, digest: officialPackageDigestSchema })
+const officialRelease = officialTarget.extend({ tarballLength: z.int().positive(), base: officialBase.optional() })
+export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
-const officialPreview = officialConsent.extend({ ...officialTarget.shape, hostAccess: z.array(z.string()) })
+const officialPreview = officialConsent.extend({
+  ...officialTarget.shape,
+  hostAccess: z.array(z.string()),
+  denied: z.array(z.string()).optional(),
+  update: z
+    .strictObject({
+      base: officialBase,
+      added: z.array(z.string()),
+      removed: z.array(z.string()),
+      timing: updateTiming
+    })
+    .optional()
+})
 export type OfficialPluginRelease = z.infer<typeof officialRelease>
 export type OfficialPluginPreview = z.infer<typeof officialPreview>
 
@@ -207,6 +231,7 @@ export const pluginRequestSchemas = {
   'plugin.rpc.call': defineRoute({
     input: z
       .object({
+        generation: z.int().positive().optional(),
         pluginId: z.string().min(1).max(128),
         path: z.array(z.string().min(1).max(128)).min(1).max(16),
         input: z.unknown(),
@@ -313,6 +338,26 @@ export const pluginRequestSchemas = {
   }),
   'plugin.official.list': defineRoute({ input: z.void(), output: z.array(officialRelease) }),
   'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),
+  'plugin.official.preview_update': defineRoute({
+    input: officialTarget.extend({ base: officialBase }),
+    output: officialPreview
+  }),
+  'plugin.official.set_access': defineRoute({
+    input: officialBase.extend({
+      pluginId: officialTarget.shape.pluginId,
+      key: z.string().min(1).max(128),
+      allowed: z.boolean()
+    }),
+    output: z.void()
+  }),
+  'plugin.official.retry_update': defineRoute({
+    input: officialTarget.extend({ base: officialBase }),
+    output: pluginDescriptorSummarySchema
+  }),
+  'plugin.official.confirm_update': defineRoute({
+    input: officialConsent.extend({ acceptAdditionalAccess: z.boolean() }),
+    output: pluginDescriptorSummarySchema
+  }),
   'plugin.official.confirm': defineRoute({ input: officialConsent, output: pluginDescriptorSummarySchema }),
   'plugin.official.cancel': defineRoute({ input: officialConsent.pick({ previewId: true }), output: z.void() }),
   'plugin.install.preview': defineRoute({
@@ -387,7 +432,7 @@ export type PluginEventSchemas = {
   'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
-  'plugin.surface.reset': { pluginId: string; generation: number }
+  'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

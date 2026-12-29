@@ -285,3 +285,56 @@ approval ID so each counts and appears once; desktop-only `'application'`-presen
 are excluded. Because `pendingInteractionCount` is optional and older hosts return JSON-RPC
 `METHOD_NOT_FOUND` for `agent.attention.list` and `agent.catalog.sync`, v1 clients and hosts
 without these methods retain existing per-session flows unchanged.
+
+## Agent details and runtime controls
+
+The Agent export defines six direct, idempotent RPCs under the existing Agent grant
+(`packages/remote-protocol/src/agent/controls.ts`): `agent.agents.get`,
+`agent.agents.updateControls`, `agent.sessions.setModel`, `agent.sessions.setEffort`,
+`agent.sessions.setConfigOption`, and `agent.sessions.prepareControls`. No new
+`connection.hello` capability flag is added; clients rely on additive response field
+presence and JSON-RPC `METHOD_NOT_FOUND` on older hosts. These methods are desired-state
+queries/mutations without `commandId` receipts so routine control changes do not consume
+the per-device command receipt budget.
+
+Catalog and session snapshots gain optional backward-compatible fields:
+- `agent.agents.list` items may include `agentType`, `presetId`, `modelDefaultKind`
+  (`explicit`, `native-default`, `unconfigured`), and `permissionMode`.
+- `agent.models.list` (`modelOptionSchema`) may include `source` (`cherry`, `local-native`),
+  `iconModelId`, `providerIconHint`, `effort` (`controlId`, `options`, `defaultValue`),
+  `serviceTier` (`default`, `options`), and `capabilities`.
+- `agent.sessions.create` accepts optional `effort: { controlId?, value, modelId? }`.
+- `sessionSchema.controls` carries the active `model`, `modelOverride`, `modelSelection`,
+  `permissionMode`, `reasoningEffort`, `serviceTier`, `localState`, `effort`, and bounded
+  `configOptions` (up to 16 options, up to 32 choices each, with `configOptionsTruncated`).
+  `agent.sessions.list` omits `controls` to stay within page budgets; `agent.sessions.get`,
+  checkpoints, and `session.updated` include `controls` compacted to at most 6 KiB UTF-8 so
+  event batches stay within 16 KiB. Control-only updates do not bump `historyRevision`.
+
+### Risk confirmation, redaction, and compatibility
+
+- **Runtime parity & validation**: `agent.sessions.prepareControls` warms ACP sessions and returns the
+  current `{ session }` immediately for built-in (`claude-code`, `pi-durable`) and non-ACP Local
+  (`claude`, `codex`, `cursor`) sessions without bumping `historyRevision`. `agent.sessions.setEffort`
+  routes built-in sessions to agent `reasoning_effort` (`controlId: 'reasoning_effort'`), connected
+  and cached ACP sessions to `setLocalThoughtLevel`, and idle non-ACP Local sessions to validated
+  session overrides. `agent.agents.updateControls` rejects `model: null` on built-in agents with
+  `CONFLICT` (built-in sessions may still pass `model: null` to `agent.sessions.setModel` to inherit
+  the agent default).
+- **Risk confirmation**: Enabling full-access permission mode (`bypassPermissions`) via
+  `agent.agents.updateControls` requires `confirmedFullAccess: true`. Applying a risky choice
+  (`requiresConfirmation: true`) or matching a boolean `confirmationValue` via
+  `agent.sessions.setConfigOption` requires `confirmedRisk: true`. Missing confirmation returns
+  `CONFLICT` with `{ confirmationRequired: true }`. Busy sessions reject control writes with
+  `CONFLICT`; async handlers recheck the Agent grant after awaits.
+- **Secret and path redaction**: `agentDetailSchema` exposes only allowlisted metadata.
+  `agentLocalRuntimeSummarySchema` carries `enabled`, `protocol`, `presetId`, `presetName`,
+  `supportsGatewayModels`, and `supportsSessionRestoreCheck`—never environment variables, CLI
+  arguments, executable overrides, account credentials, or host filesystem paths. `instructions`
+  are bounded to `AGENT_INSTRUCTIONS_MAX_BYTES` (16 KiB UTF-8, setting `instructionsTruncated`
+  when trimmed), and `mcps`, `skills`, and `knowledgeBases` each cap at 200 `{ id, name, enabled }`
+  entries.
+- **v1 backward compatibility**: All new catalog, model, and session fields are optional inside
+  `.looseObject()` schemas. Older hosts without these methods return JSON-RPC `METHOD_NOT_FOUND`
+  and omit the additive fields, while clients retain existing Agent list, model selection,
+  session creation, and event/checkpoint recovery behavior.

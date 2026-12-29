@@ -27,7 +27,6 @@ export default defineConfig({
   publicDir: false,
   envDir: false,
   define: {
-    __GITHUB_LIVE__: 'false',
     __GITHUB_LABELS__: JSON.stringify(languages)
   },
   plugins: [
