@@ -379,6 +379,19 @@ export class AgentTaskNotificationService extends BaseService {
     return earliest
   }
 
+  /** Whether this conversation still has a shell-task wake waiting to be delivered: a pending
+   *  batch, an in-flight idle continuation, or a scheduled retry. */
+  hasPendingShellWakeup(conversationId: TerminalConversationId): boolean {
+    const conversation = this.conversations.get(conversationId)
+    if (!conversation) return false
+    for (const ownerState of conversation.wakeupOwners.values()) {
+      if (ownerState.inFlight?.route === 'idle') return true
+      if (ownerState.retryBatch) return true
+      if (!ownerState.inFlight && ownerState.pending.size > 0) return true
+    }
+    return false
+  }
+
   listInFlightIdleShellClaims(conversationId: TerminalConversationId): IdleShellWakeupClaim[] {
     const conversation = this.conversations.get(conversationId)
     if (!conversation) return []

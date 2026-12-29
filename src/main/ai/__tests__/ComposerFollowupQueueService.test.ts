@@ -164,6 +164,32 @@ describe('ComposerFollowupQueueService', () => {
     expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
   })
 
+  it('yields the next turn to a pending shell-task wake and drains once the wake clears', async () => {
+    const agentTopicId = 'agent-session:agent-session-1'
+    const pending = vi.fn(() => true)
+    MockApplicationUtils.setService('AgentTaskNotificationService', { hasPendingShellWakeup: pending })
+    service.enqueue({ topicId: agentTopicId, draft, payload: payload() })
+
+    const statusKey = `topic.stream.statuses.${agentTopicId}`
+    cacheService.setShared(statusKey, {
+      status: 'done',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      lastCompletedAt: Date.now()
+    })
+    statusListeners.get(statusKey)?.(cacheService.getShared(statusKey))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(service.hasQueuedItems(agentTopicId)).toBe(true)
+
+    // The wake has been delivered/dropped: the re-check timer drains the queue.
+    pending.mockReturnValue(false)
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalled(), { timeout: 4000 })
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ topicId: agentTopicId, trigger: 'submit-message' })
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+  })
+
   it('resolves concurrent cross-window edit and remove operations in main memory', () => {
     const item = service.enqueue({ topicId, draft, payload: payload() })
 
