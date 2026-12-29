@@ -26,6 +26,19 @@ import { createUpdateTimestamps, orderKeyColumns, orderKeyIndex } from './_colum
  */
 export type StoredEndpointConfigOverride = EndpointConfigOverride & {
   adapterFamily?: string
+  /**
+   * Main-only provenance marker for a co-hosted sibling `baseUrl` (#27221),
+   * stamped when a write proves the surviving sibling explicit (typed change,
+   * creation entry, or an echo of a pin diverged from the previous primary)
+   * at the moment it leaves the sibling equal to the incoming primary —
+   * not an inherited or frozen-snapshot echo. Without it, a stored sibling
+   * that temporarily equals the primary row is indistinguishable from a
+   * historical frozen snapshot mirroring that row, and a later primary move
+   * would delete the explicit pin. Absent on legacy rows, whose intent is
+   * still inferred from
+   * divergence/mirroring against the previous primary at write time.
+   */
+  baseUrlExplicit?: boolean
 }
 
 export const userProviderTable = sqliteTable(

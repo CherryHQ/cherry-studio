@@ -1016,10 +1016,13 @@ class ProviderRegistryService {
         // states dialect deviations, not a host pin. A sibling row mirroring
         // the primary row (historical frozen snapshots froze both at the
         // seed-time catalog host) likewise inherits: equality with the
-        // primary is not divergence. Write-time projection drops that echo
-        // when the primary moves, so the sibling follows the new host.
+        // primary is not divergence — unless the row carries the explicit-pin
+        // marker, where equality is a temporary coincidence. Write-time
+        // projection drops that echo when the primary moves, so the sibling
+        // follows the new host.
         const rowBaseUrl = rowConfig?.baseUrl
         const siblingMirrorsPrimaryRow =
+          rowConfig?.baseUrlExplicit !== true &&
           primaryRowBaseUrl !== undefined &&
           rowBaseUrl !== undefined &&
           normalizePresetBaseUrlForComparison(rowBaseUrl) === normalizePresetBaseUrlForComparison(primaryRowBaseUrl)

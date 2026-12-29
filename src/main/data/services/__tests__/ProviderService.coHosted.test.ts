@@ -17,6 +17,7 @@ const PRESET_BASE = 'https://preset.example/compatible-mode/v1/'
 const PRESET_ANTHROPIC = 'https://preset.example/apps/anthropic'
 const CUSTOM_A = 'https://token-plan.example/compatible-mode/v1'
 const CUSTOM_B = 'https://token-plan-b.example/compatible-mode/v1'
+const CUSTOM_C = 'https://token-plan-c.example/compatible-mode/v1'
 const CUSTOM_R = 'https://explicit-responses.example/v1'
 
 // Minimal dashscope-shaped preset: chat + responses co-hosted, anthropic distinct.
@@ -141,7 +142,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_R } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_R }
+    })
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_R)
   })
@@ -194,7 +198,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...runtime.endpointConfigs, [RESPONSES]: { baseUrl: PRESET_BASE } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_A)
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
@@ -302,7 +309,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
@@ -320,7 +330,7 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: PRESET_BASE } }
     })
 
-    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE, baseUrlExplicit: true } })
     const reset = providerService.getByProviderId('cohost')
     expect(reset.endpointConfigs?.[CHAT]?.baseUrl).toBe(PRESET_BASE)
     expect(reset.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
@@ -329,7 +339,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...reset.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
 
@@ -341,13 +354,16 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     // must not drop the sibling-only pin either.
     providerService.update('cohost', { endpointConfigs: { ...runtime.endpointConfigs } })
 
-    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: PRESET_BASE, baseUrlExplicit: true } })
 
     providerService.update('cohost', {
       endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
 
@@ -377,7 +393,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
@@ -406,7 +425,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: CHAT
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
 
@@ -419,7 +441,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: ANTHROPIC
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { baseUrl: PRESET_BASE }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
   })
 
@@ -483,7 +508,7 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
 
     expect(rowConfigs('cohost-copy-same')).toEqual({
       [CHAT]: { baseUrl: CUSTOM_A },
-      [RESPONSES]: { baseUrl: CUSTOM_A }
+      [RESPONSES]: { baseUrl: CUSTOM_A, baseUrlExplicit: true }
     })
   })
 
@@ -549,7 +574,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: CHAT
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_A }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
   })
 
@@ -570,7 +598,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: CHAT
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_B } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_B, baseUrlExplicit: true }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
   })
 
@@ -619,7 +650,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: CHAT
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_A }
+    })
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
@@ -644,7 +678,10 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
       defaultChatEndpoint: CHAT
     })
 
-    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: CUSTOM_A } })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_A }
+    })
     expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
   })
 
@@ -665,5 +702,76 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     const next = providerService.getByProviderId('cohost')
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
     expect(next.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('preserves an explicitly saved sibling after the primary temporarily matches it', () => {
+    // Chat sits on A; the user explicitly pins Responses to B. Moving Chat
+    // onto B makes the two rows temporarily equal, which must not turn the
+    // pin into a frozen snapshot: a later Chat move (or reset) leaves
+    // Responses untouched at B.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A } })
+
+    let runtime = providerService.getByProviderId('cohost')
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [RESPONSES]: { baseUrl: CUSTOM_B } }
+    })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_A },
+      [RESPONSES]: { baseUrl: CUSTOM_B }
+    })
+
+    runtime = providerService.getByProviderId('cohost')
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_B, baseUrlExplicit: true }
+    })
+
+    runtime = providerService.getByProviderId('cohost')
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_C } }
+    })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_C },
+      [RESPONSES]: { baseUrl: CUSTOM_B }
+    })
+    const moved = providerService.getByProviderId('cohost')
+    expect(moved.endpointConfigs?.[CHAT]?.baseUrl).toBe(CUSTOM_C)
+    expect(moved.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...moved.endpointConfigs, [CHAT]: { baseUrl: PRESET_BASE } }
+    })
+    expect(rowConfigs()).toEqual({ [RESPONSES]: { baseUrl: CUSTOM_B } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('marks a legacy diverged pin explicit when the primary moves onto it', () => {
+    // Rows stored before the explicit marker existed carry no flag. While the
+    // pin still diverges from the primary row a write can prove it is not a
+    // frozen snapshot, so that write stamps it and a later primary move
+    // preserves it even though the rows then mirror each other.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: CUSTOM_B } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_B },
+      [RESPONSES]: { baseUrl: CUSTOM_B, baseUrlExplicit: true }
+    })
+
+    const moved = providerService.getByProviderId('cohost')
+    providerService.update('cohost', {
+      endpointConfigs: { ...moved.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_C } }
+    })
+    expect(rowConfigs()).toEqual({
+      [CHAT]: { baseUrl: CUSTOM_C },
+      [RESPONSES]: { baseUrl: CUSTOM_B }
+    })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
   })
 })

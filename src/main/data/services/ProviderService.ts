@@ -304,6 +304,7 @@ function projectEndpointConfigOverrides(
     const override: StoredEndpointConfigOverride = {}
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
     const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
+    const storedSiblingBaseUrlExplicit = storedConfigs?.[ep]?.baseUrlExplicit === true
     // Runtime sibling before this PATCH: a stored row value wins, else the
     // co-hosted inheritance from the previous primary's stored row, else the
     // preset. Inheritance only applies when the sibling was co-hosted with
@@ -427,6 +428,7 @@ function projectEndpointConfigOverrides(
         // exception is a within-group swap, where the sibling *was* the
         // previous primary: its row is the primary row the new primary
         // mirrored, so its unchanged echo is still a frozen snapshot.
+        !storedSiblingBaseUrlExplicit &&
         (storedSiblingMirrorsPreviousPrimary || ep === previousPrimary) &&
         !siblingChangedInPatch &&
         incomingPrimaryBaseUrl !== undefined &&
@@ -458,11 +460,36 @@ function projectEndpointConfigOverrides(
       ep !== previousPrimary &&
       previousCoHostedSiblings.has(ep) &&
       !coHostedSiblings.has(ep) &&
+      !storedSiblingBaseUrlExplicit &&
       !siblingChangedInPatch &&
       (storedSiblingMirrorsPreviousPrimary || storedSiblingBaseUrl === undefined) &&
       override.baseUrl !== undefined
     ) {
       delete override.baseUrl
+    }
+    // Record explicit ownership when this write leaves a surviving co-hosted
+    // sibling pin equal to the incoming primary. A typed change, a creation
+    // entry, an unchanged echo of a stored pin that diverged from the previous
+    // primary, and a previously marked pin carried through are all user input,
+    // not echoes; but a pin that still diverges from the primary needs no
+    // marker yet — the
+    // later write that moves the primary onto it observes the divergence and
+    // stamps it then. Without stamping at the moment the rows start mirroring
+    // each other, the pin would be misclassified as a frozen snapshot on the
+    // next primary move and deleted, silently re-hosting the sibling on the
+    // new primary. Mirroring legacy rows that merely survive because the
+    // primary did not move are deliberately left unmarked so they still drop
+    // later as frozen snapshots.
+    if (
+      override.baseUrl !== undefined &&
+      ep !== primary &&
+      (coHostedSiblings.has(ep) || previousCoHostedSiblings.has(ep)) &&
+      incomingPrimaryBaseUrl !== undefined &&
+      normalizePresetBaseUrlForComparison(override.baseUrl) ===
+        normalizePresetBaseUrlForComparison(incomingPrimaryBaseUrl) &&
+      (storedSiblingBaseUrlExplicit || siblingChangedInPatch || echoesStoredDivergedSiblingPin || isCreation)
+    ) {
+      override.baseUrlExplicit = true
     }
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
     const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)

@@ -320,7 +320,9 @@ user resets it to the current registry value.
 One exception: when a preset declares the identical `baseUrl` for the primary
 endpoint and a sibling, the sibling inherits the primary row's `baseUrl`
 unless its own row value diverges from the primary row (a sibling row mirroring
-the primary row is not divergence). Endpoints whose preset host differs from
+the primary row is not divergence, unless the stored sibling override carries
+the main-only explicit-pin marker, in which case temporary equality with the
+primary row is coincidence and the row value wins). Endpoints whose preset host differs from
 the primary's keep the plain row-over-registry resolution.
 
 The provider `name` is intentionally different: it is a user-owned, complete
