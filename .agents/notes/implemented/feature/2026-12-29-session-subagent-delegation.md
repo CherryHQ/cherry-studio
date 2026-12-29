@@ -1,19 +1,18 @@
 # Agent Note: Session-level cross-runtime subagent delegation
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-29-session-subagent-delegation.zh.md)
 
 ## Problem
 
-[Local CLI delegation](../../implemented/feature/2026-11-09-local-agent-delegation.md) intentionally limited `agent_delegate` callers to built-in Cherry runtimes, restricted targets to enabled local CLIs using their global Agent defaults, and surfaced every child tool permission directly to the human user. Users running local CLI Agents (Codex, Claude Code, Cursor, or ACP presets) cannot delegate subtasks across runtimes without editing CLI config files on disk, sessions of the same Agent cannot configure distinct subagent rosters or per-member model and reasoning-effort overrides, and multi-step delegated runs pause repeatedly for routine inspectable permissions while hiding no internal delivery envelopes across session forks.
+[Local CLI delegation](2026-11-09-local-agent-delegation.md) intentionally limited `agent_delegate` callers to built-in Cherry runtimes, restricted targets to enabled local CLIs using their global Agent defaults, and surfaced every child tool permission directly to the human user. Users running local CLI Agents (Codex, Claude Code, Cursor, or ACP presets) could not delegate subtasks across runtimes without editing CLI config files on disk, sessions of the same Agent could not configure distinct subagent rosters or per-member model and reasoning-effort overrides, and multi-step delegated runs paused repeatedly for routine inspectable permissions while hiding no internal delivery envelopes across session forks.
 
 ## Current behavior and evidence
 
-- Built-in sessions discover enabled local CLIs globally in `src/main/ai/mcp/servers/agentCollaboration.ts`; local CLI runtimes (`AcpConnection`, `LocalClaudeConnection`, `CodexSessionHost`, `CursorConnection`) mount no delegation MCP tools.
-- `agent_sessions` stores no per-session subagent roster or durable child-session flag, so child visibility would fail if inferred only from a nullable parent session reference after parent deletion.
-- Internal session deliveries in `AgentSessionMessageService` store plain `text` parts masked only by `message.delivery`, which `AgentSessionForkService` clears on fork and SQLite FTS indexes unconditionally.
-- `ToolApprovalRegistry` attributes denials only as `'user'` or system cancellation, so any parent-agent denial text routed through user-reason plumbing would trip local-LLM `localToolRefusal` clamping in `AgentSessionRuntimeService`.
+- Prior to this feature, `src/main/ai/mcp/servers/agentCollaboration.ts` exposed `agent_delegate` only inside built-in Cherry runtimes, and local CLI runtimes (`AcpConnection`, `LocalClaudeConnection`, `CodexSessionHost`, `CursorConnection`) mounted no delegation MCP tools.
+- `agent_sessions` previously lacked a per-session subagent roster and durable child-session boolean flag, and `AgentSessionMessageService` stored internal deliveries as plain `text` parts masked only by `message.delivery` (which `AgentSessionForkService` cleared on fork and SQLite FTS indexed unconditionally).
+- `ToolApprovalRegistry` previously attributed denials only as `'user'` or system cancellation, which caused parent-agent denials to trip local-LLM `localToolRefusal` clamping in `AgentSessionRuntimeService`.
 
 ## Bounded context and domain model
 
@@ -58,28 +57,26 @@ English | [中文](2026-12-29-session-subagent-delegation.zh.md)
 - Keep reverse subagent envelopes as plain `text` parts hidden only by `message.delivery`: leaks raw subagent prompts and envelopes into FTS search and into forked conversations where `delivery` metadata is cleared.
 - Route child approvals to parent arbitration for all sessions or without full diff inspection: surprises unconfigured one-off `agent_delegate` callers and risks blind parent approvals on truncated or diff-less file edits.
 
-## Proposal
+## Decision
 
-1. **Session-scoped roster, durable child provenance, and hidden delivery parts**: Add `subagent_delegation`, `is_delegated_subagent` (with partial index `WHERE is_delegated_subagent = 1`), and `delegated_by_session_id` (`ON DELETE SET NULL`) in migration `0069_agent_session_subagent_delegation.sql`; persist reverse subagent replies and approval reviews as `data-subagent-delivery` parts; scrub deleted roster members and release orphaned child `environment_id` references.
+1. **Session-scoped roster, durable child provenance, and hidden delivery parts**: Persist `subagent_delegation`, `is_delegated_subagent` (with partial index `WHERE is_delegated_subagent = 1`), and `delegated_by_session_id` (`ON DELETE SET NULL`) in migration `0069_agent_session_subagent_delegation.sql`; store reverse subagent replies and approval reviews as `data-subagent-delivery` parts; scrub deleted roster members and release orphaned child `environment_id` references.
 2. **Session-scoped local CLI MCP bridge and single-snapshot startup**: Issue loopback HTTP `cherry-subagents` leases in `LocalAgentMcpBridgeService` from a single `resolveLocalLaunch` snapshot across ACP, Claude Code, Codex, and Cursor (excluding `sessionMcp: 'unsupported'`), compose optional prompts only when mounted, and enforce unanimous ACP auto-approval plus inner-target wrapper session grant keys.
-3. **Opt-in parent-model approval arbitration and workbench UI**: Decouple `AgentSessionDeliveryService` via a delivery observer, gate parent arbitration on explicit session rosters and inspectable `<= 8,000`-char payloads with `'delegation-parent'` attribution and delivery-turn steer blocking, and ship right-pane roster configuration, inline `AgentDelegationCard` chips, and context-isolated `DelegatedSubagentChatPane`.
+3. **Opt-in parent-model approval arbitration and workbench UI**: Decouple `AgentSessionDeliveryService` via a delivery observer, gate parent arbitration on explicit session rosters and inspectable `<= 8,000`-char payloads with `'delegation-parent'` attribution and delivery-turn steer blocking, and expose right-pane roster configuration, inline `AgentDelegationCard` chips, and context-isolated `DelegatedSubagentChatPane`.
 
 ## Compatibility and migration
 
 - Migration `0069_agent_session_subagent_delegation.sql` is additive (`subagent_delegation TEXT`, `is_delegated_subagent INTEGER NOT NULL DEFAULT 0`, `delegated_by_session_id TEXT REFERENCES agent_sessions(id) ON DELETE SET NULL`, plus partial index `agent_sessions_delegated_by_idx`). Existing sessions default to `subagent_delegation = NULL` and `is_delegated_subagent = 0` with unchanged behavior.
 - Built-in sessions without a configured `subagent_delegation` roster preserve existing fallback discovery of enabled local CLIs and direct-to-user child tool approvals.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — `agent_sessions` persists normalized `subagent_delegation` rosters, enforces durable `is_delegated_subagent` exclusion across lists/counts/Fork/FTS via `data-subagent-delivery`, scrubs deleted roster members, and releases orphaned child `environment_id` references on parent deletion. (verification: unit)
-- AC2 — Configured sessions delegate across built-in and local CLI Agents with validated model/effort overrides and workspace/worktree inheritance, while `is_delegated_subagent` sessions cannot call `agent_delegate`, `session_create`, or `session_send`. (verification: unit)
-- AC3 — Interactive non-child local sessions on ACP, Claude Code, Codex, and Cursor mount a live-owner-checked `cherry-subagents` loopback MCP lease from a single launch snapshot when supported and omit subagent prompts when unmounted or `sessionMcp: 'unsupported'`. (verification: unit)
-- AC4 — ACP permission checks auto-approve only `agent_list`, `delegation_cancel`, and `delegation_respond_approval` on unanimous wrapper/title/input identity and scope generic MCP wrapper session grants to inner tool targets. (verification: unit)
-- AC5 — Roster-configured sessions arbitrate inspectable child permissions through the parent model within 45s and 5 consecutive waves without false `localToolRefusal` clamping or mid-delivery human steer collisions, escalating blind/oversized/unconfigured approvals to the user. (verification: unit)
-- AC6 — The Agent right pane and inline chat timeline support session subagent roster configuration (including disabled-member removal and Cursor session `Auto` override), delegation status cards, and context-isolated `DelegatedSubagentChatPane` inspection. (verification: renderer)
+Each active local session with configured subagents holds one loopback HTTP MCP lease for the lifetime of its runtime connection, and `without-mcp` shared ACP presets (such as OpenCode) isolate processes whenever a subagent lease is mounted. Parent-model arbitration can consume an extra parent turn when a child requests inspectable permissions, bounded by the 45-second escalation timer, immediate retraction on direct user response, and the 5-round consecutive delegation ceiling.
 
-## Risks
+## Verification
 
-- **Loopback MCP lease lifecycle and shared ACP pools:** Each active local session with configured subagents holds one loopback HTTP MCP lease, and `without-mcp` shared ACP presets (such as OpenCode) cannot share processes when a subagent lease is mounted. Mitigate by evaluating the pre-share subagent snapshot before pooling and closing leases deterministically on connection disposal.
-- **Unbounded or blind parent-model arbitration:** Parent-model arbitration could approve uninspected file mutations or loop indefinitely with a child session. Mitigate by gating arbitration on explicit session roster configuration, requiring diff/content bodies within 8,000 serialized characters, bounding consecutive delegation waves to 5, and escalating after 45 seconds or direct user interaction.
-- **ACP permission spoofing via wrappers or titles:** A non-delegation tool or generic MCP wrapper could spoof a subagent tool title or cache a broad wrapper grant. Mitigate with fail-closed unanimity checks across `name`, `title`, and `rawInput`, plus inner-target-scoped session grant keys.
+- AC1 — `pnpm test:shared src/shared/ai/__tests__/agentSubagentDelegation.test.ts` and `pnpm test:main src/main/data/services/__tests__/AgentSessionService.test.ts`: verify `subagent_delegation` normalization, `0069_agent_session_subagent_delegation.sql` partial-index schema behavior, `data-subagent-delivery` Fork/FTS/turn-count isolation, deleted-member scrubbing, and orphaned child worktree `environmentId` release.
+- AC2 — `pnpm test:main src/main/ai/agentSession/__tests__/AgentDelegationService.test.ts src/main/ai/mcp/servers/__tests__/cherryAgentDelegate.integration.test.ts`: verify configured roster resolution (local and built-in Agents), model/effort override validation, workspace and worktree inheritance, and one-hop `is_delegated_subagent` recursion blocks across `agent_delegate`, `session_create`, and `session_send`.
+- AC3 — `pnpm test:main src/main/ai/mcp/__tests__/localAgentSubagentBridge.test.ts src/main/ai/runtime/cursor/__tests__/CursorConnection.test.ts src/main/ai/runtime/claudeCode/__tests__/ClaudeConnection.test.ts` and `pnpm --filter @cherrystudio/agent-runtime-codex test`: verify session-scoped `cherry-subagents` loopback MCP lease mounting, live session-owner checks, `composeOptionalSystemPrompt`, and `sessionMcp: 'unsupported'` exclusion across ACP, Claude Code, Codex, and Cursor.
+- AC4 — `pnpm test:main src/main/ai/runtime/acp/__tests__/acpPermissionPolicy.test.ts`: verify fail-closed ACP auto-approval across `name`/`title`/`rawInput` wrappers (`call_mcp_tool`, `DeferExecuteTool`, Maki titles) and inner-target-scoped session permission grant keys.
+- AC5 — `pnpm test:main src/main/ai/agentSession/__tests__/AgentDelegationService.test.ts src/main/ai/agentSession/__tests__/AgentSessionDeliveryService.test.ts src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`: verify roster-gated parent approval arbitration, inspectable diff enforcement, 45s timeout and direct-user retraction via delivery observer, `'delegation-parent'` refusal attribution, and human-steer blocking during automatic delivery turns.
+- AC6 — `pnpm test:renderer src/renderer/hooks/agent/__tests__/useLocalAgentModelSelection.test.ts src/renderer/pages/agents/__tests__/DelegatedSubagentChatPane.test.tsx src/renderer/pages/agents/components/AgentRightPane/__tests__/SubagentDelegationSection.test.tsx src/renderer/components/chat/messages/tools/agent/__tests__/AgentDelegationCard.test.tsx`: verify subagent roster UI (including disabled member removal and Cursor session `Auto` override), inline delegation status card, and right-pane `DelegatedSubagentChatPane` isolation.

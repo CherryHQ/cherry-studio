@@ -12,6 +12,7 @@ import type {
   MessageListSelectAllPagination,
   MessageStreamingLayers
 } from '@renderer/components/chat/messages/types'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -45,6 +46,7 @@ type Props = {
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
   activeAgent?: GetAgentResponse
+  activeModelLabel?: string
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   optimisticAskUserQuestionInputsByToolCallId?: Record<string, unknown>
@@ -89,6 +91,7 @@ const AgentSessionMessages = ({
   messages,
   historyActions,
   activeAgent,
+  activeModelLabel,
   partsByMessageId,
   streamingLayers,
   optimisticAskUserQuestionInputsByToolCallId = EMPTY_OPTIMISTIC_ASK_USER_INPUTS,
@@ -248,6 +251,11 @@ const AgentSessionMessages = ({
         : undefined,
     [activity, firstMessageId, sessionId]
   )
+  const subagentBadgeIcon = useMemo(
+    () => (activeAgent ? renderAgentEntityIcon('emoji', activeAgent, null, 15) : undefined),
+    [activeAgent]
+  )
+  const resolvedActiveModelLabel = activeModelLabel ?? activeAgent?.localRuntime?.nativeModel
   const messageList = useAgentMessageListProviderValue({
     firstTurnActivity,
     topic: derivedTopic,
@@ -258,6 +266,8 @@ const AgentSessionMessages = ({
     partsByMessageId,
     streamingLayers,
     assistantProfile,
+    subagentBadgeIcon,
+    activeModelLabel: resolvedActiveModelLabel,
     assistantId: agentId,
     supportsNativeFork: !!activeAgent && activeAgent.type !== 'local',
     providerErrorSettingsPath:

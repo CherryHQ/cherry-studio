@@ -93,6 +93,7 @@ import { TerminalResourcesProvider } from '@renderer/components/terminal/Termina
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { ProjectionReaderProvider } from '@renderer/hooks/agent/ProjectionReaderProvider'
+import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentChildProjection } from '@renderer/hooks/agent/useAgentChildProjection'
 import { useAgentDesktopControls } from '@renderer/hooks/agent/useAgentDesktopControls'
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
@@ -102,11 +103,15 @@ import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
+import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
+import { useSession } from '@renderer/hooks/agent/useSession'
 import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { ToolChangesContext } from '@renderer/hooks/agent/useToolChanges'
 import { useCurrentTabId } from '@renderer/hooks/tab'
+import { useAgentSessionParts } from '@renderer/hooks/useAgentSessionParts'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
+import { useModelById } from '@renderer/hooks/useModel'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
@@ -119,14 +124,17 @@ import type { FileLocation } from '@renderer/types/fileLocation'
 import { type ComposerFileReference, SELECTION_EXCERPT_MAX_LENGTH } from '@renderer/types/selectionReference'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
+import { formatErrorMessage } from '@renderer/utils/error'
 import { getFileMetadataByPath, readTextFile } from '@renderer/utils/file'
-import { expandHomeRelativePath } from '@renderer/utils/filePath'
+import { expandHomeRelativePath, resolveWorkspaceFilePath } from '@renderer/utils/filePath'
 import { getFilePreviewExtension, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
 import { type MessagePartRows, messagePartEntries, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { openFileTarget } from '@renderer/utils/openFileTarget'
 import type { AgentSessionBackgroundTasks } from '@shared/ai/agentSessionBackgroundTasks'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { normalizeSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { isDeferredToolOutput } from '@shared/ai/transport'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CherryUIMessage } from '@shared/data/types/message'
@@ -176,6 +184,7 @@ import {
   AgentSessionDetailsSections
 } from './AgentSessionDetailsSections'
 import { AgentShellFlowView, AgentWorkflowPendingView } from './AgentShellFlowView'
+import { useSessionDelegationsIndicator } from './AgentSubagentsPane'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
   type AgentWorkbenchContextValue,
@@ -198,8 +207,10 @@ import { AgentWorkbenchToolbar } from './AgentWorkbenchToolbar'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
 import { getAutomationsIndicator } from './SessionAutomationsSection'
 import { SessionMcpActivityProvider, useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
+import { SubagentConfigDialog } from './SubagentConfigDialog'
 import { useAgentPreviewUrl } from './useAgentPreviewUrl'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
+import { useSessionDelegations } from './useSessionDelegations'
 import {
   isWorkbenchRightWidthCustomized,
   resolveWorkbenchRightWidth,
@@ -278,6 +289,9 @@ interface AgentFlowTab {
   toolCallId: string
   toolName?: string
   title: string
+  sourceSessionId?: string
+  delegationSessionId?: string
+  delegationAgentId?: string
   agentId?: string
   role?: string
   flowKind?: WorkbenchFlowTabKind
@@ -303,6 +317,8 @@ interface AgentRightPaneMeta {
   browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
+  /** Resolved local CLI model name for right-pane displays. */
+  localModelName?: string
   /** Switches the session's model, asking first when the session already has messages. */
   onModelChange?: (model: Model) => void
 }
@@ -435,6 +451,14 @@ type RequestFileSelection = (
 ) => void
 export type AgentFileNavigationRequest = (transition: () => void) => void
 
+export interface DelegatedSessionRenderProps {
+  sessionId: string
+  agentId?: string
+  active: boolean
+  previousFlowTab?: { toolCallId: string; title: string } | null
+  onGoBack?: () => void
+}
+
 interface AgentRightPaneActions {
   isAgentToolFlowActive: (toolCallId: string) => boolean
   canOpenAgentToolFlow: boolean
@@ -474,13 +498,14 @@ interface AgentRightPanelScope {
   isStreaming: boolean
   filesTitle: string
   profileTitle: string
-  flowTab: WorkbenchFlowTabMeta | null
+  flowTab: (WorkbenchFlowTabMeta & AgentFlowTab) | null
   flowTask?: AgentRunTask
   flowBackgroundTaskId?: string
   previousFlowTab: AgentFlowTab | null
   goBackFlow: () => void
   meta: AgentRightPaneMeta
   resourcePane: ResourcePaneConfig | null
+  renderDelegatedSession?: (props: DelegatedSessionRenderProps) => ReactNode
   traceTitle: string
   workbenchTitle: string
 }
@@ -494,6 +519,7 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   /** Controls effective presentation without clearing panel intent. */
   present?: boolean
   resourcePane?: ResourcePaneConfig | null
+  renderDelegatedSession?: (props: DelegatedSessionRenderProps) => ReactNode
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
@@ -917,10 +943,12 @@ function AgentRightPaneStateProvider({
   agentName,
   agentAvatar,
   model,
+  localModelName,
   onModelChange,
   conversationState = 'ready',
   present = true,
   resourcePane = null,
+  renderDelegatedSession,
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
@@ -1073,7 +1101,7 @@ function AgentRightPaneStateProvider({
     () => (flowTab ? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId) : undefined),
     [flowBackgroundTasks, flowTab]
   )
-  const flowTabMeta = useMemo<WorkbenchFlowTabMeta | null>(() => {
+  const flowTabMeta = useMemo<(WorkbenchFlowTabMeta & AgentFlowTab) | null>(() => {
     if (!flowTab) return null
     const flowKind: WorkbenchFlowTabKind =
       flowTab.flowKind ??
@@ -1082,6 +1110,7 @@ function AgentRightPaneStateProvider({
       'subagent'
     return {
       ...flowTab,
+      agentId: flowTab.delegationAgentId ?? flowTab.agentId,
       role: flowTab.role ?? flowTask?.subagentType,
       flowKind,
       status: flowTask?.status ?? (liveFlowBackgroundTask ? 'in_progress' : undefined)
@@ -1518,6 +1547,9 @@ function AgentRightPaneStateProvider({
         toolCallId: input.toolCallId,
         toolName: input.toolName,
         title: getFlowTabTitle(input),
+        ...(input.sourceSessionId ? { sourceSessionId: input.sourceSessionId } : {}),
+        ...(input.delegationSessionId ? { delegationSessionId: input.delegationSessionId } : {}),
+        ...(input.delegationAgentId ? { delegationAgentId: input.delegationAgentId } : {}),
         agentId: input.agentId ?? resolved?.agentId,
         role: input.role ?? resolved?.role,
         flowKind: input.flowKind ?? (resolved?.isShell ? 'shell' : undefined)
@@ -1599,6 +1631,7 @@ function AgentRightPaneStateProvider({
       workspaceType,
       browserEnabled,
       model,
+      localModelName,
       onModelChange
     }),
     [
@@ -1609,6 +1642,7 @@ function AgentRightPaneStateProvider({
       agentName,
       browserEnabled,
       conversationState,
+      localModelName,
       model,
       onModelChange,
       sessionId,
@@ -1639,6 +1673,7 @@ function AgentRightPaneStateProvider({
       meta,
       profileTitle: t('chat.profile_pane.title'),
       resourcePane,
+      renderDelegatedSession,
       traceTitle: t('trace.label'),
       workbenchTitle: t('agent.workbench.title')
     }),
@@ -1653,6 +1688,7 @@ function AgentRightPaneStateProvider({
       isStreaming,
       meta,
       previewFileSelection,
+      renderDelegatedSession,
       resourcePane,
       t
     ]
@@ -2295,6 +2331,7 @@ function AgentChangesRightPanel({
 
 const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   archiveSessionId,
+  sourceSessionId,
   childActive,
   hasOlder = false,
   loadOlder,
@@ -2304,6 +2341,7 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   toolCallId
 }: {
   archiveSessionId?: string
+  sourceSessionId?: string
   childActive?: boolean
   hasOlder?: boolean
   loadOlder?: () => void
@@ -2316,38 +2354,67 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   const { t } = useTranslation()
   const meta = useAgentRightPaneMeta()
   const [messageNavigation] = usePreference('chat.message.navigation_mode')
+  const ownerSessionId = sourceSessionId ?? meta.sessionId
+  const hasCustomOwnerSession = Boolean(sourceSessionId && sourceSessionId !== meta.sessionId)
+  const { session: ownerSession } = useSession(hasCustomOwnerSession ? sourceSessionId! : null)
+  const effectiveWorkspacePath = hasCustomOwnerSession
+    ? ownerSession
+      ? getSessionWorkingDirectory(ownerSession)
+      : undefined
+    : meta.workspacePath
   const childActivity = useMemo(() => {
     if (childActive === undefined) return undefined
     const store = new KeyedMessageActivityStore()
     store.update([], [], childActive ? 'streaming' : 'done')
     return store
   }, [childActive])
-  const sessionId = archiveSessionId ?? meta.sessionId
+  const sessionId = archiveSessionId ?? ownerSessionId
   const topic = useMemo<Topic>(
     () => ({
       id: sessionId ? buildAgentSessionTopicId(sessionId) : 'agent-session:tool-flow',
       type: TopicType.Session,
-      assistantId: meta.agentId,
-      name: meta.sessionName ?? meta.sessionId ?? 'agent-tool-flow',
+      assistantId: ownerSession?.agentId ?? meta.agentId,
+      name: ownerSession?.name ?? meta.sessionName ?? ownerSessionId ?? 'agent-tool-flow',
       lastActivityAt: FALLBACK_TIMESTAMP,
       createdAt: FALLBACK_TIMESTAMP,
       updatedAt: FALLBACK_TIMESTAMP,
       messages: []
     }),
-    [meta.agentId, meta.sessionId, meta.sessionName, sessionId]
+    [meta.agentId, meta.sessionName, ownerSession?.agentId, ownerSession?.name, ownerSessionId, sessionId]
   )
-  const { openAgentToolFlow } = actions
+  const { openAgentToolFlow, openArtifactFile: openRightPaneArtifactFile, previewInputFileInRightPane } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
-    [openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) =>
+      openAgentToolFlow(
+        {
+          ...input,
+          ...(sourceSessionId && !input.sourceSessionId ? { sourceSessionId } : {})
+        },
+        true
+      ),
+    [openAgentToolFlow, sourceSessionId]
   )
-  const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
+  const openOwnerArtifactFile = useCallback(
+    (path: string, location?: FileLocation) => {
+      const resolved = resolveWorkspaceFilePath(effectiveWorkspacePath, path) ?? path
+      openRightPaneArtifactFile(resolved, location)
+    },
+    [effectiveWorkspacePath, openRightPaneArtifactFile]
+  )
+  const previewOwnerInputFile = useCallback(
+    (input: MessageInputFilePreview) => {
+      const resolved = resolveWorkspaceFilePath(effectiveWorkspacePath, input.previewPath) ?? input.previewPath
+      previewInputFileInRightPane({ ...input, previewPath: resolved })
+    },
+    [effectiveWorkspacePath, previewInputFileInRightPane]
+  )
+  const streamTopicId = useAgentSessionStreamTopic(ownerSessionId)
   const target = useMemo(
     () =>
-      meta.sessionId && archiveSessionId
-        ? { kind: 'child' as const, sessionId: meta.sessionId, toolCallId }
+      ownerSessionId && archiveSessionId
+        ? { kind: 'child' as const, sessionId: ownerSessionId, toolCallId }
         : { kind: 'topic' as const, topicId: streamTopicId },
-    [archiveSessionId, meta.sessionId, streamTopicId, toolCallId]
+    [archiveSessionId, ownerSessionId, streamTopicId, toolCallId]
   )
   const providerValue = useAgentMessageListProviderValue({
     topic,
@@ -2355,20 +2422,30 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
     messages,
     partsByMessageId,
     assistantProfile: { name: title },
-    assistantId: meta.agentId,
+    assistantId: ownerSession?.agentId ?? meta.agentId,
     isLoading: false,
     hasOlder,
     loadOlder,
     openAgentToolFlow: openNestedFlow,
     isAgentToolFlowActive: actions.isAgentToolFlowActive,
-    openArtifactFile: actions.canOpenArtifactFile ? actions.openArtifactFile : undefined,
-    previewInputFile: actions.canPreviewInputFileInRightPane ? actions.previewInputFileInRightPane : undefined,
+    openArtifactFile: actions.canOpenArtifactFile
+      ? hasCustomOwnerSession
+        ? effectiveWorkspacePath
+          ? openOwnerArtifactFile
+          : undefined
+        : actions.openArtifactFile
+      : undefined,
+    previewInputFile: actions.canPreviewInputFileInRightPane
+      ? hasCustomOwnerSession
+        ? previewOwnerInputFile
+        : actions.previewInputFileInRightPane
+      : undefined,
     openBrowserUrl: actions.openBrowserUrl,
     openExternalUrl: actions.openExternalUrl,
     messageNavigation,
     // Tool output is commonly workspace-relative (`dist/report.md`). Without the
     // root, open/reveal cannot resolve it and the directory probe fails closed.
-    workspacePath: meta.workspacePath
+    workspacePath: effectiveWorkspacePath
   })
   const flowProviderValue = useMemo(
     () => ({
@@ -2422,31 +2499,79 @@ function assertNeverInspector(value: never): never {
   throw new Error(`Unhandled task inspector kind: ${JSON.stringify(value)}`)
 }
 
-function AgentFlowRightPanel({
+function DelegatedFlowRightPanel({
   active,
-  panelId,
+  tab,
+  previousTab,
+  goBackFlow,
+  renderDelegatedSession
+}: {
+  active: boolean
+  tab: AgentFlowTab
+  previousTab: AgentFlowTab | null
+  goBackFlow: () => void
+  renderDelegatedSession?: (props: DelegatedSessionRenderProps) => ReactNode
+}) {
+  const panelActions = useRightPanelActions()
+  const handleBack = useCallback(() => {
+    if (!previousTab) return
+    goBackFlow()
+    panelActions.requestOpen(getFlowTabValue(previousTab.toolCallId), { userInitiated: true })
+  }, [goBackFlow, panelActions, previousTab])
+
+  return (
+    renderDelegatedSession?.({
+      sessionId: tab.delegationSessionId!,
+      agentId: tab.delegationAgentId,
+      active,
+      previousFlowTab: previousTab,
+      onGoBack: previousTab ? handleBack : undefined
+    }) ?? null
+  )
+}
+
+function ToolFlowRightPanel({
+  active,
+  tab,
   scope,
   group
-}: RightPanelComponentProps<AgentRightPanelScope> & { group?: WorkbenchDockGroup }) {
+}: {
+  active: boolean
+  tab: AgentFlowTab & WorkbenchFlowTabMeta
+  scope: AgentRightPanelScope
+  group?: WorkbenchDockGroup
+}) {
   const meta = useAgentRightPaneMeta()
   const runtime = useAgentRightPaneRuntime()
+  const hasCustomSourceSession = Boolean(tab.sourceSessionId && tab.sourceSessionId !== meta.sessionId)
+  const effectiveSessionId = tab.sourceSessionId ?? meta.sessionId
   const { t } = useTranslation()
-  const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
-  const isShellFlow = tab?.flowKind === 'shell'
+  const isShellFlow = tab.flowKind === 'shell'
   const child = useAgentChildProjection(
-    meta.sessionId ?? '',
-    tab?.toolCallId,
-    active && !!meta.sessionId && !isShellFlow
+    effectiveSessionId ?? '',
+    tab.toolCallId,
+    active && !isShellFlow && !!effectiveSessionId
   )
+  const sourceSessionHistory = useAgentSessionParts(
+    hasCustomSourceSession && !child?.view ? (effectiveSessionId ?? '') : '',
+    {
+      enabled: active && hasCustomSourceSession && !child?.view,
+      fetchOnMount: true
+    }
+  )
+  const sourceMessages = hasCustomSourceSession ? sourceSessionHistory.messages : runtime.messages
+  const sourceBaselineParts = hasCustomSourceSession
+    ? sourceSessionHistory.persistedPartsByMessageId
+    : runtime.partsByMessageId
   const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
   const flowParts = useAgentToolParts(
-    active && !child?.view ? meta.sessionId : undefined,
-    runtime.partsByMessageId,
+    active && !child?.view ? effectiveSessionId : undefined,
+    sourceBaselineParts,
     isAgentFlowPart
   )
   const deferredToolResult = useMemo(
-    () => findDeferredToolResult(flowParts, tab?.toolCallId),
-    [flowParts, tab?.toolCallId]
+    () => findDeferredToolResult(flowParts, tab.toolCallId),
+    [flowParts, tab.toolCallId]
   )
   const { output: selectedToolOutput } = useToolResult(active ? deferredToolResult : undefined, 'preview')
   const retainedFlowRef = useRef<FlowView | null>(null)
@@ -2479,11 +2604,11 @@ function AgentFlowRightPanel({
             }
           : !active && retainedFlowRef.current
             ? retainedFlowRef.current
-            : buildAgentToolFlowProjection(runtime.messages, flowParts, tab?.toolCallId, selectedToolOutput),
+            : buildAgentToolFlowProjection(sourceMessages, flowParts, tab?.toolCallId, selectedToolOutput),
     [
       active,
       isShellFlow,
-      runtime.messages,
+      sourceMessages,
       flowParts,
       selectedToolOutput,
       tab?.toolCallId,
@@ -2498,7 +2623,7 @@ function AgentFlowRightPanel({
     }
   }, [active, flow, inspector])
 
-  if (!tab || !inspector) return null
+  if (!inspector) return null
 
   const taskPath = [tab.title]
   const visited = new Set([tab.toolCallId])
@@ -2560,6 +2685,7 @@ function AgentFlowRightPanel({
       <div className="min-h-0 flex-1">
         <AgentToolFlowMessageList
           archiveSessionId={child?.view?.sessionId}
+          sourceSessionId={tab.sourceSessionId}
           childActive={child?.view?.active}
           hasOlder={child?.hasOlder}
           loadOlder={child?.loadOlder}
@@ -2613,6 +2739,28 @@ function AgentFlowRightPanel({
       {body}
     </div>
   )
+}
+
+function AgentFlowRightPanel({
+  active,
+  panelId,
+  scope,
+  group
+}: RightPanelComponentProps<AgentRightPanelScope> & { group?: WorkbenchDockGroup }) {
+  const tab = scope.flowTab && getFlowTabValue(scope.flowTab.toolCallId) === panelId ? scope.flowTab : null
+  if (!tab) return null
+  if (tab.delegationSessionId) {
+    return (
+      <DelegatedFlowRightPanel
+        active={active}
+        tab={tab}
+        previousTab={scope.previousFlowTab}
+        goBackFlow={scope.goBackFlow}
+        renderDelegatedSession={scope.renderDelegatedSession}
+      />
+    )
+  }
+  return <ToolFlowRightPanel active={active} tab={tab} scope={scope} group={group} />
 }
 
 function AgentFlowContextUsage({
@@ -2879,6 +3027,7 @@ const DesktopControlsContext = createContext<{
   pending: DesktopControls['pending']
   stopApp: DesktopControls['stopApp']
 } | null>(null)
+const SubagentConfigContext = createContext<(() => void) | null>(null)
 
 function AgentSessionPluginBridge({ scope, children }: { scope: AgentSessionScope | null; children: ReactNode }) {
   const panelActions = useRightPanelActions()
@@ -2922,6 +3071,8 @@ function AgentDetailsScope({
   const meta = useAgentRightPaneMeta()
   const panel = useRightPanelState()
   const desktopControls = useAgentDesktopControls()
+  const [subagentConfigOpen, setSubagentConfigOpen] = useState(false)
+  const openSubagentConfig = useCallback(() => setSubagentConfigOpen(true), [])
   const ownerKey = meta.sessionId && meta.agentId ? `agent:${meta.sessionId}:${meta.agentId}` : undefined
   const rows =
     desktopControls.controls?.filter(
@@ -2953,24 +3104,34 @@ function AgentDetailsScope({
         pending: desktopControls.pending,
         stopApp: desktopControls.stopApp
       }}>
-      <SessionMcpActivityProvider sessionId={meta.sessionId} agentId={meta.agentId}>
-        <AgentSessionDetailsProvider
-          sessionId={meta.sessionId}
-          available={detailsAvailable}
-          showProjectGuide={showProject && Boolean(meta.workspaceName)}
-          indicator={automationsIndicator}>
-          <AgentRunTaskStopsProvider>
-            <AgentSessionPluginBridge scope={pluginSessionScope}>
-              <ProfileDetailsExclusivity />
-              <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
-              {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
-              )}
-              {children}
-            </AgentSessionPluginBridge>
-          </AgentRunTaskStopsProvider>
-        </AgentSessionDetailsProvider>
-      </SessionMcpActivityProvider>
+      <SubagentConfigContext value={openSubagentConfig}>
+        <SessionMcpActivityProvider sessionId={meta.sessionId} agentId={meta.agentId}>
+          <AgentSessionDetailsProvider
+            sessionId={meta.sessionId}
+            available={detailsAvailable}
+            showProjectGuide={showProject && Boolean(meta.workspaceName)}
+            indicator={automationsIndicator}>
+            <AgentRunTaskStopsProvider>
+              <AgentSessionPluginBridge scope={pluginSessionScope}>
+                <ProfileDetailsExclusivity />
+                <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
+                {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
+                  <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+                )}
+                {children}
+                {subagentConfigOpen && meta.sessionId && meta.agentId ? (
+                  <SubagentConfigDialog
+                    open={subagentConfigOpen}
+                    onOpenChange={setSubagentConfigOpen}
+                    sessionId={meta.sessionId}
+                    agentId={meta.agentId}
+                  />
+                ) : null}
+              </AgentSessionPluginBridge>
+            </AgentRunTaskStopsProvider>
+          </AgentSessionDetailsProvider>
+        </SessionMcpActivityProvider>
+      </SubagentConfigContext>
     </DesktopControlsContext>
   )
 }
@@ -3033,9 +3194,33 @@ function AgentDetailsContent() {
   const cost = useAgentSessionCost(sessionId)
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
+  const openSubagentConfig = use(SubagentConfigContext)
+  const { session } = useSession(sessionId ?? null)
+  const { agent: activeAgent } = useAgent(meta.agentId ?? null)
+  const localView = useLocalAgentSessionInfo(sessionId ?? '', Boolean(sessionId && activeAgent?.type === 'local'))
+  const liveActiveModel = localView?.info?.activeModel
+  const liveLocalModelName =
+    (liveActiveModel && localView?.info?.models?.find((option) => option.id === liveActiveModel.id)?.name) ||
+    liveActiveModel?.name ||
+    liveActiveModel?.id
+  const gatewayModelId =
+    activeAgent?.localRuntime?.sourceModelViaGateway && activeAgent.localRuntime.sourceModelId
+      ? activeAgent.localRuntime.sourceModelId
+      : null
+  const { model: gatewayModel } = useModelById(gatewayModelId)
+  const activeModelLabel =
+    meta.model?.name ??
+    gatewayModel?.name ??
+    meta.localModelName ??
+    liveLocalModelName ??
+    activeAgent?.localRuntime?.nativeModel
+  const contextWindow = usage?.contextWindow ?? meta.model?.contextWindow ?? null
+  const configuredSubagentCount =
+    normalizeSubagentDelegation(session?.subagentDelegation ?? undefined, meta.agentId)?.members.length ?? 0
   const mcpActivity = useOptionalSessionMcpActivity()
   const taskConversations = useTaskConversations(!!sessionId)
   const scheduledTasks = (sessionId ? taskConversations.get(sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
+  const { delegations, mutate: mutateDelegations } = useSessionDelegations(sessionId)
   const refreshMissingUsage = useEffectEvent(async (sessionId: string) => {
     if (percentage !== null || compaction.status === 'compacting') return
     try {
@@ -3082,6 +3267,43 @@ function AgentDetailsContent() {
         }
         status={status}
         sessionId={meta.sessionId}
+        activeAgent={activeAgent}
+        activeModelLabel={activeModelLabel}
+        contextWindow={contextWindow}
+        delegations={delegations}
+        configuredSubagentCount={configuredSubagentCount}
+        onConfigureSubagents={
+          meta.sessionId && meta.agentId && openSubagentConfig
+            ? () => {
+                details.dismissPopup()
+                openSubagentConfig()
+              }
+            : undefined
+        }
+        onOpenDelegation={
+          actions.canOpenAgentToolFlow
+            ? (item) => {
+                actions.openAgentToolFlow({
+                  toolCallId: `delegation:${item.requestId}`,
+                  title: item.sessionName || item.agentName,
+                  delegationSessionId: item.targetSessionId,
+                  delegationAgentId: item.agentId
+                })
+                details.dismissPopup()
+              }
+            : undefined
+        }
+        onCancelDelegation={async (item) => {
+          try {
+            await ipcApi.request('ai.agent.delegation.cancel', {
+              originSessionId: item.originSessionId,
+              requestId: item.requestId
+            })
+            await mutateDelegations()
+          } catch (error) {
+            toast.error(formatErrorMessage(error))
+          }
+        }}
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         environmentName={meta.environment ? formatWorkspaceEnvironmentName(meta.environment.name) : undefined}
@@ -3398,13 +3620,15 @@ const AgentRightPaneShortcuts = memo(function AgentRightPaneShortcuts({
 }: {
   browserEnabled?: boolean
 }) {
+  const meta = useAgentRightPaneMeta()
+  const detailsIndicator = useSessionDelegationsIndicator(meta.sessionId, meta.agentId)
   const { setShortcutsBrowserEnabled } = useAgentWorkbench()
   useLayoutEffect(() => {
     setShortcutsBrowserEnabled(browserEnabled)
     return () => setShortcutsBrowserEnabled(undefined)
   }, [browserEnabled, setShortcutsBrowserEnabled])
 
-  return <AgentWorkbenchToolbar detailsContent={<AgentDetailsContent />} />
+  return <AgentWorkbenchToolbar detailsContent={<AgentDetailsContent />} detailsIndicator={detailsIndicator} />
 })
 
 export const AgentRightPane = {

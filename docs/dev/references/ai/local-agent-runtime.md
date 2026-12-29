@@ -40,6 +40,7 @@ sources:
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
+  - src/main/ai/mcp/localAgentSubagentBridge.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
@@ -148,6 +149,15 @@ while retaining CLI installations and per-Agent skill choices.
   automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
   preset declares this capability in `processSharing`. Unmarked presets, Claude
   Code and native Pi RPC stay isolated.
+  Interactive local sessions with a non-empty `subagent_delegation` roster mount a
+  session-scoped loopback `cherry-subagents` MCP lease (`agent_list`, `agent_delegate`,
+  `delegation_cancel`, `delegation_respond_approval`) through `LocalAgentMcpBridgeService`
+  without modifying CLI configuration files on disk. `agent_list`, `delegation_cancel`, and
+  `delegation_respond_approval` auto-approve when their verified MCP identity matches, while
+  `agent_delegate` follows normal permission policy and Plan mode blocks new delegations and
+  approval arbitration. Presets declaring `sessionMcp: 'unsupported'` (such as OpenClaw and
+  Pi ACP) and delegated child sessions (`is_delegated_subagent`) never mount the subagent
+  bridge or receive roster prompt instructions.
   Native session IDs route events and approvals. Compatible shared ACP transports
   retain a short idle linger window (120 seconds) after the last chat closes so
   subsequent chats reuse the warm process; settings changes and shutdown retire

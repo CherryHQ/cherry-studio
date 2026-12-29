@@ -134,7 +134,7 @@ export function AgentSessionDetailsToggle({
         // Track the trigger per frame while open so pane-width animations do not hit Floating UI's 1s IO throttle.
         updatePositionStrategy="always"
         aria-label={label}
-        className="w-70 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
+        className="w-80 max-w-[calc(100vw_-_24px)] overflow-hidden p-0"
         onCloseAutoFocus={(event) => {
           if (state.suppressCloseFocusRef.current || !state.available || !state.triggerRef.current?.isConnected)
             event.preventDefault()

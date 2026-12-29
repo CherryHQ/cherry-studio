@@ -146,6 +146,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     case 'diagnostic-report-card':
     case 'resource-identity-card':
     case 'scheduled-task-card':
+    case 'agent-delegation-card':
       return <InlineCardWithPreview view={view} />
 
     case 'channel-auth-qr':

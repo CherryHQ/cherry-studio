@@ -9,7 +9,8 @@ version: 1.0.0
 Covers `agent_list`, `session_read`, `mcp__workspace__session_list`, `mcp__workspace__session_search`,
 `mcp__workspace__session_create`, `mcp__workspace__session_send`,
 `mcp__workspace__session_deliveries`, `mcp__workspace__agent_delegate`,
-`mcp__workspace__delegation_cancel`, and `mcp__workspace__session_rename` —
+`mcp__workspace__delegation_cancel`, `mcp__workspace__delegation_respond_approval`, and
+`mcp__workspace__session_rename` —
 finding prior Agent work, renaming Sessions, and coordinating a bounded task with
 another Session.
 
@@ -52,11 +53,15 @@ card updates its state, shows target permissions/questions and opens the target 
 Approving delegation does not approve target tools. Do not bypass declined permissions
 with shell commands. Wait for the asynchronous completion result instead of polling.
 
-Use `delegation_cancel` with `request_id` to cancel owned work. Stopping the parent reply
+Use `delegation_cancel` with `request_id` to cancel owned work. When a session has
+configured subagents and a delegated subagent pauses for an inspectable tool permission,
+use `delegation_respond_approval` with `request_id`, `approval_id`, and `decision`
+(`"approve"`, `"deny"`, or `"ask_user"` to escalate to the user). Stopping the parent reply
 or changing views leaves the delegated task running. Deleting the origin or disabling
 the target cancels outstanding work. Tasks have a ten-minute deadline; interruptions
-retain partial output and are not automatically replayed after restart. Local targets
-cannot initiate another delegation through Cherry tools.
+retain partial output and are not automatically replayed after restart. Delegated subagent
+sessions are strictly one-hop and cannot initiate further delegations, `session_create`, or
+`session_send`.
 
 ## Choose create vs. send
 

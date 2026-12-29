@@ -12,6 +12,7 @@ import {
   Monitor,
   Package,
   Plug,
+  Settings2,
   Terminal,
   TriangleAlert,
   Workflow,
@@ -21,6 +22,7 @@ import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -34,6 +36,8 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import type { AgentDelegationListItem } from '@shared/ai/agentSessionDelivery'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
@@ -48,6 +52,12 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import {
+  AgentSubagentsList,
+  formatCompactTokenCount,
+  SubagentContextRing,
+  SubagentModelPill
+} from './AgentSubagentsPane'
 import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
@@ -70,6 +80,184 @@ function isLocalWorkflowRunTask(task: AgentRunTask): boolean {
   return task.taskType === 'local_workflow'
 }
 
+function SubagentRunTaskList({
+  tasks,
+  sessionId,
+  activeAgent,
+  activeModelLabel,
+  contextWindow,
+  onOpenFlow
+}: {
+  tasks: AgentRunTask[]
+  sessionId?: string
+  activeAgent?: AgentEntity | null
+  activeModelLabel?: string
+  contextWindow?: number | null
+  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+}) {
+  return (
+    <div className="space-y-0.5">
+      {tasks.map((task) => {
+        const toolCallId = onOpenFlow && isSubagentRunTask(task) ? task.toolUseId : undefined
+        const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
+        const tooltipText = [primaryLabel, task.summary && task.summary !== primaryLabel ? task.summary : undefined]
+          .filter(Boolean)
+          .join('\n')
+        const pillLabel =
+          activeModelLabel ??
+          (task.subagentType &&
+          task.subagentType !== 'subagent' &&
+          task.subagentType !== 'local_agent' &&
+          task.subagentType !== 'self'
+            ? task.subagentType
+            : undefined)
+        const totalTokens = task.usage?.totalTokens
+        const usagePercentage =
+          typeof totalTokens === 'number' && typeof contextWindow === 'number' && contextWindow > 0
+            ? Math.min(100, Math.max(0, (totalTokens / contextWindow) * 100))
+            : null
+        const rowContent = (
+          <>
+            <TaskStatusIcon status={task.status} subtleCompleted />
+            {activeAgent ? (
+              <span className="flex shrink-0 items-center" data-testid="subagent-agent-logo" aria-hidden="true">
+                {renderAgentEntityIcon('emoji', activeAgent, null, 15)}
+              </span>
+            ) : null}
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground">
+              <StreamText
+                live={task.status === 'in_progress' && !!task.activeText}
+                source={primaryLabel}
+                settings={sourceCode}
+              />
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {usagePercentage !== null ? (
+                <SubagentContextRing percentage={usagePercentage} title={formatRunTaskUsage(task.usage)} />
+              ) : typeof totalTokens === 'number' ? (
+                <span
+                  className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground"
+                  title={formatRunTaskUsage(task.usage)}>
+                  {formatCompactTokenCount(totalTokens)}
+                </span>
+              ) : null}
+              {pillLabel ? (
+                <SubagentModelPill label={pillLabel} title={formatRunTaskUsage(task.usage) ?? pillLabel} />
+              ) : null}
+            </span>
+          </>
+        )
+
+        return (
+          <div
+            key={task.id}
+            className="group flex min-h-8 items-center gap-1 rounded-lg px-1 py-0.5 transition-colors hover:bg-accent/70">
+            <Tooltip asChild delay={400} content={tooltipText || undefined}>
+              {toolCallId ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenFlow?.({
+                      toolCallId,
+                      title: task.title,
+                      flowKind: 'subagent',
+                      ...(task.subagentType ? { role: task.subagentType } : {})
+                    })
+                  }
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1 text-left">
+                  {rowContent}
+                </button>
+              ) : (
+                <div tabIndex={0} className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-1">
+                  {rowContent}
+                </div>
+              )}
+            </Tooltip>
+            {task.status === 'in_progress' && task.canStop !== false && (
+              <RunTaskStopButton
+                sessionId={sessionId}
+                taskId={task.id}
+                className="mt-0 size-6 opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              />
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function SubagentTasksContent({
+  tasks,
+  sessionId,
+  activeAgent,
+  activeModelLabel,
+  contextWindow,
+  onOpenFlow
+}: {
+  tasks: AgentRunTask[]
+  sessionId?: string
+  activeAgent?: AgentEntity | null
+  activeModelLabel?: string
+  contextWindow?: number | null
+  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
+}) {
+  const { t } = useTranslation()
+  const [showFinished, setShowFinished] = useState(false)
+  const [showAllFinished, setShowAllFinished] = useState(false)
+  const current = tasks
+    .filter((task) => task.status !== 'completed' && task.status !== 'stopped')
+    .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
+  const finished = tasks
+    .filter((task) => task.status === 'completed' || task.status === 'stopped')
+    .toSorted((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status])
+  const renderTasks = (items: AgentRunTask[]) => (
+    <SubagentRunTaskList
+      tasks={items}
+      sessionId={sessionId}
+      activeAgent={activeAgent}
+      activeModelLabel={activeModelLabel}
+      contextWindow={contextWindow}
+      onOpenFlow={onOpenFlow}
+    />
+  )
+
+  if (current.length === 0) {
+    const visibleFinished = showAllFinished ? finished : finished.slice(0, PREVIEW_ROW_LIMIT)
+    return (
+      <>
+        {renderTasks(visibleFinished)}
+        {finished.length > PREVIEW_ROW_LIMIT && (
+          <ShowAllToggle
+            expanded={showAllFinished}
+            total={finished.length}
+            onToggle={() => setShowAllFinished((prev) => !prev)}
+          />
+        )}
+      </>
+    )
+  }
+
+  return (
+    <>
+      {renderTasks(current)}
+      {finished.length > 0 && (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            aria-expanded={showFinished}
+            onClick={() => setShowFinished((prev) => !prev)}
+            className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-hidden">
+            <span>{t('agent.right_pane.info.finished_tasks')}</span>
+            <span className="tabular-nums">{finished.length}</span>
+          </button>
+          {showFinished && <div className="mt-1">{renderTasks(finished)}</div>}
+        </div>
+      )}
+    </>
+  )
+}
+
 function normalizeSingleLineCommand(text: string): string {
   return text.replace(/\s+/gu, ' ').trim()
 }
@@ -87,33 +275,25 @@ function getPreviewPlanTasks(tasks: AgentStatusTask[], limit: number): AgentStat
 function RunTaskList({
   tasks,
   sessionId,
-  variant = 'default',
-  onOpenFlow
+  variant = 'default'
 }: {
   tasks: AgentRunTask[]
   sessionId?: string
   variant?: 'default' | 'shell'
-  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
 }) {
+  const shell = variant === 'shell'
   return (
     <div className="space-y-0.5">
       {tasks.map((task) => {
-        const subagent = isSubagentRunTask(task)
-        const shell = variant === 'shell'
-        const compactRow = subagent || shell
-        const toolCallId = onOpenFlow && subagent ? task.toolUseId : undefined
         const primaryLabel = task.status === 'in_progress' && task.activeText ? task.activeText : task.title
         const displayLabel = shell ? normalizeSingleLineCommand(primaryLabel) : primaryLabel
-        const subtitle = [
-          task.subagentType ?? task.workflowName ?? (compactRow ? undefined : task.taskType),
-          formatRunTaskUsage(task.usage)
-        ]
+        const subtitle = [task.workflowName ?? (shell ? undefined : task.taskType), formatRunTaskUsage(task.usage)]
           .filter(Boolean)
           .join(' · ')
         const summary = task.summary !== primaryLabel ? task.summary : undefined
-        const details = compactRow ? (
+        const details = shell ? (
           <div className="max-w-64 space-y-1 wrap-break-word">
-            <div className={cn(shell && 'line-clamp-6 font-mono text-[11px] whitespace-pre-wrap')}>{primaryLabel}</div>
+            <div className="line-clamp-6 font-mono text-[11px] whitespace-pre-wrap">{primaryLabel}</div>
             {summary && <div>{summary}</div>}
             {subtitle && <div>{subtitle}</div>}
           </div>
@@ -123,12 +303,11 @@ function RunTaskList({
             <TaskStatusIcon compact status={task.status} />
             <div className="min-w-0 flex-1">
               <div
-                title={compactRow ? undefined : primaryLabel}
+                title={shell ? undefined : primaryLabel}
                 className={cn(
                   'text-xs leading-5',
                   task.status === 'error' && 'text-error',
-                  shell && 'font-mono',
-                  compactRow ? 'truncate' : 'line-clamp-2 wrap-break-word'
+                  shell ? 'truncate font-mono' : 'line-clamp-2 wrap-break-word'
                 )}>
                 <StreamText
                   live={task.status === 'in_progress' && !!task.activeText}
@@ -136,12 +315,12 @@ function RunTaskList({
                   settings={sourceCode}
                 />
               </div>
-              {!compactRow && summary && (
+              {!shell && summary && (
                 <div className="mt-0.5 line-clamp-2 text-xs leading-4 wrap-break-word text-muted-foreground">
                   {summary}
                 </div>
               )}
-              {!compactRow && subtitle && (
+              {!shell && subtitle && (
                 <div className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground">{subtitle}</div>
               )}
             </div>
@@ -151,28 +330,11 @@ function RunTaskList({
         return (
           <div key={task.id} className="flex items-start gap-1.5 rounded-md py-0.5">
             <Tooltip asChild content={details}>
-              {toolCallId ? (
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="-m-1 flex h-auto min-w-0 flex-1 items-start justify-start gap-1.5 rounded-md p-1 text-left font-normal whitespace-normal text-inherit transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                  onClick={() =>
-                    onOpenFlow?.({
-                      toolCallId,
-                      title: task.title,
-                      flowKind: 'subagent',
-                      ...(task.subagentType ? { role: task.subagentType } : {})
-                    })
-                  }>
-                  {content}
-                </Button>
-              ) : (
-                <div
-                  tabIndex={compactRow ? 0 : undefined}
-                  className="flex min-w-0 flex-1 items-start gap-1.5 rounded-sm focus-visible:outline-ring">
-                  {content}
-                </div>
-              )}
+              <div
+                tabIndex={shell ? 0 : undefined}
+                className="flex min-w-0 flex-1 items-start gap-1.5 rounded-sm focus-visible:outline-ring">
+                {content}
+              </div>
             </Tooltip>
             {task.status === 'in_progress' && task.canStop !== false && (
               <RunTaskStopButton sessionId={sessionId} taskId={task.id} />
@@ -239,12 +401,14 @@ function formatRunTaskUsage(
 
 export function TaskStatusIcon({
   status,
+  subtleCompleted = false,
   compact,
   dense
 }: {
   compact?: boolean
   dense?: boolean
   status: AgentStatusTask['status'] | AgentRunTask['status']
+  subtleCompleted?: boolean
 }) {
   const { t } = useTranslation()
   const label = {
@@ -280,10 +444,10 @@ export function TaskStatusIcon({
       aria-label={label}
       className={cn(
         'flex shrink-0 items-center justify-center',
-        dense ? 'size-4' : 'size-5',
+        dense || subtleCompleted ? 'size-4' : 'size-5',
         compact && !dense && 'w-3.5',
         {
-          completed: 'text-success',
+          completed: subtleCompleted ? 'text-muted-foreground' : 'text-success',
           in_progress: 'text-info',
           error: 'text-error',
           pending: 'text-muted-foreground',
@@ -461,7 +625,15 @@ export function AgentSessionDetailsSections({
   onDismissMcpTask,
   onPauseMcpWatch,
   onResumeMcpWatch,
-  onDeleteMcpWatch
+  onDeleteMcpWatch,
+  delegations = [],
+  activeAgent,
+  activeModelLabel,
+  contextWindow,
+  configuredSubagentCount = 0,
+  onConfigureSubagents,
+  onOpenDelegation,
+  onCancelDelegation
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
@@ -490,6 +662,14 @@ export function AgentSessionDetailsSections({
   subscription?: ReactNode
   onOpenFlow?: (input: AgentToolFlowOpenInput) => void
   onOpenArtifact?: (path: string) => void
+  delegations?: readonly AgentDelegationListItem[]
+  activeAgent?: AgentEntity | null
+  activeModelLabel?: string
+  contextWindow?: number | null
+  configuredSubagentCount?: number
+  onConfigureSubagents?: () => void
+  onOpenDelegation?: (item: AgentDelegationListItem) => void
+  onCancelDelegation?: (item: AgentDelegationListItem) => Promise<void> | void
 }) {
   const { t } = useTranslation()
   const workflows = status.runTasks.filter(isLocalWorkflowRunTask)
@@ -654,16 +834,84 @@ export function AgentSessionDetailsSections({
         </OverviewSection>
       ) : null,
     plan: status.tasks.length > 0 && <PlanProgressSection status={status} />,
-    subagents: (
-      <RunSection
-        id="subagents"
-        icon={labels.subagents.icon}
-        title={t('agent.right_pane.info.subagents')}
-        tasks={subagents}
-        sessionId={sessionId}
-        onOpenFlow={onOpenFlow}
-      />
-    ),
+    subagents:
+      delegations.length > 0 || subagents.length > 0 || onConfigureSubagents ? (
+        <OverviewSection
+          id="subagents"
+          icon={labels.subagents.icon}
+          autoExpand={
+            delegations.some((d) => !d.terminal) ||
+            subagents.some((task) => task.status === 'in_progress' || task.status === 'pending')
+          }
+          warning={
+            delegations.some(
+              (d) =>
+                (!d.terminal && d.approvals.length > 0) ||
+                (d.delivery.error?.code !== 'CANCELLED' &&
+                  d.delivery.outcome !== 'interrupted' &&
+                  (d.delivery.outcome === 'failed' || d.delivery.status === 'failed'))
+            ) || subagents.some((task) => task.status === 'error' || task.status === 'pending')
+          }
+          title={t('agent.right_pane.info.subagents')}
+          count={delegations.length + subagents.length > 0 ? delegations.length + subagents.length : undefined}
+          badge={(() => {
+            const awaitingUser =
+              delegations.filter((d) => !d.terminal && d.approvals.length > 0).length +
+              subagents.filter((task) => task.status === 'pending').length
+            const reviewing = delegations.filter((d) => !d.terminal && (d.reviewingApprovals?.length ?? 0) > 0).length
+            const running =
+              delegations.filter((d) => !d.terminal).length +
+              subagents.filter((task) => task.status === 'in_progress').length
+            if (awaitingUser > 0) return `${awaitingUser} ${t('chat.message.flow.status.awaiting_input')}`
+            if (reviewing > 0) return `${reviewing} ${t('agent.delegation.reviewing_permission')}`
+            if (running > 0) return `${running} ${t('message.tools.status.running')}`
+            if (delegations.length + subagents.length > 0) return undefined
+            return configuredSubagentCount > 0
+              ? t('agent.right_pane.subagents.configured_count', { count: configuredSubagentCount })
+              : t('agent.right_pane.subagents.unconfigured')
+          })()}
+          action={
+            onConfigureSubagents ? (
+              <Tooltip content={t('agent.right_pane.subagents.configure')}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  data-testid="details-configure-subagents"
+                  aria-label={t('agent.right_pane.subagents.configure')}
+                  onClick={onConfigureSubagents}
+                  className="size-6 shrink-0 text-muted-foreground hover:text-foreground">
+                  <Settings2 className="size-3.5" />
+                </Button>
+              </Tooltip>
+            ) : undefined
+          }>
+          {delegations.length > 0 ? (
+            <AgentSubagentsList delegations={delegations} onSelect={onOpenDelegation} onCancel={onCancelDelegation} />
+          ) : null}
+          {subagents.length > 0 ? (
+            <SubagentTasksContent
+              tasks={subagents}
+              sessionId={sessionId}
+              activeAgent={activeAgent}
+              activeModelLabel={activeModelLabel}
+              contextWindow={contextWindow}
+              onOpenFlow={onOpenFlow}
+            />
+          ) : null}
+          {delegations.length === 0 && subagents.length === 0 && onConfigureSubagents ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onConfigureSubagents}
+              className="h-7 w-full justify-center gap-1.5 text-xs">
+              <Settings2 className="size-3.5" />
+              {t('agent.right_pane.subagents.configure')}
+            </Button>
+          ) : null}
+        </OverviewSection>
+      ) : null,
     workflows: (
       <RunSection
         id="workflows"
@@ -791,8 +1039,7 @@ function RunSection({
   title,
   tasks,
   sessionId,
-  variant = 'default',
-  onOpenFlow
+  variant = 'default'
 }: {
   id: string
   icon: ReactNode
@@ -800,7 +1047,6 @@ function RunSection({
   tasks: AgentRunTask[]
   sessionId?: string
   variant?: 'default' | 'shell'
-  onOpenFlow?: (input: AgentToolFlowOpenInput) => void
 }) {
   const { t } = useTranslation()
   const [showFinished, setShowFinished] = useState(false)
@@ -826,7 +1072,7 @@ function RunSection({
     id === 'workflows' ? (
       <WorkflowRunTaskList tasks={items} sessionId={sessionId} />
     ) : (
-      <RunTaskList tasks={items} sessionId={sessionId} variant={variant} onOpenFlow={onOpenFlow} />
+      <RunTaskList tasks={items} sessionId={sessionId} variant={variant} />
     )
 
   const visibleFinished = showAllFinished ? orderedFinished : orderedFinished.slice(0, PREVIEW_ROW_LIMIT)

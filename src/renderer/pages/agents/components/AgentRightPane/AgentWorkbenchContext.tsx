@@ -155,6 +155,7 @@ export interface WorkbenchFlowTabMeta {
   readonly toolCallId: string
   readonly title: string
   readonly agentId?: string
+  readonly delegationAgentId?: string
   readonly role?: string
   readonly flowKind: WorkbenchFlowTabKind
   readonly status?: AgentRunTask['status']
@@ -190,6 +191,7 @@ export type WorkbenchOpenTab =
       readonly toolCallId: string
       readonly label: string
       readonly agentId?: string
+      readonly delegationAgentId?: string
       readonly role?: string
       readonly flowKind: WorkbenchFlowTabKind
       readonly status?: AgentRunTask['status']
@@ -985,6 +987,7 @@ export function AgentWorkbenchProvider({
         toolCallId: flowTab.toolCallId,
         label: flowTab.title,
         agentId: flowTab.agentId,
+        delegationAgentId: flowTab.delegationAgentId,
         role: flowTab.role,
         flowKind: flowTab.flowKind,
         status: flowTab.status

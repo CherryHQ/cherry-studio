@@ -35,6 +35,9 @@ export interface AgentToolFlowOpenInput {
   toolCallId: string
   toolName?: string
   title?: string
+  sourceSessionId?: string
+  delegationSessionId?: string
+  delegationAgentId?: string
   agentId?: string
   role?: string
   flowKind?: AgentTaskFlowKind
