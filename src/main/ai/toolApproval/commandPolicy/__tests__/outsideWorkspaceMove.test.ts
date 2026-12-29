@@ -206,6 +206,8 @@ describe('outside-workspace-move', () => {
         'git mv -n --no-dry-run ../Downloads/a.txt sub/',
         'git mv -n $OPTIONS ../Downloads/a.txt sub/',
         'git mv ../Downloads/a.txt -- -n',
+        'git mv -fv ../Downloads/a.txt sub/',
+        'git mv -n --no-d ../Downloads/a.txt sub/',
         'git -C mv -C -n mv ../Downloads/a.txt sub',
         'ls | xargs git mv -n ../Downloads/a.txt',
         'rsync -a --remove-source-files ../Downloads/ sub/'
@@ -337,6 +339,9 @@ describe('outside-workspace-move', () => {
     ['shasum -a 256 HOME_DIR/Downloads/a.txt'],
     ['cd HOME_DIR/Downloads && ls -la | sort'],
     ['git -C ../Downloads mv --dry-run a.txt b.txt'],
+    ['git -C ../Downloads mv -nv a.txt b.txt'],
+    ['git -C ../Downloads mv -fkn a.txt b.txt'],
+    ['git -C ../Downloads mv --dry a.txt b.txt'],
     ['git mv -n ../Downloads/a.txt sub/', 'powershell'],
     ['Get-ChildItem HOME_DIR/Downloads | Select-Object Name,Length', 'powershell']
   ])('keeps read-only commands outside the workspace automatic: %s', async (command, dialect) => {

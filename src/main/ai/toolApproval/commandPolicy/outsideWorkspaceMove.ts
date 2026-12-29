@@ -90,7 +90,12 @@ function isGitPreview({ wrappers, node }: CommandSemantics, words: readonly Comm
   )
     return false
   const end = words.findIndex(({ value }) => value === '--')
-  return words.slice(0, end < 0 ? undefined : end).some(({ value }) => value === '-n' || value === '--dry-run')
+  // None of its short options takes a value, and Git accepts a shortened long option.
+  return words
+    .slice(0, end < 0 ? undefined : end)
+    .some(
+      ({ value = '' }) => /^-[fkv]*n[fknv]*$/.test(value) || (value.startsWith('--d') && '--dry-run'.startsWith(value))
+    )
 }
 
 /** The words of a move that can name files, or undefined when the command moves nothing. */
