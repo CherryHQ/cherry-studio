@@ -217,7 +217,7 @@ export function registerAgentMethods(
         if (params.attachmentDraft)
           throw new RemoteRpcError('NOT_FOUND', 'Previous attachment draft is no longer available; prepare a new send')
         const scope = hub.uploads.scope(auth)
-        presence.submitting(scope, params.selectionId, params.commandId)
+        const submittedSequence = presence.submitting(scope, params.selectionId, params.commandId)
         try {
           return await hub.uploads.withFiles(auth, params.attachments ?? [], async (attachments) => {
             const started = await hub.journal(params.sessionId).startRun(
@@ -244,7 +244,9 @@ export function registerAgentMethods(
             return { status: 'applied', executionId: started.executionId }
           })
         } finally {
-          presence.submitting(scope, params.selectionId, params.commandId)
+          if (submittedSequence !== undefined) {
+            presence.submitting(scope, params.selectionId, params.commandId, submittedSequence)
+          }
         }
       }),
     'agent.executions.cancel': (params, auth) => {

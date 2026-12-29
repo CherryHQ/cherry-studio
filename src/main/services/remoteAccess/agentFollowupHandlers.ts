@@ -83,8 +83,11 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
     'agent.followups.enqueue': async (params, auth) => {
       const presence = application.get('AttachmentPresenceService')
       const scope = hub.uploads.scope(auth)
+      let ran = false
+      let submittedSequence: string | undefined
       const receipt = await ctx.command(auth, 'agent.followups.enqueue', params, params.sessionId, async () => {
-        presence.submitting(scope, params.selectionId, params.commandId)
+        ran = true
+        submittedSequence = presence.submitting(scope, params.selectionId, params.commandId)
         try {
           return await hub.uploads.withFiles(auth, params.attachments ?? [], async (attachments) => {
             access.requireAgent()
@@ -115,7 +118,9 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
             }
           })
         } finally {
-          presence.submitting(scope, params.selectionId, params.commandId)
+          if (submittedSequence !== undefined) {
+            presence.submitting(scope, params.selectionId, params.commandId, submittedSequence)
+          }
         }
       })
       if (receipt.status === 'applied') {
@@ -124,9 +129,11 @@ export function createFollowupHandlers(ctx: AgentHandlerContext): AgentHandlerMa
             ? receipt.result.mode
             : params.mode
         if (appliedMode !== 'steer') {
-          presence.clear(scope, params.selectionId, params.commandId)
-        } else {
-          presence.submitting(scope, params.selectionId, params.commandId)
+          if (!ran || submittedSequence !== undefined) {
+            presence.clear(scope, params.selectionId, params.commandId, submittedSequence)
+          }
+        } else if (!ran || submittedSequence !== undefined) {
+          presence.submitting(scope, params.selectionId, params.commandId, submittedSequence)
         }
       }
       return receipt

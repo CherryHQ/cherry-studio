@@ -14,8 +14,10 @@ import {
 import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
+import type { ServiceTierSelection } from '@shared/data/types/model'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { type CanonicalFilePath, canonicalizeFilePath, toFileUrl } from '@shared/utils/file'
 
@@ -57,6 +59,9 @@ export interface ComposerFollowupSendOptions {
   requireNativeSteer?: boolean
   expectedTurnId?: string
   verifyExecution?: () => boolean
+  reasoningEffort?: ReasoningEffortOption
+  serviceTier?: ServiceTierSelection
+  fastMode?: boolean
 }
 
 export interface ComposerFollowupQueueState {
@@ -598,7 +603,11 @@ export class ComposerFollowupQueueService extends BaseService {
       return false
     } finally {
       record.sendingIds.delete(id)
-      if (this.queues.get(topicId) === record) this.publish(record)
+      if (this.queues.get(topicId) === record) {
+        this.publish(record)
+        // A fenced steer can fail right after the turn's terminal 'done' event was skipped while sendingIds was non-empty.
+        if (!sent && !record.paused) void this.maybeDrain(topicId)
+      }
     }
   }
 
@@ -626,9 +635,9 @@ export class ComposerFollowupQueueService extends BaseService {
       targetMode: payload.chatTarget?.mode,
       userMessageParts: [...payload.userMessageParts, ...fileParts],
       mentionedModelIds: payload.mentionedModels,
-      reasoningEffort: payload.reasoningEffort,
-      serviceTier: payload.serviceTier,
-      ...(payload.fastMode ? { fastMode: true } : {}),
+      reasoningEffort: options?.reasoningEffort ?? payload.reasoningEffort,
+      serviceTier: options?.serviceTier ?? payload.serviceTier,
+      ...((options?.fastMode ?? payload.fastMode) ? { fastMode: true } : {}),
       ...(item.userMessageId ? { userMessageId: item.userMessageId } : {}),
       ...(options?.requireBusy ? { requireBusy: true } : {}),
       ...(options?.requireNativeSteer ? { requireNativeSteer: true } : {}),

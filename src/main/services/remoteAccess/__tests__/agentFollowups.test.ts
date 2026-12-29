@@ -1646,4 +1646,153 @@ describe('Remote Access follow-up queue and steering RPCs (#30657)', () => {
     expect(updatedItem.payload.attachments).toHaveLength(1)
     expect(updatedItem.payload.userMessageParts).toEqual([{ type: 'text', text: 'Short' }])
   })
+
+  it('inherits active turn config on promoted memory steer, honors canAcceptNativeSteer, and preserves newer presence sequences during enqueue', async () => {
+    const topicId = buildAgentSessionTopicId(composerSessionId)
+    fake.streams.set(topicId, true)
+    const originalAddListener = fake.manager.addListener
+    fake.manager.addListener = () => true
+    try {
+      const activeExecId = hub.activeExecutionId(composerSessionId)!
+      fake.steerableSessions.set(composerSessionId, true)
+      fake.activeTurns.set(composerSessionId, 'turn-promoted-1')
+
+      // 1. Promoted memory-queue steer inherits active turn reasoningEffort/serviceTier/fastMode.
+      const queued = await call('agent.followups.enqueue', {
+        commandId: randomUUID(),
+        sessionId: composerSessionId,
+        text: 'Promote me',
+        expectedExecutionId: activeExecId
+      })
+      expect(queued.status).toBe('applied')
+      const followupId = (queued.result as { followupId: string }).followupId
+
+      const runtimeExt = fake.runtime as typeof fake.runtime & {
+        getActiveSteerableTurnConfig?: (id: string) => {
+          turnId: string
+          reasoningEffort: 'xhigh'
+          serviceTier: 'flex'
+          fastMode: boolean
+        }
+        canAcceptNativeSteer?: (
+          id: string,
+          candidate: {
+            reasoningEffort?: string
+            serviceTier?: string
+            fastMode?: boolean
+            knowledgeBaseIds?: readonly string[]
+          }
+        ) => boolean
+      }
+      runtimeExt.getActiveSteerableTurnConfig = () => ({
+        turnId: 'turn-promoted-1',
+        reasoningEffort: 'xhigh',
+        serviceTier: 'flex',
+        fastMode: true
+      })
+      try {
+        const promoted = await call('agent.followups.steer', {
+          commandId: randomUUID(),
+          sessionId: composerSessionId,
+          followupId,
+          expectedRevision: '0',
+          expectedExecutionId: activeExecId
+        })
+        expect(promoted.status).toBe('applied')
+        expect(fake.manager.dispatch.mock.calls.at(-1)?.[1]).toMatchObject({
+          requireNativeSteer: true,
+          expectedTurnId: 'turn-promoted-1',
+          reasoningEffort: 'xhigh',
+          serviceTier: 'flex',
+          fastMode: true
+        })
+
+        // 2. When canAcceptNativeSteer rejects empty remote knowledgeBaseIds, canSteer honestly reports false.
+        runtimeExt.canAcceptNativeSteer = (_id, candidate) => (candidate.knowledgeBaseIds?.length ?? 0) > 0
+        const listWhileScoped = await call('agent.followups.list', { sessionId: composerSessionId })
+        expect(listWhileScoped.canSteer).toBe(false)
+      } finally {
+        delete runtimeExt.getActiveSteerableTurnConfig
+        delete runtimeExt.canAcceptNativeSteer
+      }
+
+      // 3. Presenting a higher selection sequence while queue-mode enqueue is in flight must not be cleared by the older command.
+      const upload = await uploadTextFile('draft.txt', 'v1')
+      const selectionId = randomUUID()
+      expect(
+        await call('agent.attachments.present', {
+          selectionId,
+          sessionId: composerSessionId,
+          sequence: '1',
+          items: [
+            {
+              attachmentId: 'att-1',
+              uploadId: upload.uploadId,
+              filename: 'draft.txt',
+              mediaType: 'text/plain',
+              byteLength: 2
+            }
+          ]
+        })
+      ).toEqual({ accepted: true })
+
+      const originalWithFiles = hub.uploads.withFiles.bind(hub.uploads)
+      let releaseUpload!: () => void
+      let reachedUpload!: () => void
+      const uploadPaused = new Promise<void>((resolve) => {
+        reachedUpload = resolve
+      })
+      const withFilesSpy = vi.spyOn(hub.uploads, 'withFiles').mockImplementationOnce(async (auth, refs, run) => {
+        reachedUpload()
+        await new Promise<void>((resolve) => {
+          releaseUpload = resolve
+        })
+        return originalWithFiles(auth, refs, run)
+      })
+
+      try {
+        const enqueuePromise = call('agent.followups.enqueue', {
+          commandId: randomUUID(),
+          sessionId: composerSessionId,
+          text: 'Queued with seq 1',
+          selectionId,
+          attachments: [{ uploadId: upload.uploadId }],
+          expectedExecutionId: activeExecId
+        })
+        await uploadPaused
+
+        // Client edits draft and publishes sequence 2 before sequence 1's enqueue finishes.
+        const secondUpload = await uploadTextFile('draft-v2.txt', 'v2')
+        expect(
+          await call('agent.attachments.present', {
+            selectionId,
+            sessionId: composerSessionId,
+            sequence: '2',
+            items: [
+              {
+                attachmentId: 'att-2',
+                uploadId: secondUpload.uploadId,
+                filename: 'draft-v2.txt',
+                mediaType: 'text/plain',
+                byteLength: 2
+              }
+            ]
+          })
+        ).toEqual({ accepted: true })
+
+        releaseUpload()
+        const enqueueReceipt = await enqueuePromise
+        expect(enqueueReceipt.status).toBe('applied')
+
+        const remaining = await presence.list(composerSessionId)
+        expect(remaining).toHaveLength(1)
+        expect(remaining[0]).toMatchObject({ selectionId, sequence: '2' })
+        expect(remaining[0].items[0]).toMatchObject({ attachmentId: 'att-2', filename: 'draft-v2.txt' })
+      } finally {
+        withFilesSpy.mockRestore()
+      }
+    } finally {
+      fake.manager.addListener = originalAddListener
+    }
+  })
 })
