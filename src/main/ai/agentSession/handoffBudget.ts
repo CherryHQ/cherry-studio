@@ -11,6 +11,7 @@ import type { RuntimeKind } from './threadOwnership'
 export const DEFAULT_HANDOFF_MAX_TOKENS = 16_000
 export const MIN_HANDOFF_TOKENS = 2_000
 export const MIN_DELTA_FLOOR_TOKENS = 512
+export const MIN_HANDOFF_FLOOR_TOKENS = MIN_DELTA_FLOOR_TOKENS
 export const MIN_USEFUL_DELTA_TOKENS = 1_024
 export const DEFAULT_IMAGE_FALLBACK_TOKENS = 2_048
 export const DEFAULT_FILE_FALLBACK_TOKENS = 4_096
@@ -377,7 +378,11 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
 
   if (effectiveWindow === undefined) {
     const fallbackOverhead: RuntimeStaticOverheadEstimate = { tokens: 0, source: 'fallback' }
-    const tokenBudget = Math.max(0, maxCap - Math.min(maxCap, Math.floor(currentTurnInputTokens * 0.25)))
+    const floor = Math.min(maxCap, MIN_HANDOFF_FLOOR_TOKENS)
+    const tokenBudget = Math.min(
+      maxCap,
+      Math.max(floor, maxCap - Math.min(maxCap, Math.floor(currentTurnInputTokens * 0.25)))
+    )
     return input.mode === 'delta'
       ? {
           mode: 'fit-delta',
@@ -412,11 +417,13 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
   )
   const freshWorkReserve = Math.min(maxWorkReserve, Math.max(MIN_WORK_RESERVE_TOKENS, rawOutputReserve + stepReserve))
   const windowCap = Math.min(effectiveWindow, Math.max(MIN_HANDOFF_TOKENS, Math.floor(effectiveWindow * 0.25)))
+  const handoffFloor = Math.min(maxCap, windowCap, MIN_HANDOFF_FLOOR_TOKENS)
   const freshHeadroom = Math.max(
     0,
     effectiveWindow - runtimeStaticOverhead.tokens - currentTurnInputTokens - freshWorkReserve
   )
-  const freshBudget = Math.max(0, Math.min(maxCap, windowCap, freshHeadroom))
+  // Keep a non-zero fresh floor so conservative estimates never silently settle an unseeded context as delivered.
+  const freshBudget = Math.min(maxCap, windowCap, Math.max(handoffFloor, freshHeadroom))
 
   if (input.mode === 'fresh') {
     return {
@@ -431,7 +438,7 @@ export function evaluateHandoffBudget(input: EvaluateHandoffBudgetInput): Handof
   }
 
   // Delta mode: prefer live ThreadContextUsage.free, then ThreadContextUsage.used / legacy nativeUsage.usedTokens.
-  const deltaFloor = Math.min(maxCap, windowCap, MIN_DELTA_FLOOR_TOKENS)
+  const deltaFloor = handoffFloor
   const freeTokens = input.contextUsage?.free?.tokens
   const usedTokens = input.contextUsage?.used?.tokens ?? input.nativeUsage?.usedTokens
 

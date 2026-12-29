@@ -317,5 +317,17 @@ describe('handoffBudget', () => {
     expect(largePrompt.mode).toBe('fresh')
     expect(largePrompt.freshHeadroom!).toBe(smallPrompt.freshHeadroom! - 2_500)
     expect(largePrompt.tokenBudget).toBeLessThan(smallPrompt.tokenBudget)
+
+    // Even when a huge first prompt exhausts estimated freshHeadroom, fresh mode preserves the
+    // 512-token floor so a pending context is never silently settled as delivered with zero history.
+    const hugePrompt = evaluateHandoffBudget({
+      mode: 'fresh',
+      modelContextWindow: 32_000,
+      runtimeKind: 'pi-durable',
+      currentTurnInputTokens: 25_000
+    })
+    expect(hugePrompt.mode).toBe('fresh')
+    expect(hugePrompt.freshHeadroom).toBe(0)
+    expect(hugePrompt.tokenBudget).toBe(MIN_DELTA_FLOOR_TOKENS)
   })
 })
