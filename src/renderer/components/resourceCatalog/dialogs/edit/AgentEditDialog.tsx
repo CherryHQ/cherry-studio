@@ -39,7 +39,7 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 import type { InstalledSkill } from '@shared/types/skill'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
@@ -753,7 +753,7 @@ function AgentSettingsCards({
 
   const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const servers = mcpServers.filter((server) => canSelectMcpServer(server, 'agent'))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {
       page: 'tools',
@@ -1004,6 +1004,7 @@ function AgentMcpPage({
         </div>
       ) : null}
       <McpCapabilityList
+        kind="agent"
         selectedIds={mcps}
         onSelectedIdsChange={(ids) => form.setValue('mcps', ids, { shouldDirty: true })}
         emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}

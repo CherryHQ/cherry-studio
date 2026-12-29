@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
-[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)计划移除闲置的 GitHub UI 入口，分别统一 Worker ID 和页面路由的来源。显式展示位置、已验证的图标和用户偏好仍须保留。
+[首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除闲置的 GitHub UI 入口，统一 Worker ID 的来源。[单入口决策](../simplification/2026-12-30-official-plugin-page-entry.md)将视图选择交给插件。显式展示位置、已验证的图标和用户偏好仍须保留。
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。
 
@@ -48,7 +48,7 @@ Status: implemented
 
 1. 每项贡献同一时间只有一个生效的所有者。只有宿主能向窗口挂载控件。声明不能授予执行权。
 2. 优先使用用户保存的选择，其次是贡献明确指定的默认值，最后是插槽默认值。注册表只排序一次。是否加入概览由插件显式声明，与面板顺序无关。
-3. 徽标、摘要、设置分区或工作区来源均可脱离页面独立存在。页面需要已声明的路由和已验证的 HTML。单独声明摘要不会生成启动入口或面板。
+3. 徽标、摘要、设置分区或工作区来源均可脱离页面独立存在。面板或启动项需要已验证的 `apps/index.html`。单独声明摘要不会生成启动入口或面板。
 4. 包图标、仓库头像和文档内语义图标各有来源。任何图片或已存偏好都不能标识当前业务操作的目标。
 
 ## 生命周期、故障与恢复
@@ -70,11 +70,11 @@ flowchart TD
   Entry -->|Repository choice| Wizard[Workspace wizard]
   View -->|Bound selection| Gate[Host checks current target]
   Entry -->|Explicit page| Gate
-  Gate -->|Valid route| Page[Isolated WebView]
+  Gate -->|Authorized destination| Page[Isolated WebView with apps/index.html]
   Gate -->|Stale| Refresh[Refresh and wait for a new gesture]
 ```
 
-替换所有者之前先校验整组候选贡献。贡献冲突或声明的页面缺失时拒绝候选版本。只有旧代次仍获授权时才保留它。可选图标缺失时仅该处降级。停用或替换时，一并撤销视图、绑定、选项句柄和页面调用身份。保留目录展示信息和偏好。已受理的克隆或智能体回合继续由所属领域管理。
+替换所有者之前先校验整组候选贡献。贡献冲突或缺少必需文档时拒绝候选版本。只有旧代次仍获授权时才保留它。可选图标缺失时仅该处降级。停用或替换时，一并撤销视图、绑定、选项句柄和页面调用身份。保留目录展示信息和偏好。已受理的克隆或智能体回合继续由所属领域管理。
 
 ## 可证伪假设与重审条件
 
@@ -95,7 +95,6 @@ flowchart TD
 ```ts
 ctx.registerSurfaces({
   declaration: {
-    routes: [{ id: 'detail' }],
     badge: { id: 'pr-status', labelKey: 'sidebar.badge.pr_status.label', order: 20, defaultVisible: false },
     summary: { id: 'github-pr-summary', labelKey: 'details.pr.list_title', icon: 'pull-request' },
     panel: { id: 'github-pr', titleKey: 'panel.title', order: 40, overview: { order: 40 }, requiresWorkspace: true },
@@ -109,7 +108,7 @@ ctx.registerSurfaces({
 
 ### 插槽默认值与包内资源
 
-- 向导沿用注册表的顺序。新版声明按需注册面板，允许省略路由。宿主校验每个已声明的页面和动作目标。
+- 向导沿用注册表的顺序。插件分别按需声明面板和启动项。宿主校验文档和动作绑定，插件解析目的地。
 - 保留已验证的 `plugin.json` 中的 `displayName` 和可选的 `description`，缺少显示名称时使用插件 ID。无需激活服务端，目录就能显示这些信息和默认图标。
 - GitHub 将默认图标 `icon.svg` 和各入口的 `pr-review.svg`、`issues.svg` 打入 `com.cherryai.studio/assets/`。只解析包内已验证的图片。[适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)依次选用入口图标、插件图标、宿主默认图标。控件保留语义图标。禁止任意文件路径、远程品牌图标地址和 HTML 注入。
 - 设置与向导共用已翻译的账号级引导，分别说明如何处理缺少 CLI、未登录和暂时失败。宿主可在没有会话时重新检查状态，且不会执行展示的命令。
@@ -117,7 +116,7 @@ ctx.registerSurfaces({
 
 ## 兼容性与迁移
 
-[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。桌面端不注册或打包这两个插件的实现。激活的插件包发布各自的入口。宿主拒绝旧式插槽标签和路由标记。面板和启动入口分别由 `panel` 和 `launchpad` 显式声明。新增字段必须声明兼容的宿主范围。
+[发布协议](2026-12-27-plugin-ui-surfaces.md)继续负责激活、限定范围读取、页面审批和已受理任务。桌面端不注册或打包这两个插件的实现。激活的插件包发布各自的入口。宿主拒绝旧式插槽标签和路由表。面板和启动入口分别由 `panel` 和 `launchpad` 显式声明。新增字段必须声明兼容的宿主范围。
 
 固定入口、徽标开关和概览布局按原插件与贡献 ID 保存。新地址使用自己的默认值。保留原有数据，不复制偏好、凭据、授权或存储。用户仓库留在宿主管理的原路径。本次收窄[分发迁移方案](2026-12-18-official-plugin-distribution-and-server.md)，并仅替换 [Git 集成决策](../feature/2026-12-03-git-github-plugins.md)中的 GitHub 启动方式。
 
@@ -135,11 +134,11 @@ ctx.registerSurfaces({
 
 [桌面回放](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1)使用临时签名密钥、本地目录、模拟 CLI 和全新用户目录。验证范围是安装和激活流程，公共目录的可用性另行确认。
 
-- AC1 — `SurfacePublication.test.ts` 分别发布不带 HTML 的徽标、摘要、设置区和工作区来源，拒绝页面跳转。已声明页面缺失时整组发布失败。
+- AC1 — `SurfacePublication.test.ts` 分别发布不带 HTML 的徽标、摘要、设置区和工作区来源，拒绝页面跳转。缺少必需文档时整组发布失败。
 - AC2 — `build.test.ts` 和 `PluginSurfaceSlots.test.tsx` 验证包内图标与各入口的回退行为。[桌面对照](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)中 Git 排在前，GitHub 显示自己的图标，停用后仍能辨认。服务端版和已授权 Worker 版使用同一组插槽 ID。
 - AC3 — `PluginSurfaceSlots.test.tsx` 验证徽标的默认值、面板标题、工作区条件和独立的概览排序。补充测试中未选中目标时面板显示摘要，页面打开次数为零。用户打开徽标后，同一次读取显示 PR 42 和两项失败的检查。
 - AC4 — 试跑构建阻止桌面端导入 GitHub。`PluginRegistryService.test.ts` 验证注册的服务端、仓库和工作树的独立目录。新用户目录只有 Git，没有 GitHub。偏好仍归原所有者。
 - AC5 — GitHub 的 `surfaces.test.ts` 区分缺少 CLI、未登录和暂时失败。登录后重新检查可见私有仓库和头像。`WorkspaceSelector.test.tsx` 验证手选图标不会被覆盖，`PluginSurfaceSlots.test.tsx` 验证账号重置后清除选择。
-- AC6 — 宿主打开明确声明的页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
+- AC6 — 宿主只通过显式入口打开页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
 - AC7 — `PluginManagerService.test.ts` 拒绝已取消、过期和来自其他窗口的预览。[安装记录](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1)显示，点击下载前只有目录请求。确认安装后开关保持关闭，直到用户主动启用。
 - AC8 — 下载前过滤不兼容版本。目录缺失或无效时没有可下载的包。恢复已签名的测试目录后重试成功。停用后重启没有恢复 GitHub。

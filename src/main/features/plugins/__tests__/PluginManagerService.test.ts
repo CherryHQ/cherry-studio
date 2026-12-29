@@ -536,15 +536,40 @@ describe('PluginManagerService (SQLite integration)', () => {
     await manager.uninstall(id)
   })
 
+  it('publishes nothing if setup catches a missing page entry after registering a server', async () => {
+    const { id, client } = await officialFixture({
+      server: `
+        import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+        export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
+          ctx.registerMcpServer('review', () => ({}))
+          try {
+            ctx.registerSurfaces({
+              declaration: { launchpad: [{id:'list',titleKey:'List',route:'inbox'}] },
+              identity: async () => 'me',
+              read: async () => ({actions:[]})
+            })
+          } catch {}
+        } })
+      `
+    })
+    manager.configureOfficialPlugins(client(), prepareOfficialServer)
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    await expect(manager.setEnabled(id, true)).rejects.toThrow(/Missing packaged page/)
+    expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+  })
+
   it.each(['review', ' ', '../review'])(
     'rejects a caught duplicate or invalid server key %j before publishing the page',
     async (key) => {
       const { id, client } = await officialFixture({
-        worker: 'throw new Error("unused")',
+        page: '<main />',
         server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
         export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
-          ctx.registerSurfaces({declaration:{routes:[{id:'detail'}]},identity:async()=>'me', read:async()=>({actions:[]})})
+          ctx.registerSurfaces({declaration:{launchpad:[{id:'list',titleKey:'List',route:'detail'}]},identity:async()=>'me', read:async()=>({actions:[]})})
           ctx.registerMcpServer('review', () => ({}))
           try { ctx.registerMcpServer(${JSON.stringify(key)}, () => ({})) } catch {}
         } })
@@ -569,7 +594,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
         export default defineServerPlugin({ id:'cherry.github', version:'1.0.0', setup(ctx) {
           ctx.registerSurfaces({
-            declaration: { summary: {id:'list',labelKey:'List'}, routes:[{id:'detail'}] },
+            declaration: { summary: {id:'list',labelKey:'List'} },
             identity: async () => 'account',
             read: async () => ({summary:{elements:[{type:'Text',id:'title',props:{text:'Fallback'}}]},
                                 viewProps:{summary:{items:[42]}}, actions:[]})
@@ -1512,6 +1537,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     `
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
+    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
     const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -1521,6 +1548,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     await dbh.db.insert(agentMcpServerTable).values({ agentId, mcpServerId: server.id })
     await catalog.refreshTools(server.id)
     expect(tools()).toEqual(['before'])
+    expect(status()).toMatchObject({ state: 'connected' })
     expect(catalog.listTools(server.id, { audience: 'all', includeDisabled: true })[0].annotations).toBeUndefined()
     const old = registry.getHostedMcpServer(id, server.id)!
     await expect(runtime.callTool({ serverId: server.id, name: 'before', args: {} })).rejects.toThrow()
@@ -1528,8 +1556,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     await confirm(update)
     expect(old.signal.aborted).toBe(true)
     expect(() => old.open()).toThrow()
+    expect(status()).toMatchObject({ state: 'ready' })
     expect(tools()).toEqual([])
     await expect(catalog.refreshTools(server.id)).rejects.toThrow()
+    expect(status()).toMatchObject({ state: 'error' })
     expect(tools()).toEqual([])
     await catalog.refreshTools(server.id)
     expect(tools()).toEqual(['after'])

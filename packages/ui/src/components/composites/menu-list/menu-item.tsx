@@ -1,5 +1,5 @@
-import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { Slot } from 'radix-ui/slot'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

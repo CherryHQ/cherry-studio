@@ -214,7 +214,8 @@ export function LocalModelDetail({
     repositoryOptions
   )
   const total = files.reduce((sum, file) => sum + file.sizeBytes, 0)
-  const context = release?.contextSize
+  const context =
+    release === releaseFor(model) ? (model.memory?.contextSize ?? release?.contextSize) : release?.contextSize
   const scale = name.match(/\bE?\d+(?:\.\d+)?[BM]\b/i)?.[0]?.toUpperCase()
   const tags = release?.capabilities ? getModelDisplayCapabilityTags(release) : []
   return (

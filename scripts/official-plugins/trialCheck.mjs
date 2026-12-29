@@ -56,6 +56,12 @@ const gitState = (api) => packageState(api, 'cherry.git')
 const requestLog = join(resources, 'trial/requests.log')
 const requests = () => (existsSync(requestLog) ? readFileSync(requestLog, 'utf8').trim().split('\n') : [])
 
+async function checkArtwork(image, file) {
+  const bytes = readFileSync(join(root, 'build/com.cherryai.studio/assets', file))
+  await expect(image).toHaveAttribute('src', 'data:image/svg+xml;base64,' + bytes.toString('base64'))
+  await image.evaluate((img) => img.decode())
+}
+
 async function installPackage({ api, open }, name, archive) {
   const pluginId = 'cherry.' + name.toLowerCase()
   const installed = () => packageState(api, pluginId)
@@ -99,6 +105,7 @@ async function installPackage({ api, open }, name, archive) {
   })
   await toggle.scrollIntoViewIfNeeded()
   await expect(toggle).toBeInViewport()
+  if (name === 'GitHub') await checkArtwork(settings.getByRole('img', { name, exact: true }), 'icon.svg')
   await snap(settings, prefix + 'installed-disabled')
   await toggle.click()
   await expect.poll(() => installed()).toMatchObject({ builtin: false, runtimeState: 'active' })
@@ -170,7 +177,8 @@ async function launch(run) {
                 .getByText('Trial ' + id, { exact: true })
                 .first()
                 .isVisible()) ||
-                (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())))
+                (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
+                (url === '/app/launchpad' && (await button(p, 'Review PR').isVisible())))
             ) {
               tab = p
               return true
@@ -593,7 +601,16 @@ async function restore({ api, open }, sessionId) {
   await review42(summary).click()
   await view(p, 'Restore the widget label #42')
   await snap(p, 'restored')
+  const tiles = await open('launchpad', '/app/launchpad')
+  const review = tiles.getByRole('button', { name: 'Review PR', exact: true })
+  const issues = tiles.getByRole('button', { name: 'Issues', exact: true })
+  await checkArtwork(review.locator('img'), 'pr-review.svg')
+  await checkArtwork(issues.locator('img'), 'issues.svg')
+  await snap(tiles, 'launchpad')
   await api('plugin.set_enabled', { pluginId: 'cherry.github', enabled: false })
+  await expect(review).toHaveCount(0)
+  await expect(issues).toHaveCount(0)
+  await tiles.close()
   await expect(p.locator('webview')).toHaveCount(0)
   await expect(review42(p)).toHaveCount(0)
   await expect(button(p, 'View PR')).toHaveCount(0)

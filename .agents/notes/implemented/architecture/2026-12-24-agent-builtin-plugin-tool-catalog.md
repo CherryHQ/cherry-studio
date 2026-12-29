@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-24-agent-builtin-plugin-tool-catalog.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) replaces full inventory parity with checks on user-configurable tools and groups. Synchronous settings, runtime policy and saved choices stay in scope here.
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) replaces full inventory parity with checks on user-configurable tools and groups. Synchronous settings, runtime policy and saved choices stay in scope here.
 
 ## Problem
 
