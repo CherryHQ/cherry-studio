@@ -6452,6 +6452,7 @@
   "settings.mcp.builtinServersDescriptions.kling_cn": "Přihlaste se k účtu Kling AI pro pevninskou Čínu a vytvářejte obrázky a videa. Generování spotřebovává kredity.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Automatická instalace služby MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Základní implementace trvalé paměti založená na lokálním znalostním grafu. Umožňuje modelu pamatovat si informace o uživateli napříč různými konverzacemi. Vyžaduje nastavení proměnné prostředí MEMORY_FILE_PATH.",
+  "settings.mcp.builtinServersDescriptions.mint_free_3d_models": "Vyhledávejte více než 700 bezplatných 3D modelů pod licencí CC0 a získejte přímé odkazy GLB od Mint. Pouze pro čtení, bez účtu nebo API klíče.",
   "settings.mcp.builtinServersDescriptions.no": "Bez popisu",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Vyžaduje spuštěnou lokální aplikaci Nowledge Mem. Uchovává konverzace s AI, nástroje, poznámky, agenty a soubory v soukromé paměti na vašem počítači. Stáhněte z https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Spouští kód Pythonu v zabezpečeném sandboxu. Spouští Python pomocí Pyodide a podporuje většinu standardních knihoven a balíčků pro vědecké výpočty",

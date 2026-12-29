@@ -93,7 +93,7 @@ describe('MCP export transfer', () => {
     })
   })
 
-  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird'])(
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird', '@cherry/mint-free-3d-models'])(
     'preserves manual HTTP servers named %s',
     (name) => {
       const manual = server(name, {
@@ -106,7 +106,7 @@ describe('MCP export transfer', () => {
     }
   )
 
-  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird'])(
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird', '@cherry/mint-free-3d-models'])(
     'rejects %s as an in-memory implementation',
     (name) => {
       const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })

@@ -6447,6 +6447,7 @@
   "settings.mcp.builtinServersDescriptions.kling_cn": "Görsel ve video oluşturmak için Çin ana karasına ait Kling AI hesabınızla oturum açın. Her oluşturma işlemi kredi harcar.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCP hizmetini otomatik olarak yükle (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Yerel bir bilgi grafiğine dayalı kalıcı bellek uygulaması. Bu, modelin kullanıcıyla ilgili bilgileri farklı konuşmalar arasında hatırlamasını sağlar. MEMORY_FILE_PATH ortam değişkeninin yapılandırılması gerekir.",
+  "settings.mcp.builtinServersDescriptions.mint_free_3d_models": "Mint üzerinden 700'den fazla ücretsiz CC0 3D model arayın ve doğrudan GLB bağlantıları alın. Salt okunur, hesap veya API anahtarı gerekmez.",
   "settings.mcp.builtinServersDescriptions.no": "Açıklama yok",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nowledge Mem uygulamasının yerel olarak çalışması gerekir. Yapay zekâ sohbetlerini, araçları, notları, ajanları ve dosyaları bilgisayardaki özel bellekte tutar. https://mem.nowledge.co/ adresinden indirin",
   "settings.mcp.builtinServersDescriptions.python": "Python kodunu güvenli bir korumalı alan ortamında yürütür. Çoğu standart kitaplığı ve bilimsel hesaplama paketini destekleyen Pyodide ile Python çalıştırır",

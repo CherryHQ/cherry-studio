@@ -6447,6 +6447,7 @@
   "settings.mcp.builtinServersDescriptions.kling_cn": "Accedi con un account Kling AI per la Cina continentale per generare immagini e video. La generazione consuma crediti.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Installa automaticamente il servizio MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Implementazione della memoria persistente basata su un grafo di conoscenza locale. Consente al modello di ricordare informazioni sull'utente tra conversazioni diverse. Richiede la configurazione della variabile d'ambiente MEMORY_FILE_PATH.",
+  "settings.mcp.builtinServersDescriptions.mint_free_3d_models": "Cerca oltre 700 modelli 3D CC0 gratuiti e ottieni link GLB diretti da Mint. Sola lettura, nessun account o chiave API richiesta.",
   "settings.mcp.builtinServersDescriptions.no": "Nessuna descrizione",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Richiede l'app Nowledge Mem in esecuzione locale. Conserva chat IA, strumenti, note, agenti e file in una memoria privata sul tuo computer. Scarica da https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Esegui codice Python in un ambiente isolato sicuro. Usa Python con Pyodide, che supporta la maggior parte delle librerie standard e dei pacchetti di calcolo scientifico",

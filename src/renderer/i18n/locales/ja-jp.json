@@ -6447,6 +6447,7 @@
   "settings.mcp.builtinServersDescriptions.kling_cn": "Kling AI の中国本土版アカウントでログインし、画像や動画を生成します。生成にはクレジットを消費します。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "MCPサービスの自動インストール（ベータ版）",
   "settings.mcp.builtinServersDescriptions.memory": "ローカルのナレッジグラフに基づく永続的なメモリの基本的な実装です。これにより、モデルは異なる会話間でユーザーの関連情報を記憶できるようになります。MEMORY_FILE_PATH 環境変数の設定が必要です。",
+  "settings.mcp.builtinServersDescriptions.mint_free_3d_models": "Mint から 700 点以上の無料 CC0 3D モデルを検索し、GLB の直接リンクを取得します。読み取り専用で、アカウントや API キーは不要です。",
   "settings.mcp.builtinServersDescriptions.no": "説明なし",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Nowledge Mem アプリをローカルで実行する必要があります。AI チャット、ツール、ノート、エージェント、ファイルをコンピューター上のプライベートメモリに保存します。https://mem.nowledge.co/ からダウンロードしてください",
   "settings.mcp.builtinServersDescriptions.python": "安全なサンドボックス環境でPythonコードを実行します。Pyodideを使用してPythonを実行し、ほとんどの標準ライブラリと科学計算パッケージをサポートしています。",

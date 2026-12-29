@@ -6551,6 +6551,7 @@
   "settings.mcp.builtinServersDescriptions.kling_cn": "Войдите в аккаунт для материкового Китая в сервисе Kling AI, чтобы создавать изображения и видео. На генерацию расходуются кредиты.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Автоматическая установка службы MCP (бета-версия)",
   "settings.mcp.builtinServersDescriptions.memory": "реализация постоянной памяти на основе локального графа знаний. Это позволяет модели запоминать информацию о пользователе между различными диалогами. Требуется настроить переменную среды MEMORY_FILE_PATH.",
+  "settings.mcp.builtinServersDescriptions.mint_free_3d_models": "Ищите более 700 бесплатных 3D-моделей CC0 и получайте прямые ссылки GLB от Mint. Только чтение, без аккаунта и API-ключа.",
   "settings.mcp.builtinServersDescriptions.no": "без описания",
   "settings.mcp.builtinServersDescriptions.nowledge_mem": "Требуется запущенное локально приложение Nowledge Mem. Хранит чаты ИИ, инструменты, заметки, агентов и файлы в приватной памяти на вашем компьютере. Скачать можно на https://mem.nowledge.co/",
   "settings.mcp.builtinServersDescriptions.python": "Выполняйте код Python в безопасной песочнице. Запускайте Python с помощью Pyodide, поддерживается большинство стандартных библиотек и пакетов для научных вычислений",

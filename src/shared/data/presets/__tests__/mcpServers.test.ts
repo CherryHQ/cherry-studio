@@ -214,6 +214,26 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Mint Free 3D Models opt-in, keyless and read-only over streamable HTTP', () => {
+    const server = preset(BuiltinMcpServerNames.mintLibrary)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.mint.gg/mcp/library',
+      reference: 'https://mint.gg/free-3d-models',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'mint-free-3d-models', isActive: true }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'search_free_3d_models' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
+    expect(resolveMcpSourceToolAccess(installed, { name: 'get_free_3d_model' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
+  })
+
   it('gives every non in-memory preset what it needs to connect', () => {
     // The seeder copies these fields onto installed rows, so a preset missing them
     // would migrate a working server into an unconnectable one.
