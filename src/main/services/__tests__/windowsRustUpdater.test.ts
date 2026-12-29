@@ -207,9 +207,13 @@ describe('windowsRustUpdater', () => {
     installDir = path.join(tmpDir, 'Cherry Studio')
     launcherExe = path.join(installDir, 'Cherry Studio.exe')
     updaterExe = path.join(installDir, 'updater.exe')
-    fs.mkdirSync(installDir, { recursive: true })
+    const versionDir = path.join(installDir, 'versions', '2.3.0')
+    const versionExe = path.join(versionDir, 'Cherry Studio.exe')
+    fs.mkdirSync(versionDir, { recursive: true })
     fs.writeFileSync(launcherExe, 'stub')
+    fs.writeFileSync(versionExe, 'electron-v2.3.0')
     fs.writeFileSync(updaterExe, 'updater')
+    vi.mocked(app.getPath).mockReturnValue(versionExe)
 
     process.env[ENV_CHERRY_INSTALL_DIR] = installDir
     process.env[ENV_CHERRY_LAUNCHER_EXE] = launcherExe

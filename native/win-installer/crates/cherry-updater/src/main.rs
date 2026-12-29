@@ -9,16 +9,17 @@ use clap::{Parser, Subcommand};
 use installer_core::bundle::{BundleSource, HttpBundleSource, LocalBundleSource};
 use installer_core::manifest::ReleaseManifest;
 use installer_core::staging::stage_version;
-use installer_core::state::{InstallScope, InstallState};
-use installer_core::switch::{apply_staged_version, gc_stale_versions, migrate_nsis_install};
+use installer_core::state::InstallScope;
+use installer_core::switch::{
+    apply_staged_version, gc_stale_versions, migrate_nsis_install, uninstall_installation,
+};
 use installer_core::ui_contract::{JsonProgressUiHost, ProgressEvent, ProgressPhase, UiHost};
 use installer_core::win_shell::{
-    is_directory_writable, launcher_exe_path, relaunch_elevated, unregister_windows_shell,
-    wait_for_pid_exit,
+    is_directory_writable, launcher_exe_path, relaunch_elevated, wait_for_pid_exit,
 };
-use installer_ui::{NshUiHost, run_with_progress_window};
+use installer_ui::{NshUiHost, run_uninstall_flow, run_with_progress_window};
 
-#[derive(Parser)]
+#[derive(Parser, Debug)]
 #[command(
     name = "cherry-updater",
     about = "Cherry Studio Windows incremental updater and uninstaller"
@@ -28,7 +29,7 @@ struct Cli {
     command: CommandMode,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum CommandMode {
     /// Background-stage a target version using hardlink reuse and single-range bundle fetches.
     Stage {
@@ -166,7 +167,6 @@ fn main() -> ExitCode {
             let json_ui = JsonProgressUiHost;
             let nsh_ui = NshUiHost::new(true);
             let ui: &dyn UiHost = if json_progress { &json_ui } else { &nsh_ui };
-
             let res = (|| {
                 let manifest = load_manifest(manifest_file.as_deref(), manifest_url.as_deref())?;
                 let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
@@ -220,16 +220,20 @@ fn main() -> ExitCode {
                 }
                 let manifest = load_manifest(Some(&manifest_file), None)?;
                 let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
-                apply_staged_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), ui)
+                let state = apply_staged_version(
+                    &install_dir,
+                    &manifest,
+                    &public_key_b64,
+                    source.as_ref(),
+                    ui,
+                )?;
+                if !no_relaunch {
+                    let _ = Command::new(launcher_exe_path(&install_dir_for_launch)).spawn();
+                }
+                Ok(state)
             });
             match res {
-                Ok(_) => {
-                    if !no_relaunch {
-                        let stub = launcher_exe_path(&install_dir_for_launch);
-                        let _ = Command::new(stub).spawn();
-                    }
-                    ExitCode::SUCCESS
-                }
+                Ok(_) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,
             }
         }
@@ -269,23 +273,83 @@ fn main() -> ExitCode {
             install_dir,
             silent,
         } => {
-            let ui = NshUiHost::new(silent);
-            let choice = match ui.prompt_uninstall(&install_dir) {
-                Ok(c) if c.confirmed => c,
-                _ => return ExitCode::SUCCESS,
-            };
-            let scope = InstallState::load(&install_dir)
-                .map(|s| s.install_scope)
-                .unwrap_or(InstallScope::PerUser);
-            let _ = unregister_windows_shell(&install_dir, scope);
-            let _ = choice.remove_user_data;
-            let _ = fs::remove_dir_all(&install_dir);
-            ExitCode::SUCCESS
+            let root_for_worker = install_dir.clone();
+            match run_uninstall_flow(install_dir, silent, move |choice, _ui| {
+                if !choice.confirmed {
+                    return Ok(());
+                }
+                if !is_directory_writable(&root_for_worker) {
+                    let args = vec![
+                        "uninstall".to_string(),
+                        "--silent".to_string(),
+                        "--install-dir".to_string(),
+                        root_for_worker.to_string_lossy().into_owned(),
+                    ];
+                    return relaunch_elevated(&args);
+                }
+                uninstall_installation(&root_for_worker, choice.remove_user_data)?;
+                Ok(())
+            }) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    NshUiHost::new(true).show_error("Uninstall Failed", &err.to_string());
+                    ExitCode::FAILURE
+                }
+            }
         }
 
         CommandMode::Gc { install_dir } => {
             gc_stale_versions(&install_dir);
             ExitCode::SUCCESS
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use installer_core::win_shell::format_uninstall_command;
+
+    fn split_win_cmdline(cmd: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut in_quotes = false;
+        for ch in cmd.chars() {
+            match ch {
+                '"' => in_quotes = !in_quotes,
+                ' ' if !in_quotes => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    #[test]
+    fn registered_windows_uninstall_commands_parse_through_real_cli() {
+        let updater = PathBuf::from(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio\updater.exe");
+        let root = PathBuf::from(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio");
+
+        for (silent_flag, expected_silent) in [(false, false), (true, true)] {
+            let cmd = format_uninstall_command(&updater, &root, silent_flag);
+            let argv = split_win_cmdline(&cmd);
+            let parsed = Cli::try_parse_from(argv).expect("registered UninstallString must parse");
+            match parsed.command {
+                CommandMode::Uninstall {
+                    install_dir,
+                    silent,
+                } => {
+                    assert_eq!(install_dir, root);
+                    assert_eq!(silent, expected_silent);
+                }
+                other => panic!("expected Uninstall subcommand, got {other:?}"),
+            }
         }
     }
 }

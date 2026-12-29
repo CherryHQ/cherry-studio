@@ -187,10 +187,10 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<void> {
+  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<boolean> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
-      return
+      return true
     }
 
     // Path registry must be initialized by preboot — see initPathRegistry()
@@ -252,7 +252,7 @@ export class Application {
       this.dismissStartupPanel()
       if (error instanceof ServiceInitError) {
         await this.handleFatalServiceError(error)
-        return
+        return false
       }
       throw error
     }
@@ -260,6 +260,7 @@ export class Application {
     const totalDuration = performance.now() - bootstrapStart
     logger.info(`Bootstrap complete (${totalDuration.toFixed(3)}ms)`)
     logger.debug(`\n${this.lifecycleManager.getBootstrapSummary(totalDuration, regSummary.excluded)}`)
+    return true
   }
 
   /**
@@ -459,7 +460,8 @@ export class Application {
       if (launcherExe) {
         options = options || {}
         options.execPath = launcherExe
-        options.args = options.args || []
+        // Preserve cold-start arguments (e.g. cherrystudio:// deep links) unless overridden.
+        options.args = options.args ?? process.argv.slice(1)
       }
     }
 

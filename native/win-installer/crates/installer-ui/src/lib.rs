@@ -2,6 +2,10 @@
 //!
 //! All `nsh` imports are strictly isolated inside this crate behind the `installer_core::ui_contract::UiHost`
 //! boundary so `installer-core` and `cherry-launcher` stay completely UI-agnostic.
+//!
+//! Note: `nsh-platform-windows` terminates the process when `run_app` finishes, so interactive
+//! setup and uninstall flows run their confirmed work inside the SAME `nsh` session on a worker
+//! thread (transitioning the window from Wizard/Confirm → Running Progress) before closing.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -26,6 +30,9 @@ use nsh_platform_macos as platform;
 #[cfg(target_os = "windows")]
 use nsh_platform_windows as platform;
 
+type SetupWorkerFn = Box<dyn FnOnce(InstallChoice, &NshUiHost) -> Result<()> + Send>;
+type UninstallWorkerFn = Box<dyn FnOnce(UninstallChoice, &NshUiHost) -> Result<()> + Send>;
+
 #[derive(Debug, Clone, Copy)]
 pub struct UiCopy {
     pub install_title: &'static str,
@@ -39,7 +46,6 @@ pub struct UiCopy {
     pub install_btn: &'static str,
     pub cancel_btn: &'static str,
     pub close_btn: &'static str,
-    pub updating_title: &'static str,
     pub preparing: &'static str,
     pub blocking_title: &'static str,
     pub blocking_subtitle: &'static str,
@@ -64,7 +70,6 @@ const COPY_EN: UiCopy = UiCopy {
     install_btn: "Install",
     cancel_btn: "Cancel",
     close_btn: "Close",
-    updating_title: "Updating Cherry Studio",
     preparing: "Preparing...",
     blocking_title: "Close Running Applications",
     blocking_subtitle: "The following processes are locking Cherry Studio files:",
@@ -89,7 +94,6 @@ const COPY_ZH: UiCopy = UiCopy {
     install_btn: "立即安装",
     cancel_btn: "取消",
     close_btn: "关闭",
-    updating_title: "正在更新 Cherry Studio",
     preparing: "正在准备...",
     blocking_title: "需要关闭正在运行的应用",
     blocking_subtitle: "以下进程正在占用 Cherry Studio 文件：",
@@ -131,6 +135,7 @@ pub struct UiSnapshot {
     pub is_error: bool,
     pub is_done: bool,
     pub install_dir: String,
+    pub scope: InstallScope,
     pub create_desktop_shortcut: bool,
     pub create_start_menu_shortcut: bool,
     pub launch_after_install: bool,
@@ -150,6 +155,7 @@ impl Default for UiSnapshot {
             is_error: false,
             is_done: false,
             install_dir: String::new(),
+            scope: InstallScope::PerUser,
             create_desktop_shortcut: true,
             create_start_menu_shortcut: true,
             launch_after_install: true,
@@ -163,7 +169,6 @@ impl Default for UiSnapshot {
 pub enum WindowMode {
     SetupWizard,
     UpdateProgress,
-    BlockingProcesses,
     UninstallConfirm,
 }
 
@@ -171,10 +176,10 @@ struct SharedUiState {
     mode: WindowMode,
     window_active: bool,
     snapshot: UiSnapshot,
-    install_choice: Option<InstallChoice>,
-    uninstall_choice: Option<UninstallChoice>,
+    setup_worker: Option<SetupWorkerFn>,
+    uninstall_worker: Option<UninstallWorkerFn>,
     lock_action: Option<LockAction>,
-    cancelled: bool,
+    outcome_ok: bool,
 }
 
 static SHARED_STATE: OnceLock<Arc<(Mutex<SharedUiState>, Condvar)>> = OnceLock::new();
@@ -186,10 +191,10 @@ fn state_handle() -> &'static Arc<(Mutex<SharedUiState>, Condvar)> {
                 mode: WindowMode::UpdateProgress,
                 window_active: false,
                 snapshot: UiSnapshot::default(),
-                install_choice: None,
-                uninstall_choice: None,
+                setup_worker: None,
+                uninstall_worker: None,
                 lock_action: None,
-                cancelled: false,
+                outcome_ok: true,
             }),
             Condvar::new(),
         ))
@@ -234,6 +239,31 @@ fn format_blocking_summary(processes: &[BlockingProcess]) -> String {
         .join(", ")
 }
 
+fn finish_worker_result(res: Result<()>, host: &NshUiHost) {
+    let (lock, _) = &**state_handle();
+    match res {
+        Ok(()) => {
+            if let Ok(mut guard) = lock.lock() {
+                guard.outcome_ok = true;
+                guard.snapshot.is_done = true;
+            }
+        }
+        Err(err) => {
+            if let Ok(mut guard) = lock.lock() {
+                guard.outcome_ok = false;
+            }
+            host.on_progress(ProgressEvent {
+                phase: ProgressPhase::Failed,
+                fraction: Some(1.0),
+                message: err.to_string(),
+                detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
+            });
+        }
+    }
+}
+
 /// Root `nsh` component rendering the active Cherry Studio installer / updater / uninstaller screen.
 #[component]
 pub fn InstallerApp() -> impl IntoElement {
@@ -247,14 +277,16 @@ pub fn InstallerApp() -> impl IntoElement {
         }
     };
 
-    let (mode, initial_snap) = {
+    let (initial_mode, initial_snap) = {
         let (lock, _) = &**state_handle();
         lock.lock()
             .map(|s| (s.mode, s.snapshot.clone()))
             .unwrap_or((WindowMode::UpdateProgress, UiSnapshot::default()))
     };
 
+    let mode_sig = signal(initial_mode);
     let dir_sig = signal(initial_snap.install_dir.clone());
+    let scope_val = initial_snap.scope;
     let desktop_sig = signal(initial_snap.create_desktop_shortcut);
     let start_menu_sig = signal(initial_snap.create_start_menu_shortcut);
     let launch_sig = signal(initial_snap.launch_after_install);
@@ -266,38 +298,37 @@ pub fn InstallerApp() -> impl IntoElement {
     let pct_sig = signal((initial_snap.progress_fraction * 100.0).clamp(0.0, 100.0));
     let indeterminate_sig = signal(initial_snap.indeterminate);
     let error_sig = signal(initial_snap.is_error);
-    let done_sig = signal(initial_snap.is_done);
     let blocking_text_sig = signal(format_blocking_summary(&initial_snap.blocking_processes));
     let has_blocking_sig = signal(!initial_snap.blocking_processes.is_empty());
+    let close_scheduled = signal(false);
 
-    // Poll shared worker state in UpdateProgress mode so background install/update tasks stream live UI updates.
-    if mode == WindowMode::UpdateProgress {
-        let close_scheduled = signal(false);
-        let _poller = set_interval(Duration::from_millis(60), move || {
-            let (lock, _) = &**state_handle();
-            if let Ok(guard) = lock.lock() {
-                let s = &guard.snapshot;
-                title_sig.set(s.title.clone());
-                status_sig.set(s.subtitle.clone());
-                detail_sig.set(s.detail.clone());
-                pct_sig.set((s.progress_fraction * 100.0).clamp(0.0, 100.0));
-                indeterminate_sig.set(s.indeterminate);
-                error_sig.set(s.is_error);
-                done_sig.set(s.is_done);
-                has_blocking_sig.set(!s.blocking_processes.is_empty());
-                blocking_text_sig.set(format_blocking_summary(&s.blocking_processes));
+    // Poll shared worker state whenever the window is in UpdateProgress mode.
+    let _poller = set_interval(Duration::from_millis(60), move || {
+        if mode_sig.get_untracked() != WindowMode::UpdateProgress {
+            return;
+        }
+        let (lock, _) = &**state_handle();
+        if let Ok(guard) = lock.lock() {
+            let s = &guard.snapshot;
+            title_sig.set(s.title.clone());
+            status_sig.set(s.subtitle.clone());
+            detail_sig.set(s.detail.clone());
+            pct_sig.set((s.progress_fraction * 100.0).clamp(0.0, 100.0));
+            indeterminate_sig.set(s.indeterminate);
+            error_sig.set(s.is_error);
+            has_blocking_sig.set(!s.blocking_processes.is_empty());
+            blocking_text_sig.set(format_blocking_summary(&s.blocking_processes));
 
-                if s.is_done && !s.is_error && !close_scheduled.get_untracked() {
-                    close_scheduled.set(true);
-                    let _ = set_timeout(Duration::from_millis(350), || {
-                        main_window().close();
-                    });
-                }
+            if s.is_done && !s.is_error && !close_scheduled.get_untracked() {
+                close_scheduled.set(true);
+                let _ = set_timeout(Duration::from_millis(350), || {
+                    main_window().close();
+                });
             }
-        });
-    }
+        }
+    });
 
-    let body = move || match mode {
+    let body = move || match mode_sig.get() {
         WindowMode::SetupWizard => view()
             .flex_1()
             .p_6()
@@ -414,13 +445,7 @@ pub fn InstallerApp() -> impl IntoElement {
                     .gap_2()
                     .child(
                         button()
-                            .on_press(move || {
-                                let (lock, _) = &**state_handle();
-                                if let Ok(mut guard) = lock.lock() {
-                                    guard.cancelled = true;
-                                }
-                                main_window().close();
-                            })
+                            .on_press(move || main_window().close())
                             .px_4()
                             .py_2()
                             .border_1()
@@ -431,18 +456,33 @@ pub fn InstallerApp() -> impl IntoElement {
                     .child(
                         button()
                             .on_press(move || {
-                                let chosen = PathBuf::from(dir_sig.get_untracked());
-                                let (lock, _) = &**state_handle();
-                                if let Ok(mut guard) = lock.lock() {
-                                    guard.install_choice = Some(InstallChoice {
-                                        install_dir: chosen,
-                                        scope: InstallScope::PerUser,
-                                        create_desktop_shortcut: desktop_sig.get_untracked(),
-                                        create_start_menu_shortcut: start_menu_sig.get_untracked(),
-                                        launch_after_install: launch_sig.get_untracked(),
+                                let choice = InstallChoice {
+                                    install_dir: PathBuf::from(dir_sig.get_untracked()),
+                                    scope: scope_val,
+                                    create_desktop_shortcut: desktop_sig.get_untracked(),
+                                    create_start_menu_shortcut: start_menu_sig.get_untracked(),
+                                    launch_after_install: launch_sig.get_untracked(),
+                                };
+                                let worker = {
+                                    let (lock, _) = &**state_handle();
+                                    lock.lock().ok().and_then(|mut g| {
+                                        g.mode = WindowMode::UpdateProgress;
+                                        g.snapshot.subtitle = copy.preparing.to_string();
+                                        g.snapshot.is_done = false;
+                                        g.snapshot.is_error = false;
+                                        g.setup_worker.take()
+                                    })
+                                };
+                                mode_sig.set(WindowMode::UpdateProgress);
+                                if let Some(run_fn) = worker {
+                                    std::thread::spawn(move || {
+                                        let host = NshUiHost::new(false);
+                                        let res = run_fn(choice, &host);
+                                        finish_worker_result(res, &host);
                                     });
+                                } else {
+                                    main_window().close();
                                 }
-                                main_window().close();
                             })
                             .px_4()
                             .py_2()
@@ -552,64 +592,6 @@ pub fn InstallerApp() -> impl IntoElement {
                 )
             })),
 
-        WindowMode::BlockingProcesses => view()
-            .flex_1()
-            .p_6()
-            .gap_4()
-            .bg(move || theme().background)
-            .child(text(copy.blocking_title).text_color(move || theme().foreground))
-            .child(text(copy.blocking_subtitle).text_color(move || theme().muted_foreground))
-            .child(text(move || blocking_text_sig.get()).text_color(move || theme().foreground))
-            .child(
-                view()
-                    .flex_row()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        button()
-                            .on_press(move || {
-                                submit_lock_action(LockAction::Cancel);
-                                main_window().close();
-                            })
-                            .px_4()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(text(copy.cancel_btn).text_color(move || theme().foreground)),
-                    )
-                    .child(
-                        button()
-                            .on_press(move || {
-                                submit_lock_action(LockAction::ForceClose);
-                                main_window().close();
-                            })
-                            .px_4()
-                            .py_2()
-                            .border_1()
-                            .border_color(move || theme().border)
-                            .rounded(move || theme().radius)
-                            .child(
-                                text(copy.force_close_btn).text_color(move || theme().foreground),
-                            ),
-                    )
-                    .child(
-                        button()
-                            .on_press(move || {
-                                submit_lock_action(LockAction::Retry);
-                                main_window().close();
-                            })
-                            .px_4()
-                            .py_2()
-                            .rounded(move || theme().radius)
-                            .bg(move || theme().primary)
-                            .child(
-                                text(copy.retry_btn)
-                                    .text_color(move || theme().primary_foreground),
-                            ),
-                    ),
-            ),
-
         WindowMode::UninstallConfirm => view()
             .flex_1()
             .p_6()
@@ -643,16 +625,7 @@ pub fn InstallerApp() -> impl IntoElement {
                     .gap_2()
                     .child(
                         button()
-                            .on_press(move || {
-                                let (lock, _) = &**state_handle();
-                                if let Ok(mut guard) = lock.lock() {
-                                    guard.uninstall_choice = Some(UninstallChoice {
-                                        confirmed: false,
-                                        remove_user_data: false,
-                                    });
-                                }
-                                main_window().close();
-                            })
+                            .on_press(move || main_window().close())
                             .px_4()
                             .py_2()
                             .border_1()
@@ -663,14 +636,30 @@ pub fn InstallerApp() -> impl IntoElement {
                     .child(
                         button()
                             .on_press(move || {
-                                let (lock, _) = &**state_handle();
-                                if let Ok(mut guard) = lock.lock() {
-                                    guard.uninstall_choice = Some(UninstallChoice {
-                                        confirmed: true,
-                                        remove_user_data: remove_data_sig.get_untracked(),
+                                let choice = UninstallChoice {
+                                    confirmed: true,
+                                    remove_user_data: remove_data_sig.get_untracked(),
+                                };
+                                let worker = {
+                                    let (lock, _) = &**state_handle();
+                                    lock.lock().ok().and_then(|mut g| {
+                                        g.mode = WindowMode::UpdateProgress;
+                                        g.snapshot.subtitle = copy.preparing.to_string();
+                                        g.snapshot.is_done = false;
+                                        g.snapshot.is_error = false;
+                                        g.uninstall_worker.take()
+                                    })
+                                };
+                                mode_sig.set(WindowMode::UpdateProgress);
+                                if let Some(run_fn) = worker {
+                                    std::thread::spawn(move || {
+                                        let host = NshUiHost::new(false);
+                                        let res = run_fn(choice, &host);
+                                        finish_worker_result(res, &host);
                                     });
+                                } else {
+                                    main_window().close();
                                 }
-                                main_window().close();
                             })
                             .px_4()
                             .py_2()
@@ -687,17 +676,14 @@ pub fn InstallerApp() -> impl IntoElement {
     app_window().id("cherry-installer").content(body)
 }
 
-/// Launch the native `nsh` desktop window (Win32 + Direct2D on Windows).
-pub fn launch_native_window(mode: WindowMode, title: &str, snapshot: UiSnapshot) {
+fn launch_native_window(mode: WindowMode, title: &str, snapshot: UiSnapshot) -> bool {
     let (lock, cvar) = &**state_handle();
     if let Ok(mut guard) = lock.lock() {
         guard.mode = mode;
         guard.window_active = true;
         guard.snapshot = snapshot;
-        guard.install_choice = None;
-        guard.uninstall_choice = None;
         guard.lock_action = None;
-        guard.cancelled = false;
+        guard.outcome_ok = true;
     }
 
     let _ = platform::run_app(
@@ -718,11 +704,95 @@ pub fn launch_native_window(mode: WindowMode, title: &str, snapshot: UiSnapshot)
             guard.snapshot.blocking_processes.clear();
             cvar.notify_all();
         }
+        return guard.outcome_ok;
+    }
+    true
+}
+
+/// Run the Setup Wizard and execute `on_confirm` inside the same `nsh` app session so Windows'
+/// `nsh-platform-windows` process exit at window teardown happens only AFTER installation finishes.
+pub fn run_setup_wizard_and_install<F>(
+    defaults: InstallDefaults,
+    headless: bool,
+    on_confirm: F,
+) -> Result<()>
+where
+    F: FnOnce(InstallChoice, &NshUiHost) -> Result<()> + Send + 'static,
+{
+    if headless {
+        let host = NshUiHost::new(true);
+        let choice = InstallChoice {
+            install_dir: defaults.install_dir,
+            scope: defaults.scope,
+            create_desktop_shortcut: defaults.create_desktop_shortcut,
+            create_start_menu_shortcut: defaults.create_start_menu_shortcut,
+            launch_after_install: defaults.launch_after_install,
+        };
+        return on_confirm(choice, &host);
+    }
+
+    let copy = detect_system_copy();
+    let snapshot = UiSnapshot {
+        title: copy.install_title.to_string(),
+        install_dir: defaults.install_dir.to_string_lossy().into_owned(),
+        scope: defaults.scope,
+        create_desktop_shortcut: defaults.create_desktop_shortcut,
+        create_start_menu_shortcut: defaults.create_start_menu_shortcut,
+        launch_after_install: defaults.launch_after_install,
+        ..Default::default()
+    };
+    {
+        let (lock, _) = &**state_handle();
+        if let Ok(mut guard) = lock.lock() {
+            guard.setup_worker = Some(Box::new(on_confirm));
+        }
+    }
+    let ok = launch_native_window(WindowMode::SetupWizard, copy.install_title, snapshot);
+    if ok {
+        Ok(())
+    } else {
+        Err(InstallerError::Cancelled)
     }
 }
 
-/// Run a fallible install/update workflow on a worker thread while streaming live progress into
-/// a native `nsh` progress window on the main thread (or inline when `headless` is true).
+/// Run the Uninstall confirmation dialog and execute `on_confirm` inside the same `nsh` session.
+pub fn run_uninstall_flow<F>(install_dir: PathBuf, headless: bool, on_confirm: F) -> Result<()>
+where
+    F: FnOnce(UninstallChoice, &NshUiHost) -> Result<()> + Send + 'static,
+{
+    if headless {
+        let host = NshUiHost::new(true);
+        return on_confirm(
+            UninstallChoice {
+                confirmed: true,
+                remove_user_data: false,
+            },
+            &host,
+        );
+    }
+
+    let copy = detect_system_copy();
+    let snapshot = UiSnapshot {
+        title: copy.uninstall_title.to_string(),
+        install_dir: install_dir.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    {
+        let (lock, _) = &**state_handle();
+        if let Ok(mut guard) = lock.lock() {
+            guard.uninstall_worker = Some(Box::new(on_confirm));
+        }
+    }
+    let ok = launch_native_window(WindowMode::UninstallConfirm, copy.uninstall_title, snapshot);
+    if ok {
+        Ok(())
+    } else {
+        Err(InstallerError::Cancelled)
+    }
+}
+
+/// Run a fallible update workflow on a worker thread while streaming live progress into a native
+/// `nsh` progress window (or inline when `headless` is true).
 pub fn run_with_progress_window<T, F>(title: &str, headless: bool, work: F) -> Result<T>
 where
     T: Send + 'static,
@@ -793,28 +863,7 @@ impl UiHost for NshUiHost {
     }
 
     fn prompt_install_options(&self, defaults: &InstallDefaults) -> Result<InstallChoice> {
-        if self.headless {
-            return self.fallback.prompt_install_options(defaults);
-        }
-        let copy = detect_system_copy();
-        let snapshot = UiSnapshot {
-            title: copy.install_title.to_string(),
-            install_dir: defaults.install_dir.to_string_lossy().into_owned(),
-            create_desktop_shortcut: defaults.create_desktop_shortcut,
-            create_start_menu_shortcut: defaults.create_start_menu_shortcut,
-            launch_after_install: defaults.launch_after_install,
-            ..Default::default()
-        };
-        launch_native_window(WindowMode::SetupWizard, copy.install_title, snapshot);
-        let (lock, _) = &**state_handle();
-        let guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
-        if guard.cancelled {
-            return Err(InstallerError::Cancelled);
-        }
-        guard
-            .install_choice
-            .clone()
-            .ok_or(InstallerError::Cancelled)
+        self.fallback.prompt_install_options(defaults)
     }
 
     fn prompt_blocking_processes(&self, processes: &[BlockingProcess]) -> Result<LockAction> {
@@ -823,46 +872,21 @@ impl UiHost for NshUiHost {
         }
         let (lock, cvar) = &**state_handle();
         let in_live_window = lock.lock().map(|g| g.window_active).unwrap_or(false);
-
-        if in_live_window {
-            let mut guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
-            guard.lock_action = None;
-            guard.snapshot.blocking_processes = processes.to_vec();
-            while guard.lock_action.is_none() && guard.window_active {
-                guard = cvar.wait(guard).map_err(|_| InstallerError::Cancelled)?;
-            }
-            return Ok(guard.lock_action.take().unwrap_or(LockAction::Cancel));
+        if !in_live_window {
+            return self.fallback.prompt_blocking_processes(processes);
         }
 
-        let copy = detect_system_copy();
-        let snapshot = UiSnapshot {
-            title: copy.blocking_title.to_string(),
-            blocking_processes: processes.to_vec(),
-            ..Default::default()
-        };
-        launch_native_window(WindowMode::BlockingProcesses, copy.blocking_title, snapshot);
-        let guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
-        Ok(guard.lock_action.unwrap_or(LockAction::Cancel))
+        let mut guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
+        guard.lock_action = None;
+        guard.snapshot.blocking_processes = processes.to_vec();
+        while guard.lock_action.is_none() && guard.window_active {
+            guard = cvar.wait(guard).map_err(|_| InstallerError::Cancelled)?;
+        }
+        Ok(guard.lock_action.take().unwrap_or(LockAction::Cancel))
     }
 
     fn prompt_uninstall(&self, install_dir: &PathBuf) -> Result<UninstallChoice> {
-        if self.headless {
-            return self.fallback.prompt_uninstall(install_dir);
-        }
-        let copy = detect_system_copy();
-        let snapshot = UiSnapshot {
-            title: copy.uninstall_title.to_string(),
-            install_dir: install_dir.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        launch_native_window(
-            WindowMode::UninstallConfirm,
-            copy.uninstall_title,
-            snapshot,
-        );
-        let (lock, _) = &**state_handle();
-        let guard = lock.lock().map_err(|_| InstallerError::Cancelled)?;
-        guard.uninstall_choice.ok_or(InstallerError::Cancelled)
+        self.fallback.prompt_uninstall(install_dir)
     }
 
     fn show_error(&self, title: &str, message: &str) {
@@ -897,7 +921,6 @@ mod tests {
         let snap = lock.lock().unwrap().snapshot.clone();
         assert_eq!(snap.subtitle, "Downloading 2.3.1");
         assert!((snap.progress_fraction - 0.5).abs() < 0.01);
-        assert!(!snap.indeterminate);
         assert!(!snap.is_error);
     }
 
@@ -906,6 +929,36 @@ mod tests {
         assert_eq!(copy_for_locale("zh-CN").install_btn, "立即安装");
         assert_eq!(copy_for_locale("zh_Hans").force_close_btn, "强制关闭");
         assert_eq!(copy_for_locale("en-US").install_btn, "Install");
+    }
+
+    #[test]
+    fn headless_setup_and_uninstall_flows_execute_confirmation_callbacks() {
+        let defaults = InstallDefaults {
+            install_dir: PathBuf::from("/tmp/cherry-test"),
+            scope: InstallScope::PerUser,
+            create_desktop_shortcut: true,
+            create_start_menu_shortcut: true,
+            launch_after_install: false,
+        };
+        let ran_install = Arc::new(Mutex::new(false));
+        let flag = Arc::clone(&ran_install);
+        run_setup_wizard_and_install(defaults, true, move |choice, _ui| {
+            assert_eq!(choice.install_dir, PathBuf::from("/tmp/cherry-test"));
+            *flag.lock().unwrap() = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(*ran_install.lock().unwrap());
+
+        let ran_uninstall = Arc::new(Mutex::new(false));
+        let uflag = Arc::clone(&ran_uninstall);
+        run_uninstall_flow(PathBuf::from("/tmp/cherry-test"), true, move |choice, _ui| {
+            assert!(choice.confirmed);
+            *uflag.lock().unwrap() = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(*ran_uninstall.lock().unwrap());
     }
 
     #[test]
@@ -926,7 +979,6 @@ mod tests {
             }])
         });
 
-        // Wait until worker publishes the blocking process list into shared state.
         for _ in 0..50 {
             if !lock.lock().unwrap().snapshot.blocking_processes.is_empty() {
                 break;

@@ -344,6 +344,7 @@ name = "cherry-launcher"
 version = "0.1.0"
 dependencies = [
  "installer-core",
+ "tempfile",
 ]
 
 [[package]]

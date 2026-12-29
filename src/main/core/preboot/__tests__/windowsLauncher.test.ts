@@ -24,13 +24,19 @@ function stubElectron({
   exePath,
   setAppDetails = vi.fn(),
   setLoginItemSettings = vi.fn(),
-  setAsDefaultProtocolClient = vi.fn()
+  setAsDefaultProtocolClient = vi.fn(),
+  relaunch = vi.fn(),
+  exit = vi.fn(),
+  showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: false }))
 }: {
   isPackaged?: boolean
   exePath: string
   setAppDetails?: ReturnType<typeof vi.fn>
   setLoginItemSettings?: ReturnType<typeof vi.fn>
   setAsDefaultProtocolClient?: ReturnType<typeof vi.fn>
+  relaunch?: ReturnType<typeof vi.fn>
+  exit?: ReturnType<typeof vi.fn>
+  showMessageBox?: ReturnType<typeof vi.fn>
 }) {
   const BrowserWindowMock = vi.fn().mockImplementation(function () {
     return {
@@ -49,28 +55,46 @@ function stubElectron({
       isPackaged,
       getPath: vi.fn((key: string) => (key === 'exe' ? exePath : os.tmpdir())),
       getName: () => 'CherryStudio',
+      whenReady: vi.fn(async () => undefined),
       setPath: vi.fn(),
       setAppLogsPath: vi.fn(),
       setLoginItemSettings,
       setAsDefaultProtocolClient,
+      relaunch,
+      exit,
       on: vi.fn(),
       removeListener: vi.fn()
     },
+    dialog: {
+      showMessageBox
+    },
     BrowserWindow: BrowserWindowMock
   }))
-  return { BrowserWindowMock, setAppDetails, setLoginItemSettings, setAsDefaultProtocolClient }
+  return {
+    BrowserWindowMock,
+    setAppDetails,
+    setLoginItemSettings,
+    setAsDefaultProtocolClient,
+    relaunch,
+    exit,
+    showMessageBox
+  }
 }
 
 describe('Windows Rust stub launcher integration', () => {
   let root: string
+  let originalArgv: string[]
 
   beforeEach(() => {
     vi.resetModules()
+    originalArgv = [...process.argv]
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'win-launcher-'))
   })
 
   afterEach(() => {
+    process.argv = originalArgv
     vi.unstubAllEnvs()
+    vi.restoreAllMocks()
     fs.rmSync(root, { recursive: true, force: true })
   })
 
@@ -103,7 +127,7 @@ describe('Windows Rust stub launcher integration', () => {
     return { installDir, launcherExe, versionExe, stateFile }
   }
 
-  it('resolves stable stub launcher from CHERRY_LAUNCHER_EXE and rejects spoofed paths', async () => {
+  it('resolves stub launcher from matching env or structural versions/<ver>/ and rejects unrelated installs', async () => {
     const { installDir, launcherExe, versionExe } = seedVersionedInstall('2.3.1')
     stubPlatform({ isWin: true, isPortable: false })
     stubElectron({ isPackaged: true, exePath: versionExe })
@@ -114,16 +138,29 @@ describe('Windows Rust stub launcher integration', () => {
     const { resolveWindowsLauncherContext } = await import('../windowsLauncher')
     expect(resolveWindowsLauncherContext()).toMatchObject({
       launcherExe,
-      installDir
+      installDir,
+      runningVersion: '2.3.1'
     })
 
-    // Spoofed env pointing to a nonexistent binary falls back to verified structural detection.
-    vi.stubEnv('CHERRY_LAUNCHER_EXE', path.join(root, 'missing', 'Cherry Studio.exe'))
-    vi.stubEnv('CHERRY_INSTALL_DIR', path.join(root, 'missing'))
+    // Inherited env vars pointing to an existing unrelated sibling install must NOT hijack this install.
+    const siblingDir = path.join(root, 'SiblingInstall')
+    const siblingStub = path.join(siblingDir, 'Cherry Studio.exe')
+    fs.mkdirSync(siblingDir, { recursive: true })
+    fs.writeFileSync(siblingStub, 'sibling-stub')
+    vi.stubEnv('CHERRY_LAUNCHER_EXE', siblingStub)
+    vi.stubEnv('CHERRY_INSTALL_DIR', siblingDir)
     expect(resolveWindowsLauncherContext()).toMatchObject({
       launcherExe,
-      installDir
+      installDir,
+      runningVersion: '2.3.1'
     })
+
+    // A flat NSIS install inheriting valid env vars from another install must return undefined.
+    const flatDir = path.join(root, 'FlatNsis')
+    const flatExe = path.join(flatDir, 'Cherry Studio.exe')
+    fs.mkdirSync(flatDir, { recursive: true })
+    fs.writeFileSync(flatExe, 'flat-nsis')
+    expect(resolveWindowsLauncherContext(flatExe)).toBeUndefined()
   })
 
   it('returns undefined on non-Windows, portable, unpackaged dev, or flat NSIS installs', async () => {
@@ -131,7 +168,13 @@ describe('Windows Rust stub launcher integration', () => {
     vi.stubEnv('CHERRY_LAUNCHER_EXE', launcherExe)
     vi.stubEnv('CHERRY_INSTALL_DIR', installDir)
 
+    // Non-Windows always returns undefined
+    stubPlatform({ isWin: false, isPortable: false })
+    stubElectron({ isPackaged: true, exePath: versionExe })
+    expect((await import('../windowsLauncher')).resolveWindowsLauncherContext()).toBeUndefined()
+
     // Portable build ignores launcher env
+    vi.resetModules()
     stubPlatform({ isWin: true, isPortable: true })
     stubElectron({ isPackaged: true, exePath: versionExe })
     expect((await import('../windowsLauncher')).resolveWindowsLauncherContext()).toBeUndefined()
@@ -142,34 +185,119 @@ describe('Windows Rust stub launcher integration', () => {
     stubElectron({ isPackaged: false, exePath: versionExe })
     expect((await import('../windowsLauncher')).resolveWindowsLauncherContext()).toBeUndefined()
 
-    // Flat NSIS install without env or versions/<ver>/ layout returns undefined
+    // Flat NSIS install without versions/<ver>/ layout returns undefined
     vi.resetModules()
     vi.unstubAllEnvs()
-    const flatExe = path.join(root, 'FlatNSIS', 'Cherry Studio.exe')
-    fs.mkdirSync(path.dirname(flatExe), { recursive: true })
-    fs.writeFileSync(flatExe, 'nsis')
+    const flatDir = path.join(root, 'FlatNSIS')
+    const flatExe = path.join(flatDir, 'Cherry Studio.exe')
+    fs.mkdirSync(flatDir, { recursive: true })
+    fs.writeFileSync(flatExe, 'nsis-electron')
     stubPlatform({ isWin: true, isPortable: false })
     stubElectron({ isPackaged: true, exePath: flatExe })
     expect((await import('../windowsLauncher')).resolveWindowsLauncherContext()).toBeUndefined()
   })
 
-  it('atomically confirms pending boot state in state.json and is idempotent afterward', async () => {
-    const { installDir, launcherExe, versionExe, stateFile } = seedVersionedInstall('2.3.1', true)
+  it('confirms boot only when runningVersion matches state.activeVersion', async () => {
+    const v1 = seedVersionedInstall('2.3.0', false)
+    const v2 = seedVersionedInstall('2.3.1', true)
     stubPlatform({ isWin: true, isPortable: false })
-    stubElectron({ isPackaged: true, exePath: versionExe })
-    vi.stubEnv('CHERRY_LAUNCHER_EXE', launcherExe)
-    vi.stubEnv('CHERRY_INSTALL_DIR', installDir)
 
-    const { confirmWindowsLauncherBoot } = await import('../windowsLauncher')
+    // Running retained previous version 2.3.0 must NOT clear 2.3.1's pendingVerification.
+    stubElectron({ isPackaged: true, exePath: v1.versionExe })
+    const { confirmWindowsLauncherBoot: confirmFromV1 } = await import('@main/services/windowsLauncherBoot')
+    expect(confirmFromV1()).toBe(false)
+    const stillPending = JSON.parse(fs.readFileSync(v2.stateFile, 'utf8'))
+    expect(stillPending.pendingVerification).toBe(true)
+    expect(stillPending.bootFailures).toBe(1)
+
+    // Running active version 2.3.1 confirms boot and clears pendingVerification atomically.
+    vi.resetModules()
+    stubPlatform({ isWin: true, isPortable: false })
+    stubElectron({ isPackaged: true, exePath: v2.versionExe })
+    vi.stubEnv('CHERRY_LAUNCHER_EXE', v2.launcherExe)
+    vi.stubEnv('CHERRY_INSTALL_DIR', v2.installDir)
+    const { confirmWindowsLauncherBoot } = await import('@main/services/windowsLauncherBoot')
     expect(confirmWindowsLauncherBoot()).toBe(true)
 
-    const updated = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+    const updated = JSON.parse(fs.readFileSync(v2.stateFile, 'utf8'))
     expect(updated.pendingVerification).toBe(false)
     expect(updated.bootFailures).toBe(0)
     expect(updated.activeVersion).toBe('2.3.1')
 
     // Second confirmation is a clean no-op.
     expect(confirmWindowsLauncherBoot()).toBe(false)
+  })
+
+  it('returns false from Application.bootstrap() on fatal ServiceInitError (Exit & Restart)', async () => {
+    const { installDir, launcherExe, versionExe, stateFile } = seedVersionedInstall('2.3.1', true)
+
+    for (const dialogResponse of [0, 1]) {
+      vi.resetModules()
+      vi.doUnmock('@application')
+      stubPlatform({ isWin: true, isPortable: false })
+      const { exit, relaunch } = stubElectron({
+        isPackaged: true,
+        exePath: versionExe,
+        showMessageBox: vi.fn(async () => ({ response: dialogResponse, checkboxChecked: false }))
+      })
+      vi.stubEnv('CHERRY_LAUNCHER_EXE', launcherExe)
+      vi.stubEnv('CHERRY_INSTALL_DIR', installDir)
+
+      const { Application } = await import('@main/core/application/Application')
+      const { BaseService, ErrorHandling, Injectable, LifecycleManager, Phase, ServiceContainer, ServicePhase } =
+        await import('@main/core/lifecycle')
+
+      @Injectable('FailingInitService')
+      @ServicePhase(Phase.BeforeReady)
+      @ErrorHandling('fail-fast')
+      class FailingInitService extends BaseService {
+        protected async onInit(): Promise<void> {
+          throw new Error('simulated DB migration failure')
+        }
+      }
+
+      LifecycleManager.reset()
+      ServiceContainer.reset()
+      BaseService.resetInstances()
+      Reflect.set(Application, 'instance', null)
+
+      const appInst = Application.getInstance()
+      appInst.__setPathMapForTesting({ 'app.install': installDir } as never)
+      appInst.registerAll([FailingInitService])
+
+      const bootstrapped = await appInst.bootstrap()
+      expect(bootstrapped).toBe(false)
+      if (dialogResponse === 0) {
+        expect(exit).toHaveBeenCalledWith(1)
+      } else {
+        expect(relaunch).toHaveBeenCalled()
+      }
+
+      // Boot confirmation must NOT have cleared pendingVerification on failed startup.
+      const stateAfter = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+      expect(stateAfter.pendingVerification).toBe(true)
+    }
+  })
+
+  it('preserves cold-start deep-link arguments when relaunching via the stable Windows stub', async () => {
+    const { installDir, launcherExe, versionExe } = seedVersionedInstall('2.3.1', false)
+    vi.doUnmock('@application')
+    stubPlatform({ isWin: true, isPortable: false })
+    const { relaunch, exit } = stubElectron({ isPackaged: true, exePath: versionExe })
+    vi.stubEnv('CHERRY_LAUNCHER_EXE', launcherExe)
+    vi.stubEnv('CHERRY_INSTALL_DIR', installDir)
+    process.argv = [versionExe, 'cherrystudio://oauth/callback?code=abc']
+
+    const { Application } = await import('@main/core/application/Application')
+    Reflect.set(Application, 'instance', null)
+    const appInst = Application.getInstance()
+    appInst.relaunch()
+
+    expect(relaunch).toHaveBeenCalledWith({
+      execPath: launcherExe,
+      args: ['cherrystudio://oauth/callback?code=abc']
+    })
+    expect(exit).toHaveBeenCalledWith(0)
   })
 
   it('keeps normalized executable path identical across version upgrades for userData and Tray GUID', async () => {
