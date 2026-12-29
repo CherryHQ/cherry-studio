@@ -54,9 +54,13 @@ function hasActiveReasoningWithSampling(body: Record<string, unknown>): boolean 
 
 describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)', () => {
   const dbh = setupTestDatabase()
+  let reasoningRejection: { code: string; message: string; param?: string } | undefined
   const ai = setupAiPipeline({
-    wireTap: (body) =>
-      hasActiveReasoningWithSampling(body)
+    wireTap: (body) => {
+      if (reasoningRejection && body.reasoning_effort) {
+        return Response.json({ error: reasoningRejection }, { status: 400 })
+      }
+      return hasActiveReasoningWithSampling(body)
         ? Response.json(
             {
               error: {
@@ -69,9 +73,11 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
             { status: 400 }
           )
         : undefined
+    }
   })
 
   beforeEach(() => {
+    reasoningRejection = undefined
     MockMainPreferenceServiceUtils.resetMocks()
     BaseService.resetInstances()
     mocks.manager = new AiStreamManager()
@@ -374,6 +380,50 @@ describe('OpenAI reasoning sampling parameters end-to-end (@copilotkit/aimock)',
     expect(ai.wireRequests[0].status).toBe(200)
     expect(ai.wireRequests[0].body.reasoning).toEqual({ effort: 'medium' })
     expect(ai.wireRequests[0].body).not.toHaveProperty('temperature')
+  })
+
+  async function streamReasoningChat() {
+    seedChatModel('commandcode')
+    ai.on({ model: 'openai/gpt-5.5' }, { content: 'Recovered response' })
+
+    const source = await mocks.ai!.streamText({
+      uniqueModelId: 'commandcode::openai/gpt-5.5',
+      conversation: { id: 'retry-chat', topicId: 'retry-topic' },
+      trigger: 'submit-message',
+      messages: [{ id: 'msg', role: 'user', parts: [{ type: 'text', text: 'Hi' }] }],
+      reasoningEffort: 'high',
+      requestOptions: { signal: new AbortController().signal }
+    })
+    if (source.kind !== 'chunks') throw new Error('Expected a chat stream')
+    let text = ''
+    for await (const chunk of source.stream) {
+      if (chunk.type === 'error') throw new Error(chunk.errorText)
+      if (chunk.type === 'text-delta') text += chunk.delta
+    }
+
+    return text
+  }
+
+  it('delivers the chat stream after an invalid_reasoning_effort rejection without a parameter path', async () => {
+    reasoningRejection = { code: 'invalid_reasoning_effort', message: 'Model does not support reasoning effort.' }
+    const text = await streamReasoningChat()
+
+    expect(ai.wireRequests.map(({ status }) => status)).toEqual([400, 200])
+    const [first, retry] = ai.wireRequests
+    expect(first.path).toBe('/v1/chat/completions')
+    const { reasoning_effort: effort, ...withoutEffort } = first.body
+    expect(effort).toBe('high')
+    expect(withoutEffort).toMatchObject({ model: 'openai/gpt-5.5', stream: true })
+    expect(retry.path).toBe(first.path)
+    expect(retry.body).toEqual(withoutEffort)
+    expect(text).toBe('Recovered response')
+  })
+
+  it('surfaces an explicit model rejection without retrying the chat stream', async () => {
+    reasoningRejection = { code: 'invalid_reasoning_effort', param: 'model', message: 'Invalid model' }
+
+    await expect(streamReasoningChat()).rejects.toThrow('Invalid model')
+    expect(ai.wireRequests.map(({ status }) => status)).toEqual([400])
   })
 
   it('sends off for Command Code Chat Completions and preserves sampling', async () => {
