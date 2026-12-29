@@ -3008,7 +3008,7 @@ export function createGhCliGitHubAdapter(
   const requireVcs = (): VcsProvider => {
     const vcs = opts.getVcsProvider()
     if (!vcs) {
-      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin is disabled or unavailable', {
         outcome: 'response-received'
       })
     }

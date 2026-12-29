@@ -104,6 +104,7 @@ describe('parseGitRemoteUrl & isValidGitBranchName', () => {
     expect(isValidGitBranchName('main')).toBe(true)
     expect(isValidGitBranchName('feat/workspace-create')).toBe(true)
     expect(isValidGitBranchName('release-1.0')).toBe(true)
+    expect(isValidGitBranchName('@')).toBe(true)
 
     for (const bad of ['', '-v', 'HEAD', 'a b', 'a..b', 'refs@{0}', 'foo.lock', 'foo/bar.lock/', '/lead', 'trail.']) {
       expect(isValidGitBranchName(bad)).toBe(false)

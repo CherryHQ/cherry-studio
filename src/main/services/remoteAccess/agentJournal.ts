@@ -1012,15 +1012,24 @@ export class SessionJournal {
       this.pendingSettlement = false
       messagesChanged = true
     }
+    let entity
+    try {
+      entity = getSession(this.sessionId)
+    } catch (error) {
+      if (error instanceof RemoteRpcError && error.data.reason === 'NOT_FOUND') return
+      throw error
+    }
     if (messagesChanged && !this.execution && !this.starting && !manager.hasLiveStream(this.topicId) && !unsettled) {
       this.commitHistory()
     }
-    const session = toSessionSummary(getSession(this.sessionId), this.execution?.executionId)
-    if (session)
-      this.append({
-        kind: 'session.updated',
-        payload: { ...session, historyRevision: this.projection.session.historyRevision }
-      })
+    const session = toSessionSummary(entity, this.execution?.executionId)
+    if (!session) return
+    const next = { ...session, historyRevision: this.projection.session.historyRevision }
+    if (isDeepStrictEqual(next, this.projection.session)) return
+    this.append({
+      kind: 'session.updated',
+      payload: next
+    })
   }
 
   /** Durable rows changed since the last committed revision; the session's updatedAt is the history revision. */
@@ -1368,6 +1377,17 @@ export class RemoteAgentHub {
 
   publishSession(sessionId: string, messagesChanged = false): void {
     this.journals.get(sessionId)?.publishSession(messagesChanged)
+  }
+
+  forEachOpenSession(fn: (sessionId: string) => void): void {
+    for (const sessionId of this.journals.keys()) fn(sessionId)
+  }
+
+  evictSession(sessionId: string): void {
+    const journal = this.journals.get(sessionId)
+    if (!journal) return
+    journal.dispose()
+    this.journals.delete(sessionId)
   }
 
   journal(sessionId: string): SessionJournal {

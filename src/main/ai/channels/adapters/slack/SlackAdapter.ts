@@ -467,6 +467,7 @@ class SlackAdapter extends ChannelAdapter {
       this.recordSeen(this.seenMessageKeys, messageKey)
     }
 
+    using delivery = this.reserveInbound(chatId)
     // Add 👀 reaction to acknowledge receipt
     await this.addReaction(chatId, event.ts)
 
@@ -503,6 +504,8 @@ class SlackAdapter extends ChannelAdapter {
         await this.sendWhoami(chatId)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', { chatId, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
@@ -523,6 +526,8 @@ class SlackAdapter extends ChannelAdapter {
       }
 
       if (!text && !images && !files) return
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('message', { chatId, userId, userName, text, images, files })
     }
   }
@@ -542,6 +547,9 @@ class SlackAdapter extends ChannelAdapter {
     }
 
     if (['new', 'compact', 'help'].includes(command)) {
+      using delivery = this.reserveInbound(chatId)
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emit('command', {
         chatId,
         userId,

@@ -480,8 +480,15 @@
     {
       "idx": 68,
       "version": "6",
-      "when": 1798453657773,
-      "tag": "0068_add_agent_session_context_usage",
+      "when": 1798450190143,
+      "tag": "0068_official_git_worktrees",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798526607303,
+      "tag": "0069_add_agent_session_context_usage",
       "breakpoints": true
     }
   ],

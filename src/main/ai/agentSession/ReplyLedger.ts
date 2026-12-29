@@ -133,7 +133,7 @@ export function isPartDone(part: Part): boolean {
     return TERMINAL_TOOL_STATES.has(part.state) && !(part.state === 'output-available' && part.preliminary)
   if (part.type === 'data-compaction-anchor') return part.data.status === 'done'
   if (part.type === 'data-agent-task-event') return part.data.status !== 'in_progress'
-  return part.type !== 'data-retry'
+  return part.type !== 'data-retry' && part.type !== 'data-runtime-status'
 }
 
 /**

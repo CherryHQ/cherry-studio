@@ -30,15 +30,19 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 ```sh
 pnpm install --frozen-lockfile
 work=$(mktemp -d)
-GITHUB_SHA=$(git rev-parse HEAD) node --import tsx scripts/official-plugins/reproduce.ts cherry.github "$work/unsigned"
-PLUGIN_ID=cherry.github bash scripts/official-plugins/publish.test.sh "$work/unsigned/package.tgz"
+for id in cherry.git cherry.github; do
+  GITHUB_SHA=$(git rev-parse HEAD) node --import tsx scripts/official-plugins/reproduce.ts "$id" "$work/$id"
+  PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$work/$id/package.tgz"
+done
 ```
 
 ## 发布顺序
 
+发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录安装两个已评审的版本。每个插件分别执行第 2、3 步。用户可单独安装任意一个包。
+
 1. 运行 [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml)，选择 `verify` 可在运行器上执行本地检查。已有 `main` 和 `catalog` 分支时，选择 `publish` 添加不可变标签。只有空仓库才需要用 `bootstrap` 一次性创建两个分支和标签。检查三个 Schema 和两个示例的匿名回读结果。契约变化时，需使用新标签并更新清单引用。
 2. 运行 [Publish official plugin](../../../../.github/workflows/plugin-release.yml)，选择 `operation=append`，填写清单中的确切名称，例如 `plugin_id=cherry.github`。仅首次发布签名目录时勾选此工作流独立的 `bootstrap` 选项。构建任务检查公开契约和目录历史，在两个全新的输出目录中分别执行插件的 `build`，然后比较压缩包。
-3. 审批将已测试的压缩包发布到 npm（`cherry.github` 的 `1.0.0` 版本对应 `@cherrystudio/official-github@1.0.0`）。单独审批目录任务。该任务会再次读取当前检查点，逐字节比对 npm 公开压缩包后才签名。检查公开的 `catalog.json`，确认兼容的宿主已提供手动安装入口。发布中断时用同一提交重试。压缩包字节变化时，必须使用新版本。
+3. 审批将已测试的压缩包发布到 npm（`@cherrystudio/official-git@1.0.0` 或 `@cherrystudio/official-github@1.0.0`）。单独审批目录任务。该任务会再次读取当前检查点，逐字节比对 npm 公开压缩包后才签名。检查公开的 `catalog.json`，确认兼容的宿主已提供手动安装入口。发布中断时用同一提交重试。压缩包字节变化时，必须使用新版本。
 
 ## 续期与撤销
 
