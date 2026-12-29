@@ -5,7 +5,6 @@ members = [
   "crates/installer-ui",
   "crates/cherry-launcher",
   "crates/cherry-updater",
-  "crates/cherry-setup",
   "crates/cherry-packager"
 ]
 
@@ -34,21 +33,20 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 walkdir = "2.5"
 zstd = "0.13"
 
-# Stable longbridge/nsh (0.11.1, Apache-2.0) + nsh-shadcn (0.1.8, MIT) — isolated to installer-ui.
-nsh-bundler = "0.11.1"
+# Stable longbridge/nsh (0.11.1, Apache-2.0) + nsh-shadcn (0.1.8, MIT) — pure Rust, zero QuickJS/TSX.
 nsh-core = { version = "0.11.1", default-features = false, features = ["svg"] }
 nsh-base = { version = "0.11.1", default-features = false }
-nsh-engine = { version = "0.11.1", default-features = false, features = ["js"] }
+nsh-engine = { version = "0.11.1", default-features = false }
 nsh-shadcn = "0.1.8"
-nsh-testing = { version = "0.11.1", features = ["js", "bundle"] }
-nsh-platform-windows = { version = "0.11.1", default-features = false, features = ["js", "svg"] }
-nsh-platform-macos = { version = "0.11.1", default-features = false, features = ["js", "svg"] }
-nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["js", "svg"] }
+nsh-testing = { version = "0.11.1", default-features = false }
+nsh-platform-windows = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-platform-macos = { version = "0.11.1", default-features = false, features = ["svg"] }
+nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["svg"] }
 winresource = "0.1"
 
 [profile.release]
 opt-level = "z"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
