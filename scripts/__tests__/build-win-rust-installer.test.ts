@@ -10,6 +10,7 @@ import {
   auditPeRuntimeHygiene,
   bundleAppLocalMsvcRuntime,
   discoverVcCrtDirs,
+  discoverVsMsvcRedistDirs,
   parseCliArgs,
   parsePeImportedDlls
 } from '../packaging/build-win-rust-installer.js'
@@ -122,6 +123,29 @@ describe('build-win-rust-installer', () => {
       path.join(dir, 'arm64', 'Microsoft.VC145.CRT'),
       path.join(dir, 'arm64', 'Microsoft.VC143.CRT')
     ])
+  })
+
+  it('scans both Program Files and Program Files (x86) roots for Visual Studio 18 BuildTools CRT DLLs', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'win-rust-vs-roots-'))
+    tempDirs.push(dir)
+    const pf64 = path.join(dir, 'Program Files')
+    const pf86 = path.join(dir, 'Program Files (x86)')
+    const crtDir = path.join(
+      pf86,
+      'Microsoft Visual Studio',
+      '18',
+      'BuildTools',
+      'VC',
+      'Redist',
+      'MSVC',
+      '14.50.35710',
+      'arm64',
+      'Microsoft.VC145.CRT'
+    )
+    mkdirSync(pf64, { recursive: true })
+    mkdirSync(crtDir, { recursive: true })
+
+    expect(discoverVsMsvcRedistDirs([pf64, pf86, pf86], 'arm64')).toEqual([crtDir])
   })
 
   it('matches the real cherry-packager CLI for keygen --json, pack, and build-setup', () => {

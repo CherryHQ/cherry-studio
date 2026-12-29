@@ -157,21 +157,10 @@ function discoverVcCrtDirs(baseRedistDir, archDir) {
     .map((name) => path.join(archRoot, name))
 }
 
-function defaultMsvcRedistSearchDirs(arch) {
+function discoverVsMsvcRedistDirs(programFilesRoots, archDir) {
   const dirs = []
-  const archDir = arch === 'arm64' ? 'arm64' : 'x64'
-  const explicit = process.env.CHERRY_MSVC_REDIST_DIR?.trim()
-  if (explicit) dirs.push(explicit)
-
-  const vcToolsRedist = process.env.VCToolsRedistDir?.trim()
-  if (vcToolsRedist) {
-    dirs.push(...discoverVcCrtDirs(vcToolsRedist, archDir))
-  }
-
-  // Scan standard Visual Studio 18 / 2022 redistributable directories on Windows runners so
-  // both x64 and cross-compiled arm64 builds find VC145/VC144/VC143/VC142 CRT DLLs without vcvarsall.
-  if (process.platform === 'win32') {
-    const programFiles = process.env.ProgramFiles || 'C:\\Program Files'
+  const uniqueRoots = [...new Set(programFilesRoots.map((r) => r?.trim()).filter(Boolean))]
+  for (const programFiles of uniqueRoots) {
     for (const vsVer of ['18', '2022']) {
       for (const edition of ['Enterprise', 'Professional', 'Community', 'BuildTools']) {
         const msvcRoot = path.join(programFiles, 'Microsoft Visual Studio', vsVer, edition, 'VC', 'Redist', 'MSVC')
@@ -186,6 +175,33 @@ function defaultMsvcRedistSearchDirs(arch) {
         }
       }
     }
+  }
+  return [...new Set(dirs)]
+}
+
+function defaultMsvcRedistSearchDirs(arch) {
+  const dirs = []
+  const archDir = arch === 'arm64' ? 'arm64' : 'x64'
+  const explicit = process.env.CHERRY_MSVC_REDIST_DIR?.trim()
+  if (explicit) dirs.push(explicit)
+
+  const vcToolsRedist = process.env.VCToolsRedistDir?.trim()
+  if (vcToolsRedist) {
+    dirs.push(...discoverVcCrtDirs(vcToolsRedist, archDir))
+  }
+
+  // Scan standard Visual Studio 18 / 2022 redistributable directories under both Program Files
+  // and Program Files (x86) so x64 and arm64 builds find VC145/VC144/VC143/VC142 CRT DLLs without vcvarsall.
+  if (process.platform === 'win32') {
+    dirs.push(
+      ...discoverVsMsvcRedistDirs(
+        [
+          process.env.ProgramFiles || 'C:\\Program Files',
+          process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+        ],
+        archDir
+      )
+    )
     if (arch === process.arch) {
       const systemRoot = process.env.SystemRoot || 'C:\\Windows'
       dirs.push(path.join(systemRoot, 'System32'))
@@ -437,6 +453,7 @@ module.exports = {
   bundleAppLocalMsvcRuntime,
   defaultMsvcRedistSearchDirs,
   discoverVcCrtDirs,
+  discoverVsMsvcRedistDirs,
   parseCliArgs,
   parsePeImportedDlls
 }
