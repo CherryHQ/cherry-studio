@@ -134,21 +134,23 @@ function nextUIMessageId(): string {
  * Some clients echo the model's calls but return only names. Use the preceding turn's
  * call order for those results, reserving IDs explicitly answered in the same batch.
  */
-function callIdsForNameOnlyResponses(previous: GeminiContent | undefined, parts: GeminiPart[]) {
+function callIdsForNameOnlyResponses(contents: GeminiContent[], contentIndex: number, parts: GeminiPart[]) {
   const ids = new Map<string, Array<string | undefined>>()
-  if (
-    !Array.isArray(previous?.parts) ||
-    !parts.some((p) => p.functionResponse && p.functionResponse.id === undefined)
-  ) {
-    return ids
-  }
+  if (!parts.some((p) => p.functionResponse && p.functionResponse.id === undefined)) return ids
+
+  // Streaming AFC clients replay each model frame, including the empty terminal frame.
+  let start = contentIndex
+  while (start > 0 && contents[start - 1].role === 'model') start--
 
   const answered = new Set(parts.map((p) => p.functionResponse?.id))
-  for (const { functionCall } of previous.parts) {
-    if (!functionCall?.name || (functionCall.id !== undefined && answered.has(functionCall.id))) continue
-    const queue = ids.get(functionCall.name)
-    if (queue) queue.push(functionCall.id)
-    else ids.set(functionCall.name, [functionCall.id])
+  for (const content of contents.slice(start, contentIndex)) {
+    if (!Array.isArray(content.parts)) continue
+    for (const { functionCall } of content.parts) {
+      if (!functionCall?.name || (functionCall.id !== undefined && answered.has(functionCall.id))) continue
+      const queue = ids.get(functionCall.name)
+      if (queue) queue.push(functionCall.id)
+      else ids.set(functionCall.name, [functionCall.id])
+    }
   }
   return ids
 }
@@ -312,7 +314,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
     for (const [contentIndex, content] of contents.entries()) {
       if (!Array.isArray(content.parts)) continue
-      const nameOnlyIds = callIdsForNameOnlyResponses(contents[contentIndex - 1], content.parts)
+      const nameOnlyIds = callIdsForNameOnlyResponses(contents, contentIndex, content.parts)
       for (const [partIndex, part] of content.parts.entries()) {
         const partKey = `${contentIndex}:${partIndex}`
         const functionCall = part.functionCall
