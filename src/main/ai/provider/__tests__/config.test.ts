@@ -2175,6 +2175,39 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(net.fetch).toHaveBeenCalledTimes(2)
     })
 
+    it('guards a custom provider pointing at the Radeon upstream with the same local 5 MiB body limit', async () => {
+      vi.mocked(net.fetch).mockClear()
+      vi.mocked(net.fetch).mockResolvedValue(new Response('{}'))
+
+      const customProviderAt = (baseUrl: string) =>
+        makeProvider({
+          id: '3f2b8c1e-6a4d-4e0b-9c57-0d1e2f3a4b5c',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' }
+          }
+        })
+      const model = makeModel({ endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] })
+      const radeonFetch = (
+        await providerToAiSdkConfig(customProviderAt('https://developer.amd.com.cn/radeon/api/v1'), model)
+      ).providerSettings.fetch!
+      const otherFetch = (await providerToAiSdkConfig(customProviderAt('https://api.example.com/v1'), model))
+        .providerSettings.fetch!
+
+      const { APICallError } = await import('ai')
+      const oversizedBody = 'x'.repeat(5 * 1024 * 1024 + 1024)
+      const err = await radeonFetch('https://developer.amd.com.cn/radeon/api/v1/chat/completions', {
+        method: 'POST',
+        body: oversizedBody
+      }).catch((error: unknown) => error)
+      expect(APICallError.isInstance(err)).toBe(true)
+      expect(err).toMatchObject({ statusCode: 413, isRetryable: false })
+      expect(net.fetch).not.toHaveBeenCalled()
+
+      await otherFetch('https://api.example.com/v1/chat/completions', { method: 'POST', body: oversizedBody })
+      expect(net.fetch).toHaveBeenCalledTimes(1)
+    })
+
     it('routes DashScope openai-compatible endpoints through DashScope config and preserves stream usage support', async () => {
       const provider = makeProvider({
         id: 'dashscope',
