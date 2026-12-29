@@ -105,7 +105,7 @@ export async function scheduledTasks(app: RegressionApp, page: Page, testInfo: T
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(dialog).toBeHidden()
     const card = page.getByRole('region', { name: 'Active', exact: true }).getByRole('button').filter({ hasText: name })
-    await expect(card).toContainText(/\bEvery 1 minutes?\b/)
+    await expect(card.getByText(/^Every 1 minutes?$/)).toBeVisible()
     await expect(card).toHaveAttribute('aria-pressed', 'true')
     await screenshot('MP-58 saved task in active group')
     const taskId = await page.evaluate(async (name) => {

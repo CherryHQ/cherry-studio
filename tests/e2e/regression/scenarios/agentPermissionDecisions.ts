@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
@@ -94,7 +94,10 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     const allowedHistory = await expandProcess()
     const allowedReply = messages.last()
     await expect(allowedReply.getByText('Denied', { exact: true })).toHaveCount(0)
-    await expect(allowedHistory.getByRole('link', { name: output, exact: true })).toBeVisible()
+    const fileLink = allowedHistory.getByRole('link', { name: basename(output), exact: true })
+    await expect(fileLink).toBeVisible()
+    await fileLink.hover()
+    await expect(page.getByRole('tooltip')).toHaveText(output)
     await screenshot('MP-51 allowed tool and verified file')
   } finally {
     if (await pause.isVisible().catch(() => false)) await pause.click()
