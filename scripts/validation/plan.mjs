@@ -311,6 +311,34 @@ export function changedFiles(cwd, base = 'origin/main', head = 'HEAD', local = t
   return [...new Set(files.filter(Boolean))]
 }
 
+export function isRendererTranslationValueOnly(cwd, base, head) {
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  try {
+    const from = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`).trim()
+    const to = git('rev-parse', '--verify', '--end-of-options', `${head}^{commit}`).trim()
+    const files = git('diff', '--name-status', '--no-renames', '-z', from, to).split('\0').slice(0, -1)
+    if (!files.length) return false
+    const isCatalog = (value) =>
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.values(value).every((entry) => typeof entry === 'string')
+    for (let i = 0; i < files.length; i += 2) {
+      const [status, path] = [files[i], files[i + 1]]
+      if (status !== 'M' || !/^src\/renderer\/i18n\/locales\/[a-z]{2}-[a-z]{2}\.json$/.test(path)) return false
+      const before = JSON.parse(git('cat-file', 'blob', `${from}:${path}`))
+      const after = JSON.parse(git('cat-file', 'blob', `${to}:${path}`))
+      if (!isCatalog(before) || !isCatalog(after)) return false
+      const keys = Object.keys(before)
+      if (keys.length !== Object.keys(after).length || keys.some((key) => !Object.hasOwn(after, key))) return false
+      if (!keys.some((key) => before[key] !== after[key])) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function selectedGroups(plan) {
   return {
     repository: plan.tasks.some((task) => checkTasks[task].group === 'repository'),

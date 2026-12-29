@@ -5,7 +5,13 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { changedFiles, createPlan, selectedGroups, verifyResults } from '../validation/plan.mjs'
+import {
+  changedFiles,
+  createPlan,
+  isRendererTranslationValueOnly,
+  selectedGroups,
+  verifyResults
+} from '../validation/plan.mjs'
 
 const directories: string[] = []
 afterEach(() => {
@@ -299,6 +305,39 @@ describe('working tree changes', () => {
     git('add', '.')
     git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'upstream edits')
     expect(changedFiles(cwd, 'upstream', localHead, true)).not.toContain('upstream-only.ts')
+  })
+})
+
+describe('renderer locale fast-path preview', () => {
+  it.each([
+    ['existing text values', '{"common.copy":"Copy text"}', false, true],
+    ['new key', '{"common.copy":"Copy text","common.paste":"Paste"}', false, false],
+    ['deleted key', '{}', false, false],
+    ['non-string value', '{"common.copy":1}', false, false],
+    ['malformed catalog', '{', false, false],
+    ['removed catalog', null, false, false],
+    ['code and locale mixture', '{"common.copy":"Copy text"}', true, false],
+    ['formatting only', '{ "common.copy": "Copy" }', false, false]
+  ] as const)('classifies %s using the committed first-parent diff', (_label, locale, withCode, expected) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-locale-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const folder = join(cwd, 'src/renderer/i18n/locales')
+    const catalog = join(folder, 'en-us.json')
+    git('init', '-q')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(catalog, '{"common.copy":"Copy"}')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'base')
+    if (locale === null) rmSync(catalog)
+    else writeFileSync(catalog, locale)
+    if (withCode) writeFileSync(join(cwd, 'src/renderer/new.ts'), 'export {}')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'change')
+    expect(isRendererTranslationValueOnly(cwd, 'HEAD^1', 'HEAD')).toBe(expected)
+    expect(isRendererTranslationValueOnly(cwd, 'HEAD', 'HEAD')).toBe(false)
   })
 })
 
