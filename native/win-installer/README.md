@@ -22,4 +22,7 @@ cd native/win-installer
 cargo test --workspace
 ```
 
-On Windows release builds (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`), `.cargo/config.toml` enables `-C target-feature=+crt-static` so none of the installer/updater binaries depend on an external VC++ Redistributable. Cross-compiling `aarch64-pc-windows-msvc` requires `rustup target add aarch64-pc-windows-msvc` and LLVM (`clang`) on `PATH` for `ring` assembly objects.
+### Windows release build prerequisites
+
+- On Windows release builds (`x86_64-pc-windows-msvc` / `aarch64-pc-windows-msvc`), `.cargo/config.toml` enables `-C target-feature=+crt-static` so none of the installer/updater binaries depend on an external VC++ Redistributable.
+- **ARM64 (`aarch64-pc-windows-msvc`) requires LLVM (`clang`) on `PATH`**: `ring` (`0.17.14`) compiles ARM64 assembly via `clang` during both native Windows ARM64 builds and x64→ARM64 cross-compiles. Install LLVM (e.g. `winget install LLVM.LLVM` or the Visual Studio **C++ Clang Compiler for Windows** component) and ensure `clang` is on `PATH`, alongside `rustup target add aarch64-pc-windows-msvc` and Visual Studio 18 / 2022 MSVC ARM64 redistributables.
