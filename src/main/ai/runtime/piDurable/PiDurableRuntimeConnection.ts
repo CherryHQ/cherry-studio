@@ -907,16 +907,19 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
                   if (hasProductInputId(input) && input.facts.includes('placed') && !input.outcome)
                     this.captureInput(input, placements)
               }
-              if (!placements.length)
+              if (!placements.length) {
+                const notifications =
+                  batch.backgroundResults.status === 'confirmed'
+                    ? batch.backgroundResults.value.notification
+                    : undefined
                 this.beginAutonomous(
                   batch.turnOrigin,
-                  batch.shellTaskNotification?.toolCallIds ??
-                    (batch.backgroundResults.status === 'confirmed'
-                      ? batch.backgroundResults.value.notification
-                      : undefined),
+                  batch.shellTaskNotification?.toolCallIds ?? notifications,
                   recoveredInputId,
-                  batch.shellTaskNotification?.replyId
+                  batch.shellTaskNotification?.replyId,
+                  batch.shellTaskNotification !== undefined || (notifications?.length ?? 0) > 0
                 )
+              }
             }
             this.active = nowActive
             this.observeSnapshotChildren(event.subagents, initial)
@@ -988,7 +991,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     turnOrigin: DurableObservation['turnOrigin'],
     sourceToolCallIds?: readonly string[],
     recoveredInputId?: string,
-    targetReplyId?: string
+    targetReplyId?: string,
+    backgroundWake = false
   ) {
     this.sending = true
     this.autonomous = true
@@ -997,7 +1001,11 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.events.push({
       type: 'autonomous-turn-state',
       state: 'started',
-      origin: turnOrigin ?? { kind: 'background-work' },
+      // Only a completion notification for background work earns the background-work origin. Resuming a
+      // placed input after a restart/reopen (and any other unattributed autonomous start) is a plain turn.
+      origin:
+        turnOrigin ??
+        (backgroundWake && recoveredInputId === undefined ? { kind: 'background-work' } : { kind: 'native-turn' }),
       sourceToolCallIds,
       ...(targetReplyId ? { targetReplyId } : {}),
       recoveredInputId

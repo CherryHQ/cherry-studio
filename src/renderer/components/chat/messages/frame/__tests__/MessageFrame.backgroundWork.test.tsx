@@ -69,7 +69,11 @@ it('opens the background-work divider to list the tasks the turn continued', () 
     ...base,
     turnOrigin: {
       kind: 'background-work',
-      tasks: [{ executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' }]
+      tasks: [
+        { executionId: 'exec-1', exitCode: 0, stopReason: 'root_exited', cleanup: 'confirmed' },
+        { executionId: 'exec-2', stopReason: 'task_stop' },
+        { executionId: 'exec-3', exitCode: 1, cleanup: 'confirmed' }
+      ]
     }
   })
 
@@ -80,9 +84,10 @@ it('opens the background-work divider to list the tasks the turn continued', () 
   fireEvent.click(divider!.querySelector('button')!)
 
   expect(screen.getByText('exec-1')).toBeInTheDocument()
-  expect(screen.getByText('agent.background_work.exit_code 0')).toBeInTheDocument()
-  expect(screen.getByText('agent.background_work.stop_reason root_exited')).toBeInTheDocument()
-  expect(screen.getByText('agent.background_work.cleanup confirmed')).toBeInTheDocument()
+  expect(screen.getByText('agent.background_work.exit_success 0')).toBeInTheDocument()
+  expect(screen.getByText('agent.background_work.stopped')).toBeInTheDocument()
+  expect(screen.getByText('agent.background_work.exit_failure 1')).toBeInTheDocument()
+  expect(screen.getAllByText('agent.background_work.cleaned')).toHaveLength(2)
 })
 
 it('draws a plain divider when the turn did not record its tasks', () => {

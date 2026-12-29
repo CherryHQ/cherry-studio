@@ -10,6 +10,7 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { classNames, cn } from '@renderer/utils/style'
+import type { BackgroundWorkTask } from '@shared/ai/agentSessionTurnOrigin'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
 import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
@@ -480,6 +481,19 @@ const GoalRoundLabel: FC<{ round: number }> = ({ round }) => {
   )
 }
 
+/** Turns a task's exit code or stop reason into a short outcome phrase for the divider's detail list. */
+function backgroundTaskOutcome(task: BackgroundWorkTask): { key: string; code?: number } | undefined {
+  if (task.processKind === 'lost') return { key: 'agent.background_work.process_lost' }
+  if (task.processKind) return undefined
+  if (task.stopReason === 'deadline') return { key: 'agent.background_work.timed_out' }
+  if (task.stopReason && task.stopReason !== 'root_exited') return { key: 'agent.background_work.stopped' }
+  if (typeof task.exitCode === 'number')
+    return task.exitCode === 0
+      ? { key: 'agent.background_work.exit_success', code: 0 }
+      : { key: 'agent.background_work.exit_failure', code: task.exitCode }
+  return undefined
+}
+
 /**
  * Timeline divider above a reply that answers a background task completion — the same dashed-anchor
  * layout as the cross-session delivery line, so the wake-up reply reads as a new turn.
@@ -519,31 +533,22 @@ const BackgroundWorkDivider: FC<{ message: MessageListItem }> = ({ message }) =>
       </div>
       <MessageDisclosure.Content className="mx-auto mb-2 w-full max-w-[min(48rem,100%)] rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-5">
         <ul className="space-y-1.5">
-          {tasks.map((task) => (
-            <li key={task.executionId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <code className="min-w-0 truncate font-mono text-xs text-foreground">{task.executionId}</code>
-              {task.exitCode !== undefined && task.exitCode !== null && (
-                <span className="text-xs text-muted-foreground">
-                  {t('agent.background_work.exit_code', { code: task.exitCode })}
-                </span>
-              )}
-              {task.processKind && (
-                <span className="text-xs text-muted-foreground">
-                  {t('agent.background_work.process_kind', { kind: task.processKind })}
-                </span>
-              )}
-              {task.stopReason && (
-                <span className="text-xs text-muted-foreground">
-                  {t('agent.background_work.stop_reason', { reason: task.stopReason })}
-                </span>
-              )}
-              {task.cleanup && (
-                <span className="text-xs text-muted-foreground">
-                  {t('agent.background_work.cleanup', { cleanup: task.cleanup })}
-                </span>
-              )}
-            </li>
-          ))}
+          {tasks.map((task) => {
+            const outcome = backgroundTaskOutcome(task)
+            return (
+              <li key={task.executionId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <code className="min-w-0 truncate font-mono text-xs text-foreground">{task.executionId}</code>
+                {outcome && (
+                  <span className="text-xs text-muted-foreground">
+                    {t(outcome.key, outcome.code !== undefined ? { code: outcome.code } : undefined)}
+                  </span>
+                )}
+                {task.cleanup === 'confirmed' && (
+                  <span className="text-xs text-muted-foreground">{t('agent.background_work.cleaned')}</span>
+                )}
+              </li>
+            )
+          })}
         </ul>
       </MessageDisclosure.Content>
     </MessageDisclosure.Root>

@@ -5786,6 +5786,42 @@ describe('desktop Pi Durable connection', () => {
         )
       )
       .toBe(true)
+    // A resumed user input is that input's own turn, not background work completing.
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'autonomous-turn-state',
+        state: 'started',
+        recoveredInputId: user.id,
+        origin: { kind: 'native-turn' }
+      })
+    )
+  })
+
+  it('labels a shell task notification snapshot as background work', async () => {
+    const { connection, events } = await connect()
+    const observer = connection as unknown as { onObservation(batch: DurableObservation): Promise<void> }
+    await observer.onObservation({
+      backgroundResults: { status: 'confirmed', value: { active: false, pending: [], notification: [] } },
+      events: [{ type: 'snapshot', messages: [], inputs: [], activity: { state: 'active' } }],
+      shellTaskNotification: {
+        submissionId: 'submission-1',
+        batchId: 'batch-1',
+        toolCallIds: ['call-1'],
+        executionIds: ['execution-1']
+      },
+      aliases: {},
+      live: []
+    })
+    await expect
+      .poll(() =>
+        events.some(
+          (event) =>
+            event.type === 'autonomous-turn-state' &&
+            event.state === 'started' &&
+            event.origin.kind === 'background-work'
+        )
+      )
+      .toBe(true)
   })
 
   /** Answers each input by its text; `first` waits for the returned gate. */
