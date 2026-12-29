@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
 import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
-import { generateSchemas, generateWorkerSchema } from './schemas'
+import { generateSchemas } from './schemas'
 
 const files = generateSchemas()
 const ajv = new Ajv2020({ strictRequired: false })
@@ -13,21 +13,51 @@ const validatePlugin = ajv.compile(load('plugin.schema.json'))
 const validateCatalog = ajv.compile(load('catalog.schema.json'))
 
 describe('generated plugin schemas', () => {
-  it('keeps the reviewed Worker entry out of the published 1.0 extension contract', () => {
-    const schema = JSON.parse(generateWorkerSchema())
-    const validate = ajv.compile(schema)
+  it('uses the same extension for an optional, explicitly requested Worker and its fallback', () => {
+    const plugin = load('examples/github.json')
+    const key = 'com.cherryai.studio'
+    const server = plugin.extensions[key]
     const entry = { id: 'reviews', entry: './com.cherryai.studio/workers/summary.mjs' }
-    const extension = {
-      ...load('examples/github.json').extensions['com.cherryai.studio'],
-      $schema: schema.$id,
-      engines: { sdk: '^1.1.0', cherry: '^2' },
-      hostAccess: ['ui.worker'],
-      workers: { protocol: 1, summary: entry }
+    const workers = { protocol: 1, summary: entry }
+    const live = { ...server, hostAccess: [...server.hostAccess, 'ui.worker'], workers }
+    for (const extension of [server, live]) {
+      const root = { ...plugin, extensions: { [key]: extension } }
+      expect(validateExtension(extension)).toBe(true)
+      expect(validatePlugin(root)).toBe(true)
+      expect(parseOfficialManifest(JSON.stringify(root), { sdk: '1.0.0', cherry: '2.3.0' }).extension).toEqual(
+        extension
+      )
     }
-    expect(validate(extension)).toBe(true)
-    expect(validateExtension(extension)).toBe(false)
-    expect(validate({ ...extension, hostAccess: [] })).toBe(false)
-    expect(validate({ ...extension, workers: { protocol: 1, header: entry } })).toBe(false)
+    for (const extension of [
+      { ...server, workers },
+      { ...server, hostAccess: ['ui.worker'] },
+      { ...live, workers: { protocol: 1, header: entry } },
+      { ...live, workers: { protocol: 2, summary: entry } },
+      { ...live, workers: { protocol: 1 } }
+    ]) {
+      const root = { ...plugin, extensions: { [key]: extension } }
+      expect(validateExtension(extension)).toBe(false)
+      expect(validatePlugin(root)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(root))).toThrow(/extension/)
+    }
+  })
+
+  it('rejects entries the official installer cannot activate', () => {
+    const plugin = load('examples/github.json')
+    const key = 'com.cherryai.studio'
+    const server = plugin.extensions[key]
+    const ui = './com.cherryai.studio/ui/index.mjs'
+    for (const change of [
+      { native: { ui } },
+      { native: { ...server.native, ui } },
+      { contributes: { mcpServers: { review: { kind: 'hosted' } } } }
+    ]) {
+      const extension = { ...server, ...change }
+      const root = { ...plugin, extensions: { [key]: extension } }
+      expect(validateExtension(extension)).toBe(false)
+      expect(validatePlugin(root)).toBe(false)
+      expect(() => parseOfficialManifest(JSON.stringify(root))).toThrow(/extension/)
+    }
   })
 
   it('reproduces both examples and validates them with the standalone, composed and offline contracts', () => {
@@ -36,7 +66,9 @@ describe('generated plugin schemas', () => {
       const plugin = load(file)
       expect(validatePlugin(plugin)).toBe(true)
       expect(validateExtension(plugin.extensions['com.cherryai.studio'])).toBe(true)
-      expect(parseOfficialManifest(files.get(file)!).pluginId).toBe(plugin.name)
+      const parsed = parseOfficialManifest(files.get(file)!)
+      expect(parsed.pluginId).toBe(plugin.name)
+      expect(parsed.extension.native).toEqual({ server: './com.cherryai.studio/server/index.mjs' })
     }
   })
 
@@ -122,17 +154,7 @@ describe('generated plugin schemas', () => {
       { ...plugin, extensions: { [key]: { ...extension, contracts: { 'vcs.git': '^1.0.0' } } } },
       { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
       { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
-      { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
-      {
-        ...plugin,
-        extensions: {
-          [key]: {
-            ...extension,
-            native: { ui: './com.cherryai.studio/ui/index.mjs' },
-            contributes: { mcpServers: { review: { kind: 'hosted' } } }
-          }
-        }
-      }
+      { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } }
     ]) {
       expect(validatePlugin(invalid)).toBe(false)
       expect(() => parseOfficialManifest(JSON.stringify(invalid))).toThrow()
