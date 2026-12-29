@@ -12,10 +12,13 @@ use installer_core::ui_contract::{InstallDefaults, UiHost};
 use installer_core::win_shell::{
     default_install_dir, is_directory_writable, launcher_exe_path, relaunch_elevated,
 };
-use installer_ui::NshUiHost;
+use installer_ui::{NshUiHost, run_with_progress_window};
 
 #[derive(Parser)]
-#[command(name = "cherry-setup", about = "Cherry Studio Windows Installer (offline embedded or thin online)")]
+#[command(
+    name = "cherry-setup",
+    about = "Cherry Studio Windows Installer (offline embedded or thin online)"
+)]
 struct Cli {
     /// Custom installation directory (overrides default `%LOCALAPPDATA%\Programs\Cherry Studio`).
     #[arg(long)]
@@ -115,18 +118,24 @@ fn main() -> ExitCode {
         };
     }
 
-    let result = (|| -> installer_core::error::Result<()> {
+    let install_dir = choice.install_dir.clone();
+    let launch_after = choice.launch_after_install;
+    let manifest_url = cli.manifest_url.clone();
+    let bundle_url = cli.bundle_url.clone();
+    let public_key_b64 = cli.public_key_b64.clone();
+
+    let result = run_with_progress_window("Installing Cherry Studio", cli.silent, move |progress_ui| {
         let exe = std::env::current_exe()?;
         let (manifest, source): (ReleaseManifest, Box<dyn BundleSource>) =
             if let Some(embedded) = open_embedded_payload(&exe)? {
                 (embedded.manifest, Box::new(embedded.bundle))
             } else {
-                let m_url = cli.manifest_url.as_deref().ok_or_else(|| {
+                let m_url = manifest_url.as_deref().ok_or_else(|| {
                     installer_core::error::InstallerError::InvalidManifest(
                         "online setup requires --manifest-url".into(),
                     )
                 })?;
-                let b_url = cli.bundle_url.as_deref().ok_or_else(|| {
+                let b_url = bundle_url.as_deref().ok_or_else(|| {
                     installer_core::error::InstallerError::InvalidBundle(
                         "online setup requires --bundle-url".into(),
                     )
@@ -152,23 +161,20 @@ fn main() -> ExitCode {
             choice.create_desktop_shortcut,
             choice.create_start_menu_shortcut,
             &manifest,
-            &cli.public_key_b64,
+            &public_key_b64,
             source.as_ref(),
-            &ui,
+            progress_ui,
         )?;
         Ok(())
-    })();
+    });
 
     match result {
         Ok(()) => {
-            if choice.launch_after_install {
-                let _ = Command::new(launcher_exe_path(&choice.install_dir)).spawn();
+            if launch_after {
+                let _ = Command::new(launcher_exe_path(&install_dir)).spawn();
             }
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            ui.show_error("Installation Failed", &err.to_string());
-            ExitCode::FAILURE
-        }
+        Err(_) => ExitCode::FAILURE,
     }
 }

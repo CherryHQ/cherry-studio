@@ -13,9 +13,21 @@ import { computeBackoff } from '@main/core/job/runtime/backoff'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
 import { isWin } from '@main/core/platform'
+import { resolveWindowsLauncherContext } from '@main/core/preboot/windowsLauncher'
 import { WindowType } from '@main/core/window/types'
 import { getAppLanguage, t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
+import {
+  type ActiveRustStageTask,
+  buildWindowsRustBundleUrl,
+  buildWindowsRustManifestUrl,
+  fetchWindowsRustManifest,
+  getWindowsRustUpdaterConfig,
+  launchWindowsRustApply,
+  manifestToUpdateInfo,
+  type StagedWindowsRustUpdate,
+  stageWindowsRustUpdate
+} from '@main/services/windowsRustUpdater'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import type { RetryPolicy } from '@shared/data/api/schemas/jobs'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
@@ -138,6 +150,8 @@ export class AppUpdaterService extends BaseService {
   private readonly pendingReleaseNotifications = new Set<string>()
   private cancellationToken: CancellationToken = new CancellationToken()
   private updateCheckResult: UpdateCheckResult | null = null
+  private activeRustStageTask: ActiveRustStageTask | null = null
+  private stagedRustUpdate: StagedWindowsRustUpdate | null = null
   // Consecutive scheduled-check failures, drives backoff; reset on success.
   private updateCheckFailures = 0
 
@@ -173,6 +187,7 @@ export class AppUpdaterService extends BaseService {
     // Stop the scheduled check when this service stops (it depends on
     // SchedulerService, so SchedulerService is still alive at this point).
     this.registerDisposable(() => application.get('SchedulerService').unregister(AUTO_UPDATE_SCHEDULE_ID))
+    this.registerDisposable(() => this.cancelDownload())
   }
 
   protected async onAllReady(): Promise<void> {
@@ -421,9 +436,90 @@ export class AppUpdaterService extends BaseService {
   public cancelDownload() {
     this.cancellationToken.cancel()
     this.cancellationToken = new CancellationToken()
+    this.activeRustStageTask?.cancel()
+    this.activeRustStageTask = null
     if (autoUpdater.autoDownload) {
       this.updateCheckResult?.cancellationToken?.cancel()
     }
+  }
+
+  private async tryPerformWindowsRustUpdateCheck(): Promise<{
+    currentVersion: string
+    updateInfo: UpdateInfo | null
+  } | null> {
+    const config = getWindowsRustUpdaterConfig()
+    if (!config) return null
+
+    const { currentVersion, updateChannel, updateHeaders } = await this.getUpdateRequest()
+    const manifestUrl = buildWindowsRustManifestUrl(config.feedBase, updateChannel)
+    const manifest = await fetchWindowsRustManifest(manifestUrl, updateHeaders)
+    if (!manifest) {
+      return null
+    }
+
+    const bundleUrl = buildWindowsRustBundleUrl(config.feedBase, manifest.bundle.filename)
+    const updateInfo = manifestToUpdateInfo(manifest, bundleUrl)
+
+    const isUpdateAvailable = (() => {
+      try {
+        return semver.gt(manifest.version, currentVersion)
+      } catch {
+        return false
+      }
+    })()
+
+    if (!isUpdateAvailable) {
+      const result = this.resolveNotAvailableResult(updateInfo)
+      if (!result.isCurrent) {
+        logger.warn(
+          `Windows Rust feed target ${result.feedVersion} differs from installed ${result.currentVersion} (channel: ${updateChannel}) — treating as withheld, not current`
+        )
+      }
+      const payload: AppUpdaterNotAvailablePayload = { isCurrent: result.isCurrent }
+      application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.not_available', payload)
+      return { currentVersion, updateInfo: null }
+    }
+
+    const processedReleaseInfo = this.processReleaseInfo(updateInfo)
+    logger.info('Windows Rust update available', { version: processedReleaseInfo.version, channel: updateChannel })
+    void this.publishReleaseNotification(processedReleaseInfo)
+    application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.available', processedReleaseInfo)
+
+    if (this.stagedRustUpdate?.version === manifest.version) {
+      application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.downloaded', processedReleaseInfo)
+      return { currentVersion, updateInfo: processedReleaseInfo }
+    }
+
+    this.activeRustStageTask?.cancel()
+    const stageTask = stageWindowsRustUpdate({
+      config,
+      manifest,
+      bundleUrl,
+      updateInfo: processedReleaseInfo,
+      onProgress: (progress) => {
+        application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.download_progress', progress)
+      }
+    })
+    this.activeRustStageTask = stageTask
+
+    void stageTask.promise
+      .then((staged) => {
+        if (this.activeRustStageTask === stageTask) {
+          this.activeRustStageTask = null
+        }
+        this.stagedRustUpdate = staged
+        application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.downloaded', staged.updateInfo)
+        logger.info('Windows Rust update staged', { version: staged.version })
+      })
+      .catch((error: Error) => {
+        if (this.activeRustStageTask === stageTask) {
+          this.activeRustStageTask = null
+        }
+        logFailure(logger, 'Windows Rust update stage error', error, 'update.run', classifyUpdateFailure(error))
+        application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.error', error)
+      })
+
+    return { currentVersion, updateInfo: processedReleaseInfo }
   }
 
   private isPortable(): boolean {
@@ -446,6 +542,11 @@ export class AppUpdaterService extends BaseService {
         currentVersion: app.getVersion(),
         updateInfo: null
       }
+    }
+
+    const rustUpdateResult = await this.tryPerformWindowsRustUpdateCheck()
+    if (rustUpdateResult) {
+      return rustUpdateResult
     }
 
     await this.configureUpdaterForCheck()
@@ -520,6 +621,16 @@ export class AppUpdaterService extends BaseService {
   }
 
   public quitAndInstall() {
+    const staged = this.stagedRustUpdate
+    const context = resolveWindowsLauncherContext()
+    if (staged && context) {
+      application.markQuitting()
+      setImmediate(() => {
+        launchWindowsRustApply(staged, context)
+        application.quit()
+      })
+      return
+    }
     application.markQuitting()
     setImmediate(() => autoUpdater.quitAndInstall(true, true))
   }

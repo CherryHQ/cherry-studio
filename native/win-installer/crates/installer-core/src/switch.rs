@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::bundle::{BundleSource, decompress_and_verify};
 use crate::error::{InstallerError, Result};
@@ -8,11 +9,38 @@ use crate::staging::{
     installed_version_dir, stage_version, staging_version_dir, verify_directory_against_manifest,
 };
 use crate::state::{InstallScope, InstallState, atomic_replace};
-use crate::ui_contract::{ProgressEvent, ProgressPhase, UiHost};
+use crate::ui_contract::{LockAction, ProgressEvent, ProgressPhase, UiHost};
 use crate::win_shell::{
-    ShellRegistrationOptions, launcher_exe_path, register_windows_shell, updater_exe_path,
+    ShellRegistrationOptions, find_blocking_processes, launcher_exe_path, register_windows_shell,
+    terminate_processes, updater_exe_path,
 };
 use crate::{READY_MARKER_NAME, VERSIONS_DIR_NAME, sha256_file};
+
+/// Check Restart Manager for processes locking any target path and let the UI resolve them.
+fn ensure_no_blocking_processes(paths: &[PathBuf], ui: &dyn UiHost) -> Result<()> {
+    let self_pid = std::process::id();
+    for _attempt in 0..8 {
+        let blocking: Vec<_> = find_blocking_processes(paths)
+            .into_iter()
+            .filter(|p| p.pid != self_pid)
+            .collect();
+        if blocking.is_empty() {
+            return Ok(());
+        }
+        match ui.prompt_blocking_processes(&blocking)? {
+            LockAction::Retry => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            LockAction::ForceClose => {
+                let pids: Vec<u32> = blocking.iter().map(|p| p.pid).collect();
+                terminate_processes(&pids);
+                std::thread::sleep(Duration::from_millis(350));
+            }
+            LockAction::Cancel => return Err(InstallerError::Cancelled),
+        }
+    }
+    Ok(())
+}
 
 /// Replace a root binary (`Cherry Studio.exe` stub or `updater.exe`) only if its digest changed.
 /// On Windows, a running executable can be renamed aside to `.old` before placing the new file.
@@ -67,17 +95,26 @@ pub fn apply_staged_version(
         fraction: Some(0.25),
         message: format!("Verifying Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     verify_directory_against_manifest(&stage_dir, manifest)?;
+
+    let target_dir = installed_version_dir(install_root, &manifest.version);
+    ensure_no_blocking_processes(
+        &[launcher_exe_path(install_root), target_dir.clone()],
+        ui,
+    )?;
 
     ui.on_progress(ProgressEvent {
         phase: ProgressPhase::Activating,
         fraction: Some(0.6),
         message: format!("Activating Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
 
-    let target_dir = installed_version_dir(install_root, &manifest.version);
     if let Some(parent) = target_dir.parent() {
         fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
     }
@@ -125,6 +162,8 @@ pub fn apply_staged_version(
         fraction: Some(0.9),
         message: "Updating Windows integration...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     register_windows_shell(&ShellRegistrationOptions {
         install_root: install_root.to_path_buf(),
@@ -141,6 +180,8 @@ pub fn apply_staged_version(
         fraction: Some(1.0),
         message: format!("Updated to Cherry Studio {}", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     Ok(state)
 }
@@ -206,6 +247,8 @@ pub fn perform_fresh_install(
         fraction: Some(1.0),
         message: format!("Installed Cherry Studio {}", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     Ok(state)
 }
@@ -222,6 +265,7 @@ pub fn migrate_nsis_install(
 ) -> Result<InstallState> {
     // Stage new version inside `<install_root>/staging/<ver>` first so failure leaves NSIS intact.
     stage_version(install_root, manifest, trusted_public_key_b64, bundle_source, ui)?;
+    ensure_no_blocking_processes(&[launcher_exe_path(install_root)], ui)?;
 
     // Move flat NSIS files (everything except `staging/`, `versions/`, `state.json`, `updater.exe`)
     // into a temporary `.nsis-backup` folder before installing the stub so rollback is possible.

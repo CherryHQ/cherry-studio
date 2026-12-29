@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use installer_core::bundle::{BundleSource, HttpBundleSource, LocalBundleSource};
@@ -10,14 +11,18 @@ use installer_core::manifest::ReleaseManifest;
 use installer_core::staging::stage_version;
 use installer_core::state::{InstallScope, InstallState};
 use installer_core::switch::{apply_staged_version, gc_stale_versions, migrate_nsis_install};
-use installer_core::ui_contract::UiHost;
+use installer_core::ui_contract::{JsonProgressUiHost, ProgressEvent, ProgressPhase, UiHost};
 use installer_core::win_shell::{
     is_directory_writable, launcher_exe_path, relaunch_elevated, unregister_windows_shell,
+    wait_for_pid_exit,
 };
-use installer_ui::NshUiHost;
+use installer_ui::{NshUiHost, run_with_progress_window};
 
 #[derive(Parser)]
-#[command(name = "cherry-updater", about = "Cherry Studio Windows incremental updater and uninstaller")]
+#[command(
+    name = "cherry-updater",
+    about = "Cherry Studio Windows incremental updater and uninstaller"
+)]
 struct Cli {
     #[command(subcommand)]
     command: CommandMode,
@@ -39,6 +44,9 @@ enum CommandMode {
         bundle_url: Option<String>,
         #[arg(long)]
         public_key_b64: String,
+        /// Emit machine-readable NDJSON progress lines to stdout for Electron `AppUpdaterService`.
+        #[arg(long)]
+        json_progress: bool,
     },
 
     /// Apply a staged version atomically and relaunch the stable stub launcher.
@@ -53,6 +61,9 @@ enum CommandMode {
         bundle_url: Option<String>,
         #[arg(long)]
         public_key_b64: String,
+        /// Wait for the exiting Electron main process PID before activating files.
+        #[arg(long)]
+        wait_pid: Option<u32>,
         #[arg(long)]
         silent: bool,
         #[arg(long)]
@@ -90,7 +101,10 @@ enum CommandMode {
     },
 }
 
-fn load_manifest(file: Option<&Path>, url: Option<&str>) -> installer_core::error::Result<ReleaseManifest> {
+fn load_manifest(
+    file: Option<&Path>,
+    url: Option<&str>,
+) -> installer_core::error::Result<ReleaseManifest> {
     if let Some(p) = file {
         let raw = fs::read_to_string(p)?;
         return Ok(serde_json::from_str(&raw)?);
@@ -147,19 +161,25 @@ fn main() -> ExitCode {
             bundle_file,
             bundle_url,
             public_key_b64,
+            json_progress,
         } => {
-            let ui = NshUiHost::new(true);
+            let json_ui = JsonProgressUiHost;
+            let nsh_ui = NshUiHost::new(true);
+            let ui: &dyn UiHost = if json_progress { &json_ui } else { &nsh_ui };
+
             let res = (|| {
                 let manifest = load_manifest(manifest_file.as_deref(), manifest_url.as_deref())?;
                 let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
-                stage_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), &ui)
+                stage_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), ui)
             })();
             match res {
                 Ok(report) => {
-                    println!(
-                        "Staged {} (reused {} files, downloaded {} files)",
-                        report.version, report.reused_files, report.downloaded_files
-                    );
+                    if !json_progress {
+                        println!(
+                            "Staged {} (reused {} files, downloaded {} files)",
+                            report.version, report.reused_files, report.downloaded_files
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
@@ -175,6 +195,7 @@ fn main() -> ExitCode {
             bundle_file,
             bundle_url,
             public_key_b64,
+            wait_pid,
             silent,
             no_relaunch,
         } => {
@@ -184,24 +205,32 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::FAILURE;
             }
-            let ui = NshUiHost::new(silent);
-            let res = (|| {
+            let install_dir_for_launch = install_dir.clone();
+            let res = run_with_progress_window("Updating Cherry Studio", silent, move |ui| {
+                if let Some(pid) = wait_pid {
+                    ui.on_progress(ProgressEvent {
+                        phase: ProgressPhase::WaitingForExit,
+                        fraction: None,
+                        message: "Waiting for Cherry Studio to close...".to_string(),
+                        detail: None,
+                        transferred_bytes: None,
+                        total_bytes: None,
+                    });
+                    let _ = wait_for_pid_exit(pid, Duration::from_secs(15));
+                }
                 let manifest = load_manifest(Some(&manifest_file), None)?;
                 let source = open_source(bundle_file.as_deref(), bundle_url.as_deref())?;
-                apply_staged_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), &ui)
-            })();
+                apply_staged_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), ui)
+            });
             match res {
                 Ok(_) => {
                     if !no_relaunch {
-                        let stub = launcher_exe_path(&install_dir);
+                        let stub = launcher_exe_path(&install_dir_for_launch);
                         let _ = Command::new(stub).spawn();
                     }
                     ExitCode::SUCCESS
                 }
-                Err(err) => {
-                    ui.show_error("Update Failed", &err.to_string());
-                    ExitCode::FAILURE
-                }
+                Err(_) => ExitCode::FAILURE,
             }
         }
 
@@ -213,13 +242,12 @@ fn main() -> ExitCode {
             per_machine,
             silent,
         } => {
-            let ui = NshUiHost::new(silent);
             let scope = if per_machine {
                 InstallScope::PerMachine
             } else {
                 InstallScope::PerUser
             };
-            let res = (|| {
+            let res = run_with_progress_window("Updating Cherry Studio", silent, move |ui| {
                 let manifest = load_manifest(Some(&manifest_file), None)?;
                 let source = LocalBundleSource::open(&bundle_file)?;
                 migrate_nsis_install(
@@ -228,15 +256,12 @@ fn main() -> ExitCode {
                     &manifest,
                     &public_key_b64,
                     &source,
-                    &ui,
+                    ui,
                 )
-            })();
+            });
             match res {
                 Ok(_) => ExitCode::SUCCESS,
-                Err(err) => {
-                    ui.show_error("NSIS Migration Failed", &err.to_string());
-                    ExitCode::FAILURE
-                }
+                Err(_) => ExitCode::FAILURE,
             }
         }
 
