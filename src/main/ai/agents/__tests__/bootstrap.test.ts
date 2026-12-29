@@ -43,14 +43,14 @@ describe('buildBootstrapInstructions', () => {
     it('keeps the default spelling when the runtime gives no reference', () => {
       const prompt = buildBootstrapInstructions(false, null)
 
-      expect(prompt).toContain('`mcp__cherry-tools__config`')
+      expect(prompt).toContain('`mcp__workspace__config`')
     })
 
     it('uses the runtime call form everywhere the prompt mentions the tool', () => {
       const prompt = buildBootstrapInstructions(false, null, '`await tools.mcp__cherry_tools__config({ ... })`')
 
       expect(prompt.match(/mcp__cherry_tools__config/g)).toHaveLength(3)
-      expect(prompt).not.toContain('mcp__cherry-tools__config')
+      expect(prompt).not.toContain('mcp__workspace__config')
     })
   })
 })

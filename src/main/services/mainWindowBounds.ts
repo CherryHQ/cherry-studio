@@ -20,6 +20,34 @@ export function fitMainWindowBounds(
   }
 }
 
+/**
+ * Expand restored bounds only along axes below the effective minimum so runtime
+ * minimum-size updates never shrink or relocate a window that already meets the floor.
+ */
+export function expandMainWindowBoundsToMinimum(
+  bounds: Rectangle,
+  area: Rectangle,
+  minimumWidth = MIN_WINDOW_WIDTH,
+  minimumHeight = MIN_WINDOW_HEIGHT
+): Rectangle {
+  const effectiveMinWidth = Math.min(minimumWidth, area.width)
+  const effectiveMinHeight = Math.min(minimumHeight, area.height)
+  const width = Math.max(bounds.width, effectiveMinWidth)
+  const height = Math.max(bounds.height, effectiveMinHeight)
+  if (width === bounds.width && height === bounds.height) {
+    return bounds
+  }
+  const x =
+    width > bounds.width && bounds.x + width > area.x + area.width
+      ? Math.max(area.x, area.x + area.width - width)
+      : bounds.x
+  const y =
+    height > bounds.height && bounds.y + height > area.y + area.height
+      ? Math.max(area.y, area.y + area.height - height)
+      : bounds.y
+  return { x, y, width, height }
+}
+
 export function resolveMainWindowOptions(config: WindowOptions): void {
   const hasPosition = config.x !== undefined && config.y !== undefined
   const bounds = {

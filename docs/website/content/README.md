@@ -7,7 +7,9 @@ icon: cherries
 
 <a id="xiang-mu-jian-jie"></a>
 
-Cherry Studio 使用文档：按你要完成的事找到教程。
+这里的桌面端教程适用于 Cherry Studio V2。仍在使用 V1？从 [V1 文档存档](https://github.com/CherryHQ/cherry-studio-docs/blob/531fe75db58abe95187fb680f4ee6094c5115d88/SUMMARY.md) 查找旧版的对话、助手和知识库教程。
+
+准备升级时，请按 [V1 升级到 V2](cherry-studio/installation/v1-to-v2-migration.md) 操作。
 
 <div data-cards>
 <div data-card>

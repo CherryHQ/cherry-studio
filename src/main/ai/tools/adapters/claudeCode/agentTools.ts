@@ -10,109 +10,44 @@ import {
   normalizeClaudeBuiltinName,
   resolveClaudeToolAccess
 } from '@shared/ai/claudecode/toolRules'
-import type { Tool } from '@shared/ai/tool'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
-
-function sanitizeDescription(value: string): string {
-  let out = ''
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code === 0x09 || code === 0x0a || code === 0x0d) {
-      out += value[i]
-      continue
-    }
-    if ((code >= 0x00 && code <= 0x1f) || code === 0x7f) continue
-    out += value[i]
-  }
-  return out
-}
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
 // Claude Code keys an SDK MCP tool by its `mcpServers` record key (the `agent.mcps` entry, not the
 // display name) and replaces every character outside [A-Za-z0-9_-] with `_`.
+const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
 function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): string {
-  const normalize = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_')
   return `mcp__${normalize(serverKey)}__${normalize(toolName)}`
 }
 
-export function descriptorToTool(descriptor: ClaudeToolDescriptor, policy: ClaudeToolPolicy): Tool {
-  const access = resolveClaudeToolAccess(descriptor, policy)
-  return descriptorToToolWithAccess(descriptor, access)
-}
+type McpIdentity = { serverId: string; serverKey: string; name: string }
 
-function descriptorToToolWithAccess(descriptor: ClaudeToolDescriptor, access: ClaudeToolDecision): Tool {
-  return {
-    id: descriptor.id,
-    name: descriptor.name,
-    description: descriptor.description,
-    origin: descriptor.origin,
-    approval: access.approval,
-    sourceId: descriptor.sourceId,
-    sourceName: descriptor.sourceName
-  }
-}
-
-export function buildClaudeToolPolicy(agent: Partial<Pick<AgentEntity, 'configuration'>>): ClaudeToolPolicy {
-  return {
-    permissionMode: agent.configuration?.permission_mode
-  }
-}
-
-async function listMcpDescriptors(mcpIds: readonly string[]): Promise<{
-  descriptors: ClaudeToolDescriptor[]
-  failedMcpIds: Set<string>
-}> {
-  if (mcpIds.length === 0) return { descriptors: [], failedMcpIds: new Set() }
-
-  const descriptors: ClaudeToolDescriptor[] = []
-  const failedMcpIds = new Set<string>()
-
-  for (const id of mcpIds) {
-    // `agent.mcps` entries may be a server id or a name (matching buildMcpServers / buildMcpToolMetadata).
-    // A genuinely unknown/deleted server is skipped — not marked failed, so it can't spuriously trigger
-    // the carry-forward of stale descriptors reserved for transient listTools fetch failures below.
+function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
+  const tools = new Map<string, McpIdentity | null>()
+  // Two wire names can collapse to the same SDK name. Neither grant applies in that case.
+  const add = (key: string, identity: McpIdentity) => tools.set(key, tools.has(key) ? null : identity)
+  for (const id of ids) {
     const server = mcpServerService.findByIdOrName(id)
-    if (!server) continue
+    if (!server?.isActive) continue
     try {
-      const tools = application.get('McpCatalogService').listTools(server.id, { audience: 'model' })
-
-      for (const tool of tools) {
-        const sourceAccess = resolveMcpSourceToolAccess(server, tool)
-        if (!sourceAccess.enabled) continue
-        descriptors.push({
-          id: buildClaudeMcpRuntimeToolName(id, tool.name),
-          name: tool.name,
-          description: sanitizeDescription(tool.description || ''),
-          origin: 'mcp',
-          sourceId: server.id,
-          sourceName: server.name,
-          sourceToolName: tool.name,
-          sourceApproval: sourceAccess.approval
+      for (const tool of application.get('McpCatalogService').listTools(server.id, { audience: 'model' })) {
+        add(buildClaudeMcpRuntimeToolName(id, tool.name), {
+          serverId: server.id,
+          serverKey: normalize(id),
+          name: tool.name
         })
       }
     } catch (error) {
-      // Key by the resolved server.id, not the raw entry: the carry-forward in rebuild() matches
-      // failedMcpIds against prior descriptors' sourceId (server.id), so a name-referenced entry keyed
-      // by its name would lose its approvals on a transient failure instead of preserving them.
-      failedMcpIds.add(server.id)
+      // Keep identities through a transient cache error. Consent is always read live.
+      for (const [key, tool] of previous) {
+        if (tool?.serverId === server.id && key === buildClaudeMcpRuntimeToolName(id, tool.name)) add(key, tool)
+      }
       logger.warn('Failed to list MCP tools for agent catalog', { id, serverId: server.id, error })
     }
   }
-
-  return { descriptors, failedMcpIds }
-}
-
-export async function listClaudeAgentToolDescriptors(agent: Pick<AgentEntity, 'mcps'>): Promise<{
-  descriptors: ClaudeToolDescriptor[]
-  failedMcpIds: Set<string>
-}> {
-  const mcpCatalog = await listMcpDescriptors(agent.mcps ?? [])
-  return {
-    descriptors: [...claudeRegistrySdkDescriptors(), ...mcpCatalog.descriptors],
-    failedMcpIds: mcpCatalog.failedMcpIds
-  }
+  return tools
 }
 
 function findRuntimeDescriptor(
@@ -128,28 +63,9 @@ function findRuntimeDescriptor(
   )
 }
 
-function injectedRuntimeTool(runtimeName: string): Tool {
-  return {
-    id: runtimeName,
-    name: runtimeName,
-    origin: 'internal',
-    approval: 'auto'
-  }
-}
-
-// An injected runtime tool that matches an auto-allow prefix but must still prompt — used for
-// mutating cherry-tools (e.g. kb_manage) so a destructive call goes through per-call user approval.
-function injectedRuntimeToolRequiringApproval(runtimeName: string): Tool {
-  return {
-    id: runtimeName,
-    name: runtimeName,
-    origin: 'internal',
-    approval: 'prompt'
-  }
-}
-
 export interface ClaudeAgentToolPolicySnapshot {
-  resolve(runtimeName: string): Tool | undefined
+  resolve(runtimeName: string): ClaudeToolDecision | undefined
+  mcpIdentity(runtimeName: string): Readonly<McpIdentity> | undefined
   isDisabled(runtimeName: string): boolean
   permissionModePending?: 'startup' | 'switch'
   getPermissionMode(): AgentPermissionMode | undefined
@@ -160,74 +76,42 @@ export interface ClaudeAgentToolPolicySnapshot {
 export async function createClaudeAgentToolPolicySnapshot(
   agent: AgentEntity,
   options: {
-    autoAllowRuntimeNames?: readonly string[]
-    autoAllowRuntimeNamePrefixes?: readonly string[]
-    // Runtime names that match an auto-allow list/prefix but must still require per-call approval
-    // (e.g. mutating cherry-tools like kb_manage). Checked against the full runtime name.
-    autoAllowRuntimeNameExceptions?: readonly string[]
     conditionContext?: ClaudeToolContext
   } = {}
 ): Promise<ClaudeAgentToolPolicySnapshot> {
-  let descriptors: ClaudeToolDescriptor[] = []
-  let policy = buildClaudeToolPolicy(agent)
+  let identities = new Map<string, McpIdentity | null>()
+  const native = claudeRegistrySdkDescriptors()
+  let policy: ClaudeToolPolicy = { permissionMode: agent.configuration?.permission_mode }
   let disallowed = new Set<string>()
-  // A warm SDK handle may survive a catalog removal. Never let it fall through as an unknown tool.
-  const mountedSources = new Map<string, string>()
-  let rebuildSequence = 0
 
-  const rebuild = async (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
-    // `update()` is fire-and-forget and unserialized, so two rebuilds can overlap. Guard with a
-    // sequence so an older slow rebuild that resolves AFTER a newer one can't clobber the newer
-    // policy's `disallowed`/`descriptors` (which would re-enable a just-disabled tool).
-    const sequence = ++rebuildSequence
-    const catalog = await listClaudeAgentToolDescriptors(nextAgent)
-    if (sequence !== rebuildSequence) return
-    const nextDescriptors = [...catalog.descriptors]
-    // A transient MCP fetch failure must not silently drop that server's tools from the catalog —
-    // carry forward the previously-known descriptors for any failed MCP so a hiccup can't widen the
-    // tool surface or break resolution mid-session.
-    if (catalog.failedMcpIds.size > 0) {
-      const existingIds = new Set(nextDescriptors.map((descriptor) => descriptor.id))
-      for (const descriptor of descriptors) {
-        if (descriptor.origin !== 'mcp' || !descriptor.sourceId) continue
-        if (!catalog.failedMcpIds.has(descriptor.sourceId) || existingIds.has(descriptor.id)) continue
-        nextDescriptors.push(descriptor)
-        existingIds.add(descriptor.id)
-      }
-    }
-    for (const { id, origin, sourceId } of nextDescriptors) {
-      if (origin === 'mcp' && sourceId && !mountedSources.has(id)) mountedSources.set(id, sourceId)
-    }
-    descriptors = nextDescriptors
-    // Same derivation as the build-time SDK `disallowedTools`, recomputed on every live update so a
-    // mid-session disable is honored by `canUseTool` on the warm connection (registry exposure +
-    // user opt-out + dependency cascade).
+  const rebuild = (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
+    identities = mcpIdentities(nextAgent.mcps ?? [], identities)
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
-    const current = new Map(nextDescriptors.map(({ id, sourceId }) => [id, sourceId]))
-    for (const [id, sourceId] of mountedSources) if (current.get(id) !== sourceId) disallowed.add(id)
   }
 
-  await rebuild(agent)
+  rebuild(agent)
+  const mounted = identities
+  const boundTool = (runtimeName: string) => {
+    const tool = identities.get(runtimeName)
+    const original = mounted.get(runtimeName)
+    return tool && original?.serverId === tool.serverId && original.name === tool.name ? tool : undefined
+  }
 
   return {
     resolve(runtimeName) {
-      if (options.autoAllowRuntimeNameExceptions?.includes(runtimeName)) {
-        return injectedRuntimeToolRequiringApproval(runtimeName)
-      }
-      if (
-        options.autoAllowRuntimeNames?.includes(runtimeName) ||
-        options.autoAllowRuntimeNamePrefixes?.some((prefix) => runtimeName.startsWith(prefix))
-      ) {
-        return injectedRuntimeTool(runtimeName)
-      }
-      const descriptor = findRuntimeDescriptor(descriptors, runtimeName)
-      if (!descriptor) return undefined
-      const access = resolveClaudeToolAccess(descriptor, policy)
-      return descriptorToToolWithAccess(descriptor, access)
+      const descriptor = findRuntimeDescriptor(native, runtimeName)
+      return descriptor && resolveClaudeToolAccess(descriptor, policy)
     },
 
+    mcpIdentity: boundTool,
+
     isDisabled(runtimeName) {
-      return disallowed.has(runtimeName) || disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+      return (
+        (mounted.has(runtimeName) && !boundTool(runtimeName)) ||
+        isAgentMcpToolDisabled(runtimeName, disallowed, mounted.get(runtimeName)?.serverKey) ||
+        disallowed.has(runtimeName) ||
+        disallowed.has(normalizeClaudeBuiltinName(runtimeName))
+      )
     },
 
     getPermissionMode() {
@@ -238,7 +122,7 @@ export async function createClaudeAgentToolPolicySnapshot(
       policy = { ...policy, permissionMode }
     },
 
-    update(agent) {
+    async update(agent) {
       return rebuild(agent)
     }
   }

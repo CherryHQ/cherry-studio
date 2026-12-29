@@ -119,6 +119,14 @@ describe('api', () => {
 
       expect(splitApiKeyString(joinApiKeyString(apiKeys))).toEqual(apiKeys)
     })
+
+    it('escapes backslashes so keys round-trip through splitApiKeyString', () => {
+      const apiKeys = ['key\\', 'key2']
+      expect(splitApiKeyString(joinApiKeyString(apiKeys))).toEqual(apiKeys)
+
+      const mixedKeys = ['key\\,1', 'key\\\\', 'key3']
+      expect(splitApiKeyString(joinApiKeyString(mixedKeys))).toEqual(mixedKeys)
+    })
   })
 
   describe('getTrailingApiVersion', () => {

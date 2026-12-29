@@ -56,6 +56,7 @@ export function prepareMcpAppResource(contents: McpResource[], uri: string) {
   return {
     html: item.text,
     origins: [...new Set([...assets, ...connect])],
+    prefersBorder: meta.prefersBorder,
     csp: [
       "default-src 'none'",
       `script-src 'unsafe-inline' ${assetSources}`.trim(),

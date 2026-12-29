@@ -735,7 +735,7 @@ describe('McpEventSubscriptionService', () => {
 
     // #2: Session readonly_notify watch on pi-durable falls back to default (with autoApproveHeadlessTools: false),
     // while claude-code receives 'plan' to enforce hard read-only guards.
-    const sessWatch = await h.service.createSubscription({
+    await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
       sessionId: 'sess-rw',
@@ -755,7 +755,6 @@ describe('McpEventSubscriptionService', () => {
     })
     expect(h.deliveries[0].content).not.toContain('/tmp/before.ts')
     expect(h.service.listSubscriptions({ sessionId: 'sess-rw' })[0]?.status).toBe('completed')
-    void sessWatch
 
     dbh.db
       .insert(agentTable)
@@ -1199,6 +1198,69 @@ describe('McpEventSubscriptionService', () => {
     expect(read()).toMatchObject({ status: 'paused', lastErrorCode: null, lastError: null })
   })
 
+  it('preserves the kill_switch pause reason when a late manual pause arrives after killAll (#29069)', async () => {
+    const h = setupHarness()
+    await h.start()
+    const watch = await h.service.createSubscription(externalWatch)
+    const read = () => h.service.listSubscriptions({ agentId: 'agent-1' })[0]
+
+    expect(h.service.killAll()).toBe(1)
+    expect(read()).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+
+    expect(h.service.pauseSubscription(watch.id)).toBe(false)
+    expect(h.service.pauseSubscription(watch.id, 'late transport error')).toBe(false)
+    expect(read()).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+    const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
+    expect(row?.metadata).toMatchObject({ status: 'paused', lastErrorCode: 'kill_switch', lastError: null })
+  })
+
+  it('preserves server_changed, external error, and circuit_open states when a duplicate pause arrives', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const serverChangedWatch = await h.service.createSubscription(externalWatch)
+    mcpServerService.update('srv-ext', { isActive: false })
+    expect(h.service.pauseSubscription(serverChangedWatch.id)).toBe(false)
+    expect(
+      h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === serverChangedWatch.id)
+    ).toMatchObject({
+      status: 'paused',
+      lastErrorCode: 'server_changed',
+      lastError: null
+    })
+
+    mcpServerService.update('srv-ext', { isActive: true })
+    const errorPausedWatch = await h.service.createSubscription(externalWatch)
+    expect(h.service.pauseSubscription(errorPausedWatch.id, 'Forbidden by upstream')).toBe(true)
+    expect(h.service.pauseSubscription(errorPausedWatch.id)).toBe(false)
+    expect(h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === errorPausedWatch.id)).toMatchObject(
+      {
+        status: 'paused',
+        lastErrorCode: null,
+        lastError: 'Forbidden by upstream'
+      }
+    )
+
+    const circuitOpenWatch = await h.service.createSubscription(externalWatch)
+    const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, circuitOpenWatch.id)).get()
+    dbh.db
+      .update(jobScheduleTable)
+      .set({
+        enabled: false,
+        metadata: { ...row?.metadata, status: 'circuit_open', lastError: null, lastErrorCode: 'circuit_breaker' }
+      })
+      .where(eq(jobScheduleTable.id, circuitOpenWatch.id))
+      .run()
+    expect(h.service.pauseSubscription(circuitOpenWatch.id)).toBe(false)
+    expect(h.service.listSubscriptions({ agentId: 'agent-1' }).find((w) => w.id === circuitOpenWatch.id)).toMatchObject(
+      {
+        status: 'circuit_open',
+        lastErrorCode: 'circuit_breaker',
+        lastError: null
+      }
+    )
+  })
+
   it('pauses a saved watch when the server identity changed before recovery', async () => {
     const h = setupHarness()
     await h.start()
@@ -1210,25 +1272,35 @@ describe('McpEventSubscriptionService', () => {
   })
 
   it.each([
-    ['Paused via global Kill Switch', 'kill_switch'],
-    ['MCP server disabled, removed, or reconfigured; subscription paused', 'server_changed'],
-    ['MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared', 'server_changed'],
-    ['Circuit breaker opened after 15 consecutive unattended fires', 'circuit_breaker'],
-    ['Transport: Circuit breaker opened after 15 consecutive unattended fires', null]
-  ])('projects saved legacy reason "%s" without rewriting it', async (lastError, lastErrorCode) => {
+    ['paused', 'Paused via global Kill Switch', 'kill_switch'],
+    ['paused', 'MCP server disabled, removed, or reconfigured; subscription paused', 'server_changed'],
+    [
+      'paused',
+      'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared',
+      'server_changed'
+    ],
+    ['circuit_open', 'Circuit breaker opened after 15 consecutive unattended fires', 'circuit_breaker'],
+    ['paused', 'Transport: Circuit breaker opened after 15 consecutive unattended fires', null],
+    ['paused', 'Circuit breaker opened after 3 consecutive unattended fires', null],
+    ['paused', 'Circuit breaker opened after 15 consecutive unattended fires', null],
+    ['circuit_open', 'Circuit breaker opened after 3 consecutive unattended fires', null],
+    ['error', 'Paused via global Kill Switch', null],
+    ['error', 'MCP server disabled, removed, or reconfigured; subscription paused', null]
+  ])('projects %s legacy reason "%s" without rewriting it', async (status, lastError, lastErrorCode) => {
     const h = setupHarness()
     await h.start()
     const watch = await h.service.createSubscription(externalWatch)
     const read = () => dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
     const metadata = {
       ...read()?.metadata,
-      status: lastErrorCode === 'circuit_breaker' ? 'circuit_open' : 'paused',
+      status,
       lastError
     }
     Reflect.deleteProperty(metadata, 'lastErrorCode')
     dbh.db.update(jobScheduleTable).set({ enabled: false, metadata }).where(eq(jobScheduleTable.id, watch.id)).run()
 
     expect(h.service.listSubscriptions({ agentId: 'agent-1' })[0]).toMatchObject({
+      status,
       lastErrorCode,
       lastError: lastErrorCode ? null : lastError
     })

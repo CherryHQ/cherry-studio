@@ -13,9 +13,10 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 import type { TerminalBlockSummary } from '@shared/types/terminal'
+import type { TerminalBlockLayout } from '@shared/utils/terminalBlockLayout'
 
 import CopyButton from '../CopyButton'
-import { terminalBlockHeaders, type TerminalBlockLayout, type terminalBlockNavigation } from './terminalBlockLayout'
+import { terminalBlockHeaders, type terminalBlockNavigation } from './terminalBlockLayout'
 
 function TerminalBlockDuration({ timing }: { timing: NonNullable<TerminalBlockSummary['timing']> }) {
   const { t, i18n } = useTranslation()
@@ -177,7 +178,11 @@ export function TerminalBlockControls({
               title={cwd ?? undefined}>
               {cwd ?? t('terminal.blocks.unknown')}
             </span>
-            {run.block.timing && <TerminalBlockDuration timing={run.block.timing} />}
+            {run.block.timing && (
+              <span className="hidden group-hover/block:inline-flex group-focus-within/block:inline-flex group-data-[menu-open=true]/block:inline-flex">
+                <TerminalBlockDuration timing={run.block.timing} />
+              </span>
+            )}
             <span
               role="status"
               aria-label={status}
@@ -186,7 +191,7 @@ export function TerminalBlockControls({
                 run.block.status === 'completed' && run.block.exitCode === 0
                   ? 'opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
                   : run.block.exitCode
-                    ? 'text-destructive'
+                    ? 'text-destructive opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
                     : 'text-muted-foreground'
               }`}>
               {run.block.status === 'completed' && run.block.exitCode === 0 ? (

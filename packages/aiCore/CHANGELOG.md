@@ -6,6 +6,33 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.10
+
+### Patch Changes
+
+- [#30172](https://github.com/CherryHQ/cherry-studio/pull/30172) [`841e25f`](https://github.com/CherryHQ/cherry-studio/commit/841e25f1bb89b5da395a64e7811fbee7df0639eb) Thanks [@1lck](https://github.com/1lck)! - Keep tool-output truncation from emitting half a surrogate pair.
+
+## 2.6.9
+
+### Patch Changes
+
+- [#29885](https://github.com/CherryHQ/cherry-studio/pull/29885) [`ae61882`](https://github.com/CherryHQ/cherry-studio/commit/ae6188232a0779d53f9be9996f39443ab137f517) Thanks [@1lck](https://github.com/1lck)! - Keep the complete trailing line when context truncation lands exactly on a line boundary.
+
+## 2.6.8
+
+### Patch Changes
+
+- Updated dependencies [[`73f78c7`](https://github.com/CherryHQ/cherry-studio/commit/73f78c7fe9559a229005028aeb5a81ce5bcb64f1)]:
+  - @cherrystudio/ai-sdk-provider@0.1.18
+
+## 2.6.7
+
+### Patch Changes
+
+- [#29802](https://github.com/CherryHQ/cherry-studio/pull/29802) [`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362) Thanks [@DeJeune](https://github.com/DeJeune)! - Align `@ai-sdk/*` provider dependencies to `ai-v6` (`@ai-sdk/provider@3.0.19` and `@ai-sdk/provider-utils@4.0.69`) to support cross-provider streaming `tool_calls` compatibility.
+- Updated dependencies [[`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362)]:
+  - @cherrystudio/ai-sdk-provider@0.1.17
+
 ## 2.6.6
 
 ### Patch Changes

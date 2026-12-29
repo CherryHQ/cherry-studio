@@ -8,7 +8,7 @@ English | [中文](2026-12-17-computer-use-surface.zh.md)
 
 An agent inspecting a mailbox received 57 of 114 captured accessibility nodes. The search control appeared on the next page. Refreshing restarted pagination, a lookup returned undefined, and the agent tried a shell command. The distinction between page size, native truncation and coverage of a virtual list matters even when a program suppresses output. A successful input receipt also leaves the result of a search or submission uncertain.
 
-The [window task proposal](../../proposed/feature/2026-12-15-computer-use-window-tasks.md) owns consent, method selection and the window lifecycle. Chat and Agent share the same control discovery path, including when the runtime lacks window selection.
+The [window task proposal](2026-12-15-computer-use-window-tasks.md) owns consent, method selection and the window lifecycle. Chat and Agent share the same control discovery path, including when the runtime lacks window selection.
 
 ## Decision
 

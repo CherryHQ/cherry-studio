@@ -1,12 +1,12 @@
 import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
-import type { LocalAgentUsageEntry } from '@shared/ai/localAgentUsage'
+import type { LocalAgentUsageEntry, LocalAgentUsageSummaryResponse } from '@shared/ai/localAgentUsage'
 
 import { LocalAgentUsage } from '../LocalAgentUsage'
 
@@ -15,61 +15,219 @@ vi.unmock('@data/hooks/useDataApi')
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 describe('native observation scopes', () => {
-  it.each(['zh-cn', 'en-us'])('keeps scope, pagination and original currency visible in %s', async (language) => {
-    await i18n.changeLanguage(language)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['zh-cn', 'en-us'])(
+    'renders per-agent summary, turn pagination, and original currency in %s',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      const user = userEvent.setup()
+      let intersect: IntersectionObserverCallback | undefined
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(callback: IntersectionObserverCallback) {
+            intersect = callback
+          }
+          observe() {}
+          disconnect() {}
+          unobserve() {}
+        }
+      )
+      const row: LocalAgentUsageEntry = {
+        id: 'turn',
+        sessionId: 'session',
+        sessionName: 'Session One',
+        agentName: 'Agent One',
+        model: 'gemini-4-neon',
+        reportedAt: 100,
+        scope: 'turn',
+        cost: null,
+        summary: {
+          nativeSessionId: 'native',
+          model: 'gemini-4-neon',
+          reportedAt: 100,
+          correlation: 'unknown',
+          usage: { inputTokens: 700, outputTokens: 300, totalTokens: 1000 }
+        }
+      }
+      const summaryData: LocalAgentUsageSummaryResponse = {
+        totals: {
+          agentCount: 1,
+          turnCount: 1,
+          totalTokens: 1000,
+          inputTokens: 700,
+          outputTokens: 300,
+          noCacheTokens: 500,
+          cacheReadTokens: 200,
+          cacheWriteTokens: 0
+        },
+        agents: [
+          {
+            agentKey: 'agent:agent-1',
+            agentName: 'Agent One',
+            presetId: null,
+            turnCount: 1,
+            nativeTurnCount: 1,
+            gatewayTurnCount: 0,
+            totalTokens: 1000,
+            inputTokens: 700,
+            outputTokens: 300,
+            noCacheTokens: 500,
+            cacheReadTokens: 200,
+            cacheWriteTokens: 0,
+            models: [{ model: 'gemini-4-neon', turnCount: 1, totalTokens: 1000 }],
+            sessionCosts: [],
+            lastReportedAt: 100
+          }
+        ]
+      }
+      mockDataApiService.get.mockImplementation(async (path, options) => {
+        if (path === '/ai-usage-records/local/summary') return summaryData
+        if (options?.query?.scope === 'session-cost')
+          return {
+            items: [
+              {
+                ...row,
+                id: 'tiny',
+                scope: 'session-cost',
+                cost: { amount: 0.00000001, currency: 'EUR' },
+                summary: null
+              },
+              { ...row, id: 'unknown', scope: 'session-cost', agentName: 'Unknown cost', cost: null, summary: null }
+            ]
+          }
+        return options?.query?.cursor
+          ? {
+              items: [
+                {
+                  ...row,
+                  id: 'legacy',
+                  scope: 'legacy-turn',
+                  agentName: 'Legacy Agent',
+                  summary: null,
+                  legacyTokens: 5
+                }
+              ]
+            }
+          : { items: [row], nextCursor: '100:turn:turn' }
+      })
+      render(
+        <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+          <LocalAgentUsage range={{ from: 90, to: 110 }} />
+        </SWRConfig>
+      )
+      // Summary view renders aggregated agent row and expands turns on click using stable agentKey
+      expect(await screen.findByText('Agent One')).toBeVisible()
+      expect(screen.getByText(i18n.t('settings.usage.local.agentReported'))).toBeVisible()
+      expect(screen.getByText(i18n.t('settings.usage.metric.tokens'))).toBeVisible()
+      await user.click(screen.getByRole('button', { name: /Agent One/ }))
+      expect(await screen.findByText('Session One')).toBeVisible()
+      expect(mockDataApiService.get).toHaveBeenCalledWith('/ai-usage-records/local', {
+        query: expect.objectContaining({ scope: 'turn', agentKey: 'agent:agent-1' })
+      })
+
+      // Switching to Reported turns shows paginated turns with auto-load sentinel
+      await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.turns') }))
+      expect(await screen.findByText('Agent One')).toBeVisible()
+      act(() => {
+        intersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+      })
+      expect(await screen.findByText('Legacy Agent')).toBeVisible()
+
+      // Switching to Native session cost preserves exact currency and unavailable values
+      await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.sessionCost') }))
+      const costCell = await screen.findByText(
+        new Intl.NumberFormat(language, { style: 'currency', currency: 'EUR', maximumSignificantDigits: 6 }).format(
+          0.00000001
+        )
+      )
+      expect(costCell).toBeVisible()
+      const unknownRow = (await screen.findByText('Unknown cost')).closest('li')!
+      expect(within(unknownRow).getByText(i18n.t('chat.message.token_details.unavailable'))).toBeVisible()
+      expect(screen.queryByText('Legacy Agent')).toBeNull()
+      expect(screen.getByText(i18n.t('settings.usage.local.costHint'))).toBeVisible()
+    }
+  )
+
+  it('shows a retry action and pauses auto-pagination when a later page fails', async () => {
+    await i18n.changeLanguage('en-us')
     const user = userEvent.setup()
+    let intersect: IntersectionObserverCallback | undefined
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          intersect = callback
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    )
     const row: LocalAgentUsageEntry = {
-      id: 'turn',
-      sessionId: 'session',
+      id: 'turn-1',
+      sessionId: 'session-1',
       sessionName: 'Session One',
       agentName: 'Agent One',
-      model: null,
+      model: 'gemini-4-neon',
       reportedAt: 100,
       scope: 'turn',
       cost: null,
       summary: {
-        nativeSessionId: 'native',
-        model: null,
+        nativeSessionId: 'native-1',
+        model: 'gemini-4-neon',
         reportedAt: 100,
         correlation: 'unknown',
         usage: { inputTokens: 700, outputTokens: 300, totalTokens: 1000 }
       }
     }
-    mockDataApiService.get.mockImplementation(async (_path, options) => {
-      if (options?.query?.scope === 'session-cost')
+    let failPage2 = true
+    mockDataApiService.get.mockImplementation(async (path, options) => {
+      if (path === '/ai-usage-records/local/summary') {
         return {
-          items: [
-            { ...row, id: 'tiny', scope: 'session-cost', cost: { amount: 0.00000001, currency: 'EUR' }, summary: null },
-            { ...row, id: 'unknown', scope: 'session-cost', agentName: 'Unknown cost', cost: null, summary: null }
-          ]
+          totals: {
+            agentCount: 0,
+            turnCount: 0,
+            totalTokens: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            noCacheTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0
+          },
+          agents: []
         }
-      return options?.query?.cursor
-        ? {
-            items: [
-              { ...row, id: 'legacy', scope: 'legacy-turn', agentName: 'Legacy Agent', summary: null, legacyTokens: 5 }
-            ]
-          }
-        : { items: [row], nextCursor: '100:turn:turn' }
+      }
+      if (options?.query?.cursor) {
+        if (failPage2) throw new Error('Page 2 failed')
+        return {
+          items: [{ ...row, id: 'turn-2', agentName: 'Agent Two' }]
+        }
+      }
+      return { items: [row], nextCursor: '100:turn:turn-1' }
     })
+
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <LocalAgentUsage range={{ from: 90, to: 110 }} />
       </SWRConfig>
     )
+
+    await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.turns') }))
     expect(await screen.findByText('Agent One')).toBeVisible()
-    expect(screen.getByText(i18n.t('common.unknown'))).toBeVisible()
-    await user.click(screen.getByRole('button', { name: i18n.t('settings.usage.explore.loadMore') }))
-    expect(await screen.findByText('Legacy Agent')).toBeVisible()
-    await user.click(screen.getByRole('radio', { name: i18n.t('settings.usage.local.sessionCost') }))
-    const costCell = await screen.findByText(
-      new Intl.NumberFormat(language, { style: 'currency', currency: 'EUR', maximumSignificantDigits: 6 }).format(
-        0.00000001
-      )
-    )
-    expect(costCell).toBeVisible()
-    const unknownRow = (await screen.findByText('Unknown cost')).closest('tr')!
-    expect(within(unknownRow).getByText(i18n.t('chat.message.token_details.unavailable'))).toBeVisible()
-    expect(screen.queryByText('Legacy Agent')).toBeNull()
-    expect(screen.getByText(i18n.t('settings.usage.local.costHint'))).toBeVisible()
+
+    act(() => {
+      intersect?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(screen.getByText('Agent One')).toBeVisible()
+
+    failPage2 = false
+    await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText('Agent Two')).toBeVisible()
   })
 })

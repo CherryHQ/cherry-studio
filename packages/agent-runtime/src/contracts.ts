@@ -1,5 +1,7 @@
 import type { DynamicToolUIPart, UIMessage } from 'ai'
 
+import type { RuntimeCapabilities } from './capabilities'
+
 declare const identity: unique symbol
 export type RuntimeId<K extends string> = string & { readonly [identity]: K }
 export type BackendId = RuntimeId<'backend'>
@@ -123,6 +125,7 @@ export interface ThreadContextUsage {
   readonly contextWindow?: number
   readonly used?: ContextTokenCount
   readonly basis: 'current-context' | 'last-request'
+  readonly outputReservation?: ContextTokenCount
   readonly reserved?: ContextTokenCount
   readonly free?: ContextTokenCount
   readonly breakdown?: { readonly coverage: 'partial' | 'complete'; readonly categories: readonly ContextCategory[] }
@@ -244,8 +247,14 @@ export interface ThreadHandle {
   interrupt?: () => Promise<OperationResult<void>>
   release(): Promise<void>
 }
-export interface AgentRuntime {
-  open(ref: Thread): Promise<OperationResult<ThreadHandle>>
+export interface AgentRuntime<
+  CreateOptions = never,
+  OpenOptions = CreateOptions,
+  Handle extends ThreadHandle = ThreadHandle
+> {
+  readonly capabilities?: RuntimeCapabilities
+  create?(options: CreateOptions): Promise<OperationResult<Handle>>
+  open(ref: Thread, options?: OpenOptions): Promise<OperationResult<Handle>>
   shutdown(): Promise<OperationResult<void>>
 }
 export interface RuntimeEffortControl<Value extends string = string> {

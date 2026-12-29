@@ -1,5 +1,6 @@
 import type {
   AccountPullRequestDetail,
+  PullRequestDetail,
   PrDiffSide,
   PrReactionContent,
   PrReactionGroup,
@@ -110,14 +111,13 @@ function workflowGroupRank(summary: ChecksSummary, skippedOnly: boolean): number
 
 /** Groups checks by workflow name, sorting failing and running groups/jobs first and skipped workflows last. */
 export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): readonly WorkflowCheckGroup[] {
-  const buckets = new Map<string, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
+  const buckets = new Map<string | null, { readonly workflowName: string | null; readonly items: PullRequestCheck[] }>()
   for (const check of checks) {
     const workflowName = check.workflowName?.trim() || null
-    const bucketKey = workflowName ?? '__other__'
-    let bucket = buckets.get(bucketKey)
+    let bucket = buckets.get(workflowName)
     if (!bucket) {
       bucket = { workflowName, items: [] }
-      buckets.set(bucketKey, bucket)
+      buckets.set(workflowName, bucket)
     }
     bucket.items.push(check)
   }
@@ -146,6 +146,43 @@ export function groupChecksByWorkflow(checks: readonly PullRequestCheck[]): read
   })
 
   return groups
+}
+
+export type MergeBlockKind = 'draft' | 'conflicts' | 'status' | 'no_methods'
+
+export interface MergeBlockState {
+  readonly kind: MergeBlockKind
+  readonly reasonKey: string
+  readonly bypassable: boolean
+}
+
+type MergeRequirementDetail = Pick<
+  PullRequestDetail,
+  'isDraft' | 'mergeable' | 'mergeStateStatus' | 'allowedMergeMethods' | 'viewerIsAdmin'
+>
+
+/** Hard blockers cannot be bypassed; branch-protection requirements can be attempted by admins. */
+export function resolveMergeBlock(detail: MergeRequirementDetail): MergeBlockState | null {
+  if (detail.isDraft) {
+    return { kind: 'draft', reasonKey: 'pr.merge.blocked_draft', bypassable: false }
+  }
+  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') {
+    return { kind: 'conflicts', reasonKey: 'pr.merge.blocked_conflicts', bypassable: false }
+  }
+  if (detail.mergeStateStatus === 'BLOCKED') {
+    return { kind: 'status', reasonKey: 'pr.merge.blocked_status', bypassable: true }
+  }
+  if (detail.allowedMergeMethods && detail.allowedMergeMethods.length === 0) {
+    return { kind: 'no_methods', reasonKey: 'pr.merge.blocked_no_methods', bypassable: false }
+  }
+  return null
+}
+
+export function canBypassMergeRequirements(detail: MergeRequirementDetail): boolean {
+  if (!detail.viewerIsAdmin) return false
+  const block = resolveMergeBlock(detail)
+  if (block) return block.bypassable
+  return detail.mergeStateStatus === 'BEHIND'
 }
 
 export type PrPrimaryAction =

@@ -15,6 +15,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import {
@@ -188,17 +189,15 @@ function WorkspaceCreationTaskCard({
               </Button>
             </Tooltip>
           ) : (
-            <Tooltip content={t('common.close')}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`${t('common.close')} ${task.name}`}
-                onClick={() => taskService.dismissTask(task.id)}
-                className="size-6 text-muted-foreground hover:text-foreground">
-                <X className="size-3.5" aria-hidden="true" />
-              </Button>
-            </Tooltip>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${t('common.close')} ${task.name}`}
+              onClick={() => taskService.dismissTask(task.id)}
+              className="size-6 text-muted-foreground hover:text-foreground">
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
           )}
         </div>
       </div>
@@ -215,11 +214,11 @@ function WorkspaceCreationTaskCard({
 
       {task.status === 'succeeded' ? (
         <div className="flex items-center justify-between gap-2 text-xs">
-          <span
-            title={task.workspace?.path ?? task.targetPathPreview}
-            className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
-            {task.workspace?.path ?? task.targetPathPreview}
-          </span>
+          <OverflowTitle title={task.workspace?.path ?? task.targetPathPreview}>
+            <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+              {task.workspace?.path ?? task.targetPathPreview}
+            </span>
+          </OverflowTitle>
           {!task.autoSelected && task.canSwitch ? (
             <Button
               type="button"

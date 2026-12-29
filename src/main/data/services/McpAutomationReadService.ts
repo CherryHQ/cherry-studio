@@ -9,6 +9,7 @@ import { jobService } from '@data/services/JobService'
 import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
 import type { JobScheduleSnapshot, JobSnapshot } from '@shared/data/api/schemas/jobs'
 import {
+  MCP_EVENTS_CIRCUIT_BREAKER_LIMIT,
   McpEventDeliveryModeSchema,
   McpEventSubscriptionLifecycleSchema,
   McpEventSubscriptionReasonCodeSchema
@@ -49,6 +50,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pollIntervalMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys?: Record<string, string> | null
   questionDigest: string | null
   errorText: string | null
   detached: boolean
@@ -57,6 +59,7 @@ export interface McpTaskJobMetadata extends Record<string, unknown> {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs?: number | null
 }
 
 export interface McpTaskRecord {
@@ -75,6 +78,7 @@ export interface McpTaskRecord {
   ttlMs: number | null
   expiresAt: number | null
   pendingInputRequests: Record<string, unknown> | null
+  fulfilledInputKeys: Record<string, string> | null
   questionDigest: string | null
   result: CallToolResult | null
   errorText: string | null
@@ -84,6 +88,7 @@ export interface McpTaskRecord {
   pendingWakeStatus: string | null
   wakeSentAt: number | null
   lastWokeStatus: string | null
+  lastRemoteUpdatedAtMs: number | null
   createdAt: number
   updatedAt: number
 }
@@ -174,6 +179,16 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     job.metadata && typeof job.metadata === 'object' && !Array.isArray(job.metadata)
       ? (job.metadata as Partial<McpTaskJobMetadata>)
       : {}
+  let fulfilledInputKeys: Record<string, string> | null = null
+  if (raw.fulfilledInputKeys && typeof raw.fulfilledInputKeys === 'object' && !Array.isArray(raw.fulfilledInputKeys)) {
+    const parsed: Record<string, string> = {}
+    for (const [key, value] of Object.entries(raw.fulfilledInputKeys)) {
+      if (typeof value === 'string') parsed[key] = value
+    }
+    if (Object.keys(parsed).length > 0) {
+      fulfilledInputKeys = parsed
+    }
+  }
   return {
     taskStatus:
       raw.taskStatus === 'input_required' ||
@@ -191,6 +206,7 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
       !Array.isArray(raw.pendingInputRequests)
         ? raw.pendingInputRequests
         : null,
+    fulfilledInputKeys,
     questionDigest: typeof raw.questionDigest === 'string' ? raw.questionDigest : null,
     errorText: typeof raw.errorText === 'string' ? raw.errorText : null,
     detached: raw.detached === true,
@@ -198,7 +214,11 @@ export function extractMcpTaskJobMetadata(job: Pick<JobSnapshot | JobRow, 'metad
     cancelRequestedAt: typeof raw.cancelRequestedAt === 'number' ? raw.cancelRequestedAt : null,
     pendingWakeStatus: typeof raw.pendingWakeStatus === 'string' ? raw.pendingWakeStatus : null,
     wakeSentAt: typeof raw.wakeSentAt === 'number' ? raw.wakeSentAt : null,
-    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null
+    lastWokeStatus: typeof raw.lastWokeStatus === 'string' ? raw.lastWokeStatus : null,
+    lastRemoteUpdatedAtMs:
+      typeof raw.lastRemoteUpdatedAtMs === 'number' && Number.isFinite(raw.lastRemoteUpdatedAtMs)
+        ? raw.lastRemoteUpdatedAtMs
+        : null
   }
 }
 
@@ -253,6 +273,7 @@ export function jobToMcpTaskRecord(
     ttlMs: typeof input.ttlMs === 'number' ? input.ttlMs : null,
     expiresAt: meta.expiresAt,
     pendingInputRequests: meta.pendingInputRequests,
+    fulfilledInputKeys: meta.fulfilledInputKeys ?? null,
     questionDigest: meta.questionDigest,
     result: job.output && typeof job.output === 'object' ? (job.output as CallToolResult) : null,
     errorText,
@@ -262,6 +283,7 @@ export function jobToMcpTaskRecord(
     pendingWakeStatus: meta.pendingWakeStatus,
     wakeSentAt: meta.wakeSentAt,
     lastWokeStatus: meta.lastWokeStatus,
+    lastRemoteUpdatedAtMs: meta.lastRemoteUpdatedAtMs ?? null,
     createdAt: toTimestampMs(job.createdAt),
     updatedAt: toTimestampMs(job.updatedAt)
   }
@@ -316,16 +338,24 @@ function parsePendingBatch(raw: unknown): McpEventPendingBatch | null {
   return { events, truncated: obj.truncated }
 }
 
-function legacyReasonCode(message: string): McpEventSubscriptionReasonCode | null {
-  switch (message) {
-    case 'Paused via global Kill Switch':
-      return 'kill_switch'
-    case 'MCP server disabled, removed, or reconfigured; subscription paused':
-    case 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared':
-      return 'server_changed'
-    default:
-      return /^Circuit breaker opened after \d+ consecutive unattended fires$/.test(message) ? 'circuit_breaker' : null
+const LEGACY_CIRCUIT_BREAKER_MESSAGE = `Circuit breaker opened after ${MCP_EVENTS_CIRCUIT_BREAKER_LIMIT} consecutive unattended fires`
+
+function legacyReasonCode(status: McpEventSubscriptionStatus, message: string): McpEventSubscriptionReasonCode | null {
+  if (status === 'circuit_open') {
+    return message === LEGACY_CIRCUIT_BREAKER_MESSAGE ? 'circuit_breaker' : null
   }
+  if (status === 'paused') {
+    switch (message) {
+      case 'Paused via global Kill Switch':
+        return 'kill_switch'
+      case 'MCP server disabled, removed, or reconfigured; subscription paused':
+      case 'MCP server was disabled, removed, or reconfigured; subscription paused and cursor cleared':
+        return 'server_changed'
+      default:
+        return null
+    }
+  }
+  return null
 }
 
 export function readMcpEventScheduleMetadata(
@@ -351,7 +381,7 @@ export function readMcpEventScheduleMetadata(
   if (raw.lastErrorCode != null) {
     lastErrorCode = McpEventSubscriptionReasonCodeSchema.safeParse(raw.lastErrorCode).data ?? null
   } else if (raw.lastErrorCode === undefined && lastError !== null) {
-    lastErrorCode = legacyReasonCode(lastError)
+    lastErrorCode = legacyReasonCode(status, lastError)
   }
   return {
     status,
