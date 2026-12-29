@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUiModule from '@cherrystudio/ui'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { WorkspaceEnvironmentErrorCode } from '@shared/ipc/errors/workspaceEnvironment'
 
 import type * as LegacyV1BrowserDataModule from '../legacyV1BrowserData'
 
@@ -289,6 +290,8 @@ describe('LocalStorageSettings', () => {
       if (route === 'app.local_storage.list_repos')
         return Promise.resolve({ completeness: 'complete', repos: mockOverview.clonedRepos })
       if (route === 'app.local_storage.inspect_overview') return Promise.resolve(mockOverview)
+      if (route === 'app.local_storage.clean_safe_environments')
+        return Promise.resolve({ releasedCount: 1, skippedCount: 0, failedCount: 0, freedBytes: 512 })
       if (route === 'app.local_storage.list_environments') return Promise.resolve(mockSnapshot)
       return Promise.resolve(undefined)
     })
@@ -617,5 +620,290 @@ describe('LocalStorageSettings', () => {
       ).length
       expect(callsAfter).toBe(callsBefore + 1)
     })
+  })
+
+  it('confirms only displayed safe IDs and defers environment refresh until the detail view opens', async () => {
+    render(<SettingsRoute />)
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('app.local_storage.inspect_overview'))
+    await waitFor(() => {
+      const refreshBtn = screen.getByRole('button', { name: 'settings.data.local_storage.overview.refresh_aria' })
+      expect(refreshBtn).toBeEnabled()
+    })
+
+    const overviewBefore = requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.inspect_overview').length
+    const envsBefore = requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.list_environments').length
+
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.overview.refresh_aria' }))
+    await waitFor(() => {
+      expect(requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.inspect_overview').length).toBe(
+        overviewBefore + 1
+      )
+      expect(requestMock.mock.calls.filter(([r]) => r === 'app.local_storage.list_environments').length).toBe(
+        envsBefore
+      )
+    })
+
+    fireEvent.click(screen.getByText('settings.data.local_storage.overview.worktrees'))
+    await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
+    const search = screen.getByPlaceholderText('settings.data.local_storage.search_placeholder')
+    fireEvent.change(search, { target: { value: 'feat/live' } })
+    expect(screen.getByRole('button', { name: /settings\.data\.local_storage\.action\.clean_safe/ })).toBeDisabled()
+    fireEvent.change(search, { target: { value: 'feat/safe' } })
+    const confirm = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const button = screen.getByRole('button', { name: /settings\.data\.local_storage\.action\.clean_safe/ })
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ okButtonProps: { danger: true } }))
+    )
+    const preview = render(<>{confirm.mock.calls[0][0].content}</>)
+    expect(within(preview.container).getByText(/feat\/safe/)).toBeInTheDocument()
+    expect(within(preview.container).queryByText(/feat\/risky/)).toBeNull()
+    expect(within(preview.container).getByText(/estimated.*512 B/)).toBeInTheDocument()
+    preview.unmount()
+    expect(requestMock).not.toHaveBeenCalledWith('app.local_storage.clean_safe_environments', expect.anything())
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith('app.local_storage.clean_safe_environments', {
+        environmentIds: ['env-safe']
+      })
+    )
+    confirm.mockRestore()
+  })
+
+  it('discards stale inspect_release responses when switching targets and handles WORKSPACE_ENVIRONMENT_IN_USE / PROVISIONER_NOT_FOUND', async () => {
+    let resolveSafeInspect!: (value: unknown) => void
+    let resolveRiskyInspect!: (value: unknown) => void
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: { environmentId?: string }) => {
+      if (route === 'agent.workspace.environment.inspect_release') {
+        if (input?.environmentId === 'env-safe') {
+          return new Promise((resolve) => {
+            resolveSafeInspect = resolve
+          })
+        }
+        return new Promise((resolve) => {
+          resolveRiskyInspect = resolve
+        })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<SettingsRoute view="worktrees" />)
+    await waitFor(() => expect(screen.getByText('feat/safe')).toBeInTheDocument())
+
+    const safeRow = screen.getByTestId('local-storage-env-env-safe')
+    fireEvent.click(within(safeRow).getByRole('button', { name: 'settings.data.local_storage.action.release' }))
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.modal.inspecting')).toBeInTheDocument())
+
+    // Switch target to env-risky before env-safe's slower inspect_release resolves.
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
+    const riskyRow = screen.getByTestId('local-storage-env-env-risky')
+    fireEvent.click(within(riskyRow).getByRole('button', { name: 'settings.data.local_storage.action.review' }))
+
+    resolveRiskyInspect({
+      available: true,
+      inUse: false,
+      pluginId: 'cherry.vcs',
+      risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }],
+      options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }]
+    })
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.modal.risks_heading')).toBeInTheDocument())
+
+    // Late response from env-safe must not overwrite env-risky's inspection risks.
+    resolveSafeInspect({
+      available: true,
+      inUse: false,
+      pluginId: 'cherry.vcs',
+      risks: [],
+      options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: true }]
+    })
+    await Promise.resolve()
+    expect(screen.getByText('settings.data.local_storage.modal.risks_heading')).toBeInTheDocument()
+
+    // First confirm attempt hits WORKSPACE_ENVIRONMENT_IN_USE -> warns and refreshes inspection.
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    try {
+      requestMock.mockImplementation((route: string, input?: unknown) => {
+        if (route === 'agent.workspace.environment.release') {
+          return Promise.reject(Object.assign(new Error('in use'), { code: WorkspaceEnvironmentErrorCode.IN_USE }))
+        }
+        if (route === 'agent.workspace.environment.inspect_release') {
+          return Promise.resolve({
+            available: true,
+            inUse: false,
+            pluginId: 'cherry.vcs',
+            risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }],
+            options: [{ id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }]
+          })
+        }
+        return previousImpl(route, input)
+      })
+
+      expect(
+        await screen.findByRole('button', { name: 'settings.data.local_storage.modal.confirm_keep' })
+      ).toBeEnabled()
+      const deleteOption = within(screen.getByRole('dialog')).getByRole('radio', { name: /modal.option_delete/ })
+      expect(deleteOption).not.toBeChecked()
+      fireEvent.click(deleteOption)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_force_delete' }))
+      await waitFor(() => expect(warningSpy).toHaveBeenCalledWith('settings.data.local_storage.toast.target_in_use'))
+
+      // Next confirm attempt hits PROVISIONER_NOT_FOUND -> degrades to plugin_unavailable keepFiles mode.
+      requestMock.mockImplementation((route: string, input?: unknown) => {
+        if (route === 'agent.workspace.environment.release') {
+          return Promise.reject(
+            Object.assign(new Error('missing plugin'), { code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND })
+          )
+        }
+        if (route === 'agent.workspace.environment.inspect_release') {
+          return Promise.resolve({
+            available: false,
+            inUse: false,
+            pluginId: 'cherry.vcs',
+            risks: [],
+            options: []
+          })
+        }
+        return previousImpl(route, input)
+      })
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_keep' })).toBeEnabled()
+      )
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('radio', { name: /modal.option_delete/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_force_delete' }))
+      await waitFor(() =>
+        expect(screen.getByText('settings.data.local_storage.modal.plugin_unavailable')).toBeInTheDocument()
+      )
+      expect(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_keep' })).toBeEnabled()
+    } finally {
+      warningSpy.mockRestore()
+    }
+  })
+
+  it('keeps missing-environment record cleanup strictly record-only even if inspect_release reports available', async () => {
+    const missingEnv = {
+      ...mockSnapshot.environments[1],
+      id: 'env-missing',
+      name: 'missing',
+      label: 'feat/missing',
+      pathStatus: 'missing' as const,
+      status: 'missing' as const
+    }
+    const previousImpl = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.list_environments') {
+        return Promise.resolve({ ...mockSnapshot, environments: [missingEnv], orphanDirectories: [] })
+      }
+      return previousImpl(route, input)
+    })
+
+    render(<SettingsRoute view="worktrees" />)
+    const missingRow = await waitFor(() => screen.getByTestId('local-storage-env-env-missing'))
+    fireEvent.click(within(missingRow).getByRole('button', { name: 'settings.data.local_storage.action.clean_record' }))
+
+    await waitFor(() => expect(screen.getByText('settings.data.local_storage.modal.missing_title')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'settings.data.local_storage.modal.confirm_missing' }))
+
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-missing',
+        keepFiles: true,
+        force: false,
+        options: {}
+      })
+    )
+    expect(requestMock).not.toHaveBeenCalledWith('agent.workspace.environment.inspect_release', expect.anything())
+  })
+
+  it('refreshes the overview exactly once when a batch finishes after navigating back', async () => {
+    const previous = requestMock.getMockImplementation()!
+    let finish!: () => void
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.clean_safe_environments')
+        return new Promise((resolve) => {
+          finish = () => resolve({ releasedCount: 1, skippedCount: 0, failedCount: 0, freedBytes: 512 })
+        })
+      return previous(route, input)
+    })
+    const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+    try {
+      render(<SettingsRoute view="worktrees" />)
+      await screen.findByText('feat/safe')
+      const button = screen.getByRole('button', { name: /action.clean_safe/ })
+      fireEvent.click(button)
+      fireEvent.click(button)
+      await waitFor(() => expect(finish).toBeDefined())
+      expect(confirm).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
+      await screen.findByText('settings.data.local_storage.overview.worktrees')
+      const overviewCount = () =>
+        requestMock.mock.calls.filter(([route]) => route === 'app.local_storage.inspect_overview').length
+      const before = overviewCount()
+      await act(async () => finish())
+      await waitFor(() => expect(overviewCount()).toBe(before + 1))
+      expect(
+        requestMock.mock.calls.filter(([route]) => route === 'app.local_storage.clean_safe_environments')
+      ).toHaveLength(1)
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('preserves partial sizes and lets the user independently select an optional provider action', async () => {
+    const previous = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) => {
+      if (route === 'app.local_storage.list_environments')
+        return Promise.resolve({
+          ...mockSnapshot,
+          environments: [{ ...mockSnapshot.environments[1], sizeCompleteness: 'partial' }]
+        })
+      if (route === 'agent.workspace.environment.inspect_release')
+        return Promise.resolve({
+          pluginId: 'cherry.vcs',
+          available: true,
+          inUse: false,
+          risks: [],
+          options: [{ id: 'deleteBranch', labelKey: 'delete the branch', defaultChecked: false }]
+        })
+      return previous(route, input)
+    })
+    render(<SettingsRoute view="worktrees" />)
+    const row = await screen.findByTestId('local-storage-env-env-safe')
+    expect(within(row).getByText('≥ 512 B')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: /action.release/ }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText('≥ 512 B')).toBeInTheDocument()
+    const option = await dialog.findByRole('checkbox', { name: 'delete the branch' })
+    const remove = dialog.getByRole('radio', { name: /modal.option_delete/ })
+    expect(remove).toBeChecked()
+    expect(option).not.toBeChecked()
+    expect(remove).not.toHaveAccessibleName(/delete the branch/)
+    fireEvent.click(dialog.getByText('delete the branch'))
+    expect(option).toBeChecked()
+    expect(remove).toBeChecked()
+    fireEvent.click(dialog.getByRole('button', { name: /modal.confirm_delete/ }))
+    await waitFor(() =>
+      expect(requestMock).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-safe',
+        keepFiles: false,
+        force: false,
+        options: { deleteBranch: true }
+      })
+    )
+  })
+
+  it('keeps partially scanned environments visible but disables batch and single removal', async () => {
+    const previous = requestMock.getMockImplementation()!
+    requestMock.mockImplementation((route: string, input?: unknown) =>
+      route === 'app.local_storage.list_environments'
+        ? Promise.resolve({ ...mockSnapshot, completeness: 'partial' })
+        : previous(route, input)
+    )
+    render(<SettingsRoute view="worktrees" />)
+    const row = await screen.findByTestId('local-storage-env-env-safe')
+    expect(within(row).getByRole('button', { name: /action.release/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /action.clean_safe/ })).toBeDisabled()
   })
 })

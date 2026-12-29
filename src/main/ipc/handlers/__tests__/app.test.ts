@@ -7,6 +7,7 @@ const {
   appGetMock,
   appGetPathMock,
   appRelaunchMock,
+  cleanSafeEnvironments,
   cacheCleanupInspectMock,
   cacheCleanupRunMock,
   inspectTargetMock,
@@ -16,6 +17,7 @@ const {
   appGetMock: vi.fn(),
   appGetPathMock: vi.fn(),
   appRelaunchMock: vi.fn(),
+  cleanSafeEnvironments: vi.fn(),
   cacheCleanupInspectMock: vi.fn(),
   cacheCleanupRunMock: vi.fn(),
   inspectTargetMock: vi.fn(),
@@ -37,6 +39,7 @@ vi.mock('@main/services/userDataRelocation', () => ({
   inspectUserDataRelocationTarget: inspectTargetMock,
   requestUserDataRelocation: requestRelocationMock
 }))
+vi.mock('@main/services/localStorage', () => ({ cleanSafeEnvironments }))
 vi.mock('@main/services/cacheCleanup', () => ({
   cacheCleanupService: { inspect: cacheCleanupInspectMock, run: cacheCleanupRunMock }
 }))
@@ -172,5 +175,23 @@ describe('appHandlers', () => {
     requestDataResetMock.mockRejectedValueOnce(new Error('EACCES: permission denied'))
 
     await expect(appHandlers['app.data_reset.request'](undefined, ctx)).rejects.toThrow('EACCES')
+  })
+
+  it('accepts only an explicit list of environment ids for batch cleanup', async () => {
+    const operation = 'app.local_storage.clean_safe_environments'
+    const { input } = appRequestSchemas[operation]
+    for (const invalid of [
+      {},
+      { environmentIds: [] },
+      { environmentIds: [''] },
+      { environmentIds: ['a'], force: true },
+      { path: tmpdir() }
+    ]) {
+      expect(input.safeParse(invalid).success).toBe(false)
+    }
+    const result = { skippedCount: 1, releasedCount: 1, failedCount: 0, freedBytes: 2 }
+    cleanSafeEnvironments.mockResolvedValue(result)
+    await expect(appHandlers[operation](input.parse({ environmentIds: ['a', 'b'] }), ctx)).resolves.toEqual(result)
+    expect(cleanSafeEnvironments).toHaveBeenCalledWith(['a', 'b'])
   })
 })
