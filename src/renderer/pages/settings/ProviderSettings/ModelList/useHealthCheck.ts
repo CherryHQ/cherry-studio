@@ -359,7 +359,18 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
     if (lastDiscoveryVersionRef.current === credentialDiscoveryVersion) return
     lastDiscoveryVersionRef.current = credentialDiscoveryVersion
     setCompletedModelStatuses([])
-  }, [credentialDiscoveryVersion])
+    // `statusesRef` (and the volatile rows behind it) also hold batch results
+    // collected under the old credential set. Clear them too, otherwise the
+    // reconcile effect below can republish those stale rows as completed
+    // results after a single-model preparation discovers the new set.
+    // While a batch run is in flight this discovery came from that run's own
+    // preparation: its initial/final publication replaces the rows under the
+    // new set, and clearing here would wipe them mid-run (per-result updates
+    // index into `statusesRef` by position).
+    if (!isCheckingRef.current) {
+      publishStatuses([])
+    }
+  }, [credentialDiscoveryVersion, publishStatuses])
 
   useEffect(() => {
     if (isChecking) return

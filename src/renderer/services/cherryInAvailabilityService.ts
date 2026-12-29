@@ -32,8 +32,8 @@ export interface CherryInAvailabilitySummary {
    */
   connectionFingerprint?: string
   /**
-   * Credential fingerprint of the set the probe ran under (identity, key,
-   * enabled state and label of every entry). Validated on read against the
+   * Credential fingerprint (one-way digest) of the set the probe ran under
+   * (identity, key, enabled state and label of every entry). Validated on read against the
    * service-tracked current fingerprint for the provider, so evidence
    * collected before a key was added/enabled/removed stays invalid even when
    * no mounted hook observed the transition (remount, overlapped preparation,
@@ -62,6 +62,36 @@ export interface CherryInConnectionFingerprintInput {
 
 const keyFor = (modelId: UniqueModelId) => `cherryin-model-availability.${modelId}`
 
+/**
+ * One-way digest for availability fingerprints. Fingerprints are compared for
+ * equality only (change detection / invalidation), never verified against an
+ * adversary, so a fast non-cryptographic hash suffices — and it keeps plaintext
+ * API keys, custom authorization headers, and endpoint URLs out of retained
+ * summaries and caches.
+ */
+export function hashAvailabilityFingerprint(value: string): string {
+  const bytes = new TextEncoder().encode(value)
+  // FNV-1a 64-bit over the UTF-8 bytes.
+  let fnv = 0xcbf29ce484222325n
+  for (const byte of bytes) {
+    fnv ^= BigInt(byte)
+    fnv = (fnv * 0x100000001b3n) & 0xffffffffffffffffn
+  }
+  // Two cyrb53 passes with different seeds over the same bytes.
+  const cyrb53 = (seed: number) => {
+    let h1 = 0xdeadbeef ^ seed
+    let h2 = 0x41c6ce57 ^ seed
+    for (const byte of bytes) {
+      h1 = Math.imul(h1 ^ byte, 2654435761)
+      h2 = Math.imul(h2 ^ byte, 1597334677)
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+    return (h2 >>> 0) * 4294967296 + (h1 >>> 0)
+  }
+  return `${bytes.length}:${fnv.toString(16)}:${cyrb53(0).toString(16)}:${cyrb53(0x9e3779b9).toString(16)}`
+}
+
 class CherryInAvailabilityService {
   /** Exact provider id per known summary — bulk clearing never parses ids. */
   private readonly providerIdByModelId = new Map<UniqueModelId, string>()
@@ -78,24 +108,26 @@ class CherryInAvailabilityService {
   }
 
   createModelFingerprint(model: Model): string {
-    return JSON.stringify({
-      providerId: model.providerId,
-      apiModelId: model.apiModelId ?? '',
-      capabilities: [...model.capabilities].sort(),
-      inputModalities: [...(model.inputModalities ?? [])].sort(),
-      outputModalities: [...(model.outputModalities ?? [])].sort(),
-      endpointTypes: model.endpointTypes ?? [],
-      // The request pipeline selects streaming vs non-streaming paths from this
-      // flag, so a change must invalidate prior availability evidence.
-      supportsStreaming: model.supportsStreaming ?? null,
-      // Chat eligibility and Fast transport decide whether/how a probe or a
-      // request is dispatched at all; custom parameters ride along on real
-      // requests, so editing any of them invalidates prior evidence.
-      supportsChat: model.supportsChat ?? null,
-      supportsFastMode: model.supportsFastMode ?? null,
-      customParameters: model.customParameters ?? null,
-      parameterSupport: model.parameterSupport ?? null
-    })
+    return hashAvailabilityFingerprint(
+      JSON.stringify({
+        providerId: model.providerId,
+        apiModelId: model.apiModelId ?? '',
+        capabilities: [...model.capabilities].sort(),
+        inputModalities: [...(model.inputModalities ?? [])].sort(),
+        outputModalities: [...(model.outputModalities ?? [])].sort(),
+        endpointTypes: model.endpointTypes ?? [],
+        // The request pipeline selects streaming vs non-streaming paths from this
+        // flag, so a change must invalidate prior availability evidence.
+        supportsStreaming: model.supportsStreaming ?? null,
+        // Chat eligibility and Fast transport decide whether/how a probe or a
+        // request is dispatched at all; custom parameters ride along on real
+        // requests, so editing any of them invalidates prior evidence.
+        supportsChat: model.supportsChat ?? null,
+        supportsFastMode: model.supportsFastMode ?? null,
+        customParameters: model.customParameters ?? null,
+        parameterSupport: model.parameterSupport ?? null
+      })
+    )
   }
 
   /**
@@ -118,19 +150,23 @@ class CherryInAvailabilityService {
             { baseUrl: config?.baseUrl ?? null, dialect: config?.dialect ?? null }
           ])
       : null
-    return JSON.stringify({
-      endpointOverrides,
-      extraHeaders: provider?.settings?.extraHeaders ?? null,
-      apiVersion: provider?.settings?.apiVersion ?? null,
-      timeout: provider?.settings?.timeout ?? null,
-      isAuthed: provider?.settings?.isAuthed ?? null,
-      authType: provider?.authType ?? null,
-      authMethods: provider?.authMethods ?? null,
-      fastMode: provider?.fastMode ?? null,
-      // Models without explicit endpoint types resolve through the provider
-      // default, so switching it changes what a probe or request actually hits.
-      defaultChatEndpoint: provider?.defaultChatEndpoint ?? null
-    })
+    // Digest only: the serialized input can carry endpoint URLs and custom
+    // authorization headers, which must not be retained in summaries/caches.
+    return hashAvailabilityFingerprint(
+      JSON.stringify({
+        endpointOverrides,
+        extraHeaders: provider?.settings?.extraHeaders ?? null,
+        apiVersion: provider?.settings?.apiVersion ?? null,
+        timeout: provider?.settings?.timeout ?? null,
+        isAuthed: provider?.settings?.isAuthed ?? null,
+        authType: provider?.authType ?? null,
+        authMethods: provider?.authMethods ?? null,
+        fastMode: provider?.fastMode ?? null,
+        // Models without explicit endpoint types resolve through the provider
+        // default, so switching it changes what a probe or request actually hits.
+        defaultChatEndpoint: provider?.defaultChatEndpoint ?? null
+      })
+    )
   }
 
   read(modelId: UniqueModelId): CherryInAvailabilitySummary | undefined {

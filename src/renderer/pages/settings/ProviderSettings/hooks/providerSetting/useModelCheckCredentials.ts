@@ -10,7 +10,10 @@ import {
   ModelCheckCredentialsError,
   resolveModelCheckCredentials
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
-import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
+import {
+  cherryInAvailabilityService,
+  hashAvailabilityFingerprint
+} from '@renderer/services/cherryInAvailabilityService'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import type { ApiKeysData } from './types'
@@ -28,7 +31,11 @@ function getRefetchedApiKeyEntries(value: unknown, fallback: readonly ApiKeyEntr
 function createCredentialFingerprint(entries: readonly ApiKeyEntry[]) {
   // `isEnabled` is part of the identity: toggling a key changes which
   // credentials a probe covers, so prior evidence must be invalidated.
-  return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+  // Only the digest is kept/compared/copied onto summaries — never the
+  // plaintext keys serialized here.
+  return hashAvailabilityFingerprint(
+    JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+  )
 }
 
 export interface PreparedModelCheckCredentials {

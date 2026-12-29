@@ -2,7 +2,10 @@ import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
+import {
+  cherryInAvailabilityService,
+  hashAvailabilityFingerprint
+} from '@renderer/services/cherryInAvailabilityService'
 import type { Model } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
@@ -10,7 +13,9 @@ import { useModelCheckCredentials } from '../useModelCheckCredentials'
 
 /** Mirrors the hook's credential fingerprint so tests can mint summaries under a known set. */
 function fingerprintOf(entries: readonly ApiKeyEntry[]): string {
-  return JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+  return hashAvailabilityFingerprint(
+    JSON.stringify(entries.map(({ id, key, label, isEnabled }) => ({ id, key, isEnabled, label: label ?? '' })))
+  )
 }
 
 const useProviderApiKeysMock = vi.fn()
@@ -67,23 +72,20 @@ describe('useModelCheckCredentials', () => {
     refetchApiKeysMock.mockResolvedValueOnce({ keys: [apiKeyEntries[0], refreshedEntry] })
     const { result } = renderHook(() => useModelCheckCredentials('openai'))
 
-    await expect(
-      result.current.prepareCredentials({ mode: 'single', keyId: 'key-2' }, new AbortController().signal)
-    ).resolves.toEqual({
+    const prepared = await result.current.prepareCredentials(
+      { mode: 'single', keyId: 'key-2' },
+      new AbortController().signal
+    )
+    expect(prepared).toEqual({
       credentials: [{ kind: 'api-key', entry: refreshedEntry }],
       totalEnabledKeyCount: 2,
       // The refreshed key value differs from the rendered list, so prior
       // evidence collected under the old credential set is reported stale.
       credentialSetChanged: true,
-      credentialFingerprint: JSON.stringify(
-        [apiKeyEntries[0], refreshedEntry].map(({ id, key, label, isEnabled }) => ({
-          id,
-          key,
-          isEnabled,
-          label: label ?? ''
-        }))
-      )
+      credentialFingerprint: fingerprintOf([apiKeyEntries[0], refreshedEntry])
     })
+    // Only the digest leaves preparation — never plaintext key material.
+    expect(prepared.credentialFingerprint).not.toContain('sk-')
 
     expect(commitInputApiKeyNowMock.mock.invocationCallOrder[0]).toBeLessThan(
       refetchApiKeysMock.mock.invocationCallOrder[0]

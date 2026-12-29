@@ -320,6 +320,15 @@ describe('useHealthCheck', () => {
     rerender()
 
     expect(result.current.completedModelStatuses).toEqual([])
+    // The retained batch rows themselves are dropped too, not just the
+    // completed-state mirror — otherwise reconciliation against a renamed
+    // model would republish results collected under the old credential set.
+    expect(readStatuses()).toEqual([])
+
+    models = [{ ...chatModel, name: 'GPT-4o Renamed' }, imageModel, rerankModel]
+    rerender()
+    expect(readStatuses()).toEqual([])
+    expect(result.current.completedModelStatuses).toEqual([])
   })
 
   it('retains an active run while the shared credential version is unchanged', async () => {

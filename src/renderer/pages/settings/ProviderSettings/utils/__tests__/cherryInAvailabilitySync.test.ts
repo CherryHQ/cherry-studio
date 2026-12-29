@@ -202,6 +202,23 @@ describe('cherryInAvailabilityService.createConnectionFingerprint', () => {
     )
   })
 
+  it('retains only a digest, never endpoint URLs or header values', () => {
+    const provider = {
+      id: 'cherryin',
+      endpointConfigs: { 'openai-chat': { baseUrl: 'https://secret-endpoint.example' } },
+      settings: { extraHeaders: { Authorization: 'Bearer super-secret-token' } },
+      authType: 'api-key'
+    } as unknown as Provider
+
+    const fingerprint = cherryInAvailabilityService.createConnectionFingerprint(provider)
+
+    expect(fingerprint).not.toContain('super-secret-token')
+    expect(fingerprint).not.toContain('secret-endpoint')
+    expect(
+      cherryInAvailabilityService.createModelFingerprint({ ...cherryInModel(), apiModelId: 'free-model-secret' })
+    ).not.toContain('free-model-secret')
+  })
+
   it('invalidates when the provider default chat endpoint changes', () => {
     const base = { id: 'cherryin', settings: {} } as unknown as Provider
     const switched = { ...base, defaultChatEndpoint: 'openai-responses' } as unknown as Provider
