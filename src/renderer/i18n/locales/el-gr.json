@@ -1765,6 +1765,7 @@
   "code_block.more": "Περισσότερα",
   "code_block.preview.invalid_json": "Μη έγκυρη διαμόρφωση JSON",
   "code_block.run": "Εκτέλεση κώδικα",
+  "code_block.run_in_terminal": "Εκτέλεση στο τερματικό",
   "code_block.split.label": "Διαχωρισμός προβολής",
   "code_block.split.restore": "Ακύρωση διαχωρισμού προβολής",
   "code_block.wrap.off": "Απενεργοποίηση αναδίπλωσης",

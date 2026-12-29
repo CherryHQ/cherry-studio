@@ -1799,6 +1799,7 @@
   "code_block.more": "Ещё",
   "code_block.preview.invalid_json": "Некорректная конфигурация JSON",
   "code_block.run": "Выполнить код",
+  "code_block.run_in_terminal": "Выполнить в терминале",
   "code_block.split.label": "Разделить на два окна",
   "code_block.split.restore": "Вернуться к одному окну",
   "code_block.wrap.off": "Отменить перенос строки",

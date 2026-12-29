@@ -1799,6 +1799,7 @@
   "code_block.more": "Więcej",
   "code_block.preview.invalid_json": "Nieprawidłowa konfiguracja JSON",
   "code_block.run": "Uruchom",
+  "code_block.run_in_terminal": "Uruchom w terminalu",
   "code_block.split.label": "Widok dzielony",
   "code_block.split.restore": "Przywróć widok dzielony",
   "code_block.wrap.off": "Nie zawijaj",
