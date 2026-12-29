@@ -7,7 +7,7 @@ import type { Provider } from '@shared/data/types/provider'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { getProviderSetupErrorDetails, persistProviderModels } from '../providerModelSetup'
+import { getProviderSetupErrorDetails, persistProviderModels, providerRequestSecrets } from '../providerModelSetup'
 
 function makeModel(index: number): Model {
   return {
@@ -80,10 +80,32 @@ describe('getProviderSetupErrorDetails', () => {
     expect(diagnostic.message).toBe('Gateway failed after 2 attempts')
   })
 
+  it('masks the start of a saved key left by the 500-character cut', () => {
+    const key = 'gwk9fQ2mZ7xR4tL8vB1nC6hJ3pD5sW0y'
+    const cutError = makeProviderError(403, `${`Access denied. ${'x'.repeat(470)} ${key}`.slice(0, 500)}…`)
+
+    const { diagnostic } = getProviderSetupErrorDetails(cutError, [key])
+
+    expect(diagnostic.message).toMatch(/^Access denied\. x+ [^ ]+…$/)
+    expect(JSON.stringify(diagnostic)).not.toContain('gwk9')
+  })
+
   it('masks a saved key in a plain error without a structured status', () => {
     const { diagnostic } = getProviderSetupErrorDetails(new Error('Request rejected for sk-existing'), ['sk-existing'])
 
     expect(diagnostic.message).toContain('Request rejected for')
     expect(diagnostic.message).not.toContain('sk-existing')
+  })
+})
+
+describe('providerRequestSecrets', () => {
+  it('leaves out header values too short to mask, so they cannot garble the error text', () => {
+    const secrets = providerRequestSecrets(['k1'], { Cookie: 'session=private-id; lang=en', 'X-Version': '2' })
+
+    expect(secrets).toContain('private-id')
+    // A short API key stays listed: it is always a secret, unlike a descriptive header value.
+    expect(secrets).toContain('k1')
+    expect(secrets).not.toContain('en')
+    expect(secrets).not.toContain('2')
   })
 })

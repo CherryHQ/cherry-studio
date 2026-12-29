@@ -713,7 +713,6 @@ const AgentChat = ({
       shouldAutoSelectCreatedAgent: true,
       agentChanging: sessionAgentChanging,
       agentDisabled: isAgentSwitchDisabled,
-      agentDisabledTooltip: isAgentSwitchDisabled ? t('agent.session.agent_switch_disabled_busy') : undefined,
       canChangeModel: true,
       showModelControl: false,
       hideWorkspace: true,
@@ -1095,6 +1094,7 @@ const AgentChatSessionCenter = ({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                className="text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
                 aria-label={profileLabel}
                 aria-pressed={profile.active}
                 onClick={profile.toggle}>

@@ -2632,7 +2632,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('archives pinned sessions from the context menu only', async () => {
+  it('offers unpin and archives a pinned session from its row menu', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2646,11 +2646,18 @@ describe('Sessions', () => {
 
     const pinnedRow = screen.getByText('Pinned session').closest('[role="option"]')
     expect(pinnedRow).not.toBeNull()
-    const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
-    expect(unpinButton).toBeInTheDocument()
-    expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
+    const row = within(pinnedRow as HTMLElement)
+    expect(row.queryByRole('button', { name: 'Unpin task' })).not.toBeInTheDocument()
+    const more = row.getByRole('button', { name: 'More' })
+    const rail = more.closest('[data-resource-list-item-actions]')
+    await user.click(more)
+    expect(rail).toHaveAttribute('data-active', 'true')
+    await user.keyboard('{Escape}')
+    expect(rail).not.toHaveAttribute('data-active')
+    await user.click(more)
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    expect(await screen.findByRole('menuitem', { name: 'Unpin task' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -3962,6 +3969,11 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const displayModeContent = await openSessionListOptions()
+    expect(
+      within(displayModeContent)
+        .getAllByRole('menuitemradio')
+        .map((item) => item.textContent)
+    ).toEqual(['Agent', 'Work directory', 'Time', 'Status'])
 
     fireEvent.click(within(displayModeContent).getByRole('menuitemradio', { name: 'Agent' }))
 

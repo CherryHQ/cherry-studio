@@ -1,5 +1,5 @@
 import { serializeHealthCheckError } from '@renderer/utils/error'
-import { classifyError } from '@renderer/utils/errorClassifier'
+import { classifyError, getErrorHttpStatus } from '@renderer/utils/errorClassifier'
 import type { BulkUpdateModelsDto, CreateModelsDto } from '@shared/data/api/schemas/models'
 import { MODELS_BATCH_MAX_ITEMS, MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import type { Model } from '@shared/data/types/model'
@@ -78,7 +78,8 @@ const AUTH_SCHEME_VALUE = /^\S+\s+(.+)$/s
  * Every credential literal a provider request carries: the API keys plus the custom header values
  * (`extraHeaders` may still hold non-string values migrated from v1). Cookie-style `a=b; c=d` values
  * also yield their segments, and a `<scheme> <credential>` value yields the bare credential, which a
- * gateway may echo without its scheme.
+ * gateway may echo without its scheme. Header values too short to mask reliably are left out, because
+ * most are descriptive and masking them would garble the message.
  */
 export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: object | undefined): string[] {
   const headerValues = Object.entries(extraHeaders ?? {}).flatMap(([name, headerValue]) => {
@@ -99,7 +100,10 @@ export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: 
         : undefined
     return [value, ...(segments.length > 1 ? segments : []), ...segmentValues, ...(credential ? [credential] : [])]
   })
-  return [...apiKeys, ...headerValues].map((secret) => secret.trim()).filter(Boolean)
+  return [
+    ...[...apiKeys].map((key) => key.trim()).filter(Boolean),
+    ...headerValues.map((value) => value.trim()).filter((value) => value.length >= MIN_MASKABLE_SECRET_LENGTH)
+  ]
 }
 
 /**
@@ -115,6 +119,7 @@ export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<s
   const diagnostic = redactSecretLiterals(serializedError, knownSecrets, SECRET_MASK)
   return {
     i18nKey: classification.category === 'unknown' ? null : classification.i18nKey,
+    statusCode: getErrorHttpStatus(serializedError),
     diagnostic
   }
 }

@@ -414,7 +414,11 @@ describe('redactDiagnosticText', () => {
     ['open C:/Users/Jane Doe/My Documents/file.txt', 'open ~/My Documents/file.txt'],
     ['C:/Users/Jane Doe/Documents is missing', '~/Documents is missing'],
     ['C:/Users/Jane Doe/projects is missing', '~/projects is missing'],
-    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.']
+    ['Cannot find C:/Users/Jane Doe/Documents.', 'Cannot find ~/Documents.'],
+    ['Cannot open C:/Users/Jane Doe/projects.', 'Cannot open ~/projects.'],
+    ['Cannot open C:/Users/Jane Doe/projects: EPERM', 'Cannot open ~/projects: EPERM'],
+    ['Cannot open C:\\Users\\Jane Doe/downloads, please check', 'Cannot open ~/downloads, please check'],
+    ['C:\\Users\\Jane Doe/projects is missing', '~/projects is missing']
   ])('replaces the home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })
@@ -436,7 +440,11 @@ describe('redactDiagnosticText', () => {
   it.each([
     ['Cannot open C:/Users/bob for read/write.', 'Cannot open ~ for read/write.'],
     ['Cannot open C:/Users/bob for read/write, then retry', 'Cannot open ~ for read/write, then retry'],
-    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}']
+    ['{"message":"Cannot open C:/Users/bob for read/write."}', '{"message":"Cannot open ~ for read/write."}'],
+    [
+      '{"message":"Cannot open C:\\\\Users\\\\bob for read/write access"}',
+      '{"message":"Cannot open ~ for read/write access"}'
+    ]
   ])('keeps a sentence-ending slash expression after a Windows home directory in %s', (text, expected) => {
     expect(redactDiagnosticText(text)).toBe(expected)
   })
@@ -501,6 +509,16 @@ describe('redactSecretLiterals', () => {
   it('masks secrets that partially overlap in the original text without leaving either tail', () => {
     const result = redactSecretLiterals('token abcXYZdef end', ['abcXYZ', 'XYZdef'])
     expect(result).toBe(`token ${REDACTED} end`)
+  })
+
+  it('masks the start of a secret that a length limit cut before an ellipsis', () => {
+    expect(redactSecretLiterals('bad key gw7Qx9LmZ2…\n    at check', ['gw7Qx9LmZ2vR4nT8'])).toBe(
+      `bad key ${REDACTED}…\n    at check`
+    )
+    expect(redactSecretLiterals('{"message":"bad key gw7\\"Qx…"}', ['gw7"Qx9LmZ2vR4nT8'])).toBe(
+      `{"message":"bad key ${REDACTED}…"}`
+    )
+    expect(redactSecretLiterals('Waiting for gw…', ['gw7Qx9LmZ2vR4nT8'])).toBe('Waiting for gw…')
   })
 
   // Providers echo a rejected key inside a JSON body, which escapes quotes, backslashes and non-ASCII.

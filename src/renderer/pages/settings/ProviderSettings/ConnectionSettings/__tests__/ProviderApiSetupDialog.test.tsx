@@ -782,7 +782,7 @@ describe('ProviderApiSetupDialog', () => {
 
       await failVerification(message, statusCode)
       const alert = await screen.findByRole('alert')
-      expect(alert).toHaveTextContent(diagnosis)
+      expect(alert).toHaveTextContent(`HTTP ${statusCode}: ${diagnosis}`)
       expect(alert).not.toHaveTextContent(message)
 
       if (!detail) {

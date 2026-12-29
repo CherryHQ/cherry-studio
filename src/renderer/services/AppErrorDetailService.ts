@@ -25,6 +25,11 @@ const UNCAUGHT_TOAST_KEY = 'app-error-uncaught'
 
 export interface InlineErrorDetailInput {
   readonly error: unknown
+  /**
+   * Replaces `error` in exported and uploaded diagnostics when its text quotes user content.
+   * Details still shows the original error on this device.
+   */
+  readonly reportMessage?: string
   readonly source: string
   readonly operation: string
   /** Localized summary a surface may show; never raw exception text, which stays in `error`. */
@@ -43,7 +48,7 @@ function explicitDetailMessage(error: unknown, explicit?: string): string | unde
 /** Build one detail request without pulling schema code into a fallback's static graph. */
 export function buildInlineErrorDetailRequest(input: InlineErrorDetailInput): AppErrorDetailRequest {
   const shown = explicitDetailMessage(input.error, input.message)
-  const context = contextFromUnknown(input.error, {
+  const context = contextFromUnknown(input.reportMessage ?? input.error, {
     source: input.source,
     operation: input.operation,
     ...(shown ? { message: shown } : {}),

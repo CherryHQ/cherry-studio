@@ -16,6 +16,7 @@ import { loggerService } from '@logger'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
+import { isAppUpdateRestartRequiredError } from '@shared/ipc/errors/appUpdate'
 
 import { UpgradeReleaseNotes } from './UpgradeReleaseNotes'
 
@@ -47,7 +48,9 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
     } catch (error) {
       logger.error('Failed to install the downloaded update', error as Error)
       setIsInstalling(false)
-      setInstallError(t('update.installFailed'))
+      setInstallError(
+        t(isAppUpdateRestartRequiredError(error) ? 'update.installRestartRequired' : 'update.installFailed')
+      )
     }
   }
 

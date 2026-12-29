@@ -109,10 +109,10 @@ function rememberPresentedRejection(signature: string, now: number): void {
 export function presentProductionUnhandledRejection(reason: unknown, now = Date.now()): boolean {
   const presenter = handedOffErrorPresenter
   if (!presenter) return false
-  const signature = rejectionSignature(reason)
-  const last = recentUnhandledRejections.get(signature)
-  if (last !== undefined && now - last < UNHANDLED_REJECTION_DEDUP_MS) return false
   try {
+    const signature = rejectionSignature(reason)
+    const last = recentUnhandledRejections.get(signature)
+    if (last !== undefined && now - last < UNHANDLED_REJECTION_DEDUP_MS) return false
     const message = rejectionMessage(reason).slice(0, 4000)
     const context: AppErrorContext = {
       id: crypto.randomUUID(),
