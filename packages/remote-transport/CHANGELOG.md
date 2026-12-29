@@ -6,6 +6,13 @@
 
 - Declare the MIT license and include a package-local license file.
 
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [[`9484a1d`](https://github.com/CherryHQ/cherry-studio/commit/9484a1d692c50424d6c1208175ceb8dc00788df9)]:
+  - @cherrystudio/remote-protocol@0.14.2
+
 ## 0.3.2
 
 ### Patch Changes
