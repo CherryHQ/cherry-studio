@@ -49,6 +49,7 @@ const codexModelRejection = {
 }
 const defaultModelId = 'custom-provider::custom-model'
 
+vi.mock('@renderer/components/ErrorDetailModal', () => ({ showErrorDetailPopup: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.request } }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: keyof typeof enUS) => enUS[key] } }))
 
@@ -2139,6 +2140,34 @@ required service tier.`
       expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${target}`)
     }
   )
+
+  it('opens Detail for the same backup as Settings after a tool call rejection', async () => {
+    const { showErrorDetailPopup } = await import('@renderer/components/ErrorDetailModal')
+    const subject = { kind: 'chat', providerId: 'backup', modelId: 'last' } as const
+    const { result } = renderHook(() => useMessageErrorActions({ getDoctorSubject: () => subject }))
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { openErrorDetail: result.current.openErrorDetail, navigateErrorTarget }
+    mocks.translations = new Map(Object.entries(enUS))
+    const error = {
+      ...unknownError,
+      name: 'AI_APICallError',
+      statusCode: 400,
+      providerId: 'backup',
+      modelId: 'last',
+      message: '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    }
+    render(<ErrorBlock partId="part-1" message={message} error={error} />)
+    expect(screen.getByText(enUS['error.diagnosis.auto_tool_choice_unsupported'])).toBeVisible()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=backup')
+    await user.click(screen.getByText(enUS['common.detail']))
+    await waitFor(() =>
+      expect(showErrorDetailPopup).toHaveBeenCalledWith(
+        expect.objectContaining({ subject, diagnosisContext: { providerId: 'backup', modelId: 'last' } })
+      )
+    )
+  })
 
   it('uses the persisted provider for both the API key link and settings action', async () => {
     const navigateToRoute = vi.fn()

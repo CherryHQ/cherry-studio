@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
@@ -13,7 +14,10 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { makeProvider } from '@main/ai/__tests__/fixtures/provider'
 import { AiService } from '@main/ai/AiService'
+import { createRetryableWrap } from '@main/ai/runtime/aiSdk/retry/createRetryableWrap'
 import type * as CustomFetchModule from '@main/ai/utils/customFetch'
+import { getTerminalModelError } from '@main/ai/utils/retryError'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle'
 import { httpReach } from '@main/services/network/probes'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
@@ -195,6 +199,81 @@ describe('model connectivity against an HTTP provider', () => {
     if (response.status !== 'completed') throw new Error(`Unexpected confirmation: ${response.status}`)
     return response
   }
+
+  it.each(['wire-model', 'connectivity::wire-model'])('probes only backup %s after HTTP 400', async (apiId) => {
+    ids = [apiId]
+    dbh.db
+      .update(userModelTable)
+      .set({ id: `connectivity::${apiId}`, modelId: apiId })
+      .where(eq(userModelTable.providerId, 'connectivity'))
+      .run()
+    const primaryPaths: string[] = []
+    const primary = createServer((req, res) => {
+      primaryPaths.push(`${req.method} ${req.url}`)
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'primary rejected' } }))
+    })
+    await new Promise<void>((resolve) => primary.listen(0, '127.0.0.1', resolve))
+    try {
+      const baseURL = `http://127.0.0.1:${(primary.address() as AddressInfo).port}/v1`
+      dbh.db
+        .insert(userProviderTable)
+        .values({
+          providerId: 'primary',
+          name: 'Primary',
+          orderKey: 'a1',
+          isEnabled: true,
+          apiKeys: [{ id: 'key-2', key: 'primary-key', isEnabled: true }],
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: baseURL } }
+        })
+        .run()
+      dbh.db
+        .insert(userModelTable)
+        .values({
+          id: 'primary::original',
+          providerId: 'primary',
+          modelId: 'original',
+          name: 'Original',
+          capabilities: [],
+          supportsStreaming: true,
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+          orderKey: 'a1'
+        })
+        .run()
+      conversationStatus = 400
+      const backup = createOpenAICompatible({ name: 'connectivity', baseURL: url })
+      const wrap = createRetryableWrap({
+        retryPolicy: { enabled: true, maxAttempts: 2, backoffEnabled: false, fallbackModelIds: [] },
+        fallbacks: [async () => ({ model: backup.chatModel(apiId), providerId: 'connectivity' })]
+      })!
+      const model = wrap(createOpenAICompatible({ name: 'primary', baseURL }).chatModel('original'))
+      const failure = await Promise.resolve(
+        model.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Read file' }] }],
+          tools: [{ type: 'function', name: 'read_file', inputSchema: { type: 'object' } }]
+        })
+      ).catch(getTerminalModelError)
+      const error = serializeError(failure)
+      expect(error).toMatchObject({ statusCode: 400, providerId: 'connectivity', modelId: apiId })
+      expect(primaryPaths).toEqual(['POST /v1/chat/completions'])
+      expect(paths).toEqual(['POST /v1/chat/completions'])
+      primaryPaths.length = paths.length = 0
+      const { providerId, modelId } = error
+      if (typeof providerId !== 'string' || typeof modelId !== 'string') throw new Error('Missing attribution')
+      const run = await doctor.runContextualDiagnosis({ kind: 'chat', providerId, modelId })
+      expect(run.status).toBe('completed')
+      expect(run).toMatchObject({
+        report: {
+          results: expect.arrayContaining([expect.objectContaining({ id: 'provider-model-list', status: 'pass' })])
+        }
+      })
+      expect(paths).toEqual(expect.arrayContaining(['GET /v1/models', 'HEAD /v1']))
+      expect(primaryPaths).toEqual([])
+    } finally {
+      primary.closeAllConnections()
+      await new Promise<void>((resolve) => primary.close(() => resolve()))
+    }
+  })
 
   it.each([true, false])(
     'finishes automatic diagnostics without a billable conversation (supportsStreaming=%s)',
