@@ -15,6 +15,7 @@ fn main() {
         "App.tsx",
         "brand.tsx",
         "i18n.ts",
+        "iconData.ts",
         "nsh.json",
         "theme.json",
     ] {
