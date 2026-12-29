@@ -165,6 +165,39 @@ describe('useMiniAppVisibility', () => {
     expect(result.current.failure).toBeNull()
   })
 
+  it('clears the previous failure when the user repeats the change successfully', async () => {
+    const app = stubApp('a')
+    mocks.miniApps = [app]
+    mocks.updateAppStatus.mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() => useMiniAppVisibility(true))
+
+    act(() => result.current.hide(app))
+    await waitFor(() => expect(result.current.failure).not.toBeNull())
+    act(() => result.current.hide(app))
+
+    expect(result.current.failure).toBeNull()
+    await act(async () => {})
+    expect(result.current.failure).toBeNull()
+  })
+
+  it('reports a change that fails after the page unmounts with the panel open through the toast', async () => {
+    const app = stubApp('a')
+    mocks.miniApps = [app]
+    let fail: (error: Error) => void = () => undefined
+    mocks.updateAppStatus.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      })
+    )
+    const { result, unmount } = renderHook(() => useMiniAppVisibility(true))
+    act(() => result.current.hide(app))
+    unmount()
+
+    fail(new Error('disk full'))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+  })
+
   it('show flips a single row to enabled via updateAppStatus', () => {
     const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.show(mocks.disabled[0]))

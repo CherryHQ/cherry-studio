@@ -76,14 +76,21 @@ export function useMiniAppVisibility(open: boolean) {
   useLayoutEffect(() => {
     openRef.current = open
     if (!open) setFailure(null)
+    return () => {
+      openRef.current = false
+    }
   }, [open])
   const showInline = useCallback((next: MiniAppVisibilityFailure) => {
     if (!openRef.current) return false
     setFailure(next)
     return true
   }, [])
+  // Runs as each change starts, so a retry clears the notice of the change before it.
   const report = useCallback(
-    (fallbackKey: string, operation: string) => reportFailure(t, fallbackKey, operation, showInline),
+    (fallbackKey: string, operation: string) => {
+      setFailure(null)
+      return reportFailure(t, fallbackKey, operation, showInline)
+    },
     [t, showInline]
   )
 
