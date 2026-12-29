@@ -13,6 +13,7 @@ import { application } from '@application'
 import { type DomainEvent, domainEventBus } from '@data/db/domainEvents'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { installDataApiDomainEventProjector } from '@data/domainEventProjector'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { ErrorCode } from '@shared/data/api/errors'
 
@@ -37,9 +38,11 @@ describe('AgentWorkspaceService', () => {
   beforeEach(() => {
     notifyDataApiDataChangeMock.mockClear()
     domainEventBus.clearForTests()
+    installDataApiDomainEventProjector()
   })
 
   afterEach(async () => {
+    domainEventBus.clearForTests()
     vi.restoreAllMocks()
     await Promise.all(tempRoots.splice(0).map((tempRoot) => rm(tempRoot, { recursive: true, force: true })))
   })
