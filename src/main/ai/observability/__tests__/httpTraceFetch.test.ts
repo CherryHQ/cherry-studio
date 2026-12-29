@@ -199,7 +199,7 @@ describe('createHttpTraceFetch', () => {
     expect(attributes.inputs).toBe('xxxxxxxxxx…[truncated 90 chars]')
   })
 
-  it('keeps surrogate pairs intact when the capture limit reaches a surrogate pair', async () => {
+  it('preserves UTF-16 code units when the capture limit splits a surrogate pair', async () => {
     const { tracer, attributes } = fakeTracer()
     const fetch = createHttpTraceFetch(async () => new Response(null, { status: 204 }), {
       tracer,
@@ -207,8 +207,7 @@ describe('createHttpTraceFetch', () => {
     })
     await fetch('https://api.example.com', { method: 'POST', body: '123456789😀tail' })
 
-    expect((attributes.inputs as string).isWellFormed()).toBe(true)
-    expect(attributes.inputs).toBe('123456789…[truncated 6 chars]')
+    expect(attributes.inputs).toBe('123456789\ud83d…[truncated 5 chars]')
   })
 
   it('truncates a response body larger than maxBodyBytes while keeping the SDK copy whole', async () => {

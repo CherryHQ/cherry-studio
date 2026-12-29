@@ -1,5 +1,3 @@
-import { APICallError } from 'ai'
-
 import { application } from '@application'
 import {
   runtimeId,
@@ -16,7 +14,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import type { AgentSessionMessageData, AgentSessionMessageRecord } from '@data/services/agentSessionMessageTree'
 import { toProviderTransportError } from '@main/ai/utils/customFetch'
 import { isCompactionContentFilterError } from '@shared/ai/providerError'
-import { extractProviderServerStatus, isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
+import { isIncompleteMaxOutputTokensError } from '@shared/utils/errorCategory'
 import { hasReportingOwner, markReportingHandled } from '@shared/utils/errorReporting'
 
 const outputLimit = { finishReason: 'length', i18nKey: 'output_token_limit_reached' }
@@ -126,23 +124,11 @@ export function nativeOutcomeTerminal(
       const compactionFiltered = !outputLimited && isCompactionContentFilterError(input.error)
       const failure = new Error(input.error?.message ?? input.outcome)
       const transport = outputLimited || compactionFiltered ? undefined : toProviderTransportError(failure)
-      const serverStatus =
-        transport || outputLimited || compactionFiltered ? undefined : extractProviderServerStatus(failure.message)
-      const providerFailure =
-        serverStatus === undefined
-          ? undefined
-          : new APICallError({
-              message: failure.message,
-              url: '',
-              requestBodyValues: undefined,
-              statusCode: serverStatus,
-              isRetryable: true
-            })
       return {
         status: 'error',
         error:
           transport ??
-          Object.assign(providerFailure ?? failure, {
+          Object.assign(failure, {
             reason: input.error?.code,
             ...(outputLimited && outputLimit),
             ...(compactionFiltered && compactionContentFiltered)

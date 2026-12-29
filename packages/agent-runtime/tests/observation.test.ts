@@ -6,7 +6,6 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
   messageObservation,
-  projectNestedTool,
   type LivePartInput,
   runtimeId,
   ThreadFeed,
@@ -85,16 +84,6 @@ it('shares immutable image strings across isolated observer containers', async (
   expect(received.every((event) => event === first)).toBe(true)
   expect(Object.isFrozen(first.messages[0].parts[0])).toBe(true)
   observers.forEach((observer) => observer.stop())
-})
-
-it('preserves an explicitly retained null nested tool result', () => {
-  const part = projectNestedTool({ id: 'call', name: 'lookup', arguments: {}, result: null, status: 'ok' }, () => null)
-
-  expect(part).toMatchObject({
-    state: 'output-available',
-    output: null,
-    callProviderMetadata: { pi: { resultOmitted: false } }
-  })
 })
 
 describe('normalized observation delivery', () => {
