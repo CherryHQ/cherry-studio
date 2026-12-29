@@ -79,13 +79,29 @@ function union(left: Texts, right: Texts): Texts {
   return left && right && [...new Set([...left, ...right])]
 }
 
+/** Whether `git mv` only prints what it would move. A word that is not certain could turn that off again. */
+function isGitPreview({ wrappers, node }: CommandSemantics, words: readonly CommandWord[]): boolean {
+  if (wrappers.length || node.pipeline.includes(':exec:')) return false
+  // Another `mv` means that the first one was the value of a Git option.
+  if (
+    words.some(
+      ({ raw, value }) => value === undefined || value === 'mv' || value.startsWith('--no') || raw.startsWith('@')
+    )
+  )
+    return false
+  const end = words.findIndex(({ value }) => value === '--')
+  return words.slice(0, end < 0 ? undefined : end).some(({ value }) => value === '-n' || value === '--dry-run')
+}
+
 /** The words of a move that can name files, or undefined when the command moves nothing. */
 function moveOperands(command: CommandSemantics): CommandWord[] | undefined {
   const { args } = command
   const name = nameOf(command)
   if (MOVE_COMMANDS.has(name)) return args
-  if (name === 'git' && command.subcommands[0] === 'mv')
-    return args.slice(args.findIndex(({ value }) => value === 'mv') + 1)
+  if (name === 'git' && command.subcommands[0] === 'mv') {
+    const words = args.slice(args.findIndex(({ value }) => value === 'mv') + 1)
+    return isGitPreview(command, words) ? undefined : words
+  }
   if (name === 'gio' && args[0]?.value === 'trash') return args.slice(1)
   if (name === 'rsync' && (command.options.has('--remove-source-files') || command.options.has('--remove-sent-files')))
     return args

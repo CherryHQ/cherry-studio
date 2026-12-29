@@ -203,6 +203,11 @@ describe('outside-workspace-move', () => {
         'gio trash ../Downloads/a.txt',
         'git -C ../Downloads mv a.txt b.txt',
         'git mv ../Downloads/a.txt sub/',
+        'git mv -n --no-dry-run ../Downloads/a.txt sub/',
+        'git mv -n $OPTIONS ../Downloads/a.txt sub/',
+        'git mv ../Downloads/a.txt -- -n',
+        'git -C mv -C -n mv ../Downloads/a.txt sub',
+        'ls | xargs git mv -n ../Downloads/a.txt',
         'rsync -a --remove-source-files ../Downloads/ sub/'
       ]
     ]
@@ -239,7 +244,9 @@ describe('outside-workspace-move', () => {
     'Move-Item escape/a.txt sub',
     'Move-Item -Path:../Downloads/a.txt -Destination:sub',
     'Move-Item a.txt -Destination:..\\Downloads',
-    'Set-Location -Path:..; Move-Item a.txt b.txt'
+    'Set-Location -Path:..; Move-Item a.txt b.txt',
+    'git mv -n @options ../Downloads/a.txt sub',
+    'git mv -n,--no-dry-run ../Downloads/a.txt sub'
   ])('asks in PowerShell: %s', async (command) => {
     expect(await ruleIds(command, 'powershell')).toContain('outside-workspace-move')
   })
@@ -329,6 +336,8 @@ describe('outside-workspace-move', () => {
     ['find HOME_DIR/Downloads -name "*.txt"'],
     ['shasum -a 256 HOME_DIR/Downloads/a.txt'],
     ['cd HOME_DIR/Downloads && ls -la | sort'],
+    ['git -C ../Downloads mv --dry-run a.txt b.txt'],
+    ['git mv -n ../Downloads/a.txt sub/', 'powershell'],
     ['Get-ChildItem HOME_DIR/Downloads | Select-Object Name,Length', 'powershell']
   ])('keeps read-only commands outside the workspace automatic: %s', async (command, dialect) => {
     expect((await check(command, dialect)).effect).toBe('allow')
