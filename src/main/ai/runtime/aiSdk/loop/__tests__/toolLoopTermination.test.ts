@@ -5,6 +5,7 @@ import { jsonSchema, type ModelMessage, streamText, type StepResult, type ToolSe
 import { convertArrayToReadableStream, MockLanguageModelV3 } from 'ai/test'
 import { describe, expect, it, vi } from 'vitest'
 
+import type * as AiCore from '@cherrystudio/ai-core'
 import { createToolExecTool } from '@main/ai/tools/adapters/aiSdk/meta/toolExec'
 import { createToolInvokeTool, TOOL_INVOKE_TOOL_NAME } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
 import { ToolRegistry } from '@main/ai/tools/adapters/aiSdk/registry'
@@ -25,6 +26,20 @@ import {
   ToolLoopTerminalError,
   trackSteerYieldStopCondition
 } from '../toolLoopTermination'
+
+// Captures the `prepareStep` the production `Agent` installs (see
+// `agentLoop.test.ts`), so the approval-resume runs below exercise the actual
+// Agent wiring instead of a guard copied into the test.
+const mockCreateAgent = vi.fn()
+
+vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
+  ...(await importOriginal<typeof AiCore>()),
+  createExecutor: async () => {
+    const mocked = await mockCreateAgent()
+    return { streamText: mocked.stream, generateText: mocked.generate }
+  },
+  createAgent: (...args: unknown[]) => mockCreateAgent(...args)
+}))
 
 type ToolResultOverrides = {
   toolName?: string
@@ -307,7 +322,39 @@ describe('resolveContentFilterTerminalError', () => {
 describe('approval-resume terminal failure through a simulated provider', () => {
   const REQUEST_ID = 'req-approval-resume'
 
-  function approvalResumeRun(nestedOutput: unknown, code: string) {
+  async function productionPrepareStep() {
+    mockCreateAgent.mockResolvedValue({
+      stream: vi.fn().mockResolvedValue({
+        toUIMessageStream: () =>
+          new ReadableStream({
+            start(controller) {
+              controller.close()
+            }
+          }),
+        steps: Promise.resolve([]),
+        finishReason: Promise.resolve('stop')
+      })
+    })
+    const { Agent } = await import('../../Agent')
+    const agent = new Agent({
+      providerId: 'openai',
+      providerSettings: {},
+      modelId: 'test-model',
+      options: { context: { requestId: REQUEST_ID } }
+    })
+    const reader = agent.stream([], new AbortController().signal).getReader()
+    while (!(await reader.read()).done) {
+      /* drain to completion */
+    }
+    const prepareStep = mockCreateAgent.mock.calls[0][0].agentSettings.prepareStep as (options: {
+      messages: ModelMessage[]
+    }) => Promise<{ messages?: ModelMessage[] } | undefined>
+    mockCreateAgent.mockClear()
+    return prepareStep
+  }
+
+  async function approvalResumeRun(nestedOutput: unknown, code: string) {
+    const prepareStep = await productionPrepareStep()
     const registry = new ToolRegistry()
     registry.register({
       name: 'web_fetch',
@@ -363,11 +410,9 @@ describe('approval-resume terminal failure through a simulated provider', () => 
       messages,
       experimental_context: { requestId: REQUEST_ID },
       stopWhen: stopOnTerminalToolFailure,
-      // The same guard `Agent` installs ahead of its forwarded hooks.
-      prepareStep: ({ messages: stepMessages }) => {
-        assertNoTrailingRecordedTerminalToolFailure(REQUEST_ID, stepMessages)
-        return undefined
-      }
+      // The exact `prepareStep` the production `Agent` installs, captured
+      // from its `createAgent` settings — not a copy of the guard.
+      prepareStep
     })
     return { result, doStreamCalls: () => doStreamCalls }
   }
@@ -381,7 +426,7 @@ describe('approval-resume terminal failure through a simulated provider', () => 
       i18nKey: 'web_fetch_proxy_error'
     })
     const code = `const r = await tools.invoke('web_fetch', { urls: ['https://example.com'] }); return 'swallowed'`
-    const { result, doStreamCalls } = approvalResumeRun(nestedOutput, code)
+    const { result, doStreamCalls } = await approvalResumeRun(nestedOutput, code)
 
     const errors: string[] = []
     try {
@@ -398,7 +443,7 @@ describe('approval-resume terminal failure through a simulated provider', () => 
 
   it('control: approval-resume reaches the provider when the nested result is not terminal', async () => {
     const code = `const r = await tools.invoke('web_fetch', { urls: ['https://example.com'] }); return 'fine'`
-    const { result, doStreamCalls } = approvalResumeRun({ ok: true }, code)
+    const { result, doStreamCalls } = await approvalResumeRun({ ok: true }, code)
 
     const text: string[] = []
     for await (const part of result.fullStream) {

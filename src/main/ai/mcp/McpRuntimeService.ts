@@ -38,6 +38,7 @@ import { TraceMethod, withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import { mergeEnvironment } from '@main/utils/env'
 import { clampImageForModel } from '@main/utils/image'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
@@ -80,6 +81,7 @@ import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
 import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
 import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
+import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
 type CallToolArgs = {
   serverId: string
@@ -388,7 +390,7 @@ export class McpRuntimeService extends BaseService {
     return {
       command: resolved.command,
       args: resolved.args,
-      env: { ...server.env, ...resolved.env }
+      env: mergeEnvironment(server.env, resolved.env)
     }
   }
 
@@ -591,6 +593,14 @@ export class McpRuntimeService extends BaseService {
 
     return createExternalMcpConnection({
       server: resolveBuiltinExternalMcpServer(server),
+      stdioServerKey:
+        mcpTransportKind(server) === 'stdio' &&
+        !server.sourcePluginId &&
+        !server.dxtPath &&
+        !legacyCandidateGeneration &&
+        !this.connectionVersionModes.has(serverKey)
+          ? serverKey
+          : undefined,
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
@@ -2017,6 +2027,7 @@ export class McpRuntimeService extends BaseService {
   }
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
+    forgetStdioLegacyHint(serverId)
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {

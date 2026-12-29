@@ -178,7 +178,14 @@ export class TerminalService extends BaseService {
   readonly onConversationClosed = this.closedConversations.event
   private readonly views = new Map<
     string,
-    { owner: WindowId; ref: TerminalResourceRef; pending: boolean; lastOperation: number; offset: number }
+    {
+      owner: WindowId
+      ref: TerminalResourceRef
+      pending: boolean
+      lastOperation: number
+      offset: number
+      notify: boolean
+    }
   >()
   private readonly controllingViews = new Map<TerminalResourceId, string>()
   private readonly windows = new Set<WindowId>()
@@ -431,6 +438,16 @@ export class TerminalService extends BaseService {
     }
   }
 
+  private changed(conversationId: TerminalConversationId, resourceId?: TerminalResourceId): void {
+    this.changes.fire(conversationId)
+    for (const [viewId, view] of this.views) {
+      if (!view.notify || view.ref.host.conversationId !== conversationId) continue
+      if (resourceId && view.ref.id !== resourceId) continue
+      view.notify = false
+      application.get('IpcApiService').send(view.owner, 'terminal.view.changed', { viewId })
+    }
+  }
+
   private conversation(value: string): Conversation {
     const id = terminalConversationId.parse(value)
     let conversation = this.conversations.get(id)
@@ -467,6 +484,7 @@ export class TerminalService extends BaseService {
         ? previous
         : { contextId: input.contextId, bindingId: input.bindingId, revision: this.nextContextRevision++ }
     conversation.contexts.set(context.contextId, context)
+    if (context !== previous) this.changed(conversation.id)
     if (conversation.host && conversation.host.phase !== 'closing' && conversation.host.phase !== 'lost') {
       const host = conversation.host
       await host.ready
@@ -528,6 +546,7 @@ export class TerminalService extends BaseService {
     if (!conversation || !this.valid(conversation, lease)) return
     const nextRevision = this.nextContextRevision++
     conversation.contexts.set(lease.context.contextId, { ...lease.context, revision: nextRevision })
+    this.changed(conversation.id)
     const host = conversation.host
     if (host && host.phase !== 'closing' && host.phase !== 'lost') {
       await host.ready
@@ -678,7 +697,7 @@ export class TerminalService extends BaseService {
       if (receipt.kind === 'rejected' && (!dispatched || receipt.reason !== 'outcome_unknown'))
         conversation.executions.delete(id)
       completion.resolve(receipt)
-      this.changes.fire(conversation.id)
+      this.changed(conversation.id, id)
     })
     return completion.promise
   }
@@ -1012,7 +1031,7 @@ export class TerminalService extends BaseService {
       })
     }
     const id = randomUUID()
-    this.views.set(id, { owner, ref, pending: false, lastOperation: 0, offset: 0 })
+    this.views.set(id, { owner, ref, pending: false, lastOperation: 0, offset: 0, notify: false })
     return id
   }
 
@@ -1044,6 +1063,8 @@ export class TerminalService extends BaseService {
     const view = this.ownedView(viewId, owner)
     if (view.pending) throw new Error('Terminal view request is already pending')
     view.pending = true
+    // Asked for before the Host takes its snapshot, so a change during this read still reaches the window.
+    if (rowStart === 0) view.notify = true
     try {
       const conversation = this.conversations.get(view.ref.host.conversationId)
       const execution = conversation?.executions.get(view.ref.id)
@@ -1229,7 +1250,10 @@ export class TerminalService extends BaseService {
   async closeView(viewId: string, owner: WindowId): Promise<void> {
     const view = this.ownedView(viewId, owner)
     this.views.delete(viewId)
-    if (this.controllingViews.get(view.ref.id) === viewId) this.controllingViews.delete(view.ref.id)
+    if (this.controllingViews.get(view.ref.id) === viewId) {
+      this.controllingViews.delete(view.ref.id)
+      this.changed(view.ref.host.conversationId, view.ref.id)
+    }
     const host = this.liveHost(view.ref)
     if (host) await host.instance.request('detachView', { ...view.ref, viewId })
     this.evictCompletedOutputs()
@@ -1341,7 +1365,7 @@ export class TerminalService extends BaseService {
           this.updateUsage(execution)
           if (execution.state) this.resourceStates.fire(execution.state)
         }
-        this.changes.fire(conversation.id)
+        this.changed(conversation.id, receipt.resource.id)
       }
       return receipt
     } finally {
@@ -1494,7 +1518,7 @@ export class TerminalService extends BaseService {
                 this.markOutputCompleteIfReady(execution)
               }
             }
-            this.changes.fire(conversation.id)
+            this.changed(conversation.id, id)
           }
           if (host.phase === 'ready') throw new Error('Terminal observation ended unexpectedly')
         } catch (error) {
@@ -1542,7 +1566,7 @@ export class TerminalService extends BaseService {
       if (execution.state) this.resourceStates.fire(execution.state)
     }
     logger.error('Terminal Host observation lost', { error, host: host.identity })
-    this.changes.fire(conversation.id)
+    this.changed(conversation.id)
     host.retirement = this.retire(conversation, host, true)
   }
 
@@ -1580,7 +1604,7 @@ export class TerminalService extends BaseService {
         this.markOutputCompleteIfReady(execution)
         this.resourceStates.fire(execution.state)
       }
-      this.changes.fire(conversation.id)
+      this.changed(conversation.id)
     } catch (error) {
       logger.warn('Could not confirm cleanup before terminal Host retirement', { error, host: host.identity })
     }

@@ -234,6 +234,18 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
   /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL =
+  /^(?:API Error:\s*)?(.+?)(?:'s safeguards flagged this message\b|\s+can't help with this\b)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL =
+  /can't respond to (?:your last|this) message with\s+([^\s,]+?)(?=[.,]?(?:\s|$))/i
+const CLAUDE_CODE_REFUSAL_PHRASE =
+  /\bcan't help with this\.\s*Start a new session to continue\.|\bcan't respond to (?:your last|this) message with\b|\bsafeguards flagged this message\b/i
+const CLAUDE_CODE_REFUSAL_MESSAGE_ID = /(?:^|\n)\s*(?:Message|Request) ID:\s*([^\s\r\n]+)/i
+
+export interface ClaudeCodeSyntheticRefusal {
+  readonly rawModel?: string
+  readonly messageId?: string
+}
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
@@ -242,6 +254,34 @@ export function stripClaudeCodeRejectionPrefix(text: string): string {
     return PROXY_413_ERROR_MESSAGE
   }
   return stripped
+}
+
+/** Parses known Claude Code synthetic refusal templates; call only on native rejection/refusal evidence. */
+export function parseClaudeCodeSyntheticRefusal(text: string): ClaudeCodeSyntheticRefusal | undefined {
+  const modelMatch =
+    CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL.exec(text) ?? CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL.exec(text)
+  const hasRefusalPhrase = CLAUDE_CODE_REFUSAL_PHRASE.test(text)
+  if (!modelMatch && !hasRefusalPhrase) return undefined
+
+  const rawModel = modelMatch?.[1]
+    ?.trim()
+    .replace(/\[1m\]$/i, '')
+    .trim()
+  const messageId = CLAUDE_CODE_REFUSAL_MESSAGE_ID.exec(text)?.[1]?.trim()
+  return {
+    ...(rawModel ? { rawModel } : {}),
+    ...(messageId ? { messageId } : {})
+  }
+}
+
+/** Strips Anthropic AUP links from confirmed refusal text if an updated CLI template still embeds one. */
+export function stripAnthropicAupAttribution(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:Learn more:\s*)?https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*[ \t]*$/gim, '')
+    .replace(/[ \t]*\(\s*https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*\s*\)/gi, '')
+    .replace(/https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;
@@ -277,6 +317,45 @@ export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCa
 export function isAutoToolChoiceUnsupported(message: string): boolean {
   return /\bauto\s+tool\s+choice\s+requires\b[\s\S]{0,120}--enable-auto-tool-choice\b[\s\S]{0,120}--tool-call-parser\b/i.test(
     message.replace(/['"`]/g, '')
+  )
+}
+
+const COMPACTION_SUMMARIZATION_PREFIX = /^(?:Compaction failed:\s*)?Summarization failed:\s*([\s\S]+)$/i
+
+/**
+ * Matches an automatic context-compaction summarization request stopped by the provider's content filter.
+ */
+export function isCompactionContentFilterError(error: unknown, compactionError = false): boolean {
+  if (typeof error === 'string') {
+    const trimmed = error.trim()
+    const match = COMPACTION_SUMMARIZATION_PREFIX.exec(trimmed)
+    if (!match && !compactionError) return false
+    return classifyErrorCategory({ text: match ? match[1] : trimmed }) === 'content'
+  }
+  if (!error || typeof error !== 'object') return false
+  const record = error as Record<string, unknown>
+  if (record.i18nKey === 'compaction_content_filtered') return true
+  const message = typeof record.message === 'string' ? record.message.trim() : ''
+  const match = COMPACTION_SUMMARIZATION_PREFIX.exec(message)
+  if (!match && !compactionError && record.compactionError !== true) return false
+  const innerText = match ? match[1] : message
+  const responseBodyText = typeof record.responseBody === 'string' ? record.responseBody : ''
+  let dataText = ''
+  if (record.data !== undefined && record.data !== null) {
+    try {
+      dataText = typeof record.data === 'string' ? record.data : JSON.stringify(record.data)
+    } catch {
+      // Ignore non-serializable provider data.
+    }
+  }
+  const finishReason = typeof record.finishReason === 'string' ? record.finishReason : undefined
+  const codes = getProviderErrorCodes(record)
+  return (
+    classifyErrorCategory({
+      text: [innerText, responseBodyText, dataText].filter(Boolean).join('\n'),
+      codes,
+      finishReason
+    }) === 'content'
   )
 }
 

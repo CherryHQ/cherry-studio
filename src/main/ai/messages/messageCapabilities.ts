@@ -260,12 +260,26 @@ function toolExecAppModelOutput(rawValue: unknown): ToolResultPart['output'] | u
     ? rawValue.logs.filter((entry): entry is string => typeof entry === 'string')
     : []
   const prefix = logs.length > 0 ? `logs:\n${logs.join('\n')}` : undefined
+  // Prefer the promoted top-level content over the retained nested copy:
+  // the promoted copy sits in the recognized media position hydration and
+  // the outbound media budget actually process (externalize → hydrate →
+  // compact/omit), while the copy under `result` is invisible to that
+  // traversal (it stops at the top-level `content` array). Projecting the
+  // nested copy would re-expand an inline image the budget had already
+  // omitted or compacted in the promoted copy. Synthesize the source from
+  // the promoted envelope only — passing the whole outer record would leak
+  // the nested `result` (App metadata included) as an extra field.
+  const promoted =
+    Array.isArray(rawValue.content) && rawValue.content.length > 0
+      ? { content: rawValue.content, structuredContent: rawValue.structuredContent }
+      : undefined
   const source =
-    nested !== undefined && Array.isArray(nested.content)
+    promoted ??
+    (nested !== undefined && Array.isArray(nested.content)
       ? nested
       : Array.isArray(rawValue.content)
-        ? rawValue
-        : undefined
+        ? { content: rawValue.content, structuredContent: rawValue.structuredContent }
+        : undefined)
   if (source !== undefined) {
     const items = unformattedMediaContent(source)
     if (items.every((item) => item.type === 'text')) {

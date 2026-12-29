@@ -18,8 +18,8 @@ export class VoiceStream {
   private wake?: () => void
   private readonly controller = new AbortController()
   private readonly lifetime: AbortSignal
-  private readonly attachmentTimer: ReturnType<typeof setTimeout>
-  private readonly retentionTimer: ReturnType<typeof setTimeout>
+  private readonly attachmentTimer?: ReturnType<typeof setTimeout>
+  private readonly retentionTimer?: ReturnType<typeof setTimeout>
 
   constructor(
     readonly identity: SpeechStreamIdentity,
@@ -37,18 +37,20 @@ export class VoiceStream {
       throw new VoiceRuntimeError('invalid_audio')
     this.capacityFrames = format.sampleRate
     this.lifetime = AbortSignal.any([signal, this.controller.signal])
-    this.lifetime.addEventListener('abort', this.onAbort, { once: true })
-    this.attachmentTimer = setTimeout(() => {
-      this.logTimeout('attachment', ATTACHMENT_TIMEOUT_MS)
-      this.close('timeout')
-    }, ATTACHMENT_TIMEOUT_MS)
-    this.retentionTimer = setTimeout(() => {
-      this.logTimeout('retention', RETENTION_TIMEOUT_MS)
-      this.close('timeout')
-      onExpired()
-    }, RETENTION_TIMEOUT_MS)
-    this.attachmentTimer.unref()
-    this.retentionTimer.unref()
+    if (!this.lifetime.aborted) {
+      this.lifetime.addEventListener('abort', this.onAbort, { once: true })
+      this.attachmentTimer = setTimeout(() => {
+        this.logTimeout('attachment', ATTACHMENT_TIMEOUT_MS)
+        this.close('timeout')
+      }, ATTACHMENT_TIMEOUT_MS)
+      this.retentionTimer = setTimeout(() => {
+        this.logTimeout('retention', RETENTION_TIMEOUT_MS)
+        this.close('timeout')
+        onExpired()
+      }, RETENTION_TIMEOUT_MS)
+      this.attachmentTimer.unref()
+      this.retentionTimer.unref()
+    }
   }
 
   attach(): void {
@@ -71,14 +73,19 @@ export class VoiceStream {
   }
 
   async relay(chunks: AsyncIterable<SpeechPcmChunk>, completed: Promise<void>): Promise<void> {
+    void completed.catch(() => undefined)
     const iterator = chunks[Symbol.asyncIterator]()
+    let done = false
     try {
       await this.waitUntil(() => this.attached)
       while (true) {
         // Do not count deliberate downstream backpressure as a producer stall.
         await this.waitUntil(() => this.sent - this.consumed < this.capacityFrames)
         const item = await this.next(iterator)
-        if (item.done) break
+        if (item.done) {
+          done = true
+          break
+        }
         const { samples, startFrame } = item.value
         const frames = samples.length / this.format.channels
         if (
@@ -100,6 +107,13 @@ export class VoiceStream {
       this.send({ ...this.identity, type: 'end', frames: this.sent })
     } finally {
       clearTimeout(this.attachmentTimer)
+      if (!done) {
+        try {
+          void Promise.resolve(iterator.return?.()).catch(() => undefined)
+        } catch {
+          // Ignore synchronous teardown errors from an already-closing iterator.
+        }
+      }
     }
   }
 
@@ -111,6 +125,8 @@ export class VoiceStream {
   }
 
   private readonly onAbort = (): void => {
+    clearTimeout(this.attachmentTimer)
+    clearTimeout(this.retentionTimer)
     this.wake?.()
   }
 
@@ -140,9 +156,11 @@ export class VoiceStream {
     this.lifetime.throwIfAborted()
     let timer: ReturnType<typeof setTimeout> | undefined
     let aborted: () => void = () => undefined
+    const pending = iterator.next()
+    void pending.catch(() => undefined)
     try {
       return await Promise.race([
-        iterator.next(),
+        pending,
         new Promise<never>((_, reject) => {
           aborted = () => reject(this.lifetime.reason)
           this.lifetime.addEventListener('abort', aborted, { once: true })

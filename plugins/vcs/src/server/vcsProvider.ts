@@ -739,12 +739,20 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (branch) assertSafeRef(branch, 'branch')
       if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
 
-      if (input?.setUpstream && branch && !remote) remote = await resolvePublishRemote(git, root, branch, signal)
+      if (input?.setUpstream && branch) {
+        if (!remote) remote = await resolvePublishRemote(git, root, branch, signal)
+        if (remote === '.') {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
+            outcome: 'response-received',
+            data: { reason: 'local_publish_target' }
+          })
+        }
+      }
       if (remote) assertSafeRef(remote, 'remote')
       if (remote && branch) {
         if (input?.setUpstream) args.push('-u')
-        const refspec =
-          remoteBranch && remoteBranch !== branch ? `refs/heads/${branch}:refs/heads/${remoteBranch}` : branch
+        const source = `refs/heads/${branch}`
+        const refspec = remoteBranch && remoteBranch !== branch ? `${source}:refs/heads/${remoteBranch}` : source
         args.push(remote, refspec)
       }
       await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })

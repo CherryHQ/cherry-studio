@@ -165,15 +165,29 @@ export function createToolExecTool(registry: ToolRegistry): Tool {
         // and re-derive the direct-dispatch projection for its content.
         const nested = isRecord(record.result) ? record.result : undefined
         const isAppResult = nested !== undefined && (hasMcpAppResult(record) || hasMcpAppResult(nested))
-        if (isAppResult && Array.isArray(nested.content)) {
+        // Prefer the promoted top-level content when present: it is the copy
+        // in the recognized media position that persistence externalization,
+        // hydration and the outbound media budget processed, whereas the
+        // copy retained under `result` bypassed all of it — projecting the
+        // nested copy would re-expand media the budget omitted/compacted.
+        // The promoted envelope carries no private metadata of its own
+        // beyond what the formatter filters, and passing only its
+        // content/structuredContent keeps the nested copy out entirely.
+        const promoted = Array.isArray(record.content) && record.content.length > 0 ? record : undefined
+        const appSource = promoted ?? (Array.isArray(nested?.content) ? nested : undefined)
+        if (isAppResult && appSource) {
           const metadata = isRecord(record.metadata)
             ? record.metadata
-            : isRecord(nested.metadata)
+            : isRecord(nested?.metadata)
               ? nested.metadata
               : undefined
           const serverId = typeof metadata?.serverId === 'string' ? metadata.serverId : undefined
+          const envelope =
+            appSource === promoted
+              ? { content: record.content, structuredContent: record.structuredContent }
+              : appSource
           return withLogs(
-            mcpResultToModelOutput(nested as unknown as Parameters<typeof mcpResultToModelOutput>[0], serverId),
+            mcpResultToModelOutput(envelope as unknown as Parameters<typeof mcpResultToModelOutput>[0], serverId),
             logs
           )
         }

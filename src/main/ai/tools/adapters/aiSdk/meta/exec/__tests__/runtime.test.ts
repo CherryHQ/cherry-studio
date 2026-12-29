@@ -665,6 +665,36 @@ describe('runExec / handleToolCall', () => {
     expect(JSON.stringify(modelOutput)).not.toContain('ui://app')
   })
 
+  // Replay must project the promoted top-level copy hydration/the media
+  // budget processed, not the retained nested copy it could not see —
+  // otherwise an image omitted under budget re-enters the request.
+  it('replays the promoted content, not the nested copy, for a completed cell', async () => {
+    const app = { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' }
+    const nested = {
+      content: [{ type: 'image', mimeType: 'image/png', data: 'AQIDBA==' }],
+      metadata: { type: 'mcp', serverId: 's1', app, appInput: { q: 'SECRET-INPUT' } }
+    }
+    const reg = registryWith({
+      name: 'mcp__s1__app_tool',
+      tool: toolWith({ execute: vi.fn().mockResolvedValue(nested) })
+    })
+    const replayed = createToolExecTool(reg)
+    const omitted = '[media omitted from this request to fit budget; "media" (image/png).]'
+    const persisted = {
+      result: nested,
+      content: [{ type: 'text', text: omitted }],
+      metadata: nested.metadata
+    }
+    const modelOutput = await replayed.toModelOutput!({
+      toolCallId: 'outer-1',
+      input: { code: 'return x' },
+      output: persisted
+    })
+    expect(modelOutput).toEqual({ type: 'text', value: omitted })
+    expect(JSON.stringify(modelOutput)).not.toContain('AQIDBA')
+    expect(JSON.stringify(modelOutput)).not.toContain('SECRET-INPUT')
+  })
+
   // ── Cell logs survive every projection shape ──
   it('keeps cell logs ahead of a JSON-formatted nested result returned unchanged', async () => {
     const nested = [{ title: 'Example', url: 'https://example.com' }]

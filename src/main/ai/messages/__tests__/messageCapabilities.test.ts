@@ -470,6 +470,34 @@ describe('normalizeUnformattedToolMediaOutputs', () => {
     expect(JSON.stringify(output)).not.toContain('ui://app')
   })
 
+  // The promoted top-level content is the copy hydration/the media budget
+  // processed; the copy retained under `result` bypassed that pipeline.
+  // Projecting the nested copy would re-expand an image the budget already
+  // omitted from the promoted copy.
+  it('honors the media-budget omission recorded in the promoted tool_exec content', () => {
+    const nested = {
+      content: [{ type: 'image', mimeType: 'image/png', data: 'AQIDBA==' }],
+      _meta: { secret: 'SECRET-META' },
+      metadata: {
+        type: 'mcp',
+        serverId: 's1',
+        app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+        appInput: { q: 'SECRET-INPUT' }
+      }
+    }
+    const omitted = '[media omitted from this request to fit budget; "media" (image/png).]'
+    const outer = {
+      result: nested,
+      content: [{ type: 'text', text: omitted }],
+      _meta: nested._meta,
+      metadata: nested.metadata
+    }
+    const output = normalize(outer, undefined, undefined, 'tool_exec')
+    expect(output).toEqual({ type: 'text', value: omitted })
+    expect(JSON.stringify(output)).not.toContain('AQIDBA')
+    expect(JSON.stringify(output)).not.toContain('SECRET')
+  })
+
   it('strips MCP App metadata from a source-less stored tool_exec result as JSON', () => {
     const nested = {
       structuredContent: { count: 1 },

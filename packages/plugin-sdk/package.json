@@ -17,6 +17,22 @@
       "types": "./src/shared/hostImports.ts",
       "default": "./src/shared/hostImports.ts"
     },
+    "./gen-ui": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
+    "./gen-ui/jsx-runtime": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
+    "./gen-ui/jsx-dev-runtime": {
+      "types": "./src/server/genUi.ts",
+      "default": "./src/server/genUi.ts"
+    },
+    "./gen-ui/worker": {
+      "types": "./src/worker/index.ts",
+      "default": "./src/worker/index.ts"
+    },
     "./host": {
       "cherry-host": {
         "types": "./src/host/index.ts",
@@ -42,9 +58,10 @@
   },
   "scripts": {
     "test": "pnpm --workspace-root test:plugin-sdk",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json"
   },
   "dependencies": {
+    "@cherrystudio/gen-ui-protocol": "workspace:*",
     "@cherrystudio/protocol": "workspace:*",
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
@@ -54,15 +71,21 @@
   "devDependencies": {
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
+    "@types/react-reconciler": "0.34.1",
     "@typescript/native": "npm:typescript@7.1.2",
-    "react": "^19.3.1",
+    "react": "19.3.1",
+    "react-reconciler": "0.34.0",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "react-reconciler": "0.34.0"
   },
   "peerDependenciesMeta": {
+    "react-reconciler": {
+      "optional": true
+    },
     "react": {
       "optional": true
     }
