@@ -12,3 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 installer-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

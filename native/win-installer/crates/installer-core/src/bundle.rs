@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use walkdir::WalkDir;
 
@@ -239,9 +240,11 @@ impl BundleSource for LocalBundleSource {
 }
 
 /// Reads ranges from a remote `.csbundle` URL using single-range `Range: bytes=start-end` GETs.
+/// If a mirror ignores `Range` and returns HTTP 200, the full body is cached once for this source.
 pub struct HttpBundleSource {
     url: String,
     user_agent: String,
+    cached_full_body: Mutex<Option<Vec<u8>>>,
 }
 
 impl HttpBundleSource {
@@ -249,7 +252,25 @@ impl HttpBundleSource {
         Self {
             url: url.into(),
             user_agent: user_agent.into(),
+            cached_full_body: Mutex::new(None),
         }
+    }
+
+    fn slice_cached(&self, offset: u64, length: u64) -> Option<Result<Vec<u8>>> {
+        let guard = self.cached_full_body.lock().ok()?;
+        let all = guard.as_ref()?;
+        let start = offset as usize;
+        let stop = offset.saturating_add(length) as usize;
+        if stop > all.len() {
+            return Some(Err(InstallerError::Http {
+                url: self.url.clone(),
+                message: format!(
+                    "200 fallback body too short ({} bytes) for range [{offset}, +{length})",
+                    all.len()
+                ),
+            }));
+        }
+        Some(Ok(all[start..stop].to_vec()))
     }
 }
 
@@ -257,6 +278,9 @@ impl BundleSource for HttpBundleSource {
     fn read_range(&self, offset: u64, length: u64) -> Result<Vec<u8>> {
         if length == 0 {
             return Ok(Vec::new());
+        }
+        if let Some(cached) = self.slice_cached(offset, length) {
+            return cached;
         }
         let end = offset + length - 1;
         let range_header = format!("bytes={offset}-{end}");
@@ -282,11 +306,11 @@ impl BundleSource for HttpBundleSource {
             }
             Ok(buf)
         } else if status == 200 {
-            // Mirror ignored Range header: fall back gracefully by slicing the full stream.
+            // Mirror ignored Range header: cache the full body once so subsequent ranges stay local.
             let mut all = Vec::new();
             reader.read_to_end(&mut all)?;
             let start = offset as usize;
-            let stop = (offset + length) as usize;
+            let stop = offset.saturating_add(length) as usize;
             if stop > all.len() {
                 return Err(InstallerError::Http {
                     url: self.url.clone(),
@@ -296,7 +320,11 @@ impl BundleSource for HttpBundleSource {
                     ),
                 });
             }
-            Ok(all[start..stop].to_vec())
+            let slice = all[start..stop].to_vec();
+            if let Ok(mut guard) = self.cached_full_body.lock() {
+                *guard = Some(all);
+            }
+            Ok(slice)
         } else {
             Err(InstallerError::Http {
                 url: self.url.clone(),
@@ -377,24 +405,75 @@ pub struct EmbeddedOfflinePayload {
     pub bundle: LocalBundleSource,
 }
 
-/// Inspect an executable for an appended offline `.csbundle` + `manifest.json` trailer.
-/// Returns `Ok(None)` for a thin online installer without an embedded payload.
-pub fn open_embedded_payload(exe_path: &Path) -> Result<Option<EmbeddedOfflinePayload>> {
-    let meta = fs::metadata(exe_path).map_err(|e| InstallerError::io(exe_path, e))?;
-    if meta.len() < OFFLINE_TRAILER_LEN {
+/// If `file` is a PE image carrying a trailing Authenticode Attribute Certificate Table
+/// (Data Directory index 4), return the file offset immediately before that table.
+fn pe_certificate_table_offset(file: &mut File, file_len: u64) -> Option<u64> {
+    if file_len < 64 {
+        return None;
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut dos = [0u8; 64];
+    file.read_exact(&mut dos).ok()?;
+    if &dos[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_offset = u32::from_le_bytes(dos[60..64].try_into().ok()?) as u64;
+    if pe_offset.checked_add(24)? > file_len {
+        return None;
+    }
+    file.seek(SeekFrom::Start(pe_offset)).ok()?;
+    let mut sig_and_coff = [0u8; 24];
+    file.read_exact(&mut sig_and_coff).ok()?;
+    if &sig_and_coff[0..4] != b"PE\0\0" {
+        return None;
+    }
+    let opt_size = u16::from_le_bytes(sig_and_coff[20..22].try_into().ok()?) as u64;
+    let opt_offset = pe_offset + 24;
+    if opt_size < 136 || opt_offset.checked_add(opt_size)? > file_len {
+        return None;
+    }
+    file.seek(SeekFrom::Start(opt_offset)).ok()?;
+    let mut magic_buf = [0u8; 2];
+    file.read_exact(&mut magic_buf).ok()?;
+    let magic = u16::from_le_bytes(magic_buf);
+    // Data Directory[4] (Certificate Table) sits at +128 (PE32) or +144 (PE32+) in Optional Header.
+    let cert_dir_rel: u64 = match magic {
+        0x10b => 128,
+        0x20b => 144,
+        _ => return None,
+    };
+    if cert_dir_rel + 8 > opt_size {
+        return None;
+    }
+    file.seek(SeekFrom::Start(opt_offset + cert_dir_rel)).ok()?;
+    let mut dir_entry = [0u8; 8];
+    file.read_exact(&mut dir_entry).ok()?;
+    let cert_offset = u32::from_le_bytes(dir_entry[0..4].try_into().ok()?) as u64;
+    let cert_size = u32::from_le_bytes(dir_entry[4..8].try_into().ok()?) as u64;
+    if cert_offset == 0 || cert_size == 0 || cert_offset.checked_add(cert_size)? > file_len {
+        return None;
+    }
+    Some(cert_offset)
+}
+
+fn try_read_trailer_at(
+    exe_path: &Path,
+    file: &mut File,
+    payload_end: u64,
+) -> Result<Option<EmbeddedOfflinePayload>> {
+    if payload_end < OFFLINE_TRAILER_LEN {
         return Ok(None);
     }
-    let mut f = File::open(exe_path).map_err(|e| InstallerError::io(exe_path, e))?;
-    f.seek(SeekFrom::End(-(OFFLINE_TRAILER_LEN as i64)))?;
+    let trailer_start = payload_end - OFFLINE_TRAILER_LEN;
+    file.seek(SeekFrom::Start(trailer_start))?;
     let mut trailer = [0u8; 24];
-    f.read_exact(&mut trailer)?;
+    file.read_exact(&mut trailer)?;
     if &trailer[16..24] != OFFLINE_TRAILER_MAGIC {
         return Ok(None);
     }
 
     let bundle_offset = u64::from_le_bytes(trailer[0..8].try_into().unwrap());
     let manifest_offset = u64::from_le_bytes(trailer[8..16].try_into().unwrap());
-    let trailer_start = meta.len() - OFFLINE_TRAILER_LEN;
     if bundle_offset >= manifest_offset || manifest_offset >= trailer_start {
         return Err(InstallerError::InvalidBundle(
             "corrupt offline setup trailer offsets".into(),
@@ -402,16 +481,45 @@ pub fn open_embedded_payload(exe_path: &Path) -> Result<Option<EmbeddedOfflinePa
     }
 
     let manifest_len = (trailer_start - manifest_offset) as usize;
-    f.seek(SeekFrom::Start(manifest_offset))?;
+    file.seek(SeekFrom::Start(manifest_offset))?;
     let mut manifest_bytes = vec![0u8; manifest_len];
-    f.read_exact(&mut manifest_bytes)?;
+    file.read_exact(&mut manifest_bytes)?;
     let manifest: ReleaseManifest = serde_json::from_slice(&manifest_bytes)?;
-    let bundle = LocalBundleSource::open_slice(
-        exe_path,
-        bundle_offset,
-        manifest_offset - bundle_offset,
-    )?;
+    let bundle =
+        LocalBundleSource::open_slice(exe_path, bundle_offset, manifest_offset - bundle_offset)?;
     Ok(Some(EmbeddedOfflinePayload { manifest, bundle }))
+}
+
+/// Inspect an executable for an appended offline `.csbundle` + `manifest.json` trailer.
+/// Supports both unsigned executables (trailer at physical EOF) and Authenticode-signed PE
+/// executables (trailer immediately preceding the trailing PE Attribute Certificate Table,
+/// allowing for Authenticode's 8-byte alignment padding).
+/// Returns `Ok(None)` for a thin online installer without an embedded payload.
+pub fn open_embedded_payload(exe_path: &Path) -> Result<Option<EmbeddedOfflinePayload>> {
+    let meta = fs::metadata(exe_path).map_err(|e| InstallerError::io(exe_path, e))?;
+    let file_len = meta.len();
+    if file_len < OFFLINE_TRAILER_LEN {
+        return Ok(None);
+    }
+    let mut f = File::open(exe_path).map_err(|e| InstallerError::io(exe_path, e))?;
+
+    // Unsigned offline setup: trailer sits directly at EOF.
+    if let Some(found) = try_read_trailer_at(exe_path, &mut f, file_len)? {
+        return Ok(Some(found));
+    }
+
+    // Signed PE offline setup: Authenticode appends an 8-byte-aligned certificate table at EOF.
+    if let Some(cert_offset) = pe_certificate_table_offset(&mut f, file_len) {
+        for pad in 0..=7u64 {
+            if let Some(candidate_end) = cert_offset.checked_sub(pad)
+                && let Some(found) = try_read_trailer_at(exe_path, &mut f, candidate_end)?
+            {
+                return Ok(Some(found));
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -487,5 +595,66 @@ mod tests {
             .unwrap();
         let raw = decompress_and_verify(&compressed, &asar.sha256, &asar.path).unwrap();
         assert_eq!(raw, b"fake-asar-payload-v1");
+    }
+
+    #[test]
+    fn discovers_offline_payload_before_authenticode_pe_certificate_table() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("win-unpacked");
+        fs::create_dir_all(src.join("resources")).unwrap();
+        fs::write(src.join("resources/app.asar"), b"signed-asar-payload").unwrap();
+
+        // Build a minimal valid PE32+ stub with Data Directory[4] slot at optional header +144.
+        let mut pe_stub = vec![0u8; 512];
+        pe_stub[0..2].copy_from_slice(b"MZ");
+        let pe_off: u32 = 0x80;
+        pe_stub[60..64].copy_from_slice(&pe_off.to_le_bytes());
+        pe_stub[0x80..0x84].copy_from_slice(b"PE\0\0");
+        // SizeOfOptionalHeader = 240 (PE32+ standard) at COFF +20.
+        pe_stub[0x80 + 20..0x80 + 22].copy_from_slice(&240u16.to_le_bytes());
+        // OptionalHeader magic = 0x20b (PE32+) at 0x80 + 24.
+        let opt_off = 0x80 + 24;
+        pe_stub[opt_off..opt_off + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+
+        let stub_path = dir.path().join("stub-pe.exe");
+        fs::write(&stub_path, &pe_stub).unwrap();
+        let bundle_path = dir.path().join("signed.csbundle");
+        let (priv_key, pub_key) = generate_signing_keypair();
+        let mut manifest = pack_directory(
+            &src,
+            &bundle_path,
+            "2.3.1",
+            "x64",
+            "latest",
+            Some(&stub_path),
+            None,
+            3,
+        )
+        .unwrap();
+        sign_manifest(&mut manifest, &priv_key, "k1").unwrap();
+
+        let offline_exe = dir.path().join("signed-setup.exe");
+        assemble_offline_setup(&stub_path, &bundle_path, &manifest, &offline_exe).unwrap();
+
+        // Simulate Authenticode signing: pad to 8-byte boundary, append PKCS#7 blob, and populate
+        // PE Data Directory[4] (Certificate Table file offset & size).
+        let mut bytes = fs::read(&offline_exe).unwrap();
+        while bytes.len() % 8 != 0 {
+            bytes.push(0);
+        }
+        let cert_offset = bytes.len() as u32;
+        let fake_cert_table = vec![0xABu8; 256];
+        let cert_size = fake_cert_table.len() as u32;
+        bytes.extend_from_slice(&fake_cert_table);
+        let cert_dir_off = opt_off + 144;
+        bytes[cert_dir_off..cert_dir_off + 4].copy_from_slice(&cert_offset.to_le_bytes());
+        bytes[cert_dir_off + 4..cert_dir_off + 8].copy_from_slice(&cert_size.to_le_bytes());
+        fs::write(&offline_exe, &bytes).unwrap();
+
+        let embedded = open_embedded_payload(&offline_exe)
+            .unwrap()
+            .expect("signed PE offline setup must still locate trailer");
+        verify_manifest(&embedded.manifest, &pub_key).unwrap();
+        assert_eq!(embedded.manifest.version, "2.3.1");
     }
 }
