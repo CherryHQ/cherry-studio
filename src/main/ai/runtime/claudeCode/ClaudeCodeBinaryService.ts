@@ -23,6 +23,55 @@ import { claudeCodeBinaryManifest as manifest } from './binaryManifest'
 const logger = loggerService.withContext('ClaudeCodeBinaryService')
 const STALL_TIMEOUT_MS = 30_000
 
+export type ClaudeCodeRuntimeUnavailableReason = 'missing' | 'downloading' | 'installing' | 'error' | 'unsupported'
+
+/**
+ * Thrown when the on-demand Claude Code runtime cannot be launched because its
+ * executable is not installed. Carries renderer-facing recovery copy (via
+ * `i18nKey`/`detailI18nKey`, preserved across IPC by `serializeError`) while the
+ * resolved filesystem path stays in the main-process log only — it never crosses
+ * the IPC boundary, so user directories are not exposed to the renderer payload.
+ */
+export class ClaudeCodeRuntimeUnavailableError extends Error {
+  readonly i18nKey: string
+  readonly detailI18nKey: string
+  readonly executable: string
+  readonly reason: ClaudeCodeRuntimeUnavailableReason
+
+  constructor(executable: string, reason: ClaudeCodeRuntimeUnavailableReason) {
+    super(t('agent.session.claude.runtime_unavailable'))
+    this.name = 'ClaudeCodeRuntimeUnavailableError'
+    this.executable = executable
+    this.reason = reason
+    if (reason === 'unsupported') {
+      this.i18nKey = 'claude_code_runtime_unsupported'
+      this.detailI18nKey = 'claude_code_runtime_unsupported_detail'
+    } else {
+      this.i18nKey = 'claude_code_runtime_missing'
+      this.detailI18nKey = 'claude_code_runtime_missing_detail'
+    }
+  }
+}
+
+/**
+ * True when a filesystem path passes through an Electron `app.asar` archive.
+ *
+ * Only the archive segment itself counts: `app.asar.unpacked` is a real
+ * sibling directory of extracted files (Electron's supported way to ship
+ * executable binaries), and a relocated user-data profile may legitimately
+ * live under a directory with that name (e.g.
+ * `/Volumes/Work/app.asar.unpacked/CherryData`) outside the protected
+ * application trees. Rejecting `app.asar.unpacked` segments would strand
+ * such profiles permanently while `getStatus()` still reports `ready`.
+ */
+export function isInsideAppAsar(filesystemPath: string, platform: NodeJS.Platform = process.platform): boolean {
+  // Backslash is a path separator only on Windows. On POSIX it is a valid filename
+  // character, so a relocated profile directory such as `profiles\app.asar\work`
+  // must not be treated as passing through the application image.
+  const separator = platform === 'win32' ? /[\\/]/ : /\//
+  return filesystemPath.split(separator).some((segment) => segment.toLowerCase() === 'app.asar')
+}
+
 export function claudeBinaryTarget(platform: string, arch: string, glibc?: string): string {
   return `${platform}-${arch}${platform === 'linux' && !glibc ? '-musl' : ''}`
 }
@@ -56,6 +105,26 @@ export class ClaudeCodeBinaryService extends BaseService {
     return { ...this.status }
   }
 
+  /**
+   * Re-broadcast the current on-disk status without starting acquisition.
+   *
+   * Send-time admission fails fast via `requireExecutable()` (no `ensure()`), so a
+   * mounted composer can still cache `ready` after the executable disappears and
+   * keep hiding the download panel the recovery toast points to. Re-publishing the
+   * recomputed status lets the composer show recovery immediately while Send still
+   * settles without starting or awaiting a download.
+   */
+  refreshStatus(): ClaudeCodeBinaryStatus {
+    const status = this.getStatus()
+    this.publish({
+      phase: status.phase,
+      receivedBytes: status.receivedBytes,
+      ...(status.totalBytes !== undefined ? { totalBytes: status.totalBytes } : {}),
+      ...(status.error !== undefined ? { error: status.error } : {})
+    })
+    return { ...status }
+  }
+
   private isInstalled(): boolean {
     try {
       const installed = JSON.parse(readFileSync(path.join(this.installDir, 'installed.json'), 'utf8'))
@@ -72,13 +141,48 @@ export class ClaudeCodeBinaryService extends BaseService {
     }
   }
 
+  /** Filesystem path of the expected runtime executable (stable userData location). */
+  getExecutablePath(): string {
+    return this.executable
+  }
+
   getInstalledExecutable(): string | undefined {
     return this.isInstalled() ? this.executable : undefined
   }
 
   requireExecutable(): string {
-    const executable = this.getInstalledExecutable()
-    if (!executable) throw new Error(t('agent.session.claude.runtime_unavailable'))
+    const executable = this.executable
+    // Defensive: the runtime must never resolve inside the application archive. A path with an
+    // `app.asar` path segment means a stale/temp install image is being reused — fail fast
+    // instead of handing it to the SDK (see #21898). Segment matching keeps sibling
+    // directories such as `app.asar-backups` usable, and `app.asar.unpacked` (a real
+    // directory, not the archive) stays usable for relocated profiles.
+    if (isInsideAppAsar(executable)) {
+      logger.warn('Claude Code runtime resolved inside the application image; refusing to launch', {
+        executable,
+        target: this.target,
+        version: manifest.version
+      })
+      throw new ClaudeCodeRuntimeUnavailableError(executable, 'missing')
+    }
+    if (!this.isInstalled()) {
+      const status = this.getStatus()
+      const reason: ClaudeCodeRuntimeUnavailableReason =
+        status.phase === 'error' && status.error === 'unsupported'
+          ? 'unsupported'
+          : status.phase === 'error'
+            ? 'error'
+            : status.phase === 'downloading' || status.phase === 'installing'
+              ? status.phase
+              : 'missing'
+      logger.warn('Claude Code runtime executable is missing; refusing to start the SDK', {
+        executable,
+        target: this.target,
+        version: manifest.version,
+        phase: reason
+      })
+      throw new ClaudeCodeRuntimeUnavailableError(executable, reason)
+    }
     return executable
   }
 

@@ -61,6 +61,26 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
+  // Errors carrying renderer-facing recovery copy in `i18nKey`/`detailI18nKey`
+  // (e.g. `ClaudeCodeRuntimeUnavailableError` via `AI_REQUEST_FAILED`, OCR
+  // fallback failures) would lose it to `providerErrorText` and the legacy
+  // message alone. Use the same presentation rule as `ErrorBlock`: app-owned
+  // copy wins unless the *error itself* is attributed to a provider
+  // (`error.providerId`) or its title needs `<provider>` interpolation that
+  // plain `t()` cannot supply. The caller's model provider is context, not
+  // attribution, so it never blocks app-owned copy on either surface.
+  const errorBag = serialized as unknown as Record<string, unknown>
+  const appOwnedKey = typeof errorBag.i18nKey === 'string' ? `error.${errorBag.i18nKey}` : ''
+  const hasAppOwnedKey = appOwnedKey !== '' && i18n.exists(appOwnedKey)
+  const errorProviderId = typeof errorBag.providerId === 'string' ? errorBag.providerId : undefined
+  const localizedAppOwnedTitle = hasAppOwnedKey ? i18n.t(appOwnedKey) : ''
+  const useAppOwnedCopy =
+    hasAppOwnedKey && (outputLimit || (!errorProviderId && !localizedAppOwnedTitle.includes('<provider>')))
+  const detailFullKey = typeof errorBag.detailI18nKey === 'string' ? `error.${errorBag.detailI18nKey}` : ''
+  const hasAppOwnedDetail = detailFullKey !== '' && i18n.exists(detailFullKey)
+  const detailValues = errorBag.detailI18nValues as Record<string, string> | undefined
+  const appOwnedTitle = useAppOwnedCopy ? localizedAppOwnedTitle : undefined
+  const appOwnedDetails = useAppOwnedCopy && hasAppOwnedDetail ? i18n.t(detailFullKey, detailValues) : undefined
   const configure = provider
     ? () =>
         openSettingsTab(
@@ -81,15 +101,16 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
-  // Without a caller title, an unrecognized error's own text is the most useful heading.
-  const rawHeading = category === 'unknown' && !outputLimit && context.title === undefined
+  // Without a caller title, an unrecognized error's own text is the most useful heading —
+  // unless the error carries app-owned copy, which outranks both the raw text and the
+  // caller's model-provider context (see the attribution rule above).
+  const rawHeading =
+    category === 'unknown' && !outputLimit && context.title === undefined && appOwnedTitle === undefined
   const summary = outputLimit
     ? i18n.t('error.output_token_limit_reached')
     : planQuota
       ? i18n.t('models.detail.quota_insufficient_for_request')
-      : rawHeading
-        ? details || i18n.t('error.unknown')
-        : i18n.t(diagnosisKey)
+      : (appOwnedTitle ?? (rawHeading ? details || i18n.t('error.unknown') : i18n.t(diagnosisKey)))
   const repeatsSignInPrompt = diagnosisKey === 'chat.input.quota_notice.sign_in_required' && details === summary
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
@@ -107,7 +128,14 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    details: rawHeading || repeatsSignInPrompt ? undefined : details,
+    details: planQuota
+      ? details
+      : (appOwnedDetails ??
+        (rawHeading ||
+        repeatsSignInPrompt ||
+        (appOwnedTitle !== undefined && context.title === undefined && category === 'unknown' && !outputLimit)
+          ? undefined
+          : details)),
     action:
       run && actionKind
         ? {
