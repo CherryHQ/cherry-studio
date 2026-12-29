@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-28-windows-rust-installer-updater.md
-2026-12-28-windows-rust-installer-updater.md: 9c660b486f9b67bcfd5ea27f792fcf82a3541b32
-2026-12-28-windows-rust-installer-updater.zh.md: 2336cf32f6ab46f8c9157c02feaedda46e6643e2
+2026-12-28-windows-rust-installer-updater.md: 26542c89645b1025c774c7abee0ef877eb695a0e
+2026-12-28-windows-rust-installer-updater.zh.md: 766c978ca3f7cb92d461caf137651f9d4e75a0db

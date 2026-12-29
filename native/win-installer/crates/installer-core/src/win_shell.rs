@@ -178,7 +178,38 @@ pub fn find_blocking_processes(paths: &[PathBuf]) -> Vec<BlockingProcess> {
     }
 }
 
-/// Re-launch the current executable with UAC elevation (`ShellExecuteW("runas")`) on Windows.
+/// Resolve the default Electron `userData` directory (`%APPDATA%\CherryStudio` on Windows).
+pub fn default_electron_user_data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var("APPDATA")
+            .ok()
+            .map(|p| PathBuf::from(p).join("CherryStudio"))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Grant `BUILTIN\Users` modify permission on a dedicated `%ProgramData%\Cherry Studio\state\<hash>`
+/// directory during elevated per-machine install so unelevated launches can confirm boot and roll back.
+pub fn grant_users_modify_on_state_dir(dir: &Path) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/grant", "*S-1-5-32-545:(OI)(CI)M", "/T", "/Q"])
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+    }
+}
+
+/// Re-launch the current executable with UAC elevation (`ShellExecuteExW("runas")`) on Windows,
+/// waiting for the elevated child process to exit and propagating any non-zero exit code.
 pub fn relaunch_elevated(args: &[String]) -> Result<()> {
     #[cfg(windows)]
     {
@@ -199,7 +230,7 @@ mod win32_impl {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, HWND};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, HWND};
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -213,8 +244,11 @@ mod win32_impl {
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
         RmStartSession,
     };
+    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
     use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
-    use windows::Win32::UI::Shell::{IShellLinkW, ShellExecuteW, ShellLink};
+    use windows::Win32::UI::Shell::{
+        IShellLinkW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellLink,
+    };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{GUID, Interface, PCWSTR, PROPVARIANT, PWSTR};
 
@@ -485,7 +519,9 @@ mod win32_impl {
     }
 
     pub(super) fn find_blocking_processes_impl(paths: &[PathBuf]) -> Vec<BlockingProcess> {
-        if paths.is_empty() {
+        // Windows Restart Manager rejects directory paths with ERROR_ACCESS_DENIED; pass files only.
+        let file_paths: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
+        if file_paths.is_empty() {
             return Vec::new();
         }
         unsafe {
@@ -494,7 +530,7 @@ mod win32_impl {
             if RmStartSession(&mut session, 0, PWSTR(session_key.as_mut_ptr())) != ERROR_SUCCESS {
                 return Vec::new();
             }
-            let wide_paths: Vec<Vec<u16>> = paths.iter().map(wide).collect();
+            let wide_paths: Vec<Vec<u16>> = file_paths.iter().map(|p| wide(p)).collect();
             let ptrs: Vec<PCWSTR> = wide_paths.iter().map(|v| PCWSTR(v.as_ptr())).collect();
             let mut result = Vec::new();
             if RmRegisterResources(session, Some(&ptrs), None, None) == ERROR_SUCCESS {
@@ -550,16 +586,29 @@ mod win32_impl {
             .join(" ");
         let args_w = wide(&joined_args);
         unsafe {
-            let hinst = ShellExecuteW(
-                HWND::default(),
-                PCWSTR(verb_w.as_ptr()),
-                PCWSTR(exe_w.as_ptr()),
-                PCWSTR(args_w.as_ptr()),
-                PCWSTR::null(),
-                SW_SHOWNORMAL,
-            );
-            if (hinst.0 as isize) <= 32 {
+            let mut sei = SHELLEXECUTEINFOW {
+                cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOCLOSEPROCESS,
+                hwnd: HWND::default(),
+                lpVerb: PCWSTR(verb_w.as_ptr()),
+                lpFile: PCWSTR(exe_w.as_ptr()),
+                lpParameters: PCWSTR(args_w.as_ptr()),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            if ShellExecuteExW(&mut sei).is_err() {
                 return Err(InstallerError::ElevationRequired(exe));
+            }
+            if !sei.hProcess.is_invalid() {
+                let _ = WaitForSingleObject(sei.hProcess, INFINITE);
+                let mut exit_code: u32 = 1;
+                let got_code = GetExitCodeProcess(sei.hProcess, &mut exit_code).is_ok();
+                let _ = CloseHandle(sei.hProcess);
+                if !got_code || exit_code != 0 {
+                    return Err(InstallerError::RawIo(std::io::Error::other(format!(
+                        "elevated child process exited with code {exit_code}"
+                    ))));
+                }
             }
         }
         Ok(())

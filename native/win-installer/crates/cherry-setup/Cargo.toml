@@ -16,3 +16,6 @@ installer-core.workspace = true
 installer-ui.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
