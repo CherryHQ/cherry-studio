@@ -38,6 +38,7 @@ import { TraceMethod, withSpanFunc } from '@main/ai/observability'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
+import { mergeEnvironment } from '@main/utils/env'
 import { clampImageForModel } from '@main/utils/image'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
@@ -389,7 +390,7 @@ export class McpRuntimeService extends BaseService {
     return {
       command: resolved.command,
       args: resolved.args,
-      env: { ...server.env, ...resolved.env }
+      env: mergeEnvironment(server.env, resolved.env)
     }
   }
 
@@ -1771,10 +1772,15 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public async getServerVersion(serverId: string, connect = true): Promise<string | null> {
+  public async getServerVersion(
+    serverId: string,
+    options: { mode: 'connected-only' | 'connect' }
+  ): Promise<string | null> {
     try {
       const server = this.getServerById(serverId)
-      if (!connect) return this.connections.get(this.getServerKey(server))?.serverVersion ?? null
+      if (options.mode === 'connected-only') {
+        return this.connections.get(this.getServerKey(server))?.serverVersion ?? null
+      }
       return (await this.getOrCreateConnection(server, null)).serverVersion
     } catch (error) {
       logger.warn('Failed to read MCP server version', { serverId, error })

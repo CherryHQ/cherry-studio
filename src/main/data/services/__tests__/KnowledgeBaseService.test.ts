@@ -1300,4 +1300,32 @@ describe('KnowledgeBaseService', () => {
       )
     })
   })
+
+  describe('malformed knowledge_item data in search', () => {
+    it('skips corrupt source_item JSON when searching with includeItemSourcesInSearch', async () => {
+      await seedKnowledgeBase({ id: KNOWLEDGE_BASE_ID, name: 'Alpha Base', status: 'completed' })
+      await seedKnowledgeBase({ id: SECOND_KNOWLEDGE_BASE_ID, name: 'Beta Base', status: 'completed' })
+
+      dbh.sqlite
+        .prepare(
+          `INSERT INTO knowledge_item (id, base_id, type, status, data, created_at, updated_at)
+           VALUES (?, ?, 'note', 'completed', '{broken', 1000, 1000)`
+        )
+        .run('0198f3f2-7d60-7abc-8def-123456789001', KNOWLEDGE_BASE_ID)
+
+      dbh.sqlite
+        .prepare(
+          `INSERT INTO knowledge_item (id, base_id, type, status, data, created_at, updated_at)
+           VALUES (?, ?, 'note', 'completed', ?, 1000, 1000)`
+        )
+        .run(
+          '0198f3f2-7d60-7abc-8def-123456789002',
+          SECOND_KNOWLEDGE_BASE_ID,
+          JSON.stringify({ source: 'needle-doc', content: 'hello' })
+        )
+
+      const result = service.listForDiscovery({ limit: 10, query: 'needle-doc' })
+      expect(result.items.map((item) => item.id)).toEqual([SECOND_KNOWLEDGE_BASE_ID])
+    })
+  })
 })

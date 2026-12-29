@@ -226,7 +226,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof GatewayBinding>()),
+  createPiGatewayModelBinding: mocks.binding
+}))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -3203,12 +3206,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
+  it.each([{ modelLimit: 0 }, { modelLimit: 4096 }])(
     'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+    async ({ modelLimit }) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -3225,10 +3225,11 @@ describe('desktop Pi Durable connection', () => {
 
       await expect(connection.compact!()).resolves.toEqual({
         status: 'confirmed',
-        value: { compacted: true, summary: 'Compacted history' }
+        value: { compacted: true, summary: 'Compacted history', firstKeptMessageId: expect.any(String) }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      // Pi Durable 1.12+ leaves summary maxTokens unset so the provider sizes output from the model limit (#13546).
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 

@@ -33,7 +33,17 @@ only the root gets it, since a child answers its parent. For an Agent with a san
 overlay, `durableSandbox.ts` runs `bash` calls through the MXC shell sandbox when it is available; see the
 [Shell sandbox](../../../../../docs/dev/references/ai/tool-approval.md#shell-sandbox) reference.
 `durableMcp.ts` connects Cherry-selected MCP servers through
-linked transports. Ordinary MCP tools start deferred; `tool_search` can find and load them
+linked transports in parallel. External MCP catalog warming in `piConnectionSignature.ts` is bounded via
+`warmAgentMcpToolCatalogs(..., { timeoutMs })` (default 200 ms; 10 s for legacy `legacy-dsh:` rules) so slow
+or unreachable servers never stall desktop startup; servers still warming mount as `ToolNamespace.pending`
+namespaces and continue connecting in the background. `durableMcp.ts` subscribes to
+`McpCatalogService.onToolsCacheUpdated` and each pending server's warm promise settlement, updating
+`cherry.mcp` live (preserving sibling target references for `piToolGate` and filtering late-arriving
+disabled tools) while `DurableBackend` forwards live desktop registry updates into the shared Harness
+registry via incremental `syncRegistry` diffing. Parked codemode calls wake as soon as a pending server
+connects or settles empty/failed, `tool_search` notes still-connecting namespaces, and `desktop.reconcile`
+absorbs hot-synced external tool updates without rebuilding unless structural inputs (such as server
+instructions or server config) change. Ordinary MCP tools start deferred; `tool_search` can find and load them
 for direct model calls. Scripts can discover and call them through native codemode before
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. The server's explicit read-only annotation controls native replay eligibility.
 Both MCP paths require a matching check from the Main gate. A restart that resumes directly at
@@ -41,7 +51,7 @@ execution without that check requires a fresh call.
 
 Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
 `inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to
-before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
+via `createNodePiImages()` (`@earendil-works/pi-durable/images/pi-images/node`) before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
 captured pixels, so the native `fit-images` extension is deliberately not installed. Instead, `cherry.media` and `cherry.image_offload` (`durableMediaExtension.ts`) use `outboundMediaBudget.ts` to project switched-model non-vision downgrades, apply two-zone compression, and commit immutable `ContextEdit` replacements for oldest historical images over budget while preserving original transcript entries and UI views; `apiGateway/utils/imageHistoryBudget.ts` remains as a stateless body-limit fallback for external CLIs.
 
 Approvals, questions, model selection, summaries and large output storage use existing
@@ -185,11 +195,21 @@ Successful foreground completion carries a backend/conversation/entry checkpoint
 
 Native fork creation and its new product-context identity commit together. The operation journal records that identity before native preparation; replay reconciles it instead of duplicating the fork. Product session, messages and bindings publish atomically afterward. Failed publication leaves an identifiable inert native orphan because the SDK has no public conversation deletion API. Neither rollback nor source deletion removes shared native ancestry. Edit and resend keeps the existing sibling-message branches. Noninitial edits publish the native fork's context identity, input and checkpoint mapping atomically; first-input edits reserve a fresh empty backend/context. Recovery uses the prepared context identity because numeric native IDs may repeat across stores. File rewind and `vcc_recall` remain unavailable.
 
+### Native SQLite schema migration contract
+
+`src/main/ai/agentSession/durableStoreMigration.ts` is the sole owner of Pi Durable native SQLite schema upgrades (`MIN_MIGRATABLE_DURABLE_SCHEMA_VERSION` through `EXPECTED_DURABLE_SQLITE_SCHEMA_VERSION`, currently v3). Every upgrade follows five invariants enforced by `durableStoreMigration.test.ts`:
+
+1. **Strict `openExisting` boundary**: `SqliteStorage.openExisting` never creates tables or runs migrations; only `migrateDurableStoreIfNeeded` invokes `SqliteStorage.open` on existing stores.
+2. **Ownership before writes**: legacy stores (`1 <= version < current`) must pass read-only `cherry.runtime-backend` v1 marker verification before any write handle opens, so swapped or unmarked legacy files remain byte-identical.
+3. **Per-store serialization**: concurrent opens of the same legacy store path queue on one in-process migration chain so boot recovery, lookups, and session opens do not race on `SQLITE_BUSY`.
+4. **Explicit zero-write opt-out & fail-closed future versions**: strict read-only probes (such as `compactDurableStore.ts`) pass `{ migration: 'forbid' }` and receive `DurableStoreMigrationRequiredError` without touching disk; stores with `version > current` fail closed without writes.
+5. **Upgrade gate**: when `@earendil-works/pi-durable` bumps `CURRENT_SQLITE_SCHEMA_VERSION`, `durableStoreMigration.test.ts` fails until `EXPECTED_DURABLE_SQLITE_SCHEMA_VERSION`, the `compact.js` patch fingerprint, `verifyLegacyBackendOwnership`, and a frozen legacy-version migration test are updated together.
+
 ### Closed-store compaction
 
 After a noninitial edit commits, the driver tries to compact the shared store. The periodic orphan sweep retries claimed stores after reclaiming unclaimed files. Rollback leaves native data alone. A pending assistant with an explicit edit reservation uses that context on dispatch.
 
-`compactDurableStore.ts` maps product claims to the schema-aware retention API exported by Cherry's local `@earendil-works/pi-durable` patch (`storage/sqlite/node`). Cherry accepts only settled schema-v2 stores; the patched helper checks the expected table and column fingerprint and builds the retained copy, deferring unknown schemas. Unresolved native work, recovery hints, missing identities, a rollback journal or a nonempty WAL defer the copy. A settlement probe can leave an empty WAL and shared memory. The driver accepts regular files in that state.
+`compactDurableStore.ts` maps product claims to the schema-aware retention API exported by Cherry's local `@earendil-works/pi-durable` patch (`storage/sqlite/node`). Cherry accepts only settled schema-v3 stores (unopened legacy schema-v2 stores are deferred until ordinary open migrates them to v3 after verifying backend ownership); the patched helper checks the expected table and column fingerprint and builds the retained copy, deferring unknown schemas. Unresolved native work, recovery hints, missing identities, a rollback journal or a nonempty WAL defer the copy. A settlement probe can leave an empty WAL and shared memory. The driver accepts regular files in that state.
 
 The rebuild keeps the [edit prefix and surviving claims](../../../../../docs/dev/references/ai/agent-session-fork.md#edit-and-resend-within-a-session), follows fork and owner dependencies, and preserves retained document revisions, record IDs and allocation counters. If records can be dropped, the patched helper copies the retained rows to a fresh SDK database. The driver verifies identities and checkpoints, closes the destination without sidecars, fsyncs the destination and rechecks the product snapshot before swapping only the filename. The filename swap is checkpointed before the old file is deleted; a failed or interrupted cleanup leaves unreferenced `.sqlite`/sidecar files for the periodic orphan sweep to reclaim after a freshness gate. Repeated sweeps remember unchanged store file signatures and do not reopen them.
 

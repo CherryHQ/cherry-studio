@@ -132,7 +132,8 @@ import type {
   NativeFileSupport,
   PromptProgressSink,
   RecoverableModelTransportFailure,
-  RequestFeature
+  RequestFeature,
+  RequiredNativeFileSupport
 } from './runtime/aiSdk'
 import {
   Agent,
@@ -195,13 +196,13 @@ const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/pn
 
 /** Edit-only probes pick the first mode the model declares, in painting-tab preference order. */
 const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
-type MutableNativeFileSupport = { -readonly [K in keyof NativeFileSupport]: NativeFileSupport[K] }
+type MutableNativeFileSupport = { -readonly [K in keyof RequiredNativeFileSupport]: RequiredNativeFileSupport[K] }
 
 /** Native attachment shapes preserved for the primary and therefore replayed unchanged to a fallback. */
 export function resolveRequiredNativeFileSupport(
   messages: ReadonlyArray<unknown> | undefined,
   primarySupport: NativeFileSupport
-): NativeFileSupport {
+): RequiredNativeFileSupport {
   if (!messages) return NO_NATIVE_FILE_REQUIREMENTS
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
   for (const message of messages) {
@@ -213,8 +214,11 @@ export function resolveRequiredNativeFileSupport(
       if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
       if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
       else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
-      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) required.audio = true
-      else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
+      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) {
+        required.audio = true
+        required.audioMediaTypes ??= []
+        required.audioMediaTypes.push(p.mediaType)
+      } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
   return required
@@ -1182,7 +1186,7 @@ export class AiService extends BaseService {
                       signal,
                       primaryUniqueModelId: model.id,
                       primaryHasTools: !!tools && Object.keys(tools).length > 0,
-                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
                       extraFeatures,
                       retryPolicy,
                       createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
@@ -1261,7 +1265,7 @@ export class AiService extends BaseService {
           signal,
           primaryUniqueModelId: model.id,
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
-          requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+          requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
           extraFeatures,
           promptProgressSink,
           retryPolicy,
@@ -1791,7 +1795,7 @@ export class AiService extends BaseService {
     const callPrompt = isNanoBanana3Upscale
       ? typeof promptParam === 'string'
         ? ''
-        : { ...promptParam, text: '' }
+        : { ...promptParam, text: wireProviderId === 'google-vertex' ? undefined : '' }
       : promptParam
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(

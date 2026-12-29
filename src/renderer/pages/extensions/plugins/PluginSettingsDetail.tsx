@@ -54,6 +54,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
+import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiCaches,
@@ -65,7 +66,6 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
-import { builtinToolLabelKey } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
@@ -646,7 +646,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
-  const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+  const subtitleText = display?.longDescription ?? (description || display?.shortDescription)
   const customCard = CustomComponent ? (
     <section className={detailGroupClassName}>
       {entry?.contribution.componentTitleKey && (
@@ -916,11 +916,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       </SettingRow>
                       <McpPermissionTable
                         hideResetTooltip
-                        data={server.tools.map((name) => ({
-                          id: name,
-                          name,
-                          title: t(builtinToolLabelKey(name), { defaultValue: name })
-                        }))}
+                        data={server.tools.map((name) => {
+                          const labelKey = getBuiltinToolLabelKey(name)
+                          return { id: name, name, title: labelKey ? t(labelKey, { defaultValue: name }) : name }
+                        })}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
                         getSettings={({ name }) => ({

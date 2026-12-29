@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { classifyWorkspaceCreationError, WORKSPACE_CREATION_ERROR_KEYS } from '../workspaceCreationErrors'
 import {
@@ -197,6 +198,25 @@ describe('WorkspaceCreationTaskService', () => {
     await service.switchToTaskWorkspace(taskId)
     expect(onCreated).toHaveBeenCalledTimes(1)
     expect(service.getSnapshot().tasks).toHaveLength(0)
+  })
+
+  it('removes a task cancelled in main even when its renderer signal is still live', async () => {
+    service.startTask({
+      sourceKey: 'cherry.demo:repo',
+      name: 'demo',
+      trimmedName: '',
+      isNameManuallyEdited: false,
+      icon: null,
+      isIconManuallyEdited: false,
+      targetPathPreview: '/tmp/repos/acme/demo',
+      prepare: async () => {
+        throw IpcError.fromJSON({ code: 'CANCELLED', message: 'CANCELLED' })
+      }
+    })
+    expect(service.getSnapshot().tasks).toHaveLength(1)
+    await flushMicrotasks()
+    expect(service.getSnapshot().tasks).toHaveLength(0)
+    expect(registerWorkspace).not.toHaveBeenCalled()
   })
 
   it('deduplicates concurrent tasks targeting the same path and cancels cleanly', async () => {

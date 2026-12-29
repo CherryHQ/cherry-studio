@@ -13,6 +13,7 @@ import {
 import {
   createUpdateTimestamps,
   orderKeyColumns,
+  safeJsonText,
   scopedOrderKeyIndex,
   uuidPrimaryKey,
   uuidPrimaryKeyOrdered
@@ -97,7 +98,7 @@ export const knowledgeItemTable = sqliteTable(
 
     type: text().$type<KnowledgeItemType>().notNull(),
 
-    data: text({ mode: 'json' }).$type<KnowledgeItemData>().notNull(),
+    data: safeJsonText<KnowledgeItemData>().notNull(),
 
     status: text().$type<KnowledgeItemStatus>().notNull(),
     error: text(),
