@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use crate::error::{InstallerError, Result};
 use crate::state::InstallScope;
 use crate::ui_contract::BlockingProcess;
-use crate::{APP_DESCRIPTION, APP_ID, APP_NAME, LAUNCHER_EXE_NAME, PROTOCOL_SCHEME, UNINSTALL_REG_GUID, UPDATER_EXE_NAME};
+use crate::{
+    APP_DESCRIPTION, APP_ID, APP_NAME, LAUNCHER_EXE_NAME, PROTOCOL_SCHEME, UNINSTALL_REG_GUID,
+    UPDATER_EXE_NAME,
+};
 
 #[derive(Debug, Clone)]
 pub struct ShellRegistrationOptions {
@@ -15,6 +18,53 @@ pub struct ShellRegistrationOptions {
     pub create_start_menu_shortcut: bool,
     /// When `true` (in-place update), never recreate a Desktop shortcut the user deleted.
     pub preserve_deleted_desktop_shortcut: bool,
+}
+
+/// Trait abstracting host OS shell registration so unit tests never mutate the developer's
+/// real Windows shortcuts or registry entries.
+pub trait ShellRegistrar: Send + Sync {
+    fn register(&self, opts: &ShellRegistrationOptions) -> Result<()>;
+    fn unregister(&self, install_root: &Path, scope: InstallScope) -> Result<()>;
+}
+
+/// Production Windows shell registrar (writes real shortcuts, Uninstall key, and URL protocol).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemShellRegistrar;
+
+impl ShellRegistrar for SystemShellRegistrar {
+    fn register(&self, opts: &ShellRegistrationOptions) -> Result<()> {
+        register_windows_shell(opts)
+    }
+
+    fn unregister(&self, install_root: &Path, scope: InstallScope) -> Result<()> {
+        unregister_windows_shell(install_root, scope)
+    }
+}
+
+/// Isolated no-op registrar used by tests so `cargo test` never modifies host OS shell state.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopShellRegistrar;
+
+impl ShellRegistrar for NoopShellRegistrar {
+    fn register(&self, _opts: &ShellRegistrationOptions) -> Result<()> {
+        Ok(())
+    }
+
+    fn unregister(&self, _install_root: &Path, _scope: InstallScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Build the Windows Apps & Features `UninstallString` / `QuietUninstallString` matching
+/// `cherry-updater`'s positional `uninstall` subcommand.
+pub fn format_uninstall_command(updater_exe: &Path, install_root: &Path, silent: bool) -> String {
+    let updater_str = updater_exe.to_string_lossy();
+    let root_str = install_root.to_string_lossy();
+    if silent {
+        format!("\"{updater_str}\" uninstall --silent --install-dir \"{root_str}\"")
+    } else {
+        format!("\"{updater_str}\" uninstall --install-dir \"{root_str}\"")
+    }
 }
 
 /// Default per-user installation root (`%LOCALAPPDATA%\Programs\Cherry Studio` on Windows).
@@ -78,7 +128,13 @@ pub fn register_windows_shell(opts: &ShellRegistrationOptions) -> Result<()> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (opts, APP_ID, APP_DESCRIPTION, PROTOCOL_SCHEME, UNINSTALL_REG_GUID);
+        let _ = (
+            opts,
+            APP_ID,
+            APP_DESCRIPTION,
+            PROTOCOL_SCHEME,
+            UNINSTALL_REG_GUID,
+        );
         Ok(())
     }
 }
@@ -93,6 +149,19 @@ pub fn unregister_windows_shell(install_root: &Path, scope: InstallScope) -> Res
     {
         let _ = (install_root, scope);
         Ok(())
+    }
+}
+
+/// Schedule a locked file (e.g. running `updater.exe` during uninstall) for deletion on reboot.
+pub fn schedule_delete_on_reboot(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        win32_impl::schedule_delete_on_reboot_impl(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -130,15 +199,15 @@ mod win32_impl {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use windows::Win32::Foundation::{ERROR_MORE_DATA, HWND};
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, HWND};
+    use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize, IPersistFile,
     };
-    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE,
-        REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
     };
     use windows::Win32::System::RestartManager::{
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
@@ -147,9 +216,11 @@ mod win32_impl {
     use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellExecuteW, ShellLink};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{GUID, Interface, PCWSTR, PWSTR};
+    use windows::core::{GUID, Interface, PCWSTR, PROPVARIANT, PWSTR};
 
-    use super::{ShellRegistrationOptions, launcher_exe_path, updater_exe_path};
+    use super::{
+        ShellRegistrationOptions, format_uninstall_command, launcher_exe_path, updater_exe_path,
+    };
     use crate::error::{InstallerError, Result};
     use crate::state::InstallScope;
     use crate::ui_contract::BlockingProcess;
@@ -218,14 +289,20 @@ mod win32_impl {
                 let target_w = wide(target_exe);
                 let dir_w = wide(working_dir);
                 let desc_w = wide(APP_DESCRIPTION);
-                link.SetPath(PCWSTR(target_w.as_ptr()))
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                link.SetPath(PCWSTR(target_w.as_ptr())).map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
                 link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                    .map_err(|e| {
+                        InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                    })?;
                 link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
-                link.SetDescription(PCWSTR(desc_w.as_ptr()))
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                    .map_err(|e| {
+                        InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                    })?;
+                link.SetDescription(PCWSTR(desc_w.as_ptr())).map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
 
                 let store: IPropertyStore = link.cast().map_err(|e| {
                     InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
@@ -233,18 +310,20 @@ mod win32_impl {
                 let aumid_pv = PROPVARIANT::from(APP_ID);
                 store
                     .SetValue(&PKEY_APP_USER_MODEL_ID, &aumid_pv)
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
-                store
-                    .Commit()
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                    .map_err(|e| {
+                        InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                    })?;
+                store.Commit().map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
 
                 let persist: IPersistFile = link.cast().map_err(|e| {
                     InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
                 })?;
                 let lnk_w = wide(lnk_path);
-                persist
-                    .Save(PCWSTR(lnk_w.as_ptr()), true)
-                    .map_err(|e| InstallerError::io(lnk_path, std::io::Error::other(e.to_string())))?;
+                persist.Save(PCWSTR(lnk_w.as_ptr()), true).map_err(|e| {
+                    InstallerError::io(lnk_path, std::io::Error::other(e.to_string()))
+                })?;
                 Ok(())
             })();
             if should_uninit {
@@ -264,7 +343,7 @@ mod win32_impl {
                 root,
                 PCWSTR(subkey_w.as_ptr()),
                 0,
-                None,
+                PCWSTR::null(),
                 REG_OPTION_NON_VOLATILE,
                 KEY_WRITE,
                 None,
@@ -322,7 +401,6 @@ mod win32_impl {
             "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{UNINSTALL_REG_GUID}"
         );
         let stub_str = stub.to_string_lossy();
-        let updater_str = updater.to_string_lossy();
         let root_str = opts.install_root.to_string_lossy();
         reg_set_sz(hive, &uninstall_key, Some("DisplayName"), APP_NAME)?;
         reg_set_sz(hive, &uninstall_key, Some("DisplayVersion"), &opts.version)?;
@@ -338,13 +416,13 @@ mod win32_impl {
             hive,
             &uninstall_key,
             Some("UninstallString"),
-            &format!("\"{updater_str}\" --uninstall --install-dir \"{root_str}\""),
+            &format_uninstall_command(&updater, &opts.install_root, false),
         )?;
         reg_set_sz(
             hive,
             &uninstall_key,
             Some("QuietUninstallString"),
-            &format!("\"{updater_str}\" --uninstall --silent --install-dir \"{root_str}\""),
+            &format_uninstall_command(&updater, &opts.install_root, true),
         )?;
 
         // Register `cherrystudio://` URL protocol anchored to the stable stub.
@@ -394,6 +472,18 @@ mod win32_impl {
         Ok(())
     }
 
+    pub(super) fn schedule_delete_on_reboot_impl(path: &Path) -> bool {
+        let path_w = wide(path);
+        unsafe {
+            MoveFileExW(
+                PCWSTR(path_w.as_ptr()),
+                PCWSTR::null(),
+                MOVEFILE_DELAY_UNTIL_REBOOT,
+            )
+            .is_ok()
+        }
+    }
+
     pub(super) fn find_blocking_processes_impl(paths: &[PathBuf]) -> Vec<BlockingProcess> {
         if paths.is_empty() {
             return Vec::new();
@@ -401,18 +491,18 @@ mod win32_impl {
         unsafe {
             let mut session: u32 = 0;
             let mut session_key = [0u16; (CCH_RM_SESSION_KEY + 1) as usize];
-            if RmStartSession(&mut session, 0, PWSTR(session_key.as_mut_ptr())) != 0 {
+            if RmStartSession(&mut session, 0, PWSTR(session_key.as_mut_ptr())) != ERROR_SUCCESS {
                 return Vec::new();
             }
             let wide_paths: Vec<Vec<u16>> = paths.iter().map(wide).collect();
             let ptrs: Vec<PCWSTR> = wide_paths.iter().map(|v| PCWSTR(v.as_ptr())).collect();
             let mut result = Vec::new();
-            if RmRegisterResources(session, Some(&ptrs), None, None) == 0 {
+            if RmRegisterResources(session, Some(&ptrs), None, None) == ERROR_SUCCESS {
                 let mut needed: u32 = 0;
                 let mut count: u32 = 0;
                 let mut reboot_reasons: u32 = 0;
                 let status = RmGetList(session, &mut needed, &mut count, None, &mut reboot_reasons);
-                if status == ERROR_MORE_DATA.0 && needed > 0 {
+                if status == ERROR_MORE_DATA && needed > 0 {
                     let mut infos = vec![RM_PROCESS_INFO::default(); needed as usize];
                     count = needed;
                     if RmGetList(
@@ -421,7 +511,7 @@ mod win32_impl {
                         &mut count,
                         Some(infos.as_mut_ptr()),
                         &mut reboot_reasons,
-                    ) == 0
+                    ) == ERROR_SUCCESS
                     {
                         for info in &infos[..count as usize] {
                             let end = info
@@ -473,5 +563,25 @@ mod win32_impl {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_uninstall_commands_using_positional_subcommand() {
+        let updater = PathBuf::from(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio\updater.exe");
+        let root = PathBuf::from(r"C:\Users\Alice\AppData\Local\Programs\Cherry Studio");
+
+        assert_eq!(
+            format_uninstall_command(&updater, &root, false),
+            r#""C:\Users\Alice\AppData\Local\Programs\Cherry Studio\updater.exe" uninstall --install-dir "C:\Users\Alice\AppData\Local\Programs\Cherry Studio""#
+        );
+        assert_eq!(
+            format_uninstall_command(&updater, &root, true),
+            r#""C:\Users\Alice\AppData\Local\Programs\Cherry Studio\updater.exe" uninstall --silent --install-dir "C:\Users\Alice\AppData\Local\Programs\Cherry Studio""#
+        );
     }
 }

@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
@@ -11,13 +11,18 @@ use installer_core::switch::gc_stale_versions;
 use installer_core::{ENV_INSTALL_DIR, ENV_LAUNCHER_EXE, LAUNCHER_EXE_NAME};
 
 const EARLY_CRASH_WINDOW: Duration = Duration::from_secs(10);
+const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 fn resolve_install_root() -> Option<PathBuf> {
     let exe = env::current_exe().ok()?;
     exe.parent().map(PathBuf::from)
 }
 
-fn spawn_version(install_root: &PathBuf, version: &str, args: &[String]) -> std::io::Result<std::process::Child> {
+fn spawn_version(
+    install_root: &Path,
+    version: &str,
+    args: &[String],
+) -> std::io::Result<std::process::Child> {
     let target_exe = installed_version_dir(install_root, version).join(LAUNCHER_EXE_NAME);
     let launcher_exe = install_root.join(LAUNCHER_EXE_NAME);
     let mut cmd = Command::new(&target_exe);
@@ -27,12 +32,20 @@ fn spawn_version(install_root: &PathBuf, version: &str, args: &[String]) -> std:
     cmd.spawn()
 }
 
+/// Record a failed launch attempt into `state.json` for BOTH `KeepCurrent` and `RolledBack`
+/// decisions so consecutive spawn failures persist across restarts and trigger rollback.
+fn record_and_persist_crash(install_root: &Path, state: &mut InstallState) -> CrashDecision {
+    let decision = state.record_early_crash();
+    let _ = state.save_atomic(install_root);
+    decision
+}
+
 fn main() -> ExitCode {
     let Some(install_root) = resolve_install_root() else {
         return ExitCode::from(1);
     };
 
-    // Clean up version directories older than active/previous asynchronously on normal launch.
+    // Clean up version directories older than active/previous on normal launch.
     gc_stale_versions(&install_root);
 
     let mut state = match InstallState::load(&install_root) {
@@ -48,8 +61,9 @@ fn main() -> ExitCode {
         let mut child = match spawn_version(&install_root, &active_version, &forwarded_args) {
             Ok(c) => c,
             Err(_) => {
-                if let CrashDecision::RolledBack { .. } = state.record_early_crash() {
-                    let _ = state.save_atomic(&install_root);
+                if let CrashDecision::RolledBack { .. } =
+                    record_and_persist_crash(&install_root, &mut state)
+                {
                     continue;
                 }
                 return ExitCode::from(3);
@@ -62,27 +76,70 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
 
-        // Supervision path for a freshly activated version: watch the startup window and
-        // automatically roll back to `previous_version` after repeated early crashes.
-        match child.wait() {
-            Ok(status) if status.success() => return ExitCode::SUCCESS,
-            Ok(_) if started.elapsed() >= EARLY_CRASH_WINDOW => return ExitCode::SUCCESS,
-            Ok(_) | Err(_) => {
-                // Reload state in case Electron already confirmed `WhenReady`.
-                if let Ok(latest) = InstallState::load(&install_root) {
-                    state = latest;
-                }
-                match state.record_early_crash() {
-                    CrashDecision::RolledBack { .. } => {
-                        let _ = state.save_atomic(&install_root);
-                        continue;
+        // Bounded supervision for a freshly activated version: watch only up to `EARLY_CRASH_WINDOW`
+        // (or until Electron confirms boot in `state.json`), then release the stub promptly.
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success() || started.elapsed() >= EARLY_CRASH_WINDOW {
+                        return ExitCode::SUCCESS;
                     }
-                    CrashDecision::KeepCurrent { .. } => {
-                        let _ = state.save_atomic(&install_root);
-                        return ExitCode::from(4);
+                    // Reload state in case Electron already confirmed boot before exiting.
+                    if let Ok(latest) = InstallState::load(&install_root) {
+                        state = latest;
+                    }
+                    match record_and_persist_crash(&install_root, &mut state) {
+                        CrashDecision::RolledBack { .. } => break,
+                        CrashDecision::KeepCurrent { .. } => return ExitCode::from(4),
                     }
                 }
+                Ok(None) => {
+                    if started.elapsed() >= EARLY_CRASH_WINDOW {
+                        return ExitCode::SUCCESS;
+                    }
+                    if let Ok(latest) = InstallState::load(&install_root)
+                        && !latest.pending_verification
+                    {
+                        return ExitCode::SUCCESS;
+                    }
+                    std::thread::sleep(SUPERVISION_POLL_INTERVAL);
+                }
+                Err(_) => return ExitCode::SUCCESS,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+    use installer_core::state::InstallScope;
+
+    #[test]
+    fn persists_first_spawn_failure_so_second_failure_rolls_back() {
+        let dir = tempdir().unwrap();
+        let mut state = InstallState::new_initial("2.3.0", "latest", "x64", InstallScope::PerUser);
+        state.activate_version("2.3.1");
+        state.save_atomic(dir.path()).unwrap();
+
+        let first = record_and_persist_crash(dir.path(), &mut state);
+        assert_eq!(first, CrashDecision::KeepCurrent { boot_failures: 1 });
+
+        let mut reloaded = InstallState::load(dir.path()).unwrap();
+        assert_eq!(reloaded.boot_failures, 1);
+
+        let second = record_and_persist_crash(dir.path(), &mut reloaded);
+        assert_eq!(
+            second,
+            CrashDecision::RolledBack {
+                from: "2.3.1".to_string(),
+                to: "2.3.0".to_string(),
+            }
+        );
+        let final_state = InstallState::load(dir.path()).unwrap();
+        assert_eq!(final_state.active_version, "2.3.0");
+        assert!(!final_state.pending_verification);
     }
 }

@@ -6,7 +6,7 @@ members = [
   "crates/cherry-launcher",
   "crates/cherry-updater",
   "crates/cherry-setup",
-  "crates/cherry-packager",
+  "crates/cherry-packager"
 ]
 
 [workspace.package]
