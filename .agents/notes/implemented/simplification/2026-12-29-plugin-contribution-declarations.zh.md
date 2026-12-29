@@ -25,6 +25,8 @@ GitHub 插件新增一个评审页面，构建时要把页面打进包里，服�
 
 ## 所有权与边界
 
+[单入口提案](../../proposed/simplification/2026-12-30-official-plugin-page-entry.md)只重新评估页面到文件的映射。仍需显式声明展示位置并通过激活检查。
+
 [宿主扩展协议](../architecture/2026-12-28-plugin-host-extensions.md)继续负责展示位置、图标和用户偏好。[窗口生命周期](../architecture/2026-12-16-plugin-ownership-and-lifecycle.md)仍负责原子发布和释放。[内置工具目录决策](../architecture/2026-12-24-agent-builtin-plugin-tool-catalog.md)保留设置的同步读取方式，只覆盖用户可选项。
 
 [托管 MCP](../architecture/2026-12-29-official-plugin-hosted-mcp.md)遵循同一原则。插件注册一次服务，用户按智能体挂载，工具列表由 `tools/list` 提供。安装清单和内置工具目录都无需维护这份列表。
