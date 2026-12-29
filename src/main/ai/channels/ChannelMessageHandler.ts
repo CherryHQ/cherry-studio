@@ -777,6 +777,10 @@ export class ChannelMessageHandler {
     if (!channelRow) {
       throw new Error(`Channel not found: ${channelId}`)
     }
+    // A queued message or command from a replaced adapter must not overwrite the current binding.
+    if (channelRow.agentId !== agentId) {
+      throw new Error(`Channel agent changed: ${channelId}`)
+    }
     const sessionId = randomUUID()
     application.get('DbService').withWriteTx((tx) => {
       agentSessionService.createTx(tx, sessionId, {

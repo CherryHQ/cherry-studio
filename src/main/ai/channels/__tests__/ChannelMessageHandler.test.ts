@@ -640,6 +640,7 @@ describe('ChannelMessageHandler', () => {
     const adapter = createMockAdapter()
     vi.mocked(channelService.getChannel).mockReturnValueOnce({
       id: 'channel-1',
+      agentId: 'agent-1',
       sessionId: null,
       permissionMode: null,
       workspace: { type: 'user', workspaceId: 'workspace-bound' }
@@ -855,6 +856,38 @@ describe('ChannelMessageHandler', () => {
     const target = mockStartAgentSessionRun.mock.calls[0][0].sessionId
     expect(target).not.toBe(original)
     expect(target).toBe(persistedChannelSessions.bindings.get('channel-1:chat-1'))
+  })
+
+  it('keeps the new agent binding when a queued message from the previous agent is admitted', async () => {
+    vi.mocked(agentSessionService.create).mockReset()
+    mockStartAgentSessionRun.mockReset()
+    const previous = createMockAdapter()
+    const current = createMockAdapter({ agentId: 'agent-2' })
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    const channel = channelService.getChannel('channel-1')!
+    const queued = channelMessageHandler.handleIncoming(previous, { ...chat, text: 'Queued for the previous agent' })
+
+    try {
+      vi.mocked(channelService.getChannel).mockReturnValue({ ...channel, agentId: 'agent-2' })
+      await channelMessageHandler.handleCommand(current, { ...chat, command: 'new' })
+      const binding = persistedChannelSessions.bindings.get('channel-1:chat-1')
+      expect(binding).toBeDefined()
+      expect(persistedChannelSessions.sessions.get(binding!)?.agentId).toBe('agent-2')
+
+      simulateStream([{ type: 'text-delta', delta: 'Stale reply' }])
+      await vi.advanceTimersByTimeAsync(1000)
+      await queued
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      await channelMessageHandler.handleCommand(previous, { ...chat, command: 'new' })
+
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      expect(agentSessionService.createTx).toHaveBeenCalledTimes(1)
+      expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
+    } finally {
+      mockStartAgentSessionRun.mockReset()
+      vi.mocked(channelService.getChannel).mockReturnValue(channel)
+      channelMessageHandler.clearSessionTracker('agent-2')
+    }
   })
 
   it('clearSessionTracker causes fresh session resolution', async () => {
