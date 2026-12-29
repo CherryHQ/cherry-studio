@@ -798,7 +798,19 @@ function resolveRouteModelRefs(
     const pinToPrimary = (ref: RuntimeModelRef) => (ref.providerId === primaryProvider.id ? ref : primary)
     return { primary, opus: primary, sonnet: pinToPrimary(sonnet), haiku: pinToPrimary(haiku) }
   }
-  return { primary, opus: primary, sonnet, haiku }
+  // Gateway primaries cannot route external-CLI tiers (HTTP 400), so those
+  // refs pin to the primary here — the single place effective refs are built —
+  // rather than only when deriving wire model ids. Refusal attribution built
+  // from these refs then credits the model that actually executes, not the
+  // pinned-away subscription tier.
+  const pinExternalCliToPrimary = (ref: RuntimeModelRef) =>
+    ref.provider && isExternalCliProvider(ref.provider) ? primary : ref
+  return {
+    primary,
+    opus: primary,
+    sonnet: pinExternalCliToPrimary(sonnet),
+    haiku: pinExternalCliToPrimary(haiku)
+  }
 }
 
 /**
@@ -850,7 +862,15 @@ function deriveRouteFacts(
     }
   }
 
-  const gatewayRefs = [primaryRef, opusRef, sonnetRef, haikuRef]
+  // The internal gateway rejects external-CLI subscription models (HTTP 400), so a
+  // subscription tier that is routable against the agent default but not against
+  // this session's effective (gateway) primary pins to the primary instead of
+  // breaking the session — mirroring the off-provider pin on the external branch.
+  const pinExternalCliToPrimary = (ref: RuntimeModelRef) =>
+    ref.provider && isExternalCliProvider(ref.provider) ? primaryRef : ref
+  const gatewaySonnetRef = pinExternalCliToPrimary(sonnetRef)
+  const gatewayHaikuRef = pinExternalCliToPrimary(haikuRef)
+  const gatewayRefs = [primaryRef, opusRef, gatewaySonnetRef, gatewayHaikuRef]
   const slotModelId = (ref: RuntimeModelRef) =>
     toGatewayModelId(ref, isFirstPartyAnthropicSlot(ref, primaryRef, primaryBaseUrl))
   return {
@@ -862,8 +882,8 @@ function deriveRouteFacts(
     modelIds: {
       primary: slotModelId(primaryRef),
       opus: slotModelId(opusRef),
-      sonnet: slotModelId(sonnetRef),
-      haiku: slotModelId(haikuRef)
+      sonnet: slotModelId(gatewaySonnetRef),
+      haiku: slotModelId(gatewayHaikuRef)
     },
     usageModels: []
   }

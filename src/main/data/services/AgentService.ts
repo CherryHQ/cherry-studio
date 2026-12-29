@@ -12,6 +12,7 @@ import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
@@ -57,7 +58,7 @@ import type { DataApiDataChangeEffect, ListOptions } from '@shared/data/api/type
 import type { AgentType } from '@shared/data/types/agent'
 import { supportsHistoryImport } from '@shared/data/types/conversationImport'
 import type { FileEntryId } from '@shared/data/types/file'
-import type { UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
@@ -309,6 +310,60 @@ function sameIds(current: readonly string[], expected: readonly string[]): boole
   return current.length === expected.length && current.every((id) => expected.includes(id))
 }
 
+/**
+ * Tiers the primary's credential route cannot honor resolve to `null` (follow primary): a gateway
+ * primary rejects external-CLI subscription tiers, and a subscription primary pins off-provider
+ * tiers to itself. Unknown providers stay untouched.
+ */
+function routableTiersTx(
+  tx: DbOrTx,
+  type: string,
+  modelId: string | null | undefined,
+  planModelId: string | null | undefined,
+  smallModelId: string | null | undefined
+): { planModel: string | null; smallModel: string | null } {
+  const tiers = {
+    planModel: planModelId ?? null,
+    smallModel: smallModelId ?? null
+  }
+  if ((type !== 'claude-code' && type !== 'cherry-claw') || !modelId || !isUniqueModelId(modelId)) return tiers
+  // Empty tiers follow the primary on every route — no provider lookup needed.
+  if (!tiers.planModel && !tiers.smallModel) return tiers
+  const primaryProviderId = parseUniqueModelId(modelId).providerId
+  const tierProviderId = (tier: string | null): string | null =>
+    tier && isUniqueModelId(tier) ? parseUniqueModelId(tier).providerId : null
+  const providerIds = [primaryProviderId, tierProviderId(tiers.planModel), tierProviderId(tiers.smallModel)].filter(
+    (id): id is string => id !== null
+  )
+  const rows = tx
+    .select({ providerId: userProviderTable.providerId, presetProviderId: userProviderTable.presetProviderId })
+    .from(userProviderTable)
+    .where(inArray(userProviderTable.providerId, [...new Set(providerIds)]))
+    .all()
+  const byId = new Map(rows.map((row) => [row.providerId, row]))
+  const isExternalCli = (providerId: string): boolean | undefined => {
+    const row = byId.get(providerId)
+    if (!row) return undefined
+    const metadata = getDataService('ProviderRegistryService').getProviderDisplayMetadata(
+      row.providerId,
+      row.presetProviderId
+    )
+    return metadata.authMethods?.includes('external-cli') ?? false
+  }
+  const primaryExternal = isExternalCli(primaryProviderId)
+  if (primaryExternal === undefined) return tiers
+  const compatible = (tier: string | null): boolean => {
+    const providerId = tierProviderId(tier)
+    if (!providerId) return true
+    const tierExternal = isExternalCli(providerId)
+    if (tierExternal === undefined) return true
+    return primaryExternal ? providerId === primaryProviderId : !tierExternal
+  }
+  if (!compatible(tiers.planModel)) tiers.planModel = null
+  if (!compatible(tiers.smallModel)) tiers.smallModel = null
+  return tiers
+}
+
 export class AgentService {
   private readonly _onAgentUpdated = new Emitter<AgentUpdatedEvent>()
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
@@ -445,6 +500,9 @@ export class AgentService {
         application.get('DbService').withWriteTx((tx) => {
           getDataService('AgentGlobalSkillService').assertSkillsExistTx(tx, skillIds, 'create agent')
           this.assertKnowledgeBasesExistTx(tx, knowledgeBaseIds)
+          const routable = routableTiersTx(tx, req.type, insertData.model, insertData.planModel, insertData.smallModel)
+          insertData.planModel = routable.planModel
+          insertData.smallModel = routable.smallModel
           const result = this.createAgentTx(tx, id, insertData, 'first')
           if (!result) return null
           const localRuntime = req.localRuntime && agentProviderService.setBindingTx(tx, id, req.localRuntime)
@@ -1021,6 +1079,89 @@ export class AgentService {
             const value = updates[field as keyof typeof updates]
             if (value === undefined) continue
             ;(updateData as Record<string, unknown>)[field] = value
+          }
+
+          // Shared write boundary: every caller (edit dialog, config tool, composer
+          // agent-default switch) lands here, so a primary crossing credential routes
+          // drops tiers the new primary cannot route instead of persisting them.
+          // Scope normalization to the fields this PATCH actually steers: a primary
+          // change re-checks both tiers, an explicit tier edit only that tier. An
+          // unrelated PATCH (name, instructions, ...) must leave stored tiers alone —
+          // historical tiers incompatible with the agent default can still be the
+          // working pins of a session carrying its own model override on another
+          // route, and the runtime pins per effective primary. Skipping also keeps
+          // provider-registry lookups off the unrelated-update path.
+          // A primary change likewise must not erase a tier another session is
+          // still using: that session's effective model after this PATCH differs
+          // from the new agent primary, and the tier is routable against it, so the
+          // runtime resolves that session's aliases from the stored tier. Clearing
+          // it would silently repoint the other conversation at its own primary.
+          // That preservation applies only to an *omitted* tier: the composer
+          // switch mentions no tier, and the edit dialog / config tool encode
+          // their derived auto-clear (primary crossing credential routes) as an
+          // omitted tier too, leaving the clear-or-preserve decision to this
+          // routability check. An explicit `null` is a deliberate clear — even
+          // when batched into the same PATCH as a primary change, compatible or
+          // not — and always lands. A newly chosen tier likewise stays intent.
+          const modelChangedForTiers = updates.model !== undefined && updates.model !== current.model
+          const tierScope = {
+            planModel: modelChangedForTiers || updates.planModel !== undefined,
+            smallModel: modelChangedForTiers || updates.smallModel !== undefined
+          }
+          if (tierScope.planModel || tierScope.smallModel) {
+            const routable = routableTiersTx(
+              tx,
+              current.type,
+              updates.model !== undefined ? updates.model : current.model,
+              updates.planModel !== undefined ? updates.planModel : current.planModel,
+              updates.smallModel !== undefined ? updates.smallModel : current.smallModel
+            )
+            let otherSessionModels: string[] | null = null
+            const preservedForOtherSession = (field: 'planModel' | 'smallModel'): boolean => {
+              // Only an omitted tier can be preserved: a chosen pin and an
+              // explicit `null` (deliberate clear) are both caller intent.
+              if (!modelChangedForTiers || updates[field] !== undefined) return false
+              const tier = current[field]
+              if (!tier) return false
+              if (otherSessionModels === null) {
+                const newModel = updates.model ?? current.model
+                const sessions = tx
+                  .select({ id: agentSessionTable.id, model: agentSessionTable.model })
+                  .from(agentSessionTable)
+                  .where(and(eq(agentSessionTable.agentId, id), isNull(agentSessionTable.deletedAt)))
+                  .all()
+                otherSessionModels = [
+                  ...new Set(
+                    sessions
+                      .map((session) =>
+                        session.id === updates.modelSessionId ? updates.model : (session.model ?? newModel)
+                      )
+                      .filter((model): model is string => !!model && model !== newModel && isUniqueModelId(model))
+                  )
+                ]
+              }
+              return otherSessionModels.some(
+                (sessionModel) => routableTiersTx(tx, current.type, sessionModel, tier, tier)[field] !== null
+              )
+            }
+            if (tierScope.planModel && preservedForOtherSession('planModel')) {
+              // Restore the stored tier over a derived auto-clear (or leave the
+              // model-only PATCH's untouched tier untouched).
+              updateData.planModel = current.planModel
+            } else if (
+              tierScope.planModel &&
+              routable.planModel !== (updates.planModel !== undefined ? updates.planModel : current.planModel)
+            ) {
+              updateData.planModel = routable.planModel
+            }
+            if (tierScope.smallModel && preservedForOtherSession('smallModel')) {
+              updateData.smallModel = current.smallModel
+            } else if (
+              tierScope.smallModel &&
+              routable.smallModel !== (updates.smallModel !== undefined ? updates.smallModel : current.smallModel)
+            ) {
+              updateData.smallModel = routable.smallModel
+            }
           }
 
           const configurationPatch = updates.configuration

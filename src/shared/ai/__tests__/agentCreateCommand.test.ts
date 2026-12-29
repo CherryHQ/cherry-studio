@@ -46,8 +46,6 @@ describe('buildCreateAgentCommand', () => {
       type: 'claude-code',
       name: 'Researcher',
       model: 'provider::model',
-      planModel: 'provider::model',
-      smallModel: 'provider::model',
       description: 'Investigates a topic',
       instructions: 'Use cited sources',
       knowledgeBaseIds: ['kb-1'],

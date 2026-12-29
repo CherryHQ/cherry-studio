@@ -170,6 +170,93 @@ describe('AgentService', () => {
       .onConflictDoNothing()
   }
 
+  // Subscription (external-CLI `claude-code` registry preset) and gateway providers for tier routing.
+  const SUBSCRIPTION_MODEL_ID = 'claude-code::claude-sonnet-4-5'
+  const SUBSCRIPTION_MODEL_2_ID = 'claude-code::claude-opus-4-5'
+  const SUBSCRIPTION_TIER_ID = 'claude-code::claude-haiku-4-5'
+  const GATEWAY_MODEL_ID = 'openai::gpt-5'
+  const GATEWAY_MODEL_2_ID = 'openai::gpt-5-mini'
+  const GATEWAY_MODEL_3_ID = 'openai::gpt-5-nano'
+
+  async function seedTierModels() {
+    await dbh.db
+      .insert(userProviderTable)
+      .values([
+        {
+          providerId: 'claude-code',
+          presetProviderId: 'claude-code',
+          name: 'Claude Code',
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          providerId: 'openai',
+          presetProviderId: 'openai',
+          name: 'OpenAI',
+          orderKey: generateOrderKeyBetween(null, null)
+        }
+      ])
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        {
+          id: SUBSCRIPTION_MODEL_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: SUBSCRIPTION_MODEL_2_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-opus-4-5',
+          name: 'Claude Opus 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: SUBSCRIPTION_TIER_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-haiku-4-5',
+          name: 'Claude Haiku 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT-5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_2_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5-mini',
+          name: 'GPT-5 mini',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_3_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5-nano',
+          name: 'GPT-5 nano',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        }
+      ])
+      .onConflictDoNothing()
+  }
+
   async function insertMcpServer(id: string, name?: string): Promise<void> {
     await dbh.db
       .insert(mcpServerTable)
@@ -411,6 +498,296 @@ describe('AgentService', () => {
       const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, created.id))
       expect(row.planModel).toBeNull()
       expect(row.smallModel).toBeNull()
+    })
+
+    // The composer agent-default switch PATCHes only model/modelSessionId; the service is
+    // the shared boundary that must drop tiers the new primary cannot route.
+    it('clears subscription tiers when a model-only update switches to a gateway primary', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: SUBSCRIPTION_TIER_ID
+      })
+
+      const updated = agentService.updateAgent(agent.id, { model: TEST_MODEL_ID })
+
+      expect(updated).toMatchObject({ model: TEST_MODEL_ID, planModel: undefined, smallModel: undefined })
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('clears off-provider gateway tiers when a model-only update switches to a subscription primary', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: TEST_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: TEST_MODEL_ID
+      })
+
+      const updated = agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_ID })
+
+      // Same-provider subscription tier stays; the gateway tier cannot be pinned by it.
+      expect(updated).toMatchObject({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: undefined
+      })
+    })
+
+    it('keeps gateway tiers across a gateway-to-gateway primary switch', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({ model: TEST_MODEL_ID, planModel: TEST_MODEL_ID, smallModel: GATEWAY_MODEL_ID })
+
+      const updated = agentService.updateAgent(agent.id, { model: GATEWAY_MODEL_ID })
+
+      expect(updated).toMatchObject({ model: GATEWAY_MODEL_ID, planModel: TEST_MODEL_ID, smallModel: GATEWAY_MODEL_ID })
+    })
+
+    // Historical tiers can be incompatible with the agent default yet be the
+    // working pins of a session carrying its own model override on another
+    // route. An unrelated PATCH must not normalize (erase) them; only a
+    // primary change or an explicit tier edit re-checks routability.
+    it('preserves historical tiers on an unrelated PATCH', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: TEST_MODEL_ID
+      })
+
+      agentService.updateAgent(agent.id, { name: 'Renamed' })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.name).toBe('Renamed')
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(TEST_MODEL_ID)
+    })
+
+    // The composer agent-default switch PATCHes only model/modelSessionId and
+    // can stay within one credential route (subscription → subscription). That
+    // must not erase gateway tiers still serving another conversation whose
+    // session override is a gateway model: its aliases resolve from the tiers.
+    it('preserves tiers another session still uses when the agent-default switch stays within the subscription provider', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      const gatewaySession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const subscriptionSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_2_ID, modelSessionId: subscriptionSession.id })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(SUBSCRIPTION_MODEL_2_ID)
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
+      expect(agentSessionService.getById(gatewaySession.id).model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(subscriptionSession.id).model).toBe(SUBSCRIPTION_MODEL_2_ID)
+    })
+
+    it('still clears tiers no other session can route on a same-provider subscription switch', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      // The only other session override is the old subscription model itself:
+      // a gateway tier is pinned to that primary at runtime, never resolved
+      // from the stored tier, so the switch still clears it.
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const originSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Origin conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_2_ID, modelSessionId: originSession.id })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    // The edit dialog and the config tool encode their derived auto-clear as an
+    // *omitted* tier in the same PATCH as the primary change (an explicit
+    // `null` is reserved for a deliberate clear). That is the primary change
+    // dropping the tier, not a standalone clear, so a tier another session
+    // still routes must survive it too.
+    it('preserves tiers another session still uses when the PATCH bundles the primary change with omitted tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: SUBSCRIPTION_MODEL_2_ID
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(SUBSCRIPTION_MODEL_2_ID)
+      expect(row.planModel).toBe(GATEWAY_MODEL_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
+    })
+
+    // An explicit `null` is a deliberate clear, so it lands even when bundled
+    // with a primary change the new primary cannot route the tier under and
+    // another conversation could still route the stored tier.
+    it('honours a deliberate clear bundled with an incompatible primary change even when another session routes the tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: SUBSCRIPTION_MODEL_2_ID,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(SUBSCRIPTION_MODEL_2_ID)
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('still honours a bundled explicit null clear when no other session can route the tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Subscription conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+      const originSession = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Origin conversation',
+        model: SUBSCRIPTION_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: SUBSCRIPTION_MODEL_2_ID,
+        modelSessionId: originSession.id,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('still clears tiers on a standalone explicit clear even when another session routes them', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: TEST_MODEL_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { planModel: null, smallModel: null })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    // An explicit `null` is a deliberate clear batched into the same PATCH as
+    // a compatible (gateway → gateway) primary change — it must survive even
+    // when another conversation could still route the stored tier.
+    it('honours a deliberate clear bundled with a compatible primary change even when another session routes the tiers', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: TEST_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+      agentSessionService.create({
+        agentId: agent.id,
+        name: 'Gateway conversation',
+        model: GATEWAY_MODEL_2_ID,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, {
+        model: GATEWAY_MODEL_3_ID,
+        planModel: null,
+        smallModel: null
+      })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.model).toBe(GATEWAY_MODEL_3_ID)
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('re-checks only the explicitly edited tier, leaving the other historical tier alone', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: GATEWAY_MODEL_ID,
+        smallModel: GATEWAY_MODEL_ID
+      })
+
+      agentService.updateAgent(agent.id, { planModel: SUBSCRIPTION_TIER_ID })
+
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBe(SUBSCRIPTION_TIER_ID)
+      expect(row.smallModel).toBe(GATEWAY_MODEL_ID)
     })
 
     it('does not mislabel non-skill FK failures as stale selected skills', async () => {

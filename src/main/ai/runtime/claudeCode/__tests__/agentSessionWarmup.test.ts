@@ -1155,6 +1155,65 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
   })
 
+  it('pins subscription tiers to a gateway session override instead of routing them through the gateway', async () => {
+    mocks.getProviderByProviderId.mockImplementation((providerId: string) =>
+      providerId === 'subscription'
+        ? { id: 'subscription', authMethods: ['external-cli'] }
+        : {
+            id: providerId,
+            endpointConfigs: { 'anthropic-messages': { baseUrl: 'https://anthropic.example.com' } }
+          }
+    )
+    mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
+      id: modelId,
+      apiModelId: `${modelId}-api`
+    }))
+    // The agent default is the subscription provider, so its subscription
+    // Sonnet pin is routable as configured. This session overrides the
+    // primary with a gateway model: the gateway rejects external-CLI
+    // subscription models (HTTP 400), so the Sonnet alias must pin to the
+    // session primary while the gateway Haiku pin still applies.
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'subscription::sub-primary',
+      planModel: 'subscription::sub-plan',
+      smallModel: 'gateway-provider::gw-small'
+    })
+    mocks.getSessionById.mockReturnValue({
+      id: 'session-1',
+      agentId: 'agent-1',
+      model: 'gateway-provider::gw-primary',
+      workspace: { type: 'user', path: '/workspace/project' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(request?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'gateway-provider:gw-primary-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'gateway-provider:gw-primary-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gateway-provider:gw-small-api'
+    })
+    // Refusal attribution follows the pinned slot: the Sonnet alias executes
+    // as the gateway primary, so its slot credits that provider/model — not
+    // the pinned-away subscription tier.
+    expect(request?.refusalAttribution?.slots?.['gateway-provider:gw-primary-api']).toMatchObject({
+      providerId: 'gateway-provider'
+    })
+    expect(request?.refusalAttribution?.slots?.['subscription:sub-plan-api']).toBeUndefined()
+    const current = await deriveConnectionConfig('session-1')
+    expect(current.ok).toBe(true)
+    if (!request || !current.ok) throw new Error('expected request and current config')
+    expect(request.connectionConfig.rebuildSignature).toBe(current.config.rebuildSignature)
+
+    // Empty tiers follow the effective (session) primary.
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', model: 'subscription::sub-primary' })
+    const fallback = await buildClaudeCodeQueryRequestForAgentSession('session-1')
+    expect(fallback?.settings.env).toMatchObject({
+      ANTHROPIC_MODEL: 'gateway-provider:gw-primary-api',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'gateway-provider:gw-primary-api',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'gateway-provider:gw-primary-api'
+    })
+  })
+
   it('keeps configured aliases when a headless run supplies the agent default behind a session override (inv_2a46bb6139db6292)', async () => {
     mocks.getModelByKey.mockImplementation((_providerId: string, modelId: string) => ({
       id: modelId,
