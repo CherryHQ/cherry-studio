@@ -30,6 +30,12 @@ export type ModelCheckCredentialsErrorCode = 'api_key_required' | 'api_key_unava
 
 export class ModelCheckCredentialsError extends Error {
   readonly code: ModelCheckCredentialsErrorCode
+  /**
+   * Set by credential preparation when the refreshed credential list differs
+   * from the list previously rendered: prior check evidence was collected
+   * under a different credential set and is stale.
+   */
+  credentialSetChanged = false
 
   constructor(code: ModelCheckCredentialsErrorCode) {
     super(code)

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HealthStatus, type ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 
+import { clearModelHealthStatus } from '../modelHealthStatusCache'
 import { ModelListHealthProvider, useModelListHealthRun } from '../modelListHealthContext'
 
 let setIsChecking!: (isChecking: boolean) => void
@@ -13,8 +14,9 @@ const resetSingleModelResult = vi.fn()
 const startSingleModelCheck = vi.fn()
 const prepareCredentials = vi.fn()
 const updateApiKey = vi.fn()
-const emptyModels: never[] = []
 const emptyApiKeyEntries: never[] = []
+let mockSingleModels: unknown[] = []
+let mockCredentialDiscoveryVersion = 0
 let initialSingleModelResult: ModelWithStatus | null = null
 let latestRun!: ReturnType<typeof useModelListHealthRun>
 
@@ -24,8 +26,15 @@ vi.mock('../../hooks/providerSetting/useModelCheckCredentials', () => ({
     canSelectApiKey: true,
     requiresApiKey: true,
     credentialChangeVersion: 0,
+    credentialDiscoveryVersion: mockCredentialDiscoveryVersion,
     prepareCredentials
   })
+}))
+
+vi.mock('../modelHealthStatusCache', () => ({
+  writeModelHealthStatus: vi.fn(),
+  readModelHealthStatus: vi.fn(() => undefined),
+  clearModelHealthStatus: vi.fn()
 }))
 
 vi.mock('../useHealthCheck', () => ({
@@ -35,6 +44,7 @@ vi.mock('../useHealthCheck', () => ({
 
     return {
       isChecking,
+      completedModelStatuses: [],
       startHealthCheck
     }
   }
@@ -46,7 +56,7 @@ vi.mock('../../hooks/providerSetting/useProviderConnectionCheck', () => ({
     const [singleModelResult, setSingleModelResult] = useState(initialSingleModelResult)
     setIsSingleChecking = updateIsSingleModelChecking
     return {
-      models: emptyModels,
+      models: mockSingleModels,
       isSingleModelChecking,
       singleModelResult,
       resetSingleModelResult: () => {
@@ -76,6 +86,8 @@ describe('ModelList health run coordination', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     initialSingleModelResult = null
+    mockSingleModels = []
+    mockCredentialDiscoveryVersion = 0
     startSingleModelCheck.mockResolvedValue('failed')
     startHealthCheck.mockResolvedValue(true)
   })
@@ -168,6 +180,26 @@ describe('ModelList health run coordination', () => {
     expect(screen.getByTestId('single-result')).toHaveTextContent('failed')
     act(() => latestRun.openModelCheck())
     expect(screen.getByTestId('single-result')).toHaveTextContent('none')
+  })
+
+  it('drops volatile rows for every model when preparation discovers a new credential set', () => {
+    mockSingleModels = [{ id: 'openai::gpt-4o' }, { id: 'openai::gpt-4o-mini' }]
+    const createTree = () => (
+      <ModelListHealthProvider providerId="openai">
+        <HealthRunObserver />
+      </ModelListHealthProvider>
+    )
+    const { rerender } = render(createTree())
+
+    expect(clearModelHealthStatus).not.toHaveBeenCalled()
+
+    mockCredentialDiscoveryVersion = 1
+    rerender(createTree())
+
+    expect(vi.mocked(clearModelHealthStatus).mock.calls.map(([id]) => id)).toEqual([
+      'openai::gpt-4o',
+      'openai::gpt-4o-mini'
+    ])
   })
 
   it('prevents single-model and all-model runners from overlapping', async () => {
