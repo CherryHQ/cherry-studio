@@ -78,7 +78,11 @@ interface LocalRuntimeAdapter {
     config: LocalAgentRuntime,
     cwd: string
   ): ReturnType<AgentSessionRuntimeDriver['connect']>
-  fork?(input: RuntimeForkInput, config: LocalAgentConfiguration): Promise<RuntimeForkResult>
+  fork?(
+    input: RuntimeForkInput,
+    config: LocalAgentConfiguration,
+    context?: { readonly systemPrompt?: string; readonly additionalDirectories?: readonly string[] }
+  ): Promise<RuntimeForkResult>
   prewarm?(
     input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
     config: LocalAgentRuntime,
@@ -208,9 +212,14 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         providerId = null
       }
     }
+    let session: AgentSessionEntity | undefined
+    try {
+      session = agentSessionService.getById(input.sourceSessionId)
+    } catch {
+      session = undefined
+    }
     if (!providerId) {
-      const session = agentSessionService.getById(input.sourceSessionId)
-      if (!session.agentId) throw new AgentSessionForkError('unsupported_checkpoint')
+      if (!session?.agentId) throw new AgentSessionForkError('unsupported_checkpoint')
       const binding = agentProviderService.getProjection(session.agentId)
       if (!binding?.enabled) throw new AgentSessionForkError('unsupported_checkpoint')
       providerId = binding.providerId
@@ -223,7 +232,14 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     }
     const adapter = await localRuntimeAdapters[checkpoint.protocol]()
     if (!adapter.fork) throw new AgentSessionForkError('runtime_unsupported')
-    return adapter.fork(input, config)
+    const agent = session?.agentId ? agentService.getAgent(session.agentId) : undefined
+    const promptModelName =
+      config.sourceModelId ?? config.nativeModel ?? session?.model ?? agent?.modelName ?? undefined
+    const resolvedInstructions = agent?.instructions?.trim()
+      ? await replacePromptVariables(agent.instructions, promptModelName)
+      : undefined
+    const systemPrompt = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    return adapter.fork(input, config, systemPrompt ? { systemPrompt } : undefined)
   }
   async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
     const { retryWarmWorkspaceCleanup } = await import('./acp/acpDriver')

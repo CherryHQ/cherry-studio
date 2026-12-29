@@ -21,7 +21,9 @@ export const LocalAcpForkCheckpointSchema = z.strictObject({
   runtime: z.literal('local'),
   protocol: z.literal('acp'),
   sessionId: z.string().min(1),
-  presetId: z.string().min(1).optional()
+  presetId: z.string().min(1).optional(),
+  cursorId: z.string().min(1).optional(),
+  turnForkMeta: z.record(z.string(), z.unknown()).optional()
 })
 
 export const LocalForkCheckpointSchema = z.discriminatedUnion('protocol', [
@@ -54,5 +56,5 @@ export function localForkNativeThreadId(checkpoint: LocalForkCheckpoint): string
 
 export function isHeadOnlyLocalForkCheckpoint(value: unknown): boolean {
   const parsed = LocalForkCheckpointSchema.safeParse(value)
-  return parsed.success && parsed.data.protocol === 'acp'
+  return parsed.success && parsed.data.protocol === 'acp' && !parsed.data.cursorId && !parsed.data.turnForkMeta
 }

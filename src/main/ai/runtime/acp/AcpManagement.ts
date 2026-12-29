@@ -4,6 +4,7 @@ import {
   advertisesAcpSubscriptionUsage,
   connectAcpManagementStdio,
   type AcpAccountReader,
+  type AcpForkSessionOptions,
   type AcpManagementAgent,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
@@ -62,10 +63,15 @@ export class AcpManagement {
     return this.run(cwd, resolveAcpLaunch, (agent) => agent.logout())
   }
 
-  forkSession(cwd: string, sessionId: string, signal?: AbortSignal): Promise<{ sessionId: string }> {
+  forkSession(
+    cwd: string,
+    sessionId: string,
+    options?: AcpForkSessionOptions,
+    signal?: AbortSignal
+  ): Promise<{ sessionId: string }> {
     return this.run(cwd, resolveAcpLaunch, async (agent) => {
       if (!agent.forkSession) throw new AgentSessionForkError('runtime_unsupported')
-      const result = await agent.forkSession(cwd, sessionId, signal)
+      const result = await agent.forkSession(cwd, sessionId, options, signal)
       this.closeSession = result.closeSession
       return { sessionId: result.sessionId }
     })

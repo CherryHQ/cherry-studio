@@ -18,7 +18,7 @@ Status: proposed
 | 内置 `claude-code` | `sdk.forkSession` 支持按 `messageUuid` 截断 | 已支持原生 Fork 与原生编辑重发。 |
 | `local` / `claude` | 与内置 Claude 共用 JSONL 存储及 `sdk.forkSession` | `LocalClaudeConnection` 继承自 `ClaudeSdkConnection`（后者已构造 `ClaudeForkCheckpoint`），但 `LocalClaudeConnection.completedTurn()` 丢弃了 `event`（`forkAnchor`），且 `LocalRuntimeDriver` 未实现 `fork` / `isForkCheckpoint`。 |
 | `local` / `codex` | `codex app-server` 的 `thread/fork` 支持 `threadId`、包含式的 `lastTurnId`、`beforeTurnId`、`cwd` 以及 `excludeTurns: true`（0.145+） | `packages/agent-runtime-codex` 已定义 `ThreadForkParams` 并在 `/fork` 命令中调用 `thread/fork`，但 `CodexSession` 的 `finished` 事件未带出 `turnId`，`CodexSessionHost` 未发出 `forkAnchor`，`codexDriver` 也未实现 `fork`。 |
-| `local` / `acp`（如 `antigravity-acp`） | `@agentclientprotocol/sdk` v1 已定义 `methods.agent.session.fork`（`session/fork`）、`ForkSessionRequest` 与 `agentCapabilities.sessionCapabilities.fork`。实测本机 `agy acp` 1.6.5 广播了 `sessionCapabilities.fork: {}` 且真实实现了 `session/fork({ sessionId, cwd })`（仅末尾 head）。 | `packages/agent-runtime-acp` 未暴露 `session/fork`，`AcpConnection` 未发出 `forkAnchor`，`acpDriver` 未实现 `fork`。 |
+| `local` / `acp`（如 `antigravity-acp`、`kiro`、`opencode`、`kimi`、`trae`） | `@agentclientprotocol/sdk` v1 定义了 `session/fork`、`agentCapabilities.sessionCapabilities.fork`、按能力门控的 `additionalDirectories` / `systemPrompt` 以及不稳定版 Session Cursors（`cursor_update` → `cursorId`）。实测本机 13 个已安装的 ACP CLI 均广播了 `sessionCapabilities.fork`（含支持 `additionalDirectories` 的 `agy acp` 1.6.5 及广播 `fork._meta.kiro.messageId: true` 的 `kiro-cli acp --agent-engine v3`）。 | `packages/agent-runtime-acp` 未暴露 `session/fork`，`AcpConnection` 未发出 `forkAnchor`，`acpDriver` 未实现 `fork`。 |
 | `local` / `grok-build`（ACP） | 实测本机 `grok 2.0.9`：`grok agent stdio` 未广播 `sessionCapabilities.fork`，调用 `session/fork` 返回 `-32601 Method not found`。CLI 实测 `grok --resume <id> --fork-session` 无 prompt 时直接进入交互式 TUI，传 `--session-id` 直接报错（`"Grok's background service does not support --session-id with --fork-session yet"`），传空 `-p` 报错，传 `--memory-flush` 阻塞超时。 | 走重建兜底。当前无法通过 CLI 静默零回合克隆会话。 |
 | `local` / `cursor`（`@cursor/sdk@1.5.0`） | SDK 未暴露任何原生 fork API。 | 走重建兜底。Cursor SDK 与 Grok Build 是否合并明确不在本 Spec 范围内，另行决策。 |
 
@@ -35,8 +35,8 @@ Status: proposed
 1. **产品 Fork 编排器**（`AgentSessionForkOperations`、`AgentSessionForkService`、`historyActions.ts`）：
    - 负责事务性读取前缀、按上下文分组、解析分叉边界、复制/供给工作区、维护 Fork 资源日志，以及原子提交 SQLite。
    - 保持与具体 Harness 无关，只在原生 checkpoint 与 Fork 结果上引入一个协议无关的领域区分——**分叉边界范围（fork boundary scope）**：
-     - `turn-bounded`：运行时可按 checkpoint 指定的回合/消息标识精确截断历史（`pi-durable`、`claude-code`、`local/claude`、`local/codex`）。可安全用于任意历史消息、编辑重发，以及分叉期间源会话尾部并发追加。
-     - `head-only`：运行时只能克隆原生会话当前的实时末尾（标准 ACP `session/fork`）。**仅当**选中边界是该 `sourceContextId` 唯一的原生尾部且期间无并发新回合接入时才安全。
+     - `turn-bounded`：运行时可按 checkpoint 指定的回合/消息标识精确截断历史（`pi-durable`、`claude-code`、`local/claude`、`local/codex`，以及携带助手回复后 ACP `cursorId` 或 Kiro v3 `turnForkMeta` 的 `local/acp` checkpoint）。可安全用于任意历史消息、编辑重发，以及分叉期间源会话尾部并发追加。
+     - `head-only`：运行时只能克隆原生会话当前的实时末尾（不含 `cursorId` 或 `turnForkMeta` 的 `local/acp` checkpoint）。**仅当**选中边界是该 `sourceContextId` 唯一的原生尾部且期间无并发新回合接入时才安全。
 2. **本地运行时 Fork 路由器**（`LocalRuntimeDriver`）：
    - 拥有 `runtime: 'local'` checkpoint 校验权（`isForkCheckpoint(value, binding)`），并按 checkpoint 的 `protocol` 将 `fork(input)` 分发给对应的本地协议适配器（`claude`、`codex`、`acp`；`cursor` 抛出 `runtime_unsupported`）。
    - 通过 `sourceSessionId` / `localProviderId` 解析所属 Agent 的 `LocalAgentConfiguration`，确保 Fork 复用与对话完全一致的 CLI 可执行文件、凭据、overlay home 与环境变量。
@@ -44,7 +44,7 @@ Status: proposed
    - 在 `runtime: 'local'` 下按 `protocol` 区分发出不透明的 `RuntimeForkCheckpoint`：
      - **本地 Claude**：`{ runtime: 'local', protocol: 'claude', runtimeSessionId: string, messageUuid: uuid, configDir: string }`（`turn-bounded`）。
      - **Codex**：`{ runtime: 'local', protocol: 'codex', threadId: string, turnId: string }`（`turn-bounded`）。
-     - **ACP**：`{ runtime: 'local', protocol: 'acp', sessionId: string, presetId?: string }`（`head-only`）。
+     - **ACP**：`{ runtime: 'local', protocol: 'acp', sessionId: string, presetId?: string, cursorId?: string, turnForkMeta?: Record<string, unknown> }`（含 `cursorId` 或 `turnForkMeta` 时为 `turn-bounded`，否则为 `head-only`）。
    - 将原生协议调用（`sdk.forkSession`、`thread/fork`、`session/fork`）翻译为 `RuntimeForkResult`（`resumeToken`、重映射后的 `checkpoints`、`publish` 产物以及 `head-only` 时的 `strictContextTail` 标记）。
 
 ## Ownership and boundaries
@@ -58,7 +58,7 @@ LocalRuntimeDriver (type = 'local', checkpoint validation + protocol routing)
         |
         +---> localClaudeDriver -> forkClaudeSession (JSONL worker + file publish)
         +---> codexDriver       -> forkCodexThread   (app-server thread/fork + lastTurnId)
-        +---> acpDriver         -> AcpManagement.forkSession (ACP session/fork, head-only)
+        +---> acpDriver         -> tryForkLiveAcpSession / AcpManagement.forkSession (ACP session/fork + cursorId / Kiro messageId)
         +---> cursorDriver      -> unsupported (falls back to rebuild)
         |
         v
@@ -67,7 +67,8 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 - `AgentSessionMessageBackend` / `AgentSessionRuntimeService` 仍是已落定 `status === 'success'` 助手回复上 `forkAnchor` 的唯一持久化写入方（`LocalConnection.finish` 与 `LocalClaudeConnection.completedTurn` 在 `turn-complete` 中上报 `forkAnchor`）。
 - `packages/agent-runtime-codex` 负责在 `CodexSessionEvent['finished']` 中带出 `turnId`，并通过 `withManagementClient` 导出 `forkCodexThread`。
-- `packages/agent-runtime-acp` 负责在 `agentCapabilities.sessionCapabilities.fork != null` 时于 `AcpAgent` 暴露 `fork`（调用 `@agentclientprotocol/sdk` 的 `methods.agent.session.fork`）。
+- `packages/agent-runtime-acp` 负责解析原始 `initialize` 响应中的 `sessionCapabilities.fork`（含 `fork._meta.kiro.messageId`、`additionalDirectories` 与 `systemPrompt`）、在 `initialize` 请求中广播 `clientCapabilities.session.cursors: {}`、在 `TransformStream` 中监听并消费原始 `cursor_update` 帧（按回合记录可分叉的助手回复后游标）、在 `AcpManagementAgent` 与活跃的 `buildAcpRuntime` 连接上暴露按能力门控的 `agent.fork`，并静默丢弃分离出的子会话产生的瞬态更新。
+- `packages/agent-runtime-kiro-acp` 负责在广播 `forkCapabilities.kiroMessageId` 时从 `session_info_update._meta.kiro` 捕获 `user_message_id_assigned`，并通过 `readTurnForkMeta()` 暴露 `{ kiro: { messageId } }`。
 - `AgentSessionForkService` 负责校验标记了 `strictContextTail` 的源上下文在前缀快照之后没有新增任何消息，既在原生准备前做快速前置检查，也在 `commitTx` 写事务内做权威校验。
 
 ## Invariants
@@ -78,8 +79,8 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
    - `sourceSessionId` 上该 `sourceContextId` 当前没有正在进行的活跃回合，且
    - `commitTx` 在写事务内再次确认前缀读取之后没有新消息挂载到 `sourceContextId`。
    任一条件不满足时绝不发布分叉漂移的原生上下文，而是回退至重建路径（`history_changed` / `unsupported_checkpoint`）。
-3. **编辑重发对仅末尾类型的排除（`INV-LOCAL-FORK-03`）：** 原地编辑重发总是在严格早于被替换回合的前驱边界处分叉，因此 `head-only` checkpoint 不具备原生编辑重发资格，始终走既有的重建编辑路径；`turn-bounded` checkpoint（`local/claude`、`local/codex`）具备原生编辑重发资格。
-4. **重映射 checkpoint 数量一致（`INV-LOCAL-FORK-04`）：** 每个 `RuntimeForkResult` 返回的 `checkpoints.length` 必须等于 `input.checkpoints.length`，且每条重映射后的 checkpoint 均指向新的 `resumeToken`（`runtimeSessionId` / `threadId` / `sessionId`），保持现有 `AgentSessionForkOperations` 的 `history_corrupt` 契约。
+3. **编辑重发对仅末尾类型的排除（`INV-LOCAL-FORK-03`）：** 原地编辑重发总是在严格早于被替换回合的前驱边界处分叉，因此 `head-only` checkpoint（不含 `cursorId` 或 `turnForkMeta` 的 ACP）不具备原生编辑重发资格，始终走既有的重建编辑路径；`turn-bounded` checkpoint（`local/claude`、`local/codex` 以及携带 `cursorId` 或 `turnForkMeta` 的 `local/acp`）具备原生编辑重发资格。
+4. **重映射 checkpoint 数量一致（`INV-LOCAL-FORK-04`）：** 每个 `RuntimeForkResult` 返回的 `checkpoints.length` 必须等于 `input.checkpoints.length`，且每条重映射后的 checkpoint 均指向新的 `resumeToken`（`runtimeSessionId` / `threadId` / `sessionId`），保持现有 `AgentSessionForkOperations` 的 `history_corrupt` 契约。对于 ACP，重映射后的子会话 checkpoint 会剥离绑定在源会话作用域内的 `cursorId` 与 `turnForkMeta`，避免子会话后续误用失效的源会话游标或消息 ID。
 5. **跨工作区诚实传递（`INV-LOCAL-FORK-05`）：** 每个本地 Fork 适配器必须将 `input.targetCwd` 传给底层原生接口（`forkWorker`、`thread/fork`、`session/fork`）。若外部运行时拒绝跨目录分叉或返回空/相同的会话 ID，适配器抛出 `AgentSessionForkError('unsupported_checkpoint' | 'history_corrupt')`，干净回退至重建，绝不绑定损坏的原生会话。
 6. **无损分叉消除多余交接提示（`INV-LOCAL-FORK-06`）：** 原生本地 Fork 成功提交带有 `runtimeKind: 'local'`、`localProviderId` 与 `nativeThreadId: result.resumeToken` 的活跃 `agent_session_context` 后，`planSessionTransitionTx` 解析为 `reuse` 且 `previewSessionTransition` 返回 `{ kind: 'none' }`；子会话不展示同 Agent `ContextHandoffDivider`，首条消息也不注入参考历史。
 
@@ -89,8 +90,8 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 | --- | --- |
 | 本地 Claude 在任意已落定回复 Fork 或编辑重发 | `LocalClaudeConnection` 上报 `local/claude` checkpoint；`localClaudeDriver.fork` 复用 `forkClaudeSession` worker，将返回的 checkpoint 映射回 `runtime: 'local', protocol: 'claude'`，经 `AgentSessionForkOperations.publish` 发布 JSONL 并提交活跃上下文；提交前崩溃由既有 Fork 日志恢复清理。 |
 | Codex 在任意已落定回复 Fork 或编辑重发 | `CodexSessionHost` 上报含 `{ threadId, turnId }` 的 `local/codex` checkpoint；`codexDriver.fork` 调用 `thread/fork({ threadId, lastTurnId, cwd: targetCwd, excludeTurns })`（若源线程已归档则先 unarchive 重试），将分组内所有 checkpoint 的 `threadId` 重映射为新线程 ID 并提交活跃上下文。 |
-| 支持 `sessionCapabilities.fork` 的 ACP Agent（如 Antigravity）在会话末尾 Fork | 前置检查确认边界是 `sourceContextId` 的独占尾部且空闲；`acpDriver.fork` 通过 `AcpManagement.forkSession` 调用 `session/fork({ sessionId, cwd: targetCwd, mcpServers: [] })`，若支持则关闭管理句柄，重映射 checkpoint 为新 `sessionId`，并在 `commitTx` 内校验 `strictContextTail` 后提交。 |
-| ACP Agent 在中间历史消息 Fork 或编辑重发 | 尾部守卫检测到 `sourceContextId` 在边界之后仍有消息，直接跳过 `session/fork`，干净回退至重建。 |
+| 支持 `sessionCapabilities.fork` 的 ACP Agent（如 Antigravity、Kiro v3）执行 Fork | 若已有空闲的活跃 `AcpConnection` 持有该 `sessionId`，`acpDriver.fork` 优先通过 `tryForkLiveAcpSession` 复用其运行中的通道（免去冷启动，且对不支持 fork 的 Agent 直接短路无需拉起进程）；否则回退到 `AcpManagement.forkSession`。按能力门控转发 `additionalDirectories` 与 `systemPrompt`。`head-only` checkpoint 需满足独占尾部与空闲守卫（`strictContextTail: true`）；`turn-bounded` checkpoint（`cursorId` 或 Kiro v3 `turnForkMeta`）支持任意历史回合 Fork 与原生编辑重发（`strictContextTail: false`）。 |
+| 仅支持末尾的 ACP Agent 在中间历史消息 Fork 或编辑重发 | 尾部守卫检测到 `sourceContextId` 在边界之后仍有消息（且 `isHeadOnlyLocalForkCheckpoint` 返回 `true`），直接跳过 `session/fork`，干净回退至重建。 |
 | `session/fork` 执行期间源 ACP 会话并发启动新回合 | `commitTx` 检测到 `sourceContextId` 出现新消息（`strictContextTail` 失败），以 `AgentSessionForkError('history_changed')` 回退至重建（或干净失败，不提交漂移历史）。 |
 | 未声明 `sessionCapabilities.fork` 的 ACP Agent（如 Grok Build）或 Cursor SDK | 适配器抛出 `AgentSessionForkError('runtime_unsupported')`；`AgentSessionForkOperations` 干净回退至重建。 |
 | 外部 CLI 缺失、认证失效、rollout 丢失或 RPC 报错（`-32002`、`-32601`、`-32602`） | 适配器将协议/历史类错误映射为可回退重建的 `AgentSessionForkError` 原因（`runtime_unsupported`、`history_missing`、`unsupported_checkpoint`）；取消（`AbortSignal`）、工作区供给失败与源变更错误保留既有硬失败与清理语义。 |
@@ -100,7 +101,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 1. **Codex `thread/fork` 在分叉后的 rollout 中保留原有 `turnId`**，因此将祖先 checkpoint 重映射为 `{ threadId: newThreadId, turnId: old.turnId }` 后可支持子会话的二次历史分叉。*复审条件：* 若未来 Codex 版本在 `thread/fork` 时重新生成 `turnId`，则需在分叉后通过 `thread/turns/list` 按索引重映射 `turnId`（或清理非尾部祖先 checkpoint）。
 2. **`grok 2.0.9` 当前无法通过 CLI 静默零回合克隆会话**（已实测：`grok agent stdio` 对 `session/fork` 返回 `-32601`；CLI `--fork-session` 无 prompt 时启动交互式 TUI、拒绝与 `--session-id` 联用、拒绝空 `-p`）。*复审条件：* 一旦 `grok agent stdio` 在 ACP `initialize` 中广播 `sessionCapabilities.fork`，通用 ACP 原生 Fork 将自动生效，无需 Grok 专用代码。
-3. **标准 ACP `session/fork` 仅支持末尾分叉**，除非具体 Agent 广播了 cursor/turn 级分叉扩展。*复审条件：* 当 ACP Agent 提供稳定的 `cursorId`（`CursorForkCapabilities`）或预设专用回合元数据（如 Kiro `_meta.kiro.messageId`）时，可在 ACP checkpoint schema 中增加可选 `cursorId`/预设字段并将对应 checkpoint 升级为 `turn-bounded`。
+3. **未广播游标或预设元数据时，标准 ACP `session/fork` 仅支持末尾分叉：** 目前大多数 ACP CLI（如 Antigravity、OpenCode、Kimi、TRAE）尚未下发助手回复后 `cursor_update` 帧；Kiro v3 已广播 `fork._meta.kiro.messageId: true`。*复审条件：* 随着更多 ACP CLI 实现 Session Cursors（含 `capabilities.fork` 的 `cursor_update`），回合级 ACP Fork 与原生编辑重发将零额外代码自动生效；若未来 Kiro v3 明确保证跨分叉稳定保留 `userMessageId`，重映射后的子 checkpoint 可考虑保留 `turnForkMeta`。
 4. **本地 Claude CLI 与内置 Claude Code 共用同一 JSONL 项目目录布局。** *复审条件：* 若本地 Claude CLI 改变 `{configDir}/projects/{slug}/{sessionId}.jsonl` 布局，则 `local/claude` 需改为通过 SDK/CLI 执行分叉。
 
 ## Alternatives considered
@@ -116,7 +117,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 1. **运行时包原语（`packages/agent-runtime-codex`、`packages/agent-runtime-acp`）：**
    - 在 `packages/agent-runtime-codex/src/session.ts` 的 `CodexSessionEvent['finished']` 中带出 `turnId`，并在 `packages/agent-runtime-codex/src/launcher.ts` 中基于 `withManagementClient` 导出 `forkCodexThread`（调用 `thread/fork`，传 `lastTurnId`、`cwd`，`atLeast(145)` 时传 `excludeTurns: true`，并在源线程已归档时先 `thread/unarchive` 重试）。
-   - 在 `packages/agent-runtime-acp/src/client.ts` 中当 `capabilities?.sessionCapabilities?.fork != null` 时于 `AcpAgent` 暴露 `fork`（调用 `methods.agent.session.fork`），并通过 `@cherrystudio/agent-runtime-acp/v1` 导出 `ForkSessionRequest` / `ForkSessionResponse`。
+   - 在 `packages/agent-runtime-acp/src/client.ts`、`host.ts`、`runtime.ts` 中通过 `TransformStream` 检查原始 `initialize` 与 `cursor_update` 帧，在请求中广播 `clientCapabilities.session.cursors: {}`，暴露按能力门控的 `fork` 与 `forkCapabilities`（门控 `additionalDirectories`、`systemPrompt` 与 Kiro `_meta.kiro.messageId`）；并在 `packages/agent-runtime-kiro-acp/src/adapter.ts` 中接入 Kiro v3 `user_message_id_assigned` 捕获。
 2. **本地 Fork checkpoint 与驱动契约（`src/main/ai/runtime/localFork.ts`、`LocalRuntimeDriver.ts`、`AgentSessionForkOperations.ts`、`AgentSessionForkService.ts`）：**
    - 定义以 `protocol` 区分的 `LocalForkCheckpointSchema`（`claude`、`codex`、`acp`，`runtime: 'local'`），并在 `AgentSessionForkOperations` + `AgentSessionForkService` 中接入 `isHeadOnlyForkCheckpoint` 与 `strictContextTail` 校验。
    - 扩展 `LocalConnection.finish` 支持可选 `forkAnchor`，使 `CodexSessionHost` 与 `AcpConnection` 在成功回合完成时上报 checkpoint；更新 `LocalClaudeConnection.completedTurn` 上报 `local/claude` checkpoint。
@@ -124,7 +125,7 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 3. **各协议适配器：**
    - `localClaudeDriver.fork`：将 `local/claude` checkpoint 适配给 `forkClaudeSession`，并把返回结果映射回 `runtime: 'local', protocol: 'claude'`。
    - `codexDriver.fork`：解析源会话所属 Agent 的 Codex 启动配置，调用 `forkCodexThread`，重映射分组内 `threadId`，并将协议/缺失 rollout 错误映射为可回退重建的 `AgentSessionForkError`。
-   - `acpDriver.fork`：执行尾部与空闲守卫，调用 `AcpManagement.forkSession` 校验 `sessionCapabilities.fork` 并执行 `session/fork`，支持时关闭管理会话句柄，将不支持/会话缺失错误映射为可回退重建的 `AgentSessionForkError`。
+   - `acpDriver.fork`：同时支持 `head-only`（`strictContextTail: true`）与 `turn-bounded`（`cursorId` / `turnForkMeta`，`strictContextTail: false`）checkpoint；优先通过 `tryForkLiveAcpSession` 复用空闲的活跃 `AcpConnection`，不可用时回退至 `AcpManagement.forkSession`；按能力门控转发 `systemPrompt` 与 `additionalDirectories`；在重映射后的子 checkpoint 上剥离源会话作用域的 `cursorId`/`turnForkMeta`；并将不支持/会话缺失错误映射为可回退重建的 `AgentSessionForkError`。
 
 ## Compatibility and migration
 
@@ -137,12 +138,12 @@ AgentSessionForkService.commitTx (atomic DB publication + strictContextTail guar
 
 - AC1 — `LocalClaudeConnection` 在成功回合上报经校验的 `local/claude` checkpoint，`LocalRuntimeDriver` 通过 `forkClaudeSession` 原生分叉末尾及任意历史回合（含编辑重发），为子会话发布活跃 `local` 上下文且不展示同 Agent `ContextHandoffDivider`（verification: unit）
 - AC2 — `CodexSession` 在回合完成时带出 `turnId`，`CodexSessionHost` 持久化 `local/codex` checkpoint，`LocalRuntimeDriver` 通过 `thread/fork`（含 `lastTurnId`、`cwd`、`excludeTurns`）原生分叉末尾或任意历史回合（含编辑重发），重映射新线程 ID 且消除子会话同 Agent 交接预览（verification: unit）
-- AC3 — `@cherrystudio/agent-runtime-acp` 仅在 `agentCapabilities.sessionCapabilities.fork != null` 时暴露 `agent.fork`，`AcpConnection` 在成功回合持久化 `local/acp` checkpoint，`LocalRuntimeDriver` 在源 ACP 会话空闲且位于独占上下文尾部时通过 `session/fork` 原生分叉，提交活跃 `local` 上下文且消除子会话同 Agent `ContextHandoffDivider`（verification: unit）
-- AC4 — 对 ACP 会话的非末尾历史消息执行 Fork、对 ACP 回合执行编辑重发，或在 `session/fork` 进行期间源 ACP 上下文并发开始新回合时，绝不发布历史漂移的原生上下文，而是干净回退至重建路径（verification: unit）
+- AC3 — `@cherrystudio/agent-runtime-acp` 仅在 `agentCapabilities.sessionCapabilities.fork != null` 时暴露 `agent.fork` 并按能力门控转发 `additionalDirectories`/`systemPrompt`/`cursorId`/`_meta`，`AcpConnection` 在成功回合持久化 `local/acp` checkpoint（在 Agent 上报时捕获助手回复后 `cursorId` 与 Kiro v3 `turnForkMeta`）并将空闲活跃连接注册到 `tryForkLiveAcpSession` 快速复用通道，`LocalRuntimeDriver` 既能在独占头部原生分叉 `head-only` ACP 会话，也能在任意历史回合与编辑重发中原生态分叉 `turn-bounded` ACP 会话，且消除子会话同 Agent `ContextHandoffDivider`（verification: unit）
+- AC4 — 对 `head-only` ACP 会话的非末尾历史消息执行 Fork、对其回合执行编辑重发，或在 `session/fork` 进行期间源 `head-only` ACP 上下文并发开始新回合时，绝不发布历史漂移的原生上下文，而是干净回退至重建路径（verification: unit）
 - AC5 — 不支持原生 Fork 的本地 Harness（未声明 `sessionCapabilities.fork` 的 ACP Agent 如 Grok Build、Cursor SDK、无 checkpoint 的旧本地历史，或原生 RPC 报告历史缺失/损坏/不受支持）均干净回退至重建路径，且不破坏取消、源变更与工作区清理错误语义（verification: unit）
 
 ## Risks
 
 - **外部 ACP Agent 在跨 `cwd` 执行 `session/fork` 时的差异：** Fork 到新建 git worktree 或复制的系统工作区时，部分 ACP Agent 可能拒绝与源会话不同的 `cwd` 或忽略它。缓解：显式传入 `targetCwd`，将 `-32602`/`-32002` 拒绝映射为重建回退，并通过 Antigravity/fixture 测试验证。
 - **RPC 成功但 SQLite 提交失败产生的孤儿原生会话：** 与 Claude JSONL 文件暂存不同，`thread/fork` 和 `session/fork` 会在 SQLite `commitTx` 前修改外部 CLI 自己的存储。缓解：RPC 前先做尾部与空闲检查，ACP 管理句柄完成后立即调用 `session.close()`，且回滚时不向 SQLite 写入半提交上下文。
-- **Fork 期间拉起管理进程的延迟：** 拉起短生命周期的 `codex app-server` 或 `agy acp` 管理进程比本地文件克隆更慢。缓解：全链路透传 `AbortSignal` 取消信号，复用既有的 30s 启动超时与协调器机制。
+- **Fork 期间拉起管理进程的延迟：** 拉起短生命周期的 `codex app-server` 或 `agy acp` 管理进程比本地文件克隆更慢。缓解：优先通过 `tryForkLiveAcpSession` 复用空闲活跃 `AcpConnection` 的既有 stdio 通道，全链路透传 `AbortSignal` 取消信号，并将既有的 30s 启动超时与协调器机制作为兜底。

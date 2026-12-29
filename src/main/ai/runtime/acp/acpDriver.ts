@@ -3,6 +3,7 @@ import type { RuntimeAccountAccess } from '@cherrystudio/agent-runtime'
 import {
   acpSubscriptionUsageFailure,
   readNegotiatedAcpUsage,
+  type AcpForkSessionOptions,
   type AcpSubscriptionUsageReader
 } from '@cherrystudio/agent-runtime-acp/v1'
 import { spawnLocalAgentStdio, withStartupSignal } from '@cherrystudio/agent-runtime/stdio'
@@ -124,22 +125,56 @@ export async function closeWarmPools() {
   await closeAllAcpWarmResources()
 }
 
-export async function fork(input: RuntimeForkInput, config: LocalAgentConfiguration): Promise<RuntimeForkResult> {
+export async function fork(
+  input: RuntimeForkInput,
+  config: LocalAgentConfiguration,
+  context?: { readonly systemPrompt?: string; readonly additionalDirectories?: readonly string[] }
+): Promise<RuntimeForkResult> {
   const checkpoint = LocalAcpForkCheckpointSchema.safeParse(input.checkpoint)
   if (!checkpoint.success) throw new AgentSessionForkError('unsupported_checkpoint')
-  if (!input.isContextHead) throw new AgentSessionForkError('unsupported_checkpoint')
+  const isTurnBounded = Boolean(checkpoint.data.cursorId || checkpoint.data.turnForkMeta)
+  if (!input.isContextHead && !isTurnBounded) throw new AgentSessionForkError('unsupported_checkpoint')
   const checkpoints = input.checkpoints.map((item) => {
     const parsed = LocalAcpForkCheckpointSchema.safeParse(item)
     if (!parsed.success) throw new AgentSessionForkError('unsupported_checkpoint')
     if (parsed.data.sessionId !== checkpoint.data.sessionId) throw new AgentSessionForkError('history_changed')
     return parsed.data
   })
+  const forkOptions: AcpForkSessionOptions = {
+    ...(context?.additionalDirectories?.length ? { additionalDirectories: [...context.additionalDirectories] } : {}),
+    ...(context?.systemPrompt?.trim()
+      ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: context.systemPrompt }] } }
+      : {}),
+    ...(checkpoint.data.cursorId ? { cursorId: checkpoint.data.cursorId } : {}),
+    ...(checkpoint.data.turnForkMeta ? { meta: checkpoint.data.turnForkMeta } : {})
+  }
+  const hasForkOptions = Object.keys(forkOptions).length > 0
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
   const scopeKey = acpCoordinatorScopeKey(config)
   try {
-    const forked = await acpRuntimeCoordinator.withForegroundStartup(scopeKey, () =>
-      withManagement(config, (access) => access.forkSession(input.targetCwd, checkpoint.data.sessionId, signal), signal)
+    const { tryForkLiveAcpSession } = await import('./AcpConnection')
+    const liveForked = await tryForkLiveAcpSession(
+      checkpoint.data.sessionId,
+      input.targetCwd,
+      config.presetId,
+      hasForkOptions ? forkOptions : undefined,
+      signal
     )
+    const forked =
+      liveForked ??
+      (await acpRuntimeCoordinator.withForegroundStartup(scopeKey, () =>
+        withManagement(
+          config,
+          (access) =>
+            access.forkSession(
+              input.targetCwd,
+              checkpoint.data.sessionId,
+              hasForkOptions ? forkOptions : undefined,
+              signal
+            ),
+          signal
+        )
+      ))
     if (!forked.sessionId.trim() || forked.sessionId === checkpoint.data.sessionId) {
       throw new AgentSessionForkError('history_corrupt')
     }
@@ -147,12 +182,14 @@ export async function fork(input: RuntimeForkInput, config: LocalAgentConfigurat
       resumeToken: forked.sessionId,
       checkpoints: checkpoints.map((item) =>
         LocalAcpForkCheckpointSchema.parse({
-          ...item,
-          sessionId: forked.sessionId
+          runtime: item.runtime,
+          protocol: item.protocol,
+          sessionId: forked.sessionId,
+          ...(item.presetId ? { presetId: item.presetId } : {})
         })
       ),
       publish: [],
-      strictContextTail: true
+      strictContextTail: !isTurnBounded
     }
   } catch (error) {
     if (input.signal.aborted) throw new AgentSessionForkError('cancelled')

@@ -38,6 +38,7 @@ import {
   connectAcpStdio,
   mapAcpPermissionOptions,
   type AcpThreadHandle,
+  type AcpForkSessionOptions,
   type AcpInputDraft,
   type AcpTurnUsage,
   type AcpBackgroundTask,
@@ -114,6 +115,7 @@ import {
 } from '../../mcp/localAgentBrowserBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
 import { desktopRuntimePool } from '../desktopRuntimePool'
+import { AgentSessionForkError } from '../fork'
 import { enrichLocalAgentModels } from '../localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
@@ -332,6 +334,31 @@ type Terminal = {
 }
 
 const SHARED_ACP_LINGER_MS = process.env.VITEST ? 0 : 120_000
+
+type LiveAcpForker = {
+  readonly presetId?: string
+  readonly supported: boolean
+  isIdle(): boolean
+  fork(
+    targetCwd: string,
+    options: AcpForkSessionOptions | undefined,
+    signal?: AbortSignal
+  ): Promise<{ sessionId: string } | null>
+}
+const liveAcpForkers = new Map<string, LiveAcpForker>()
+
+export async function tryForkLiveAcpSession(
+  sessionId: string,
+  targetCwd: string,
+  presetId: string | undefined,
+  options?: AcpForkSessionOptions,
+  signal?: AbortSignal
+): Promise<{ sessionId: string } | null> {
+  const entry = liveAcpForkers.get(sessionId)
+  if (!entry || entry.presetId !== presetId || !entry.isIdle()) return null
+  if (!entry.supported) throw new AgentSessionForkError('runtime_unsupported')
+  return entry.fork(targetCwd, options, signal)
+}
 
 const acquireSharedAcp = desktopRuntimePool<{
   client: ReturnType<typeof connectAcpStdio>
@@ -639,6 +666,7 @@ export class AcpConnection extends LocalConnection {
   private commandReply?: { opened: boolean }
   private messageId?: string
   private session?: AcpThreadHandle
+  private liveForkEntry?: { sessionId: string; forker: LiveAcpForker }
   private shutdownRuntime?: () => Promise<void>
   private readonly terminals = new Map<string, Terminal>()
   private readonly stoppedCommandTaskIds = new Set<string>()
@@ -1319,6 +1347,7 @@ export class AcpConnection extends LocalConnection {
     }
     const tSessionOpened = performance.now()
     this.abort.signal.throwIfAborted()
+    this.registerLiveForker(agent, additionalDirectories, systemPrompt)
     if (!receivedCommands && declaration?.source === 'cli' && declaration.invocation === 'skill-tool')
       publishSkillCatalog?.([])
     if (this.launchBypass && selectedPermissionMode(this.localSessionInfo.mode) === 'plan') {
@@ -1348,6 +1377,56 @@ export class AcpConnection extends LocalConnection {
     })
     return this
   }
+  private registerLiveForker(
+    agent: Awaited<ReturnType<ReturnType<typeof connectAcpStdio>['initialize']>>,
+    additionalDirectories?: readonly string[],
+    systemPrompt?: ReturnType<typeof buildAcpSystemPrompt>
+  ) {
+    this.unregisterLiveForker()
+    const nativeSessionId = this.session?.thread.id
+    if (!nativeSessionId || this.closed || this.abort.signal.aborted) return
+    const forker: LiveAcpForker = {
+      presetId: this.config.presetId,
+      supported: Boolean(agent.fork),
+      isIdle: () =>
+        !this.closed &&
+        !this.abort.signal.aborted &&
+        !this.active &&
+        !this.configChange &&
+        !this.session?.acp.awaitingNativeTurn &&
+        this.session?.thread.id === nativeSessionId,
+      fork: async (targetCwd, options, signal) => {
+        if (!forker.isIdle() || !agent.fork) return null
+        const mergedOptions: AcpForkSessionOptions = {
+          ...(options?.additionalDirectories?.length
+            ? { additionalDirectories: options.additionalDirectories }
+            : additionalDirectories?.length
+              ? { additionalDirectories: [...additionalDirectories] }
+              : {}),
+          ...(options?.systemPrompt ? { systemPrompt: options.systemPrompt } : systemPrompt ? { systemPrompt } : {}),
+          ...(options?.cursorId ? { cursorId: options.cursorId } : {}),
+          ...(options?.meta ? { meta: options.meta } : {})
+        }
+        try {
+          const result = await agent.fork(targetCwd, nativeSessionId, mergedOptions, signal)
+          return { sessionId: result.sessionId }
+        } catch (error) {
+          if (this.closed || this.abort.signal.aborted) return null
+          throw error
+        }
+      }
+    }
+    this.liveForkEntry = { sessionId: nativeSessionId, forker }
+    liveAcpForkers.set(nativeSessionId, forker)
+  }
+
+  private unregisterLiveForker() {
+    if (!this.liveForkEntry) return
+    const { sessionId, forker } = this.liveForkEntry
+    this.liveForkEntry = undefined
+    if (liveAcpForkers.get(sessionId) === forker) liveAcpForkers.delete(sessionId)
+  }
+
   private hostCallbacks(cwd: string, env: NodeJS.ProcessEnv): AcpClientCallbacks {
     return {
       elicitation: async (params, { signal: requestSignal }) => {
@@ -3435,13 +3514,17 @@ export class AcpConnection extends LocalConnection {
           }
         })
       }
+      const cursorId = this.session.acp.readForkCursor?.()
+      const turnForkMeta = this.session.acp.readTurnForkMeta?.()
       const acpCheckpoint =
         stopReason !== 'cancelled' && this.session?.thread.id
           ? LocalAcpForkCheckpointSchema.safeParse({
               runtime: 'local',
               protocol: 'acp',
               sessionId: this.session.thread.id,
-              ...(this.config.presetId ? { presetId: this.config.presetId } : {})
+              ...(this.config.presetId ? { presetId: this.config.presetId } : {}),
+              ...(cursorId ? { cursorId } : {}),
+              ...(turnForkMeta ? { turnForkMeta } : {})
             })
           : undefined
       this.finish(
@@ -3567,6 +3650,7 @@ export class AcpConnection extends LocalConnection {
     this.publishBackgroundTasks()
   }
   protected override dispose() {
+    this.unregisterLiveForker()
     this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
@@ -3575,6 +3659,7 @@ export class AcpConnection extends LocalConnection {
     super.dispose()
   }
   protected async stop() {
+    this.unregisterLiveForker()
     try {
       await Promise.all([
         ...[...this.skillProcesses].map((child) => child.closeAndJoin().then(() => child.closed)),

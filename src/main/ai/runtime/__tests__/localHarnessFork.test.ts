@@ -8,8 +8,10 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import type { AcpForkSessionOptions } from '@cherrystudio/agent-runtime-acp/v1'
 import { CodexRequestError } from '@cherrystudio/agent-runtime-codex/app-server-client'
 import type * as CodexLauncher from '@cherrystudio/agent-runtime-codex/launcher'
+import { kiroAcpAdapter } from '@cherrystudio/agent-runtime-kiro-acp'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
@@ -21,6 +23,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
 import { previewSessionTransition } from '@main/ai/agentSession/sessionTransition'
+import type * as AcpConnectionModule from '@main/ai/runtime/acp/AcpConnection'
 import type * as AcpManagementModule from '@main/ai/runtime/acp/AcpManagement'
 import { AgentSessionForkError, type RuntimeForkResult } from '@main/ai/runtime/fork'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
@@ -38,6 +41,7 @@ const resolveCodexLaunchMock = vi.hoisted(() =>
   }))
 )
 const acpForkSessionMock = vi.hoisted(() => vi.fn())
+const tryForkLiveAcpSessionMock = vi.hoisted(() => vi.fn(async (): Promise<{ sessionId: string } | null> => null))
 
 vi.mock('@main/ai/runtime/claudeCode/claudeFork', () => ({
   forkClaudeSession: forkClaudeSessionMock
@@ -55,13 +59,21 @@ vi.mock('@main/ai/runtime/codex/codexLaunch', () => ({
   resolveCodexLaunch: resolveCodexLaunchMock
 }))
 
+vi.mock('@main/ai/runtime/acp/AcpConnection', async (importOriginal) => {
+  const actual = await importOriginal<typeof AcpConnectionModule>()
+  return {
+    ...actual,
+    tryForkLiveAcpSession: tryForkLiveAcpSessionMock
+  }
+})
+
 vi.mock('@main/ai/runtime/acp/AcpManagement', async (importOriginal) => {
   const actual = await importOriginal<typeof AcpManagementModule>()
   return {
     ...actual,
     AcpManagement: class {
-      forkSession(cwd: string, sessionId: string, signal?: AbortSignal) {
-        return acpForkSessionMock(cwd, sessionId, signal)
+      forkSession(cwd: string, sessionId: string, options?: AcpForkSessionOptions, signal?: AbortSignal) {
+        return acpForkSessionMock(cwd, sessionId, options, signal)
       }
       close() {
         return Promise.resolve()
@@ -84,6 +96,8 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
     forkClaudeSessionMock.mockReset()
     forkCodexThreadMock.mockReset()
     acpForkSessionMock.mockReset()
+    tryForkLiveAcpSessionMock.mockReset()
+    tryForkLiveAcpSessionMock.mockResolvedValue(null)
     vi.spyOn(application, 'getPath').mockImplementation((_key, filename) =>
       filename ? path.join(forkRoot, filename) : forkRoot
     )
@@ -105,14 +119,19 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
     await rm(directory, { recursive: true, force: true })
   })
 
-  function seedLocalSession(presetId: string, nativeThreadId: string, checkpoints: Array<Record<string, unknown>>) {
+  function seedLocalSession(
+    presetId: string,
+    nativeThreadId: string,
+    checkpoints: Array<Record<string, unknown>>,
+    instructions = ''
+  ) {
     const agentId = randomUUID()
     const workspaceId = randomUUID()
     const sessionId = randomUUID()
     const workspacePath = path.join(directory, workspaceId)
     dbh.db
       .insert(agentTable)
-      .values({ id: agentId, type: 'local', name: `Agent (${presetId})`, instructions: '', orderKey: 'a0' })
+      .values({ id: agentId, type: 'local', name: `Agent (${presetId})`, instructions, orderKey: 'a0' })
       .run()
     dbh.db
       .insert(agentWorkspaceTable)
@@ -314,7 +333,12 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
 
     const childId = await new AgentSessionForkOperations().fork(sessionId, turns[1].assistantId)
 
-    expect(acpForkSessionMock).toHaveBeenCalledWith(workspacePath, 'agy-session-src', expect.any(AbortSignal))
+    expect(acpForkSessionMock).toHaveBeenCalledWith(
+      workspacePath,
+      'agy-session-src',
+      undefined,
+      expect.any(AbortSignal)
+    )
     const childContexts = dbh.db
       .select()
       .from(agentSessionContextTable)
@@ -452,5 +476,199 @@ describe('Local harness native fork (Local Claude, Codex, ACP, and fallback guar
         controller.signal
       )
     ).rejects.toThrow()
+  })
+
+  it('AC3b: natively forks turn-bounded ACP sessions (Kiro v3 messageId and ACP cursorId) at historical turns and edit-and-resend, forwarding systemPrompt and stripping source-scoped cursors', async () => {
+    // 1. Verify Kiro adapter captures user_message_id_assigned only when kiroMessageId is advertised.
+    const kiroV3Session = kiroAcpAdapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      forkCapabilities: {
+        supported: true,
+        kiroMessageId: true,
+        additionalDirectories: false,
+        systemPrompt: false,
+        systemPromptOverride: false
+      },
+      sessionId: 'kiro-live',
+      currentModel: () => undefined
+    })
+    kiroV3Session.observeUpdate?.({
+      sessionUpdate: 'session_info_update',
+      _meta: { kiro: { kind: 'user_message_id_assigned', userMessageId: 'kiro-msg-1' } }
+    })
+    expect(kiroV3Session.readTurnForkMeta?.()).toEqual({ kiro: { messageId: 'kiro-msg-1' } })
+    kiroV3Session.resetTurnForkMeta?.()
+    expect(kiroV3Session.readTurnForkMeta?.()).toBeUndefined()
+
+    const kiroV2Session = kiroAcpAdapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      forkCapabilities: {
+        supported: false,
+        kiroMessageId: false,
+        additionalDirectories: false,
+        systemPrompt: false,
+        systemPromptOverride: false
+      },
+      sessionId: 'kiro-v2',
+      currentModel: () => undefined
+    })
+    kiroV2Session.observeUpdate?.({
+      sessionUpdate: 'session_info_update',
+      _meta: { kiro: { kind: 'user_message_id_assigned', userMessageId: 'kiro-msg-ignored' } }
+    })
+    expect(kiroV2Session.readTurnForkMeta?.()).toBeUndefined()
+
+    // 2. Historical (non-head) fork on Kiro v3 with turnForkMeta + agent instructions (systemPrompt).
+    const kiroSeed = seedLocalSession(
+      'kiro',
+      'kiro-session-src',
+      [
+        {
+          runtime: 'local',
+          protocol: 'acp',
+          sessionId: 'kiro-session-src',
+          presetId: 'kiro',
+          turnForkMeta: { kiro: { messageId: 'kiro-turn-1' } }
+        },
+        {
+          runtime: 'local',
+          protocol: 'acp',
+          sessionId: 'kiro-session-src',
+          presetId: 'kiro',
+          turnForkMeta: { kiro: { messageId: 'kiro-turn-2' } }
+        }
+      ],
+      'Always answer concisely.'
+    )
+    acpForkSessionMock.mockResolvedValueOnce({ sessionId: 'kiro-session-child' })
+
+    const kiroChildId = await new AgentSessionForkOperations().fork(kiroSeed.sessionId, kiroSeed.turns[0].assistantId)
+
+    expect(acpForkSessionMock).toHaveBeenCalledWith(
+      kiroSeed.workspacePath,
+      'kiro-session-src',
+      {
+        systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'Always answer concisely.' }] },
+        meta: { kiro: { messageId: 'kiro-turn-1' } }
+      },
+      expect.any(AbortSignal)
+    )
+    const kiroChildContexts = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, kiroChildId))
+      .all()
+    expect(kiroChildContexts).toHaveLength(1)
+    expect(kiroChildContexts[0]).toMatchObject({ nativeThreadId: 'kiro-session-child', status: 'active' })
+    const kiroSavedCheckpoints = dbh.db
+      .select()
+      .from(agentSessionContextCheckpointTable)
+      .where(eq(agentSessionContextCheckpointTable.contextId, kiroChildContexts[0].id))
+      .all()
+    // Source-scoped turnForkMeta is stripped on remapped child checkpoints.
+    expect(kiroSavedCheckpoints[0].checkpoint).toEqual({
+      checkpoint: { runtime: 'local', protocol: 'acp', sessionId: 'kiro-session-child', presetId: 'kiro' },
+      excludedMessageIds: undefined
+    })
+    expect(await previewSessionTransition(kiroChildId)).toEqual({ kind: 'none' })
+
+    // 3. Native edit-and-resend on ACP session with cursorId checkpoint.
+    const cursorSeed = seedLocalSession('antigravity-acp', 'agy-cursor-src', [
+      {
+        runtime: 'local',
+        protocol: 'acp',
+        sessionId: 'agy-cursor-src',
+        presetId: 'antigravity-acp',
+        cursorId: 'cur-after-1'
+      },
+      {
+        runtime: 'local',
+        protocol: 'acp',
+        sessionId: 'agy-cursor-src',
+        presetId: 'antigravity-acp',
+        cursorId: 'cur-after-2'
+      }
+    ])
+    acpForkSessionMock.mockResolvedValueOnce({ sessionId: 'agy-cursor-edit' })
+    const snap = agentSessionMessageService.readEditSnapshotTx(dbh.db, cursorSeed.sessionId, cursorSeed.turns[1].userId)
+    let usedNativeEdit = false
+    await new AgentSessionForkOperations().edit(
+      cursorSeed.sessionId,
+      { messageId: cursorSeed.turns[1].userId, version: snap.version },
+      async () => {},
+      (tx, nativeSessionId, _nativeContextId, _sourceBackendId, nativeEdit) => {
+        usedNativeEdit = Boolean(nativeEdit)
+        const saved = agentSessionMessageService.saveMessagesTx(tx, {
+          sessionId: cursorSeed.sessionId,
+          messages: [{ role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Edited Q2' }] } }]
+        })
+        const reserved = reserveLocalBranchTx(
+          tx,
+          cursorSeed.sessionId,
+          cursorSeed.agentId,
+          saved[0].id,
+          nativeEdit ? nativeSessionId : undefined
+        )
+        if (reserved)
+          agentSessionMessageService.stampMessageContextTx(tx, cursorSeed.sessionId, [saved[0].id], reserved.id)
+        return saved[0].id
+      }
+    )
+    expect(usedNativeEdit).toBe(true)
+    expect(acpForkSessionMock).toHaveBeenLastCalledWith(
+      cursorSeed.workspacePath,
+      'agy-cursor-src',
+      { cursorId: 'cur-after-1' },
+      expect.any(AbortSignal)
+    )
+    const editContexts = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, cursorSeed.sessionId))
+      .all()
+      .filter((ctx) => ctx.nativeThreadId === 'agy-cursor-edit')
+    expect(editContexts).toHaveLength(1)
+    expect(editContexts[0]).toMatchObject({ status: 'active', handoffStatus: 'none' })
+  })
+
+  it('AC3c: reuses an idle live ACP connection without spawning AcpManagement and short-circuits unsupported live agents', async () => {
+    const liveSeed = seedLocalSession('antigravity-acp', 'agy-live-src', [
+      { runtime: 'local', protocol: 'acp', sessionId: 'agy-live-src', presetId: 'antigravity-acp' }
+    ])
+    tryForkLiveAcpSessionMock.mockResolvedValueOnce({ sessionId: 'agy-live-child' })
+
+    const liveChildId = await new AgentSessionForkOperations().fork(liveSeed.sessionId, liveSeed.turns[0].assistantId)
+
+    expect(tryForkLiveAcpSessionMock).toHaveBeenCalledWith(
+      'agy-live-src',
+      liveSeed.workspacePath,
+      'antigravity-acp',
+      undefined,
+      expect.any(AbortSignal)
+    )
+    expect(acpForkSessionMock).not.toHaveBeenCalled()
+    const liveContexts = dbh.db
+      .select()
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, liveChildId))
+      .all()
+    expect(liveContexts).toHaveLength(1)
+    expect(liveContexts[0]).toMatchObject({ nativeThreadId: 'agy-live-child', status: 'active' })
+
+    // Live connection already knows Grok Build does not advertise sessionCapabilities.fork -> skips AcpManagement spawn.
+    const grokLiveSeed = seedLocalSession('grok-build', 'grok-live-src', [
+      { runtime: 'local', protocol: 'acp', sessionId: 'grok-live-src', presetId: 'grok-build' }
+    ])
+    tryForkLiveAcpSessionMock.mockRejectedValueOnce(new AgentSessionForkError('runtime_unsupported'))
+    const grokLiveChild = await new AgentSessionForkOperations().fork(
+      grokLiveSeed.sessionId,
+      grokLiveSeed.turns[0].assistantId
+    )
+    expect(acpForkSessionMock).not.toHaveBeenCalled()
+    expect(
+      dbh.db.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.sessionId, grokLiveChild)).all()
+    ).toHaveLength(0)
   })
 })
