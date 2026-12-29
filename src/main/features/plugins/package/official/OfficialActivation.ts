@@ -5,12 +5,15 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import type { PluginMcpChanges } from '@data/services/McpServerService'
+import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
 import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
+import { applyPluginMcpProjectionTx } from '../../projection/mcpProjector'
 import { officialRoot, packagePath, readPayload } from './installed'
 import { readOfficialJson } from './manifest'
 import type { OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
@@ -28,7 +31,8 @@ const pendingPath = (id: string) => AbsoluteFilePathSchema.parse(join(officialRo
 
 export interface PreparedOfficialPlugin {
   /** Synchronously expose a healthy private registration after the installation commit. */
-  publish(): void
+  publish(serverIds?: ReadonlyMap<string, string>): void
+  readonly mcpKeys?: readonly string[]
   /** An unknown resource owner cannot participate in a live replacement. */
   switchState?(): 'live' | 'busy' | 'restart'
   setWorkerApproval?(expiresAt: number): boolean
@@ -228,6 +232,13 @@ export class OfficialActivation {
       this.executed.set(id, { digest: verified.archive.digest, tracked: false })
       prepared = await this.prepare(verified, this.client.signal, generation)
       this.client.signal.throwIfAborted()
+      const projections = (prepared.mcpKeys ?? []).map((key) => ({
+        key,
+        name: `${id} / ${key}`,
+        type: 'inMemory' as const
+      }))
+      let changes: PluginMcpChanges | undefined
+      const serverIds = new Map<string, string>()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) => {
         if (change && previous && (!pkg.approval?.live || !this.client.approves(id, row.version, row.digest, 'live')))
@@ -243,7 +254,7 @@ export class OfficialActivation {
             base.installState !== row.installState
           )
             throw new Error('Installation changed during activation')
-          return pluginInstallationService.upsertTx(tx, {
+          const installation = pluginInstallationService.upsertTx(tx, {
             id,
             source: 'official',
             sourceUrl: pkg.release.assetUrl,
@@ -252,10 +263,21 @@ export class OfficialActivation {
             digest: pkg.archive.digest,
             installState: 'installed-enabled'
           })
+          changes = applyPluginMcpProjectionTx(tx, id, projections, true)
+          for (const component of pluginComponentService.listByPluginAndKindTx(tx, id, 'mcp')) {
+            if (component.targetId) serverIds.set(component.componentKey, component.targetId)
+          }
+          return installation
         })
       })
       this.live.set(id, prepared)
-      prepared.publish()
+      prepared.publish(serverIds)
+      if (changes && (serverIds.size || changes.removed.length)) {
+        await application
+          .get('McpRuntimeService')
+          .reconcilePluginServers(id, changes)
+          .catch((error) => logger.warn('Failed to reconcile hosted MCP servers', { id, error }))
+      }
       this.executed.set(id, {
         digest: committed.digest,
         tracked: (prepared.switchState?.() ?? 'restart') !== 'restart'
