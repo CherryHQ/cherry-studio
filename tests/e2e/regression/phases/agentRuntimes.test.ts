@@ -51,6 +51,7 @@ import { queuedTaskRunStatus } from '../scenarios/queuedTaskRunStatus'
 import { scheduledRunDayGrouping } from '../scenarios/scheduledRunDayGrouping'
 import { scheduledRunInPlaceOpen } from '../scenarios/scheduledRunInPlaceOpen'
 import { scheduledRunProcessTaskNameTooltip } from '../scenarios/scheduledRunProcessTaskNameTooltip'
+import { scheduledTaskBoundConversation } from '../scenarios/scheduledTaskBoundConversation'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -268,4 +269,9 @@ test(...caseDefinition('MP-218'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-219'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await agentWorkbenchNewTabFocusAfterClose(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-222'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await scheduledTaskBoundConversation(app, page, testInfo)
 })

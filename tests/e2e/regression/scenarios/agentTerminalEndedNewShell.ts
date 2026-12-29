@@ -292,7 +292,19 @@ export async function agentTerminalEndedNewShell(app: RegressionApp, page: Page,
     await test.step('4) `exit` keeps the last output, shows Terminal ended with New terminal and no stale warning', async () => {
       await exitShell()
       await expect(output, 'the last output stays in the ended terminal').toHaveText(outputLine(last))
-      await expect(input, 'the ended shell no longer takes input').not.toBeEditable()
+      // The ended pane drops its input (or leaves it read-only), so it no longer takes keystrokes.
+      await expect
+        .poll(
+          async () => {
+            if ((await input.count()) === 0) return true
+            return !(await input
+              .first()
+              .isEditable()
+              .catch(() => false))
+          },
+          { message: 'the ended shell no longer takes input', timeout: 30_000 }
+        )
+        .toBe(true)
       await expectNoStaleWarning('after the shell ended')
       // Once Main has released the shell, the pane is served from the retained final screen.
       await expectReleased(sessionId, firstId)

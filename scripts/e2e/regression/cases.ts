@@ -1172,6 +1172,14 @@ export const REGRESSION_CASES = [
     tasks: ['chat-core', 'daily-1229', 'daily-20261229'],
     phase: 'chatCore',
     capabilities: []
+  },
+  {
+    id: 'MP-222',
+    title:
+      "The scheduled task form shows its Session picker only for Use existing session, lists just the chosen Agent's own conversations, binds the saved task to the chosen one and follows its project, and clears the choice when another project is picked",
+    tasks: ['agents', 'daily-1229', 'daily-20261229'],
+    phase: 'agentRuntimes',
+    capabilities: []
   }
 ] as const
 
