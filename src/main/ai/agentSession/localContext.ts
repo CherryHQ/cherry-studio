@@ -11,7 +11,9 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
+import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -174,7 +176,12 @@ export function computeLocalAgentProfileSignatureFromAgent(
         .filter((skill) => skill.isEnabled)
         .map((skill) => skill.id)
         .sort()
-  const mcps = [...(agent.mcps ?? [])].sort()
+  // The CLI keeps its launch-time server names and leases. Tool approvals are checked live.
+  const mcps = [...(agent.mcps ?? [])].sort().map((id) => {
+    const server = mcpServerService.findByIdOrName(id)
+    if (!server?.isActive) return { id, active: false }
+    return { id: server.id, name: server.name, mount: hostedRegistration(server)?.mountKey(agent.id) }
+  })
   const knowledgeBaseIds = [...(agent.knowledgeBaseIds ?? [])].sort()
   const disabledTools = [...(agent.disabledTools ?? [])].sort()
   const envVars = Object.entries(agent.configuration?.env_vars ?? {}).sort(([a], [b]) => a.localeCompare(b))
