@@ -6,6 +6,7 @@
  * - Listing with filters
  */
 
+import { application } from '@application'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
@@ -47,6 +48,7 @@ export const providerHandlers: HandlersFor<ProviderSchemas> = {
 
     DELETE: async ({ params }) => {
       providerService.delete(params.providerId)
+      await application.get('PreferenceService').repairPaintingModelPreference()
       return undefined
     }
   },
