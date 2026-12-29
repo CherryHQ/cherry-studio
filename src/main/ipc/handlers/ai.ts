@@ -303,7 +303,9 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.followups.send': ({ topicId, id }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.send requires a managed window')
-    return application.get('ComposerFollowupQueueService').send(topicId, id)
+    return exposeAiStreamAdmission(() =>
+      application.get('ComposerFollowupQueueService').send(topicId, id, { propagateAdmissionError: true })
+    )
   },
   'ai.followups.begin_edit': async ({ topicId, id, outgoing }, { senderId }) => {
     if (!senderId) throw new Error('ai.followups.begin_edit requires a managed window')

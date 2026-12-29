@@ -40,6 +40,7 @@ export interface ExecutionFinishEvent {
   message: CherryUIMessage
   isAbort: boolean
   isError: boolean
+  isLaunchFailure?: boolean
 }
 
 export type ExecutionContentUpdate = { attemptId: number } & (

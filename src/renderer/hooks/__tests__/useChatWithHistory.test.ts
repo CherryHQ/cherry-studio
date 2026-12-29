@@ -135,3 +135,46 @@ it('fences old dispatch errors and waits for the Main stop barrier', async () =>
   expect(settled).toBe(true)
   hook.unmount()
 })
+
+it('routes dispatch errors to onError without duplicating projected execution errors', async () => {
+  const ipc = projectionIpc()
+  const onError = vi.fn()
+  const hook = renderHook(() => useChatWithHistory('single-toast', async () => {}, onError))
+
+  await act(async () => {
+    ipc.attachments[0].resolve({
+      kind: 'topic',
+      topicId: 'single-toast',
+      revision: 1,
+      executions: [
+        {
+          executionId: 'openai::gpt-4o',
+          attemptId: 1,
+          messageId: 'reply-1',
+          status: 'error'
+        }
+      ],
+      messages: [
+        {
+          id: 'reply-1',
+          role: 'assistant',
+          parts: [{ type: 'data-error', data: { name: 'Error', message: 'rate limited', stack: null } }]
+        }
+      ]
+    })
+  })
+  // Execution failures are owned by useTopicCompletion -> useConversationErrorToasts, not onError.
+  expect(onError).not.toHaveBeenCalled()
+
+  const fallback = ipc.request.getMockImplementation()!
+  ipc.request.mockImplementation(async (route, input) => {
+    if (route === 'ai.stream.open') throw new Error('dispatch rejected')
+    return fallback(route, input)
+  })
+  await act(async () => {
+    await hook.result.current.regenerate({ body: { parentAnchorId: 'u1' } })
+  })
+  expect(onError).toHaveBeenCalledTimes(1)
+  expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'dispatch rejected' }))
+  hook.unmount()
+})

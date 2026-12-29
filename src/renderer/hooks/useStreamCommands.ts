@@ -73,7 +73,12 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   return useMemo(() => ({ sendMessage, regenerate, stop }), [sendMessage, regenerate, stop])
 }
 
-export function useProjectedStream(topicId: string, onError?: (error: Error) => void) {
+export function useProjectedStream(
+  topicId: string,
+  onError?: (error: Error) => void,
+  options?: { reportExecutionErrors?: boolean }
+) {
+  const reportExecutionErrors = options?.reportExecutionErrors ?? true
   const commands = useStreamCommands(topicId, onError)
   const errorHandler = useLatest(onError)
   const target = useMemo(() => ({ kind: 'topic' as const, topicId }), [topicId])
@@ -90,7 +95,7 @@ export function useProjectedStream(topicId: string, onError?: (error: Error) => 
   }, [topicId])
 
   useEffect(() => {
-    if (!errorHandler.current || view?.kind !== 'topic') return
+    if (!reportExecutionErrors || !errorHandler.current || view?.kind !== 'topic') return
     for (const execution of view.executions) {
       if (
         (execution.status !== 'error' && execution.status !== 'unresolved') ||
@@ -104,7 +109,7 @@ export function useProjectedStream(topicId: string, onError?: (error: Error) => 
       const failure = new Error(part.data.message ?? 'Stream error')
       errorHandler.current?.(failure)
     }
-  }, [view, errorHandler])
+  }, [view, errorHandler, reportExecutionErrors])
 
   return { ...commands, projection: view?.kind === 'topic' ? view : null }
 }

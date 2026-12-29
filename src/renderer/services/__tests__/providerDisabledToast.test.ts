@@ -50,4 +50,28 @@ describe('notifyProviderDisabledError', () => {
     mocks.toastWarning.mock.lastCall![0].action.onClick()
     expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=cherryin')
   })
+
+  it('recognizes serialized AiStreamAdmissionError payloads carried by topic projection', () => {
+    const t = (key: string) => key
+    const serialized = {
+      name: 'AiStreamAdmissionError',
+      message: 'PROVIDER_DISABLED',
+      stack: null,
+      reason: 'PROVIDER_DISABLED',
+      providerId: 'openai',
+      modelId: 'openai::gpt-4o',
+      i18nKey: 'provider_disabled'
+    }
+
+    expect(notifyProviderDisabledError(serialized, t)).toBe(true)
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'error.provider_disabled',
+        description: 'gpt-4o',
+        action: expect.objectContaining({ label: 'toast.error.configure' })
+      })
+    )
+    mocks.toastWarning.mock.lastCall![0].action.onClick()
+    expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
 })

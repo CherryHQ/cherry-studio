@@ -45,6 +45,17 @@ describe('resolveCompressionModel', () => {
     expect(await resolveCompressionModel('ghost::model-x', CONVERSATION)).toBeNull()
   })
 
+  it('returns null when the compression provider is disabled', async () => {
+    providerLookup.mockReturnValue(makeProvider({ id: 'disabled-p', isEnabled: false }))
+    modelLookup.mockReturnValue(
+      makeModel({ id: 'disabled-p::small', providerId: 'disabled-p', apiModelId: 'small', contextWindow: 8_000 })
+    )
+    providerConfig.mockClear()
+
+    expect(await resolveCompressionModel('disabled-p::small', CONVERSATION)).toBeNull()
+    expect(providerConfig).not.toHaveBeenCalled()
+  })
+
   it('returns null when the compression model explicitly rejects chat', async () => {
     providerLookup.mockReturnValue(makeProvider({ id: 'openrouter' }))
     modelLookup.mockReturnValue(

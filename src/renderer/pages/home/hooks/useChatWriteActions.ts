@@ -142,12 +142,17 @@ export function useChatWriteActions(params: Params): Result {
   )
 
   const openStream = useCallback(
-    async (request: AiStreamOpenRequest, fallbackModelId?: UniqueModelId): Promise<AiStreamOpenResponse | null> => {
+    async (
+      request: AiStreamOpenRequest,
+      fallbackModelId?: UniqueModelId,
+      options?: { rethrowProviderDisabled?: boolean }
+    ): Promise<AiStreamOpenResponse | null> => {
       try {
         return await ipcApi.request('ai.stream.open', request)
       } catch (error) {
         if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED && onStreamError) {
           onStreamError(error instanceof Error ? error : new Error(String(error)), fallbackModelId)
+          if (options?.rethrowProviderDisabled) throw error
           return null
         }
         throw error
@@ -417,6 +422,7 @@ export function useChatWriteActions(params: Params): Result {
       const inheritedModelIds = getDirectAssistantModelIds(uiMessages, messageId)
       const sourceMessage = uiMessages.find((message) => message.id === messageId)
       const effectiveTurnOptions = turnOptions ?? getInheritedTurnOptions(uiMessages, sourceMessage)
+      const previousActiveNodeId = activeNodeId
       const newMessage = await createSiblingTrigger({
         params: { id: messageId },
         body: { parts: editedParts }
@@ -443,16 +449,37 @@ export function useChatWriteActions(params: Params): Result {
       // outer ChatContent hasn't re-rendered with the refreshed SWR
       // data yet), so the anchor lookup would miss the new user. We
       // already know the anchor is the new user's own id.
-      const ack = await openStream(
-        {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId: newMessage.id,
-          ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
-          ...turnOptionsRequestFields(effectiveTurnOptions)
-        },
-        resendModelIds.length === 1 ? resendModelIds[0] : undefined
-      )
+      let ack: AiStreamOpenResponse | null
+      try {
+        ack = await openStream(
+          {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId: newMessage.id,
+            ...(resendModelIds.length > 0 && { mentionedModelIds: resendModelIds }),
+            ...turnOptionsRequestFields(effectiveTurnOptions)
+          },
+          resendModelIds.length === 1 ? resendModelIds[0] : undefined,
+          { rethrowProviderDisabled: true }
+        )
+      } catch (error) {
+        if (aiStreamAdmissionReason(error) === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+          try {
+            await deleteMessageTrigger({ params: { id: newMessage.id }, query: { cascade: false } })
+            if (previousActiveNodeId) {
+              await setActiveNodeTrigger({ params: { id: topic.id }, body: { nodeId: previousActiveNodeId } })
+            }
+          } catch (rollbackError) {
+            logger.warn('Failed to roll back rejected edit-and-resend user message', {
+              topicId: topic.id,
+              messageId: newMessage.id,
+              rollbackError
+            })
+          }
+          await refresh()
+        }
+        throw error
+      }
 
       if (!ack) return
       if (ack.mode === 'blocked') {
@@ -466,9 +493,12 @@ export function useChatWriteActions(params: Params): Result {
       scrollToBottomIfTopicCurrent(topic.id)
     },
     [
+      activeNodeId,
       createSiblingTrigger,
+      deleteMessageTrigger,
       openStream,
       seedReservedMessages,
+      setActiveNodeTrigger,
       scrollToBottomIfTopicCurrent,
       refresh,
       topic.id,

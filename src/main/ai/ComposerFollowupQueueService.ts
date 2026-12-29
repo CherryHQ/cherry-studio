@@ -10,7 +10,12 @@ import {
   type ComposerFollowupQueueItem,
   type ComposerFollowupQueueSnapshot
 } from '@shared/ai/composerFollowups'
-import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import {
+  type AiStreamOpenResponse,
+  aiStreamAdmissionReasons,
+  type ComposerQueuedAttachment,
+  type ComposerQueuedMessagePayload
+} from '@shared/ai/transport'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
@@ -22,7 +27,7 @@ import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, Service
 import { agentSessionService } from '../data/services/AgentSessionService'
 import { getMetadataByPath } from '../services/file'
 import { isSameOrInside } from '../utils/file'
-import type { MainDispatchRequest, StreamListener } from './streamManager'
+import { AiStreamAdmissionError, type MainDispatchRequest, type StreamListener } from './streamManager'
 
 const logger = loggerService.withContext('ComposerFollowupQueueService')
 
@@ -314,7 +319,7 @@ export class ComposerFollowupQueueService extends BaseService {
     return [...sessionIds]
   }
 
-  async send(topicId: string, id: string): Promise<boolean> {
+  async send(topicId: string, id: string, options?: { propagateAdmissionError?: boolean }): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
     if (!record || !item || record.sendingIds.has(id) || record.editors.has(id)) return false
@@ -334,6 +339,10 @@ export class ComposerFollowupQueueService extends BaseService {
     } catch (error) {
       logger.warn('Failed to dispatch queued follow-up', { topicId, id, error })
       if (record.items.some((candidate) => candidate.id === id)) record.paused = true
+      if (error instanceof AiStreamAdmissionError && error.reason === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+        if (options?.propagateAdmissionError) throw error
+        application.get('AiStreamManager').reportTopicLaunchFailure(record.topicId, error)
+      }
       return false
     } finally {
       record.sendingIds.delete(id)

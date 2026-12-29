@@ -35,7 +35,7 @@ export type ProjectedExecution = {
       persistenceError: ErrorPartData
       savedMessageId?: never
     }
-  | { status: 'done' | 'paused' | 'error'; savedMessageId?: string }
+  | { status: 'done' | 'paused' | 'error'; savedMessageId?: string; launchError?: ErrorPartData }
 )
 
 export interface TopicProjectionState {

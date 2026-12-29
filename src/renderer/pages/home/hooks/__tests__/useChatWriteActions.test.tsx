@@ -933,6 +933,36 @@ describe('useChatWriteActions — fork and resend', () => {
 
     await expect(actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)).rejects.toThrow('blocked')
   })
+
+  it('rolls back the forked user message and rejects when edit-and-resend hits PROVIDER_DISABLED', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce(createForkedUser() as never)
+    const disabledError = new IpcError(
+      aiErrorCodes.AI_STREAM_ADMISSION_REJECTED,
+      aiStreamAdmissionReasons.PROVIDER_DISABLED,
+      {
+        reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+        providerId: 'openai',
+        modelId: 'openai::gpt-4o'
+      }
+    )
+    streamOpen.mockRejectedValueOnce(disabledError)
+    const { actions, onStreamError } = renderActions([uiMsg('u1', 'user', 'vroot')], cache, 'u1', false, undefined, {
+      id: 't1',
+      assistantId: 'assistant-1'
+    } as Topic)
+
+    await expect(actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }] as any)).rejects.toBe(disabledError)
+    expect(onStreamError).toHaveBeenCalledWith(disabledError, undefined)
+    expect(cache.deleteMessageTrigger).toHaveBeenCalledWith({
+      params: { id: 'forked-user' },
+      query: { cascade: false }
+    })
+    expect(cache.setActiveNodeTrigger).toHaveBeenCalledWith({
+      params: { id: 't1' },
+      body: { nodeId: 'u1' }
+    })
+  })
 })
 
 function deferred<T>() {
@@ -1063,7 +1093,7 @@ describe.each([
   })
 
   it('routes PROVIDER_DISABLED stream open rejections to onStreamError without handing off', async () => {
-    const { invoke, onStreamError, scrollToBottom } = setup()
+    const { invoke, onStreamError, scrollToBottom, cache } = setup()
     const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, aiStreamAdmissionReasons.PROVIDER_DISABLED, {
       reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
       providerId: 'openai',
@@ -1071,7 +1101,15 @@ describe.each([
     })
     streamOpen.mockRejectedValueOnce(error)
 
-    await expect(invoke()).resolves.toBeUndefined()
+    if (handler === 'forkAndResend') {
+      await expect(invoke()).rejects.toBe(error)
+      expect(cache.deleteMessageTrigger).toHaveBeenCalledWith({
+        params: { id: 'forked-user' },
+        query: { cascade: false }
+      })
+    } else {
+      await expect(invoke()).resolves.toBeUndefined()
+    }
     expect(onStreamError).toHaveBeenCalledExactlyOnceWith(error, undefined)
     expect(scrollToBottom).not.toHaveBeenCalled()
   })

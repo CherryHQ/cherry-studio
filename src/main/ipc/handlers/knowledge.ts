@@ -1,7 +1,9 @@
 import { application } from '@application'
+import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { DirectoryRebuildBlockedError, KnowledgeReindexPendingError } from '@main/features/knowledge'
 import { t } from '@main/i18n'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 import type { knowledgeRequestSchemas } from '@shared/ipc/schemas/knowledge'
@@ -47,7 +49,20 @@ export const knowledgeHandlers: IpcHandlersFor<typeof knowledgeRequestSchemas> =
   },
   'knowledge.enable_embedding_model': async ({ baseId, patch }) =>
     application.get('KnowledgeService').enableEmbeddingModel(baseId, patch),
-  'knowledge.search': async ({ baseId, query }) => application.get('KnowledgeService').search(baseId, query),
+  'knowledge.search': async ({ baseId, query }) => {
+    try {
+      return await application.get('KnowledgeService').search(baseId, query)
+    } catch (error) {
+      if (error instanceof AiStreamAdmissionError) {
+        throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, {
+          reason: error.reason,
+          ...(error.detail?.providerId ? { providerId: error.detail.providerId } : {}),
+          ...(error.detail?.modelId ? { modelId: error.detail.modelId } : {})
+        })
+      }
+      throw error
+    }
+  },
   'knowledge.get_file_path': async ({ itemId }) => {
     try {
       return application.get('KnowledgeService').getFilePath(itemId)

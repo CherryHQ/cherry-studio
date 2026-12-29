@@ -143,3 +143,67 @@ it('reports an unknown error when an error finish carries no detail', async () =
     )
   )
 })
+
+it('shows localized provider-disabled warning once for a projected steer-continuation launchError and settles dropped steers without extra toasts', async () => {
+  const ipc = projectionIpc()
+  const topic = 'steer-continuation-disabled'
+  const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+  const errorSpy = vi.spyOn(toast, 'errorFromException')
+  const { result } = renderHook(() => {
+    const feedback = useConversationErrorToasts(topic)
+    useTopicCompletion(topic, [], feedback.onFinish)
+    return feedback
+  })
+
+  act(() => {
+    result.current.track(
+      [],
+      [
+        { id: 'steer-1', role: 'user', parts: [] },
+        { id: 'steer-2', role: 'user', parts: [] }
+      ]
+    )
+  })
+
+  const launchFailureView: MessageProjectionView<TopicProjectionState> = {
+    kind: 'topic',
+    topicId: topic,
+    revision: 1,
+    executions: [
+      {
+        executionId: 'openai::gpt-4o',
+        attemptId: 41,
+        userMessageId: 'steer-1',
+        status: 'error',
+        launchError: {
+          name: 'AiStreamAdmissionError',
+          message: 'PROVIDER_DISABLED',
+          stack: null,
+          reason: 'PROVIDER_DISABLED',
+          providerId: 'openai',
+          modelId: 'openai::gpt-4o',
+          i18nKey: 'provider_disabled'
+        }
+      },
+      {
+        executionId: 'openai::gpt-4o',
+        attemptId: 42,
+        userMessageId: 'steer-2',
+        status: 'paused'
+      }
+    ],
+    messages: []
+  }
+
+  await act(async () => ipc.attachments[0].resolve(launchFailureView))
+  await waitFor(() =>
+    expect(warningSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: 'gpt-4o',
+        action: expect.objectContaining({ onClick: expect.any(Function) })
+      })
+    )
+  )
+  expect(warningSpy).toHaveBeenCalledTimes(1)
+  expect(errorSpy).not.toHaveBeenCalled()
+})

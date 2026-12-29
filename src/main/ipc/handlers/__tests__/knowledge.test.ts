@@ -1,21 +1,24 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { DirectoryRebuildBlockedError, KnowledgeReindexPendingError } from '@main/features/knowledge'
 import { IpcRouter } from '@main/ipc/IpcRouter'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import {
   KnowledgeAddItemInputSchema,
   KnowledgeRestoreUrlItemInputSchema,
   UrlItemDataSchema
 } from '@shared/data/types/knowledge'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { knowledgeErrorCodes } from '@shared/ipc/errors/knowledge'
 import { knowledgeRequestSchemas } from '@shared/ipc/schemas/knowledge'
 
 import { knowledgeHandlers } from '../knowledge'
 
-const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn() }
+const knowledgeService = { addItems: vi.fn(), getFilePath: vi.fn(), reindexItems: vi.fn(), search: vi.fn() }
 const ctx = { senderId: 'w1' }
 
 beforeEach(() => {
@@ -163,5 +166,29 @@ describe('knowledgeHandlers', () => {
     const error = await knowledgeHandlers['knowledge.get_file_path']({ itemId: 'i1' }, ctx).catch((cause) => cause)
 
     expect(error).toBe(databaseError)
+  })
+
+  it('search translates AiStreamAdmissionError(PROVIDER_DISABLED) into AI_STREAM_ADMISSION_REJECTED IpcError', async () => {
+    knowledgeService.search.mockRejectedValueOnce(
+      new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+        providerId: 'openai',
+        modelId: 'openai::text-embedding-3-small'
+      })
+    )
+
+    const error = await knowledgeHandlers['knowledge.search']({ baseId: 'b1', query: 'hello' }, ctx).catch(
+      (cause) => cause
+    )
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_STREAM_ADMISSION_REJECTED,
+      message: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+      data: {
+        reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+        providerId: 'openai',
+        modelId: 'openai::text-embedding-3-small'
+      }
+    })
   })
 })

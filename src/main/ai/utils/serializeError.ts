@@ -122,6 +122,19 @@ export function serializeError(error: unknown): SerializedError {
     if ('availableProviders' in e) serialized.availableProviders = e.availableProviders as string[]
     if ('availableTools' in e) serialized.availableTools = (e.availableTools as string[]) ?? null
     if ('reason' in e) serialized.reason = e.reason as string
+    if (error.name === 'AiStreamAdmissionError') {
+      const detail =
+        e.detail && typeof e.detail === 'object' ? (e.detail as { providerId?: unknown; modelId?: unknown }) : undefined
+      if (typeof detail?.providerId === 'string' && detail.providerId.length > 0) {
+        serialized.providerId = detail.providerId
+      }
+      if (typeof detail?.modelId === 'string' && detail.modelId.length > 0) {
+        serialized.modelId = detail.modelId
+      }
+      if (e.reason === 'PROVIDER_DISABLED' && !serialized.i18nKey) {
+        serialized.i18nKey = 'provider_disabled'
+      }
+    }
     if ('lastError' in e) serialized.lastError = serializeNestedProviderError(e.lastError, getAttachedErrorAttribution)
     if ('errors' in e)
       serialized.errors = (e.errors as unknown[]).map((nested) =>

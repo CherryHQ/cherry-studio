@@ -1,3 +1,4 @@
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import {
   type KnowledgeBase,
   type KnowledgeBaseErrorCode,
@@ -9,6 +10,7 @@ import {
 
 type KnowledgeErrorTranslator = (
   key:
+    | 'error.provider_disabled'
     | 'knowledge.error.failed_base_unknown'
     | 'knowledge.error.missing_embedding_model'
     | 'knowledge.error.missing_vector_store'
@@ -137,6 +139,10 @@ export const getKnowledgeItemFailureReason = (item: Pick<KnowledgeItem, 'error'>
 
   if (item.error && LEGACY_LOCAL_OCR_MODEL_NOT_DOWNLOADED_ERRORS.has(stripLegacyLocalOcrErrorPrefix(item.error))) {
     return t('knowledge.error.local_ocr_model_not_downloaded')
+  }
+
+  if (item.error === aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+    return t('error.provider_disabled')
   }
 
   return item.error

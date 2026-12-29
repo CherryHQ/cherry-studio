@@ -3716,11 +3716,71 @@ describe('AiStreamManager', () => {
 
       // Status cache dropped out of the live state (not stuck `streaming`/`pending`).
       expect((sharedCacheStore.get('topic.stream.statuses.a') as any)?.status).toBe('error')
-      // The carried renderer window was told the turn errored.
+      // The carried renderer window was told the turn errored with steer/model/attempt identity.
       expect(wc.errorResults).toHaveLength(1)
+      expect(wc.errorResults[0]).toMatchObject({
+        modelId: 'provider-a::model-a',
+        userMessageId: 'u1',
+        attemptId: expect.any(Number),
+        isTopicDone: true
+      })
       // Queue cleared, not stranded; no live stream left behind.
       expect(mgr.hasPendingSteer('a')).toBe(false)
       expect(mgr.hasLiveStream('a')).toBe(false)
+    })
+
+    it('propagates PROVIDER_DISABLED steer-continuation failure with structured detail through topic projection and settles remaining queued steers', async () => {
+      const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false }) as unknown as Electron.WebContents
+      let view: MessageProjectionView | null = null
+      const updates: unknown[] = []
+      view = await mgr.attachProjection(sender, 'a', 'steer-disabled-sub', (update) => {
+        updates.push(update)
+        if (view && update.type !== 'parts') view = applyMessageProjectionUpdate(view, update)!
+      })
+      try {
+        // Projection-only chat: no wc: listener attached at all.
+        startSingle(mgr, { topicId: 'a', modelId: 'provider-a::model-a', request: req('a'), listeners: [] })
+        mgr.enqueuePendingSteer('a', 'u1')
+        mgr.enqueuePendingSteer('a', 'u2')
+
+        vi.spyOn(mgr, 'dispatch').mockRejectedValue(
+          new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+            providerId: 'provider-b',
+            modelId: 'provider-b::model-b'
+          })
+        )
+        await mgr.onExecutionDone('a', 'provider-a::model-a')
+        await flush()
+
+        expect(view?.kind).toBe('topic')
+        if (!view || view.kind !== 'topic') throw new Error('expected topic projection')
+        const failed = view.executions.find((item) => item.userMessageId === 'u1')
+        expect(failed).toMatchObject({
+          executionId: 'provider-b::model-b',
+          userMessageId: 'u1',
+          status: 'error',
+          launchError: expect.objectContaining({
+            name: 'AiStreamAdmissionError',
+            reason: aiStreamAdmissionReasons.PROVIDER_DISABLED,
+            providerId: 'provider-b',
+            modelId: 'provider-b::model-b',
+            i18nKey: 'provider_disabled'
+          })
+        })
+        const dropped = view.executions.find((item) => item.userMessageId === 'u2')
+        expect(dropped).toMatchObject({
+          userMessageId: 'u2',
+          status: 'paused'
+        })
+        // No phantom assistant message row was synthesized for the rejected steer.
+        expect(view.messages.some((message) => message.role === 'assistant' && message.id === '')).toBe(false)
+        expect((sharedCacheStore.get('topic.stream.statuses.a') as any)?.status).toBe('error')
+        expect(mgr.hasPendingSteer('a')).toBe(false)
+        expect(mgr.hasLiveStream('a')).toBe(false)
+        expect(updates.length).toBeGreaterThan(0)
+      } finally {
+        mgr.detachProjection(sender, 'steer-disabled-sub')
+      }
     })
 
     // The single line that prevents the prior turn's PersistenceListener from being carried into the

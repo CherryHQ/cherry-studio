@@ -66,6 +66,11 @@ export async function resolveCompressionModel(
     return null
   }
 
+  if (provider.isEnabled === false) {
+    logger.warn('compression provider is disabled', { providerId, modelId })
+    return null
+  }
+
   if (model.supportsChat === false) {
     logger.warn('compression model does not support chat', { providerId, modelId })
     return null

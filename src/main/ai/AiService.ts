@@ -2478,7 +2478,10 @@ export class AiService extends BaseService {
     if (!request.allowDisabledProvider && routerModelId) {
       const { providerId } = parseUniqueModelId(routerModelId)
       if (providerService.getByProviderId(providerId).isEnabled === false) {
-        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+          providerId,
+          modelId: routerModelId
+        })
       }
     }
 
@@ -2563,7 +2566,10 @@ export class AiService extends BaseService {
   private getProviderAndModel(request: AsInProcess<AiRequest>) {
     if (request.resolvedModel) {
       if (!request.allowDisabledProvider && request.resolvedModel.provider.isEnabled === false) {
-        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+        throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+          providerId: request.resolvedModel.provider.id,
+          modelId: request.resolvedModel.model.id
+        })
       }
       return { ...request.resolvedModel, assistant: undefined }
     }
@@ -2592,7 +2598,10 @@ export class AiService extends BaseService {
 
     const provider = providerService.getByProviderId(providerId)
     if (!request.allowDisabledProvider && provider.isEnabled === false) {
-      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+      throw new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+        providerId,
+        modelId: `${providerId}::${modelId}`
+      })
     }
     const model = modelService.getByKey(providerId, modelId)
 

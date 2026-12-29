@@ -2139,6 +2139,27 @@ export class AiStreamManager extends BaseService {
   }
 
   /**
+   * Surface a background launch failure (e.g. an auto-drained follow-up rejected with
+   * `PROVIDER_DISABLED`) through the topic's projection without creating an assistant row.
+   */
+  reportTopicLaunchFailure(topicId: string, error: unknown, fallbackModelId?: ExecutionId): void {
+    const serialized = serializeError(error)
+    const modelId: ExecutionId =
+      (error instanceof AiStreamAdmissionError ? error.detail?.modelId : undefined) ??
+      fallbackModelId ??
+      'runtime:launch-failure'
+    const attemptId = ++this.nextExecutionAttemptSequence
+    this.topicProjection(topicId).failLaunch({
+      executionId: modelId,
+      attemptId,
+      error: {
+        ...serialized,
+        executionFailure: toExecutionFailure(serialized, modelId)
+      }
+    })
+  }
+
+  /**
    * Open a fresh assistant turn answering the head of the steer queue. Carries the finished turn's
    * renderer listeners forward so the continuation streams to the same windows; persistence/trace
    * listeners are rebuilt by `prepareDispatch`. Mirrors `AgentSessionRuntimeService.startNextTurn`.
@@ -2182,13 +2203,36 @@ export class AiStreamManager extends BaseService {
     try {
       await this.dispatch(carried[0] ?? nullStreamListener, req)
     } catch (error) {
-      // The continuation never opened (steer row deleted, no default model configured, SQLITE_BUSY …).
+      // The continuation never opened (provider disabled, steer row deleted, no default model …).
       // `onExecutionDone`'s chaining path already skipped the terminal lifecycle and we evicted the
       // prior stream, so the topic would otherwise stay `streaming` forever (Stop becomes a no-op,
-      // every window spins). Surface the failure and write a terminal status. Don't re-queue — a
-      // retry just re-fails, mirroring the agent runtime's `startNextTurn` failure path.
+      // every window spins). Surface the structured failure with the consumed steer's identity via
+      // both carried renderer listeners and the topic projection, write a terminal status, and drop
+      // remaining queued steers so the topic returns to idle (all persisted steer user rows stay in
+      // history and can be resent once the user re-enables the provider or switches models).
       logger.error('Chat steer continuation failed to launch', { topicId, userMessageId, error })
-      if (previous) this.failChatContinuation(previous, carried, serializeError(error))
+      const serialized = serializeError(error)
+      const previousModelId = previous ? [...previous.executions.keys()][0] : undefined
+      const failedModelId: ExecutionId =
+        (error instanceof AiStreamAdmissionError ? error.detail?.modelId : undefined) ??
+        (typeof serialized.modelId === 'string' && serialized.modelId.length > 0
+          ? (serialized.modelId as ExecutionId)
+          : undefined) ??
+        previousModelId ??
+        'runtime:steer-continuation'
+      const attemptId = ++this.nextExecutionAttemptSequence
+      const remainingSteers = (this.pendingSteers.get(topicId) ?? []).map((item) => ({
+        executionId: failedModelId,
+        attemptId: ++this.nextExecutionAttemptSequence,
+        userMessageId: item.userMessageId
+      }))
+      this.failChatContinuation(topicId, previous, carried, {
+        modelId: failedModelId,
+        attemptId,
+        userMessageId,
+        error: serialized,
+        droppedSteers: remainingSteers
+      })
       return
     }
     // Re-attach any other windows that were on the prior turn (single subscriber goes through
@@ -2198,17 +2242,31 @@ export class AiStreamManager extends BaseService {
 
   /**
    * A queued steer continuation could not be launched after the prior turn was already evicted.
-   * Surface the error to the carried renderer windows and write a terminal status so the topic's
-   * status cache drops out of `streaming`; drop the rest of the queue (its rows stay resendable).
-   * Persistence listeners are skipped — they belong to a turn that never opened. Mirrors the agent
-   * runtime's `broadcastTopicError` + terminal mark.
+   * Surface the structured error to carried renderer windows AND the topic projection (for
+   * projection-only chat windows with no `wc:` listener), write a terminal status so the topic's
+   * status cache drops out of `streaming`, and drop the rest of the queue while settling renderer
+   * waiters for dropped steers (their persisted user rows stay in history and remain resendable).
+   * Persistence listeners are skipped — they belong to a turn that never opened.
    */
-  private failChatContinuation(previous: ActiveStream, carried: StreamListener[], error: SerializedError): void {
+  private failChatContinuation(
+    topicId: string,
+    previous: ActiveStream | undefined,
+    carried: StreamListener[],
+    failure: {
+      modelId: ExecutionId
+      attemptId: number
+      userMessageId: string
+      error: SerializedError
+      droppedSteers: readonly { executionId: ExecutionId; attemptId: number; userMessageId: string }[]
+    }
+  ): void {
     const result: StreamErrorResult = {
-      error,
+      error: failure.error,
       status: 'error',
-      modelId: undefined,
-      topicAttemptWatermark: this.getTopicAttemptWatermark(previous),
+      modelId: failure.modelId,
+      attemptId: failure.attemptId,
+      userMessageId: failure.userMessageId,
+      ...(previous ? { topicAttemptWatermark: this.getTopicAttemptWatermark(previous) } : {}),
       isTopicDone: true
     }
     for (const listener of carried) {
@@ -2216,12 +2274,24 @@ export class AiStreamManager extends BaseService {
       try {
         void listener.onError(result)
       } catch (err) {
-        logger.warn('failChatContinuation listener threw', { topicId: previous.topicId, err })
+        logger.warn('failChatContinuation listener threw', { topicId, err })
       }
     }
-    previous.status = 'error'
-    previous.lifecycle.onTerminal(previous)
-    this.dropPendingSteers(previous.topicId, 'error')
+    this.topicProjection(topicId).failLaunch({
+      executionId: failure.modelId,
+      attemptId: failure.attemptId,
+      userMessageId: failure.userMessageId,
+      error: {
+        ...failure.error,
+        executionFailure: toExecutionFailure(failure.error, failure.modelId)
+      },
+      droppedSteers: failure.droppedSteers
+    })
+    if (previous) {
+      previous.status = 'error'
+      previous.lifecycle.onTerminal(previous)
+    }
+    this.dropPendingSteers(topicId, 'error')
   }
 
   // ── Public: inspection snapshot ───────────────────────────────────

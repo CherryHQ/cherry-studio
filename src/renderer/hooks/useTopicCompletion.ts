@@ -28,6 +28,37 @@ export function useTopicCompletion(
         isError: execution.status === 'unresolved' || execution.status === 'error'
       })
     }
+    for (const execution of view.executions) {
+      if (execution.status === 'active' || execution.messageId || seen.has(execution.attemptId)) continue
+      if (execution.status === 'error' && execution.launchError) {
+        seen.add(execution.attemptId)
+        onFinish(execution.executionId, {
+          attemptId: execution.attemptId,
+          userMessageId: execution.userMessageId,
+          message: {
+            id: '',
+            role: 'assistant',
+            parts: [{ type: 'data-error', data: execution.launchError }]
+          },
+          isAbort: false,
+          isError: true,
+          isLaunchFailure: true
+        })
+      } else if (execution.status === 'paused' && execution.userMessageId) {
+        seen.add(execution.attemptId)
+        onFinish(execution.executionId, {
+          attemptId: execution.attemptId,
+          userMessageId: execution.userMessageId,
+          message: {
+            id: '',
+            role: 'assistant',
+            parts: []
+          },
+          isAbort: true,
+          isError: false
+        })
+      }
+    }
   })
   useEffect(() => {
     if (!topicId) return

@@ -59,7 +59,11 @@ import { createComposerFileTokenSourceId } from '@renderer/utils/message/compose
 import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpers'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
 import { getUnavailableReasoningEfforts } from '@renderer/utils/reasoning'
-import type { ComposerChatTarget, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type ComposerChatTarget,
+  type ComposerQueuedMessagePayload
+} from '@shared/ai/transport'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
@@ -73,6 +77,7 @@ import {
 } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -2144,7 +2149,9 @@ const ChatComposerInner = ({
         }
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
-        toast.error(t('message.error.operation_unavailable'))
+        if (aiStreamAdmissionReason(error) !== aiStreamAdmissionReasons.PROVIDER_DISABLED) {
+          toast.error(t('message.error.operation_unavailable'))
+        }
       } finally {
         if (editSaveInFlightSessionIdRef.current === editingSessionId) {
           editSaveInFlightSessionIdRef.current = null

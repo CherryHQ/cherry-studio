@@ -77,17 +77,36 @@ export function aiErrorDetail(e: unknown): SerializedError | undefined {
 }
 
 export function aiStreamAdmissionReason(e: unknown): AiStreamAdmissionReason | undefined {
-  if (!(e instanceof IpcError) || e.code !== aiErrorCodes.AI_STREAM_ADMISSION_REJECTED) return undefined
-  if (!e.data || typeof e.data !== 'object' || !('reason' in e.data)) return undefined
-  return isAiStreamAdmissionReason(e.data.reason) ? e.data.reason : undefined
+  if (e instanceof IpcError && e.code === aiErrorCodes.AI_STREAM_ADMISSION_REJECTED) {
+    if (!e.data || typeof e.data !== 'object' || !('reason' in e.data)) return undefined
+    return isAiStreamAdmissionReason(e.data.reason) ? e.data.reason : undefined
+  }
+  if (e && typeof e === 'object' && 'name' in e && e.name === 'AiStreamAdmissionError' && 'reason' in e) {
+    return isAiStreamAdmissionReason(e.reason) ? e.reason : undefined
+  }
+  return undefined
 }
 
 export function aiStreamAdmissionDetail(e: unknown): { providerId?: string; modelId?: string } | undefined {
-  if (!(e instanceof IpcError) || e.code !== aiErrorCodes.AI_STREAM_ADMISSION_REJECTED) return undefined
-  if (!e.data || typeof e.data !== 'object') return undefined
-  const data = e.data as { providerId?: unknown; modelId?: unknown }
-  const providerId = typeof data.providerId === 'string' && data.providerId.length > 0 ? data.providerId : undefined
-  const modelId = typeof data.modelId === 'string' && data.modelId.length > 0 ? data.modelId : undefined
+  let raw: { providerId?: unknown; modelId?: unknown } | undefined
+  if (e instanceof IpcError && e.code === aiErrorCodes.AI_STREAM_ADMISSION_REJECTED) {
+    if (e.data && typeof e.data === 'object') {
+      raw = e.data
+    }
+  } else if (e && typeof e === 'object' && 'name' in e && e.name === 'AiStreamAdmissionError') {
+    const candidate = e as { providerId?: unknown; modelId?: unknown; detail?: unknown }
+    const detail =
+      candidate.detail && typeof candidate.detail === 'object'
+        ? (candidate.detail as { providerId?: unknown; modelId?: unknown })
+        : undefined
+    raw = {
+      providerId: candidate.providerId ?? detail?.providerId,
+      modelId: candidate.modelId ?? detail?.modelId
+    }
+  }
+  if (!raw) return undefined
+  const providerId = typeof raw.providerId === 'string' && raw.providerId.length > 0 ? raw.providerId : undefined
+  const modelId = typeof raw.modelId === 'string' && raw.modelId.length > 0 ? raw.modelId : undefined
   return providerId || modelId ? { providerId, modelId } : undefined
 }
 

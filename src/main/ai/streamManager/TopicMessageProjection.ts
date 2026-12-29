@@ -24,6 +24,7 @@ import type { StreamDoneResult, StreamErrorResult, StreamListener, StreamPausedR
 export class TopicMessageProjection extends MessageProjection<TopicProjectionState> implements StreamListener {
   readonly id = 'message-projection'
   private readonly executions = new Map<ExecutionId, ProjectedExecution>()
+  private readonly launchFailures: ProjectedExecution[] = []
   private readonly messages = new Map<ExecutionId, CherryUIMessage>()
   private agent?: { modelId: ExecutionId; readMessage: () => CherryUIMessage | undefined }
 
@@ -42,6 +43,7 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
       this.agent = undefined
     if (replace) {
       this.executions.clear()
+      this.launchFailures.length = 0
       this.messages.clear()
     }
     for (const execution of executions) {
@@ -114,6 +116,37 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
         executionFailure: result.persistence.failure
       })
     } else this.complete(result, 'error')
+  }
+
+  /**
+   * Publish a topic-level continuation/follow-up launch failure without synthesizing an assistant
+   * message row. Normal projection-only chat windows observe this via `useTopicCompletion` and
+   * surface localized feedback while settling any queued steer waiters.
+   */
+  failLaunch(params: {
+    executionId: ExecutionId
+    attemptId: number
+    userMessageId?: string
+    error: ErrorPartData
+    droppedSteers?: readonly { executionId: ExecutionId; attemptId: number; userMessageId: string }[]
+  }): void {
+    this.flush()
+    this.launchFailures.push({
+      executionId: params.executionId,
+      attemptId: params.attemptId,
+      ...(params.userMessageId ? { userMessageId: params.userMessageId } : {}),
+      status: 'error',
+      launchError: params.error
+    })
+    for (const dropped of params.droppedSteers ?? []) {
+      this.launchFailures.push({
+        executionId: dropped.executionId,
+        attemptId: dropped.attemptId,
+        userMessageId: dropped.userMessageId,
+        status: 'paused'
+      })
+    }
+    this.publish(true)
   }
 
   private persistenceFailed(
@@ -223,6 +256,10 @@ export class TopicMessageProjection extends MessageProjection<TopicProjectionSta
   }
 
   private state(): TopicProjectionState {
-    return { kind: 'topic', topicId: this.topicId, executions: [...this.executions.values()] }
+    return {
+      kind: 'topic',
+      topicId: this.topicId,
+      executions: [...this.executions.values(), ...this.launchFailures]
+    }
   }
 }

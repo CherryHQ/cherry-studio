@@ -5,10 +5,11 @@ import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { BaseService } from '@main/core/lifecycle'
 import type * as MainFileUtils from '@main/utils/file'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
-import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import { aiStreamAdmissionReasons, type ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
@@ -75,6 +76,7 @@ describe('ComposerFollowupQueueService', () => {
   const cacheService = application.get('CacheService')
   let service: ComposerFollowupQueueService
   let dispatch: ReturnType<typeof vi.fn>
+  let reportTopicLaunchFailure: ReturnType<typeof vi.fn>
   let windows: ReturnType<typeof createWindowManager>
   let statusListeners: Map<string, (value: unknown) => void>
   let createInternalEntry: ReturnType<typeof vi.fn>
@@ -97,11 +99,12 @@ describe('ComposerFollowupQueueService', () => {
     )
 
     dispatch = vi.fn(async () => ({ mode: 'started' }))
+    reportTopicLaunchFailure = vi.fn()
     createInternalEntry = vi.fn(async () => ({ id: 'entry-1' }))
     windows = createWindowManager()
     deliveryKick = vi.fn()
     MockApplicationUtils.setService('AgentSessionDeliveryService', { kick: deliveryKick })
-    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    MockApplicationUtils.setService('AiStreamManager', { dispatch, reportTopicLaunchFailure })
     MockApplicationUtils.setService('WindowManager', windows.manager)
     MockApplicationUtils.setService('FileManager', {
       createInternalEntry,
@@ -743,5 +746,24 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
       second.id
     ])
+  })
+
+  it('pauses and reports topic launch failure on auto-drain PROVIDER_DISABLED, and propagates when explicitly sent', async () => {
+    const disabledError = new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED, {
+      providerId: 'openai',
+      modelId: 'openai::gpt-4o'
+    })
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+
+    dispatch.mockRejectedValueOnce(disabledError)
+    completeTurn()
+    await flush()
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(true)
+    expect(reportTopicLaunchFailure).toHaveBeenCalledWith(topicId, disabledError)
+
+    dispatch.mockRejectedValueOnce(disabledError)
+    await expect(service.send(topicId, item.id, { propagateAdmissionError: true })).rejects.toBe(disabledError)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(true)
   })
 })

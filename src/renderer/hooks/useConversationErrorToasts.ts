@@ -5,6 +5,7 @@ import { dataApiService } from '@data/DataApiService'
 import { useCommandRuntime } from '@renderer/hooks/command'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { notifyProviderDisabledError } from '@renderer/services/providerDisabledToast'
 import { toast, type ErrorToastContext } from '@renderer/services/toast'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
 import { getProviderDisplayName } from '@renderer/utils/naming'
@@ -112,6 +113,8 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
   const report = useCallback(
     async (error: unknown, modelId?: string, message?: CherryUIMessage) => {
       if (!state.active) return
+      const fallbackModelId = modelId && isUniqueModelId(modelId) ? modelId : undefined
+      if (notifyProviderDisabledError(error, (key) => i18n.t(key), fallbackModelId)) return
       const generation = state.generation
       const identity = modelId && isUniqueModelId(modelId) ? parseUniqueModelId(modelId) : undefined
       const provider = identity
@@ -219,6 +222,7 @@ export function useConversationErrorToasts(scopeKey: string, actions: RecoveryAc
       if (attempt.handled) return
       attempt.executionId = executionId
       attempt.userMessageId ??= event.userMessageId
+      if (event.isLaunchFailure) attempt.accepted = true
       const error = event.message.parts.findLast((part) => part.type === 'data-error')?.data
       // A runtime failure without a structured error can carry its only diagnostic in the trailing text.
       const errorDetail = event.message.parts.findLast((part) => part.type === 'text' && part.text.trim() !== '')
