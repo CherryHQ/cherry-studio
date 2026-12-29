@@ -147,6 +147,18 @@ export type AddressableAgentSession = {
   sessionName: string
 }
 
+export type EligibleAgentSessionMetadata = {
+  sessionId: string
+  agentId: string
+  name: string
+  updatedAt: number
+}
+
+export interface AgentSessionCatalogChangedEvent {
+  readonly kind: 'membership' | 'projection'
+  readonly sessionIds: readonly string[]
+}
+
 function publishTaskReadModelChanges(taskIds: readonly string[]): void {
   if (taskIds.length === 0) return
   // Resolve lazily because AgentTaskService reads the Session-owned relation.
@@ -337,8 +349,22 @@ export class AgentSessionService {
   }
   private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
   readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
+  private readonly catalogChanged = new Emitter<AgentSessionCatalogChangedEvent>()
+  readonly onCatalogChanged: Event<AgentSessionCatalogChangedEvent> = this.catalogChanged.event
   private readonly sessionsDeleted = new Emitter<{ sessionIds: readonly string[]; permanent: boolean }>()
   readonly onSessionsDeleted: Event<{ sessionIds: readonly string[]; permanent: boolean }> = this.sessionsDeleted.event
+
+  private emitCatalogChanged(effects: readonly DataApiDataChangeEffect[], kind: 'membership' | 'projection'): void {
+    const conversationEffect = effects.find((effect) => effect.endpoint === '/agent-sessions' && effect.kind === kind)
+    if (conversationEffect?.entityIds?.length) {
+      this.catalogChanged.fire({ kind, sessionIds: conversationEffect.entityIds })
+    }
+  }
+
+  notifyCatalogChanged(sessionIds: readonly string[], kind: 'membership' | 'projection'): void {
+    const effects = agentSessionReadModelEffects(sessionIds, kind)
+    this.emitCatalogChanged(effects, kind)
+  }
 
   notifySessionsDeleted(sessionIds: readonly string[], permanent: boolean): void {
     if (sessionIds.length === 0) return
@@ -386,6 +412,7 @@ export class AgentSessionService {
       })
     }
     notifyDataApiDataChange(effects)
+    this.emitCatalogChanged(effects, kind)
   }
 
   private linkedToRuns(sessionIds: readonly string[]): boolean {
@@ -717,13 +744,14 @@ export class AgentSessionService {
   setLocalModel(sessionId: string, localModel: LocalAgentModelSelection | null): void {
     const validated = localModel != null ? LocalAgentModelSelectionSchema.parse(localModel) : null
     const stored = validated && validated.kind !== 'native-default' ? validated : null
-    application
+    const result = application
       .get('DbService')
       .getDb()
       .update(sessionsTable)
       .set({ localModel: stored, updatedAt: Date.now() })
       .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
       .run()
+    if (result.changes > 0) this.notifyModelUpdated(sessionId)
   }
 
   getLocalModelTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): LocalAgentModelSelection | undefined {
@@ -1567,6 +1595,7 @@ export class AgentSessionService {
       effects.push({ endpoint: '/agent-sessions/:sessionId/context-usage', routeParams: { sessionId: id } })
     }
     notifyDataApiDataChange(effects)
+    this.emitCatalogChanged(effects, 'projection')
     this.sessionUpdated.fire({ sessionId: id })
     return this.getById(id)
   }
@@ -1905,10 +1934,9 @@ export class AgentSessionService {
       () => application.get('DbService').withWriteTx((tx) => this.setWorkspaceTx(tx, id, source)),
       defaultHandlersFor('Session', id)
     )
-    notifyDataApiDataChange([
-      ...agentSessionReadModelEffects([id], 'projection'),
-      { endpoint: '/agent-workspaces', kind: 'membership' }
-    ])
+    const effects = agentSessionReadModelEffects([id], 'projection')
+    notifyDataApiDataChange([...effects, { endpoint: '/agent-workspaces', kind: 'membership' }])
+    this.emitCatalogChanged(effects, 'projection')
     this.sessionUpdated.fire({ sessionId: id })
     return this.getById(id)
   }
@@ -2936,13 +2964,16 @@ export class AgentSessionService {
       }
     })
 
-    notifyDataApiDataChange(agentSessionReadModelEffects([id], 'projection'))
+    const effects = agentSessionReadModelEffects([id], 'projection')
+    notifyDataApiDataChange(effects)
+    this.emitCatalogChanged(effects, 'projection')
     this.sessionUpdated.fire({ sessionId: id })
     return this.getById(id)
   }
 
   reorder(id: string, anchor: OrderRequest): void {
     application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
+    this.catalogChanged.fire({ kind: 'projection', sessionIds: [id] })
     this.sessionUpdated.fire({ sessionId: id })
   }
 
@@ -2964,7 +2995,42 @@ export class AgentSessionService {
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
     application.get('DbService').withWriteTx((tx) => this.reorderBatchTx(tx, moves))
-    for (const id of new Set(moves.map((move) => move.id))) this.sessionUpdated.fire({ sessionId: id })
+    const ids = [...new Set(moves.map((move) => move.id))]
+    this.catalogChanged.fire({ kind: 'projection', sessionIds: ids })
+    for (const id of ids) this.sessionUpdated.fire({ sessionId: id })
+  }
+
+  /** Batch-read metadata for live conversation sessions whose owning agent is active. */
+  listEligibleSessionMetadataByIds(
+    sessionIds: readonly string[],
+    agentId?: string
+  ): Map<string, EligibleAgentSessionMetadata> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const result = new Map<string, EligibleAgentSessionMetadata>()
+    if (uniqueIds.length === 0) return result
+    const db = application.get('DbService').getDb()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const filters: SQL[] = [
+        inArray(sessionsTable.id, idChunk),
+        conversationFilter,
+        isNull(sessionsTable.deletedAt),
+        isNotNull(sessionsTable.agentId)
+      ]
+      if (agentId) filters.push(eq(sessionsTable.agentId, agentId))
+      const rows = db
+        .select({
+          sessionId: sessionsTable.id,
+          agentId: agentsTable.id,
+          name: sessionsTable.name,
+          updatedAt: sessionsTable.updatedAt
+        })
+        .from(sessionsTable)
+        .innerJoin(agentsTable, and(eq(agentsTable.id, sessionsTable.agentId), isNull(agentsTable.deletedAt)))
+        .where(and(...filters))
+        .all()
+      for (const row of rows) result.set(row.sessionId, row)
+    }
+    return result
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {

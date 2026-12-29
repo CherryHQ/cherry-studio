@@ -353,6 +353,19 @@ const MESSAGE_CURSOR_CONFIG = {
   errorMessage: 'Invalid message cursor'
 }
 
+export interface PendingApprovalPartRow {
+  readonly sessionId: string
+  readonly agentId: string
+  readonly sessionName: string
+  readonly sessionUpdatedAt: number
+  readonly messageId: string
+  readonly messageUpdatedAt: number
+  readonly partId: string
+  readonly approvalId: string
+  readonly part: Extract<CherryMessagePart, { toolCallId: string }>
+  readonly createdAt: number
+}
+
 export interface AgentSessionMessageRangeMetadata {
   readonly createdAt: string
   readonly entityJsonBytes: number
@@ -3699,6 +3712,116 @@ export class AgentSessionMessageService {
     )
   }
 
+  /**
+   * Lists persisted `approval-requested` parts across active conversation sessions whose owning agent is active.
+   * Uses the literal predicate so SQLite resolves the query through `agent_session_message_part_approval_requested_idx`.
+   */
+  listPendingApprovalParts(filter?: {
+    agentId?: string
+    sessionIds?: readonly string[]
+    limit?: number
+  }): PendingApprovalPartRow[] {
+    if (filter?.sessionIds && filter.sessionIds.length === 0) return []
+    const database = application.get('DbService').getDb()
+    const queryChunk = (sessionIdChunk?: readonly string[]) => {
+      const conditions: SQL[] = [
+        sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+        eq(sessionTable.type, 'conversation'),
+        isNull(sessionTable.deletedAt),
+        isNotNull(sessionTable.agentId)
+      ]
+      if (filter?.agentId) conditions.push(eq(sessionTable.agentId, filter.agentId))
+      if (sessionIdChunk) conditions.push(inArray(sessionMessagesTable.sessionId, [...sessionIdChunk]))
+
+      const baseQuery = database
+        .select({
+          sessionId: sessionTable.id,
+          agentId: agentTable.id,
+          sessionName: sessionTable.name,
+          sessionUpdatedAt: sessionTable.updatedAt,
+          messageId: sessionMessagesTable.id,
+          messageUpdatedAt: sessionMessagesTable.updatedAt,
+          partId: sessionMessagePartsTable.id,
+          payload: sessionMessagePartsTable.payload,
+          createdAt: sessionMessagePartsTable.createdAt
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(and(...conditions))
+        .orderBy(desc(sessionMessagePartsTable.createdAt), asc(sessionMessagePartsTable.id))
+
+      return filter?.limit !== undefined && !sessionIdChunk ? baseQuery.limit(filter.limit).all() : baseQuery.all()
+    }
+
+    const rawRows = filter?.sessionIds
+      ? chunk([...new Set(filter.sessionIds)], SQLITE_INARRAY_CHUNK).flatMap((idChunk) => queryChunk(idChunk))
+      : queryChunk()
+
+    const results: PendingApprovalPartRow[] = []
+    for (const row of rawRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'approval-requested' || !part.approval?.id) continue
+      results.push({
+        sessionId: row.sessionId,
+        agentId: row.agentId,
+        sessionName: row.sessionName,
+        sessionUpdatedAt: row.sessionUpdatedAt,
+        messageId: row.messageId,
+        messageUpdatedAt: row.messageUpdatedAt,
+        partId: row.partId,
+        approvalId: part.approval.id,
+        part,
+        createdAt: row.createdAt
+      })
+    }
+    if (filter?.sessionIds && filter.limit !== undefined) {
+      results.sort((a, b) => b.createdAt - a.createdAt || (a.partId < b.partId ? -1 : a.partId > b.partId ? 1 : 0))
+      return results.slice(0, filter.limit)
+    }
+    return results
+  }
+
+  /** Batch-lookup pending approval IDs grouped by sessionId for paginated session summaries. */
+  listPendingApprovalIdsBySessionIds(sessionIds: readonly string[]): Map<string, Set<string>> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const bySession = new Map<string, Set<string>>()
+    if (uniqueIds.length === 0) return bySession
+    const database = application.get('DbService').getDb()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = database
+        .select({
+          sessionId: sessionTable.id,
+          approvalId: sql<string | null>`json_extract(${sessionMessagePartsTable.payload}, '$.approval.id')`
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(
+          and(
+            sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+            inArray(sessionMessagesTable.sessionId, idChunk),
+            eq(sessionTable.type, 'conversation'),
+            isNull(sessionTable.deletedAt),
+            isNotNull(sessionTable.agentId)
+          )
+        )
+        .all()
+      for (const row of rows) {
+        if (!row.approvalId) continue
+        let ids = bySession.get(row.sessionId)
+        if (!ids) {
+          ids = new Set<string>()
+          bySession.set(row.sessionId, ids)
+        }
+        ids.add(row.approvalId)
+      }
+    }
+    return bySession
+  }
+
   deleteSessionMessage(sessionId: string, messageId: string): void {
     if (!messageId) {
       throw DataApiErrorFactory.validation({ messageId: ['must not be empty'] })
@@ -3724,6 +3847,7 @@ export class AgentSessionMessageService {
         ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   getSessionMessage(
@@ -5292,6 +5416,7 @@ export class AgentSessionMessageService {
           : []),
         { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
       ])
+      agentSessionService.notifyCatalogChanged([persisted.sessionId], 'membership')
       if (input.scheduledRun) {
         agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
       }

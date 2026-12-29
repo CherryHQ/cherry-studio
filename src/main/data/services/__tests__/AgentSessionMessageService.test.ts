@@ -6087,4 +6087,119 @@ describe('AgentSessionMessageService', () => {
     ).not.toThrow()
     expect(agentSessionService.getContextUsage(SESSION_ID)).toBeNull()
   })
+
+  describe('listPendingApprovalParts and listPendingApprovalIdsBySessionIds', () => {
+    function saveApprovalMessage(
+      sessionId: string,
+      messageId: string,
+      approvalId: string,
+      state = 'approval-requested'
+    ) {
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        message: {
+          id: messageId,
+          role: 'assistant',
+          status: 'paused',
+          data: {
+            parts: [
+              {
+                type: 'dynamic-tool',
+                toolName: 'bash',
+                toolCallId: `tc-${approvalId}`,
+                state,
+                input: { command: `echo ${approvalId}` },
+                approval: { id: approvalId, ...(state !== 'approval-requested' ? { approved: true } : {}) }
+              } as CherryMessagePart
+            ]
+          }
+        }
+      })
+    }
+
+    it('enforces all four session and agent eligibility predicates and supports filters', async () => {
+      await seedAgent('agent-active', 'Active Agent')
+      await seedAgent('agent-other', 'Other Agent')
+      await seedAgent('agent-deleted', 'Deleted Agent', Date.now())
+
+      await seedSessions([
+        { id: 'sess-active-1', agentId: 'agent-active', name: 'Active 1', type: 'conversation', orderKey: 'b1' },
+        { id: 'sess-active-2', agentId: 'agent-other', name: 'Active 2', type: 'conversation', orderKey: 'b2' },
+        { id: 'sess-bg', agentId: 'agent-active', name: 'Background', type: 'background', orderKey: 'b3' },
+        { id: 'sess-trashed', agentId: 'agent-active', name: 'Trashed', type: 'conversation', orderKey: 'b4' },
+        { id: 'sess-orphan', agentId: null, name: 'Orphan', type: 'conversation', orderKey: 'b5' },
+        { id: 'sess-del-agent', agentId: 'agent-deleted', name: 'Deleted Agent', type: 'conversation', orderKey: 'b6' }
+      ])
+
+      saveApprovalMessage('sess-active-1', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e001', 'ap-active-1')
+      saveApprovalMessage('sess-active-1', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e002', 'ap-resolved', 'output-available')
+      saveApprovalMessage('sess-active-2', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e003', 'ap-active-2')
+      saveApprovalMessage('sess-bg', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e004', 'ap-bg')
+      saveApprovalMessage('sess-trashed', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e005', 'ap-trashed')
+      saveApprovalMessage('sess-orphan', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e006', 'ap-orphan')
+      saveApprovalMessage('sess-del-agent', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e007', 'ap-del-agent')
+      await dbh.db
+        .update(agentSessionTable)
+        .set({ deletedAt: Date.now() })
+        .where(eq(agentSessionTable.id, 'sess-trashed'))
+
+      const all = agentSessionMessageService.listPendingApprovalParts()
+      expect(all.map((row) => row.approvalId).sort()).toEqual(['ap-active-1', 'ap-active-2'])
+
+      const filteredAgent = agentSessionMessageService.listPendingApprovalParts({ agentId: 'agent-active' })
+      expect(filteredAgent.map((row) => row.approvalId)).toEqual(['ap-active-1'])
+
+      const limited = agentSessionMessageService.listPendingApprovalParts({ limit: 1 })
+      expect(limited).toHaveLength(1)
+
+      const bySession = agentSessionMessageService.listPendingApprovalIdsBySessionIds([
+        'sess-active-1',
+        'sess-active-2',
+        'sess-bg',
+        'sess-trashed',
+        'sess-orphan',
+        'sess-del-agent'
+      ])
+      expect(bySession.get('sess-active-1')).toEqual(new Set(['ap-active-1']))
+      expect(bySession.get('sess-active-2')).toEqual(new Set(['ap-active-2']))
+      expect(bySession.has('sess-bg')).toBe(false)
+      expect(bySession.has('sess-trashed')).toBe(false)
+      expect(bySession.has('sess-orphan')).toBe(false)
+      expect(bySession.has('sess-del-agent')).toBe(false)
+      expect(agentSessionMessageService.listPendingApprovalIdsBySessionIds([])).toEqual(new Map())
+    })
+
+    it('uses the agent_session_message_part_approval_requested_idx partial index without scanning parts or messages', async () => {
+      await seedAgent('agent-plan', 'Plan Agent')
+      await seedSession({ id: 'sess-plan', agentId: 'agent-plan', name: 'Plan', type: 'conversation', orderKey: 'p1' })
+      saveApprovalMessage('sess-plan', '018f6ed6-73b8-7f40-8d0d-9bb2f8f1e010', 'ap-plan')
+
+      const plan: string[] = []
+      const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
+      const spy = vi.spyOn(dbh.sqlite, 'prepare').mockImplementation((source: string) => {
+        const statement = prepare(source)
+        if (!source.includes("'approval-requested'")) return statement
+        const all = statement.all.bind(statement)
+        statement.all = (...params: unknown[]) => {
+          const rows = prepare('EXPLAIN QUERY PLAN ' + source).all(...params) as Array<{ detail: string }>
+          plan.push(...rows.map((row) => row.detail))
+          return all(...params)
+        }
+        return statement
+      })
+
+      try {
+        const rows = agentSessionMessageService.listPendingApprovalParts()
+        expect(rows.map((row) => row.approvalId)).toEqual(['ap-plan'])
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(plan.some((line) => line.includes('USING INDEX agent_session_message_part_approval_requested_idx'))).toBe(
+        true
+      )
+      expect(plan).not.toContain('SCAN agent_session_message_part')
+      expect(plan).not.toContain('SCAN agent_session_message')
+    })
+  })
 })
