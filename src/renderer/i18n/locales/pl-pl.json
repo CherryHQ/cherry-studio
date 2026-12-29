@@ -8330,6 +8330,7 @@
   "update.history.unavailable": "Nie udało się załadować historii aktualizacji. Dostępne informacje są widoczne poniżej.",
   "update.install": "Zainstaluj",
   "update.installFailed": "Nie udało się rozpocząć instalacji aktualizacji. Spróbuj ponownie.",
+  "update.installRestartRequired": "Nie udało się rozpocząć instalacji aktualizacji. Uruchom aplikację ponownie, zanim spróbujesz jeszcze raz.",
   "update.later": "Później",
   "update.message": "Nowa wersja {{version}} jest gotowa, czy chcesz ją teraz zainstalować?",
   "update.noReleaseNotes": "Brak informacji o wydaniu",

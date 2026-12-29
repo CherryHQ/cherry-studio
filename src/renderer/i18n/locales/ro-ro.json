@@ -8218,6 +8218,7 @@
   "update.history.unavailable": "Istoricul actualizărilor nu a putut fi încărcat. Notele disponibile sunt afișate mai jos.",
   "update.install": "Instalează",
   "update.installFailed": "Instalarea actualizării nu a putut începe. Încearcă din nou.",
+  "update.installRestartRequired": "Instalarea actualizării nu a putut începe. Repornește aplicația înainte de a încerca din nou.",
   "update.later": "Mai târziu",
   "update.message": "Noua versiune {{version}} este gata, vrei să o instalezi acum?",
   "update.noReleaseNotes": "Nicio notă de lansare",

@@ -19,6 +19,7 @@ import { regionService } from '@main/services/RegionService'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
 import type { RetryPolicy } from '@shared/data/api/schemas/jobs'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
+import { appUpdateErrorCodes } from '@shared/ipc/errors/appUpdate'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { AppUpdaterNotAvailablePayload } from '@shared/ipc/schemas/app'
 import type { OutputFor } from '@shared/ipc/types'
@@ -713,7 +714,10 @@ export class AppUpdaterService extends BaseService {
       throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'The confirmed update is no longer the downloaded one')
     }
     if (this.installClaimed) {
-      throw new IpcError(IpcErrorCode.INTERNAL, 'The updater cannot install again until the app restarts')
+      throw new IpcError(
+        appUpdateErrorCodes.APP_UPDATE_RESTART_REQUIRED,
+        'The updater cannot install again until the app restarts'
+      )
     }
     this.pendingInstall ??= this.runInstall().finally(() => {
       this.pendingInstall = null
@@ -760,7 +764,10 @@ export class AppUpdaterService extends BaseService {
     if (quitStillScheduled) this.refuseScheduledQuit()
     if (isMac || quitStillScheduled) this.installClaimed = true
     logFailure(logger, 'update install failed', failure, 'update.install', classifyUpdateFailure(failure))
-    throw new IpcError(IpcErrorCode.INTERNAL, 'The downloaded update could not be installed')
+    throw new IpcError(
+      this.installClaimed ? appUpdateErrorCodes.APP_UPDATE_RESTART_REQUIRED : IpcErrorCode.INTERNAL,
+      'The downloaded update could not be installed'
+    )
   }
 
   /**

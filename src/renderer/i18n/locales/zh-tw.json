@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "更新歷史暫時無法載入，下方顯示已有日誌。",
   "update.install": "立即安裝",
   "update.installFailed": "無法開始安裝更新，請重試。",
+  "update.installRestartRequired": "無法開始安裝更新，請重新啟動應用程式後再試。",
   "update.later": "稍後",
   "update.message": "新版本 {{version}} 已準備就緒，是否立即安裝？",
   "update.noReleaseNotes": "目前沒有更新日誌",

@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "更新履歴を読み込めませんでした。取得済みの内容を以下に表示しています。",
   "update.install": "今すぐインストール",
   "update.installFailed": "アップデートのインストールを開始できませんでした。もう一度お試しください。",
+  "update.installRestartRequired": "アップデートのインストールを開始できませんでした。アプリを再起動してから、もう一度お試しください。",
   "update.later": "後で",
   "update.message": "新バージョン {{version}} が利用可能です。今すぐインストールしますか？",
   "update.noReleaseNotes": "暫無更新日誌",

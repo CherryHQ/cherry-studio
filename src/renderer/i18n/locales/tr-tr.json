@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "Güncelleme geçmişi yüklenemedi. Mevcut notlar aşağıda gösteriliyor.",
   "update.install": "Yükle",
   "update.installFailed": "Güncelleme yüklemesi başlatılamadı. Tekrar deneyin.",
+  "update.installRestartRequired": "Güncelleme yüklemesi başlatılamadı. Tekrar denemeden önce uygulamayı yeniden başlatın.",
   "update.later": "Daha sonra",
   "update.message": "Yeni {{version}} sürümü hazır. Şimdi yüklensin mi?",
   "update.noReleaseNotes": "Sürüm notu yok",

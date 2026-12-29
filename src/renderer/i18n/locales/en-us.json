@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "Update history could not be loaded. Available notes are shown below.",
   "update.install": "Install",
   "update.installFailed": "Could not start installing the update. Try again.",
+  "update.installRestartRequired": "Could not start installing the update. Restart the app before trying again.",
   "update.later": "Later",
   "update.message": "New version {{version}} is ready, do you want to install it now?",
   "update.noReleaseNotes": "No release notes",

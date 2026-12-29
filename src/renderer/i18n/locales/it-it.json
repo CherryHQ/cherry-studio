@@ -8213,6 +8213,7 @@
   "update.history.unavailable": "Impossibile caricare la cronologia degli aggiornamenti. Le note disponibili sono mostrate di seguito.",
   "update.install": "Installa",
   "update.installFailed": "Impossibile avviare l'installazione dell'aggiornamento. Riprova.",
+  "update.installRestartRequired": "Impossibile avviare l'installazione dell'aggiornamento. Riavvia l'app prima di riprovare.",
   "update.later": "Più tardi",
   "update.message": "La nuova versione {{version}} è pronta. Vuoi installarla ora?",
   "update.noReleaseNotes": "Nessuna nota di rilascio",

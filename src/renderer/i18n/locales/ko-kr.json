@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "업데이트 기록을 불러오지 못했습니다. 사용 가능한 릴리스 노트가 아래에 표시됩니다.",
   "update.install": "설치",
   "update.installFailed": "업데이트 설치를 시작할 수 없습니다. 다시 시도하세요.",
+  "update.installRestartRequired": "업데이트 설치를 시작할 수 없습니다. 앱을 다시 시작한 후 다시 시도하세요.",
   "update.later": "나중에",
   "update.message": "새 버전 {{version}}이 준비되었습니다. 지금 설치하시겠습니까?",
   "update.noReleaseNotes": "릴리스 노트 없음",

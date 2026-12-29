@@ -8213,6 +8213,7 @@
   "update.history.unavailable": "Não foi possível carregar o histórico de atualizações. As notas disponíveis são apresentadas abaixo.",
   "update.install": "Instalar",
   "update.installFailed": "Não foi possível iniciar a instalação da atualização. Tente novamente.",
+  "update.installRestartRequired": "Não foi possível iniciar a instalação da atualização. Reinicie a aplicação antes de tentar novamente.",
   "update.later": "Mais tarde",
   "update.message": "Nova versão {{version}} disponível, deseja instalar agora?",
   "update.noReleaseNotes": "Sem notas de versão",

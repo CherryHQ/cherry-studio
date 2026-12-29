@@ -8213,6 +8213,7 @@
   "update.history.unavailable": "Impossible de charger l’historique des mises à jour. Les notes disponibles sont affichées ci-dessous.",
   "update.install": "Installer",
   "update.installFailed": "Impossible de démarrer l'installation de la mise à jour. Réessayez.",
+  "update.installRestartRequired": "Impossible de démarrer l'installation de la mise à jour. Redémarrez l'application avant de réessayer.",
   "update.later": "Plus tard",
   "update.message": "Nouvelle version {{version}} disponible, voulez-vous l'installer maintenant ?",
   "update.noReleaseNotes": "Aucune note de version",

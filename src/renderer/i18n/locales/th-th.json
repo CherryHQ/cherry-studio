@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "ไม่สามารถโหลดประวัติการอัปเดตได้ บันทึกที่มีอยู่จะแสดงด้านล่าง",
   "update.install": "ติดตั้ง",
   "update.installFailed": "เริ่มติดตั้งอัปเดตไม่ได้ โปรดลองอีกครั้ง",
+  "update.installRestartRequired": "เริ่มติดตั้งอัปเดตไม่ได้ โปรดรีสตาร์ตแอปก่อนลองอีกครั้ง",
   "update.later": "ภายหลัง",
   "update.message": "เวอร์ชันใหม่ {{version}} พร้อมแล้ว ต้องการติดตั้งตอนนี้หรือไม่?",
   "update.noReleaseNotes": "ไม่มีบันทึกประจำรุ่น",

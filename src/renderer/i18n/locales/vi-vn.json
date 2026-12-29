@@ -8212,6 +8212,7 @@
   "update.history.unavailable": "Không thể tải lịch sử cập nhật. Các ghi chú hiện có được hiển thị bên dưới.",
   "update.install": "Cài đặt",
   "update.installFailed": "Không thể bắt đầu cài đặt bản cập nhật. Hãy thử lại.",
+  "update.installRestartRequired": "Không thể bắt đầu cài đặt bản cập nhật. Hãy khởi động lại ứng dụng trước khi thử lại.",
   "update.later": "Sau đó",
   "update.message": "Phiên bản mới {{version}} đã sẵn sàng, bạn có muốn cài đặt ngay bây giờ không?",
   "update.noReleaseNotes": "Không có ghi chú phát hành",

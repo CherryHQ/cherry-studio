@@ -8218,6 +8218,7 @@
   "update.history.unavailable": "Historii aktualizací nelze načíst. Níže jsou zobrazeny dostupné poznámky.",
   "update.install": "Nainstalovat",
   "update.installFailed": "Instalaci aktualizace se nepodařilo spustit. Zkuste to znovu.",
+  "update.installRestartRequired": "Instalaci aktualizace se nepodařilo spustit. Před dalším pokusem restartujte aplikaci.",
   "update.later": "Později",
   "update.message": "Nová verze {{version}} je připravena. Chcete ji nainstalovat hned?",
   "update.noReleaseNotes": "Žádné poznámky k vydání",
