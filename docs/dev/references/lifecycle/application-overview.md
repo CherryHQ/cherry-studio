@@ -69,7 +69,7 @@ During WhenReady, WindowManager creates Main with its saved geometry and native 
 
 `ProtocolService` listens for a plain second launch and a macOS Finder or Dock reopen from Background. These requests focus the visible upgrade panel or ask MainWindowService to present Main once services are ready. A tray request follows the same first-screen timing. A navigation deep link received after Main has closed creates a new Main with the destination in its init data. Links targeting a live renderer wait until its navigation listener is ready.
 
-If a `fail-fast` service throws, bootstrap closes any window it still owns and shows the Exit or Restart dialog.
+If a `fail-fast` service throws, bootstrap closes any window it still owns and generally shows the Exit or Restart dialog. If the database has a migration newer than this build bundles, the dialog prompts the user to update Cherry Studio and offers Quit.
 
 ## Shutdown Flow
 

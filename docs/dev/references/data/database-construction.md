@@ -23,14 +23,15 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 | # | Step | Notes |
 |---|---|---|
 | 1 | `ensureDatabaseIntegrity()` (constructor) | Deletes a 0-byte `.db` and orphaned `-wal`/`-shm` sidecars to avoid `SQLITE_IOERR_SHORT_READ`. Opening the DB can delete files. |
-| 2 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
-| 3 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
-| 4 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
-| 5 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
+| 2 | Check the applied migration timestamp | If it is ahead of the latest bundled migration, startup exits with an upgrade prompt before configuring WAL or writing schema data. |
+| 3 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
+| 4 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
+| 5 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
+| 6 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
 After configuring PRAGMAs, `DbService` compares the bundled journal with the last applied timestamp on its open connection. A pending upgrade starts immediately in a worker. The upgrade event exposes worker completion and a snapshot reader on the existing connection. If the worker is still running after one second, the panel requests its display preferences and the occupied byte count. Preference keys missing from an older schema use their defaults. The calculation `(page_count − freelist_count) × page_size` paces the visual estimate. [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow)
 
-`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 3–4. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 3–4 on the main connection.
+`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 4–5. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 4–5 on the main connection.
 
 The main process keeps one persistent business connection. Its per-connection settings remain in effect for its lifetime.
 
