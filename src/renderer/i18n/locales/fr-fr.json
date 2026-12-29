@@ -6959,6 +6959,7 @@
   "settings.plugins.notFound": "Plugin introuvable.",
   "settings.plugins.previewInstall": "Aperçu",
   "settings.plugins.resetField": "Réinitialiser",
+  "settings.plugins.settingsLoadFailed": "Impossible de charger les paramètres de l’extension.",
   "settings.plugins.skillsCountBadge_many": "{{count}} compétences",
   "settings.plugins.skillsCountBadge_one": "{{count}} compétence",
   "settings.plugins.skillsCountBadge_other": "{{count}} compétences",

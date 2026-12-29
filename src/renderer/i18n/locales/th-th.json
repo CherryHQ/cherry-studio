@@ -6959,6 +6959,7 @@
   "settings.plugins.notFound": "ไม่พบปลั๊กอิน",
   "settings.plugins.previewInstall": "ดูตัวอย่าง",
   "settings.plugins.resetField": "รีเซ็ตเป็นค่าเริ่มต้น",
+  "settings.plugins.settingsLoadFailed": "โหลดการตั้งค่าปลั๊กอินไม่สำเร็จ",
   "settings.plugins.skillsCountBadge_one": "{{count}} สกิล",
   "settings.plugins.skillsCountBadge_other": "{{count}} สกิล",
   "settings.plugins.skillsSection": "สกิล ({{count}})",

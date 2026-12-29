@@ -6959,6 +6959,7 @@
   "settings.plugins.notFound": "플러그인을 찾을 수 없습니다.",
   "settings.plugins.previewInstall": "미리보기",
   "settings.plugins.resetField": "기본값으로 재설정",
+  "settings.plugins.settingsLoadFailed": "플러그인 설정을 불러오지 못했습니다.",
   "settings.plugins.skillsCountBadge_one": "스킬 {{count}}개",
   "settings.plugins.skillsCountBadge_other": "스킬 {{count}}개",
   "settings.plugins.skillsSection": "스킬 ({{count}})",
