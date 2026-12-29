@@ -88,10 +88,32 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     expect(extractPdfTextMock).toHaveBeenCalled()
   })
 
+  it.each([
+    ['txt', 'The customer for the order is 陈.'],
+    ['md', 'The total change for the month of September was −15%.']
+  ])('preserves isolated non-ASCII characters in UTF-8 .%s attachments', async (ext, text) => {
+    getByIdMock.mockResolvedValueOnce({ ext })
+    readMock.mockResolvedValueOnce({ content: Buffer.from(text) })
+    expect(await extractDocumentText('e1')).toBe(text)
+  })
+
   it('decodes HTML attachments using their declared charset', async () => {
     const page = '<!doctype html><html><head><meta charset="windows-1251"></head><body>Склад Москва</body></html>'
     getByIdMock.mockResolvedValueOnce({ ext: 'HTML' })
     readMock.mockResolvedValueOnce({ content: iconv.encode(page, 'windows-1251') })
+    expect(await extractDocumentText('e1')).toBe(page)
+  })
+
+  it('decodes ISO-2022-JP HTML attachments containing JIS escape sequences', async () => {
+    const phrase = '操作手順を確認する'
+    const page = `<!doctype html><html><head><meta charset="ISO-2022-JP"></head><body>${phrase}</body></html>`
+    const content = Buffer.concat([
+      Buffer.from('<!doctype html><html><head><meta charset="ISO-2022-JP"></head><body>'),
+      Buffer.from('GyRCQWA6bjxqPWckcjNORyckOSRrGyhC', 'base64'),
+      Buffer.from('</body></html>')
+    ])
+    getByIdMock.mockResolvedValueOnce({ ext: 'html' })
+    readMock.mockResolvedValueOnce({ content })
     expect(await extractDocumentText('e1')).toBe(page)
   })
 

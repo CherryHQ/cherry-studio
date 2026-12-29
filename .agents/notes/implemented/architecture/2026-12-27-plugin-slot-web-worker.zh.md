@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-27-plugin-slot-web-worker.md) | 中文
 
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
+
 ## 问题
 
 用户在会话概览中选择只看检查失败的 PR。刷新后，PR 17 取代了 PR 42。筛选条件应该保留，新点击应打开 17，迟到的旧点击不能再打开 42。另一个窗口仍应显示全部评审。插件作者希望用 React 编排这段交互，按钮、主题和焦点仍由 Cherry 管理。
@@ -92,7 +94,7 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 ### 单独批准可执行代码
 
-[官方 1.1 扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口、将 SDK 版本范围限制在 `^1.1.0` 内并取得 `ui.worker` 授权。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
+[官方扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
 
 只有受信任的启动代码批准了插件 ID 和确切的归档 SHA-512 摘要，[加载器](../../../../src/main/features/plugins/package/official/runtime.ts)才会把经过校验的代码交给当前发布实例。服务端不能通过自己的声明授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
 
@@ -106,9 +108,9 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 ## 兼容性与迁移
 
-加载器继续拒绝 `native.ui`。旧宿主沿用 1.0 服务端包。兼容新契约但未单独批准 Worker 的宿主展示校验过的降级文档。无效包在准入阶段被拒绝。`pnpm plugin:schemas --worker <directory>` 单独生成本地扩展 schema，保留已发布的 1.0 schema。
+`pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 
-[隔离试跑](../../../../scripts/official-plugins/trial.sh)批准本地构建的 GitHub 归档。生产环境继续使用内置注册。1.1 schema 和软件包尚未发布。
+[隔离试跑](../../../../scripts/official-plugins/trial.sh)批准本地构建的 GitHub 归档。生产环境从签名目录安装，默认不批准 Worker 执行。
 
 ## 后果
 
@@ -123,4 +125,4 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 - AC3 — 用 PR 17 替换 42 后筛选条件保留。旧点击无效，新点击只触发一次选择并打开 17。`PluginSurfaceWorker.test.tsx` 和 `SurfacePublication.test.ts` 分别验证边界两端。
 - AC4 — 点击超时、异常和非法消息均恢复到可用的降级控件。读取失败后控件变为禁用。恢复时没有重放选择或命令。
 - AC5 — 切换会话、重新登录、关闭窗口和停用插件都终止了对应的 Worker。另一窗口仍可操作。试跑确认页面关闭后已接纳的智能体回合正常完成。
-- AC6 — `--static` 包和批准摘要不匹配的交互包都能在不启动 Worker 的情况下打开 PR 42 详情页。归档测试验证 SDK 1.0 拒绝 1.1 入口。
+- AC6 — `--static` 包和批准摘要不匹配的交互包都能在不启动 Worker 的情况下打开 PR 42 详情页。归档测试确认 SDK 1.0 接受已声明的 Worker，并拒绝缺少权限或协议不受支持的包。

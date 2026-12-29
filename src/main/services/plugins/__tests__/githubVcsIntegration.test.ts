@@ -152,7 +152,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
       })
       const source = await readFile(path.join(output, 'com.cherryai.studio/server/index.mjs'), 'utf8')
       const entry = instantiatePluginModule(
-        linkPluginEntry(source, 'server'),
+        linkPluginEntry(source),
         new Map(Object.entries(serverHostModules))
       ) as ServerPluginModule
       if (!isDefinedServerPlugin(entry) || entry.id !== id) throw new Error('Wrong server identity')

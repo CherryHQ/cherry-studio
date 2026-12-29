@@ -8,18 +8,16 @@ import { StringDecoder } from 'node:string_decoder'
 import { promisify } from 'node:util'
 
 import { parse, type Program, tokTypes } from 'acorn'
-import { parse as parseCss } from 'postcss'
 
 import * as sdk from '@cherrystudio/plugin-sdk'
 import * as api from '@cherrystudio/plugin-sdk/api'
-import { allowedImports, type HostModules, pluginCssPrefix, type PluginSide } from '@cherrystudio/plugin-sdk/build'
+import type { HostModules } from '@cherrystudio/plugin-sdk/build'
 import * as genUi from '@cherrystudio/plugin-sdk/gen-ui'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 
 import { compilePluginFactory, type LinkedPluginModule } from '../../../../../shared/utils/officialPluginModule'
-import { namespace } from './contracts'
-import type { parseOfficialManifest } from './manifest'
+import type { readOfficialArchive } from './archive'
 
 /** The linker and server loader must expose exactly the same host modules and exports. */
 export const serverHostModules = {
@@ -69,8 +67,7 @@ function rejectTopLevelAwait(program: Program) {
 }
 
 /** Link only the flat ESM subset emitted by the builder. Never resolve a path or invoke a global module loader. */
-export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginModule {
-  const allowed = allowedImports(side)
+export function linkPluginEntry(source: string): LinkedPluginModule {
   const imports = new Set<number>()
   const program = parse(source, {
     ecmaVersion: 'latest',
@@ -88,9 +85,9 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
     if (node.type === 'ImportDeclaration') {
       imports.delete(node.start)
       const from = node.source.value
-      if (typeof from !== 'string' || !allowed.has(from) || node.attributes.length || !node.specifiers.length)
+      const names = typeof from === 'string' && exportsByModule.get(from)
+      if (!names || node.attributes.length || !node.specifiers.length)
         throw new Error(`Unexpected external import: ${from}`)
-      const names = exportsByModule.get(from)
       for (const spec of node.specifiers) {
         const name =
           spec.type === 'ImportNamespaceSpecifier'
@@ -100,7 +97,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
               : spec.imported.type === 'Identifier'
                 ? spec.imported.name
                 : String(spec.imported.value)
-        if (name !== null && names && !names.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
+        if (name !== null && !names.has(name)) throw new Error(`Missing host export: ${from}/${name}`)
         bindings.push({ from, local: spec.local.name, name })
       }
     } else if (node.type === 'ExportNamedDeclaration' && !node.source && !node.declaration) {
@@ -130,47 +127,7 @@ export function linkPluginEntry(source: string, side: PluginSide): LinkedPluginM
   return entry
 }
 
-function checkScopedStyles(css: string, pluginId: string) {
-  let root
-  try {
-    root = parseCss(css, { from: undefined })
-  } catch (cause) {
-    throw new Error('Expected scoped plugin CSS', { cause })
-  }
-  const [scope, extra] = root.nodes.filter((node) => node.type !== 'comment')
-  if (
-    extra ||
-    scope?.type !== 'atrule' ||
-    scope.name !== 'scope' ||
-    !scope.nodes ||
-    scope.params !== `([data-cherry-plugin="${pluginId}"])`
-  ) {
-    throw new Error('Expected scoped plugin CSS')
-  }
-  // @scope confines selectors, but registrations such as @property still affect the document.
-  const prefix = pluginCssPrefix(pluginId)
-  scope.walkAtRules((rule) => {
-    const kind = rule.name.toLowerCase()
-    if (['media', 'supports', 'container', 'starting-style', 'scope'].includes(kind)) return
-    if (['property', 'keyframes', 'layer'].includes(kind) && rule.nodes) {
-      const start = kind === 'property' ? '--' + prefix : prefix
-      if (rule.params.startsWith(start) && /^[a-zA-Z0-9-]+$/.test(rule.params.slice(start.length))) return
-    }
-    throw new Error('Expected scoped plugin CSS: @' + rule.name)
-  })
-}
-
-/** Link completed entries without evaluating plugin code or consulting the author's build tool. */
-export function linkOfficialEntries(
-  manifest: ReturnType<typeof parseOfficialManifest>,
-  files: Record<string, Uint8Array>
-) {
-  const decode = new TextDecoder('utf-8', { fatal: true })
-  function link(side: PluginSide) {
-    const path = manifest.extension.native[side]
-    return path ? linkPluginEntry(decode.decode(files[path.slice(2)]), side) : undefined
-  }
-  const css = decode.decode(files[namespace + '/ui/styles.css'])
-  if (css) checkScopedStyles(css, manifest.pluginId)
-  return { server: link('server'), ui: link('ui'), css }
+export function linkOfficialServer({ manifest, files }: ReturnType<typeof readOfficialArchive>) {
+  const path = manifest.extension.native.server.slice(2)
+  return linkPluginEntry(new TextDecoder('utf-8', { fatal: true }).decode(files[path]))
 }
