@@ -997,8 +997,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "de183ea2582dd0fb",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1111,6 +1111,10 @@
       {
         "id": "openai-codex",
         "name": "OpenAI Codex"
+      },
+      {
+        "id": "openai-oidc",
+        "name": "OpenAI (OIDC)"
       },
       {
         "id": "grok-cli",
