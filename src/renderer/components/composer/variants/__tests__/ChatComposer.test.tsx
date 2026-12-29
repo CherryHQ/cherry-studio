@@ -50,6 +50,7 @@ import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
 import type { ComposerSuggestionItem } from '../../quickPanel'
 import type { ComposerSerializedToken } from '../../tokens'
 import type { ComposerToolFooterAction } from '../../toolLauncher'
+import { ChatComposerStateProvider } from '../chat/ChatComposerStateContext'
 import { readChatDraftPresence, subscribeChatDraftCache } from '../chat/chatDraftCache'
 import ChatComposer, { ChatHomeComposer, ChatPlacementComposer } from '../ChatComposer'
 
@@ -4444,6 +4445,40 @@ describe('ChatComposer', () => {
       expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
       expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
     })
+  })
+
+  it('dispatches each topic last-used model after switching the reused composer', async () => {
+    mocks.model = modelB
+    const onSend = vi.fn().mockResolvedValue(undefined)
+    const conversation = (id: string, lastModel: Model) => (
+      <ChatComposerStateProvider
+        topicId={id}
+        value={{
+          contextUsage: null,
+          lastUsedModelId: lastModel.id,
+          lastUsedModelPending: false,
+          providerQuotaExhausted: false,
+          suggestSubscriptionModel: false,
+          chatTarget: undefined,
+          assistantContext: undefined,
+          providers: undefined
+        }}>
+        <ChatHomeComposer topic={{ ...topic, id }} onSend={onSend} />
+      </ChatComposerStateProvider>
+    )
+    const view = render(conversation('topic-b', modelB))
+    view.rerender(conversation(topic.id, model))
+    await mocks.surfaceProps?.onSendDraft({ text: 'cloud follow-up', tokens: [] })
+    expect(onSend).toHaveBeenLastCalledWith('cloud follow-up', expect.objectContaining({ mentionedModels: [model.id] }))
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model A')
+
+    view.rerender(conversation('topic-b', modelB))
+    expect(screen.getByTestId('composer-send-accessory')).toHaveTextContent('Model B')
+    await mocks.surfaceProps?.onSendDraft({ text: 'local follow-up', tokens: [] })
+    expect(onSend).toHaveBeenLastCalledWith(
+      'local follow-up',
+      expect.objectContaining({ mentionedModels: [modelB.id] })
+    )
   })
 
   it('submits the restored last-used model for an assistant-less topic', async () => {
