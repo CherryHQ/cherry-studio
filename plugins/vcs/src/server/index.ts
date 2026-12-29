@@ -1,12 +1,7 @@
 import path from 'node:path'
 
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
-import {
-  agentContextProviderHook,
-  agentWorkspaceProvisionerToken,
-  agentTurnAfterHook,
-  agentTurnBeforeHook
-} from '@cherrystudio/plugin-sdk/server/agent'
+import * as agent from '@cherrystudio/plugin-sdk/server/agent'
 
 import manifest from '../../plugin.json' with { type: 'json' }
 import { vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
@@ -23,11 +18,21 @@ import {
 } from './projectSettings'
 import { switchBranch } from './refs'
 import { vcsRpcContract } from './rpcContract'
-import { readVcsSettings, resolveWorktreesRoot } from './settings'
+import { DEFAULT_VCS_SETTINGS, readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
+import { createWorkspaceStorageProvider } from './workspaceStorageProvider'
 import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktreeProvisioner'
+
+// Older SDK 1.0 hosts link the namespace but do not export storage capabilities.
+const {
+  agentContextProviderHook,
+  agentWorkspaceProvisionerToken,
+  agentWorkspaceStorageProviderToken,
+  agentTurnBeforeHook,
+  agentTurnAfterHook
+} = agent
 
 export default defineServerPlugin({
   id: manifest.name,
@@ -37,7 +42,7 @@ export default defineServerPlugin({
     onError: 'pass'
   })),
   setup(ctx) {
-    const getSettings = () => readVcsSettings(ctx.storage)
+    const getSettings = () => readVcsSettings(ctx.storage).catch(() => DEFAULT_VCS_SETTINGS)
     const git = createGit(ctx.system, process.platform, {
       getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
     })
@@ -80,6 +85,16 @@ export default defineServerPlugin({
           writeWorkspaceDefaultBase(ctx.storage, workspaceId, defaultBase)
       })
     )
+    if (agentWorkspaceStorageProviderToken) {
+      ctx.registerProvider(
+        agentWorkspaceStorageProviderToken,
+        createWorkspaceStorageProvider({
+          defaultWorktreesRoot,
+          getSettings: () => readVcsSettings(ctx.storage),
+          logger: ctx.logger
+        })
+      )
+    }
     ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
 
     const turnSnapshots = createTurnSnapshotManager({

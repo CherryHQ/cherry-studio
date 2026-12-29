@@ -98,6 +98,28 @@ export interface AgentWorkspaceProvisioner<TOptions = unknown, TState = unknown>
 
 export const agentWorkspaceProvisionerToken = defineProvider<AgentWorkspaceProvisioner>('agent.workspace.provisioner')
 
+export interface AgentWorkspaceStorageRoots {
+  readonly activeEnvironmentsRoot: string
+  readonly defaultEnvironmentsRoot: string
+}
+
+/** Discover and remove empty provisioning leftovers only under the managed default root. */
+export interface AgentWorkspaceStorageProvider {
+  readonly id: string
+  getRoots(ctx: CallContext): Promise<AgentWorkspaceStorageRoots>
+  scanOrphanDirectories(
+    input: { readonly excludedPaths: readonly string[] },
+    ctx: CallContext
+  ): Promise<readonly string[]>
+  removeOrphanDirectory(
+    input: { readonly path: string; readonly protectedPaths: readonly string[] },
+    ctx: CallContext
+  ): Promise<void>
+}
+
+export const agentWorkspaceStorageProviderToken =
+  defineProvider<AgentWorkspaceStorageProvider>('agent.workspace.storage')
+
 export interface AgentContextInput {
   /** The Agent's working directory for this runtime connection. */
   readonly workspacePath: string
