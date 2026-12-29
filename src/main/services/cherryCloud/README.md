@@ -129,7 +129,10 @@ of the new account and, if they report a default, silently moves the chat,
 quick assistant and translate defaults that are still on a Cherry-provided
 model to it and fills unset chat and translate defaults. Assistants on
 `cherryai::qwen`, and built-in Agents that are unset or on it, move too; Agents
-only when the model is in `availableModelIds.agent`. If the user changed
+only when the model is in `availableModelIds.agent` and not in
+`quotaExhaustedModelIds`. The assistants move in one write transaction.
+Onboarding treats an adopted model like the shipped one: the Agent model it
+picks, or a provider model the user chooses there, replaces it. If the user changed
 any of those defaults while the facts were pending, that sign-in adopts nothing.
 Plan activation does not adopt the catalog default. This relies on the server
 keeping `is_default` on `/v1/models` per the free default contract; Cloud API

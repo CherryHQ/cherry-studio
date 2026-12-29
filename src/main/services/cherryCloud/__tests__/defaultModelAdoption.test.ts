@@ -23,10 +23,10 @@ vi.mock('@application', async () => {
 const AUTO = 'cherryai-subscription::auto'
 const FREE = 'cherryai-subscription::free'
 const QWEN = 'cherryai::qwen'
-const setCloudModels = (agent: string[], defaultModelId: string | null = FREE) => {
+const setCloudModels = (agent: string[], quotaExhaustedModelIds: string[] = []) => {
   receipt.models = {
     freshness: 'fresh',
-    value: { defaultModelId, availableModelIds: { agent, general: [FREE, AUTO] } }
+    value: { defaultModelId: FREE, availableModelIds: { agent, general: [FREE, AUTO] }, quotaExhaustedModelIds }
   }
 }
 const read = () => ({
@@ -147,6 +147,15 @@ describe('adoptCloudDefaultModel', () => {
       setCloudModels([AUTO])
 
       await expect(adoptCloudDefaultModel(FREE)).resolves.toBe(true)
+      expect(builtinAgentModel()).toBeNull()
+    })
+
+    it('keeps an exhausted default off built-in Agents, which cannot send on it', async () => {
+      setCloudModels([FREE, AUTO], [FREE])
+      const [shipped] = assistantDataService.list({ page: 1, limit: 50 }).items
+
+      await expect(adoptCloudDefaultModel(FREE)).resolves.toBe(true)
+      expect(assistantDataService.getById(shipped.id).modelId).toBe(FREE)
       expect(builtinAgentModel()).toBeNull()
     })
 
