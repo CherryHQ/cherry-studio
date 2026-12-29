@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { CITATION_SNIPPET_MAX_CHARS } from '@shared/ai/builtinTools'
+
 import { makeEntitiesCodec, makeTextFieldCodec } from '../outputCodec'
 
 describe('makeEntitiesCodec', () => {
@@ -54,5 +56,17 @@ describe('makeTextFieldCodec', () => {
     expect(codec.deflate({ kind: 'error', code: 'x', message: 'm' })).toBeNull()
     expect(codec.deflate('plain')).toBeNull()
     expect(codec.deflate(null)).toBeNull()
+  })
+})
+
+describe('citation snippet', () => {
+  it('keeps surrogate pairs intact at the snippet limit', () => {
+    const text = `${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}😀tail`
+
+    for (const codec of [makeEntitiesCodec({ contentKey: 'content' }), makeTextFieldCodec({ textKey: 'text' })]) {
+      const snippet = codec.snippet(text)
+      expect(snippet.isWellFormed()).toBe(true)
+      expect(snippet).toBe(`${'a'.repeat(CITATION_SNIPPET_MAX_CHARS - 1)}…`)
+    }
   })
 })

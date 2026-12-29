@@ -1132,6 +1132,50 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     ])
   })
 
+  it('2k. emergency window after a clear-context marker keeps the marker on every model request (#25897)', async () => {
+    // Window 4000 → trigger 3200, hard ceiling max(3200, 3600) = 3600.
+    // Same over-budget shape as 2f (summarizer fails → emergency window drops
+    // u1/a1), but behind an explicit clear-context marker. The windowed
+    // return must still carry `clearContextMarkerId`: dropping it would make
+    // a Codex request fall back to the topic-derived session identity after
+    // the user cleared context.
+    const BIG = 'word '.repeat(1000)
+    const path = [
+      fakeMsg('u0', 'user', BIG),
+      { id: 'clear-marker', data: { parts: [{ type: 'data-clear' }] } },
+      fakeMsg('u1', 'user', BIG),
+      fakeMsg('a1', 'assistant', BIG),
+      fakeMsg('u2', 'user', BIG),
+      fakeMsg('a2', 'assistant', BIG),
+      fakeMsg('u3', 'user', BIG)
+    ]
+    mockGetPathToNode.mockReturnValue(path)
+    compressionOn()
+    mockSummarizeModelMessages.mockRejectedValueOnce(new Error('compressor unavailable'))
+
+    const { messages, prepared } = await makeHistory('u3', [
+      createUniqueModelId('openai-codex', 'gpt-6.3-astra'),
+      DEFAULT_MODEL_ID
+    ])
+
+    expect(mockSetCompactionSummary).not.toHaveBeenCalled()
+    const ids = messages.map((m) => m.id)
+    // Pre-clear history is excluded by the marker and the emergency window
+    // drops the oldest post-clear turns; the current question is kept.
+    expect(ids).not.toContain('u0')
+    expect(ids).not.toContain('u1')
+    expect(ids).not.toContain('a1')
+    expect(ids).toContain('u3')
+    expect(prepared.models.map((m) => m.request.conversation)).toEqual([
+      { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: 'clear-marker' },
+      { topicId: 'topic-1', id: 'topic-1', clearContextMarkerId: 'clear-marker' }
+    ])
+    // The settled failed anchor rides the windowed return too.
+    expect(prepared.models[0].compactionAnchors).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) })
+    ])
+  })
+
   it('3. existing marker, under budget → apply marker, no new summarization', async () => {
     // a1 has a compactionSummary → applyDeepestMarker replaces [u1,a1] with [summary(a1)].
     // Resulting effective = [summary(a1), u2, a2, u3] — well under 3200 token threshold.

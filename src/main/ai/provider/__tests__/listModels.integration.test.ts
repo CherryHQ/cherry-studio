@@ -80,6 +80,23 @@ afterEach(async () => {
   )
 })
 
+it('syncs a copied Together provider from its array response', async () => {
+  const port = await listen(
+    createServer((_, response) => {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify([{ id: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', display_name: 'Llama 3.3' }]))
+    })
+  )
+  const provider = makeProvider({
+    id: 'together-copy',
+    presetProviderId: 'together',
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: `http://127.0.0.1:${port}/v1` } }
+  })
+  const { models } = await listModels(provider, undefined, { throwOnError: true })
+  expect(models).toMatchObject([{ providerId: provider.id, name: 'Llama 3.3' }])
+})
+
 describe('listModels - Gemini pagination token compatibility', () => {
   const models = [
     { name: 'models/gemini-test', displayName: 'Gemini Test', supportedGenerationMethods: ['generateContent'] }

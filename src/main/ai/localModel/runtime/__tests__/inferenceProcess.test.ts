@@ -22,6 +22,12 @@ beforeEach(() => {
 })
 
 describe('inference process definitions', () => {
+  it('keeps ASR warm for ten minutes without extending OCR or embedding lifetimes', () => {
+    expect(asrInferenceProcess.idleTimeoutMs).toBe(10 * 60_000)
+    expect(ocrInferenceProcess.idleTimeoutMs).toBe(60_000)
+    expect(embeddingInferenceProcess.idleTimeoutMs).toBe(60_000)
+  })
+
   it('carries the catalog artifact paths and nothing a credential could ride in on', async () => {
     const [embedding, ocr] = await Promise.all([
       embeddingInferenceProcess.createInitData!(),

@@ -8,7 +8,7 @@ import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
-import { type EndpointType, type Model } from '@shared/data/types/model'
+import { type EndpointType, MODALITY, type Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
 import { ModelStreamingField } from '../../primitives/ModelStreamingField'
@@ -120,7 +120,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
-  const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
+  const savedClassification = useMemo(() => getInitialModelClassification(model, mode), [model, mode])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
 
   useLayoutEffect(() => {
@@ -140,14 +140,14 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       outputModalities: model.outputModalities
     })
     setShowMoreSettings(true)
-    setClassification(getInitialModelClassification(model))
+    setClassification(savedClassification)
     setSupportsStreaming(model.supportsStreaming)
     setContextWindow(model.contextWindow ?? null)
     setMaxInputTokens(model.maxInputTokens ?? null)
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
     setInitializedModel(model)
-  }, [model, open])
+  }, [model, open, savedClassification])
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
@@ -177,13 +177,12 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const nextClassification = overrides?.classification
       const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
       const effectiveClassification = nextClassification ?? classification
-      const initialClassification = getInitialModelClassification(model)
       const shouldApplyInputModalities =
         inputModalitiesEditedRef.current ||
-        effectiveClassification.primaryType !== initialClassification.primaryType ||
-        effectiveClassification.inputModalities.size !== initialClassification.inputModalities.size ||
+        effectiveClassification.primaryType !== savedClassification.primaryType ||
+        effectiveClassification.inputModalities.size !== savedClassification.inputModalities.size ||
         [...effectiveClassification.inputModalities].some(
-          (modality) => !initialClassification.inputModalities.has(modality)
+          (modality) => !savedClassification.inputModalities.has(modality)
         )
       const classifiedCapabilities =
         shouldApplyPurpose || nextClassification
@@ -205,6 +204,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               },
               inferModelPurpose(nextPurposeFields),
               {
+                explicitVision: effectiveClassification.inputModalities.has(MODALITY.IMAGE),
                 previousPurpose: inferModelPurpose(nextPurposeFields),
                 chatEndpointType: getInitialChatEndpointType(nextPurposeFields, defaultChatEndpoint)
               }
@@ -257,6 +257,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       name,
       purposeFields,
       classification,
+      savedClassification,
       defaultChatEndpoint,
       supportsStreaming
     ]

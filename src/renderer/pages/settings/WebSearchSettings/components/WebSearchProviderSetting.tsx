@@ -120,6 +120,12 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedApiHostInput = useMemo(() => normalizeApiHostInput(apiHostInput), [apiHostInput])
   const apiHostDirty = normalizedApiHostInput !== apiHostBaseline
 
+  const savedSerpApiEngine = provider.id === 'serpapi' ? (provider.engines[0] ?? '') : ''
+  const [serpApiEngineDraft, setSerpApiEngineDraft] = useState<string>()
+  const serpApiEngineInput = serpApiEngineDraft ?? savedSerpApiEngine
+  const normalizedSerpApiEngineInput = serpApiEngineInput.trim()
+  const serpApiEngineDirty = provider.id === 'serpapi' && normalizedSerpApiEngineInput !== savedSerpApiEngine
+
   const savedBasicAuthUsername = provider.basicAuthUsername || ''
   const savedBasicAuthPassword = provider.basicAuthPassword || ''
   const [basicAuthUsernameInput, setBasicAuthUsernameInput] = useState(savedBasicAuthUsername)
@@ -144,6 +150,12 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
     setApiHostBaseline(savedApiHost)
   }, [apiHostDirty, savedApiHost])
+
+  useEffect(() => {
+    if (serpApiEngineDraft === savedSerpApiEngine) {
+      setSerpApiEngineDraft(undefined)
+    }
+  }, [savedSerpApiEngine, serpApiEngineDraft])
 
   useEffect(() => {
     if (!basicAuthUsernameDirty) {
@@ -250,6 +262,10 @@ export const WebSearchProviderSetting: FC<Props> = ({
       patch.basicAuthPassword = normalizedBasicAuthPasswordInput
     }
 
+    if (serpApiEngineDirty) {
+      patch.engines = normalizedSerpApiEngineInput ? [normalizedSerpApiEngineInput] : []
+    }
+
     if (isEmpty(patch)) {
       return
     }
@@ -263,6 +279,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
     if (showApiHostSetting && apiHostDirty) {
       setApiHostInput(normalizedApiHostInput)
       setApiHostBaseline(normalizedApiHostInput)
+    }
+    if (serpApiEngineDirty) {
+      setSerpApiEngineDraft((current) =>
+        current?.trim() === normalizedSerpApiEngineInput ? normalizedSerpApiEngineInput : current
+      )
     }
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
@@ -281,9 +302,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
     normalizedApiHostInput,
     normalizedBasicAuthPasswordInput,
     normalizedBasicAuthUsernameInput,
+    normalizedSerpApiEngineInput,
     onUpdateProvider,
     provider.id,
     providerOverrides,
+    serpApiEngineDirty,
     showApiHostSetting
   ])
 
@@ -465,6 +488,26 @@ export const WebSearchProviderSetting: FC<Props> = ({
               />
               {showApiHostCheckButton && checkButton}
             </div>
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
+
+      {provider.id === 'serpapi' && (
+        <>
+          <SettingRow>
+            <Label htmlFor="websearch-serpapi-engine" className="font-normal">
+              {t('settings.tool.websearch.engine')}
+            </Label>
+            <Input
+              id="websearch-serpapi-engine"
+              className={fieldClassName}
+              value={serpApiEngineInput}
+              placeholder="google"
+              spellCheck={false}
+              onChange={(e) => setSerpApiEngineDraft(e.target.value)}
+              onBlur={() => void persist(commitDirtyDrafts, 'Failed to save SerpApi search engine')}
+            />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
         </>

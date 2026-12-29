@@ -17,6 +17,7 @@ interface Snapshot {
   readonly environments: readonly AgentWorkspaceEnvironmentEntity[]
   readonly loading: boolean
 }
+
 interface Entry {
   snapshot: Snapshot
   listeners: Set<() => void>

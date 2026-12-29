@@ -213,6 +213,16 @@ describe('convertHeartbeatSchedules', () => {
     expect(agentTaskService.getTaskById(heartbeat.id)).toMatchObject({ name: expectedName })
   })
 
+  // Catches the name limit cutting a surrogate pair in half and persisting a lone surrogate.
+  it('keeps surrogate pairs intact when truncating a long Agent name', async () => {
+    await seedAgent('agent-a', `${'a'.repeat(199)}😀more`, '- Check the inbox')
+    const heartbeat = seedHeartbeat('agent-a')
+
+    await convertHeartbeatSchedules()
+
+    expect(jobScheduleService.getById(heartbeat.id)?.name).toBe('a'.repeat(199))
+  })
+
   // Catches a heartbeat job queued before the upgrade running the reserved prompt as an instruction.
   it('cancels heartbeat jobs a previous launch left unfinished, and only those', async () => {
     await seedAgent('agent-a', 'Agent A', '- Check the inbox')

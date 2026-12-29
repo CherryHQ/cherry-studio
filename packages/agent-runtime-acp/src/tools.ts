@@ -137,7 +137,7 @@ export function isAskUserQuestionAcpToolName(name: string | undefined): boolean 
     .trim()
     .replace(/^acp:\s*/i, '')
     .replace(/^builtin_/, '')
-    .replace(/^mcp__[^_]+__/, '')
+    .replace(/^mcp__.+?__/, '')
   const normalized = stripped.replace(/[\s_-]+/g, '').toLowerCase()
   return ASK_USER_QUESTION_NAMES.has(normalized)
 }
@@ -153,11 +153,13 @@ function normalizeAskUserOption(raw: unknown) {
   const id = nonEmptyString(raw.id)
   const description = nonEmptyString(raw.description)
   const preview = nonEmptyString(raw.preview)
+  const recommended = raw.recommended === true || raw.isRecommended === true || raw.is_recommended === true
   return {
     ...(id ? { id } : {}),
     label,
     ...(description ? { description } : {}),
-    ...(preview ? { preview } : {})
+    ...(preview ? { preview } : {}),
+    ...(recommended ? { recommended: true } : {})
   }
 }
 

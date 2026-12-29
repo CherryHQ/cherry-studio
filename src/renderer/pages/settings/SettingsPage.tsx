@@ -8,6 +8,7 @@ import { Badge, Button, MenuDivider, MenuList, PageHeader, ScrollArea, Tooltip }
 import { BUILTIN_TOOLS_GROUP_KEY, getSettingsSectionTitleKey, settingsMenu } from '@renderer/components/settingsMenu'
 import { workspacePaneHeaderClassName, workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import SettingsFocusScroll from '@renderer/pages/settings/settingsSearch/SettingsFocusScroll'
 import SettingsFocusUrl from '@renderer/pages/settings/settingsSearch/SettingsFocusUrl'
 import SettingsSearchBox from '@renderer/pages/settings/settingsSearch/SettingsSearchBox'
@@ -20,6 +21,7 @@ import {
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 
+import { MinimalSettingsHome } from './MinimalSettingsHome'
 import { SettingsSubmenu, SettingsSubmenuItem } from './SettingsSubmenu'
 
 const builtinTools = settingsMenu.filter((item) => item.groupKey === BUILTIN_TOOLS_GROUP_KEY)
@@ -30,6 +32,10 @@ const SettingsPage: FC = () => {
   const { pathname } = location
   const { t } = useTranslation()
   const isMacTransparentWindow = useMacTransparentWindow()
+  const minimal = useMinimalMode()?.enabled === true
+  const isOverview = minimal && (pathname === '/settings' || pathname === '/settings/')
+  const [allSettings, setAllSettings] = useState(false)
+  const showNavigation = !minimal || (!isOverview && (allSettings || pathname === '/settings/search'))
   // Anchor-lookup scope for SettingsFocusScroll (this tab's content column)
   const contentRef = useRef<HTMLDivElement>(null)
   // The full-width search field mounts only while a search session is active;
@@ -38,6 +44,9 @@ const SettingsPage: FC = () => {
   useEffect(() => {
     setSearchOpen(pathname === '/settings/search')
   }, [pathname])
+  useEffect(() => {
+    if (isOverview) setAllSettings(false)
+  }, [isOverview])
 
   const toolbarRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -47,7 +56,10 @@ const SettingsPage: FC = () => {
 
   useEffect(() => {
     const toolbar = toolbarRef.current
-    if (!toolbar) return
+    if (!toolbar) {
+      setNavOpen(false)
+      return
+    }
     // Follow the container query so only one search input owns the live query.
     const observer = new ResizeObserver(([entry]) => {
       const visible = entry.contentRect.width > 0
@@ -56,7 +68,7 @@ const SettingsPage: FC = () => {
     })
     observer.observe(toolbar)
     return () => observer.disconnect()
-  }, [])
+  }, [showNavigation])
 
   useEffect(() => {
     if (!navOpen) return
@@ -107,117 +119,123 @@ const SettingsPage: FC = () => {
           '@container/settings-view relative flex min-h-0 flex-1 flex-col dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]',
           isMacTransparentWindow ? 'bg-transparent' : 'bg-background'
         )}>
-        <div
-          ref={toolbarRef}
-          inert={navOpen}
-          className="flex h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border px-2.5 @[560px]/settings-view:hidden">
-          <Button
-            ref={toggleRef}
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-expanded={navOpen}
-            aria-label={t('title.settings')}
-            onClick={() => setNavOpen(!navOpen)}>
-            <PanelLeft />
-          </Button>
-          {!searchOpen && (
-            <span className="flex-1 truncate text-sm font-medium">
-              {t(getSettingsSectionTitleKey(pathname) ?? 'title.settings')}
-            </span>
-          )}
-          {compact && search}
-        </div>
-        <div className="flex min-h-0 flex-1 flex-row">
-          {navOpen && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 z-20 bg-black/25 @[560px]/settings-view:hidden"
-              onClick={() => setNavOpen(false)}
-            />
-          )}
+        {showNavigation && (
           <div
-            ref={navRef}
-            tabIndex={navOpen ? -1 : undefined}
-            onKeyDown={(event) => {
-              if (navOpen && event.key === 'Escape') {
-                event.stopPropagation()
-                setNavOpen(false)
-              }
-            }}
-            data-ui="settings.navigation"
-            className={cn(
-              'absolute inset-y-0 left-0 z-30 min-h-0 w-(--settings-width) max-w-[calc(100%-2.5rem)] flex-col border-r-[0.5px] border-border bg-popover shadow-lg',
-              '@[560px]/settings-view:static @[560px]/settings-view:z-auto @[560px]/settings-view:flex @[560px]/settings-view:max-w-none @[560px]/settings-view:min-w-(--settings-width) @[560px]/settings-view:bg-transparent @[560px]/settings-view:shadow-none',
-              navOpen ? 'flex' : 'hidden'
-            )}>
-            <div className="flex h-(--navbar-height) shrink-0 items-center">
-              {!compact && searchOpen ? (
-                search
-              ) : (
-                <PageHeader
-                  title={t('title.settings')}
-                  className={cn(workspacePaneHeaderClassName, 'w-full')}
-                  action={!compact && search}
+            ref={toolbarRef}
+            inert={navOpen}
+            className="flex h-(--navbar-height) shrink-0 items-center gap-2 border-b-[0.5px] border-border px-2.5 @[560px]/settings-view:hidden">
+            <Button
+              ref={toggleRef}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-expanded={navOpen}
+              aria-label={t('title.settings')}
+              onClick={() => setNavOpen(!navOpen)}>
+              <PanelLeft />
+            </Button>
+            {!searchOpen && (
+              <span className="flex-1 truncate text-sm font-medium">
+                {t(getSettingsSectionTitleKey(pathname) ?? 'title.settings')}
+              </span>
+            )}
+            {compact && search}
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1 flex-row">
+          {showNavigation && (
+            <>
+              {navOpen && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-20 bg-black/25 @[560px]/settings-view:hidden"
+                  onClick={() => setNavOpen(false)}
                 />
               )}
-            </div>
-            {/* The top padding keeps the first item's focus halo inside the scroll clip; the margin cancels it. */}
-            <ScrollArea className="-mt-[3px] min-h-0 flex-1 select-none">
-              <MenuList className={cn(settingsSubmenuListClassName, 'gap-0.5 pt-[3px]')}>
-                {settingsMenu.map((item, index) => {
-                  if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
-                    if (item !== builtinTools[0]) return null
-                    return (
-                      <SettingsSubmenuItem
-                        key={item.route}
-                        icon={<Wrench />}
-                        label={t(BUILTIN_TOOLS_GROUP_KEY)}
-                        active={activeBuiltinTool}
-                        onClick={() => go(item.route)}
-                      />
-                    )
+              <div
+                ref={navRef}
+                tabIndex={navOpen ? -1 : undefined}
+                onKeyDown={(event) => {
+                  if (navOpen && event.key === 'Escape') {
+                    event.stopPropagation()
+                    setNavOpen(false)
                   }
-                  const startsNewGroup = index > 0 && item.groupKey !== settingsMenu[index - 1].groupKey
-                  return (
-                    <Fragment key={item.route}>
-                      {startsNewGroup && (
-                        <>
-                          <MenuDivider className={settingsSubmenuDividerClassName} />
-                          {item.groupKey && (
-                            <div className={settingsSubmenuSectionTitleClassName}>{t(item.groupKey)}</div>
+                }}
+                data-ui="settings.navigation"
+                className={cn(
+                  'absolute inset-y-0 left-0 z-30 min-h-0 w-(--settings-width) max-w-[calc(100%-2.5rem)] flex-col border-r-[0.5px] border-border bg-popover shadow-lg',
+                  '@[560px]/settings-view:static @[560px]/settings-view:z-auto @[560px]/settings-view:flex @[560px]/settings-view:max-w-none @[560px]/settings-view:min-w-(--settings-width) @[560px]/settings-view:bg-transparent @[560px]/settings-view:shadow-none',
+                  navOpen ? 'flex' : 'hidden'
+                )}>
+                <div className="flex h-(--navbar-height) shrink-0 items-center">
+                  {!compact && searchOpen ? (
+                    search
+                  ) : (
+                    <PageHeader
+                      title={t('title.settings')}
+                      className={cn(workspacePaneHeaderClassName, 'w-full')}
+                      action={!compact && search}
+                    />
+                  )}
+                </div>
+                {/* The top padding keeps the first item's focus halo inside the scroll clip; the margin cancels it. */}
+                <ScrollArea className="-mt-[3px] min-h-0 flex-1 select-none">
+                  <MenuList className={cn(settingsSubmenuListClassName, 'gap-0.5 pt-[3px]')}>
+                    {settingsMenu.map((item, index) => {
+                      if (item.groupKey === BUILTIN_TOOLS_GROUP_KEY) {
+                        if (item !== builtinTools[0]) return null
+                        return (
+                          <SettingsSubmenuItem
+                            key={item.route}
+                            icon={<Wrench />}
+                            label={t(BUILTIN_TOOLS_GROUP_KEY)}
+                            active={activeBuiltinTool}
+                            onClick={() => go(item.route)}
+                          />
+                        )
+                      }
+                      const startsNewGroup = index > 0 && item.groupKey !== settingsMenu[index - 1].groupKey
+                      return (
+                        <Fragment key={item.route}>
+                          {startsNewGroup && (
+                            <>
+                              <MenuDivider className={settingsSubmenuDividerClassName} />
+                              {item.groupKey && (
+                                <div className={settingsSubmenuSectionTitleClassName}>{t(item.groupKey)}</div>
+                              )}
+                            </>
                           )}
-                        </>
-                      )}
-                      <SettingsSubmenuItem
-                        icon={item.icon}
-                        label={t(item.titleKey)}
-                        aria-label={item.badgeKey ? t(item.titleKey) : undefined}
-                        suffix={
-                          item.badgeKey ? (
-                            <Tooltip
-                              content={item.badgeTooltipKey ? t(item.badgeTooltipKey) : undefined}
-                              delay={item.route === '/settings/local-agents' ? 800 : undefined}
-                              asChild>
-                              <Badge
-                                variant="secondary"
-                                className="px-1.5 py-0 text-xs font-normal text-muted-foreground">
-                                {t(item.badgeKey)}
-                              </Badge>
-                            </Tooltip>
-                          ) : undefined
-                        }
-                        active={isActive(item.route)}
-                        onClick={() => go(item.route)}
-                      />
-                    </Fragment>
-                  )
-                })}
-              </MenuList>
-            </ScrollArea>
-          </div>
-          <div inert={navOpen} className="flex h-full min-h-0 min-w-0 flex-1">
-            {activeBuiltinTool && (
+                          <SettingsSubmenuItem
+                            icon={item.icon}
+                            label={t(item.titleKey)}
+                            aria-label={item.badgeKey ? t(item.titleKey) : undefined}
+                            suffix={
+                              item.badgeKey ? (
+                                <Tooltip
+                                  content={item.badgeTooltipKey ? t(item.badgeTooltipKey) : undefined}
+                                  delay={item.route === '/settings/local-agents' ? 800 : undefined}
+                                  asChild>
+                                  <Badge
+                                    variant="secondary"
+                                    className="px-1.5 py-0 text-xs font-normal text-muted-foreground">
+                                    {t(item.badgeKey)}
+                                  </Badge>
+                                </Tooltip>
+                              ) : undefined
+                            }
+                            active={isActive(item.route)}
+                            onClick={() => go(item.route)}
+                          />
+                        </Fragment>
+                      )
+                    })}
+                  </MenuList>
+                </ScrollArea>
+              </div>
+            </>
+          )}
+          <div inert={showNavigation && navOpen} className="flex h-full min-h-0 min-w-0 flex-1">
+            {showNavigation && activeBuiltinTool && (
               <SettingsSubmenu label={t(BUILTIN_TOOLS_GROUP_KEY)}>
                 {builtinTools.map((tool) => (
                   <SettingsSubmenuItem
@@ -233,8 +251,20 @@ const SettingsPage: FC = () => {
             <div
               ref={contentRef}
               data-ui="settings.content"
-              className="@container/settings flex min-h-0 min-w-0 flex-1 overflow-hidden text-foreground">
-              <Outlet />
+              className={cn(
+                '@container/settings flex min-h-0 min-w-0 flex-1 overflow-hidden text-foreground',
+                minimal && '[--settings-content-max-width:calc(var(--container-5xl)_-_var(--spacing)_*_12)]'
+              )}>
+              {isOverview ? (
+                <MinimalSettingsHome
+                  onOpenAll={() => {
+                    setAllSettings(true)
+                    go('/settings/search')
+                  }}
+                />
+              ) : (
+                <Outlet />
+              )}
               <SettingsFocusUrl />
               <SettingsFocusScroll scopeRef={contentRef} />
             </div>
