@@ -240,7 +240,7 @@ function ModelControlButton({
       disabled={disabled}
       aria-label={t('button.select_model')}
       data-composer-model-picker={compact || undefined}
-      title={compact ? label : undefined}
+      title={compact || iconOnly ? label : undefined}
       className={cn(
         compact
           ? 'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
