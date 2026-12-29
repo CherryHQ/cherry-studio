@@ -218,4 +218,70 @@ describe('ToolResultService', () => {
       nextCursor: 20
     })
   })
+
+  it('isolates output, input, and canonicalEdit sections under the shared 16 MiB byte-LRU and transparently refetches after eviction (AC4)', async () => {
+    let calls = 0
+    bridge((input) => {
+      calls++
+      if (input.section === 'canonicalEdit') {
+        return {
+          status: 'ready',
+          purpose: 'full',
+          output: {
+            filePath: `/repo/${input.toolCallId}.ts`,
+            changeKind: 'modified',
+            hunks: [{ oldString: 'a', newString: 'x'.repeat(6 * 1024 * 1024) }]
+          }
+        }
+      }
+      if (input.section === 'input') {
+        return { status: 'ready', purpose: 'full', output: { command: `cmd:${input.toolCallId}:${calls}` } }
+      }
+      return { status: 'ready', purpose: 'full', output: `out:${input.toolCallId}:${calls}` }
+    })
+
+    const service = new ToolResultService()
+    const editA = { ...ref, toolCallId: 'edit-a' }
+    const editB = { ...ref, toolCallId: 'edit-b' }
+    const editC = { ...ref, toolCallId: 'edit-c' }
+
+    const [outRes, inRes, canonARes] = await Promise.all([
+      service.read(editA, { purpose: 'full' }),
+      service.read(editA, { purpose: 'full', section: 'input' }),
+      service.read(editA, { purpose: 'full', section: 'canonicalEdit' })
+    ])
+    expect(outRes).toMatchObject({ status: 'ready', purpose: 'full', output: expect.stringMatching(/^out:edit-a:/) })
+    expect(inRes).toEqual({
+      status: 'ready',
+      purpose: 'full',
+      output: { command: expect.stringMatching(/^cmd:edit-a:/) }
+    })
+    expect(canonARes).toMatchObject({
+      status: 'ready',
+      purpose: 'full',
+      output: { filePath: '/repo/edit-a.ts', changeKind: 'modified' }
+    })
+
+    // Cache hit does not re-issue IPC.
+    const callsBeforeHit = calls
+    await service.read(editA, { purpose: 'full', section: 'canonicalEdit' })
+    expect(calls).toBe(callsBeforeHit)
+
+    // Loading two more 6 MiB canonical edits pushes total serialized bytes past 16 MiB, evicting the oldest entry.
+    await service.read(editB, { purpose: 'full', section: 'canonicalEdit' })
+    await service.read(editC, { purpose: 'full', section: 'canonicalEdit' })
+    expect(service.getSnapshot(editA, { purpose: 'full', section: 'canonicalEdit' })).toEqual({ status: 'idle' })
+    expect(service.getSnapshot(editB, { purpose: 'full', section: 'canonicalEdit' }).status).toBe('ready')
+    expect(service.getSnapshot(editC, { purpose: 'full', section: 'canonicalEdit' }).status).toBe('ready')
+
+    // Reopening editA transparently re-fetches from main.
+    const callsBeforeRefetch = calls
+    const refetched = await service.read(editA, { purpose: 'full', section: 'canonicalEdit' })
+    expect(calls).toBe(callsBeforeRefetch + 1)
+    expect(refetched).toMatchObject({
+      status: 'ready',
+      purpose: 'full',
+      output: { filePath: '/repo/edit-a.ts' }
+    })
+  })
 })

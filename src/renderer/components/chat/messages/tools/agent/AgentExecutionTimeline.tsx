@@ -128,6 +128,8 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
         toolTaskId={wireName === 'bash' || wireName === 'powershell' ? identity.toolTaskId : undefined}
         toolName={webFetch ? AgentToolsType.WebFetch : identity.displayName}
         input={effectiveInput}
+        deferredInput={view.deferredInput}
+        deferredEdit={view.deferredEdit}
         output={rawOutput as ToolOutput | undefined}
         canonicalTool={canonical}
         isStreaming={isLoading}

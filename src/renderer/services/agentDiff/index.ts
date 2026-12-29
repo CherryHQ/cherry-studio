@@ -1,4 +1,4 @@
-export { getCanonicalDiffBlocks, projectFileEdits, loadRecordedEdits } from './fileEdits'
+export { getCanonicalDiffBlocks, projectFileEdits, loadRecordedEdits, loadDeferredCanonicalEdits } from './fileEdits'
 export { DiffLane, heavyEdits } from './jobs'
 export { DiffFileCache } from './fileCache'
 export {

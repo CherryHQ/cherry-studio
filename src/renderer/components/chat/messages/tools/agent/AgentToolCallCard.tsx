@@ -5,7 +5,7 @@ import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
-import { loadRecordedEdits } from '@renderer/services/agentDiff'
+import { loadDeferredCanonicalEdits, loadRecordedEdits } from '@renderer/services/agentDiff'
 import { cn } from '@renderer/utils/style'
 import {
   SESSION_CREATE_TOOL_NAME,
@@ -19,7 +19,13 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   isFileMutationToolName
 } from '@shared/ai/tools/cherryToolIdentity'
-import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import {
+  type DeferredCanonicalEdit,
+  type DeferredToolInput,
+  type DeferredToolResultRef,
+  isDeferredToolOutput,
+  isPersistedToolOutput
+} from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
@@ -71,6 +77,31 @@ function RecordedEditBody({ output, filePath }: { output: unknown; filePath: str
     }
   }, [output])
   if (!record || record.output !== output) return null
+  return record.hunks.length ? (
+    <AgentFileDiffView filePath={filePath} hunks={record.hunks} />
+  ) : (
+    <span>{t('agent.diff.no_patch_content')}</span>
+  )
+}
+
+function DeferredEditBody({ resultRef, filePath }: { resultRef: DeferredToolResultRef; filePath: string }) {
+  const { t } = useTranslation()
+  const [record, setRecord] = useState<{
+    resultRef: DeferredToolResultRef
+    hunks: NonNullable<Awaited<ReturnType<typeof loadDeferredCanonicalEdits>>>['hunks']
+  }>()
+  useEffect(() => {
+    let active = true
+    void loadDeferredCanonicalEdits(resultRef)
+      .catch(() => null)
+      .then((payload) => {
+        if (active) setRecord({ resultRef, hunks: payload?.hunks ?? [] })
+      })
+    return () => {
+      active = false
+    }
+  }, [resultRef])
+  if (!record || record.resultRef !== resultRef) return null
   return record.hunks.length ? (
     <AgentFileDiffView filePath={filePath} hunks={record.hunks} />
   ) : (
@@ -152,6 +183,8 @@ type AgentToolCallCardProps = {
   toolTaskId?: string
   toolName?: string
   input?: ToolInput | Record<string, unknown>
+  deferredInput?: DeferredToolInput
+  deferredEdit?: DeferredCanonicalEdit
   output?: ToolOutput
   canonicalTool?: CanonicalToolCall
   isStreaming?: boolean
@@ -169,6 +202,8 @@ export function AgentToolCallCard({
   toolTaskId,
   toolName,
   input,
+  deferredInput,
+  deferredEdit,
   output: rawOutput,
   canonicalTool,
   isStreaming = false,
@@ -186,7 +221,8 @@ export function AgentToolCallCard({
     phase === 'done' && !isStreaming && !canonicalTool?.turnEnded,
     canonicalTool,
     toolName ?? '',
-    input
+    input,
+    deferredEdit
   )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
@@ -329,6 +365,10 @@ export function AgentToolCallCard({
     renderBody = undefined
   } else if (changes[0]?.inOutput) {
     renderBody = () => <RecordedEditBody filePath={changes[0].filePath} output={rawOutput} />
+  } else if (changes[0]?.deferredEditRef) {
+    const deferredEditRef = changes[0].deferredEditRef
+    const deferredFilePath = changes[0].filePath
+    renderBody = () => <DeferredEditBody filePath={deferredFilePath} resultRef={deferredEditRef} />
   } else if (presentation.key === AgentToolsType.Write && changes.length) {
     renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
   } else if (deferredOutput && !isFile) {
@@ -340,14 +380,19 @@ export function AgentToolCallCard({
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
   const { bodyInput } = presentation
-  const renderDetails = bodyInput
-    ? () => (
-        <div className="flex flex-col gap-2">
-          {bodyInput}
-          {renderBody?.()}
-        </div>
-      )
-    : renderBody
+  const hasDeferredInput = Boolean(deferredInput && !fileMutation)
+  const renderDetails =
+    bodyInput || hasDeferredInput
+      ? () => (
+          <div className="flex flex-col gap-2">
+            {bodyInput}
+            {hasDeferredInput && deferredInput && (
+              <DeferredToolDetails resultRef={deferredInput.$deferredToolInput} section="input" />
+            )}
+            {renderBody?.()}
+          </div>
+        )
+      : renderBody
   const canShowInlineDetails = showInlineDetails && Boolean(renderDetails || (hasError && errorText?.trim()))
   const trailing =
     presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
