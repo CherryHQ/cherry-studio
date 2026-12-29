@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
-The [first-release proposal](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md) would remove the unused GitHub UI entry and give the Worker ID and page routes one source each. Explicit placements, verified artwork and user preferences remain required.
+The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID and page routes one source each. Explicit placements, verified artwork and user preferences remain required.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
 

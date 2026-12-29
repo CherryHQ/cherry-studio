@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-16-plugin-ownership-and-lifecycle.md) | 中文
 
-[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)移除可执行 UI 清单及其按需启动的命令 Worker。声明式界面、代码注册的命令、窗口原子发布和激活清理规则仍然有效。
+[首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除可执行 UI 清单及其按需启动的命令 Worker。声明式界面、代码注册的命令、窗口原子发布和激活清理规则仍然有效。
 
 ## Problem
 

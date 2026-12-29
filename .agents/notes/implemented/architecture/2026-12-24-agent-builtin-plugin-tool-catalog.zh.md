@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-24-agent-builtin-plugin-tool-catalog.md) | 中文
 
-[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)把全量一致性检查收窄到用户可配置的工具和分组。设置的同步读取、运行时策略和已保存的选择仍由本决策约束。
+[首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)把全量一致性检查收窄到用户可配置的工具和分组。设置的同步读取、运行时策略和已保存的选择仍由本决策约束。
 
 ## Problem
 

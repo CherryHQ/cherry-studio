@@ -22,6 +22,22 @@ The desktop advertises the host SDK version. The private workspace package has i
 Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
 `native.server`. Use GenUI for slots and packaged HTML for isolated detail pages.
 
+## Register an official MCP server
+
+Use one stable key per server during `setup(ctx)`. The [GitHub entry](../../plugins/github/src/server/official.ts) shares its adapter with the review page, but the tool works without a window.
+
+```ts
+ctx.registerMcpServer('review', () => createReviewServer(adapter))
+```
+
+The factory returns a [PluginMcpServer](src/server/index.ts) per connection. Declare tool names and input schemas in `listTools(signal)`. Validate the input again in `callTool(name, input, call)` and use the host's `call.workspacePath` and `call.signal` for that request. Concurrent calls may belong to different Agents and sessions. Return text content and release connection resources in `close()` if needed. See the [read-only PR tool](../../plugins/github/src/server/reviewMcp.ts).
+
+The host publishes the registration after activation commits. Invalid or duplicate keys fail setup. Keep server keys and tools out of `plugin.json`. Users [select a server per Agent](../../docs/dev/references/plugin/README.md#mount-a-plugins-mcp-tools). Keeping its key preserves that choice across updates.
+
+## Register a hook
+
+Use `ctx.hooks.tap(token, handler)` during setup. Observe and collect hooks default to `pass` on handler failure. Transform and policy hooks default to `deny`. Override with the third argument, for example `{ onError: 'pass' }`. The manifest still declares access to protected hooks. An error policy cannot grant access or keep a disposed handler alive.
+
 ## Author a GenUI document
 
 Use the automatic JSX transform in a server `.tsx` file. The plugin build resolves
