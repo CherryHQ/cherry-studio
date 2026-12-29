@@ -5,7 +5,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { mermaidRenderService } from '@renderer/services/MermaidRenderService'
 import { cn } from '@renderer/utils/style'
 
-import { mermaidRenderFault } from './diagramRenderFault'
+import { mermaidReportMessage } from './diagramReportMessage'
 import { useDebouncedRender } from './hooks/useDebouncedRender'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowTransparentContainer } from './styles'
@@ -36,11 +36,7 @@ const MermaidPreview = ({
   const renderMermaid = useCallback(
     async (content: string, container: HTMLDivElement) => {
       const generation = renderGeneration.current
-      const svg = await mermaidRenderService
-        .render(content, { theme: resolveMermaidTheme(container), diagramId })
-        .catch((error: unknown) => {
-          throw mermaidRenderFault(error)
-        })
+      const svg = await mermaidRenderService.render(content, { theme: resolveMermaidTheme(container), diagramId })
       if (generation !== renderGeneration.current) return
       renderSvgInShadowHost(svg, container, { fit })
     },
@@ -56,13 +52,17 @@ const MermaidPreview = ({
     [children, renderMermaid]
   )
 
-  const { containerRef, error, cause, isLoading } = useDebouncedRender(children, renderMermaid, { debounceDelay: 300 })
+  const { containerRef, error, cause, reportMessage, isLoading } = useDebouncedRender(children, renderMermaid, {
+    debounceDelay: 300,
+    describeForReport: mermaidReportMessage
+  })
 
   return (
     <ImagePreviewLayout
       loading={isLoading}
       error={error}
       cause={cause}
+      reportMessage={reportMessage}
       enableToolbar={enableToolbar}
       onErrorChange={onErrorChange}
       ref={ref}

@@ -12,6 +12,8 @@ const logger = loggerService.withContext('useDebouncedRender')
 export interface DebouncedRenderOptions {
   /** 防抖延迟时间，默认 300ms */
   debounceDelay?: number
+  /** Summarizes a failure that quotes the source, for logs and diagnostics. Pass a stable function. */
+  describeForReport?: (cause: unknown) => string
 }
 
 /**
@@ -24,6 +26,8 @@ export interface DebouncedRenderResult {
   error: string | null
   /** Original failure behind `error`. Absent when the render succeeded. */
   cause: unknown | null
+  /** `describeForReport` applied to `cause`. */
+  reportMessage: string | undefined
   /** 加载状态 */
   isLoading: boolean
   /** 手动触发渲染 */
@@ -57,7 +61,7 @@ export const useDebouncedRender = (
   renderFunction: (content: string, container: HTMLDivElement) => Promise<void>,
   options: DebouncedRenderOptions = {}
 ): DebouncedRenderResult => {
-  const { debounceDelay = 300 } = options
+  const { debounceDelay = 300, describeForReport } = options
 
   const containerRef = useRef<HTMLDivElement>(null)
   const renderVersionRef = useRef(0)
@@ -92,14 +96,14 @@ export const useDebouncedRender = (
       } catch (caught) {
         if (version !== renderVersionRef.current) return
         const errorMessage = caught instanceof Error ? caught.message : i18n.t('preview.render.unknown')
-        logger.error(errorMessage)
+        logger.error(describeForReport?.(caught) ?? errorMessage)
         setCause(caught)
         setError(errorMessage)
       } finally {
         if (version === renderVersionRef.current) setIsLoading(false)
       }
     },
-    [renderFunction]
+    [renderFunction, describeForReport]
   )
 
   // 创建防抖版本的渲染函数
@@ -192,6 +196,7 @@ export const useDebouncedRender = (
     containerRef,
     error,
     cause,
+    reportMessage: cause == null ? undefined : describeForReport?.(cause),
     isLoading,
     triggerRender,
     triggerImmediateRender,

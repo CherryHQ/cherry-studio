@@ -89,9 +89,10 @@ only the minimum preview height. The layout isolates its stacking context, so a
 host toolbar drawn over the preview, such as the RichEditor code block header,
 stays clickable above the placeholder.
 The layout reports the failure through the optional `onErrorChange` prop.
-Mermaid and Graphviz quote the diagram source in parser messages, so their Details
-cause keeps only the parser category and line or offset (`diagramRenderFault.ts`);
-diagnostic exports and uploads never carry diagram text.
+Mermaid, Graphviz, and PlantUML quote the diagram source in parser messages. Details
+shows that original message on the device; logs of a failed Mermaid or Graphviz
+render, and the error context in diagnostic exports and uploads, carry only the
+parser category and line or offset (`diagramReportMessage.ts`).
 `CodeBlockView` uses it to drop its copy-image and image-download actions until
 a render succeeds. `MermaidFilePreview` uses it to disable its header toolbar
 actions, so they never act on a diagram hidden under the placeholder.

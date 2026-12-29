@@ -2,21 +2,21 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import i18n from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { contextFromUnknown } from '@renderer/services/AppErrorContextService'
+import { buildInlineErrorDetailRequest, type InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import type { MermaidRenderRequest } from '@renderer/types/mermaid'
 import { projectAppErrorContext } from '@shared/utils/appErrorSnapshot'
 
 import MermaidPreview from '../MermaidPreview'
 
-const mocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn(), detailError: vi.fn() }))
+const mocks = vi.hoisted(() => ({ resolveMermaidTheme: vi.fn(), detailInput: vi.fn() }))
 
 vi.mock('@cherrystudio/ui/mermaid', () => ({
   resolveMermaidTheme: mocks.resolveMermaidTheme
 }))
 
 vi.mock('@renderer/components/ErrorDetailAction', () => ({
-  ErrorDetailAction: ({ error }: { error: unknown }) => {
-    mocks.detailError(error)
+  ErrorDetailAction: (input: InlineErrorDetailInput) => {
+    mocks.detailInput(input)
     return null
   }
 }))
@@ -158,28 +158,34 @@ describe('MermaidPreview', () => {
   // Messages from the pinned Merman 0.11.0 parser for the sources below.
   it.each([
     {
-      diagram: 'pie title Budget\n  "PRIVATE_MARKER salary" : abc',
-      parserError: 'Diagram parse error (pie): unexpected pie statement: "PRIVATE_MARKER salary" : abc',
-      uploaded: 'Diagram parse error (pie)'
+      diagram: 'pie title Budget\n  "PRIVATE_MARKER meet at 4155550123" : abc',
+      parserError: 'Diagram parse error (pie): unexpected pie statement: "PRIVATE_MARKER meet at 4155550123" : abc',
+      reported: 'Diagram parse error (pie)'
+    },
+    {
+      diagram: 'gantt\n  dateFormat YYYY-MM-DD\n  Task : a1, PRIVATE_MARKER, 3d',
+      parserError: 'Diagram parse error (gantt): Invalid date:PRIVATE_MARKER',
+      reported: 'Diagram parse error (gantt)'
     },
     {
       diagram: 'sequenceDiagram\n  Alice->>Bob: hi\n  ))) PRIVATE_MARKER',
       parserError: 'Diagram parse error (sequence): Unexpected character at 34',
-      uploaded: 'Diagram parse error (sequence) at 34'
+      reported: 'Diagram parse error (sequence): Unexpected character at 34'
     }
   ])(
-    'keeps the diagram source out of an uploaded render failure: $uploaded',
-    async ({ diagram, parserError, uploaded }) => {
+    'shows the parser reason in Details and reports it without the diagram source: $parserError',
+    async ({ diagram, parserError, reported }) => {
       render(<MermaidPreview>{diagram}</MermaidPreview>)
       startRender()
       await act(async () => FakeWorker.current.reply({ error: parserError }))
 
-      const cause = mocks.detailError.mock.lastCall?.[0]
-      const context = contextFromUnknown(cause, { source: 'preview', operation: 'preview.render' })
-      const upload = projectAppErrorContext(context, 'upload')
-
-      expect(JSON.stringify(upload)).not.toContain('PRIVATE_MARKER')
-      expect(upload.message).toBe(uploaded)
+      const request = buildInlineErrorDetailRequest(mocks.detailInput.mock.lastCall?.[0])
+      expect(request.error?.message).toBe(parserError)
+      for (const view of ['export', 'upload'] as const) {
+        const report = projectAppErrorContext(request.context, view)
+        expect(report.message).toBe(reported)
+        expect(JSON.stringify(report)).not.toMatch(/PRIVATE_MARKER|4155550123/)
+      }
     }
   )
 })

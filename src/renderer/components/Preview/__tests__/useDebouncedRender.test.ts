@@ -1,3 +1,4 @@
+import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, renderHook } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +37,28 @@ describe('useDebouncedRender', () => {
     expect(renderFunction).toHaveBeenCalledOnce()
     expect(renderFunction).toHaveBeenCalledWith('second', container)
     expect(result.current.isLoading).toBe(false)
+  })
+
+  it('logs the source-free summary while the original failure stays available', async () => {
+    const logError = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => undefined)
+    const failure = new Error('unexpected statement: "PRIVATE_MARKER"')
+    const renderFunction = vi.fn().mockRejectedValueOnce(failure)
+    const describeForReport = () => 'Diagram parse error'
+    const { result } = renderHook(() =>
+      useDebouncedRender('', renderFunction, { debounceDelay: 100, describeForReport })
+    )
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => {
+      result.current.triggerRender('broken')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+
+    expect(result.current.cause).toBe(failure)
+    expect(result.current.reportMessage).toBe('Diagram parse error')
+    expect(logError).toHaveBeenCalledExactlyOnceWith('Diagram parse error')
   })
 
   it('reports rendering errors and clears them after a successful retry', async () => {

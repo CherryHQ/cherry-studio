@@ -5,7 +5,7 @@ import { resolveMermaidTheme } from '@cherrystudio/ui/mermaid'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { AsyncInitializer } from '@shared/utils/async'
 
-import { graphvizRenderFault } from './diagramRenderFault'
+import { graphvizReportMessage } from './diagramReportMessage'
 import { useDebouncedRender } from './hooks/useDebouncedRender'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowTransparentContainer } from './styles'
@@ -48,12 +48,7 @@ const GraphvizPreview = ({
       const bodyStart = dotParser.parse(content).topNode.getChild('Body')?.getChild('{')?.to
       const themed =
         bodyStart === undefined ? content : `${content.slice(0, bodyStart)} ${defaults}${content.slice(bodyStart)}`
-      let svg: string
-      try {
-        svg = viz.renderString(themed, { format: 'svg' })
-      } catch (error) {
-        throw graphvizRenderFault(error)
-      }
+      const svg = viz.renderString(themed, { format: 'svg' })
       renderSvgInShadowHost(svg, container)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -61,8 +56,9 @@ const GraphvizPreview = ({
   )
 
   // 使用预览渲染器 hook
-  const { containerRef, error, cause, isLoading } = useDebouncedRender(children, renderGraphviz, {
-    debounceDelay: 300
+  const { containerRef, error, cause, reportMessage, isLoading } = useDebouncedRender(children, renderGraphviz, {
+    debounceDelay: 300,
+    describeForReport: graphvizReportMessage
   })
 
   return (
@@ -70,6 +66,7 @@ const GraphvizPreview = ({
       loading={isLoading}
       error={error}
       cause={cause}
+      reportMessage={reportMessage}
       enableToolbar={enableToolbar}
       onErrorChange={onErrorChange}
       ref={ref}
