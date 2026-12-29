@@ -566,3 +566,55 @@ it('omits commentary text from live text listeners without breaking the next ans
   ])
   off()
 })
+
+it('tracks row active state passively without initiating attach and notifies on execution transitions and release', async () => {
+  const ipc = projectionIpc()
+  const store = new MessageProjectionService()
+  const reader = store.partsFor(target)
+  const onRowChange = vi.fn()
+
+  // Passive row subscription must not trigger ai.projection.attach on its own.
+  const stopRow = reader.subscribeRow!('m', onRowChange)
+  expect(ipc.attachments).toHaveLength(0)
+  expect(reader.rowState!('m')).toEqual({ layout: undefined, active: false })
+
+  const stop = store.subscribe(target, () => {})
+  expect(ipc.attachments).toHaveLength(1)
+  ipc.attachments[0].resolve({
+    ...base,
+    messages: [{ ...base.messages[0], partIds: ['p0'], parts: [{ type: 'text', text: 'A', state: 'streaming' }] }],
+    executions: [{ executionId: 'runtime:exec-1', attemptId: 1, messageId: 'm', status: 'active' }]
+  })
+  await flush()
+
+  expect(onRowChange).toHaveBeenCalledTimes(1)
+  const activeState = reader.rowState!('m')
+  expect(activeState.active).toBe(true)
+  expect(activeState.layout).toBeDefined()
+
+  // Part deltas do not fire row-level listeners.
+  ipc.emit(ipc.attachments[0].subscriptionId, {
+    type: 'parts',
+    kind: 'topic',
+    revision: 1,
+    patches: [{ type: 'part-append', partId: 'p0', text: ' more' }]
+  })
+  expect(onRowChange).toHaveBeenCalledTimes(1)
+
+  // Execution settling without changing messages notifies row listeners with active: false.
+  ipc.emit(ipc.attachments[0].subscriptionId, {
+    kind: 'topic',
+    topicId: target.topicId,
+    revision: 2,
+    executions: [{ executionId: 'runtime:exec-1', attemptId: 1, messageId: 'm', status: 'done', savedMessageId: 'm' }],
+    patches: []
+  })
+  expect(onRowChange).toHaveBeenCalledTimes(2)
+  expect(reader.rowState!('m')).toEqual({ layout: activeState.layout, active: false })
+
+  // Releasing the projection clears row state and notifies listeners.
+  stop()
+  expect(onRowChange).toHaveBeenCalledTimes(3)
+  expect(reader.rowState!('m')).toEqual({ layout: undefined, active: false })
+  stopRow()
+})

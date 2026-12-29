@@ -116,12 +116,24 @@ vi.mock('@data/DataApiService', () => ({
   dataApiService: dataApiMocks
 }))
 
+const topicStreamStatusMock = vi.hoisted(() => ({
+  byTopic: new Map<
+    string,
+    {
+      status: 'idle' | 'pending' | 'streaming' | 'done' | 'aborted' | 'error' | 'awaiting-approval' | undefined
+      activeExecutions: Array<{ anchorMessageId: string }>
+      awaitingApprovalAnchors: Array<{ anchorMessageId: string }>
+    }
+  >()
+}))
+
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({
-    status: 'idle',
-    activeExecutions: [],
-    awaitingApprovalAnchors: []
-  })
+  useTopicStreamStatus: (topicId: string) =>
+    topicStreamStatusMock.byTopic.get(topicId) ?? {
+      status: 'idle',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    }
 }))
 
 const renderConfiguration = vi.hoisted(() => ({
@@ -1829,5 +1841,56 @@ describe('useAgentMessageListProviderValue', () => {
       expect(screen.getByRole('button', { name: 'agent.compaction_recovery.switch_model' })).toBeEnabled()
       expect(screen.getByText('agent.compaction_recovery.clear_hint')).toBeInTheDocument()
     })
+  })
+
+  it('reads message activity from projectionTarget.topicId when running on a secondary context stream topic', () => {
+    const sessionTopicId = 'agent-session:session-secondary'
+    const streamTopicId = 'agent-session:session-secondary:ctx:ctx-2'
+    topicStreamStatusMock.byTopic.set(sessionTopicId, {
+      status: 'done',
+      activeExecutions: [],
+      awaitingApprovalAnchors: []
+    })
+    topicStreamStatusMock.byTopic.set(streamTopicId, {
+      status: 'streaming',
+      activeExecutions: [{ anchorMessageId: 'assistant-ctx2' }],
+      awaitingApprovalAnchors: []
+    })
+    try {
+      const liveMessage: CherryUIMessage = {
+        id: 'assistant-ctx2',
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Streaming in ctx-2' }],
+        metadata: { status: 'pending', createdAt: '2026-01-01T00:00:01.000Z' }
+      }
+      const sessionTopic: Topic = {
+        id: sessionTopicId,
+        assistantId: 'agent-1',
+        name: 'Secondary context session',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        lastActivityAt: '2026-01-01T00:00:00.000Z',
+        messages: []
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: sessionTopic,
+          projectionTarget: { kind: 'topic', topicId: streamTopicId },
+          messages: [liveMessage],
+          partsByMessageId: { [liveMessage.id]: liveMessage.parts },
+          isLoading: false,
+          messageNavigation: 'none'
+        })
+      )
+      const listItem = result.current.state.messages.find((item) => item.id === 'assistant-ctx2')!
+      expect(result.current.state.getMessageActivityState?.(listItem)).toMatchObject({
+        isProcessing: true,
+        isActiveTurnProcessing: true,
+        isStreamLive: true
+      })
+    } finally {
+      topicStreamStatusMock.byTopic.delete(sessionTopicId)
+      topicStreamStatusMock.byTopic.delete(streamTopicId)
+    }
   })
 })

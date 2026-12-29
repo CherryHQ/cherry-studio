@@ -15,8 +15,15 @@ export type ProjectionLayoutNode =
   | { readonly slots: readonly ProjectionLayoutSlot[] }
   | { readonly children: readonly ProjectionLayoutNode[] }
 
+export interface ProjectionRowState {
+  readonly layout: ProjectionRowReader | undefined
+  readonly active: boolean
+}
+
 export interface ProjectionLayoutReader {
   row(messageId: string): ProjectionRowReader | undefined
+  rowState?(messageId: string): ProjectionRowState
+  subscribeRow?(messageId: string, listener: () => void): () => void
 }
 
 export interface ProjectionRowReader {

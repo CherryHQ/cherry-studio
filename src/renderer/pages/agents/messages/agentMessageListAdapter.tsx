@@ -511,6 +511,7 @@ export function useAgentMessageListProviderValue({
     },
     [resolvedAgentId]
   )
+  const streamTopicId = projectionTarget?.kind === 'topic' ? projectionTarget.topicId : topic.id
   const {
     errorActions,
     exportActions,
@@ -526,6 +527,7 @@ export function useAgentMessageListProviderValue({
   } = useMessageListAdapterCapabilities({
     exportToObsidian,
     topicId: topic.id,
+    streamTopicId,
     topicName: topic.name,
     messages: messageItems,
     partsByMessageId: timeline.parts,

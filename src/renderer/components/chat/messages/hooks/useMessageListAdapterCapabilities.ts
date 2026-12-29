@@ -21,6 +21,8 @@ import { useMessageUiStateCache } from './useMessageUiStateCache'
 
 interface UseMessageListAdapterCapabilitiesOptions {
   topicId: string
+  /** Runtime stream topic address when distinct from UI entity `topicId` (e.g. secondary agent context). */
+  streamTopicId?: string
   topicName: string
   exportToObsidian: ExportMessagesToObsidian
   messages: MessageListItem[]
@@ -41,6 +43,7 @@ interface UseMessageListAdapterCapabilitiesOptions {
  */
 export function useMessageListAdapterCapabilities({
   topicId,
+  streamTopicId,
   topicName,
   exportToObsidian,
   messages,
@@ -52,7 +55,7 @@ export function useMessageListAdapterCapabilities({
   getDoctorSubject,
   selectAllPagination
 }: UseMessageListAdapterCapabilitiesOptions) {
-  const messageActivity = useMessageActivityState(topicId)
+  const messageActivity = useMessageActivityState(streamTopicId ?? topicId)
   const { renderConfig, updateRenderConfig } = useMessageListRenderConfig()
   const menuConfig = useMessageMenuConfig()
   const exportActions = useMessageExportActions({ topicName, exportToObsidian })

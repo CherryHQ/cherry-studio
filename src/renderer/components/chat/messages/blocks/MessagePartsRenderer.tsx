@@ -31,7 +31,7 @@ import {
   updateCachedMessageUiState
 } from '@renderer/services/messageUiStateCache'
 import type { InputFilePreview } from '@renderer/types/inputFilePreview'
-import type { Citation, ProjectionRowReader, ProjectionPartReader } from '@renderer/types/message'
+import type { Citation, ProjectionPartReader, ProjectionRowReader, ProjectionRowState } from '@renderer/types/message'
 import { fileHandleFromPart } from '@renderer/utils/file/fileHandle'
 import { dataUrlToBlob } from '@renderer/utils/image'
 import {
@@ -2634,6 +2634,47 @@ function useAddressedMessageParts(
   return { layout, auxiliary, sideParts }
 }
 
+type ProjectionRowBinding =
+  | {
+      readonly kind: 'live'
+      readonly row: ProjectionRowReader
+      readonly reader: ProjectionPartReader
+      readonly projectionActive: boolean
+    }
+  | { readonly kind: 'settled' }
+
+const SETTLED_ROW_BINDING: ProjectionRowBinding = Object.freeze({ kind: 'settled' })
+const EMPTY_PROJECTION_ROW_STATE: ProjectionRowState = Object.freeze({ layout: undefined, active: false })
+
+function useProjectionRowBinding(
+  messageId: string,
+  isAssistant: boolean,
+  isActiveTurnProcessing: boolean
+): ProjectionRowBinding {
+  const reader = React.use(ProjectionPartContext)
+  const layouts = React.use(ProjectionLayoutContext)
+  const rowState = React.useSyncExternalStore(
+    useCallback(
+      (listener) => (isAssistant && layouts?.subscribeRow ? layouts.subscribeRow(messageId, listener) : () => {}),
+      [isAssistant, layouts, messageId]
+    ),
+    useCallback(
+      () => (isAssistant && layouts?.rowState ? layouts.rowState(messageId) : EMPTY_PROJECTION_ROW_STATE),
+      [isAssistant, layouts, messageId]
+    )
+  )
+  const row = layouts?.rowState
+    ? rowState.layout
+    : isAssistant && isActiveTurnProcessing
+      ? layouts?.row(messageId)
+      : undefined
+  const projectionActive = layouts?.rowState ? rowState.active : false
+  if (!isAssistant || !reader || !row || (!projectionActive && !isActiveTurnProcessing)) {
+    return SETTLED_ROW_BINDING
+  }
+  return { kind: 'live', row, reader, projectionActive }
+}
+
 const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) => {
   const messageParts = useMessageParts(message.id)
   const { isActiveTurnProcessing, isStreamLive } = useMessageListItemActivityState(message)
@@ -2647,12 +2688,12 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
   const liveKeepIntermediateAssistantText = keepLiveIntermediateAssistantText ?? keepIntermediateAssistantText
   const hideProcessDetails = presentation === 'simplified'
 
-  const reader = React.use(ProjectionPartContext)
-  const layouts = React.use(ProjectionLayoutContext)
-  const sourceRow =
-    isActiveTurnProcessing && message.role === 'assistant'
-      ? layouts?.row(message.sourceMessageId ?? message.id)
-      : undefined
+  const sourceMessageId = message.sourceMessageId ?? message.id
+  const binding = useProjectionRowBinding(sourceMessageId, message.role === 'assistant', isActiveTurnProcessing)
+  const effectiveActiveTurnProcessing = isActiveTurnProcessing || (binding.kind === 'live' && binding.projectionActive)
+  const effectiveStreamLive = isStreamLive || (binding.kind === 'live' && binding.projectionActive)
+  const sourceRow = binding.kind === 'live' ? binding.row : undefined
+  const activePartReader = binding.kind === 'live' ? binding.reader : undefined
   const filteredPartIds = message.isFilteredSlice ? message.partIds : undefined
   const row = useMemo(
     () => (sourceRow && filteredPartIds ? filterProjectionRow(sourceRow, filteredPartIds) : sourceRow),
@@ -2660,28 +2701,28 @@ const MessagePartsRenderer: React.FC<Props> = ({ message, hoistAttachments }) =>
   )
   const { layout, auxiliary, sideParts } = useAddressedMessageParts(
     row,
-    reader,
+    activePartReader,
     liveKeepIntermediateAssistantText,
     hideProcessDetails,
     hoistAttachments
   )
   const currentParts = useMemo(
     () =>
-      !isActiveTurnProcessing && messageProjectionService.ownsRowParts(messageParts)
+      binding.kind === 'settled' && messageProjectionService.ownsRowParts(messageParts)
         ? messageProjectionService.readParts(messageParts)
         : messageParts,
-    [isActiveTurnProcessing, messageParts]
+    [binding.kind, messageParts]
   )
   return (
-    <ProjectionPartContext value={isActiveTurnProcessing ? reader : undefined}>
+    <ProjectionPartContext value={activePartReader}>
       <MessagePartsRendererContent
         collapseCompletedToolHistory={collapseCompletedToolHistory}
         hideProcessDetails={hideProcessDetails}
         keepIntermediateAssistantText={keepIntermediateAssistantText}
         liveKeepIntermediateAssistantText={liveKeepIntermediateAssistantText}
         hoistAttachments={hoistAttachments}
-        isActiveTurnProcessing={isActiveTurnProcessing}
-        isStreamLive={isStreamLive}
+        isActiveTurnProcessing={effectiveActiveTurnProcessing}
+        isStreamLive={effectiveStreamLive}
         message={message}
         messageParts={layout ? sideParts : currentParts}
         liveLayout={layout}

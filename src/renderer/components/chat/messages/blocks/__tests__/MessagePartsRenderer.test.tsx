@@ -4838,4 +4838,64 @@ describe('MessagePartsRenderer', () => {
       expect(screen.queryByTestId('message-status-text')).toBeNull()
     })
   })
+
+  it('streams live projection updates when the projection execution is active even if stream status cache is stale done', async () => {
+    const ipc = projectionIpc()
+    const store = new MessageProjectionService()
+    const target = { kind: 'topic', topicId: 'agent-session:s1:ctx:c2' } as const
+    const stop = store.subscribe(target, () => {})
+    const attachment = ipc.attachments[0]
+    const initialParts: CherryMessagePart[] = [{ type: 'text', text: 'Hello ', state: 'streaming' }]
+    const row = { id: 'msg-1', role: 'assistant' as const, partIds: ['p-text'], parts: initialParts }
+
+    await act(async () =>
+      attachment.resolve({
+        ...target,
+        revision: 0,
+        executions: [{ executionId: 'runtime:exec-1', attemptId: 1, messageId: 'msg-1', status: 'active' }],
+        messages: [row]
+      })
+    )
+    // Simulate stale SharedCache status on the wrong/old topic key ('done').
+    finishTurn('done')
+
+    const rendered = render(
+      <ProjectionReaderProvider reader={store.partsFor(target)}>
+        {renderPartsTree(row.parts, msg({ id: 'msg-1', status: 'pending', partIds: row.partIds }))}
+      </ProjectionReaderProvider>
+    )
+    expect(await screen.findByText('Hello')).toBeVisible()
+
+    act(() =>
+      ipc.emit(attachment.subscriptionId, {
+        kind: 'topic',
+        type: 'parts',
+        revision: 1,
+        patches: [{ type: 'part-append', partId: 'p-text', text: 'world ' }]
+      })
+    )
+    expect(await screen.findByText('Hello world')).toBeVisible()
+
+    // Once the projection execution settles, static committed parts take over cleanly.
+    act(() =>
+      ipc.emit(attachment.subscriptionId, {
+        ...target,
+        revision: 2,
+        executions: [
+          { executionId: 'runtime:exec-1', attemptId: 1, messageId: 'msg-1', status: 'done', savedMessageId: 'msg-1' }
+        ],
+        patches: []
+      })
+    )
+    const committedParts: CherryMessagePart[] = [{ type: 'text', text: 'Hello world committed', state: 'done' }]
+    rendered.rerender(
+      <ProjectionReaderProvider reader={store.partsFor(target)}>
+        {renderPartsTree(committedParts, msg({ id: 'msg-1', status: 'success', partIds: row.partIds }))}
+      </ProjectionReaderProvider>
+    )
+    expect(screen.getByText('Hello world committed')).toBeVisible()
+
+    rendered.unmount()
+    stop()
+  })
 })

@@ -1,7 +1,12 @@
 import { loggerService } from '@logger'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
-import type { ProjectionPartReader, ProjectionLayoutReader, MessageTextChange } from '@renderer/types/message'
+import type {
+  ProjectionPartReader,
+  ProjectionLayoutReader,
+  ProjectionRowState,
+  MessageTextChange
+} from '@renderer/types/message'
 import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import {
   applyMessageProjectionUpdate,
@@ -22,6 +27,24 @@ export interface ProjectionSnapshot {
   error?: string
 }
 const EMPTY: ProjectionSnapshot = Object.freeze({ view: null })
+const EMPTY_ROW_STATE: ProjectionRowState = Object.freeze({ layout: undefined, active: false })
+
+function activeRowIds(view: MessageProjectionView | null): Set<string> {
+  const ids = new Set<string>()
+  if (!view) return ids
+  if (view.kind === 'topic') {
+    for (const execution of view.executions) {
+      if (execution.status !== 'active') continue
+      if (execution.messageId) ids.add(execution.messageId)
+      if (execution.anchorMessageId) ids.add(execution.anchorMessageId)
+    }
+  } else if (view.active) {
+    for (const item of view.messages) {
+      if (item.role === 'assistant' && item.metadata?.status === 'pending') ids.add(item.id)
+    }
+  }
+  return ids
+}
 
 interface LiveRow {
   id: string
@@ -29,6 +52,7 @@ interface LiveRow {
   turnOrigin: MessageTextChange['turnOrigin']
   addressed: boolean
   layout?: ProjectionRowLayout
+  state: ProjectionRowState
 }
 
 interface LivePart extends RowPart {
@@ -63,6 +87,7 @@ function key(target: ProjectionTarget): string {
 /** One subscription per window and view, shared by cards, panels and message lists. */
 export class MessageProjectionService {
   private readonly entries = new Map<string, Entry>()
+  private readonly rowListeners = new Map<string, Map<string, Set<() => void>>>()
   private readonly partReferences = new WeakMap<CherryMessagePart, { target: ProjectionTarget; id: string }>()
 
   private readonly rowReferences = new WeakMap<readonly CherryMessagePart[], { target: ProjectionTarget; id: string }>()
@@ -89,7 +114,75 @@ export class MessageProjectionService {
     return {
       read: (id) => this.readPart(target, id),
       subscribe: (id, listener) => this.watchPart(target, id, listener),
-      row: (id) => this.entries.get(key(target))?.rows.get(id)?.layout
+      row: (id) => this.entries.get(key(target))?.rows.get(id)?.layout,
+      rowState: (id) => this.readRowState(target, id),
+      subscribeRow: (id, listener) => this.watchRow(target, id, listener)
+    }
+  }
+
+  readRowState(target: ProjectionTarget, messageId: string): ProjectionRowState {
+    return this.entries.get(key(target))?.rows.get(messageId)?.state ?? EMPTY_ROW_STATE
+  }
+
+  /** Passive row-liveness observer: never initiates `ai.projection.attach` on its own. */
+  watchRow(target: ProjectionTarget, messageId: string, listener: () => void): () => void {
+    const targetKey = key(target)
+    let byMessage = this.rowListeners.get(targetKey)
+    if (!byMessage) this.rowListeners.set(targetKey, (byMessage = new Map()))
+    let listeners = byMessage.get(messageId)
+    if (!listeners) byMessage.set(messageId, (listeners = new Set()))
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) byMessage.delete(messageId)
+      if (!byMessage.size) this.rowListeners.delete(targetKey)
+    }
+  }
+
+  private notifyRowListeners(targetKey: string, messageIds: Iterable<string>): void {
+    const byMessage = this.rowListeners.get(targetKey)
+    if (!byMessage) return
+    for (const messageId of messageIds) {
+      const listeners = byMessage.get(messageId)
+      if (!listeners) continue
+      for (const listener of listeners) {
+        try {
+          listener()
+        } catch (error) {
+          logger.warn('Projection row listener failed', { error })
+        }
+      }
+    }
+  }
+
+  private syncRowStates(
+    targetKey: string,
+    entry: Entry,
+    view: MessageProjectionView | null,
+    previousStates: ReadonlyMap<string, ProjectionRowState>
+  ): () => void {
+    const active = activeRowIds(view)
+    const changedIds = new Set<string>()
+    for (const [id, row] of entry.rows) {
+      const nextActive = active.has(id)
+      const prev = previousStates.get(id)
+      if (prev && prev.layout === row.layout && prev.active === nextActive) {
+        row.state = prev
+        continue
+      }
+      row.state = Object.freeze({ layout: row.layout, active: nextActive })
+      const baseline = prev ?? EMPTY_ROW_STATE
+      if (baseline.layout !== row.state.layout || baseline.active !== row.state.active) {
+        changedIds.add(id)
+      }
+    }
+    for (const [id, prev] of previousStates) {
+      if (!entry.rows.has(id) && (prev.layout !== undefined || prev.active)) {
+        changedIds.add(id)
+      }
+    }
+    return () => {
+      if (changedIds.size) this.notifyRowListeners(targetKey, changedIds)
     }
   }
 
@@ -157,8 +250,11 @@ export class MessageProjectionService {
 
   private release(target: ProjectionTarget, entry: Entry): void {
     if (entry.listeners.size || entry.subscriptions.size) return
+    const targetKey = key(target)
+    const releasedIds = [...entry.rows.keys()]
     entry.stop()
-    this.entries.delete(key(target))
+    this.entries.delete(targetKey)
+    if (releasedIds.length) this.notifyRowListeners(targetKey, releasedIds)
   }
 
   subscribe(target: ProjectionTarget, listener: () => void, onText?: (change: MessageTextChange) => void): () => void {
@@ -265,8 +361,10 @@ export class MessageProjectionService {
   }
 
   private connect(target: ProjectionTarget, entry: Entry): void {
+    const targetKey = key(target)
     const indexParts = (view: MessageProjectionView | null) => {
       const previousRows = new Map(entry.rows)
+      const previousStates = new Map([...entry.rows].map(([id, row]) => [id, row.state]))
       const refreshed: ProjectionRowLayout[] = []
       const before = new Map([...entry.subscriptions.keys()].map((id) => [id, entry.parts.get(id)?.value]))
       entry.parts.clear()
@@ -277,7 +375,8 @@ export class MessageProjectionService {
           id: item.id,
           at,
           turnOrigin: item.metadata?.turnOrigin,
-          addressed: (item.partIds?.length ?? 0) === item.parts.length
+          addressed: (item.partIds?.length ?? 0) === item.parts.length,
+          state: EMPTY_ROW_STATE
         }
         entry.rows.set(item.id, row)
         this.rowReferences.set(item.parts, { target, id: item.id })
@@ -316,10 +415,12 @@ export class MessageProjectionService {
           row.layout.reset([])
           refreshed.push(row.layout)
         }
+      const notifyRows = this.syncRowStates(targetKey, entry, view, previousStates)
       return () => {
         for (const row of refreshed) row.notify()
         for (const [id, value] of before)
           if (value !== entry.parts.get(id)?.value) for (const listener of entry.subscriptions.get(id) ?? []) listener()
+        notifyRows()
       }
     }
     let detailOwner: { topicId: string; sessionId?: string; release: () => void } | undefined
@@ -408,11 +509,14 @@ export class MessageProjectionService {
         return false
       }
       entry.revision = next.revision
-      const notifyParts = current?.messages !== next.messages ? indexParts(next) : undefined
+      const notifyParts =
+        current?.messages !== next.messages
+          ? indexParts(next)
+          : this.syncRowStates(targetKey, entry, next, new Map([...entry.rows].map(([id, row]) => [id, row.state])))
       bindDetailOwner(next)
       for (const patch of update.patches) if (patch.type === 'tool-result') toolResultService.invalidate(patch.ref)
       this.notify(entry, { view: next })
-      notifyParts?.()
+      notifyParts()
       return true
     }
     const attach = async () => {
