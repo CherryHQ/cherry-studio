@@ -101,7 +101,8 @@ const {readFileSync,writeFileSync}=require('node:fs')
 const {execFileSync}=require('node:child_process')
 const [folder,sha]=process.argv.slice(2)
 const archive=folder+'/package.tgz'
-writeFileSync(folder+'/approved-digest',createHash('sha512').update(readFileSync(archive)).digest('hex'))
+const integrity='sha512-'+createHash('sha512').update(readFileSync(archive)).digest('base64')
+const {name:pluginId,version}=JSON.parse(readFileSync(folder+'/plugin.json','utf8'))
 const {publicKey,privateKey}=generateKeyPairSync('ed25519')
 const pem=publicKey.export({format:'pem',type:'spki'})
 writeFileSync(folder+'/catalog.pub',pem)
@@ -110,6 +111,8 @@ const env={...process.env,PLUGIN_CATALOG_PUBLIC_KEY:pem,PLUGIN_SIGNING_KEY:priva
 const first=folder+'/github.json'
 execFileSync(process.execPath,[...cli,'append','-',first,archive,sha],{env})
 execFileSync(process.execPath,[...cli,'append',first,folder+'/catalog.json',folder+'/git/package.tgz',sha],{env})
+env.PLUGIN_APPROVALS=JSON.stringify([{pluginId,version,integrity,worker:true,live:false}])
+execFileSync(process.execPath,[...cli,'approvals',folder+'/catalog.json',folder+'/approvals.json'],{env})
 JS
 cat > "$run/start" <<'SH'
 #!/usr/bin/env bash

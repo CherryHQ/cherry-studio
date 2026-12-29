@@ -179,3 +179,18 @@ export const catalog = z.strictObject({
 export type Catalog = z.infer<typeof catalog>
 export type Release = Catalog['releases'][number]
 export const catalogSchema = z.toJSONSchema(catalog, { io: 'input' })
+
+// Keep the signed catalog readable by hosts that reject unknown fields.
+export const approvals = z.strictObject({
+  sequence: z.int().positive(),
+  entries: z.array(
+    z.strictObject({
+      pluginId: pluginName,
+      version: releaseVersion,
+      integrity,
+      worker: z.boolean(),
+      live: z.boolean()
+    })
+  )
+})
+export type ExecutionApprovals = z.infer<typeof approvals>

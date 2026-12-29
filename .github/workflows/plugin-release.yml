@@ -18,6 +18,9 @@ on:
       value:
         type: string
         description: npm SHA-512 integrity for revoke or published version for floor
+      approvals:
+        type: string
+        description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read
@@ -120,6 +123,7 @@ jobs:
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
+          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:
