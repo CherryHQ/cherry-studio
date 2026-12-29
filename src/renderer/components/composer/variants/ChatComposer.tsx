@@ -6,9 +6,14 @@ import { useTranslation } from 'react-i18next'
 import { Alert, Button, NormalTooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ContextUsageMeter, ContextUsageSummary } from '@renderer/components/chat/contextUsage'
-import { MessageEditingProvider, useMessageEditing } from '@renderer/components/chat/editing/MessageEditingContext'
+import {
+  MessageEditingProvider,
+  type StoredMessageEditDraft,
+  useMessageEditing
+} from '@renderer/components/chat/editing/MessageEditingContext'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { replaceReasoningPartText } from '@renderer/components/chat/messages/blocks/reasoningEditing'
+import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import { useActiveComposerOverride, useComposerLayerActive } from '@renderer/components/composer/ComposerContext'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
@@ -48,6 +53,7 @@ import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { messageEditingSessionService } from '@renderer/services/MessageEditingSessionService'
 import { toast } from '@renderer/services/toast'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { resolveResendModelIds } from '@renderer/utils/chat/resendModelIds'
@@ -223,6 +229,7 @@ interface InputHistoryToolSnapshot {
   files: ComposerAttachment[]
   mentionedModels: Model[]
   selectedKnowledgeBases: KnowledgeBase[]
+  knowledgeBaseIds: string[]
 }
 
 type ComposerFilePart = Extract<CherryMessagePart, { type: 'file' }>
@@ -392,16 +399,19 @@ const ChatComposerRoot = ({
   const resolvedAssistantId = assistantId ?? topic?.assistantId
   const draftCacheScopeKey = resolvedTopicId ?? resolvedScopeKey ?? ''
   const actionsRef = useRef<ProviderActionHandlers>({ ...emptyActions })
+  const initialEditSession = resolvedTopicId
+    ? messageEditingSessionService.getSession<MessageListItem>(resolvedTopicId)
+    : undefined
   const initialState = useMemo(
     () => ({
-      files: readChatDraftCache(draftCacheScopeKey).files,
+      files: initialEditSession?.draft ? initialEditSession.draft.files : readChatDraftCache(draftCacheScopeKey).files,
       mentionedModels: [] as Model[],
       selectedKnowledgeBases: [] as KnowledgeBase[],
       isExpanded: false,
       couldAddImageFile: false,
       extensions: [] as string[]
     }),
-    [draftCacheScopeKey]
+    [draftCacheScopeKey, initialEditSession]
   )
 
   return (
@@ -554,9 +564,12 @@ const ChatComposerInner = ({
   const [searching, setSearching] = useCache('chat.web_search.searching')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const chatWrite = useChatWrite()
-  const { editingMessage, cancelEditing, stopEditing } = useMessageEditing()
+  const { editingMessage, editingDraftRevision, isSavingEditing, cancelEditing, stopEditing, syncTopic } =
+    useMessageEditing()
   const editingMessageForCurrentTopic = topicId && editingMessage?.message.topicId === topicId ? editingMessage : null
   const staleEditingMessage = editingMessage && !editingMessageForCurrentTopic
+  const initialEditSession = topicId ? messageEditingSessionService.getSession<MessageListItem>(topicId) : undefined
+  const initialEditDraft = initialEditSession?.draft
   // Assistant edits expose the reasoning above the main text. Signed reasoning
   // is saved with a replay marker so the main-process pipeline can send the
   // corrected text as a plain `<think>` block. A message with several reasoning
@@ -571,8 +584,17 @@ const ChatComposerInner = ({
     if (part.type !== 'reasoning') return undefined
     return { index, text: part.text ?? '' }
   }, [editingMessageForCurrentTopic])
-  const [reasoningDraft, setReasoningDraft] = useState('')
+  const [reasoningDraft, setReasoningDraft] = useState(
+    () => initialEditDraft?.reasoningDraft ?? editingReasoning?.text ?? ''
+  )
+  const reasoningDraftRef = useLatest(reasoningDraft)
+  const reasoningHydratedSessionIdRef = useRef<number | null>(
+    initialEditDraft && initialEditSession ? initialEditSession.snapshot.editingSessionId : null
+  )
   useEffect(() => {
+    const sessionId = editingMessageForCurrentTopic?.editingSessionId ?? null
+    if (sessionId !== null && reasoningHydratedSessionIdRef.current === sessionId) return
+    reasoningHydratedSessionIdRef.current = sessionId
     setReasoningDraft(editingReasoning?.text ?? '')
   }, [editingMessageForCurrentTopic?.editingSessionId, editingReasoning?.index, editingReasoning?.text])
   const { isPending } = useTopicStreamStatus(streamScopeKey)
@@ -597,7 +619,10 @@ const ChatComposerInner = ({
     setQueuedEdit,
     shouldReleaseQueuedEdit,
     beginTemporarySubmission
-  } = useTemporaryDraft()
+  } = useTemporaryDraft(
+    initialEditDraft ? { text: initialEditDraft.text, tokens: [...initialEditDraft.draftTokens] } : null
+  )
+  const temporaryDraftRef = useLatest(temporaryDraft)
   const queuedEditId = queuedEdit?.itemId
   const { text, tokens: draftTokens } = temporaryDraft ?? ordinaryDraft
   const mentionedModelDraftRef = useRef({
@@ -632,6 +657,10 @@ const ChatComposerInner = ({
   const mentionedModelsRef = useLatest(mentionedModels)
   const editingMessageForCurrentTopicRef = useLatest(editingMessageForCurrentTopic)
   const inputHistoryToolsRef = useRef<InputHistoryToolSnapshot | null>(null)
+  const syncKnowledgeBaseIdsRef = useRef<(tokens?: readonly ComposerSerializedToken[]) => void>(() => {})
+  const liveKnowledgeBaseIdsRef = useRef<string[]>(
+    initialEditDraft ? [...initialEditDraft.knowledgeBaseIds] : [...ordinaryDraft.knowledgeBaseIds]
+  )
   const applyHistoryDraft = useCallback(
     (historyDraft: ComposerSerializedDraft, options: { source: 'history' | 'draft' }) => {
       const temporaryTarget = Boolean(editingMessage || queuedEditId)
@@ -640,12 +669,15 @@ const ChatComposerInner = ({
       setTemporaryDraft(historyDraft)
 
       if (options.source === 'history') {
-        if (temporaryTarget)
+        if (temporaryTarget) {
+          syncKnowledgeBaseIdsRef.current()
           inputHistoryToolsRef.current ??= {
             files: filesRef.current,
             mentionedModels: mentionedModelsRef.current,
-            selectedKnowledgeBases: selectedKnowledgeBasesRef.current
+            selectedKnowledgeBases: selectedKnowledgeBasesRef.current,
+            knowledgeBaseIds: [...liveKnowledgeBaseIdsRef.current]
           }
+        }
         setFiles([])
         setSelectedKnowledgeBases([])
         return
@@ -671,17 +703,30 @@ const ChatComposerInner = ({
       setSelectedKnowledgeBases
     ]
   )
-  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, saveHistory } = useInputHistory({
-    applyDraft: applyHistoryDraft
-  })
+  const { isInputHistoryActive, navigateHistory, resetHistoryIndex, peekDraftBeforeHistory, saveHistory } =
+    useInputHistory({
+      applyDraft: applyHistoryDraft
+    })
+  const isInputHistoryActiveRef = useLatest(isInputHistoryActive)
   const handleInputHistoryNavigate = useCallback(
     (direction: InputHistoryDirection) => navigateHistory(direction, temporaryDraft),
     [navigateHistory, temporaryDraft]
   )
+  const activeEditingSessionRef = useRef<{ topicId: string; editingSessionId: number; draftRevision: number } | null>(
+    initialEditSession
+      ? {
+          topicId: initialEditSession.snapshot.message.topicId,
+          editingSessionId: initialEditSession.snapshot.editingSessionId,
+          draftRevision: initialEditSession.draftRevision
+        }
+      : null
+  )
   const editSaveInFlightSessionIdRef = useRef<number | null>(null)
-  const editingOriginalFilePartsByTokenIdRef = useRef(new Map<string, ComposerFilePart>())
-  const restoredEditingSessionIdRef = useRef<number | null>(null)
-  const isSavingEdit = savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId
+  const editingOriginalFilePartsByTokenIdRef = useRef(
+    new Map<string, ComposerFilePart>(initialEditDraft?.originalFilePartsByTokenId)
+  )
+  const restoredEditingSessionRef = useRef<{ editingSessionId: number; draftRevision: number } | null>(null)
+  const isSavingEdit = isSavingEditing || savingEditingSessionId === editingMessageForCurrentTopic?.editingSessionId
   const { screenshotEnabled, startScreenshot } = useScreenshotChat({
     scopeKey: streamScopeKey,
     editingId: editingMessageForCurrentTopic?.editingSessionId,
@@ -842,15 +887,58 @@ const ChatComposerInner = ({
     selectedKnowledgeBases,
     setSelectedKnowledgeBases,
     knowledgeBaseRetrievalLabel,
-    initialKnowledgeBaseIds: ordinaryDraftActive ? ordinaryDraft.knowledgeBaseIds : []
+    initialKnowledgeBaseIds: initialEditDraft
+      ? initialEditDraft.knowledgeBaseIds
+      : ordinaryDraftActive
+        ? ordinaryDraft.knowledgeBaseIds
+        : []
   })
+  syncKnowledgeBaseIdsRef.current = syncKnowledgeBaseIds
+  liveKnowledgeBaseIdsRef.current = knowledgeBaseIdsRef.current
+  useEffect(() => {
+    if (!editingMessageForCurrentTopic || isInputHistoryActive) return
+    syncKnowledgeBaseIds()
+  }, [editingMessageForCurrentTopic, isInputHistoryActive, selectedKnowledgeBasesInScope, syncKnowledgeBaseIds])
 
   const activeDraftScopeKeyRef = useRef(draftCacheScopeKey)
   const composerMountedRef = useRef(true)
+  const persistActiveEditDraft = useEffectEvent((targetScopeKey: string) => {
+    const activeEditSession = activeEditingSessionRef.current
+    if (!activeEditSession || activeEditSession.topicId !== targetScopeKey) return
+    const historyActive = isInputHistoryActiveRef.current
+    const liveDraft = historyActive
+      ? (peekDraftBeforeHistory() ?? temporaryDraftRef.current ?? actionsRef.current.getDraft())
+      : (temporaryDraftRef.current ?? actionsRef.current.getDraft())
+    if (!historyActive && targetScopeKey === draftCacheScopeKey) syncKnowledgeBaseIds()
+    const liveTools = historyActive ? inputHistoryToolsRef.current : null
+    const liveFiles = liveTools?.files ?? filesRef.current
+    const liveKbIds = liveTools ? [...liveTools.knowledgeBaseIds] : [...knowledgeBaseIdsRef.current]
+    const nextRevision = messageEditingSessionService.updateDraft(targetScopeKey, activeEditSession.editingSessionId, {
+      expectedDraftRevision: activeEditSession.draftRevision,
+      draft: {
+        text: liveDraft.text,
+        draftTokens: [...liveDraft.tokens],
+        files: [...liveFiles],
+        knowledgeBaseIds: liveKbIds,
+        reasoningDraft: reasoningDraftRef.current,
+        originalFilePartsByTokenId: new Map(editingOriginalFilePartsByTokenIdRef.current)
+      }
+    })
+    if (nextRevision !== undefined) {
+      activeEditSession.draftRevision = nextRevision
+      if (restoredEditingSessionRef.current?.editingSessionId === activeEditSession.editingSessionId) {
+        restoredEditingSessionRef.current = {
+          editingSessionId: activeEditSession.editingSessionId,
+          draftRevision: nextRevision
+        }
+      }
+    }
+  })
   useEffect(() => {
     composerMountedRef.current = true
     return () => {
       composerMountedRef.current = false
+      persistActiveEditDraft(activeDraftScopeKeyRef.current)
     }
   }, [])
 
@@ -898,6 +986,7 @@ const ChatComposerInner = ({
     ordinaryDraftActive,
     temporaryDraft !== null,
     () => {
+      if (activeDraftScopeKeyRef.current !== draftCacheScopeKey) return
       projectDraft(readChatDraftCache(draftCacheScopeKey))
     }
   )
@@ -1338,18 +1427,48 @@ const ChatComposerInner = ({
     const prevScopeKey = activeDraftScopeKeyRef.current
     if (prevScopeKey === nextScopeKey) return
 
+    persistActiveEditDraft(prevScopeKey)
     activeDraftScopeKeyRef.current = nextScopeKey
 
     releaseFollowupEditRef.current()
     resetHistoryIndex()
     inputHistoryToolsRef.current = null
+    activeEditingSessionRef.current = null
     editSaveInFlightSessionIdRef.current = null
     editingOriginalFilePartsByTokenIdRef.current = new Map()
-    restoredEditingSessionIdRef.current = null
+    restoredEditingSessionRef.current = null
+    reasoningHydratedSessionIdRef.current = null
     setSavingEditingSessionId(null)
     setIsExpanded(false)
     setFastMode(false)
 
+    const nextEditSession = topicId ? messageEditingSessionService.getSession<MessageListItem>(topicId) : undefined
+    const nextEditDraft = nextEditSession?.draft
+    if (nextEditSession && nextEditDraft) {
+      activeEditingSessionRef.current = {
+        topicId: nextEditSession.snapshot.message.topicId,
+        editingSessionId: nextEditSession.snapshot.editingSessionId,
+        draftRevision: nextEditSession.draftRevision
+      }
+      restoredEditingSessionRef.current = {
+        editingSessionId: nextEditSession.snapshot.editingSessionId,
+        draftRevision: nextEditSession.draftRevision
+      }
+      reasoningHydratedSessionIdRef.current = nextEditSession.snapshot.editingSessionId
+      editingOriginalFilePartsByTokenIdRef.current = new Map(nextEditDraft.originalFilePartsByTokenId)
+      setReasoningDraft(nextEditDraft.reasoningDraft)
+      resetKnowledgeBaseDraftScope(nextEditDraft.knowledgeBaseIds)
+      restoreKnowledgeBaseSelection(nextEditDraft.knowledgeBaseIds)
+      setFiles([...nextEditDraft.files])
+      actionsRef.current.replaceDraft(
+        { text: nextEditDraft.text, tokens: nextEditDraft.draftTokens },
+        { emitUpdate: false, resetHistory: true }
+      )
+      setTemporaryDraft({ text: nextEditDraft.text, tokens: [...nextEditDraft.draftTokens] })
+      return
+    }
+
+    setReasoningDraft('')
     projectDraft(readChatDraftCache(nextScopeKey), { scopeChanged: true })
   })
 
@@ -1374,6 +1493,20 @@ const ChatComposerInner = ({
     void EventEmitter.emit(EVENT_NAMES.LOCATE_MESSAGE + ':' + editingMessageId, true)
   }, [editingMessageId])
 
+  const restoreStoredEditableMessageDraft = useEffectEvent(
+    (storedDraft: StoredMessageEditDraft, editingSessionId: number) => {
+      releaseFollowupEditRef.current()
+      editingOriginalFilePartsByTokenIdRef.current = new Map(storedDraft.originalFilePartsByTokenId)
+      reasoningHydratedSessionIdRef.current = editingSessionId
+      setReasoningDraft(storedDraft.reasoningDraft)
+      actionsRef.current.replaceDraft({ text: storedDraft.text, tokens: storedDraft.draftTokens })
+      setTemporaryDraft({ text: storedDraft.text, tokens: [...storedDraft.draftTokens] })
+      setFiles([...storedDraft.files])
+      resetKnowledgeBaseDraftScope(storedDraft.knowledgeBaseIds)
+      restoreKnowledgeBaseSelection(storedDraft.knowledgeBaseIds)
+    }
+  )
+
   const restoreEditableMessageDraft = useEffectEvent((nextEditingMessage: NonNullable<typeof editingMessage>) => {
     releaseFollowupEditRef.current()
     const editableDraft = createEditableMessageDraft(nextEditingMessage.parts, nextEditingMessage.message.id)
@@ -1389,27 +1522,64 @@ const ChatComposerInner = ({
     actionsRef.current.replaceDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
     setTemporaryDraft({ text: editableDraft.text, tokens: editableDraft.draftTokens })
     setFiles(editableDraft.files)
-    setSelectedKnowledgeBases(getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases))
+    const editableKnowledgeBases = getEditableKnowledgeBases(editableDraft.draftTokens, selectableKnowledgeBases)
+    resetKnowledgeBaseDraftScope(editableKnowledgeBases.map((base) => base.id))
+    setSelectedKnowledgeBases(editableKnowledgeBases)
   })
 
   useLayoutEffect(() => {
+    if (!topicId) {
+      if (staleEditingMessage) syncTopic(undefined)
+      return
+    }
+    if (editingMessage?.message.topicId === topicId) return
+    if (staleEditingMessage || messageEditingSessionService.getSession(topicId)) {
+      syncTopic(topicId)
+    }
+  }, [editingMessage?.message.topicId, staleEditingMessage, syncTopic, topicId])
+
+  useLayoutEffect(() => {
     if (!editingMessageForCurrentTopic) {
-      restoredEditingSessionIdRef.current = null
+      if (restoredEditingSessionRef.current !== null) {
+        restoreSavedDraft()
+      }
+      activeEditingSessionRef.current = null
+      restoredEditingSessionRef.current = null
       editingOriginalFilePartsByTokenIdRef.current = new Map()
       return
     }
-    if (restoredEditingSessionIdRef.current === editingMessageForCurrentTopic.editingSessionId) return
-    restoredEditingSessionIdRef.current = editingMessageForCurrentTopic.editingSessionId
+    const storedSession = topicId ? messageEditingSessionService.getSession<MessageListItem>(topicId) : undefined
+    const matchingStoredSession =
+      storedSession?.snapshot.editingSessionId === editingMessageForCurrentTopic.editingSessionId
+        ? storedSession
+        : undefined
+    const currentDraftRevision = matchingStoredSession?.draftRevision ?? editingDraftRevision
+    if (
+      restoredEditingSessionRef.current?.editingSessionId === editingMessageForCurrentTopic.editingSessionId &&
+      restoredEditingSessionRef.current.draftRevision === currentDraftRevision
+    ) {
+      return
+    }
+    restoredEditingSessionRef.current = {
+      editingSessionId: editingMessageForCurrentTopic.editingSessionId,
+      draftRevision: currentDraftRevision
+    }
+    activeEditingSessionRef.current = {
+      topicId: editingMessageForCurrentTopic.message.topicId,
+      editingSessionId: editingMessageForCurrentTopic.editingSessionId,
+      draftRevision: currentDraftRevision
+    }
+
+    const storedDraft = matchingStoredSession?.draft
+    if (storedDraft) {
+      exitInputHistoryPreview()
+      restoreStoredEditableMessageDraft(storedDraft, editingMessageForCurrentTopic.editingSessionId)
+      return
+    }
 
     exitInputHistoryPreview()
     restoreEditableMessageDraft(editingMessageForCurrentTopic)
-  }, [editingMessageForCurrentTopic, exitInputHistoryPreview])
-
-  useEffect(() => {
-    if (!staleEditingMessage) return
-    restoreSavedDraft()
-    stopEditing()
-  }, [restoreSavedDraft, staleEditingMessage, stopEditing])
+  }, [editingDraftRevision, editingMessageForCurrentTopic, exitInputHistoryPreview, restoreSavedDraft, topicId])
 
   const placeholderText = t('chat.input.placeholder')
 
@@ -2021,7 +2191,8 @@ const ChatComposerInner = ({
     async (draft: ComposerSerializedDraft, resend: boolean) => {
       if (!editingMessageForCurrentTopic) return
       const editingSessionId = editingMessageForCurrentTopic.editingSessionId
-      if (editSaveInFlightSessionIdRef.current === editingSessionId) return
+      const editTopicId = editingMessageForCurrentTopic.message.topicId
+      if (editSaveInFlightSessionIdRef.current === editingSessionId || isSavingEditing) return
 
       const isAssistantReply = editingMessageForCurrentTopic.message.role === 'assistant'
       if (resend && !isAssistantReply && hasNonChatModel) return
@@ -2035,6 +2206,7 @@ const ChatComposerInner = ({
         return
       }
 
+      if (editTopicId && !messageEditingSessionService.beginSave(editTopicId, editingSessionId)) return
       editSaveInFlightSessionIdRef.current = editingSessionId
       setSavingEditingSessionId(editingSessionId)
       try {
@@ -2079,14 +2251,22 @@ const ChatComposerInner = ({
           await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
         }
         if (reasoningChanged) toast.success(t('message.reasoning.saved'))
-        if (editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId) {
+        if (
+          composerMountedRef.current &&
+          editingMessageForCurrentTopicRef.current?.editingSessionId === editingSessionId
+        ) {
           restoreSavedDraft()
           stopEditing()
+        } else if (editTopicId) {
+          messageEditingSessionService.clearSession(editTopicId, editingSessionId)
         }
       } catch (error) {
         logger.warn('edited message save failed', { error, role: editingMessageForCurrentTopic.message.role })
         toast.error(t('message.error.operation_unavailable'))
       } finally {
+        if (editTopicId) {
+          messageEditingSessionService.finishSave(editTopicId, editingSessionId)
+        }
         if (editSaveInFlightSessionIdRef.current === editingSessionId) {
           editSaveInFlightSessionIdRef.current = null
           setSavingEditingSessionId((currentSessionId) =>
@@ -2105,6 +2285,7 @@ const ChatComposerInner = ({
       fastMode,
       hasNonChatModel,
       isMentionedModelSelectorLocked,
+      isSavingEditing,
       reasoningDraft,
       reasoningEffort,
       serviceTier,
