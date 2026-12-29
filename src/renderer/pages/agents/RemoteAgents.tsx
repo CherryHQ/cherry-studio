@@ -10,6 +10,7 @@ import type { DesktopProfile } from '@shared/ipc/schemas/remoteDesktop'
 
 import { RemoteConversation } from './RemoteConversation'
 import { pages } from './remotePages'
+import { useRemoteCommand } from './useRemoteCommand'
 
 const selectStyle = 'rounded-md border border-input bg-background px-2 py-1.5 text-sm'
 function CreateSession({
@@ -23,6 +24,7 @@ function CreateSession({
 }) {
   const { t } = useTranslation()
   const { connectionId } = host
+  const creation = useRemoteCommand()
   const [workspace, setWorkspace] = useState('')
   const [model, setModel] = useState('')
   const [busy, setBusy] = useState(false)
@@ -49,15 +51,17 @@ function CreateSession({
     setBusy(true)
     try {
       const choice = model ? data?.models[Number(model)] : undefined
-      const result = await ipcApi.request('remote_desktop.session_create', {
-        connectionId,
-        params: {
-          agentId,
-          commandId: crypto.randomUUID(),
-          workspace: !selected || selected === 'system' ? { kind: 'system' } : { kind: 'registered', id: selected },
-          model: choice ? { modelId: choice.modelId, providerId: choice.providerId } : undefined
-        }
-      })
+      const result = await creation.run(agentId, (commandId) =>
+        ipcApi.request('remote_desktop.session_create', {
+          connectionId,
+          params: {
+            agentId,
+            commandId,
+            workspace: !selected || selected === 'system' ? { kind: 'system' } : { kind: 'registered', id: selected },
+            model: choice ? { modelId: choice.modelId, providerId: choice.providerId } : undefined
+          }
+        })
+      )
       if (result.sessionId && result.status === 'applied') created(result.sessionId)
       else toast.error(t('agent.session.create.error.failed'))
     } catch {
@@ -72,7 +76,11 @@ function CreateSession({
         className={selectStyle}
         aria-label={t('agent.diff.scope_group.workspace')}
         value={selected}
-        onChange={(e) => setWorkspace(e.target.value)}>
+        disabled={busy || !connected(host)}
+        onChange={(e) => {
+          creation.reset()
+          setWorkspace(e.target.value)
+        }}>
         {data.workspaces.map((item) => (
           <option key={item.workspaceId} value={item.workspaceId}>
             {item.name}
@@ -85,7 +93,11 @@ function CreateSession({
           className={selectStyle}
           aria-label={t('common.model')}
           value={model}
-          onChange={(e) => setModel(e.target.value)}>
+          disabled={busy || !connected(host)}
+          onChange={(e) => {
+            creation.reset()
+            setModel(e.target.value)
+          }}>
           <option value="">
             {t('common.model')} · {t('common.default')}
           </option>
@@ -96,7 +108,7 @@ function CreateSession({
           ))}
         </select>
       )}
-      <Button disabled={busy || (!selected && !data.system)} onClick={() => void create()}>
+      <Button disabled={busy || !connected(host) || (!selected && !data.system)} onClick={() => void create()}>
         {t('common.confirm')}
       </Button>
     </div>
@@ -110,7 +122,7 @@ export function RemoteAgents({ host, switcher }: { host: DesktopProfile; switche
   const online = connected(host)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [creatingAgentId, setCreatingAgentId] = useState('')
   const [current, select] = useState('')
   const { data: agents, error } = useSWR(online ? ['desktop-agents', connectionId] : null, () =>
     pages((cursor) => ipcApi.request('remote_desktop.agents_list', { connectionId, params: { cursor } }))
@@ -130,10 +142,11 @@ export function RemoteAgents({ host, switcher }: { host: DesktopProfile; switche
       ),
     { refreshInterval: 15000 }
   )
-  const agentId = filter || agents?.[0]?.agentId
+  const agentId = creatingAgentId || filter || agents?.[0]?.agentId || ''
   const selectedAgent = agents?.find(
     (agent) =>
-      agent.agentId === (creating ? agentId : (sessions?.find((item) => item.sessionId === current)?.agentId ?? filter))
+      agent.agentId ===
+      (creatingAgentId ? agentId : (sessions?.find((item) => item.sessionId === current)?.agentId ?? filter))
   )
   const digest = selectedAgent?.avatar?.lightDigest
   const { data: avatar } = useSWR(
@@ -155,29 +168,33 @@ export function RemoteAgents({ host, switcher }: { host: DesktopProfile; switche
         <select
           className={selectStyle}
           aria-label={t('common.agent')}
-          value={creating ? agentId : filter}
+          value={creatingAgentId ? agentId : filter}
           onChange={(e) => {
+            if (creatingAgentId) setCreatingAgentId(e.target.value)
             setFilter(e.target.value)
             select('')
           }}>
-          {!creating && <option value="">{t('common.all')}</option>}
+          {!creatingAgentId && <option value="">{t('common.all')}</option>}
           {agents?.map((item) => (
             <option key={item.agentId} value={item.agentId}>
               {item.emoji} {item.name}
             </option>
           ))}
         </select>
-        <Button variant="outline" disabled={!online || !agentId} onClick={() => setCreating(!creating)}>
-          {t(creating ? 'common.cancel' : 'agent.tasks.runMode.new.label')}
+        <Button
+          variant="outline"
+          disabled={!online || !agentId}
+          onClick={() => setCreatingAgentId(creatingAgentId ? '' : agentId)}>
+          {t(creatingAgentId ? 'common.cancel' : 'agent.tasks.runMode.new.label')}
         </Button>
-        {creating && agentId && online && (
+        {creatingAgentId && (
           <CreateSession
             key={agentId}
             host={host}
             agentId={agentId}
             created={(id) => {
               select(id)
-              setCreating(false)
+              setCreatingAgentId('')
               void mutate()
             }}
           />
@@ -230,8 +247,8 @@ export function RemoteAgents({ host, switcher }: { host: DesktopProfile; switche
             </Button>
           )}
         </header>
-        {current && (online || host.status === 'connecting') ? (
-          <RemoteConversation key={connectionId + ':' + current} host={host} sessionId={current} />
+        {current && (online || host.status === 'connecting' || host.status === 'offline') ? (
+          <RemoteConversation host={host} sessionId={current} />
         ) : (
           <div className="m-auto text-muted-foreground">
             {t('agent.sidebar_title')} · {host.name}

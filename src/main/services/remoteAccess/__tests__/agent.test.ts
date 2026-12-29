@@ -289,7 +289,7 @@ describe('remote agent access', () => {
   let connection: RemoteConnection
   let sessionId: string
   let hello: { agentInteractionFormsVersion?: number; agentAvatarsVersion?: number }
-  it.each(['direct', 'lan', 'relay', 'fallback', 'retire', 'recovery', 'resume'])(
+  it.each(['direct', 'lan', 'relay', 'fallback', 'retire', 'recovery', 'resume', 'repeat'])(
     'pairs a desktop over %s and restores the authenticated session',
     async (mode) => {
       const root = await mkdtemp(path.join(tmpdir(), 'desktop-client-'))
@@ -359,6 +359,7 @@ describe('remote agent access', () => {
         const [saved] = (await store.load()).profiles
         const original = { commandId: randomUUID(), agentId: 'agent-1', workspace: { kind: 'system' as const } }
         if (mode === 'resume') {
+          vi.spyOn(service, 'accept').mockImplementationOnce((ws) => ws.close())
           // Simulate shutdown between persisting the request and host admission.
           await store.update(([row]) => {
             row.pending = [{ method: 'agent.sessions.create', params: original }]
@@ -382,13 +383,16 @@ describe('remote agent access', () => {
         expect((await rpc.request('agent.workspaces.list', { agentId })).systemWorkspace).toBe(true)
         await rpc.request('agent.models.list', { agentId })
         if (mode === 'resume') {
+          await vi.waitFor(async () => expect((await new ClientStore().load()).profiles[0].pending).toEqual([]))
           const result = await client.command(connectionId, 'agent.sessions.create', {
             ...original,
-            commandId: randomUUID(),
             model: undefined
           })
           expect(result).toMatchObject({ commandId: original.commandId, status: 'applied' })
           expect(await client.receipt(connectionId, original.commandId)).toEqual(result)
+          await expect(
+            client.command(connectionId, 'agent.sessions.create', { ...original, agentId: 'other' })
+          ).rejects.toThrow('IDEMPOTENCY_CONFLICT')
           expect((await new ClientStore().load()).profiles[0].pending).toEqual([])
           return
         }
@@ -451,6 +455,38 @@ describe('remote agent access', () => {
         })
         expect(created.status).toBe('applied')
         sessionId = created.sessionId!
+        if (mode === 'repeat') {
+          const { session } = await rpc.request('agent.sessions.get', { sessionId })
+          const first = {
+            sessionId,
+            text: 'continue',
+            commandId: randomUUID(),
+            expectedIdleRevision: session.idleRevision!
+          }
+          const applied = await client.command(connectionId, 'agent.messages.send', first)
+          expect(applied.status).toBe('applied')
+          await finish(randomUUID(), [{ type: 'text', text: 'done' }])
+          await tick()
+          const latest = await rpc.request('agent.sessions.get', { sessionId })
+          const expectedIdleRevision = latest.session.idleRevision!
+          expect(expectedIdleRevision).toBeDefined()
+          // The host committed the first turn but the client lost the reply.
+          await client['store'].update(([row]) => {
+            row.pending = [{ method: 'agent.messages.send', params: first }]
+          })
+          const second = { ...first, commandId: randomUUID(), expectedIdleRevision }
+          const sent = await client.command(connectionId, 'agent.messages.send', second)
+          expect(sent).toMatchObject({ commandId: second.commandId, status: 'applied' })
+          const after = await rpc.request('agent.sessions.get', { sessionId })
+          const history = await agent.messages({ sessionId, historyRevision: after.session.historyRevision })
+          expect(history.items.filter((m) => m.role === 'user')).toHaveLength(2)
+          await expect(
+            client.command(connectionId, 'agent.messages.send', { ...first, expectedIdleRevision })
+          ).rejects.toThrow('IDEMPOTENCY_CONFLICT')
+          expect(await client.command(connectionId, 'agent.messages.send', first)).toEqual(applied)
+          expect((await new ClientStore().load()).profiles[0].pending).toEqual([])
+          return
+        }
         const views: AgentProjection[] = []
         const win = new EventEmitter()
         vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(win as never)

@@ -14,6 +14,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 
 import { readText } from './remoteContent'
+import { useRemoteCommand } from './useRemoteCommand'
 
 export function RemoteApproval({
   target,
@@ -27,6 +28,7 @@ export function RemoteApproval({
   const { t } = useTranslation()
   const { connectionId, sessionId } = target
   const { interactionId } = item
+  const approval = useRemoteCommand()
   const [busy, setBusy] = useState(false)
   const { data, error } = useSWR(['desktop-interaction', target, interactionId, item.revision], async () => {
     const { interaction } = await ipcApi.request('remote_desktop.interaction_get', {
@@ -48,18 +50,20 @@ export function RemoteApproval({
   async function respond(response: AgentInteractionResponse) {
     setBusy(true)
     try {
-      const receipt = await ipcApi.request('remote_desktop.interaction_respond', {
-        connectionId,
-        params: {
-          sessionId,
-          interactionId,
-          commandId: crypto.randomUUID(),
-          expectedRevision: interaction.revision,
-          expectedExecutionId: interaction.executionId,
-          inputDigest: interaction.inputDigest,
-          response
-        }
-      })
+      const receipt = await approval.run(JSON.stringify(response), (commandId) =>
+        ipcApi.request('remote_desktop.interaction_respond', {
+          connectionId,
+          params: {
+            sessionId,
+            interactionId,
+            commandId,
+            expectedRevision: interaction.revision,
+            expectedExecutionId: interaction.executionId,
+            inputDigest: interaction.inputDigest,
+            response
+          }
+        })
+      )
       if (receipt.status !== 'applied') throw new Error('Conflict')
     } catch {
       toast.error(t('common.error'))
@@ -70,6 +74,7 @@ export function RemoteApproval({
   }
   return (
     <form
+      onChange={approval.reset}
       className="flex flex-col gap-3 rounded-xl border border-border p-4"
       onSubmit={(event) => {
         event.preventDefault()

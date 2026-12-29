@@ -40,6 +40,7 @@ export class RemoteDesktopClientService extends BaseService {
   private store = new ClientStore()
   private links = new Map<string, Link>()
   private pairing?: Link
+  private inFlight = new Map<string, { body: Buffer; result: Promise<CommandReceipt> }>()
   private views = new Map<string, { input: View; sender: string; cleanup: () => void; resume: () => Promise<void> }>()
   private changed() {
     application.get('IpcApiService').broadcast('remote_desktop.status_changed', undefined)
@@ -204,13 +205,20 @@ export class RemoteDesktopClientService extends BaseService {
     }
     await rpc.start()
     const token = await rpc.request('connection.authenticate', { deviceId: row.deviceId })
-    const restoring = link.attempts === 0
     await this.ready(id, link, transport, token)
-    // After a process restart there is no waiting IPC call. Only look up receipts, never replay unattended.
-    if (restoring && row.grantId === link.grantId) {
-      for (const item of row.pending ?? []) {
+    // Active callers reconcile their own commands. Never replay an unattended mutation.
+    if (row.grantId && row.grantId === link.grantId && row.pending?.length) {
+      for (const item of row.pending) {
         if (signal.aborted || link.grantId !== row.grantId) break
-        await this.receipt(id, item.params.commandId).catch(() => {})
+        const { commandId } = item.params
+        const key = JSON.stringify([id, row.grantId, commandId])
+        if (this.inFlight.has(key)) continue
+        try {
+          await this.receipt(id, commandId)
+        } catch (error) {
+          if (error instanceof Error && error.message === 'NOT_FOUND' && !this.inFlight.has(key))
+            await this.forget(id, row.grantId, commandId)
+        }
       }
     }
   }
@@ -293,12 +301,14 @@ export class RemoteDesktopClientService extends BaseService {
     if (!link?.agent || link.status === 'connecting') throw new Error('Offline')
     return link.agent
   }
-  private async settle(id: string, grantId: string, receipt: CommandReceipt) {
-    if (receipt.status === 'accepted') return receipt
-    await this.store.update((rows) => {
+  private forget(id: string, grantId: string, commandId: string) {
+    return this.store.update((rows) => {
       const row = rows.find((p) => p.connectionId === id && p.grantId === grantId)
-      if (row) row.pending = row.pending?.filter((item) => item.params.commandId !== receipt.commandId)
+      if (row) row.pending = row.pending?.filter((item) => item.params.commandId !== commandId)
     })
+  }
+  private async settle(id: string, grantId: string, receipt: CommandReceipt) {
+    if (receipt.status !== 'accepted') await this.forget(id, grantId, receipt.commandId)
     return receipt
   }
   async receipt(id: string, commandId: string) {
@@ -317,34 +327,43 @@ export class RemoteDesktopClientService extends BaseService {
       params: Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined))
     })
     const body = Buffer.from(encodeAgentCommand(command.method, command.params))
-    let saved: PendingCommand | undefined
+    const key = JSON.stringify([id, grantId, params.commandId])
+    const active = this.inFlight.get(key)
+    if (active) {
+      if (!body.equals(active.body)) throw new Error('IDEMPOTENCY_CONFLICT')
+      return active.result
+    }
+    const result = this.dispatch(id, grantId, command, body, rpc)
+    this.inFlight.set(key, { body, result })
+    try {
+      return await result
+    } finally {
+      this.inFlight.delete(key)
+    }
+  }
+  private async dispatch(id: string, grantId: string, command: PendingCommand, body: Buffer, rpc: RemoteSessionClient) {
+    const { method, params } = command
+    const { commandId } = params
+    let saved = false
     await this.store.update((rows) => {
       const row = rows.find((p) => p.connectionId === id && p.grantId === grantId)
       if (!row) throw new Error('Authorization changed')
-      saved = row.pending?.find((item) => {
-        if (item.method !== method) return false
-        // A reconnect may have advanced the idle revision while the original send was committing.
-        const original =
-          item.method === 'agent.messages.send' &&
-          item.params.commandId !== params.commandId &&
-          'expectedIdleRevision' in params
-            ? { ...item.params, expectedIdleRevision: params.expectedIdleRevision }
-            : item.params
-        return body.equals(encodeAgentCommand(item.method, original))
-      })
-      if (saved) return
-      if (row.pending?.some((item) => item.params.commandId === params.commandId))
-        throw new Error('IDEMPOTENCY_CONFLICT')
-      row.pending = [...(row.pending ?? []), command]
+      const existing = row.pending?.find((item) => item.params.commandId === commandId)
+      if (existing) {
+        if (!body.equals(encodeAgentCommand(existing.method, existing.params))) throw new Error('IDEMPOTENCY_CONFLICT')
+        saved = true
+      } else row.pending = [...(row.pending ?? []), command]
     })
-    const original = saved ?? command
-    const { commandId } = original.params
     const current = () => {
       if (this.links.get(id)?.grantId !== grantId) throw new Error('Authorization changed')
       return this.agent(id).rpc
     }
     const submit = async () => {
-      const result = await current().request(original.method, original.params)
+      const client = current()
+      const result = await client.request(method, params).catch(async (error) => {
+        if (!client.closed) await this.forget(id, grantId, commandId)
+        throw error
+      })
       if (result.commandId !== commandId || result.method !== method) throw new Error('Unexpected command receipt')
       return this.settle(id, grantId, result)
     }
@@ -367,7 +386,10 @@ export class RemoteDesktopClientService extends BaseService {
       }
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'NOT_FOUND') throw error
-      if (!saved && method !== 'agent.sessions.create' && method !== 'agent.messages.send') throw error
+      if (!saved && method !== 'agent.sessions.create' && method !== 'agent.messages.send') {
+        await this.forget(id, grantId, commandId)
+        throw error
+      }
       return submit()
     }
   }

@@ -123,6 +123,10 @@ it('submits a freeform answer when the remote question offers no predefined choi
 
 it('creates a remote session with the selected workspace and provider model then subscribes to it', async () => {
   const user = userEvent.setup()
+  const create = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValue({ sessionId: 'new', status: 'applied' })
   const host = { name: 'Home', connectionId: 'paired', status: 'relay' as const, models: true, uploads: true }
   request.mockImplementation(async (route: string) => {
     switch (route) {
@@ -145,7 +149,7 @@ it('creates a remote session with the selected workspace and provider model then
           nextCursor: null
         }
       case 'remote_desktop.session_create':
-        return { sessionId: 'new', status: 'applied' }
+        return create()
       default:
         return undefined
     }
@@ -162,6 +166,9 @@ it('creates a remote session with the selected workspace and provider model then
   await user.click(screen.getByRole('button', { name: 'New session' }))
   await user.selectOptions(await screen.findByRole('combobox', { name: 'Model' }), '0')
   await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  const attempts = request.mock.calls.filter(([route]) => route === 'remote_desktop.session_create')
+  expect(attempts[1]).toEqual(attempts[0])
   expect(request).toHaveBeenCalledWith('remote_desktop.session_create', {
     connectionId: 'paired',
     params: {
@@ -265,7 +272,7 @@ it('preserves draft and uploaded attachment while the desktop reconnects', async
   )
 })
 
-it('pages backwards on demand and reads tool output only when expanded', async () => {
+it('pages backwards on demand and retries failed tool output when reopened', async () => {
   const ref = {
     contentId: 'output',
     revision: '4',
@@ -301,9 +308,15 @@ it('pages backwards on demand and reads tool output only when expanded', async (
   expect(await screen.findByText('older message')).toBeVisible()
   expect(history.mock.calls).toEqual([[undefined], ['older']])
   expect(content).not.toHaveBeenCalled()
+  content.mockImplementationOnce(() => {
+    throw new Error('Disconnected')
+  })
+  await user.click(screen.getByText('read'))
+  expect(await screen.findByText('error')).toBeVisible()
+  await user.click(screen.getByText('read'))
   await user.click(screen.getByText('read'))
   expect(await screen.findByText('abc')).toBeVisible()
-  expect(content).toHaveBeenCalledTimes(1)
+  expect(content).toHaveBeenCalledTimes(2)
 })
 
 it('discards an older page when a new history revision arrives during loading', async () => {
@@ -336,4 +349,57 @@ it('discards an older page when a new history revision arrives during loading', 
   })
   expect(parts).not.toHaveBeenCalledWith('stale')
   expect(screen.queryByText('revision-10')).toBeNull()
+})
+
+it('retries an uncertain draft with its original precondition and gives a repeated message a fresh ID', async () => {
+  const sends = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ status: 'applied' })
+  request.mockImplementation(async (route, { params }) => {
+    if (route === 'remote_desktop.message_send') return sends(params)
+    return { items: [], nextCursor: null }
+  })
+  const user = userEvent.setup()
+  render(<RemoteConversation host={desktop} sessionId="retry" />)
+  await project({ idleRevision: '3' })
+  const input = screen.getByRole('textbox')
+  const send = screen.getByRole('button', { name: 'Send' })
+  await user.type(input, 'continue')
+  await user.click(send)
+  await project({ idleRevision: '4' })
+  await user.click(send)
+  expect(sends.mock.calls[1]).toEqual(sends.mock.calls[0])
+  expect(input).toHaveValue('')
+  sends.mockResolvedValueOnce({ status: 'accepted' })
+  await user.type(input, 'continue')
+  await user.click(send)
+  await user.type(input, '!{Backspace}')
+  await user.click(send)
+  expect(sends.mock.calls[3][0].commandId).not.toBe(sends.mock.calls[2][0].commandId)
+  expect(sends.mock.calls[2][0].commandId).not.toBe(sends.mock.calls[0][0].commandId)
+  expect(sends.mock.calls[2][0].expectedIdleRevision).toBe('4')
+})
+
+it('keeps the loaded range and updates overlapping messages when history advances', async () => {
+  request.mockImplementation(async (route, { params }) => {
+    if (route === 'remote_desktop.messages_list') {
+      const revision = params.historyRevision
+      const ids = params.cursor ? ['older'] : revision === '1' ? ['edit', 'removed'] : ['added', 'edit']
+      return { items: ids.map((messageId) => ({ messageId, revision })), nextCursor: params.cursor ? null : 'more' }
+    }
+    if (route === 'remote_desktop.parts_list') {
+      const text = params.messageId === 'edit' ? 'edit-' + params.messageRevision : params.messageId
+      return { items: [{ kind: 'text', partId: 'text', content: { text } }], nextCursor: null }
+    }
+    return { items: [], nextCursor: null }
+  })
+  const user = userEvent.setup()
+  render(<RemoteConversation host={desktop} sessionId="history" />)
+  await project({ historyRevision: '1' })
+  await user.click(await screen.findByRole('button', { name: 'Load older messages' }))
+  expect(await screen.findByText('older')).toBeVisible()
+  await project({ historyRevision: '2' })
+  expect(await screen.findByText('added')).toBeVisible()
+  expect(screen.getByText('older')).toBeVisible()
+  expect(screen.getByText('edit-2')).toBeVisible()
+  expect(screen.queryByText('removed')).toBeNull()
+  expect(screen.queryByText('edit-1')).toBeNull()
 })

@@ -20,20 +20,23 @@ import type { DesktopProfile } from '@shared/ipc/schemas/remoteDesktop'
 import { RemoteApproval } from './RemoteApproval'
 import { readText } from './remoteContent'
 import { pages } from './remotePages'
+import { useRemoteCommand } from './useRemoteCommand'
 
 const markdown = new MarkdownIt({ html: false }).disable(['image', 'link', 'autolink'])
 type Target = { connectionId: string; sessionId: string }
-function Content({ target, part }: { target: Target; part: AgentPart }) {
+function Content({ target, part, online }: { target: Target; part: AgentPart; online: boolean }) {
   const { t } = useTranslation()
   const ref: ContentRef | undefined = part.kind !== 'file' && 'ref' in part.content ? part.content.ref : undefined
   const [open, setOpen] = useState(false)
-  const [result, setResult] = useState<{ key: string; data?: string }>()
+  const [result, setResult] = useState<{ key: string; data: string }>()
+  const [failedKey, setFailedKey] = useState<string>()
   const { connectionId, sessionId } = target
   const { contentId, revision, byteLength, sha256 } = ref ?? {}
   const key = ref && JSON.stringify([contentId, revision, sha256])
   const visible = part.kind === 'text' || open
   useEffect(() => {
-    if (!visible || !contentId || !revision || !sha256 || !byteLength || !key || result?.key === key) return
+    if (!online || !visible || !contentId || !revision || !sha256 || !byteLength || !key || result?.key === key) return
+    setFailedKey(undefined)
     const controller = new AbortController()
     const { signal } = controller
     void readText({ connectionId, sessionId }, { contentId, revision, byteLength, sha256 }, signal).then(
@@ -41,13 +44,13 @@ function Content({ target, part }: { target: Target; part: AgentPart }) {
         if (!signal.aborted) setResult({ key, data })
       },
       () => {
-        if (!signal.aborted) setResult({ key })
+        if (!signal.aborted) setFailedKey(key)
       }
     )
     return () => controller.abort()
-  }, [connectionId, sessionId, visible, contentId, revision, byteLength, sha256, key, result])
+  }, [connectionId, sessionId, online, visible, contentId, revision, byteLength, sha256, key, result])
   const data = result?.key === key ? result?.data : undefined
-  const error = !!result && result.key === key && data === undefined
+  const error = !!key && failedKey === key
   if (part.kind === 'file')
     return (
       <div className="my-2 rounded-md border border-border p-2">
@@ -79,6 +82,7 @@ function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?:
   const [request, setRequest] = useState<{ revision: string; cursor: string }>()
   const [nextCursor, setNextCursor] = useState<string>()
   const cursor = request?.revision === historyRevision ? request?.cursor : undefined
+  const expanded = useRef(false)
   const cache = useRef(new Map<string, HistoryRow>())
   useEffect(() => {
     if (!historyRevision) return
@@ -100,18 +104,35 @@ function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?:
     async function load(revision: string) {
       setError(false)
 
-      const page = await ipcApi.request('remote_desktop.messages_list', {
-        connectionId,
-        params: { sessionId, historyRevision: revision, cursor, limit: 24 }
-      })
-      for (let start = 0; start < page.items.length; start += 3) {
+      // Cursors belong to one revision. Revalidate the expanded range, reusing unchanged parts.
+      let after = cursor
+      const previous = !cursor && expanded.current ? [...cache.current.keys()] : []
+      const olderCounts = new Map(previous.map((id, index) => [id, previous.length - index - 1]))
+      let remaining = previous.length
+      do {
+        const page = await ipcApi.request('remote_desktop.messages_list', {
+          connectionId,
+          params: { sessionId, historyRevision: revision, cursor: after, limit: Math.min(24, remaining || 24) }
+        })
         if (cancelled) return
-        const batch = await Promise.all(page.items.slice(start, start + 3).map(row))
-        for (const entry of batch) next.set(entry.message.messageId, entry)
-      }
-      if (cancelled) return
+        for (let start = 0; start < page.items.length; start += 3) {
+          if (cancelled) return
+          const batch = await Promise.all(page.items.slice(start, start + 3).map(row))
+          for (const entry of batch) next.set(entry.message.messageId, entry)
+        }
+        if (cancelled) return
+        if (remaining) {
+          const overlap = page.items.findLast((message) => olderCounts.has(message.messageId))
+          if (overlap) remaining = olderCounts.get(overlap.messageId)!
+          else if (after) remaining = Math.max(0, remaining - page.items.length)
+        }
+        if (page.nextCursor && (after === page.nextCursor || !page.items.length))
+          throw new Error('Invalid history page')
+        after = page.nextCursor ?? undefined
+      } while (after && remaining)
+      if (cursor) expanded.current = true
       setPast([...next.values()].reverse())
-      setNextCursor(page.nextCursor ?? undefined)
+      setNextCursor(after)
       cache.current = next
     }
     void load(historyRevision).catch(() => {
@@ -126,7 +147,13 @@ function useRemoteHistory({ connectionId, sessionId }: Target, historyRevision?:
   return { past, error, older }
 }
 
-export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; sessionId: string }) {
+type ConversationProps = { host: DesktopProfile; sessionId: string }
+
+export function RemoteConversation(props: ConversationProps) {
+  return <Conversation key={props.host.connectionId + ':' + props.sessionId} {...props} />
+}
+
+function Conversation({ host, sessionId }: ConversationProps) {
   const { t } = useTranslation()
   const { connectionId } = host
   const target = { connectionId, sessionId }
@@ -136,6 +163,8 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
   const [listError, setListError] = useState(false)
   const [projection, update] = useState<AgentProjection>()
   const [error, failed] = useState(false)
+  const draft = useRemoteCommand()
+  const cancellation = useRemoteCommand()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [files, setFiles] = useState<{ filename: string; uploadId: string }[]>([])
@@ -149,11 +178,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
     }
   })
   useEffect(() => {
-    update(undefined)
-    if (!online) {
-      setListed([])
-      return
-    }
+    if (!online) return
     failed(false)
     const view = { sessionId, connectionId, viewId: crypto.randomUUID() }
     id.current = view.viewId
@@ -165,7 +190,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
       void ipcApi.request('remote_desktop.session_unsubscribe', view).catch(() => {})
     }
   }, [connectionId, sessionId, online])
-  const revision = projection?.session.historyRevision
+  const revision = online ? projection?.session.historyRevision : undefined
   const { past, error: historyError, older } = useRemoteHistory(target, revision)
   useEffect(() => {
     if (!online) return
@@ -230,16 +255,18 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
     if (!online || !idle || busy) return
     if (
       await command(
-        ipcApi.request('remote_desktop.message_send', {
-          connectionId,
-          params: {
-            sessionId,
-            text,
-            expectedIdleRevision: idle,
-            commandId: crypto.randomUUID(),
-            attachments: files.length ? files.map(({ uploadId }) => ({ uploadId })) : undefined
-          }
-        })
+        draft.run(sessionId, (commandId) =>
+          ipcApi.request('remote_desktop.message_send', {
+            connectionId,
+            params: {
+              sessionId,
+              text,
+              expectedIdleRevision: idle,
+              commandId,
+              attachments: files.length ? files.map(({ uploadId }) => ({ uploadId })) : undefined
+            }
+          })
+        )
       )
     ) {
       setText('')
@@ -251,7 +278,10 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
     setBusy(true)
     try {
       const file = await ipcApi.request('remote_desktop.upload_file', { connectionId })
-      if (file) setFiles((prev) => [...prev, file])
+      if (file) {
+        draft.reset()
+        setFiles((prev) => [...prev, file])
+      }
     } catch {
       fail()
     } finally {
@@ -286,7 +316,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
               key={message.messageId}
               className={message.role === 'user' ? 'ml-auto max-w-[85%] rounded-2xl bg-muted px-4 py-2' : 'min-w-0'}>
               {parts.map((part) => (
-                <Content target={target} key={part.partId} part={part} />
+                <Content online={online} target={target} key={part.partId} part={part} />
               ))}
               {message.failure && (
                 <p role="alert" className="text-destructive">
@@ -303,8 +333,8 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
                 </p>
               )
           )}
-          {online &&
-            [...interactions.values()]
+          <div className={online ? 'contents' : 'hidden'}>
+            {[...interactions.values()]
               .filter((item) => item.status === 'pending')
               .map((item) => (
                 <RemoteApproval
@@ -314,6 +344,7 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
                   onSettled={() => setRefresh((value) => value + 1)}
                 />
               ))}
+          </div>
         </div>
       </ScrollArea>
       <div className="mx-auto mb-4 w-[95%] max-w-3xl rounded-2xl border border-border p-3 shadow-sm">
@@ -323,7 +354,10 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
             variant="outline"
             key={file.uploadId}
             disabled={busy}
-            onClick={() => setFiles(files.filter((f) => f !== file))}>
+            onClick={() => {
+              draft.reset()
+              setFiles(files.filter((f) => f !== file))
+            }}>
             {file.filename} ×
           </Button>
         ))}
@@ -332,7 +366,10 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
           aria-label={t('chat.input.send')}
           value={text}
           disabled={busy}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            draft.reset()
+            setText(e.target.value)
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !active && text.trim()) {
               event.preventDefault()
@@ -351,10 +388,12 @@ export function RemoteConversation({ host, sessionId }: { host: DesktopProfile; 
               disabled={!online || busy}
               onClick={() =>
                 void command(
-                  ipcApi.request('remote_desktop.execution_cancel', {
-                    connectionId,
-                    params: { commandId: crypto.randomUUID(), sessionId, expectedExecutionId: active }
-                  })
+                  cancellation.run(active, (commandId) =>
+                    ipcApi.request('remote_desktop.execution_cancel', {
+                      connectionId,
+                      params: { commandId, sessionId, expectedExecutionId: active }
+                    })
+                  )
                 )
               }>
               {t('common.stop')}
