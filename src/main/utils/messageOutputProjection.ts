@@ -22,9 +22,15 @@ import {
 import type { LivePartPatch, NonTextPartWrite, PartPlacement } from '@shared/ai/messageProjection'
 import { hasPersistedToolMediaRef } from '@shared/ai/toolMediaRef'
 import {
+  type DeferredCanonicalEdit,
+  type DeferredCanonicalEditHunk,
+  type DeferredCanonicalEditPayload,
+  type DeferredToolInput,
   type DeferredToolOutput,
   type DeferredToolResultRef,
   envelopeDisplayExcerpt,
+  isDeferredCanonicalEdit,
+  isDeferredToolInput,
   isDeferredToolOutput,
   isPersistedToolOutput,
   toolResultValue
@@ -32,14 +38,18 @@ import {
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
 import { hasMcpAppResult } from '@shared/types/mcpApp'
+import { getEditLineStats } from '@shared/utils/diffStats'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { getFailedTaskPlanCanonicalTool } from './taskPlanProjection'
 import { hasProjectableInlineToolMedia, projectToolResultMediaForRenderer } from './toolResultMediaProjection'
 
+/** Serialized UTF-8 size at or below which tool inputs, canonical edit payloads, and outputs travel inline. */
+export const DEFER_TOOL_PAYLOAD_BYTES = 16 * 1024
+
 /** Serialized UTF-8 size at or below which a result travels inline. */
-export const DEFER_TOOL_OUTPUT_BYTES = 32 * 1024
+export const DEFER_TOOL_OUTPUT_BYTES = DEFER_TOOL_PAYLOAD_BYTES
 
 type ToolResultPatch<P extends PartPlacement = PartPlacement> = Extract<
   LivePartPatch<P>,
@@ -316,6 +326,355 @@ export function isAgentToolResult(part: CherryMessagePart): part is ToolResult {
   return part.type === 'dynamic-tool' && (part.state === 'output-available' || part.state === 'output-error')
 }
 
+const DUPLICATE_EDIT_INPUT_KEYS = ['old_string', 'new_string', 'oldText', 'newText', 'content', 'edits'] as const
+const SUMMARY_INPUT_SCALAR_KEYS = [
+  'file_path',
+  'filePath',
+  'path',
+  'replace_all',
+  'pattern',
+  'glob',
+  'cwd',
+  'url',
+  'query',
+  'description',
+  'title',
+  'command'
+] as const
+const INPUT_SUMMARY_MAX_STRING_CHARS = 256
+
+function serializeOversizedPayload(value: unknown, limit: number): string | undefined {
+  if (value === undefined || value === null) return undefined
+  try {
+    const serialized = JSON.stringify(value)
+    if (serialized === undefined) return undefined
+    // UTF-16 code units are a lower bound on UTF-8 bytes, so this short-circuits without encoding.
+    if (serialized.length > limit) return serialized
+    return Buffer.byteLength(serialized) > limit ? serialized : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function measureOversizedBytes(value: unknown, limit: number): number | undefined {
+  try {
+    const fastExceeds = textExceeds(value, limit)
+    if (fastExceeds === false) {
+      const serialized = serializeOversizedPayload(value, limit)
+      return serialized === undefined ? undefined : Buffer.byteLength(serialized)
+    }
+    const serialized = serializeOversizedPayload(value, limit)
+    return serialized === undefined ? undefined : Buffer.byteLength(serialized)
+  } catch {
+    return undefined
+  }
+}
+
+function extractInputSummary(input: unknown): Record<string, unknown> | undefined {
+  if (!isPlainRecord(input)) return undefined
+  const summary: Record<string, unknown> = {}
+  let hasKeys = false
+  for (const key of SUMMARY_INPUT_SCALAR_KEYS) {
+    const val = input[key]
+    if (typeof val === 'boolean' || typeof val === 'number') {
+      summary[key] = val
+      hasKeys = true
+    } else if (typeof val === 'string') {
+      summary[key] =
+        val.length <= INPUT_SUMMARY_MAX_STRING_CHARS
+          ? val
+          : `${val.slice(0, clampSurrogateBoundary(val, INPUT_SUMMARY_MAX_STRING_CHARS))}…`
+      hasKeys = true
+    }
+  }
+  return hasKeys ? summary : undefined
+}
+
+function stripDuplicateEditInput(input: unknown, canonical: Record<string, unknown>): unknown {
+  if (!isPlainRecord(input)) return input
+  const kind = canonical.kind
+  if (kind !== 'edit' && kind !== 'multi_edit' && kind !== 'write') return input
+  let hasDuplicate = false
+  for (const key of DUPLICATE_EDIT_INPUT_KEYS) {
+    if (key in input) {
+      hasDuplicate = true
+      break
+    }
+  }
+  if (!hasDuplicate) return input
+  const stripped: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(input)) {
+    if ((DUPLICATE_EDIT_INPUT_KEYS as readonly string[]).includes(key)) continue
+    stripped[key] = value
+  }
+  return stripped
+}
+
+function readCanonicalFromPart(part: unknown): Record<string, unknown> | undefined {
+  if (!isPlainRecord(part)) return undefined
+  const meta = part.callProviderMetadata
+  if (!isPlainRecord(meta) || !isPlainRecord(meta.cherry) || !isPlainRecord(meta.cherry.canonicalTool)) {
+    return undefined
+  }
+  return meta.cherry.canonicalTool
+}
+
+/**
+ * Extracts normalized edit/write hunks and full content from a stored/live tool part.
+ * Shared between renderer projection (budget check + stats) and `ai.tool.get_result` (`section: 'canonicalEdit'`).
+ */
+export function extractCanonicalEditPayload(part: unknown): DeferredCanonicalEditPayload | undefined {
+  if (!isPlainRecord(part)) return undefined
+  const canonical = readCanonicalFromPart(part)
+  if (canonical) {
+    const kind = canonical.kind
+    const editStats = isPlainRecord(canonical.editStats) ? canonical.editStats : undefined
+    if ((kind === 'edit' || kind === 'multi_edit') && editStats?.inOutput === true) {
+      return undefined
+    }
+    if (kind === 'edit') {
+      const filePath = typeof canonical.filePath === 'string' ? canonical.filePath.trim() : undefined
+      if (!filePath) return undefined
+      const rawHunks = Array.isArray(canonical.hunks) ? canonical.hunks : undefined
+      const hunks: DeferredCanonicalEditHunk[] = rawHunks?.length
+        ? rawHunks.filter(isPlainRecord).map((h) => ({
+            oldString: typeof h.oldString === 'string' ? h.oldString : '',
+            newString: typeof h.newString === 'string' ? h.newString : '',
+            ...(typeof h.oldStartLine === 'number' && h.oldStartLine >= 1 && { oldStartLine: h.oldStartLine }),
+            ...(typeof h.newStartLine === 'number' && h.newStartLine >= 1 && { newStartLine: h.newStartLine })
+          }))
+        : typeof canonical.oldString === 'string' || typeof canonical.newString === 'string'
+          ? [
+              {
+                oldString: typeof canonical.oldString === 'string' ? canonical.oldString : '',
+                newString: typeof canonical.newString === 'string' ? canonical.newString : '',
+                ...(typeof canonical.oldStartLine === 'number' &&
+                  canonical.oldStartLine >= 1 && { oldStartLine: canonical.oldStartLine }),
+                ...(typeof canonical.newStartLine === 'number' &&
+                  canonical.newStartLine >= 1 && { newStartLine: canonical.newStartLine })
+              }
+            ]
+          : []
+      const partial =
+        Boolean(canonical.partial) ||
+        (!rawHunks?.length &&
+          Boolean(canonical.replaceAll ?? (isPlainRecord(part.input) && part.input.replace_all === true)))
+      return hunks.length || partial
+        ? { filePath, changeKind: 'modified', hunks, ...(partial && { partial }) }
+        : undefined
+    }
+    if (kind === 'multi_edit') {
+      const filePath = typeof canonical.filePath === 'string' ? canonical.filePath.trim() : undefined
+      if (!filePath || !Array.isArray(canonical.edits)) return undefined
+      const hunks: DeferredCanonicalEditHunk[] = canonical.edits.filter(isPlainRecord).map((entry) => ({
+        oldString: typeof entry.oldString === 'string' ? entry.oldString : '',
+        newString: typeof entry.newString === 'string' ? entry.newString : '',
+        ...(typeof entry.oldStartLine === 'number' && entry.oldStartLine >= 1 && { oldStartLine: entry.oldStartLine }),
+        ...(typeof entry.newStartLine === 'number' && entry.newStartLine >= 1 && { newStartLine: entry.newStartLine }),
+        ...(entry.replaceAll === true && { replaceAll: true })
+      }))
+      const partial = Boolean(canonical.partial) || hunks.some((entry) => entry.replaceAll)
+      return hunks.length || partial
+        ? { filePath, changeKind: 'modified', hunks, ...(partial && { partial }) }
+        : undefined
+    }
+    if (kind === 'write') {
+      const filePath = typeof canonical.filePath === 'string' ? canonical.filePath.trim() : undefined
+      if (!filePath) return undefined
+      const content = typeof canonical.content === 'string' ? canonical.content : undefined
+      const rawHunks = Array.isArray(canonical.hunks) ? canonical.hunks : undefined
+      if (rawHunks?.length) {
+        const hunks: DeferredCanonicalEditHunk[] = rawHunks.filter(isPlainRecord).map((h) => ({
+          oldString: typeof h.oldString === 'string' ? h.oldString : '',
+          newString: typeof h.newString === 'string' ? h.newString : '',
+          ...(typeof h.oldStartLine === 'number' && h.oldStartLine >= 1 && { oldStartLine: h.oldStartLine }),
+          ...(typeof h.newStartLine === 'number' && h.newStartLine >= 1 && { newStartLine: h.newStartLine })
+        }))
+        return {
+          filePath,
+          changeKind: 'modified',
+          hunks,
+          ...(content !== undefined && { fullContent: content })
+        }
+      }
+      if (canonical.created === true && content !== undefined) {
+        return {
+          filePath,
+          changeKind: 'added',
+          hunks: [{ oldString: '', newString: content, newStartLine: 1 }],
+          fullContent: content
+        }
+      }
+      if (content !== undefined) {
+        return { filePath, changeKind: 'modified', hunks: [], partial: true, fullContent: content }
+      }
+      return undefined
+    }
+    const target = kind === 'custom' && isPlainRecord(canonical.fallback) ? canonical.fallback : canonical
+    if (target.kind === 'generic' && Array.isArray(target.blocks)) {
+      const diffBlocks = target.blocks.filter(
+        (block): block is Record<string, unknown> =>
+          isPlainRecord(block) &&
+          block.type === 'diff' &&
+          typeof block.path === 'string' &&
+          block.path.trim().length > 0
+      )
+      if (diffBlocks.length > 0) {
+        const filePath = String(diffBlocks[0].path).trim()
+        const hunks: DeferredCanonicalEditHunk[] = diffBlocks.map((block) => ({
+          oldString: typeof block.oldText === 'string' ? block.oldText : '',
+          newString: typeof block.newText === 'string' ? block.newText : '',
+          ...(typeof block.oldStartLine === 'number' &&
+            block.oldStartLine >= 1 && { oldStartLine: block.oldStartLine }),
+          ...(typeof block.newStartLine === 'number' && block.newStartLine >= 1 && { newStartLine: block.newStartLine })
+        }))
+        const changeKind: 'added' | 'modified' | 'deleted' = diffBlocks.every((b) => b.changeKind === 'added')
+          ? 'added'
+          : diffBlocks.every((b) => b.changeKind === 'deleted')
+            ? 'deleted'
+            : 'modified'
+        return { filePath, changeKind, hunks }
+      }
+    }
+  }
+  return undefined
+}
+
+function stripHeavyFieldsFromCanonical(
+  canonical: Record<string, unknown>,
+  stats: { additions: number; deletions: number } | null
+): Record<string, unknown> {
+  const kind = canonical.kind
+  if (kind === 'edit') {
+    const next = { ...canonical }
+    delete next.oldString
+    delete next.newString
+    delete next.hunks
+    delete next.oldStartLine
+    delete next.newStartLine
+    if (stats && !isPlainRecord(next.editStats)) {
+      next.editStats = { additions: stats.additions, deletions: stats.deletions }
+    }
+    return next
+  }
+  if (kind === 'multi_edit') {
+    const next: Record<string, unknown> = { ...canonical, edits: [] }
+    if (stats && !isPlainRecord(next.editStats)) {
+      next.editStats = { additions: stats.additions, deletions: stats.deletions }
+    }
+    return next
+  }
+  if (kind === 'write') {
+    const next: Record<string, unknown> = { ...canonical }
+    delete next.content
+    delete next.hunks
+    return next
+  }
+  if (kind === 'generic' && Array.isArray(canonical.blocks)) {
+    return {
+      ...canonical,
+      blocks: canonical.blocks.map((block) => {
+        if (!isPlainRecord(block) || block.type !== 'diff') return block
+        const nextBlock: Record<string, unknown> = { ...block, newText: '' }
+        delete nextBlock.oldText
+        return nextBlock
+      })
+    }
+  }
+  if (kind === 'custom' && isPlainRecord(canonical.fallback) && Array.isArray(canonical.fallback.blocks)) {
+    return {
+      ...canonical,
+      fallback: stripHeavyFieldsFromCanonical(canonical.fallback, stats)
+    }
+  }
+  return canonical
+}
+
+function projectToolInputAndCanonical<T extends CherryMessagePart>(part: T, ref: DeferredToolResultRef): T {
+  if (!isToolUIPart(part)) return part
+  const meta: unknown = 'callProviderMetadata' in part ? part.callProviderMetadata : undefined
+  const cherry = isPlainRecord(meta) && isPlainRecord(meta.cherry) ? meta.cherry : undefined
+  const canonical = cherry && isPlainRecord(cherry.canonicalTool) ? cherry.canonicalTool : undefined
+
+  let nextInput: unknown = part.input
+  if (canonical) {
+    nextInput = stripDuplicateEditInput(nextInput, canonical)
+  }
+  if (nextInput !== undefined && !isDeferredToolInput(nextInput)) {
+    const inputBytes = measureOversizedBytes(nextInput, DEFER_TOOL_PAYLOAD_BYTES)
+    if (inputBytes !== undefined) {
+      const summary = extractInputSummary(nextInput)
+      nextInput = {
+        $deferredToolInput: ref,
+        ...(summary && { summary }),
+        byteLength: inputBytes
+      } satisfies DeferredToolInput
+    }
+  }
+
+  let nextCallMeta: unknown = meta
+  if (canonical && cherry && isPlainRecord(meta)) {
+    const existingDeferred = cherry.deferredEdit
+    const alreadyDeferred = isDeferredCanonicalEdit(existingDeferred)
+    if (alreadyDeferred) {
+      const stored = existingDeferred.$deferredToolResult
+      if (
+        ref.partId &&
+        (stored.topicId !== ref.topicId ||
+          stored.messageId !== ref.messageId ||
+          stored.partId !== ref.partId ||
+          stored.toolCallId !== ref.toolCallId)
+      ) {
+        nextCallMeta = {
+          ...meta,
+          cherry: {
+            ...cherry,
+            deferredEdit: { ...existingDeferred, $deferredToolResult: ref }
+          }
+        }
+      }
+    } else {
+      const editPayload = extractCanonicalEditPayload(part)
+      if (editPayload) {
+        const editBytes = measureOversizedBytes(editPayload, DEFER_TOOL_PAYLOAD_BYTES)
+        if (editBytes !== undefined) {
+          const existingStats =
+            isPlainRecord(canonical.editStats) &&
+            typeof canonical.editStats.additions === 'number' &&
+            typeof canonical.editStats.deletions === 'number'
+              ? { additions: canonical.editStats.additions, deletions: canonical.editStats.deletions }
+              : undefined
+          const stats = existingStats ?? getEditLineStats(editPayload)
+          const strippedCanonical = stripHeavyFieldsFromCanonical(canonical, stats)
+          const deferredEdit: DeferredCanonicalEdit = {
+            $deferredToolResult: ref,
+            stats,
+            ...(editPayload.filePath && { filePath: editPayload.filePath }),
+            ...(editPayload.changeKind && { changeKind: editPayload.changeKind }),
+            ...(editPayload.partial && { partial: true }),
+            byteLength: editBytes
+          }
+          nextCallMeta = {
+            ...meta,
+            cherry: {
+              ...cherry,
+              canonicalTool: strippedCanonical,
+              deferredEdit
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (nextInput === part.input && nextCallMeta === meta) return part
+  return {
+    ...part,
+    ...(nextInput !== part.input && { input: nextInput }),
+    ...(nextCallMeta !== meta && { callProviderMetadata: nextCallMeta })
+  }
+}
+
 export function projectAgentNonTextPart<P extends PartPlacement>(
   topicId: string,
   change: NonTextPartWrite<P> & { partId: string; archiveMessageId: string; part: ToolResultPatch['part'] }
@@ -323,9 +682,17 @@ export function projectAgentNonTextPart<P extends PartPlacement>(
   const { partId, part, archiveMessageId } = change
   const operation: NonTextPartWrite<P> =
     change.type === 'part-add' ? { type: 'part-add', placement: change.placement } : { type: 'part-put' }
-  if (!isAgentToolResult(part)) return { patch: { ...operation, partId, part } }
+  if (!isAgentToolResult(part)) {
+    if (isToolUIPart(part) && part.state === 'input-available') {
+      const ref = { topicId, messageId: archiveMessageId, partId, toolCallId: part.toolCallId }
+      const projectedInput = projectToolInputAndCanonical(part, ref) as Exclude<ToolResultPatch['part'], ToolResult>
+      return { patch: { ...operation, partId, part: projectedInput } }
+    }
+    return { patch: { ...operation, partId, part } }
+  }
   const ref = { topicId, messageId: archiveMessageId, partId, toolCallId: part.toolCallId }
-  return { patch: { ...operation, partId, part: projectResult(part, ref), [rendererToolResult]: true }, ref }
+  const projected = projectToolInputAndCanonical(projectResult(part, ref), ref)
+  return { patch: { ...operation, partId, part: projected, [rendererToolResult]: true }, ref }
 }
 
 function stripCanonicalOutputFromRecord<T extends Record<string, unknown>>(value: T): T {
@@ -436,13 +803,16 @@ export function projectMessagePartForRenderer(
   acceptedSerialized?: string,
   partId?: string
 ): CherryMessagePart {
-  if (!isToolUIPart(part) || (part.state !== 'output-available' && part.state !== 'output-error')) return part
-  if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) return part
-  return projectResult(
-    part,
-    { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) },
-    acceptedSerialized
-  )
+  if (!isToolUIPart(part)) return part
+  const ref: DeferredToolResultRef = { topicId, messageId, toolCallId: part.toolCallId, ...(partId && { partId }) }
+  if (part.state === 'input-available') {
+    return projectToolInputAndCanonical(part, ref)
+  }
+  if (part.state !== 'output-available' && part.state !== 'output-error') return part
+  if (part.state === 'output-error' && !topicId.startsWith('agent-session:')) {
+    return projectToolInputAndCanonical(part, ref)
+  }
+  return projectToolInputAndCanonical(projectResult(part, ref, acceptedSerialized), ref)
 }
 
 /**

@@ -6,6 +6,7 @@ import type { ReasoningEffortOption } from '../../types/aiSdk'
 import type { SerializedError } from '../../types/error'
 import type { AbsoluteFilePath, FileType } from '../../types/file'
 import type { ExecutionId } from '../executionIdentity'
+import type { DeferredToolPayloadSection } from './deferredToolResult'
 
 export const aiStreamAdmissionReasons = {
   AGENT_MODEL_DISABLED: 'AGENT_MODEL_DISABLED',
@@ -297,11 +298,14 @@ export interface AiStreamAbortRequest {
   topicId: string
 }
 
-/** Read the latest accepted tool result for an explicit consumer. */
-export type AiToolResultReadOptions =
+/** Read the latest accepted tool result (or deferred input / canonical edit payload) for an explicit consumer. */
+export type AiToolResultReadOptions = (
   | { purpose: 'preview' }
   | { purpose: 'text-range'; cursor?: number }
   | { purpose: 'full' }
+) & {
+  section?: DeferredToolPayloadSection
+}
 
 export type AiToolResultRequest = {
   topicId: string

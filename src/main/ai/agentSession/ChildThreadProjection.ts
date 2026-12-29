@@ -41,7 +41,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { updatedPartValue, type ChildProjectionState, type ChildPartPlacement } from '@shared/ai/messageProjection'
 import type { PersistedMessageParts } from '@shared/ai/toolMediaRef'
 import { toolResultValue, type DeferredToolResultRef } from '@shared/ai/transport'
-import type { CherryUIMessage } from '@shared/data/types/message'
+import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { childTimelines } from './childTimelines'
@@ -135,6 +135,12 @@ export class ChildThreadProjection {
   getToolResult(partId: string, toolCallId: string): { found: true; output: unknown } | undefined {
     const part = this.pendingResults.get(partId)?.part
     if (part && part.toolCallId === toolCallId) return { found: true, output: toolResultValue(part) }
+    return undefined
+  }
+
+  getToolPart(partId: string, toolCallId: string): { found: true; part: CherryMessagePart } | undefined {
+    const part = this.pendingResults.get(partId)?.part
+    if (part && part.toolCallId === toolCallId) return { found: true, part }
     return undefined
   }
 

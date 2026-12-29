@@ -2449,6 +2449,29 @@ export class AiStreamManager extends BaseService {
     return { found: false }
   }
 
+  /** Full unprojected tool part from an active live stream (for deferred `input` / `canonicalEdit` reads). */
+  getDeferredToolPart(
+    topicId: string,
+    toolCallId: string,
+    messageId?: string,
+    partId?: string
+  ): { found: true; part: CherryMessagePart } | { found: false } {
+    const stream = this.activeStreams.get(topicId)
+    if (!stream) return { found: false }
+
+    for (const exec of stream.executions.values()) {
+      if (exec.persistence?.status === 'saved') continue
+      if (messageId && messageId !== exec.anchorMessageId && messageId !== exec.finalMessage?.id) continue
+      const message = exec.readMessage?.() ?? exec.finalMessage
+      const part = partId
+        ? message?.parts[message.partIds?.indexOf(partId) ?? -1]
+        : message?.parts.find((candidate) => isToolUIPart(candidate) && candidate.toolCallId === toolCallId)
+      if (!part || !isToolUIPart(part) || part.toolCallId !== toolCallId) continue
+      return { found: true, part }
+    }
+    return { found: false }
+  }
+
   // ── Internal helpers ──────────────────────────────────────────────
 
   /**

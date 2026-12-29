@@ -602,7 +602,8 @@ export const aiRequestSchemas = {
         topicId: z.string().min(1),
         messageId: z.string().min(1),
         toolCallId: z.string().min(1),
-        partId: z.string().min(1).optional()
+        partId: z.string().min(1).optional(),
+        section: z.enum(['output', 'input', 'canonicalEdit']).optional()
       }),
       z.discriminatedUnion('purpose', [
         z.object({ purpose: z.literal('preview') }),
