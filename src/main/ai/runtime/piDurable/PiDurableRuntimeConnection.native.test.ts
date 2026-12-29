@@ -453,7 +453,6 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)

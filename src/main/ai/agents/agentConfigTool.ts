@@ -186,9 +186,7 @@ function listMcpServerCatalog(current: readonly string[]): CatalogItem[] {
 
 function builtinToolIds(agentType: AgentType): Set<string> {
   const native = getAgentNativeTools(agentType, process.platform).map((tool) => tool.id)
-  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => entry.exposure === 'user').map((entry) =>
-    buildRawMcpToolName(entry.server, entry.tool)
-  )
+  const plugin = BUILTIN_PLUGIN_TOOL_CATALOG.map((entry) => buildRawMcpToolName(entry.server, entry.tool))
   return new Set([...native, ...plugin])
 }
 

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-24-agent-builtin-plugin-tool-catalog.md
-2026-12-24-agent-builtin-plugin-tool-catalog.md: 4495becc9799503fddbbc8884657e37ce978a5bc
-2026-12-24-agent-builtin-plugin-tool-catalog.zh.md: 554238a2d4e0f530b502c021d739ac953a59abfd
+2026-12-24-agent-builtin-plugin-tool-catalog.md: a5beb638097c862689da7908097115826824c12b
+2026-12-24-agent-builtin-plugin-tool-catalog.zh.md: 875d66125e6ce3ccf1bdc227f49d47237a8acdcb
