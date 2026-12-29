@@ -323,7 +323,9 @@ jobs:
 
       - name: Build Windows
         if: matrix.target.platform == 'windows'
-        run: pnpm exec electron-builder --win nsis --${{ matrix.target.arch }} --publish never
+        run: |
+          pnpm exec electron-builder --win dir --${{ matrix.target.arch }} --publish never
+          node scripts/packaging/build-win-rust-installer.js --arch ${{ matrix.target.arch }} --preview
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           CHERRY_ELECTRON_NATIVE_CACHE: ${{ github.workspace }}/.cache/electron-native

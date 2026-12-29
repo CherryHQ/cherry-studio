@@ -191,6 +191,7 @@ jobs:
         if: fromJSON(inputs.target).platform == 'windows'
         run: |
           pnpm exec electron-builder --win --x64 --arm64 --publish never
+          node scripts/packaging/build-win-rust-installer.js --arch x64,arm64
         env:
           CHERRY_BINARY_CACHE: ${{ steps.tools.outputs.root }}
           CHERRY_ELECTRON_NATIVE_CACHE: ${{ env.LOCALAPPDATA }}\cherry-studio-build-cache\native
@@ -200,6 +201,8 @@ jobs:
           CHERRY_CERT_PATH: ${{ secrets.CHERRY_CERT_PATH }}
           CHERRY_CERT_KEY: ${{ secrets.CHERRY_CERT_KEY }}
           CHERRY_CERT_CSP: ${{ secrets.CHERRY_CERT_CSP }}
+          CHERRY_INSTALLER_PUBLIC_KEY_B64: ${{ secrets.CHERRY_INSTALLER_PUBLIC_KEY_B64 }}
+          CHERRY_INSTALLER_PRIVATE_KEY_B64: ${{ secrets.CHERRY_INSTALLER_PRIVATE_KEY_B64 }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_OPTIONS: --max-old-space-size=8192
 

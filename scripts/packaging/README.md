@@ -7,6 +7,7 @@
 - `notarize.js`: notarizes the signed macOS application when credentials are configured.
 - `mac-sign.js`: preserves the Electron signing policy, assigns empty entitlements to the system speech helper, and retries transient timestamp failures.
 - `win-sign.js`: validates and signs Windows artifacts.
+- `build-win-rust-installer.js`: builds the `native/win-installer/` static-CRT Windows binaries (`cherry-launcher`, `cherry-updater`, `cherry-setup`), bundles App-local MSVC 14.x runtime DLLs, audits PE import tables against legacy VC++ 8.0–12.0 dependencies, signs binaries with `win-sign.js`, and packages `.csbundle`, Ed25519-signed `<channel>-win-<arch>-manifest.json`, and offline `Cherry-Studio-<ver>-win-<arch>-setup.exe` via `cherry-packager`.
 - `artifact-build-completed.js`: normalizes public release artifact names.
 
 Native source compilation belongs alongside its code in `native/`. The file-association

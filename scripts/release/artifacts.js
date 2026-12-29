@@ -53,11 +53,17 @@ function getAllReleaseArtifacts({ platform, productName, version }) {
       .artifacts.find((artifact) => artifact.label === label).fileName
 
   if (platform === 'windows') {
+    const artifactProductName = productName.replace(/ /g, '-')
     const x64Setup = fileName('x64', 'Installer')
     const arm64Setup = fileName('arm64', 'Installer')
+    const x64Bundle = `${artifactProductName}-${version}-win-x64-update.csbundle`
+    const arm64Bundle = `${artifactProductName}-${version}-win-arm64-update.csbundle`
     return {
-      files: [x64Setup, arm64Setup, fileName('x64', 'Portable'), fileName('arm64', 'Portable')],
-      manifests: [{ file: `${channel}.yml`, urls: [x64Setup, arm64Setup] }]
+      files: [x64Setup, arm64Setup, fileName('x64', 'Portable'), fileName('arm64', 'Portable'), x64Bundle, arm64Bundle],
+      manifests: [
+        { file: `${channel}-win-x64-manifest.json`, urls: [x64Bundle] },
+        { file: `${channel}-win-arm64-manifest.json`, urls: [arm64Bundle] }
+      ]
     }
   }
 
@@ -122,7 +128,12 @@ function getExpectedReleaseArtifacts({ architecture, previewOnly = false, ...opt
   if (!RELEASE_ARCHITECTURES.includes(architecture))
     throw new Error(`Unsupported release architecture: ${architecture}`)
   const group = downloadGroups.find((entry) => entry.architecture === architecture)
-  const archFiles = new Set(group.artifacts.flatMap(({ fileName }) => [fileName, `${fileName}.blockmap`]))
+  const archFiles = new Set([
+    ...group.artifacts.flatMap(({ fileName }) => [fileName, `${fileName}.blockmap`]),
+    ...(options.platform === 'windows'
+      ? [`${options.productName.replace(/ /g, '-')}-${options.version}-win-${architecture}-update.csbundle`]
+      : [])
+  ])
   return {
     files: files.filter((file) => archFiles.has(file)),
     manifests: manifests

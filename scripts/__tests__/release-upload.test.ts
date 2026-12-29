@@ -135,6 +135,64 @@ describe('release target uploads', () => {
       })
     ).rejects.toThrow('Missing release artifact')
   })
+
+  it('validates and selects Windows Rust installer, portable, .csbundle, and Ed25519 manifests', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'release-upload-win-'))
+    roots.push(directory)
+    const version = '2.3.0'
+
+    for (const arch of ['x64', 'arm64']) {
+      const base = `Cherry-Studio-${version}-win-${arch}`
+      const bundleName = `${base}-update.csbundle`
+      const bundleData = Buffer.from(`CSBUNDLE-${arch}`)
+      writeFileSync(path.join(directory, `${base}-setup.exe`), `setup-${arch}`)
+      writeFileSync(path.join(directory, `${base}-portable.exe`), `portable-${arch}`)
+      writeFileSync(path.join(directory, bundleName), bundleData)
+      writeFileSync(
+        path.join(directory, `latest-win-${arch}-manifest.json`),
+        JSON.stringify({
+          schemaVersion: 1,
+          version,
+          arch,
+          channel: 'latest',
+          bundle: {
+            filename: bundleName,
+            sha256: createHash('sha256').update(bundleData).digest('hex'),
+            size: bundleData.length
+          },
+          files: [],
+          signature: { alg: 'ed25519', keyId: 'k1', sig: 'c2ln' }
+        })
+      )
+    }
+
+    const upload = await selectReleaseUpload({
+      platform: 'windows',
+      tag: `v${version}`,
+      distDirectory: directory
+    })
+
+    expect(Object.keys(upload).sort()).toEqual([
+      `global/windows/Cherry-Studio-${version}-win-arm64-portable.exe`,
+      `global/windows/Cherry-Studio-${version}-win-arm64-setup.exe`,
+      `global/windows/Cherry-Studio-${version}-win-arm64-update.csbundle`,
+      `global/windows/Cherry-Studio-${version}-win-x64-portable.exe`,
+      `global/windows/Cherry-Studio-${version}-win-x64-setup.exe`,
+      `global/windows/Cherry-Studio-${version}-win-x64-update.csbundle`,
+      'global/windows/latest-win-arm64-manifest.json',
+      'global/windows/latest-win-x64-manifest.json'
+    ])
+
+    // Tampering with .csbundle must fail checksum verification.
+    writeFileSync(path.join(directory, `Cherry-Studio-${version}-win-x64-update.csbundle`), 'corrupted')
+    await expect(
+      selectReleaseUpload({
+        platform: 'windows',
+        tag: `v${version}`,
+        distDirectory: directory
+      })
+    ).rejects.toThrow('checksum mismatch')
+  })
 })
 
 describe('macOS updater manifest aggregation', () => {

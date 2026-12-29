@@ -155,7 +155,7 @@ win:
     - from: "node_modules/@aiany/sqlite-vec-windows-${arch}/vec0.dll"
       to: "app.asar.unpacked/node_modules/@aiany/sqlite-vec-windows-${arch}/vec0.dll"
   target:
-    - target: nsis
+    - target: dir
     - target: portable
   signtoolOptions:
     sign: scripts/packaging/win-sign.js
@@ -163,18 +163,6 @@ win:
   signExts:
     - .node
   verifyUpdateCodeSignature: false
-nsis:
-  # Preserve the installer identity for in-place Windows upgrades.
-  guid: 41a4ccd8-bcc0-5710-9eee-0e164da68057
-  artifactName: ${productName}-${version}-${arch}-setup.${ext}
-  shortcutName: ${productName}
-  uninstallDisplayName: ${productName}
-  createDesktopShortcut: always
-  allowToChangeInstallationDirectory: true
-  oneClick: false
-  include: build/nsis-installer.nsh
-  buildUniversalInstaller: false
-  differentialPackage: true
 portable:
   artifactName: ${productName}-${version}-${arch}-portable.${ext}
   buildUniversalInstaller: false
