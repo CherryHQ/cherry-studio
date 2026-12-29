@@ -37,6 +37,8 @@ const notifications = getToastUtilities(resolveToastLabels)
 
 export interface ErrorToastContext {
   key?: string
+  /** Names the failed operation; the localized diagnosis then becomes the description. */
+  title?: string
   category?: ErrorCategory
   provider?: Pick<Provider, 'id' | 'name' | 'websites'>
   modelName?: string
@@ -56,7 +58,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
   const outputLimit = serialized.i18nKey === 'output_token_limit_reached'
   const presentation: ErrorToastPresentation =
     planQuota || outputLimit ? { type: 'warning' } : errorToastPresentations[category]
-  const providerDetails = planQuota ? cloudPresentation.text : providerErrorText(serialized)
+  const details = planQuota ? cloudPresentation.text : providerErrorText(serialized)
   const opensAccountSettings = classification.navTarget === '/settings/profile'
   const configureLabelKey = opensAccountSettings ? 'toast.error.account' : 'toast.error.configure'
   // Errors carrying renderer-facing recovery copy in `i18nKey`/`detailI18nKey`
@@ -99,18 +101,25 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
     context.category && context.category !== classification.category
       ? `error.diagnosis.${context.category}`
       : classification.i18nKey
+  // Without a caller title, an unrecognized error's own text is the most useful heading —
+  // unless the error carries app-owned copy, which outranks both the raw text and the
+  // caller's model-provider context (see the attribution rule above).
+  const rawHeading =
+    category === 'unknown' && !outputLimit && context.title === undefined && appOwnedTitle === undefined
+  const summary = outputLimit
+    ? i18n.t('error.output_token_limit_reached')
+    : planQuota
+      ? i18n.t('models.detail.quota_insufficient_for_request')
+      : (appOwnedTitle ?? (rawHeading ? details || i18n.t('error.unknown') : i18n.t(diagnosisKey)))
+  const repeatsSignInPrompt = diagnosisKey === 'chat.input.quota_notice.sign_in_required' && details === summary
   const run = actionKind ? actions[actionKind] : undefined
   let running = false
   const key = notifications[presentation.type]({
     key: context.key,
-    title: outputLimit
-      ? i18n.t('error.output_token_limit_reached')
-      : planQuota
-        ? i18n.t('models.detail.quota_insufficient_for_request')
-        : (appOwnedTitle ??
-          (category === 'unknown' ? providerDetails || i18n.t('error.unknown') : i18n.t(diagnosisKey))),
+    title: context.title ?? summary,
     description:
       [
+        context.title !== undefined ? summary : undefined,
         context.mcpServer?.name ?? provider?.name,
         context.modelName,
         category === 'rate_limit' && context.retryAfterSeconds !== undefined
@@ -120,8 +129,13 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
         .filter(Boolean)
         .join(' · ') || undefined,
     details: planQuota
-      ? providerDetails
-      : (appOwnedDetails ?? (category === 'unknown' && !outputLimit ? undefined : providerDetails)),
+      ? details
+      : (appOwnedDetails ??
+        (rawHeading ||
+        repeatsSignInPrompt ||
+        (appOwnedTitle !== undefined && context.title === undefined && category === 'unknown' && !outputLimit)
+          ? undefined
+          : details)),
     action:
       run && actionKind
         ? {

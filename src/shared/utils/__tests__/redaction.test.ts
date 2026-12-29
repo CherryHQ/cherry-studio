@@ -79,6 +79,20 @@ describe('redactRecord', () => {
     expect(out.Api_Key).toBe(REDACTED)
     expect(out['X-Auth-Token']).toBe(REDACTED)
   })
+
+  it('keeps an own __proto__ key as a data property instead of routing it through the prototype setter', () => {
+    const record = JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}') as Record<string, string>
+    const out = redactRecord(record)
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: 'literal',
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(out.MODEL).toBe('gpt-4')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(JSON.parse('{"__proto__":"literal","MODEL":"gpt-4"}'))
+  })
 })
 
 describe('redactDeep', () => {
@@ -145,6 +159,34 @@ describe('redactDeep', () => {
   it('leaves plain "code" keys intact (devtools body fidelity)', () => {
     const out = redactDeep({ code: 'print("hi")' }) as Record<string, string>
     expect(out.code).toBe('print("hi")')
+  })
+
+  it('keeps surrogate pairs intact when truncating a long string', () => {
+    const prefix = 'a'.repeat(299)
+    const out = redactDeep({ value: `${prefix}😀tail` }) as Record<string, string>
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+    expect(loneSurrogate.test(out.value)).toBe(false)
+    expect(out.value).toBe(`${prefix}…<6 more>`)
+  })
+
+  it('redacts and preserves an own __proto__ key without changing the result prototype', () => {
+    const input = JSON.parse('{"__proto__":{"token":"sk-live","name":"probe"},"keep":"ok"}')
+    const out = redactDeep(input) as Record<string, unknown>
+
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.getOwnPropertyDescriptor(out, '__proto__')).toEqual({
+      value: { token: REDACTED, name: 'probe' },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    expect(Object.keys(out)).toEqual(['__proto__', 'keep'])
+    expect(out.token).toBeUndefined()
+    expect(out.keep).toBe('ok')
+    expect(JSON.parse(JSON.stringify(out))).toEqual(
+      JSON.parse(`{"__proto__":{"token":"${REDACTED}","name":"probe"},"keep":"ok"}`)
+    )
   })
 })
 
@@ -368,6 +410,9 @@ describe('maskSecretTokens', () => {
     'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
     'dozjgNryP4J3jVmNHl0w5N0XgL0n3I9PlFUP0THsR8U'
   ].join('.')
+  const basicPadded = ['dGVzdHVzZXI6', 'dGVzdHBhc3M='].join('')
+  const basicUnpadded = ['dXNlcj', 'pwYXNz'].join('')
+  const basicShort = ['YT', 'pi'].join('')
   const shape = (head: string, tail: string) => [head, '****', tail].join('')
 
   it('keeps the first two and last four characters of a recognized key', () => {
@@ -377,6 +422,62 @@ describe('maskSecretTokens', () => {
   it('keeps the scheme of a Bearer token and masks only the token', () => {
     expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
       `Authorization: Bearer ${shape('ab', '2345')}`
+    )
+    expect(maskSecretTokens('Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345 status=401')).toBe(
+      `Authorization: Bearer ${shape('ab', '2345')} status=401`
+    )
+    expect(maskSecretTokens('{"Authorization":"Bearer abcdefghijklmnopqrstuvwxyz012345","status":401}')).toBe(
+      `{"Authorization":"Bearer ${shape('ab', '2345')}","status":401}`
+    )
+    expect(maskSecretTokens('authorization: bearer abcdefghijklmnopqrstuvwxyz012345')).toBe(
+      `authorization: bearer ${shape('ab', '2345')}`
+    )
+  })
+
+  it('keeps the scheme of a Basic auth header (case-insensitive) and masks the credential while keeping status 401', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${basicPadded} status=401`)).toBe(
+      `Authorization: Basic ${shape('dG', 'c3M=')} status=401`
+    )
+    expect(maskSecretTokens(`authorization: basic ${basicUnpadded}`)).toBe(
+      `authorization: basic ${shape('dX', 'YXNz')}`
+    )
+    expect(maskSecretTokens(`Proxy-Authorization: Basic ${basicPadded}`)).toBe(
+      `Proxy-Authorization: Basic ${shape('dG', 'c3M=')}`
+    )
+    expect(maskSecretTokens(`{"Authorization":"Basic ${basicPadded}","status":401}`)).toBe(
+      `{"Authorization":"Basic ${shape('dG', 'c3M=')}","status":401}`
+    )
+    expect(maskSecretTokens(`Authorization: Basic "${basicPadded}"`)).toBe(
+      `Authorization: Basic "${shape('dG', 'c3M=')}"`
+    )
+    expect(maskSecretTokens('Authorization: Basic shorttok')).toBe('Authorization: Basic ****')
+  })
+
+  it('masks standalone Basic base64 credentials without disturbing ordinary prose', () => {
+    expect(maskSecretTokens(`proxy auth: Basic ${basicPadded} (401)`)).toBe(
+      `proxy auth: Basic ${shape('dG', 'c3M=')} (401)`
+    )
+    expect(maskSecretTokens(`Basic ${basicUnpadded}`)).toBe(`Basic ${shape('dX', 'YXNz')}`)
+    expect(maskSecretTokens(`basic ${basicShort}`)).toBe('basic ****')
+
+    const prose =
+      'Basic authentication failed in Basic OpenClaw with Basic TypeScript; WWW-Authenticate: Basic realm="api"'
+    expect(maskSecretTokens(prose)).toBe(prose)
+    expect(maskSecretTokens('the bearer of bad news')).toBe('the bearer of bad news')
+  })
+
+  it('does not re-mask already redacted Authorization placeholders', () => {
+    expect(maskSecretTokens(`Authorization: Basic ${REDACTED}`)).toBe(`Authorization: Basic ${REDACTED}`)
+    expect(maskSecretTokens(`Authorization: Bearer ${REDACTED}`)).toBe(`Authorization: Bearer ${REDACTED}`)
+  })
+
+  it('masks Basic credentials embedded in URL userinfo while leaving plain URLs untouched', () => {
+    const cred = ['alice', 's3cr3tp4ss'].join(':')
+    expect(maskSecretTokens(`GET https://${cred}@api.example.com/v1 returned 401`)).toBe(
+      `GET https://${REDACTED}@api.example.com/v1 returned 401`
+    )
+    expect(maskSecretTokens('GET https://api.example.com/v1/@alice returned 200')).toBe(
+      'GET https://api.example.com/v1/@alice returned 200'
     )
   })
 
@@ -415,5 +516,29 @@ describe('maskSecretTokens', () => {
 
   it('still replaces whole tokens when given a string', () => {
     expect(redactSecretTokens(`key ${openai}`, '[hidden]')).toBe('key [hidden]')
+    expect(redactSecretTokens(`Authorization: Basic ${basicPadded}`, '[hidden]')).toBe('Authorization: [hidden]')
+  })
+})
+
+describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics', (redact) => {
+  it('keeps a plain endpoint and a separate email address intact', () => {
+    const line = '{"origin":"https://api.example.test","account":"alice@example.test","status":401}'
+    expect(redact(line)).toBe(line)
+  })
+
+  it.each(['p(ass)', "123'),x", 'p,account=foo', 'p"ass'])(
+    'masks a proxy password with punctuation (%s) only inside its field',
+    (password) => {
+      const line = JSON.stringify([
+        { proxy: 'http://alice:' + password + '@proxy.example:8080', account: 'a@example.test' }
+      ])
+      expect(redact(line)).toBe('[{"proxy":"http://<redacted>@proxy.example:8080","account":"a@example.test"}]')
+    }
+  )
+
+  it('keeps masking raw URLs in non-JSON diagnostics', () => {
+    expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
+      "{proxy='http://<redacted>@proxy.example:8080'}"
+    )
   })
 })

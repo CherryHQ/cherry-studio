@@ -17,8 +17,11 @@
   }
 
   [data-ui~='app.shell'] {
+    --shell-background-solid: oklch(from var(--background) l c h / 1);
     --shell-content-surface: var(--background);
     --shell-content-inset: 0.375rem;
+    --shell-minimal-conversation-surface: color-mix(in oklab, var(--shell-background-solid) 60%, var(--sidebar));
+    --shell-minimal-conversation-translucent: color-mix(in oklab, var(--shell-background-solid) 30%, transparent);
 
     &:not(.shell-navigation-surface) {
       --shell-conversation-surface: transparent;
@@ -30,7 +33,7 @@
     }
 
     .dark &.shell-navigation-surface {
-      --shell-content-surface: oklch(from var(--background) l c h / 1);
+      --shell-content-surface: var(--shell-background-solid);
       --shell-conversation-surface: var(--chat-message-well-solid);
     }
 

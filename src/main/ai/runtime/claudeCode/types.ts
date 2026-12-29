@@ -6,6 +6,7 @@ import { type McpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentRuntimeToolApprovalRequest } from '../types'
 
 export type McpToolDisplayMetadata = {
+  title?: string
   type: 'mcp'
   connector?: McpConnector
   serverId: string
@@ -59,6 +60,8 @@ export type ClaudeCodeSettings = Omit<Options, 'model' | 'abortController' | 'pr
   warmQueryInitializeTimeoutMs?: number
   /** Display-only metadata for Claude Code MCP tool names. Not passed to the SDK. */
   mcpToolMetadata?: Record<string, McpToolDisplayMetadata>
+  /** Whether the session mounts `files/read_file` for attachment reads. Not passed to the SDK. */
+  assistantFileToolsEnabled?: boolean
 }
 
 export type ToolApprovalEmitterHolder = {
@@ -66,6 +69,8 @@ export type ToolApprovalEmitterHolder = {
   emit?: (request: AgentRuntimeToolApprovalRequest) => void
   /** Replaces a streamed tool call's raw input with the SDK-normalized input before approval. */
   emitInput?: (request: Pick<AgentRuntimeToolApprovalRequest, 'toolCallId' | 'toolName' | 'input'>) => void
+  /** Resolves a Claude subagent's native agentId to its spawning Agent toolCallId for card attribution. */
+  resolveParentToolCallId?: (agentId: string) => string | undefined
   /** Session-scoped cleanup (e.g. `toolApprovalRegistry.abort(sessionId)`). */
   dispose?: () => void
 }

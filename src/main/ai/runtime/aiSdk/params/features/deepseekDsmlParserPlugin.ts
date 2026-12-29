@@ -349,6 +349,6 @@ export const createDeepseekDsmlParserPlugin = () =>
  */
 export const deepseekDsmlParserFeature: RequestFeature = {
   name: 'deepseek-dsml-parser',
-  applies: (scope) => isDeepSeekModel(scope.model),
+  applies: (scope) => isDeepSeekModel(scope.model, scope.provider),
   contributeModelAdapters: () => [createDeepseekDsmlParserPlugin()]
 }

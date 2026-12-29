@@ -2,7 +2,7 @@ import { asSchema, safeValidateTypes } from '@ai-sdk/provider-utils'
 import { InvalidToolInputError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
-import { buildGenUiView, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { genUiInputSchema, readGenUi } from '@cherrystudio/gen-ui-protocol'
 
 vi.mock('@cherrystudio/ai-core', () => ({
   createExecutor: async () => ({ generateText: async () => ({ output: undefined }) })
@@ -33,7 +33,7 @@ describe('render_ui encoded input', () => {
   it('accepts and renders the original real-array control', async () => {
     const validated = await safeValidateTypes({ value: { elements }, schema: asSchema(genUiInputSchema) })
     expect(validated.success).toBe(true)
-    expect(buildGenUiView({ elements })?.elements.t1.props).toMatchObject({ text: 'test' })
+    expect(readGenUi({ elements })?.nodes.t1.props).toMatchObject({ text: 'test' })
   })
 
   it.each([input, { arguments: input }])('repairs encoded elements locally: %o', async (input) => {
@@ -46,7 +46,7 @@ describe('render_ui encoded input', () => {
     expect(await createGenUiToolEntry().tool.execute!(canonical, { toolCallId: 'test', messages: [] })).toEqual({
       rendered: true
     })
-    expect(buildGenUiView(canonical)?.elements.t1.props).toMatchObject({ text: 'test' })
+    expect(readGenUi(canonical)?.nodes.t1.props).toMatchObject({ text: 'test' })
   })
 
   it.each(['not json', '{}', JSON.stringify([{ id: 't1', type: 'Text', props: { text: 'test', color: 'red' } }])])(
@@ -58,6 +58,6 @@ describe('render_ui encoded input', () => {
   )
 
   it('renders the stored reported payload', () => {
-    expect(buildGenUiView(input)?.elements.t1.props).toMatchObject({ text: 'test' })
+    expect(readGenUi(input)?.nodes.t1.props).toMatchObject({ text: 'test' })
   })
 })

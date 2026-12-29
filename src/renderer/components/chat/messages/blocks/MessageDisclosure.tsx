@@ -16,8 +16,12 @@ export interface MessageDisclosureContextValue {
 
 const MessageDisclosureContext = createContext<MessageDisclosureContextValue | null>(null)
 
+export function useOptionalMessageDisclosure() {
+  return use(MessageDisclosureContext)
+}
+
 export function useMessageDisclosure(): MessageDisclosureContextValue {
-  const context = use(MessageDisclosureContext)
+  const context = useOptionalMessageDisclosure()
   if (!context) {
     throw new Error('useMessageDisclosure must be used within MessageDisclosure.Root')
   }
@@ -98,7 +102,7 @@ interface HeaderProps {
 
 function Header({ id, className, children }: HeaderProps) {
   return (
-    <div id={id} className={cn('flex max-w-full items-center gap-1.5', className)}>
+    <div id={id} className={cn('flex max-w-full items-center gap-1.5 select-none', className)}>
       {children}
     </div>
   )
@@ -110,10 +114,12 @@ interface TriggerProps {
   'data-testid'?: string
   chevron?: 'always' | 'hover' | 'none'
   expandable?: boolean
+  ref?: React.Ref<HTMLButtonElement>
   children: React.ReactNode
 }
 
 function Trigger({
+  ref,
   className,
   'aria-labelledby': ariaLabelledBy,
   'data-testid': testId,
@@ -125,6 +131,7 @@ function Trigger({
 
   return (
     <button
+      ref={ref}
       type="button"
       aria-labelledby={ariaLabelledBy}
       aria-expanded={expandable ? isExpanded : undefined}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as MotionReact from 'motion/react'
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react'
@@ -735,9 +735,7 @@ describe('AgentChat artifact pane', () => {
     openWorkbenchTool('files')
   }
   const closeRightPane = () => {
-    fireEvent.click(
-      within(screen.getByTestId('artifact-right-pane')).getByRole('button', { name: 'common.close_sidebar' })
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar', pressed: true }))
   }
 
   beforeEach(async () => {

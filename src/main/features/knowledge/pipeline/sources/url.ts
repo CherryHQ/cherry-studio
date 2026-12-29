@@ -1,8 +1,8 @@
 import PQueue from 'p-queue'
-import { sanitizeUrl } from 'strict-url-sanitise'
 
 import { loggerService } from '@logger'
 import { webSearchService } from '@main/services/webSearch'
+import { sanitizeUrl } from '@shared/utils/url'
 
 const logger = loggerService.withContext('KnowledgeWebSearch')
 const DEFAULT_FETCH_TIMEOUT_MS = 30000

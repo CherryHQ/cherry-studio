@@ -6,11 +6,18 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 
 type ContentBlock = z.infer<typeof ContentBlockSchema>
 
+export function mcpToolTitle(tool: { title?: string; annotations?: { title?: string } }): string | undefined {
+  return tool.title?.trim() || tool.annotations?.title?.trim() || undefined
+}
+
 export const BuiltinMcpServerNames = {
   flomo: '@cherry/flomo',
   qveris: '@cherry/qveris',
+  empiriolabs: '@cherry/empiriolabs',
   kling: '@cherry/kling',
   klingCn: '@cherry/kling-cn',
+  hypepaper: '@cherry/hypepaper',
+  supabird: '@cherry/supabird',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -20,6 +27,7 @@ export const BuiltinMcpServerNames = {
   difyKnowledge: '@cherry/dify-knowledge',
   python: '@cherry/python',
   didiMcp: '@cherry/didi-mcp',
+  cloudbase: '@cherry/cloudbase',
   browser: '@cherry/browser',
   nowledgeMem: '@cherry/nowledge-mem',
   hub: '@cherry/hub'
@@ -34,7 +42,14 @@ export const isBuiltinMcpServerName = (name: string): name is BuiltinMcpServerNa
 }
 
 export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcpServerName => {
-  return isBuiltinMcpServerName(name) && name !== BuiltinMcpServerNames.kling && name !== BuiltinMcpServerNames.klingCn
+  return (
+    isBuiltinMcpServerName(name) &&
+    name !== BuiltinMcpServerNames.empiriolabs &&
+    name !== BuiltinMcpServerNames.kling &&
+    name !== BuiltinMcpServerNames.klingCn &&
+    name !== BuiltinMcpServerNames.hypepaper &&
+    name !== BuiltinMcpServerNames.supabird
+  )
 }
 
 export type BuiltinMcpServer = McpServer & {

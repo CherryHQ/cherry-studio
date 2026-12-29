@@ -88,6 +88,19 @@ describe('OnboardingGuideHost', () => {
     document.body.innerHTML = ''
   })
 
+  it('follows a project becoming available on an already mounted overview button', async () => {
+    const target = createTarget({ uiAttr: 'test.overview', label: 'Overview' })
+    const guide = makeGuide({ targetSelector: '[data-onboarding-target="agent-project-overview"]' })
+    render(<OnboardingGuideHost guides={[guide]} />)
+    expect(screen.queryByText(guide.titleKey)).not.toBeInTheDocument()
+
+    target.setAttribute('data-onboarding-target', 'agent-project-overview')
+    expect(await screen.findByText(guide.titleKey)).toBeVisible()
+    target.removeAttribute('data-onboarding-target')
+    await waitFor(() => expect(screen.queryByText(guide.titleKey)).not.toBeInTheDocument())
+    expect(MockUseCacheUtils.getPersistCacheValue(guide.seenKey)).toBe(false)
+  })
+
   it('arbitrates by priority without stacking and advances sequentially after dismissal', async () => {
     const user = userEvent.setup()
     createTarget({ uiAttr: 'test.primary', label: 'Primary', rect: PRIMARY_RECT })

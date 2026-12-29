@@ -47,6 +47,7 @@ import type {
   KnowledgeSearchResult
 } from '@shared/data/types/knowledge'
 import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 const logger = loggerService.withContext('KnowledgeLookup')
 
@@ -73,12 +74,16 @@ const KNOWLEDGE_BASE_NOT_FOUND_RESOURCE = 'KnowledgeBase'
  */
 const KNOWLEDGE_CONCEPT_CONTENT_NOT_FOUND_RESOURCE = 'Knowledge concept content'
 
+export const KNOWLEDGE_SEARCH_TITLE = 'Search knowledge bases'
 export const KNOWLEDGE_SEARCH_DESCRIPTION = `Search the user's documents, notes, and clippings. Pass known baseIds, else kb_list first; cite with [cite:id].`
 
+export const KNOWLEDGE_LIST_TITLE = 'Browse knowledge bases'
 export const KNOWLEDGE_LIST_DESCRIPTION = `List knowledge bases or outline one with baseId. Metadata only; use kb_search or kb_read for content.`
 
+export const KNOWLEDGE_READ_TITLE = 'Read knowledge base documents'
 export const KNOWLEDGE_READ_DESCRIPTION = `Read one document by baseId and conceptId, or grep it with pattern. Cite with [cite:id].`
 
+export const KNOWLEDGE_MANAGE_TITLE = 'Manage knowledge bases'
 export const KNOWLEDGE_MANAGE_DESCRIPTION = `Add, delete, or re-index knowledge documents, or create a knowledge base (action="create"). Destructive; get conceptIds first and confirm the user's request.`
 
 /**
@@ -645,7 +650,9 @@ function deriveNoteSource(content: string, title?: string | null): string {
   // vs a display sample, ellipsised), so only the first-non-empty-line extraction is shared.
   const firstLine = firstNonEmptyLine(content)
   if (!firstLine) return 'Untitled note'
-  return firstLine.length > NOTE_TITLE_MAX_CHARS ? firstLine.slice(0, NOTE_TITLE_MAX_CHARS) : firstLine
+  return firstLine.length > NOTE_TITLE_MAX_CHARS
+    ? firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_TITLE_MAX_CHARS))
+    : firstLine
 }
 
 async function listKnowledgeBases(
@@ -803,7 +810,7 @@ function deriveSampleSource(item: KnowledgeItem): string | null {
       const firstLine = firstNonEmptyLine(item.data.content)
       if (!firstLine) return null
       return firstLine.length > NOTE_SNIPPET_MAX_CHARS
-        ? `${firstLine.slice(0, NOTE_SNIPPET_MAX_CHARS - 1)}…`
+        ? `${firstLine.slice(0, clampSurrogateBoundary(firstLine, NOTE_SNIPPET_MAX_CHARS - 1))}…`
         : firstLine
     }
     default:

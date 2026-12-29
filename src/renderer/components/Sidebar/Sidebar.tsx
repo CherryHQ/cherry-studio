@@ -29,6 +29,7 @@ export interface SidebarProps {
   isFloating?: boolean
   floatingOpen?: boolean
   isFullscreen?: boolean
+  alignContentWithTabs?: boolean
   searchLabel?: string
   extensionsLabel?: string
   actions?: SidebarFooterActions
@@ -53,6 +54,7 @@ export function Sidebar({
   isFloating = false,
   floatingOpen = true,
   isFullscreen = false,
+  alignContentWithTabs = false,
   searchLabel = '',
   extensionsLabel = '',
   actions,
@@ -304,7 +306,7 @@ export function Sidebar({
       <div
         className={cn(
           'min-h-0 flex-1 overflow-y-auto pb-1 [&::-webkit-scrollbar]:hidden',
-          isMac && (isFullscreen ? 'pt-(--shell-tab-top)' : 'pt-1'),
+          alignContentWithTabs || (isMac && isFullscreen) ? 'pt-(--shell-tab-top)' : isMac && 'pt-1',
           // Keep the focus halo inside the scroll clip while aligning the first icon with the tab bar.
           isMac && !isFullscreen && layout === 'icon' && '-mt-1'
         )}>

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import { Button, Progress, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { OutputFor } from '@shared/ipc/types'
@@ -14,18 +15,19 @@ import { OverviewSection } from './OverviewSection'
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 type SubscriptionWindow = Extract<SubscriptionUsage, { status: 'available' }>['windows'][number]
 
+const LOW_QUOTA_THRESHOLD = 0.1
 const MINUTES_PER_HOUR = 60
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY
 
 function getRemainingColorClass(remaining: number): string {
-  if (remaining <= 0.1) return 'text-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return 'text-error'
   if (remaining <= 0.25) return 'text-warning'
   return 'text-foreground'
 }
 
 function getProgressBarClass(remaining: number): string {
-  if (remaining <= 0.1) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
   if (remaining <= 0.25) return '[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning'
   return '[&::-webkit-progress-value]:bg-info [&::-moz-progress-bar]:bg-info'
 }
@@ -267,7 +269,9 @@ export function AgentSubscriptionUsage({
           onFocus={refreshNow}
           className={cn(
             'cursor-default rounded-sm',
-            group ? 'w-16 px-1 py-1 hover:bg-muted' : 'flex w-20.5 flex-row-reverse items-center gap-1.5'
+            group ? 'w-16 px-1 py-1' : 'flex w-20.5 flex-row-reverse items-center gap-1.5',
+            // The full muted overlay leaves too little contrast for the error text on a popover.
+            group && (remaining <= LOW_QUOTA_THRESHOLD ? 'hover:bg-muted/40' : 'hover:bg-muted')
           )}>
           <div className={cn('flex items-baseline justify-between gap-1 text-[11px] leading-none', group && 'mb-1')}>
             {compactPeriod && <span className="truncate text-muted-foreground">{compactPeriod}</span>}
@@ -333,9 +337,9 @@ export function AgentSubscriptionUsage({
                 <ul key="" className="space-y-0.5">
                   {sortedWindows.map((window) => (
                     <li key={window.id} className="flex min-h-6 items-center justify-between gap-2 text-xs">
-                      <span title={window.label} className="min-w-0 flex-1 truncate font-normal">
-                        {window.label}
-                      </span>
+                      <OverflowTitle title={window.label}>
+                        <span className="min-w-0 flex-1 truncate font-normal">{window.label}</span>
+                      </OverflowTitle>
                       <div className="flex shrink-0 items-center">{renderQuotaChip({ window })}</div>
                     </li>
                   ))}
@@ -345,9 +349,9 @@ export function AgentSubscriptionUsage({
 
             return (
               <div key={group} className="flex items-center justify-between gap-2 py-0.5">
-                <h4 title={group} className="min-w-0 flex-1 truncate text-xs font-normal">
-                  {group}
-                </h4>
+                <OverflowTitle title={group}>
+                  <h4 className="min-w-0 flex-1 truncate text-xs font-normal">{group}</h4>
+                </OverflowTitle>
                 <div className="flex max-w-34 shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {sortedWindows.map((window) => renderQuotaChip({ window, group }))}
                 </div>

@@ -1,6 +1,6 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
@@ -39,7 +39,6 @@ vi.mock('@renderer/services/resourceListRevealEvents', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   Kbd: (await importOriginal<typeof UI>()).Kbd,
   Button: ({ children, variant, ...props }: React.ComponentProps<'button'> & { variant?: string }) => {
-    void variant
     return (
       <button type={props.type ?? 'button'} {...props}>
         {children}
@@ -473,7 +472,7 @@ describe('AppShellTabBar', () => {
 
     renderTabBar({ tabs: [emojiTab], activeTabId: emojiTab.id })
 
-    expect(screen.getByRole('button', { name: 'Emoji' })).toHaveAttribute('title', 'Emoji')
+    expect(screen.getByRole('button', { name: 'Emoji' })).not.toHaveAccessibleDescription()
     expect(screen.getByText('🎉')).toHaveStyle({ fontSize: '14px' })
   })
 

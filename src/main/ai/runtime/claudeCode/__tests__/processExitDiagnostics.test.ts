@@ -149,6 +149,33 @@ describe('Claude Code process exit diagnostics', () => {
     }
   )
 
+  it('keeps spawn-failure recovery when a shell exit follows the pre-launch error', () => {
+    const diagnostics = createClaudeCodeProcessDiagnostics('spawn-then-exit-ref')
+    diagnostics.executable = '/runtime/claude'
+    recordClaudeCodeSpawnError(
+      diagnostics,
+      Object.assign(new Error('spawn /runtime/claude ENOENT'), { code: 'ENOENT', syscall: 'spawn /runtime/claude' })
+    )
+    // The `cmd.exe` behind a synthetic Windows ENOENT can still deliver an exit; it must
+    // not overwrite the spawn diagnosis or reach the renderer as an unattributed exit.
+    recordClaudeCodeProcessExit(diagnostics, 1, null, 'shell noise')
+
+    expect(diagnostics.spawnFailed).toBe(true)
+    expect(diagnostics.terminalReason).toContain('Failed to spawn Claude Code process')
+
+    const serialized = serializeError(createClaudeCodeProcessExitError(new Error('wrapped'), diagnostics))
+    expect(serialized).toMatchObject({
+      name: 'ClaudeCodeProcessExitError',
+      message: 'Claude Code process failed to start',
+      i18nKey: 'claude_code_spawn_failed',
+      detailI18nKey: 'claude_code_spawn_failed_detail',
+      diagnosticReference: 'spawn-then-exit-ref',
+      code: 'ENOENT'
+    })
+    expect(serialized).not.toHaveProperty('processExitCode')
+    expect(serialized).not.toHaveProperty('processExitSignal')
+  })
+
   it('does not mistake a normal process exit for a native spawn failure', () => {
     const diagnostics = createClaudeCodeProcessDiagnostics('exit-ref')
     recordClaudeCodeProcessExit(diagnostics, 1, null, 'failed')

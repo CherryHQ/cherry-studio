@@ -99,7 +99,35 @@ it.each([undefined, 'saved-agent'])('opens %s with the native workspace, toolset
   ).rejects.toBe(opened)
 })
 
-it('sets an advertised effort on the next SDK send and preserves the selected context', async () => {
+it('sends the default Cursor variant even when the model has no effort control', async () => {
+  const params = [{ id: 'fast', value: 'false' }]
+  vi.spyOn(Cursor.models, 'list').mockResolvedValue([
+    {
+      id: 'composer-2.5',
+      displayName: 'Composer 2.5',
+      parameters: [{ id: 'fast', values: [{ value: 'true' }, { value: 'false' }] }],
+      variants: [
+        { displayName: 'Fast', params: [{ id: 'fast', value: 'true' }] },
+        { displayName: 'Default', isDefault: true, params }
+      ]
+    }
+  ])
+  const recorded = new Error('Recorded SDK request')
+  const send: SDKAgent['send'] = async (_message, options) => {
+    expect(options?.model).toEqual({ id: 'composer-2.5', params })
+    throw recorded
+  }
+  vi.spyOn(Agent, 'create').mockResolvedValue({ model: { id: 'composer-2.5' }, send } as SDKAgent)
+  const session = await openCursorSession({ cwd: '/workspace', model: 'composer-2.5', env, readShellEnv })
+  expect(session.effort).toBeUndefined()
+  const host = { modelCallCompleted: vi.fn(), append: vi.fn(), toolStarted: vi.fn(), toolCompleted: vi.fn() }
+  await expect(sendCursorTurn(session.agent, { text: 'inspect' }, 'plan', host, session.defaultModel)).rejects.toBe(
+    recorded
+  )
+})
+
+it.each(['selected', 'default'])('sets the requested effort and preserves the %s context on send', async (source) => {
+  const context = source === 'selected' ? 'short' : 'long'
   vi.spyOn(Cursor.models, 'list').mockResolvedValue([
     {
       id: 'composer',
@@ -123,6 +151,13 @@ it('sets an advertised effort on the next SDK send and preserves the selected co
             { id: 'context', value: 'long' },
             { id: 'reasoning_effort', value: 'xhigh' }
           ]
+        },
+        {
+          displayName: 'Short',
+          params: [
+            { id: 'context', value: 'short' },
+            { id: 'reasoning_effort', value: 'xhigh' }
+          ]
         }
       ]
     }
@@ -138,24 +173,21 @@ it('sets an advertised effort on the next SDK send and preserves the selected co
     expect(input?.model).toEqual({
       id: 'composer',
       params: [
-        { id: 'context', value: 'long' },
+        { id: 'context', value: context },
         { id: 'reasoning_effort', value: 'xhigh' }
       ]
     })
     throw recorded
   }
   vi.spyOn(Agent, 'create').mockResolvedValue({
-    model: { id: 'composer', params: [{ id: 'context', value: 'long' }] },
+    model: { id: 'composer', params: source === 'selected' ? [{ id: 'context', value: context }] : undefined },
     send
   } as SDKAgent)
   const { agent, effort } = await openCursorSession({ cwd: '/workspace', model: 'composer', env, readShellEnv })
   expect(effort?.control).toMatchObject({
     modelId: 'composer',
-    currentValue: 'low',
-    options: [
-      { value: 'low', name: 'low' },
-      { value: 'xhigh', name: 'Extra high' }
-    ]
+    currentValue: source === 'selected' ? 'xhigh' : 'low',
+    options: [...(source === 'selected' ? [] : [{ value: 'low', name: 'low' }]), { value: 'xhigh', name: 'Extra high' }]
   })
   const host = { modelCallCompleted: vi.fn(), append: vi.fn(), toolStarted: vi.fn(), toolCompleted: vi.fn() }
   await expect(sendCursorTurn(agent, { text: 'inspect' }, 'plan', host, effort?.modelFor('xhigh'))).rejects.toBe(
@@ -195,4 +227,13 @@ it('reports a native shell permission denial on the original tool call', async (
     args: { command: 'pwd' },
     result: { status: 'error', error: denied }
   })
+})
+
+it('closes the owned SDK agent once when consumers release concurrently', async () => {
+  const close = vi.fn()
+  vi.spyOn(Agent, 'create').mockResolvedValue({ close } as unknown as SDKAgent)
+  const { lease } = await openCursorSession({ cwd: '/workspace', model: 'composer', env, readShellEnv, headless: true })
+  expect(lease.placement).toBe('in-process')
+  await Promise.all([lease.release(), lease.release()])
+  expect(close).toHaveBeenCalledTimes(1)
 })

@@ -300,20 +300,23 @@ export async function externalizeToolOutputMediaInParts(
   return changed ? next : parts
 }
 
+function partsIterable(partsOrBody: MessagePartBody | Iterable<CherryMessagePart>): Iterable<CherryMessagePart> {
+  return 'parts' in partsOrBody && typeof partsOrBody.parts === 'function'
+    ? partsOrBody.parts()
+    : (partsOrBody as Iterable<CherryMessagePart>)
+}
+
 export function hasInlineToolOutputMedia(partsOrBody: MessagePartBody | Iterable<CherryMessagePart>): boolean {
-  const parts: Iterable<CherryMessagePart> =
-    'parts' in partsOrBody && typeof partsOrBody.parts === 'function'
-      ? partsOrBody.parts()
-      : (partsOrBody as Iterable<CherryMessagePart>)
-  for (const part of parts) {
+  for (const part of partsIterable(partsOrBody)) {
     if (isExternalizableToolPart(part) && hasInlineToolMedia(part.output)) return true
   }
   return false
 }
 
-export function needsAgentSessionToolMediaExternalization(partBody: MessagePartBody): boolean {
-  for (const [, positioned] of partBody) {
-    const part = positioned.payload
+export function needsAgentSessionToolMediaExternalization(
+  partsOrBody: MessagePartBody | Iterable<CherryMessagePart>
+): boolean {
+  for (const part of partsIterable(partsOrBody)) {
     if (!isToolUIPart(part) || part.state !== 'output-available' || isPersistedToolOutput(part.output)) continue
     if (isDeferredToolOutput(part.output) || hasInlineToolMedia(part.output)) return true
   }

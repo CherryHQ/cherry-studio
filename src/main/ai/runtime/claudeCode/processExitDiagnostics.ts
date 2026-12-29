@@ -50,10 +50,15 @@ export function recordClaudeCodeProcessExit(
   signal: NodeJS.Signals | null,
   stderrTail: string
 ): void {
-  const stderr = stderrTail.trim()
-  const status = code !== null ? `exited with code ${formatExitCode(code)}` : `terminated by signal ${String(signal)}`
-  diagnostics.terminalReason = `Claude Code process ${status}${stderr ? `. stderr: ${stderr}` : ''}`
-  diagnostics.category = classifyClaudeCodeTerminalReason(stderr)
+  // A pre-launch spawn failure already recorded the terminal cause: a shell/transport
+  // exit that follows it (e.g. the `cmd.exe` behind a synthetic Windows ENOENT) must not
+  // overwrite the spawn diagnosis with an exit classification.
+  if (diagnostics.spawnFailed !== true) {
+    const stderr = stderrTail.trim()
+    const status = code !== null ? `exited with code ${formatExitCode(code)}` : `terminated by signal ${String(signal)}`
+    diagnostics.terminalReason = `Claude Code process ${status}${stderr ? `. stderr: ${stderr}` : ''}`
+    diagnostics.category = classifyClaudeCodeTerminalReason(stderr)
+  }
   if (code !== null) diagnostics.exitCode = code
   if (signal !== null) diagnostics.exitSignal = signal
 }
@@ -85,33 +90,37 @@ export function createClaudeCodeProcessExitError(
   originalError: Error,
   diagnostics: ClaudeCodeProcessDiagnostics
 ): Error {
-  const status =
-    diagnostics.exitCode !== undefined
-      ? `exited with code ${formatExitCode(diagnostics.exitCode)}`
-      : diagnostics.exitSignal
-        ? `terminated by signal ${diagnostics.exitSignal}`
-        : 'failed to start'
   // A spawn failure means the executable was resolved but the OS refused to launch it
   // (missing file deleted after validation, EACCES, antivirus quarantine, broken install).
   // The renderer headline prefers an app-owned i18nKey over the `unknown` category, so surface
   // actionable recovery copy here while the description keeps the diagnostic reference.
   // The resolved path and raw spawn cause stay in the main-process log only (`terminalReason`).
-  const spawnRecovery =
-    diagnostics.spawnFailed === true
-      ? {
-          i18nKey: 'claude_code_spawn_failed',
-          detailI18nKey: 'claude_code_spawn_failed_detail'
-        }
-      : {}
+  // Any exit recorded alongside is a shell/transport artifact (the runtime never launched),
+  // so it stays off the renderer payload: forwarding it would make the exit look unattributed
+  // and suppress the recovery detail in `ErrorBlock`.
+  const spawnFailed = diagnostics.spawnFailed === true
+  const status = spawnFailed
+    ? 'failed to start'
+    : diagnostics.exitCode !== undefined
+      ? `exited with code ${formatExitCode(diagnostics.exitCode)}`
+      : diagnostics.exitSignal
+        ? `terminated by signal ${diagnostics.exitSignal}`
+        : 'failed to start'
+  const spawnRecovery = spawnFailed
+    ? {
+        i18nKey: 'claude_code_spawn_failed',
+        detailI18nKey: 'claude_code_spawn_failed_detail'
+      }
+    : {}
   return Object.assign(new Error(`Claude Code process ${status}`), {
     name: 'ClaudeCodeProcessExitError',
     claudeCodeExitCategory:
       diagnostics.category ?? classifyClaudeCodeTerminalReason(diagnostics.terminalReason ?? originalError.message),
     diagnosticReference: diagnostics.reference,
     ...spawnRecovery,
-    ...(diagnostics.spawnFailed && diagnostics.spawnErrorCode ? { code: diagnostics.spawnErrorCode } : {}),
-    ...(diagnostics.exitCode !== undefined ? { processExitCode: diagnostics.exitCode } : {}),
-    ...(diagnostics.exitSignal ? { processExitSignal: diagnostics.exitSignal } : {})
+    ...(spawnFailed && diagnostics.spawnErrorCode ? { code: diagnostics.spawnErrorCode } : {}),
+    ...(!spawnFailed && diagnostics.exitCode !== undefined ? { processExitCode: diagnostics.exitCode } : {}),
+    ...(!spawnFailed && diagnostics.exitSignal ? { processExitSignal: diagnostics.exitSignal } : {})
   })
 }
 

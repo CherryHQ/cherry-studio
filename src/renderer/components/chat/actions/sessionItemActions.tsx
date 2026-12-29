@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next'
 import {
   Archive,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   ExternalLink,
@@ -15,6 +16,7 @@ import {
   PinIcon,
   PinOffIcon,
   Plus,
+  RotateCcw,
   Sparkles,
   Trash,
   Type,
@@ -66,6 +68,7 @@ export interface SessionActionContext {
   exportMenuOptions?: Partial<SessionExportMenuOptions>
   isDeleting?: boolean
   isBusy?: boolean
+  completed?: boolean
   pinned?: boolean
   t: TFunction
   panePosition?: TopicTabPosition
@@ -78,6 +81,7 @@ export interface SessionActionContext {
   canOpenInNewTab?: boolean
   canOpenInNewWindow?: boolean
   canSetPanePosition?: boolean
+  canToggleDone?: boolean
   canTogglePin?: boolean
   canToggleSidebar?: boolean
 }
@@ -102,49 +106,86 @@ function getSessionMoveToGroupTargetId(actionId: string) {
 
 const items: ActionDescriptor<SessionActionContext>[] = [
   {
-    id: 'session.auto-rename',
-    commandId: 'session.auto-rename',
-    availability: ({ isRenaming, supported }) => ({
-      visible: supported?.has('session.auto-rename') === true,
-      enabled: supported?.has('session.auto-rename') === true && !isRenaming
-    }),
-    label: ({ t }) => t('agent.session.auto_rename'),
-    icon: () => <Sparkles size={14} />,
-    order: 10,
-    surface: 'menu'
-  },
-  {
-    id: 'session.rename',
-    commandId: 'session.rename',
+    id: 'session.rename-menu',
     availability: ({ isRenaming }) => ({ enabled: !isRenaming }),
-    label: ({ t }) => t('agent.session.edit.title'),
+    label: ({ t }) => t('common.rename'),
     icon: () => <EditIcon size={14} />,
-    order: 20,
-    surface: 'menu'
+    group: 'edit',
+    order: 10,
+    surface: 'menu',
+    collapseSingle: true,
+    children: [
+      {
+        id: 'session.rename',
+        commandId: 'session.rename',
+        availability: ({ isRenaming }) => ({ enabled: !isRenaming }),
+        label: ({ t }) => t('agent.session.edit.title'),
+        icon: () => <EditIcon size={14} />,
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'session.auto-rename',
+        commandId: 'session.auto-rename',
+        availability: ({ isRenaming, supported }) => ({
+          visible: supported?.has('session.auto-rename') === true,
+          enabled: supported?.has('session.auto-rename') === true && !isRenaming
+        }),
+        label: ({ t }) => t('agent.session.auto_rename'),
+        icon: () => <Sparkles size={14} />,
+        order: 20,
+        surface: 'menu'
+      }
+    ]
   },
   {
-    id: 'session.toggle-pin',
-    commandId: 'session.toggle-pin',
-    availability: ({ canTogglePin }) => ({ visible: !!canTogglePin, enabled: !!canTogglePin }),
-    label: ({ pinned, t }) => (pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')),
-    icon: ({ pinned }) => (pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
+    id: 'session.pin-menu',
+    label: ({ t }) => t('common.pin'),
+    icon: () => <PinIcon size={14} />,
+    group: 'organize',
     order: 30,
-    surface: 'menu'
+    surface: 'menu',
+    collapseSingle: true,
+    children: [
+      {
+        id: 'session.toggle-pin',
+        commandId: 'session.toggle-pin',
+        availability: ({ canTogglePin }) => ({ visible: !!canTogglePin, enabled: !!canTogglePin }),
+        label: ({ pinned, t }) => (pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')),
+        icon: ({ pinned }) => (pinned ? <PinOffIcon size={14} /> : <PinIcon size={14} />),
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'session.toggle-sidebar',
+        commandId: 'session.toggle-sidebar',
+        availability: ({ canToggleSidebar }) => ({ visible: !!canToggleSidebar, enabled: !!canToggleSidebar }),
+        label: ({ sidebarPinned, t }) =>
+          sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar'),
+        icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
+        order: 20,
+        surface: 'menu'
+      }
+    ]
   },
   {
-    id: 'session.toggle-sidebar',
-    commandId: 'session.toggle-sidebar',
-    availability: ({ canToggleSidebar }) => ({ visible: !!canToggleSidebar, enabled: !!canToggleSidebar }),
-    label: ({ sidebarPinned, t }) =>
-      sidebarPinned ? t('launchpad.unpin_from_sidebar') : t('launchpad.pin_to_sidebar'),
-    icon: ({ sidebarPinned }) => <SidebarShortcutIcon pinned={sidebarPinned} size={14} />,
-    order: 32,
+    id: 'session.toggle-done',
+    commandId: 'session.toggle-done',
+    availability: ({ canToggleDone, isBusy, isDeleting }) => ({
+      visible: !!canToggleDone,
+      enabled: !!canToggleDone && !isBusy && !isDeleting
+    }),
+    label: ({ completed, t }) => (completed ? t('agent.session.mark_active') : t('agent.session.mark_done')),
+    icon: ({ completed }) => (completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />),
+    group: 'organize',
+    order: 31,
     surface: 'menu'
   },
   {
     id: 'session.move-to-group',
     label: ({ t }) => t('chat.list.custom_groups.move_to'),
     icon: () => <Layers size={14} />,
+    group: 'organize',
     order: 33,
     surface: 'menu',
     availability: ({ customGroupTargets, canCreateCustomGroup, canMoveToCustomGroup }) => ({
@@ -189,33 +230,10 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     ]
   },
   {
-    id: 'session.open-in-new-tab',
-    commandId: 'session.open-in-new-tab',
-    availability: ({ canOpenInNewTab }) => ({
-      visible: !!canOpenInNewTab
-    }),
-    label: ({ t }) => t('common.open_in_new_tab'),
-    icon: () => <ExternalLink size={14} />,
-    group: 'open',
-    order: 35,
-    surface: 'menu'
-  },
-  {
-    id: 'session.open-in-new-window',
-    commandId: 'session.open-in-new-window',
-    availability: ({ canOpenInNewWindow }) => ({
-      visible: !!canOpenInNewWindow
-    }),
-    label: ({ t }) => t('tab.open_in_new_window'),
-    icon: () => <OpenInNewWindowIcon size={14} />,
-    group: 'open',
-    order: 37,
-    surface: 'menu'
-  },
-  {
     id: 'session.position',
     label: ({ t }) => t('settings.agent.position.label'),
     icon: () => <PanelLeft size={14} />,
+    group: 'organize',
     order: 34,
     surface: 'menu',
     availability: ({ canSetPanePosition, panePosition }) => ({ visible: !!canSetPanePosition && !!panePosition }),
@@ -245,37 +263,70 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     ]
   },
   {
-    id: 'session.save-notes',
-    commandId: 'session.save-notes',
-    availability: ({ supported }) => ({
-      visible: supported?.has('session.save-notes') === true
-    }),
-    label: ({ t }) => t('notes.save'),
-    icon: () => <NotebookPen size={14} />,
+    id: 'session.open',
+    label: ({ t }) => t('common.open_in_menu'),
+    icon: () => <ExternalLink size={14} />,
     group: 'share',
     order: 50,
-    surface: 'menu'
-  },
-  {
-    id: 'session.save-knowledge',
-    commandId: 'session.save-knowledge',
-    availability: ({ supported }) => ({
-      visible: supported?.has('session.save-knowledge') === true
-    }),
-    label: ({ t }) => t('chat.save.topic.knowledge.menu_title'),
-    icon: () => <Database size={14} />,
-    group: 'share',
-    order: 60,
-    surface: 'menu'
+    surface: 'menu',
+    collapseSingle: true,
+    children: [
+      {
+        id: 'session.open-in-new-tab',
+        commandId: 'session.open-in-new-tab',
+        availability: ({ canOpenInNewTab }) => ({
+          visible: !!canOpenInNewTab
+        }),
+        label: ({ t }) => t('common.open_in_new_tab'),
+        icon: () => <ExternalLink size={14} />,
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'session.open-in-new-window',
+        commandId: 'session.open-in-new-window',
+        availability: ({ canOpenInNewWindow }) => ({
+          visible: !!canOpenInNewWindow
+        }),
+        label: ({ t }) => t('tab.open_in_new_window'),
+        icon: () => <OpenInNewWindowIcon size={14} />,
+        order: 20,
+        surface: 'menu'
+      }
+    ]
   },
   {
     id: 'session.export',
     label: ({ t }) => t('chat.topics.export.title'),
     icon: () => <UploadIcon size={14} />,
     group: 'share',
-    order: 70,
+    order: 60,
     surface: 'menu',
     children: [
+      {
+        id: 'session.save-notes',
+        commandId: 'session.save-notes',
+        availability: ({ supported }) => ({
+          visible: supported?.has('session.save-notes') === true
+        }),
+        label: ({ t }) => t('notes.save'),
+        icon: () => <NotebookPen size={14} />,
+        group: 'internal',
+        order: 10,
+        surface: 'menu'
+      },
+      {
+        id: 'session.save-knowledge',
+        commandId: 'session.save-knowledge',
+        availability: ({ supported }) => ({
+          visible: supported?.has('session.save-knowledge') === true
+        }),
+        label: ({ t }) => t('chat.save.topic.knowledge.menu_title'),
+        icon: () => <Database size={14} />,
+        group: 'internal',
+        order: 20,
+        surface: 'menu'
+      },
       {
         id: 'session.export.image',
         commandId: 'session.export.image',
@@ -283,7 +334,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.image && supported?.has('session.export.image') === true
         }),
         label: ({ t }) => t('chat.topics.export.image'),
-        order: 10,
+        group: 'file',
+        order: 30,
         surface: 'menu'
       },
       {
@@ -293,7 +345,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.markdown && supported?.has('session.export.markdown') === true
         }),
         label: ({ t }) => t('chat.topics.export.md.label'),
-        order: 20,
+        group: 'file',
+        order: 40,
         surface: 'menu'
       },
       {
@@ -303,7 +356,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.markdown_reason && supported?.has('session.export.markdown-reason') === true
         }),
         label: ({ t }) => t('chat.topics.export.md.reason'),
-        order: 30,
+        group: 'file',
+        order: 50,
         surface: 'menu'
       },
       {
@@ -313,7 +367,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.docx && supported?.has('session.export.word') === true
         }),
         label: ({ t }) => t('chat.topics.export.word'),
-        order: 40,
+        group: 'file',
+        order: 60,
         surface: 'menu'
       },
       {
@@ -323,7 +378,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.notion && supported?.has('session.export.notion') === true
         }),
         label: ({ t }) => t('chat.topics.export.notion'),
-        order: 50,
+        group: 'external',
+        order: 70,
         surface: 'menu'
       },
       {
@@ -333,7 +389,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.yuque && supported?.has('session.export.yuque') === true
         }),
         label: ({ t }) => t('chat.topics.export.yuque'),
-        order: 60,
+        group: 'external',
+        order: 80,
         surface: 'menu'
       },
       {
@@ -343,7 +400,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.obsidian && supported?.has('session.export.obsidian') === true
         }),
         label: ({ t }) => t('chat.topics.export.obsidian'),
-        order: 70,
+        group: 'external',
+        order: 90,
         surface: 'menu'
       },
       {
@@ -353,7 +411,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.joplin && supported?.has('session.export.joplin') === true
         }),
         label: ({ t }) => t('chat.topics.export.joplin'),
-        order: 80,
+        group: 'external',
+        order: 100,
         surface: 'menu'
       },
       {
@@ -363,7 +422,8 @@ const items: ActionDescriptor<SessionActionContext>[] = [
           visible: !!exportMenuOptions?.siyuan && supported?.has('session.export.siyuan') === true
         }),
         label: ({ t }) => t('chat.topics.export.siyuan'),
-        order: 90,
+        group: 'external',
+        order: 110,
         surface: 'menu'
       }
     ]
@@ -373,7 +433,7 @@ const items: ActionDescriptor<SessionActionContext>[] = [
     label: ({ t }) => t('chat.topics.copy.title'),
     icon: () => <Copy size={14} />,
     group: 'share',
-    order: 80,
+    order: 70,
     surface: 'menu',
     children: [
       {

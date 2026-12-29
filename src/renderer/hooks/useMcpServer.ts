@@ -3,10 +3,8 @@ import { useCallback, useMemo } from 'react'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { CreateMcpServerDto, ListMcpServersQuery } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpTool } from '@shared/types/mcp'
 
 /**
  * MCP servers list hook — data fetching with optional filters and create mutation.
@@ -109,19 +107,6 @@ export const useMcpServer = (id: string) => {
 }
 
 /**
- * Resolve auto-approval for a tool without plumbing the server prop through
- * every renderer. Reads the server list from the shared `/mcp-servers` SWR
- * query.
- */
-export const useIsToolAutoApproved = (tool: McpTool): boolean => {
-  const { mcpServers } = useMcpServers()
-  return useMemo(() => {
-    const server = mcpServers.find((s) => s.id === tool.serverId)
-    return server ? resolveMcpSourceToolAccess(server, tool).approval === 'auto' : false
-  }, [mcpServers, tool])
-}
-
-/**
  * Mutation-only hook for a single MCP server — no query, no N+1.
  * Use when server data is already available from a parent (e.g. from useMcpServers list).
  *
@@ -132,7 +117,7 @@ export const useMcpServerMutations = (id: string) => {
   const path = `/mcp-servers/${id}` as const
 
   const { trigger: updateMcpServer } = useMutation('PATCH', path, {
-    refresh: ['/mcp-servers']
+    refresh: ['/mcp-servers', '/mcp-event-subscriptions']
   })
 
   const invalidateCache = useInvalidateCache()
@@ -141,9 +126,18 @@ export const useMcpServerMutations = (id: string) => {
     await ipcApi.request('mcp.server.remove', { serverId: id })
     // The delete is committed once the IPC call returns — a failed cache
     // refresh must not surface as a delete failure.
-    await invalidateCache('/mcp-servers').catch((error) =>
-      loggerService.withContext('useMcpServer').warn('Failed to refresh MCP server cache after delete', error as Error)
-    )
+    await Promise.all([
+      invalidateCache('/mcp-servers').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP server cache after delete', error as Error)
+      ),
+      invalidateCache('/mcp-event-subscriptions').catch((error) =>
+        loggerService
+          .withContext('useMcpServer')
+          .warn('Failed to refresh MCP event subscription cache after delete', error as Error)
+      )
+    ])
   }, [id, invalidateCache])
 
   return { updateMcpServer, removeMcpServer }
