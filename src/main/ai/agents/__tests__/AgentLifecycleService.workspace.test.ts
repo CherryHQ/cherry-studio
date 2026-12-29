@@ -274,12 +274,25 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       agentTaskConversationService.linkTx(tx, task.id, reported)
     })
 
-    await lifecycle.deleteTaskWithSessions(task.id, { deleteConversations: asked })
+    const sessionUpdates: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((event) => sessionUpdates.push(event))
+    try {
+      await lifecycle.deleteTaskWithSessions(task.id, { deleteConversations: asked })
+    } finally {
+      sub.dispose()
+    }
 
     expect(jobScheduleService.getById(task.id)).toBeNull()
     const archived = agentSessionService.listByCursor({ inTrash: true }).items.map((s) => s.id)
     expect(archived.sort()).toEqual(asked ? [bound, reported].sort() : [])
     expect(agentSessionService.getById(unrelated).deletedAt).toBeUndefined()
+    // Retained linked conversations emit metadata-only updates so subscribers clear stale linkedSource.
+    if (asked) {
+      expect(sessionUpdates).toEqual([])
+    } else {
+      expect(sessionUpdates.map((e) => e.sessionId).sort()).toEqual([bound, reported].sort())
+      expect(sessionUpdates.every((e) => e.messagesChanged === false)).toBe(true)
+    }
   })
 
   describe('deleting a task with its related conversations', () => {

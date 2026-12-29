@@ -103,10 +103,33 @@ export type {
 } from './agent/controls'
 export { agentAvatarSchema, agentMethods } from './agent/methods'
 export type { AgentAvatar, AgentMethod, AgentMutation, AgentParams, AgentResult } from './agent/methods'
+export { sessionManagementMethods } from './agent/sessionManagement'
+export type { SessionManagementMethod } from './agent/sessionManagement'
+export {
+  followupMethods,
+  followupPersistenceSchema,
+  followupStateSchema,
+  followupSummarySchema,
+  followupAttachmentSchema,
+  followupItemSchema
+} from './agent/followups'
+export type {
+  FollowupMethod,
+  FollowupPersistence,
+  FollowupState,
+  AgentFollowupSummary,
+  AgentFollowupAttachment,
+  AgentFollowupItem
+} from './agent/followups'
 export {
   taskMethods,
   taskStatusSchema,
+  taskNameInputSchema,
+  taskPromptInputSchema,
   taskTriggerSchema,
+  taskTriggerInputSchema,
+  taskTimeoutMinutesInputSchema,
+  taskReuseInputSchema,
   taskSummarySchema,
   taskDetailSchema,
   taskRunSchema,
@@ -116,11 +139,21 @@ export type {
   TaskMethod,
   TaskStatus,
   TaskTrigger,
+  TaskTriggerInput,
+  TaskReuseInput,
   TaskSummary,
   TaskDetail,
   TaskRun,
   TaskResultLocation
 } from './agent/tasks'
+export {
+  attentionMethods,
+  attentionKindSchema,
+  catalogDomainSchema,
+  attentionSummarySchema,
+  attentionItemSchema
+} from './agent/attention'
+export type { AttentionMethod, AttentionKind, CatalogDomain, AttentionSummary, AttentionItem } from './agent/attention'
 export { agentEventSchema, agentEventBatchSchema, agentNotificationSchema, agentProjectionSchema } from './agent/events'
 export type { AgentEvent, AgentEventBatch, AgentProjection } from './agent/events'
 export {

@@ -1,15 +1,5 @@
-import { ChevronDown, Columns2, FileDiff, PanelLeft, RefreshCw, Rows2, WrapText } from 'lucide-react'
-import {
-  Fragment,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -22,8 +12,6 @@ import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,
   AgentSessionScope,
-  DiffFileContent,
-  DiffFileFullContents,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
@@ -32,7 +20,9 @@ import type {
 import {
   Button,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -41,13 +31,24 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type ResizablePanelHandle,
   ScrollArea,
   Tooltip
 } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { DiffFileCache } from '@renderer/services/agentDiff'
+import {
+  type CachedDiffSessionSnapshot,
+  clearCachedSession,
+  getCachedSessionFiles,
+  getRegistryDiffCache,
+  saveCachedSessionFiles
+} from '@renderer/services/agentDiff'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
@@ -55,10 +56,25 @@ import {
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { cn } from '@renderer/utils/style'
+import type { DiffScopePreference, DiffSessionReviewRecord } from '@shared/data/cache/cacheValueTypes'
 
+import { DiffFetchScheduler } from './diffFetchScheduler'
+import { applyDiffFileFilters } from './diffFileFilters'
 import { DiffFileSection } from './DiffFileSection'
 import { DiffFileTree } from './DiffFileTree'
+import { DiffPaneSettingsMenu, DiffPaneSettingsMenuItems, useDiffPaneSettings } from './DiffPaneSettingsMenu'
 import { type DiffReviewActions, type DiffReviewContextValue, DiffReviewProvider } from './DiffReviewContext'
+import {
+  clampDiffTreeWidth,
+  DIFF_TREE_MAX_WIDTH_PX,
+  DIFF_TREE_MIN_WIDTH_PX,
+  getSessionReviewRecord,
+  isFileReviewed,
+  makeDiffSessionStorageKey,
+  sanitizeScopePreference,
+  toggleFileReviewedInRecord,
+  updateSessionReviewRecord
+} from './diffReviewStorage'
 import { DiffSkeleton } from './DiffSkeleton'
 import type { DiffLineComment } from './StyledDiffView'
 import { usePluginDiffSources } from './usePluginDiffSources'
@@ -66,6 +82,7 @@ import { usePluginDiffSources } from './usePluginDiffSources'
 const logger = loggerService.withContext('DiffReviewPanel')
 
 const EMPTY_FILES: readonly DiffFileSummary[] = []
+const EMPTY_IGNORED_PATHS: ReadonlySet<string> = new Set()
 const SCOPE_GROUPS_ORDER: readonly DiffScopeGroup[] = ['workspace', 'session', 'history', 'external']
 const SCOPE_GROUP_LABEL_KEY: Record<
   DiffScopeGroup,
@@ -83,8 +100,10 @@ const SCOPE_INITIAL_SETTLE_GRACE_MS = 150
 const SCOPE_SOURCE_TIMEOUT_MS = 5000
 const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
-const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
+// Aligned with ArtifactPane's SPLIT_MIN_WIDTH_PX.
+const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 672
 const DIFF_COMPACT_HEADER_WIDTH_PX = 460
+const MAX_CONCURRENT_FILE_DIFF_FETCHES = 4
 const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
 // The built-in session aggregate stays a top-level entry instead of joining the turn submenu.
 const SESSION_ALL_SCOPE_ID = 'session:all'
@@ -103,6 +122,7 @@ export interface DiffReviewPanelProps {
   builtInSource: AgentDiffSourceContribution & { contextVersion?: (path: string) => object | undefined }
   targetRequest?: DiffReviewTargetRequest | null
   paneActions?: ReactNode
+  renderHeaderMenu?: (items: ReactNode) => ReactNode
   onLineComment?: (filePath: string, comment: DiffLineComment) => void
   onOpenFileInEditor?: (filePath: string) => void
   active: boolean
@@ -127,6 +147,10 @@ function makeScopeKey(sourceId: string, scopeId: string): string {
   return `${sourceId}\0${scopeId}`
 }
 
+function makeSourceInstanceKey(pluginId: string | undefined, sourceId: string, generation?: number): string {
+  return makeScopeKey(pluginId ?? '', sourceId) + (generation ? `/${generation}` : '')
+}
+
 function wrapPluginElement(pluginId: string | undefined, content: ReactNode): ReactNode {
   if (!content) return null
   if (!pluginId) return content
@@ -148,6 +172,94 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
 }
 
+function resolvePreferredScope(
+  flatScopes: readonly LoadedScopeEntry[],
+  sessionSelected: DiffSessionReviewRecord['selectedScope'] | undefined,
+  globalPref: DiffScopePreference | null
+): LoadedScopeEntry | null {
+  if (flatScopes.length === 0) return null
+  if (sessionSelected) {
+    const exactKey = makeScopeKey(sessionSelected.sourceId, sessionSelected.scopeId)
+    const exactMatch = flatScopes.find((item) => item.key === exactKey)
+    if (exactMatch) return exactMatch
+    const sameSourceAndKind = flatScopes.find(
+      (item) => item.source.id === sessionSelected.sourceId && item.descriptor.kind === sessionSelected.scopeKind
+    )
+    if (sameSourceAndKind) return sameSourceAndKind
+  }
+  if (globalPref) {
+    const prefMatch = flatScopes.find(
+      (item) =>
+        item.source.id === globalPref.sourceId &&
+        item.descriptor.kind === globalPref.scopeKind &&
+        item.descriptor.group !== 'history'
+    )
+    if (prefMatch) return prefMatch
+  }
+  return flatScopes.find((item) => item.descriptor.group !== 'history') ?? flatScopes[0] ?? null
+}
+
+function mergeScopedLists(
+  primary: readonly LoadedScopeEntry[],
+  history: readonly LoadedScopeEntry[]
+): LoadedScopeEntry[] {
+  if (history.length === 0) return [...primary]
+  const seen = new Set(primary.map((item) => item.key))
+  const merged = [...primary]
+  for (const item of history) {
+    if (!seen.has(item.key)) {
+      seen.add(item.key)
+      merged.push(item)
+    }
+  }
+  return merged
+}
+
+function DiffPaneSplit({
+  treeOnRight,
+  tree,
+  diff,
+  resizeLabel
+}: {
+  treeOnRight: boolean
+  tree: ReactNode
+  diff: ReactNode
+  resizeLabel: string
+}) {
+  const [rawSavedTreeWidth, setSavedTreeWidth] = usePersistCache('ui.agent.diff_pane.tree_width')
+  const savedTreeWidth = clampDiffTreeWidth(rawSavedTreeWidth)
+  // A Panel re-registers whenever defaultSize changes, so capture the initial width once per mount.
+  const [initialTreeWidth] = useState(savedTreeWidth)
+  const treePanelRef = useRef<ResizablePanelHandle | null>(null)
+  const treePanel = (
+    <ResizablePanel
+      id="diff-file-tree"
+      panelRef={treePanelRef}
+      defaultSize={`${initialTreeWidth}px`}
+      minSize={`${DIFF_TREE_MIN_WIDTH_PX}px`}
+      maxSize={`${DIFF_TREE_MAX_WIDTH_PX}px`}
+      groupResizeBehavior="preserve-pixel-size">
+      {tree}
+    </ResizablePanel>
+  )
+  const diffPanel = (
+    <ResizablePanel id="diff-viewer-column" className="relative flex min-w-0 flex-col">
+      {diff}
+    </ResizablePanel>
+  )
+  return (
+    <ResizablePanelGroup
+      onLayoutChanged={() => {
+        const width = treePanelRef.current?.getSize().inPixels
+        if (width && Math.abs(width - savedTreeWidth) >= 1) setSavedTreeWidth(clampDiffTreeWidth(width))
+      }}>
+      {treeOnRight ? diffPanel : treePanel}
+      <ResizableHandle aria-label={resizeLabel} />
+      {treeOnRight ? treePanel : diffPanel}
+    </ResizablePanelGroup>
+  )
+}
+
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {
   const { sessionId, workspaceId, workspacePath } = props.scope
   return <SessionDiffReviewPanel key={JSON.stringify([sessionId, workspaceId, workspacePath])} {...props} />
@@ -158,6 +270,7 @@ function SessionDiffReviewPanel({
   builtInSource,
   targetRequest,
   paneActions,
+  renderHeaderMenu,
   onLineComment,
   onOpenFileInEditor,
   active,
@@ -168,6 +281,28 @@ function SessionDiffReviewPanel({
   const pluginHostBridge = useOptionalPluginUiHostBridge()
   const pluginIds = useMemo(() => pluginSources.map((entry) => entry.pluginId), [pluginSources])
   const pluginI18nVersion = usePluginsI18nVersion(pluginIds)
+
+  const [settings, setSettings] = useDiffPaneSettings()
+  const [unpinnedTreeWorkspaces, setUnpinnedTreeWorkspaces] = usePersistCache(
+    'ui.agent.diff_pane.unpinned_tree_workspaces'
+  )
+  const [rawLastScopePref, setLastScopePref] = usePersistCache('ui.agent.diff_pane.last_scope_preference')
+  const [sessionReviewMap, setSessionReviewMap] = usePersistCache('ui.agent.diff_pane.session_review_state')
+
+  const sessionStorageKey = useMemo(
+    () => makeDiffSessionStorageKey({ sessionId: scope.sessionId, workspacePath: scope.workspacePath }),
+    [scope.sessionId, scope.workspacePath]
+  )
+  const sessionRecord = useMemo(
+    () => getSessionReviewRecord(sessionReviewMap, sessionStorageKey),
+    [sessionReviewMap, sessionStorageKey]
+  )
+  const lastScopePref = useMemo(() => sanitizeScopePreference(rawLastScopePref), [rawLastScopePref])
+
+  const sessionRecordRef = useRef(sessionRecord)
+  sessionRecordRef.current = sessionRecord
+  const lastScopePrefRef = useRef(lastScopePref)
+  lastScopePrefRef.current = lastScopePref
 
   const createSourceContext = useCallback(
     (
@@ -208,14 +343,15 @@ function SessionDiffReviewPanel({
     })
   }, [pluginSources, builtInSource, pluginHostBridge])
 
-  const [previews] = useState(() => new DiffFileCache<DiffFileContent>())
-  const [contexts] = useState(() => new DiffFileCache<DiffFileFullContents | null>())
+  const [registryCache] = useState(() => getRegistryDiffCache(registry))
+  const { previews, contexts } = registryCache
+  const sessionCachePrefix = `${sessionStorageKey ?? scope.workspacePath ?? scope.sessionId ?? '__default__'}\0`
+  const [fetchScheduler] = useState(() => new DiffFetchScheduler(MAX_CONCURRENT_FILE_DIFF_FETCHES))
   useEffect(
     () => () => {
-      previews.clear()
-      contexts.clear()
+      fetchScheduler.clear()
     },
-    [previews, contexts]
+    [fetchScheduler]
   )
   const [refreshSeq, setRefreshSeq] = useState(0)
   const [scopeLoads] = useState(() => {
@@ -225,36 +361,97 @@ function SessionDiffReviewPanel({
       { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
     >()
   })
+  const [historyLoads] = useState(() => {
+    return new Map<
+      string,
+      { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
+    >()
+  })
   useEffect(
     () => () => {
       for (const load of scopeLoads.values()) load.controller.abort()
       scopeLoads.clear()
+      for (const load of historyLoads.values()) load.controller.abort()
+      historyLoads.clear()
     },
-    [active, scopeLoads, createSourceContext, pluginI18nVersion]
+    [active, scopeLoads, historyLoads, createSourceContext, pluginI18nVersion]
   )
-  const [loadedScopes, setLoadedScopes] = useState<LoadedScopeEntry[]>([])
-  const [scopesLoaded, setScopesLoaded] = useState(false)
-  const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(null)
+
+  // Synchronously hydrate cached scopes and file lists so switching pages back to an open diff panel paints immediately.
+  const [initialHydration] = useState(() => {
+    const cached = sessionStorageKey ? registryCache.sessions.get(sessionStorageKey) : undefined
+    if (!cached) {
+      return {
+        primaryScopes: [] as LoadedScopeEntry[],
+        selectedScope: null as LoadedScopeEntry | null,
+        loadedFiles: null as { scopeKey: string; owner: LoadedScopeEntry; files: readonly DiffFileSummary[] } | null,
+        selectedFilePath: null as string | null
+      }
+    }
+    const sourceByKey = new Map(orderedSources.map((s) => [makeScopeKey(s.pluginId ?? '', s.contribution.id), s]))
+    const primary: LoadedScopeEntry[] = []
+    for (const record of cached.primaryScopes) {
+      const liveSource = sourceByKey.get(makeScopeKey(record.pluginId ?? '', record.sourceId))
+      if (!liveSource) continue
+      primary.push({
+        key: record.key,
+        pluginId: liveSource.pluginId,
+        generation: liveSource.generation,
+        source: liveSource.contribution,
+        descriptor: record.descriptor
+      })
+    }
+    const initialScope =
+      !targetRequest?.target && cached.selectedScopeKey
+        ? (primary.find((entry) => entry.key === cached.selectedScopeKey) ?? null)
+        : null
+    const cachedFilesEntry =
+      initialScope && sessionStorageKey
+        ? getCachedSessionFiles(registryCache, sessionStorageKey, initialScope.key)
+        : undefined
+    const cachedFiles = cachedFilesEntry?.files
+    const initialLoadedFiles =
+      initialScope && cachedFiles ? { scopeKey: initialScope.key, owner: initialScope, files: cachedFiles } : null
+    const initialSelectedFile =
+      initialScope && cachedFiles ? (cachedFilesEntry?.selectedFilePath ?? cachedFiles[0]?.path ?? null) : null
+    return {
+      primaryScopes: primary,
+      selectedScope: initialScope,
+      loadedFiles: initialLoadedFiles,
+      selectedFilePath: initialSelectedFile
+    }
+  })
+
+  const [primaryScopes, setPrimaryScopes] = useState<LoadedScopeEntry[]>(() => initialHydration.primaryScopes)
+  const [historyScopes, setHistoryScopes] = useState<LoadedScopeEntry[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const loadedScopes = useMemo(() => mergeScopedLists(primaryScopes, historyScopes), [primaryScopes, historyScopes])
+  const [scopesLoaded, setScopesLoaded] = useState(() => initialHydration.primaryScopes.length > 0)
+  const [selectedScope, setSelectedScope] = useState<LoadedScopeEntry | null>(() => initialHydration.selectedScope)
   const [loadedFiles, setLoadedFiles] = useState<{
     scopeKey: string
     owner: LoadedScopeEntry
     files: readonly DiffFileSummary[]
-  } | null>(null)
+  } | null>(() => initialHydration.loadedFiles)
+  const loadedFilesRef = useRef(loadedFiles)
+  loadedFilesRef.current = loadedFiles
   const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
-  const hasFiles = files.length > 0
+  const hasAnyFiles = files.length > 0
   const [filesLoading, setFilesLoading] = useState(false)
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
-  const [searchQuery, setSearchQuery] = useState('')
-  const [showTree, setShowTree] = useState(true)
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(() => initialHydration.selectedFilePath)
+  const [pinnedTarget, setPinnedTarget] = useState<{ scopeKey: string; path: string } | null>(null)
+  const [searchQuery, setSearchQuery] = useState(() => sessionRecord?.searchQuery ?? '')
+  const searchQueryRef = useRef(searchQuery)
+  searchQueryRef.current = searchQuery
   const [narrowTreeOpen, setNarrowTreeOpen] = useState(false)
   const [containerWidth, setContainerWidth] = useState(0)
-  const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
-  const [overflow, setOverflow] = useState<'scroll' | 'wrap'>('scroll')
+  const [ignoredPaths, setIgnoredPaths] = useState<ReadonlySet<string>>(EMPTY_IGNORED_PATHS)
   // Undefined while looking up a target, null after selection, or the missing scope ID for retry.
   const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null | undefined>(null)
   const [startedTargetSeq, setStartedTargetSeq] = useState(-1)
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const userInteractedRef = useRef(false)
   const lastConsumedTargetSeqRef = useRef(-1)
   const latestTargetSeqRef = useRef(-1)
   latestTargetSeqRef.current = targetRequest?.seq ?? -1
@@ -277,44 +474,103 @@ function SessionDiffReviewPanel({
   }, [])
 
   const isWide = containerWidth === 0 || containerWidth >= DIFF_SPLIT_TREE_MIN_WIDTH_PX
+  const hasMeasuredWide = containerWidth >= DIFF_SPLIT_TREE_MIN_WIDTH_PX
   const isCompactHeader = containerWidth > 0 && containerWidth < DIFF_COMPACT_HEADER_WIDTH_PX
-  const effectiveShowTree = isWide ? showTree : narrowTreeOpen
-  const effectiveDiffStyle = isCompactHeader ? 'unified' : diffStyle
+  const workspacePinKey = scope.workspacePath ?? '__default__'
+  const treePinned = !unpinnedTreeWorkspaces.includes(workspacePinKey)
+  const effectiveShowTree = isWide ? treePinned : narrowTreeOpen
+  const effectiveDiffStyle = isCompactHeader ? 'unified' : settings.diffStyle
+  const overflow = settings.wordWrap ? 'wrap' : 'scroll'
+  const treeOnRight = isWide && settings.treePosition === 'right'
+  const [rawSavedTreeWidth] = usePersistCache('ui.agent.diff_pane.tree_width')
+  const savedTreeWidth = clampDiffTreeWidth(rawSavedTreeWidth)
+
+  // Invalidate dehydrated placeholder heights when diff layout geometry changes.
+  const widthBucket = Math.round(containerWidth / 40)
+  const layoutVersionRef = useRef(0)
+  const prevLayoutKeyRef = useRef(`${effectiveDiffStyle}:${overflow}:${widthBucket}`)
+  const currentLayoutKey = `${effectiveDiffStyle}:${overflow}:${widthBucket}`
+  if (prevLayoutKeyRef.current !== currentLayoutKey) {
+    prevLayoutKeyRef.current = currentLayoutKey
+    layoutVersionRef.current += 1
+  }
+  const layoutVersion = layoutVersionRef.current
+
   const pendingFilePathRef = useRef<string | null>(null)
   const scopesSeqRef = useRef(0)
+  const historySeqRef = useRef(0)
   const filesSeqRef = useRef(0)
-  const lastScopesBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
+  const lastScopesBySourceKeyRef = useRef<Map<string, LoadedScopeEntry[]> | null>(null)
+  if (!lastScopesBySourceKeyRef.current) {
+    // Seed per-source cache from warm hydration so 150ms grace publishes preserve pending VCS scopes during SWR.
+    const seeded = new Map<string, LoadedScopeEntry[]>()
+    for (const entry of initialHydration.primaryScopes) {
+      const sourceKey = makeSourceInstanceKey(entry.pluginId, entry.source.id, entry.generation)
+      const list = seeded.get(sourceKey) ?? []
+      list.push(entry)
+      seeded.set(sourceKey, list)
+    }
+    lastScopesBySourceKeyRef.current = seeded
+  }
+  const lastHistoryBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
   const selectedFilePathRef = useRef<string | null>(null)
   selectedFilePathRef.current = selectedFilePath
   const sectionRefs = useRef(new Map<string, HTMLDivElement>())
   const pendingScrollPathRef = useRef<string | null>(null)
-  const scrollHostRef = useRef<HTMLDivElement | null>(null)
+  const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
   const registerSection = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) sectionRefs.current.set(path, element)
     else sectionRefs.current.delete(path)
   }, [])
 
+  const getOrCreateSessionSnapshot = useCallback((): CachedDiffSessionSnapshot | null => {
+    if (!sessionStorageKey) return null
+    let snapshot = registryCache.sessions.get(sessionStorageKey)
+    if (!snapshot) {
+      snapshot = {
+        primaryScopes: [],
+        selectedScopeKey: null
+      }
+      registryCache.sessions.set(sessionStorageKey, snapshot)
+    }
+    return snapshot
+  }, [registryCache, sessionStorageKey])
+
   const handleRefresh = useCallback(() => {
     for (const load of scopeLoads.values()) load.controller.abort()
     scopeLoads.clear()
-    previews.clear()
-    contexts.clear()
+    for (const load of historyLoads.values()) load.controller.abort()
+    historyLoads.clear()
+    lastHistoryBySourceKeyRef.current.clear()
+    setHistoryScopes([])
+    fetchScheduler.clear()
+    if (sessionStorageKey) clearCachedSession(registryCache, sessionStorageKey)
+    previews.clearPrefix(sessionCachePrefix)
+    contexts.clearPrefix(sessionCachePrefix)
     setRefreshSeq((prev) => prev + 1)
-  }, [scopeLoads, previews, contexts])
+  }, [
+    scopeLoads,
+    historyLoads,
+    fetchScheduler,
+    registryCache,
+    sessionStorageKey,
+    previews,
+    contexts,
+    sessionCachePrefix
+  ])
 
-  const ownerRef = useRef<LoadedScopeEntry | null>(null)
-  useLayoutEffect(() => {
-    ownerRef.current = loadedFiles?.owner ?? null
-  }, [loadedFiles])
+  const ownerRef = useRef<LoadedScopeEntry | null>(loadedFiles?.owner ?? null)
+  ownerRef.current = loadedFiles?.owner ?? null
 
   const peekDiff = useCallback<DiffReviewActions['peekDiff']>(
     (file, contextVersion, full) => {
       const owner = ownerRef.current
-      if (!owner || owner.pluginId || full) return undefined
-      // The summary object (plugin sources) or the timeline entry (built-in) is the cache version.
-      return previews.get(`${owner.key}\0${file.path}`, contextVersion ?? file)
+      if (!owner || full) return undefined
+      const version = file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)
+      if (!version) return undefined
+      return previews.get(`${sessionCachePrefix}${owner.key}\0${file.path}`, version)
     },
-    [previews]
+    [previews, sessionCachePrefix]
   )
 
   const loadDiff = useCallback<DiffReviewActions['loadDiff']>(
@@ -322,12 +578,17 @@ function SessionDiffReviewPanel({
       const owner = ownerRef.current
       if (!owner) throw new Error('Diff source is not ready')
       const read = (readSignal: AbortSignal) =>
-        owner.source.loadFileDiff(createSourceContext(owner, readSignal), owner.descriptor.id, file, { full })
-      return !owner.pluginId && !full
-        ? previews.load(`${owner.key}\0${file.path}`, contextVersion ?? file, read)
+        fetchScheduler.schedule(readSignal, () =>
+          owner.source.loadFileDiff(createSourceContext(owner, readSignal), owner.descriptor.id, file, {
+            full
+          })
+        )
+      const version = !full ? (file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)) : undefined
+      return version
+        ? previews.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
         : read(signal)
     },
-    [createSourceContext, previews]
+    [createSourceContext, fetchScheduler, previews, sessionCachePrefix]
   )
 
   const loadFullContents = useCallback<DiffReviewActions['loadFullContents']>(
@@ -337,9 +598,12 @@ function SessionDiffReviewPanel({
       if (!owner || !load) return Promise.resolve(null)
       const ctx = createSourceContext(owner, signal)
       const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, owner.descriptor.id, file)
-      return contextVersion ? contexts.load(`${owner.key}\0${file.path}`, contextVersion, read) : read(signal)
+      const version = file.contentDigest ?? contextVersion
+      return version
+        ? contexts.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
+        : read(signal)
     },
-    [createSourceContext, contexts]
+    [createSourceContext, contexts, sessionCachePrefix]
   )
 
   const readFullContents = useCallback<DiffReviewActions['readFullContents']>(
@@ -352,20 +616,117 @@ function SessionDiffReviewPanel({
     [createSourceContext]
   )
 
+  const handleToggleReviewed = useCallback<DiffReviewActions['toggleReviewed']>(
+    (file, reviewed) => {
+      const owner = ownerRef.current
+      if (!owner || !sessionStorageKey) return
+      const digest = file.contentDigest
+      if (!digest) return
+      if (reviewed) {
+        setPinnedTarget((prev) => (prev?.scopeKey === owner.key && prev.path === file.path ? null : prev))
+      }
+      setSessionReviewMap((prev) =>
+        updateSessionReviewRecord(prev, sessionStorageKey, (current) =>
+          toggleFileReviewedInRecord(current, owner.key, file.path, digest, reviewed)
+        )
+      )
+    },
+    [sessionStorageKey, setSessionReviewMap]
+  )
+
+  const persistSearchQuery = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery)
+      if (nextQuery.trim()) setPinnedTarget(null)
+      if (!sessionStorageKey) return
+      setSessionReviewMap((prev) =>
+        updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
+          ...(current ?? { updatedAt: Date.now() }),
+          searchQuery: nextQuery || undefined
+        }))
+      )
+    },
+    [sessionStorageKey, setSessionReviewMap]
+  )
+  const persistSearchQueryRef = useRef(persistSearchQuery)
+  persistSearchQueryRef.current = persistSearchQuery
+
+  const loadDeferredHistoryScopes = useCallback(async (): Promise<LoadedScopeEntry[]> => {
+    if (!active) return []
+    const historySources = orderedSources.filter((entry) => typeof entry.contribution.listHistoryScopes === 'function')
+    if (historySources.length === 0) return []
+    const seq = ++historySeqRef.current
+    setHistoryLoading(true)
+    try {
+      const results = await Promise.all(
+        historySources.map(async ({ pluginId, generation, contribution }) => {
+          const key = makeSourceInstanceKey(pluginId, contribution.id, generation)
+          let load = historyLoads.get(key)
+          if (load?.source !== contribution) {
+            load?.controller.abort()
+            const request = new AbortController()
+            const result = (async () => {
+              try {
+                const descriptors = await contribution.listHistoryScopes!(
+                  createSourceContext({ pluginId, generation }, request.signal)
+                )
+                return descriptors.map((descriptor) => ({
+                  key: makeScopeKey(contribution.id, descriptor.id),
+                  pluginId,
+                  generation,
+                  source: contribution,
+                  descriptor
+                }))
+              } catch (error) {
+                if (!request.signal.aborted) {
+                  logger.warn(`Diff source "${contribution.id}" listHistoryScopes failed`, {
+                    error: error instanceof Error ? error.message : String(error)
+                  })
+                }
+                return []
+              }
+            })()
+            load = { source: contribution, controller: request, result }
+            historyLoads.set(key, load)
+          }
+          const entries = await load.result
+          if (!load.controller.signal.aborted) {
+            lastHistoryBySourceKeyRef.current.set(key, entries)
+          }
+          return entries
+        })
+      )
+      const merged = results.flat()
+      if (seq === historySeqRef.current) {
+        setHistoryScopes(merged)
+      }
+      return merged
+    } finally {
+      if (seq === historySeqRef.current) setHistoryLoading(false)
+    }
+  }, [active, orderedSources, historyLoads, createSourceContext])
+
   const builtInSubscription = builtInSource.subscribe ? builtInSource : undefined
   // A new session projection must not tear down unrelated plugin subscriptions.
   useEffect(() => {
     if (!active) return
     const unsubscribers: Array<() => void> = []
-    const entries: DiffSourceEntry[] = [...pluginSources]
+    const entries: DiffSourceEntry[] = pluginSources.map((entry) => ({
+      pluginId: entry.pluginId,
+      generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+      contribution: entry.contribution
+    }))
     if (builtInSubscription) entries.push({ contribution: builtInSubscription })
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
         const unsub = entry.contribution.subscribe(scope, () => {
-          const key = makeScopeKey(entry.pluginId ?? '', entry.contribution.id)
+          const key = makeSourceInstanceKey(entry.pluginId, entry.contribution.id, entry.generation)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)
+          historyLoads.get(key)?.controller.abort()
+          historyLoads.delete(key)
+          lastHistoryBySourceKeyRef.current.delete(key)
           setRefreshSeq((prev) => prev + 1)
         })
         if (typeof unsub === 'function') unsubscribers.push(unsub)
@@ -386,9 +747,9 @@ function SessionDiffReviewPanel({
         }
       }
     }
-  }, [active, pluginSources, builtInSubscription, scope, scopeLoads])
+  }, [active, pluginSources, pluginHostBridge, builtInSubscription, scope, scopeLoads, historyLoads])
 
-  // Load scopes across built-in and plugin diff sources.
+  // Load primary scopes across built-in and plugin diff sources with deterministic precedence.
   useEffect(() => {
     if (!active) return
     const seq = ++scopesSeqRef.current
@@ -402,12 +763,12 @@ function SessionDiffReviewPanel({
     } else {
       setUnmatchedTargetScopeId(null)
     }
-    const cache = lastScopesBySourceKeyRef.current
+    const cache = lastScopesBySourceKeyRef.current!
     const sources = orderedSources.map(({ pluginId, contribution, generation }) => ({
       pluginId,
       generation,
       contribution,
-      key: makeScopeKey(pluginId ?? '', contribution.id) + (generation ? '/' + generation : '')
+      key: makeSourceInstanceKey(pluginId, contribution.id, generation)
     }))
     const pending = new Set(sources.map((source) => source.key))
     for (const [key, load] of scopeLoads) {
@@ -427,9 +788,10 @@ function SessionDiffReviewPanel({
 
     let graceElapsed = removedSource
     let timedOut = false
+    let historyFallbackStarted = false
     const stale = () => controller.signal.aborted || seq !== scopesSeqRef.current
 
-    function publish() {
+    function publish(extraHistory: readonly LoadedScopeEntry[] = []) {
       if (stale()) return
       const complete = pending.size === 0
       if (complete) {
@@ -437,33 +799,47 @@ function SessionDiffReviewPanel({
         clearTimeout(timeoutTimer)
       }
       const request = targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
-      const target = request?.target
-      const flatScopes = sources.flatMap(({ key }) => cache.get(key) ?? [])
+      const reqTarget = request?.target
+      const flatPrimary = sources.flatMap(({ key }) => cache.get(key) ?? [])
+      const cachedHistory = sources.flatMap(({ key }) => lastHistoryBySourceKeyRef.current.get(key) ?? [])
+      const allAvailable = mergeScopedLists(flatPrimary, extraHistory.length ? extraHistory : cachedHistory)
       let matched: LoadedScopeEntry | undefined
-      if (target?.kind === 'tool-call') {
-        const id = TOOL_CALL_SCOPE_PREFIX + target.toolCallId
+      if (reqTarget?.kind === 'tool-call') {
+        const id = TOOL_CALL_SCOPE_PREFIX + reqTarget.toolCallId
         matched = {
           key: makeScopeKey(builtInSource.id, id),
           source: builtInSource,
           descriptor: { id, kind: 'tool-call', group: 'session', label: toolCallScopeLabelRef.current }
         }
-      } else if (target) {
+      } else if (reqTarget) {
         // Cached scopes keep an existing selection visible, but cannot confirm a new target.
-        matched = flatScopes.find((item) => {
-          if (pending.has(makeScopeKey(item.pluginId ?? '', item.source.id))) return false
-          return target.kind === 'turn'
-            ? item.source === builtInSource && item.descriptor.id === TURN_SCOPE_PREFIX + target.turnId
-            : item.descriptor.id === target.scopeId
+        matched = allAvailable.find((item) => {
+          if (pending.has(makeSourceInstanceKey(item.pluginId, item.source.id, item.generation))) return false
+          return reqTarget.kind === 'turn'
+            ? item.source === builtInSource && item.descriptor.id === TURN_SCOPE_PREFIX + reqTarget.turnId
+            : item.descriptor.id === reqTarget.scopeId
         })
       }
 
       if (!complete && !graceElapsed && !matched) return
-      setLoadedScopes(flatScopes)
-      setScopesLoaded(complete || timedOut || flatScopes.length > 0)
+      setPrimaryScopes(flatPrimary)
+      setScopesLoaded(complete || timedOut || flatPrimary.length > 0)
+      if (complete) {
+        const snapshot = getOrCreateSessionSnapshot()
+        if (snapshot) {
+          snapshot.primaryScopes = flatPrimary.map((entry) => ({
+            key: entry.key,
+            pluginId: entry.pluginId,
+            sourceId: entry.source.id,
+            descriptor: entry.descriptor
+          }))
+        }
+      }
       if (request && matched) {
+        userInteractedRef.current = true
         lastConsumedTargetSeqRef.current = request.seq
         setUnmatchedTargetScopeId(null)
-        pendingFilePathRef.current = target?.filePath ?? null
+        pendingFilePathRef.current = reqTarget?.filePath ?? null
         setSelectedFilePath(null)
         setFilesLoading(true)
         setSelectedScope(matched)
@@ -471,30 +847,56 @@ function SessionDiffReviewPanel({
       }
       if (request) {
         pendingFilePathRef.current = null
-        if (target) {
-          // The soft timeout only ends the default wait. A pending source can still satisfy a direct request.
-          const targetPending = target.kind === 'turn' ? pending.has(builtInSourceKey) : !complete
+        if (reqTarget) {
+          const targetPending = reqTarget.kind === 'turn' ? pending.has(builtInSourceKey) : !complete
           if (targetPending) return
-          setUnmatchedTargetScopeId(target.kind === 'scope' ? target.scopeId : null)
+          if (
+            reqTarget.kind === 'scope' &&
+            !historyFallbackStarted &&
+            sources.some(({ contribution }) => typeof contribution.listHistoryScopes === 'function')
+          ) {
+            historyFallbackStarted = true
+            void loadDeferredHistoryScopes().then((loadedHistory) => {
+              if (!stale()) publish(loadedHistory)
+            })
+            return
+          }
+          setUnmatchedTargetScopeId(reqTarget.kind === 'scope' ? reqTarget.scopeId : null)
         } else {
           lastConsumedTargetSeqRef.current = request.seq
         }
+      }
+
+      const remembered = sessionRecordRef.current?.selectedScope
+      // If the session remembered a deferred history scope, hydrate history once automatically.
+      if (
+        complete &&
+        !userInteractedRef.current &&
+        remembered &&
+        !allAvailable.some((item) => item.key === makeScopeKey(remembered.sourceId, remembered.scopeId)) &&
+        !historyFallbackStarted &&
+        sources.some(({ contribution }) => typeof contribution.listHistoryScopes === 'function')
+      ) {
+        historyFallbackStarted = true
+        void loadDeferredHistoryScopes().then((loadedHistory) => {
+          if (!stale()) publish(loadedHistory)
+        })
       }
 
       setSelectedScope((current) => {
         if (current?.descriptor.kind === 'tool-call' && current.source.id === builtInSource.id) {
           return current.source === builtInSource ? current : { ...current, source: builtInSource }
         }
-        return (
-          flatScopes.find((item) => item.key === current?.key) ??
-          flatScopes.find((item) => item.descriptor.group !== 'history') ??
-          flatScopes[0] ??
-          null
-        )
+        // Once the user explicitly chose a scope, keep it as long as it remains available.
+        if (userInteractedRef.current && current) {
+          const preserved = allAvailable.find((item) => item.key === current.key)
+          if (preserved) return preserved
+        }
+        // Before user interaction, always resolve deterministically so fast low-priority sources never lock out VCS.
+        return resolvePreferredScope(allAvailable, remembered, lastScopePrefRef.current)
       })
     }
 
-    // Let fast sources choose the default in registry order without loading two diffs.
     const graceTimer = setTimeout(() => {
       if (stale()) return
       graceElapsed = true
@@ -561,7 +963,9 @@ function SessionDiffReviewPanel({
     pluginI18nVersion,
     refreshSeq,
     targetRequest,
-    builtInSource
+    builtInSource,
+    loadDeferredHistoryScopes,
+    getOrCreateSessionSnapshot
   ])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
@@ -585,8 +989,13 @@ function SessionDiffReviewPanel({
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
     const ctx = createSourceContext(selectedScope, controller.signal)
+    const snapshot = getOrCreateSessionSnapshot()
+    if (snapshot) snapshot.selectedScopeKey = selectedScope.key
 
-    setFilesLoading(true)
+    // Keep cached files visible during background SWR revalidation instead of flashing a skeleton.
+    if (loadedFilesRef.current?.scopeKey !== selectedScope.key) {
+      setFilesLoading(true)
+    }
     void (async () => {
       try {
         const nextFiles = await selectedScope.source.listFiles(ctx, selectedScope.descriptor.id)
@@ -598,8 +1007,22 @@ function SessionDiffReviewPanel({
         pendingFilePathRef.current = null
         const targetCandidate = pendingTargetPath ?? selectedFilePathRef.current ?? undefined
         const resolved = findMatchingFile(nextFiles, targetCandidate)
-        if (pendingTargetPath && resolved) pendingScrollPathRef.current = resolved.path
+        if (pendingTargetPath && resolved) {
+          pendingScrollPathRef.current = resolved.path
+          setPinnedTarget({ scopeKey: selectedScope.key, path: resolved.path })
+          const activeQuery = searchQueryRef.current.trim().toLowerCase()
+          if (
+            activeQuery &&
+            !resolved.path.toLowerCase().includes(activeQuery) &&
+            !(resolved.previousPath?.toLowerCase().includes(activeQuery) ?? false)
+          ) {
+            persistSearchQueryRef.current('')
+          }
+        }
         setSelectedFilePath(resolved?.path ?? null)
+        if (sessionStorageKey) {
+          saveCachedSessionFiles(registryCache, sessionStorageKey, selectedScope.key, nextFiles, resolved?.path ?? null)
+        }
       } catch (error) {
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
         logger.warn(`Diff source "${selectedScope.source.id}" listFiles failed`, {
@@ -614,60 +1037,167 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext])
+  }, [
+    active,
+    awaitingTarget,
+    selectedScope,
+    createSourceContext,
+    refreshSeq,
+    getOrCreateSessionSnapshot,
+    registryCache,
+    sessionStorageKey
+  ])
+
+  // Classify workspace-ignored files for built-in session/turn scopes when `hideIgnored` is enabled.
+  const isBuiltInScope = Boolean(selectedScope && !selectedScope.pluginId)
+  const ignoreClassifiers = useMemo<DiffSourceEntry[]>(() => {
+    const pluginClassifiers = orderedSources.filter(
+      (entry) => Boolean(entry.pluginId) && typeof entry.contribution.classifyIgnoredPaths === 'function'
+    )
+    if (pluginClassifiers.length > 0) return pluginClassifiers
+    return typeof builtInSource.classifyIgnoredPaths === 'function' ? [{ contribution: builtInSource }] : []
+  }, [orderedSources, builtInSource])
+  const canHideIgnored = isBuiltInScope && ignoreClassifiers.length > 0
+
+  useEffect(() => {
+    if (!active || !canHideIgnored || !settings.hideIgnored || files.length === 0) {
+      setIgnoredPaths(EMPTY_IGNORED_PATHS)
+      return
+    }
+    const controller = new AbortController()
+    const filePaths = files.map((file) => file.path)
+    void (async () => {
+      const merged = new Set<string>()
+      await Promise.all(
+        ignoreClassifiers.map(async (entry) => {
+          try {
+            const ignored = await entry.contribution.classifyIgnoredPaths!(
+              createSourceContext(entry, controller.signal),
+              filePaths
+            )
+            for (const p of ignored) merged.add(p)
+          } catch {
+            /* ignore classifier failures; non-Git workspaces stay unaffected */
+          }
+        })
+      )
+      if (!controller.signal.aborted) {
+        setIgnoredPaths(merged.size > 0 ? merged : EMPTY_IGNORED_PATHS)
+      }
+    })()
+    return () => controller.abort()
+  }, [active, canHideIgnored, settings.hideIgnored, files, ignoreClassifiers, createSourceContext])
+
+  const reviewedFilesForScope = selectedScope ? sessionRecord?.reviewedByScope?.[selectedScope.key] : undefined
+
+  const reviewedPaths = useMemo(() => {
+    if (!reviewedFilesForScope || files.length === 0) return new Set<string>()
+    const set = new Set<string>()
+    for (const file of files) {
+      if (isFileReviewed(reviewedFilesForScope, file.path, file.contentDigest)) {
+        set.add(file.path)
+      }
+    }
+    return set
+  }, [reviewedFilesForScope, files])
+
+  const pinnedPaths = useMemo(
+    () => (pinnedTarget && pinnedTarget.scopeKey === selectedScope?.key ? new Set([pinnedTarget.path]) : undefined),
+    [pinnedTarget, selectedScope?.key]
+  )
+
+  const filterResult = useMemo(
+    () =>
+      applyDiffFileFilters(files, {
+        query: searchQuery,
+        hideTests: settings.hideTests,
+        hideIgnored: canHideIgnored && settings.hideIgnored,
+        hideGenerated: settings.hideGenerated,
+        hideReviewed: settings.hideReviewed,
+        ignoredPaths: canHideIgnored ? ignoredPaths : undefined,
+        reviewedFiles: reviewedFilesForScope,
+        pinnedPaths
+      }),
+    [
+      files,
+      searchQuery,
+      settings.hideTests,
+      settings.hideIgnored,
+      settings.hideGenerated,
+      settings.hideReviewed,
+      canHideIgnored,
+      ignoredPaths,
+      reviewedFilesForScope,
+      pinnedPaths
+    ]
+  )
+  const visibleFiles = filterResult.visibleFiles
+  const hasVisibleFiles = visibleFiles.length > 0
 
   const selectedFile = useMemo(
-    () => (awaitingTarget ? null : (files.find((file) => file.path === selectedFilePath) ?? null)),
-    [awaitingTarget, files, selectedFilePath]
+    () => (awaitingTarget ? null : (visibleFiles.find((file) => file.path === selectedFilePath) ?? null)),
+    [awaitingTarget, visibleFiles, selectedFilePath]
   )
 
   // Scroll to the file picked from the tree or a direct target request once its section exists.
   useEffect(() => {
     const path = pendingScrollPathRef.current
-    if (!path || !files.some((file) => file.path === path)) return
+    if (!path || !visibleFiles.some((file) => file.path === path)) return
     pendingScrollPathRef.current = null
     sectionRefs.current.get(path)?.scrollIntoView?.({ block: 'start' })
-  }, [files, selectedFilePath, narrowTreeOpen])
+  }, [visibleFiles, selectedFilePath, narrowTreeOpen])
 
-  // Keep the tree highlight in sync with the file the reader scrolled to.
-  const syncSelectionToScroll = useEffectEvent(() => {
-    if (awaitingTarget) return
-    const viewport = scrollHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+  // Keep the tree highlight in sync with the topmost visible section via IntersectionObserver,
+  // plus a single O(1) scroll-bottom check for short trailing sections.
+  useEffect(() => {
+    if (!hasVisibleFiles || awaitingTarget || !scrollHost) return
+    const viewport = scrollHost.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
     if (!viewport) return
-    const atEnd = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1
-    let nextPath: string | null = null
-    if (atEnd) {
-      nextPath = files[files.length - 1]?.path ?? null
-    } else {
-      const threshold = viewport.getBoundingClientRect().top + 72
-      for (const file of files) {
+
+    let observer: IntersectionObserver | undefined
+    if (typeof IntersectionObserver !== 'undefined') {
+      const intersecting = new Set<string>()
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const filePath = (entry.target as HTMLElement).dataset.file
+            if (!filePath) continue
+            if (entry.isIntersecting) intersecting.add(filePath)
+            else intersecting.delete(filePath)
+          }
+          for (const file of visibleFiles) {
+            if (intersecting.has(file.path)) {
+              setSelectedFilePath((prev) => (prev === file.path ? prev : file.path))
+              break
+            }
+          }
+        },
+        { root: viewport, rootMargin: '-40px 0px -70% 0px', threshold: 0 }
+      )
+      for (const file of visibleFiles) {
         const element = sectionRefs.current.get(file.path)
-        if (!element) continue
-        if (element.getBoundingClientRect().top > threshold) break
-        nextPath = file.path
+        if (element) observer.observe(element)
       }
     }
-    if (!nextPath) return
-    setSelectedFilePath((prev) => (prev === nextPath ? prev : nextPath))
-  })
-  useEffect(() => {
-    if (!hasFiles) return
-    const viewport = scrollHostRef.current?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
-    if (!viewport) return
+
     let frame = 0
     const onScroll = () => {
       if (frame) return
       frame = requestAnimationFrame(() => {
         frame = 0
-        syncSelectionToScroll()
+        if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1) {
+          const lastPath = visibleFiles[visibleFiles.length - 1]?.path ?? null
+          if (lastPath) setSelectedFilePath((prev) => (prev === lastPath ? prev : lastPath))
+        }
       })
     }
     viewport.addEventListener('scroll', onScroll, { passive: true })
     return () => {
+      observer?.disconnect()
       viewport.removeEventListener('scroll', onScroll)
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [hasFiles, isWide, narrowTreeOpen, awaitingTarget])
+  }, [hasVisibleFiles, visibleFiles, scrollHost, awaitingTarget])
 
   const consumePendingTargetRequest = useCallback(() => {
     if (latestTargetSeqRef.current >= 0) {
@@ -681,23 +1211,47 @@ function SessionDiffReviewPanel({
     (scopeKey: string) => {
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
+      userInteractedRef.current = true
       consumePendingTargetRequest()
+      setPinnedTarget(null)
       setSelectedScope(targetScope)
+      if (sessionStorageKey) {
+        setSessionReviewMap((prev) =>
+          updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
+            ...(current ?? { updatedAt: Date.now() }),
+            selectedScope: {
+              sourceId: targetScope.source.id,
+              scopeId: targetScope.descriptor.id,
+              scopeKind: targetScope.descriptor.kind
+            }
+          }))
+        )
+      }
+      if (targetScope.descriptor.group !== 'history') {
+        setLastScopePref({
+          sourceId: targetScope.source.id,
+          scopeKind: targetScope.descriptor.kind
+        })
+      }
     },
-    [consumePendingTargetRequest, loadedScopes]
+    [consumePendingTargetRequest, loadedScopes, sessionStorageKey, setSessionReviewMap, setLastScopePref]
   )
 
   const handleToggleTree = useCallback(() => {
     if (isWide) {
-      setShowTree((prev) => !prev)
+      setUnpinnedTreeWorkspaces((prev) =>
+        prev.includes(workspacePinKey) ? prev.filter((item) => item !== workspacePinKey) : [...prev, workspacePinKey]
+      )
     } else {
       setNarrowTreeOpen((prev) => !prev)
     }
-  }, [isWide])
+  }, [isWide, setUnpinnedTreeWorkspaces, workspacePinKey])
 
   const handleSelectFile = useCallback(
     (file: DiffFileSummary) => {
+      userInteractedRef.current = true
       consumePendingTargetRequest()
+      setPinnedTarget(null)
       selectedFilePathRef.current = file.path
       pendingScrollPathRef.current = file.path
       setSelectedFilePath(file.path)
@@ -705,6 +1259,17 @@ function SessionDiffReviewPanel({
     },
     [consumePendingTargetRequest, isWide]
   )
+
+  const handleResetFilters = useCallback(() => {
+    setPinnedTarget(null)
+    persistSearchQuery('')
+    void setSettings({
+      hideTests: false,
+      hideIgnored: false,
+      hideGenerated: false,
+      hideReviewed: false
+    })
+  }, [persistSearchQuery, setSettings])
 
   const scopeMenu = useMemo(() => {
     const groups = new Map<DiffScopeGroup, LoadedScopeEntry[]>()
@@ -725,11 +1290,21 @@ function SessionDiffReviewPanel({
       list.push(entry)
       groups.set(groupName, list)
     }
+    const hasDeferredHistorySources = orderedSources.some(
+      (entry) => typeof entry.contribution.listHistoryScopes === 'function'
+    )
     const sections: Array<{ group: DiffScopeGroup; entries: LoadedScopeEntry[] }> = []
     for (const groupName of SCOPE_GROUPS_ORDER) {
       const entries = groups.get(groupName) ?? []
       if (groupName === 'history') {
-        if (entries.length || turnEntries.length || commitEntries.length) sections.push({ group: groupName, entries })
+        if (
+          entries.length ||
+          turnEntries.length ||
+          commitEntries.length ||
+          (historyLoading && hasDeferredHistorySources)
+        ) {
+          sections.push({ group: groupName, entries })
+        }
       } else if (entries.length) {
         sections.push({ group: groupName, entries })
       }
@@ -741,7 +1316,7 @@ function SessionDiffReviewPanel({
       // Sources list turn scopes newest-first, so the first turn is the latest shortcut.
       latestTurn: turnEntries[0] ?? null
     }
-  }, [loadedScopes])
+  }, [loadedScopes, orderedSources, historyLoading])
 
   const renderScopeRadioItem = (entry: LoadedScopeEntry) => (
     <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
@@ -751,6 +1326,21 @@ function SessionDiffReviewPanel({
       ) : null}
     </DropdownMenuRadioItem>
   )
+
+  const ScopeAdornmentComponent = selectedScope?.source.scopeAdornment
+  const scopeAdornmentNode =
+    ScopeAdornmentComponent && selectedScope
+      ? wrapPluginElement(
+          selectedScope.pluginId,
+          <ScopeAdornmentComponent
+            scope={scope}
+            scopeDescriptor={selectedScope.descriptor}
+            files={files}
+            selectedFile={selectedFile}
+            refresh={handleRefresh}
+          />
+        )
+      : null
 
   const HeaderActionsComponent = selectedScope?.source.headerActions
   const headerActionsNode =
@@ -791,13 +1381,16 @@ function SessionDiffReviewPanel({
         supportsFullContents,
         diffStyle: effectiveDiffStyle,
         overflow,
-        refreshSeq
+        autoCollapseReviewed: settings.autoCollapseReviewed,
+        refreshSeq,
+        layoutVersion
       },
       actions: {
         peekDiff,
         loadDiff,
         loadFullContents,
         readFullContents,
+        toggleReviewed: handleToggleReviewed,
         refresh: handleRefresh,
         comment: onLineComment,
         openFileInEditor: onOpenFileInEditor
@@ -812,11 +1405,14 @@ function SessionDiffReviewPanel({
       supportsFullContents,
       effectiveDiffStyle,
       overflow,
+      settings.autoCollapseReviewed,
       refreshSeq,
+      layoutVersion,
       peekDiff,
       loadDiff,
       loadFullContents,
       readFullContents,
+      handleToggleReviewed,
       handleRefresh,
       onLineComment,
       onOpenFileInEditor,
@@ -829,15 +1425,22 @@ function SessionDiffReviewPanel({
   const loadingState = <DiffSkeleton split={effectiveDiffStyle === 'split'} path={loadingFilePath} />
   const treeContent = (
     <DiffFileTree
-      files={files}
+      files={visibleFiles}
+      preFiltered
+      reviewedPaths={reviewedPaths}
       selectedFilePath={selectedFilePath}
       onSelectFile={handleSelectFile}
       searchQuery={searchQuery}
-      onSearchQueryChange={setSearchQuery}
+      onSearchQueryChange={persistSearchQuery}
       renderFileActions={renderTreeFileActions}
-      emptyMessage={selectedScope?.descriptor.emptyMessage}
+      emptyMessage={
+        hasAnyFiles && !hasVisibleFiles
+          ? t('agent.diff.filters.all_hidden_description', { count: files.length })
+          : selectedScope?.descriptor.emptyMessage
+      }
     />
   )
+
   const diffViewerColumn = (
     <div
       className={
@@ -845,13 +1448,26 @@ function SessionDiffReviewPanel({
           ? 'flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
           : 'flex w-full min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well-solid text-card-foreground'
       }>
-      <div ref={scrollHostRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref={setScrollHost} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1">
           {awaitingTarget || !loadedFiles || (filesLoading && !selectedFilePath) ? (
             <div className="p-2">{loadingState}</div>
+          ) : hasAnyFiles && !hasVisibleFiles ? (
+            <div
+              data-testid="diff-filtered-empty-state"
+              className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
+              <EmptyState
+                icon={ListFilter}
+                title={t('agent.diff.filters.all_hidden_title')}
+                description={t('agent.diff.filters.all_hidden_description', { count: files.length })}
+              />
+              <Button type="button" variant="outline" size="sm" onClick={handleResetFilters}>
+                {t('agent.diff.filters.reset')}
+              </Button>
+            </div>
           ) : (
             <DiffReviewProvider value={reviewContext}>
-              {files.map((file) => (
+              {visibleFiles.map((file) => (
                 <DiffFileSection
                   key={`${selectedScope?.key ?? ''}\0${file.path}`}
                   ownerKey={loadedFiles.owner.key}
@@ -859,6 +1475,8 @@ function SessionDiffReviewPanel({
                   file={file}
                   contextVersion={loadedFiles.owner.pluginId ? undefined : builtInSource.contextVersion?.(file.path)}
                   selected={file.path === selectedFilePath}
+                  reviewed={reviewedPaths.has(file.path)}
+                  canReview={Boolean(sessionStorageKey && file.contentDigest)}
                 />
               ))}
             </DiffReviewProvider>
@@ -868,33 +1486,123 @@ function SessionDiffReviewPanel({
     </div>
   )
 
+  const treeToggleButton = hasAnyFiles ? (
+    <Tooltip content={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')} delay={600}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid="diff-tree-toggle"
+        className={cn(
+          TOOLBAR_BUTTON_CLASS,
+          'shrink-0',
+          effectiveShowTree && 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+        )}
+        aria-label={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
+        aria-pressed={effectiveShowTree}
+        onClick={handleToggleTree}>
+        <List size={16} />
+      </Button>
+    </Tooltip>
+  ) : null
+
+  const activeFilterBadgeCount =
+    (settings.hideTests ? 1 : 0) +
+    (canHideIgnored && settings.hideIgnored ? 1 : 0) +
+    (settings.hideGenerated ? 1 : 0) +
+    (settings.hideReviewed ? 1 : 0)
+
+  const filterMenuButton = (
+    <DropdownMenu>
+      <Tooltip content={t('agent.diff.filters.title')} delay={600}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant={activeFilterBadgeCount > 0 ? 'secondary' : 'ghost'}
+            size="icon-sm"
+            data-testid="diff-filter-menu-trigger"
+            className={cn('relative shrink-0', activeFilterBadgeCount === 0 && TOOLBAR_BUTTON_CLASS)}
+            aria-label={t('agent.diff.filters.title')}>
+            <ListFilter size={16} />
+            {activeFilterBadgeCount > 0 ? (
+              <span
+                data-testid="diff-filter-active-count"
+                className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 font-code text-[9px] text-primary-foreground">
+                {activeFilterBadgeCount}
+              </span>
+            ) : null}
+          </Button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+          {t('agent.diff.filters.title')}
+        </DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={settings.hideTests}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideTests: checked === true })
+          }}
+          onSelect={(event) => event.preventDefault()}>
+          {t('agent.diff.filters.hide_tests')}
+        </DropdownMenuCheckboxItem>
+        {canHideIgnored ? (
+          <DropdownMenuCheckboxItem
+            checked={settings.hideIgnored}
+            onCheckedChange={(checked) => {
+              setPinnedTarget(null)
+              void setSettings({ hideIgnored: checked === true })
+            }}
+            onSelect={(event) => event.preventDefault()}>
+            {t('agent.diff.filters.hide_ignored')}
+          </DropdownMenuCheckboxItem>
+        ) : null}
+        <DropdownMenuCheckboxItem
+          checked={settings.hideGenerated}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideGenerated: checked === true })
+          }}
+          onSelect={(event) => event.preventDefault()}>
+          {t('agent.diff.filters.hide_generated')}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem
+          checked={settings.hideReviewed}
+          onCheckedChange={(checked) => {
+            setPinnedTarget(null)
+            void setSettings({ hideReviewed: checked === true })
+          }}
+          onSelect={(event) => event.preventDefault()}>
+          {t('agent.diff.filters.hide_reviewed')}
+        </DropdownMenuCheckboxItem>
+        {filterResult.hasActiveFilters ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem inset onSelect={handleResetFilters}>
+              {t('agent.diff.filters.reset')}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+
+  const reviewedCount = reviewedPaths.size
+  const hasHistorySources = orderedSources.some((entry) => typeof entry.contribution.listHistoryScopes === 'function')
+
   return (
     <div ref={rootRef} className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
+      {renderHeaderMenu?.(<DiffPaneSettingsMenuItems compactHeader={isCompactHeader} />)}
       <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border py-1 pr-2 pl-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-          {hasFiles ? (
-            <Tooltip
-              content={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
-              delay={600}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className={cn(
-                  TOOLBAR_BUTTON_CLASS,
-                  'shrink-0',
-                  effectiveShowTree && 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
-                )}
-                aria-label={effectiveShowTree ? t('agent.diff.hide_file_tree') : t('agent.diff.show_file_tree')}
-                aria-pressed={effectiveShowTree}
-                onClick={handleToggleTree}>
-                <PanelLeft size={16} />
-              </Button>
-            </Tooltip>
-          ) : null}
+          {treeOnRight ? null : treeToggleButton}
 
-          {selectedScope || loadedScopes.length > 0 ? (
-            <DropdownMenu>
+          {selectedScope || loadedScopes.length > 0 || (scopesLoaded && hasHistorySources) ? (
+            <DropdownMenu
+              onOpenChange={(open) => {
+                if (open) void loadDeferredHistoryScopes()
+              }}>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
@@ -903,7 +1611,9 @@ function SessionDiffReviewPanel({
                   data-testid="diff-scope-picker"
                   className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
                   <span className="min-w-0 truncate">
-                    {selectedScope?.descriptor.label ?? t('agent.right_pane.tabs.changes')}
+                    {selectedScope?.descriptor.triggerLabel ??
+                      selectedScope?.descriptor.label ??
+                      t('agent.right_pane.tabs.changes')}
                   </span>
                   {!isCompactHeader && selectedScope?.descriptor.badge ? (
                     <span className="shrink-0 font-code text-[11px] text-muted-foreground">
@@ -914,6 +1624,9 @@ function SessionDiffReviewPanel({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                {scopeMenu.sections.length === 0 && !historyLoading ? (
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('agent.diff.empty.title')}</div>
+                ) : null}
                 {scopeMenu.sections.map((section, sectionIndex) => (
                   <Fragment key={section.group}>
                     {sectionIndex > 0 && <DropdownMenuSeparator />}
@@ -971,6 +1684,12 @@ function SessionDiffReviewPanel({
                             </DropdownMenuSubContent>
                           </DropdownMenuSub>
                         ) : null}
+                        {historyLoading &&
+                        section.entries.length === 0 &&
+                        scopeMenu.turnEntries.length === 0 &&
+                        scopeMenu.commitEntries.length === 0 ? (
+                          <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('common.loading')}</div>
+                        ) : null}
                       </>
                     ) : (
                       <DropdownMenuRadioGroup value={selectedScope?.key ?? ''} onValueChange={handleSelectScopeKey}>
@@ -984,42 +1703,21 @@ function SessionDiffReviewPanel({
           ) : (
             <span className="truncate px-1 text-sm text-foreground">{t('agent.right_pane.tabs.changes')}</span>
           )}
+
+          {scopeAdornmentNode}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {headerActionsNode}
-          {!isCompactHeader ? (
-            <Tooltip
-              content={diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')}
-              delay={600}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={
-                  diffStyle === 'unified' ? t('agent.diff.switch_to_split') : t('agent.diff.switch_to_unified')
-                }
-                className={TOOLBAR_BUTTON_CLASS}
-                onClick={() => setDiffStyle((prev) => (prev === 'unified' ? 'split' : 'unified'))}>
-                {diffStyle === 'unified' ? <Columns2 size={16} /> : <Rows2 size={16} />}
-              </Button>
-            </Tooltip>
+          {!isCompactHeader && hasAnyFiles && reviewedCount > 0 ? (
+            <span
+              data-testid="diff-reviewed-progress"
+              className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-code text-[11px] text-muted-foreground tabular-nums">
+              <Check size={11} className="text-success" aria-hidden />
+              {reviewedCount}/{files.length}
+            </span>
           ) : null}
-          <Tooltip
-            content={overflow === 'wrap' ? t('agent.diff.unwrap_lines') : t('agent.diff.wrap_lines')}
-            delay={600}>
-            <Button
-              type="button"
-              variant={overflow === 'wrap' ? 'secondary' : 'ghost'}
-              size="icon-sm"
-              className={overflow === 'wrap' ? undefined : TOOLBAR_BUTTON_CLASS}
-              data-testid="diff-wrap-toggle"
-              aria-label={overflow === 'wrap' ? t('agent.diff.unwrap_lines') : t('agent.diff.wrap_lines')}
-              aria-pressed={overflow === 'wrap'}
-              onClick={() => setOverflow((prev) => (prev === 'wrap' ? 'scroll' : 'wrap'))}>
-              <WrapText size={16} />
-            </Button>
-          </Tooltip>
+          {headerActionsNode}
+          {filterMenuButton}
           <Tooltip content={t('agent.diff.refresh')} delay={600}>
             <Button
               type="button"
@@ -1031,6 +1729,10 @@ function SessionDiffReviewPanel({
               <RefreshCw size={16} />
             </Button>
           </Tooltip>
+          {treeOnRight ? treeToggleButton : null}
+          {!renderHeaderMenu ? (
+            <DiffPaneSettingsMenu buttonClassName={TOOLBAR_BUTTON_CLASS} compactHeader={isCompactHeader} />
+          ) : null}
           {paneActions}
         </div>
       </div>
@@ -1046,9 +1748,9 @@ function SessionDiffReviewPanel({
         </div>
       ) : null}
 
-      {!hasFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
+      {!hasAnyFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
         <div className="flex min-h-0 flex-1 items-start">{loadingState}</div>
-      ) : !selectedScope || !hasFiles ? (
+      ) : !selectedScope || !hasAnyFiles ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
           <EmptyState
             icon={FileDiff}
@@ -1057,12 +1759,47 @@ function SessionDiffReviewPanel({
           />
         </div>
       ) : isWide ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {effectiveShowTree ? (
-            <div className="flex w-64 shrink-0 flex-col border-r-[0.5px] border-border">{treeContent}</div>
-          ) : null}
-          {diffViewerColumn}
-        </div>
+        effectiveShowTree ? (
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {hasMeasuredWide ? (
+              <DiffPaneSplit
+                key={settings.treePosition}
+                treeOnRight={treeOnRight}
+                tree={
+                  <div
+                    className={cn(
+                      'flex h-full w-full flex-col overflow-hidden',
+                      treeOnRight ? 'border-l-[0.5px] border-border' : 'border-r-[0.5px] border-border'
+                    )}>
+                    {treeContent}
+                  </div>
+                }
+                diff={diffViewerColumn}
+                resizeLabel={t('agent.preview_pane.resize_tree')}
+              />
+            ) : (
+              <>
+                {!treeOnRight ? (
+                  <div
+                    style={{ width: `${savedTreeWidth}px` }}
+                    className="flex shrink-0 flex-col border-r-[0.5px] border-border">
+                    {treeContent}
+                  </div>
+                ) : null}
+                {diffViewerColumn}
+                {treeOnRight ? (
+                  <div
+                    style={{ width: `${savedTreeWidth}px` }}
+                    className="flex shrink-0 flex-col border-l-[0.5px] border-border">
+                    {treeContent}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 overflow-hidden">{diffViewerColumn}</div>
+        )
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {narrowTreeOpen ? (

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -549,6 +550,7 @@ type AgentSessionRuntimeEntry = {
   persistedMessageIds?: Set<string>
   contextUsageEpoch?: number
   contextUsageModel?: ExecutionId
+  activeLocalModelId?: string
   lastPublishedLocalSessionPayload?: unknown
 }
 
@@ -739,6 +741,10 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private readonly _onApprovalRequested = new Emitter<ApprovalRequestedEvent>()
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
+  private readonly _onFollowupsChanged = new Emitter<string>()
+  public readonly onFollowupsChanged: Event<string> = this._onFollowupsChanged.event
+  private readonly followupQueueRevisions = new Map<string, number>()
+  private readonly followupEditLocks = new Map<string, Promise<unknown>>()
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
   private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
@@ -893,6 +899,9 @@ export class AgentSessionRuntimeService extends BaseService {
     )
     this.registerDisposable(
       agentSessionMessageService.onBranchSelected(({ sessionId, head }) => {
+        const entry = this.entries.get(sessionId)
+        if (entry) this.invalidateContextUsage(entry)
+        else application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
         this.selectBranchStream(sessionId, head)
         void this.refreshSessionGoal(sessionId, true).catch((error) =>
           logger.warn('Could not load goal for the selected branch', { sessionId, error })
@@ -1736,10 +1745,154 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  getFollowupQueueRevision(sessionId: string): number {
+    return this.followupQueueRevisions.get(sessionId) ?? 0
+  }
+
+  private getSteerableTurnContext(sessionId: string) {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping) return undefined
+    const execution = entry.runtimeState.execution
+    if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return undefined
+    const turn = execution.reply.turn
+    if (!turn.taskIds[0] || turn.headless || !this.isTurnLive(entry, turn)) return undefined
+    const connection = this.currentConnection(entry)
+    if (!connection?.threadInput?.steer?.submit || !connection.contextId || !entry.connectionGeneration) {
+      return undefined
+    }
+    const agent = agentService.getAgent(entry.agentId)
+    const latestEffectiveModel =
+      this.getAgentExecutionId(agent, this.readSessionModelOverride(sessionId)) ?? entry.modelId
+    if (turn.modelId !== latestEffectiveModel) return undefined
+    return { entry, turn, agent }
+  }
+
+  getActiveSteerableTurnId(sessionId: string): string | undefined {
+    return this.getSteerableTurnContext(sessionId)?.turn.turnId
+  }
+
+  getActiveSteerableTurnConfig(sessionId: string):
+    | {
+        turnId: string
+        reasoningEffort: ReasoningEffortOption
+        serviceTier: ServiceTierSelection
+        fastMode: boolean
+      }
+    | undefined {
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return undefined
+    return {
+      turnId: ctx.turn.turnId,
+      reasoningEffort: ctx.turn.reasoningEffort,
+      serviceTier: ctx.turn.serviceTier,
+      fastMode: ctx.turn.fastMode
+    }
+  }
+
+  canSteerFollowups(sessionId: string): boolean {
+    return this.getActiveSteerableTurnId(sessionId) !== undefined
+  }
+
+  canAcceptNativeSteer(
+    sessionId: string,
+    candidate: {
+      reasoningEffort?: ReasoningEffortOption
+      serviceTier?: ServiceTierSelection
+      fastMode?: boolean
+      knowledgeBaseIds?: readonly string[]
+      headless?: boolean
+    } = {}
+  ): boolean {
+    if (candidate.headless === true) return false
+    const ctx = this.getSteerableTurnContext(sessionId)
+    if (!ctx) return false
+    const reasoningEffort = candidate.reasoningEffort ?? 'default'
+    const serviceTier = candidate.serviceTier ?? 'standard'
+    const fastMode = candidate.fastMode === true
+    const configuredKnowledgeBaseIds = ctx.agent?.knowledgeBaseIds
+    return (
+      ctx.turn.reasoningEffort === reasoningEffort &&
+      ctx.turn.serviceTier === serviceTier &&
+      ctx.turn.fastMode === fastMode &&
+      knowledgeScopeEquals(
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, ctx.turn.knowledgeBaseIds),
+        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, candidate.knowledgeBaseIds ?? [])
+      )
+    )
+  }
+
+  private bumpFollowupQueueRevision(sessionId: string): number {
+    const next = (this.followupQueueRevisions.get(sessionId) ?? 0) + 1
+    this.followupQueueRevisions.set(sessionId, next)
+    this._onFollowupsChanged.fire(sessionId)
+    return next
+  }
+
+  async editFollowupAtomic(
+    sessionId: string,
+    inputId: string,
+    expectedRevision: number,
+    parts: CherryMessagePart[]
+  ): Promise<{ ok: true } | { ok: false; reason: 'conflict' | 'unavailable' }> {
+    if (this.isWriteQuiesced || this.isShuttingDown) return { ok: false, reason: 'unavailable' }
+    this.assertSessionWritable(sessionId)
+    const previous = this.followupEditLocks.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => current)
+    this.followupEditLocks.set(sessionId, tail)
+    await previous
+    try {
+      const entry = this.entries.get(sessionId)
+      if (entry?.stopping) await entry.stopping.settled
+      const currentEntry = this.entries.get(sessionId)
+      const connection = currentEntry ? this.currentConnection(currentEntry) : undefined
+      if (!currentEntry || currentEntry.closing || currentEntry.stopping || !connection?.changeFollowups) {
+        return { ok: false, reason: 'unavailable' }
+      }
+      const topicId = currentEntry.topicId
+      const token = randomUUID()
+      const editor: FollowupEditOwner = {
+        id: `headless:${token}`,
+        // Never steal an edit hold owned by another live editor (e.g. Desktop composer).
+        isLive: () => true
+      }
+      const begun = await this.changeFollowups(
+        topicId,
+        { type: 'begin-edit', inputId, revision: expectedRevision, token },
+        editor
+      )
+      if (!begun) return { ok: false, reason: 'conflict' }
+      try {
+        const edited = await this.changeFollowups(
+          topicId,
+          { type: 'edit', inputId, revision: expectedRevision, token, parts },
+          editor
+        )
+        if (!edited) {
+          await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+          return { ok: false, reason: 'conflict' }
+        }
+        return { ok: true }
+      } catch (error) {
+        await this.changeFollowups(topicId, { type: 'cancel-edit', inputId, token }, editor).catch(() => false)
+        throw error
+      }
+    } finally {
+      release()
+      if (this.followupEditLocks.get(sessionId) === tail) {
+        this.followupEditLocks.delete(sessionId)
+      }
+    }
+  }
+
   async changeFollowups(
     topicId: string,
     change: AgentSessionFollowupChange,
-    editor?: FollowupEditOwner
+    editor?: FollowupEditOwner,
+    fence?: { expectedTurnId?: string; verifyExecution?: () => boolean }
   ): Promise<boolean> {
     if (!isAgentSessionTopic(topicId) || this.isWriteQuiesced || this.isShuttingDown) return false
     const sessionId = extractAgentSessionId(topicId)
@@ -1751,9 +1904,11 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       const connection = this.currentConnection(entry)
       if (change.type === 'steer') {
+        if (fence?.verifyExecution && !fence.verifyExecution()) return false
         const execution = entry.runtimeState.execution
         if (execution.kind !== 'turn' || execution.reply.delivery.kind !== 'open') return false
         const turn = execution.reply.turn
+        if (fence?.expectedTurnId !== undefined && turn.turnId !== fence.expectedTurnId) return false
         const inputId = turn.taskIds[0]
         if (!inputId || turn.headless || !this.isTurnLive(entry, turn)) return false
         return (await connection?.changeFollowups?.(change, { inputId, replyId: turn.runId })) ?? false
@@ -2134,7 +2289,7 @@ export class AgentSessionRuntimeService extends BaseService {
       // the agent default so an agent edit can't clobber a session that pinned its own model.
       if (effectiveModel && entry.modelId !== effectiveModel) {
         entry.modelId = effectiveModel
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
       }
       reconciles.push(this.reconcileEntryConnection(entry, agent))
     }
@@ -2783,6 +2938,17 @@ export class AgentSessionRuntimeService extends BaseService {
         if (candidate.sessionId !== sessionId) continue
         const reason = this.getEntryBusyReason(candidate, { includeBackground: true, excludeSlashCommandRequestId })
         if (reason) return { busy: true, reason }
+      }
+      const topicId = buildAgentSessionTopicId(sessionId)
+      const cachedDurableFollowups = application
+        .get('CacheService')
+        .getShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId))
+      const hasDurableFollowups = cachedDurableFollowups
+        ? cachedDurableFollowups.items.length > 0
+        : typeof agentSessionMessageService.stagedFollowups === 'function' &&
+          agentSessionMessageService.stagedFollowups(sessionId).length > 0
+      if (application.get('ComposerFollowupQueueService').hasQueuedItemsForSession(topicId) || hasDurableFollowups) {
+        return { busy: true, reason: 'queued_followups' }
       }
       return { busy: false }
     }
@@ -3828,8 +3994,10 @@ export class AgentSessionRuntimeService extends BaseService {
     const previousContextUsageModel = entry.contextUsageModel
     entry.contextUsageModel = modelId
     entry.usageCapture = connection.usageCapture
+    const preserveContextUsage = previousContextUsageModel === undefined || previousContextUsageModel === modelId
     this.resetConnectionRuntimeState(entry, connection, {
-      preserveContextUsage: previousContextUsageModel === undefined || previousContextUsageModel === modelId
+      preserveContextUsage,
+      clearPersistedContextUsage: !preserveContextUsage
     })
     this.publishRuntimeControls(entry, connection)
     if (this.runtimeStatus(entry) === 'active') void this.refreshContextUsage(entry, connection)
@@ -4079,7 +4247,7 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'context-boundary': {
         entry.branchHead = event.anchor
-        this.invalidateContextUsage(entry)
+        this.invalidateContextUsage(entry, { clearPersisted: true })
         delete entry.goal
         application.get('AgentTaskNotificationService').invalidateShellWakeups({
           conversationId: terminalConversationId.parse(entry.sessionId),
@@ -4132,6 +4300,9 @@ export class AgentSessionRuntimeService extends BaseService {
           items: event.queue,
           paused: event.paused === true
         })
+        if (this.entries.get(entry.sessionId) === entry) {
+          this.bumpFollowupQueueRevision(entry.sessionId)
+        }
         for (const inputId of event.steerIds ?? []) {
           this.publishPendingSteer(entry, inputId, true, true)
           agentSessionMessageService.publishStagedFollowup(entry.sessionId, inputId)
@@ -4752,7 +4923,6 @@ export class AgentSessionRuntimeService extends BaseService {
     if (!this.isCurrentGeneration(entry, expectedConnection) || this.currentConnection(entry) !== connection)
       return { accepted: false, reason: 'stale' }
     if (result.status === 'confirmed') {
-      this.invalidateContextUsage(entry)
       this.handleCompactionComplete(entry, {
         phase: 'agent-session',
         status: result.value?.compacted === false ? 'skipped' : 'done',
@@ -4860,6 +5030,7 @@ export class AgentSessionRuntimeService extends BaseService {
     parentId?: string
   ): void {
     if (entry.compactionAnchorId) return
+    // Fence transient live readings while compacting; clear persisted SQLite only once compaction commits.
     if (!parentId) this.invalidateContextUsage(entry)
     const startedAt = new Date().toISOString()
     entry.compactionAnchorId = crypto.randomUUID()
@@ -4973,6 +5144,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'compaction', active: false })
 
     cache.setShared(key, part ? { status: 'idle', part } : { status: 'idle' })
+    if (anchor?.status === 'done') this.invalidateContextUsage(entry, { clearPersisted: true })
     void this.refreshContextUsage(entry)
   }
 
@@ -5046,10 +5218,17 @@ export class AgentSessionRuntimeService extends BaseService {
     return refresh.promise
   }
 
-  private invalidateContextUsage(entry: AgentSessionRuntimeEntry): void {
+  private invalidateContextUsage(entry: AgentSessionRuntimeEntry, options?: { clearPersisted?: boolean }): void {
     entry.prediction?.controller.abort()
     entry.contextUsageEpoch = (entry.contextUsageEpoch ?? 0) + 1
     application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId))
+    if (options?.clearPersisted) {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, null)
+      } catch (error) {
+        logger.warn('Failed to clear persisted agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   private persistSessionCost(entry: AgentSessionRuntimeEntry, snapshot: AgentSessionCostSnapshot): void {
@@ -5065,11 +5244,23 @@ export class AgentSessionRuntimeService extends BaseService {
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
     if (entry.contextUsageModel !== entry.modelId) return
-    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), {
+    const snapshot = {
       modelId: entry.modelId,
       sessionId: entry.sessionId,
       result
-    })
+    }
+    application.get('CacheService').setShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(entry.sessionId), snapshot)
+    if (result.status === 'confirmed') {
+      try {
+        agentSessionService.saveContextUsage(entry.sessionId, {
+          ...(entry.modelId ? { modelId: entry.modelId } : {}),
+          sessionId: entry.sessionId,
+          result
+        })
+      } catch (error) {
+        logger.warn('Failed to persist agent session context usage', { sessionId: entry.sessionId, error })
+      }
+    }
   }
 
   /**
@@ -5482,11 +5673,13 @@ export class AgentSessionRuntimeService extends BaseService {
   private resetConnectionRuntimeState(
     entry: AgentSessionRuntimeEntry,
     connection: AgentRuntimeConnection,
-    options?: { preserveContextUsage?: boolean }
+    options?: { preserveContextUsage?: boolean; clearPersistedContextUsage?: boolean }
   ): void {
     if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return
     delete entry.goal
-    if (!options?.preserveContextUsage) this.invalidateContextUsage(entry)
+    if (!options?.preserveContextUsage) {
+      this.invalidateContextUsage(entry, { clearPersisted: options?.clearPersistedContextUsage })
+    }
     this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'background', active: false })
     if (entry.runtimeState.execution.kind === 'autonomous-turn') {
       this.applyRuntimeStateEvent(entry, { type: 'autonomous-turn-finished' })
@@ -5502,8 +5695,12 @@ export class AgentSessionRuntimeService extends BaseService {
       if (kept?.length) cache.setShared(key, kept)
       else cache.deleteShared(key)
     }
-    if (connection.changeFollowups)
+    if (connection.changeFollowups) {
       cache.setShared(AGENT_SESSION_FOLLOWUPS_CACHE_KEY(entry.topicId), { items: [], paused: false })
+      if (this.entries.get(entry.sessionId) === entry) {
+        this.bumpFollowupQueueRevision(entry.sessionId)
+      }
+    }
     cache.setShared(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(entry.sessionId), [])
     cache.setShared(AGENT_SESSION_TASK_EVENTS_CACHE_KEY(entry.sessionId), {})
   }
@@ -6065,7 +6262,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const effectiveModel = this.getAgentExecutionId(liveAgent, sessionOverride)
     if (effectiveModel && effectiveModel !== entry.modelId) {
       entry.modelId = effectiveModel
-      this.invalidateContextUsage(entry)
+      this.invalidateContextUsage(entry, { clearPersisted: true })
     }
     const effectiveModelName =
       sessionOverride && sessionOverride !== liveAgent?.model
@@ -6488,12 +6685,19 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   async selectLocalSessionModel(sessionId: string, modelId: string) {
+    const entry = this.entries.get(sessionId)
     const connection = this.localOptionConnection(sessionId)
     if (this.getSessionBusyState(sessionId, { scope: 'foreground' }).busy) {
       throw new Error('Local agent session is unavailable or busy')
     }
-    if (connection?.selectModel) {
+    if (entry && connection?.selectModel) {
+      const previousModelId = entry.activeLocalModelId ?? connection.localSessionInfo?.activeModel?.id
       const info = await connection.selectModel(modelId)
+      const nextModelId = info?.activeModel?.id ?? modelId
+      if (this.isCurrentEntry(entry) && nextModelId && nextModelId !== previousModelId) {
+        entry.activeLocalModelId = nextModelId
+        this.invalidateContextUsage(entry, { clearPersisted: true })
+      }
       // Sync any persisted offline model override without bumping historyRevision so reconnect never reverts a newer live choice.
       if (agentSessionService.getLocalModel(sessionId)) {
         agentSessionService.updateLocalModel(sessionId, { kind: 'native', modelId })
@@ -6508,6 +6712,10 @@ export class AgentSessionRuntimeService extends BaseService {
       throw new Error('Local agent session is unavailable or busy')
     }
     agentSessionService.updateLocalModel(sessionId, { kind: 'native', modelId })
+    if (cached.activeModel?.id !== modelId) {
+      application.get('CacheService').deleteShared(AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId))
+      agentSessionService.saveContextUsage(sessionId, null)
+    }
     const updatedView = this.localIdleView(sessionId, session?.agentId)
     application.get('IpcApiService').broadcast('ai.local_agents.session_updated', { sessionId, ...updatedView })
     this._onLocalSessionUpdated.fire({ sessionId, view: updatedView })
@@ -6844,6 +7052,13 @@ export class AgentSessionRuntimeService extends BaseService {
     options?: { restoreUnavailable: true }
   ): void {
     if (this.isShuttingDown || entry.agentType !== 'local') return
+    const nextLocalModelId = info?.activeModel?.id
+    if (nextLocalModelId) {
+      if (entry.activeLocalModelId && entry.activeLocalModelId !== nextLocalModelId) {
+        this.invalidateContextUsage(entry, { clearPersisted: true })
+      }
+      entry.activeLocalModelId = nextLocalModelId
+    }
     const prediction = entry.prediction
     if (prediction?.localModelId && prediction.localModelId !== info?.activeModel?.id) prediction.controller.abort()
     const rawView: LocalAgentSessionView = info
