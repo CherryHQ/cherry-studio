@@ -2,7 +2,7 @@ import type { ProgressInfo, UpdateInfo } from 'builder-util-runtime'
 import { CancellationError, CancellationToken, HttpError } from 'builder-util-runtime'
 import { eq } from 'drizzle-orm'
 import { app, net } from 'electron'
-import type { Logger, NsisUpdater, UpdateCheckResult } from 'electron-updater'
+import type { Logger, UpdateCheckResult } from 'electron-updater'
 import { AppUpdater, autoUpdater } from 'electron-updater'
 import semver from 'semver'
 
@@ -156,20 +156,18 @@ export class AppUpdaterService extends BaseService {
   private updateCheckFailures = 0
 
   protected async onInit(): Promise<void> {
-    autoUpdater.logger = logger as Logger
-    // Packaged builds use app-update.yml generated from electron-builder.yml;
-    // development uses the repository's dev-app-update.yml.
-    autoUpdater.forceDevUpdateConfig = !app.isPackaged
-    autoUpdater.autoDownload = application.get('PreferenceService').get('app.dist.auto_update.enabled')
-    // Never auto-install on quit - user must explicitly click "Install Now"
-    // Auto-install on quit can cause issues: unexpected updates on restart,
-    // corruption if system shuts down during install, or app uninstall on force shutdown
-    autoUpdater.autoInstallOnAppQuit = false
+    if (!isWin) {
+      autoUpdater.logger = logger as Logger
+      // Packaged builds use app-update.yml generated from electron-builder.yml;
+      // development uses the repository's dev-app-update.yml.
+      autoUpdater.forceDevUpdateConfig = !app.isPackaged
+      autoUpdater.autoDownload = application.get('PreferenceService').get('app.dist.auto_update.enabled')
+      // Never auto-install on quit - user must explicitly click "Install Now"
+      // Auto-install on quit can cause issues: unexpected updates on restart,
+      // corruption if system shuts down during install, or app uninstall on force shutdown
+      autoUpdater.autoInstallOnAppQuit = false
 
-    this.registerAutoUpdaterListeners()
-
-    if (isWin) {
-      ;(autoUpdater as NsisUpdater).installDirectory = application.getPath('app.install')
+      this.registerAutoUpdaterListeners()
     }
 
     // Cancel an in-flight download when the test plan or channel changes — the
@@ -443,19 +441,23 @@ export class AppUpdaterService extends BaseService {
     }
   }
 
-  private async tryPerformWindowsRustUpdateCheck(): Promise<{
+  private async performWindowsRustUpdateCheck(): Promise<{
     currentVersion: string
     updateInfo: UpdateInfo | null
-  } | null> {
+  }> {
     const config = getWindowsRustUpdaterConfig()
-    if (!config) return null
+    if (!config) {
+      throw Object.assign(
+        new Error(
+          'Windows Rust updater is not configured (missing stub launcher, updater.exe, or manifest public key)'
+        ),
+        { code: 'ERR_UPDATER_RUST_UNAVAILABLE' }
+      )
+    }
 
     const { currentVersion, updateChannel, updateHeaders } = await this.getUpdateRequest()
     const manifestUrl = buildWindowsRustManifestUrl(config.feedBase, updateChannel)
     const manifest = await fetchWindowsRustManifest(manifestUrl, updateHeaders)
-    if (!manifest) {
-      return null
-    }
 
     const bundleUrl = buildWindowsRustBundleUrl(config.feedBase, manifest.bundle.filename)
     const updateInfo = manifestToUpdateInfo(manifest, bundleUrl)
@@ -544,9 +546,8 @@ export class AppUpdaterService extends BaseService {
       }
     }
 
-    const rustUpdateResult = await this.tryPerformWindowsRustUpdateCheck()
-    if (rustUpdateResult) {
-      return rustUpdateResult
+    if (isWin) {
+      return await this.performWindowsRustUpdateCheck()
     }
 
     await this.configureUpdaterForCheck()
@@ -574,6 +575,10 @@ export class AppUpdaterService extends BaseService {
       return await this.performUpdateCheck()
     } catch (error) {
       logFailure(logger, 'Failed to check for update:', error, 'update.check', classifyUpdateFailure(error))
+      if (isWin) {
+        const err = error instanceof Error ? error : new Error(String(error))
+        application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.error', err)
+      }
       return {
         currentVersion: app.getVersion(),
         updateInfo: null
@@ -621,9 +626,13 @@ export class AppUpdaterService extends BaseService {
   }
 
   public quitAndInstall() {
-    const staged = this.stagedRustUpdate
-    const context = resolveWindowsLauncherContext()
-    if (staged && context) {
+    if (isWin) {
+      const staged = this.stagedRustUpdate
+      const context = resolveWindowsLauncherContext()
+      if (!staged || !context) {
+        logger.warn('Ignoring quitAndInstall on Windows: no staged Rust update is ready')
+        return
+      }
       application.markQuitting()
       setImmediate(() => {
         launchWindowsRustApply(staged, context)

@@ -255,11 +255,11 @@ describe('windowsRustUpdater', () => {
     }
   })
 
-  it('returns null on HTTP 404 manifest fetch and throws HttpError on 503', async () => {
+  it('throws HttpError on 404 and 503 manifest fetch without falling back to NSIS', async () => {
     netFetchMock.mockResolvedValueOnce(new Response('not found', { status: 404 }))
     await expect(
       fetchWindowsRustManifest('https://releases.cherry-ai.com/latest-win-x64-manifest.json', {})
-    ).resolves.toBeNull()
+    ).rejects.toBeInstanceOf(HttpError)
 
     netFetchMock.mockResolvedValueOnce(new Response('busy', { status: 503 }))
     await expect(
@@ -363,13 +363,29 @@ describe('windowsRustUpdater', () => {
   })
 
   describe('AppUpdaterService Rust updater integration', () => {
-    it('falls back cleanly to electron-updater when Rust manifest returns 404', async () => {
+    it('never falls back to electron-updater/NSIS on Windows when manifest returns 404 or config is missing', async () => {
       netFetchMock.mockResolvedValueOnce(new Response('not found', { status: 404 }))
       const service = new AppUpdaterService()
 
-      await service.checkForUpdates()
+      const res404 = await service.checkForUpdates()
+      expect(res404.updateInfo).toBeNull()
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
+      expect(application.get('IpcApiService').broadcastToType).toHaveBeenCalledWith(
+        WindowType.Main,
+        'app.updater.error',
+        expect.any(HttpError)
+      )
 
-      expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+      // Even without a configured public key, Windows must never fall back to NSIS autoUpdater.
+      delete process.env[ENV_WINDOWS_RUST_UPDATER_PUBLIC_KEY]
+      const resNoKey = await service.checkForUpdates()
+      expect(resNoKey.updateInfo).toBeNull()
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
+
+      // Calling quitAndInstall without a staged Rust update must not invoke NSIS autoUpdater either.
+      service.quitAndInstall()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
     })
 
     it('stages via updater.exe, broadcasts progress/downloaded, and applies on quitAndInstall()', async () => {

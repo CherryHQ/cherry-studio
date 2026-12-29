@@ -163,22 +163,19 @@ export function validateWindowsRustManifest(raw: unknown): WindowsRustManifest {
 }
 
 /**
- * Fetch the signed Rust update manifest. Returns `null` when the server responds with
- * 404/405/501 so callers fall back cleanly to `electron-updater` during staged rollout.
+ * Fetch the signed Rust update manifest. Non-OK responses throw `HttpError` so callers
+ * report feed errors or back off cleanly without falling back to NSIS.
  */
 export async function fetchWindowsRustManifest(
   url: string,
   headers: Record<string, string>
-): Promise<WindowsRustManifest | null> {
+): Promise<WindowsRustManifest> {
   const response = await net.fetch(url, {
     headers,
     redirect: 'follow',
     signal: AbortSignal.timeout(MANIFEST_FETCH_TIMEOUT_MS)
   })
 
-  if (response.status === 404 || response.status === 405 || response.status === 501) {
-    return null
-  }
   if (!response.ok) {
     throw new HttpError(response.status, `Windows update manifest request failed with HTTP ${response.status}`)
   }
