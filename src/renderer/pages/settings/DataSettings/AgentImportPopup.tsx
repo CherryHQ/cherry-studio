@@ -66,6 +66,7 @@ export function AgentImportDialog({ open, resolve }: Props) {
   }
   const running = snapshot?.status === 'running'
   const completed = snapshot?.status === 'completed'
+  const canRetry = snapshot && !running && (snapshot.status !== 'completed' || snapshot.failed > 0)
   const firstSession = snapshot?.sessionIds[0]
   return (
     <Dialog
@@ -133,7 +134,7 @@ export function AgentImportDialog({ open, resolve }: Props) {
             </Button>
           ) : (
             snapshot &&
-            !completed && (
+            canRetry && (
               <Button
                 variant="emphasis"
                 loading={busy}

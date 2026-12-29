@@ -37,7 +37,7 @@ async function importAttachmentStream(
   exportPath: string,
   openStream: (name: string) => AsyncIterable<Buffer>,
   signal?: AbortSignal
-): Promise<{ entryId: string; mediaType: string }> {
+): Promise<{ entryId: string; mediaType: string } | null> {
   const iterator = openStream(exportPath)[Symbol.asyncIterator]()
   try {
     const headChunks: Buffer[] = []
@@ -57,7 +57,9 @@ async function importAttachmentStream(
     const header = headChunks.length === 1 ? headChunks[0] : Buffer.concat(headChunks)
     const headerType = await fileTypeFromBuffer(header)
     if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(headerType?.mime ?? '')) {
-      throw new Error('Unsupported DeepSeek image')
+      // Isolate the failure: caller surfaces this file as missing instead
+      // of aborting the whole conversation import.
+      return null
     }
     const stream = Readable.from(
       (async function* () {
@@ -84,7 +86,8 @@ async function importAttachmentStream(
     try {
       const mediaType = await detectFileMediaType(manager.getPhysicalPath(entry.id), signal)
       if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
-        throw new Error('Unsupported DeepSeek image')
+        await manager.permanentDelete(entry.id).catch(() => undefined)
+        return null
       }
       return { entryId: entry.id, mediaType }
     } catch (error) {
@@ -108,24 +111,56 @@ export async function deepseekContent(
     parts.push({ type: 'text', text: value })
   }
   for (const part of source.fragments) {
+    const asRecord = part as Record<string, unknown>
     switch (part.type) {
       case 'REQUEST':
       case 'RESPONSE':
       case 'TEMPLATE_RESPONSE':
-      case 'CONTENT_RISK':
-        text(part.content)
+      case 'CONTENT_RISK': {
+        // Defense in depth: only real string content becomes visible text.
+        // Wrongly-typed content (object/array/number) stays inert instead of
+        // being stringified to "[object Object]".
+        const content = asRecord.content
+        if (typeof content !== 'string') break
+        text(content)
         break
-      case 'THINK':
+      }
+      case 'THINK': {
+        const content = asRecord.content
+        if (typeof content !== 'string') break
+        // Number(null) / Number('') are 0: only a real number or a non-empty
+        // numeric string counts as elapsed; anything else omits thinkingMs
+        // instead of fabricating 0.
+        const rawElapsed = asRecord.elapsed_secs
+        const elapsed =
+          typeof rawElapsed === 'number'
+            ? rawElapsed
+            : typeof rawElapsed === 'string' && rawElapsed.trim() !== ''
+              ? Number(rawElapsed)
+              : Number.NaN
         parts.push(
           withCherryMeta(
-            { type: 'reasoning', text: part.content, state: 'done' },
-            { ...(part.elapsed_secs != null && { thinkingMs: part.elapsed_secs * 1000 }) }
+            { type: 'reasoning', text: content, state: 'done' },
+            { ...(Number.isFinite(elapsed) && elapsed >= 0 ? { thinkingMs: elapsed * 1000 } : {}) }
           )
         )
         break
+      }
       case 'TOOL_SEARCH':
       case 'TOOL_OPEN':
-      case 'TOOL_IMAGE_SEARCH':
+      case 'TOOL_IMAGE_SEARCH': {
+        // Never present a tool record as completed on an invented status:
+        // fragments without a source-reported string status stay inert.
+        if (typeof asRecord.status !== 'string' || asRecord.status.length === 0) break
+        if (
+          part.type === 'TOOL_SEARCH' &&
+          asRecord.queries !== undefined &&
+          (!Array.isArray(asRecord.queries) || asRecord.queries.some((item) => typeof item !== 'string'))
+        )
+          break
+        const queries = Array.isArray(asRecord.queries)
+          ? asRecord.queries.filter((item): item is string => typeof item === 'string')
+          : []
         parts.push({
           type: 'dynamic-tool',
           toolCallId: uuid(),
@@ -138,40 +173,74 @@ export async function deepseekContent(
           state: 'output-available',
           input:
             part.type === 'TOOL_SEARCH'
-              ? { queries: part.queries }
+              ? { queries }
               : part.type === 'TOOL_OPEN'
-                ? { url: part.url }
+                ? { url: typeof asRecord.url === 'string' ? asRecord.url : null }
                 : {},
           output: part,
           callProviderMetadata: { cherry: { tool: { type: 'provider' } } }
         })
         break
-      case 'FILE':
-        for (const file of part.files) {
+      }
+      case 'FILE': {
+        const attachments = Array.isArray(asRecord.files) ? (asRecord.files as Array<Record<string, unknown>>) : []
+        for (const raw of attachments) {
           signal?.throwIfAborted()
-          if (file.export_path === null) {
-            text(t('agent.import.missing_file', { name: file.file_name }))
+          if (!raw || typeof raw !== 'object') continue
+          const attachmentId =
+            typeof raw.id === 'string' || (typeof raw.id === 'number' && Number.isFinite(raw.id)) ? String(raw.id) : ''
+          const attachmentName =
+            typeof raw.file_name === 'string'
+              ? raw.file_name
+              : typeof raw.file_name === 'number' && Number.isFinite(raw.file_name)
+                ? String(raw.file_name)
+                : 'file'
+          const exportPath = typeof raw.export_path === 'string' ? raw.export_path : null
+          const attachmentIsImage = raw.is_image === true
+          if (!attachmentId || !attachmentName) continue
+          if (exportPath === null) {
+            text(t('agent.import.missing_file', { name: attachmentName }))
             continue
           }
           const manager = application.get('FileManager')
-          let entryId = Object.hasOwn(files, file.id) ? files[file.id] : undefined
+          let entryId = Object.hasOwn(files, attachmentId) ? files[attachmentId] : undefined
           let mediaType: string
           if (entryId) {
             mediaType = await detectFileMediaType(manager.getPhysicalPath(entryId), signal)
-            if (file.is_image && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
-              throw new Error('Unsupported DeepSeek image')
+            if (attachmentIsImage && !SUPPORTED_IMAGE_TYPES.has(mediaType)) {
+              text(t('agent.import.missing_file', { name: attachmentName }))
+              continue
             }
           } else {
-            const imported = await importAttachmentStream(file, file.export_path, openStream, signal)
+            const imported = await importAttachmentStream(
+              {
+                id: attachmentId,
+                file_name: attachmentName,
+                file_size: typeof raw.file_size === 'number' && Number.isFinite(raw.file_size) ? raw.file_size : 0,
+                export_path: exportPath,
+                is_image: attachmentIsImage
+              },
+              exportPath,
+              openStream,
+              signal
+            )
+            if (!imported) {
+              text(t('agent.import.missing_file', { name: attachmentName }))
+              continue
+            }
             entryId = imported.entryId
             mediaType = imported.mediaType
-            saveFile(file.id, entryId)
+            saveFile(attachmentId, entryId)
           }
           const url = manager.getUrl(entryId)
           parts.push(
-            withCherryMeta({ type: 'file', url, filename: file.file_name, mediaType }, { fileEntryId: entryId })
+            withCherryMeta({ type: 'file', url, filename: attachmentName, mediaType }, { fileEntryId: entryId })
           )
         }
+        break
+      }
+      default:
+        break
     }
   }
   return { parts }

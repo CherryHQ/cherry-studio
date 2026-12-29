@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import type * as DeepseekArchiveModule from '../deepseekArchive'
+import { openDeepseekArchive } from '../deepseekArchive'
 import { DeepSeekImporter } from '../DeepSeekImporter'
-import { archiveFixture, conversation } from './fixtures'
+import { archiveFixture, archiveFixtureMulti, conversation } from './fixtures'
+
+vi.mock('../deepseekArchive', async (importOriginal) => {
+  const actual = await importOriginal<typeof DeepseekArchiveModule>()
+  return { ...actual, openDeepseekArchive: vi.fn(actual.openDeepseekArchive) }
+})
 
 describe('DeepSeek importer normalization', () => {
   it('maps source roles, status, graph, timestamps and model into the import contract', async () => {
@@ -79,4 +86,77 @@ describe('DeepSeek importer normalization', () => {
       }
     }
   )
+
+  it('skips a malformed conversation during preview but still counts valid ones', async () => {
+    const valid = conversation()
+    valid.id = 'valid'
+    const broken = conversation()
+    broken.id = 'broken'
+    broken.messages = [{ ...broken.messages[1], parent_id: 'missing-parent' }]
+    const archive = await new DeepSeekImporter().open(await archiveFixtureMulti([valid, broken]))
+    try {
+      expect(archive.sourceIds).toEqual(['valid', 'broken'])
+      expect(await archive.preview()).toEqual({ messages: 3, missingFiles: [] })
+    } finally {
+      await archive.close()
+    }
+  })
+
+  it('rejects an archive whose valid conversations exceed the message cap', async () => {
+    const dense = (id: string) => ({
+      id,
+      inserted_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      title: id,
+      current_message_id: null,
+      messages: Array.from({ length: 60_000 }, (_, index) => ({
+        id: `${id}-${index}`,
+        parent_id: null,
+        role: 'USER',
+        status: 'FINISHED',
+        inserted_at: '2026-01-01T00:00:00Z',
+        fragments: []
+      }))
+    })
+    vi.mocked(openDeepseekArchive).mockResolvedValueOnce({
+      digest: 'f'.repeat(64),
+      index: [{ id: 'a' }, { id: 'b' }],
+      load: async () => dense('x'),
+      close: async () => {},
+      read: async () => Buffer.alloc(0)
+    } as never)
+    const archive = await new DeepSeekImporter().open('fake.zip')
+    try {
+      await expect(archive.preview()).rejects.toThrow('too many messages')
+    } finally {
+      await archive.close()
+    }
+  })
+
+  it('keeps unknown fragments as inert provenance without visible tool parts', async () => {
+    const source = conversation()
+    source.messages[0].fragments.push({ type: 'PATTERN', stage: 'agent-run' })
+    source.messages[0].fragments.push({ type: 'FILE', files: [null] })
+    source.messages[0].fragments.push({ type: 'FILE', files: 'corrupt' })
+    source.messages[1].fragments.push({ type: 'TOOL_SEARCH', queries: ['q'], results: ['bad'] })
+    source.messages[1].fragments.push({ type: 'TOOL_SEARCH', queries: 'corrupt', results: 'corrupt' })
+    const archive = await new DeepSeekImporter().open(await archiveFixture([], 3, source))
+    try {
+      const result = await archive.load('sample', {
+        signal: new AbortController().signal,
+        files: {},
+        saveFile: () => {
+          throw new Error('Inert fragments must not create managed files')
+        }
+      })
+      expect(result.messages[0].data.parts).toEqual([{ type: 'text', text: 'Remember the word mango' }])
+      expect(result.messages[0].data.importedHistory?.inertFragments).toEqual(
+        expect.arrayContaining(['PATTERN', 'FILE'])
+      )
+      expect(result.messages[1].data.parts).toEqual([{ type: 'text', text: 'Mango recorded' }])
+      expect(result.messages[1].data.importedHistory?.inertFragments).toEqual(expect.arrayContaining(['TOOL_SEARCH']))
+    } finally {
+      await archive.close()
+    }
+  })
 })

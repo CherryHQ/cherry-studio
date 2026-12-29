@@ -168,6 +168,75 @@ it('stores an independent image and keeps reasoning, missing files, and searches
   )
 })
 
+it('does not stringify wrongly-typed text or invent tool completion', async () => {
+  const source = message(2, 1, 'ASSISTANT', 'Answer with malformed typed fragments')
+  source.fragments.push(
+    { type: 'REQUEST', content: { text: 'hello' } },
+    { type: 'RESPONSE', content: ['hello'] },
+    { type: 'THINK', content: { text: 'secret' } },
+    { type: 'TOOL_SEARCH', queries: ['q'], results: [] },
+    { type: 'TOOL_OPEN', url: 'https://example.com', status: null },
+    { type: 'TOOL_IMAGE_SEARCH', results: [], status: 123 },
+    { type: 'TOOL_SEARCH', queries: [{ bad: 1 }], results: [], status: 'FINISHED' }
+  )
+  const result = await deepseekContent(
+    source,
+    () => {
+      throw new Error('Inert fragments must not read the archive')
+    },
+    {},
+    () => {}
+  )
+  expect(result.parts).toEqual([{ type: 'text', text: 'Answer with malformed typed fragments' }])
+  expect(JSON.stringify(result.parts)).not.toContain('[object Object]')
+})
+
+it('omits thinkingMs for null or empty elapsed_secs instead of fabricating 0', async () => {
+  const source = message(2, 1, 'ASSISTANT', 'Answer with thinking times')
+  source.fragments.push(
+    { type: 'THINK', content: 'null elapsed', elapsed_secs: null },
+    { type: 'THINK', content: 'empty elapsed', elapsed_secs: '' },
+    { type: 'THINK', content: 'blank elapsed', elapsed_secs: '  ' },
+    { type: 'THINK', content: 'bool elapsed', elapsed_secs: true },
+    { type: 'THINK', content: 'timed', elapsed_secs: 1.5 },
+    { type: 'THINK', content: 'zero elapsed', elapsed_secs: 0 }
+  )
+  const result = await deepseekContent(
+    source,
+    () => chunksOf(Buffer.alloc(0)),
+    {},
+    () => {}
+  )
+  const thinkingMs = result.parts
+    .filter((part) => part.type === 'reasoning')
+    .map(
+      (part) =>
+        (part as { providerMetadata?: { cherry?: { thinkingMs?: number } } }).providerMetadata?.cherry?.thinkingMs
+    )
+  expect(thinkingMs).toEqual([undefined, undefined, undefined, undefined, 1500, 0])
+})
+
+it('keeps malformed and unknown fragments inert without completed tool records', async () => {
+  const source = message(2, 1, 'ASSISTANT', 'Answer with bad fragments')
+  source.fragments.push(
+    { type: 'UNKNOWN', originalType: 'FILE', files: [null] },
+    { type: 'UNKNOWN', originalType: 'TOOL_SEARCH', queries: ['q'], results: ['bad'] },
+    { type: 'PATTERN', stage: 'agent-run' }
+  )
+  const result = await deepseekContent(
+    source,
+    () => {
+      throw new Error('Inert fragments must not read the archive')
+    },
+    {},
+    () => {
+      throw new Error('Inert fragments must not create managed files')
+    }
+  )
+  expect(result.parts).toEqual([{ type: 'text', text: 'Answer with bad fragments' }])
+  expect(result.parts.filter((part) => part.type === 'dynamic-tool')).toEqual([])
+})
+
 it('streams multi-chunk attachments to FileManager and reuses saved receipts without reopening the ZIP', async () => {
   const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(16 * 1024, 0x41)])
   const source = message(1, null, 'USER', 'Large document')
@@ -206,7 +275,7 @@ it('streams multi-chunk attachments to FileManager and reuses saved receipts wit
   expect(second.parts).toEqual(first.parts)
 })
 
-it('rejects unsupported images on the header chunk without creating a managed file or reading trailing chunks', async () => {
+it('surfaces unsupported images on the header chunk as missing without creating a managed file or reading trailing chunks', async () => {
   const source = message(1, null, 'USER', 'Bad image')
   source.fragments.push({
     type: 'FILE',
@@ -224,16 +293,16 @@ it('rejects unsupported images on the header chunk without creating a managed fi
       closed = true
     }
   }
-  await expect(
-    deepseekContent(
-      source,
-      () => fakeStream(),
-      {},
-      () => {
-        throw new Error('Rejected image must not save a receipt')
-      }
-    )
-  ).rejects.toThrow('Unsupported DeepSeek image')
+  const result = await deepseekContent(
+    source,
+    () => fakeStream(),
+    {},
+    () => {
+      throw new Error('Unsupported image must not save a receipt')
+    }
+  )
+  expect(JSON.stringify(result.parts)).toContain('fake.png')
+  expect(result.parts.filter((part) => part.type === 'file')).toEqual([])
   expect(yieldedChunks).toBe(1)
   expect(closed).toBe(true)
   expect(fileEntryService.listAllIds().size).toBe(0)
@@ -305,7 +374,7 @@ function pngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, Buffer.from(type, 'ascii'), data, Buffer.alloc(4)])
 }
 
-it('rejects an APNG whose acTL chunk appears past the header prefix without leaving a managed entry', async () => {
+it('surfaces an APNG whose acTL chunk appears past the header prefix as missing without leaving a managed entry', async () => {
   const apng = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     pngChunk('IHDR', Buffer.alloc(13)),
@@ -321,16 +390,16 @@ it('rejects an APNG whose acTL chunk appears past the header prefix without leav
       { id: 'apng', file_name: 'anim.png', file_size: apng.length, export_path: 'files/anim.png', is_image: true }
     ]
   })
-  await expect(
-    deepseekContent(
-      source,
-      () => chunksOf(apng, 2048),
-      {},
-      () => {
-        throw new Error('Rejected APNG must not save a receipt')
-      }
-    )
-  ).rejects.toThrow('Unsupported DeepSeek image')
+  const result = await deepseekContent(
+    source,
+    () => chunksOf(apng, 2048),
+    {},
+    () => {
+      throw new Error('Unsupported APNG must not save a receipt')
+    }
+  )
+  expect(JSON.stringify(result.parts)).toContain('anim.png')
+  expect(result.parts.filter((part) => part.type === 'file')).toEqual([])
   expect(fileEntryService.listAllIds().size).toBe(0)
   expect(await readdir(join(root, 'feature.files.data'))).toEqual([])
 })

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-11-29-deepseek-import-tolerance.md
+2026-11-29-deepseek-import-tolerance.md: bd1a43d4503d5e11e11feea1384e9ab1e989af62
+2026-11-29-deepseek-import-tolerance.zh.md: db05cab42b58635d640ff5ab8f38de64dc2ed96d
