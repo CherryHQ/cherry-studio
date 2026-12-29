@@ -211,7 +211,8 @@ describe('Agent browser authority and control lifetime', () => {
     const url = 'file:///workspace/local%20page.html'
     expect(controller.validateUrl(url)).toBe(url)
     const pending = service.agentBrowser.ensureGuest({ agentId, sessionId }, new AbortController().signal, url)
-    expect(application.get('IpcApiService').broadcast).toHaveBeenLastCalledWith(
+    expect(application.get('IpcApiService').send).toHaveBeenLastCalledWith(
+      windowId,
       'browser.guest.ensure_requested',
       expect.objectContaining({
         sessionId,
