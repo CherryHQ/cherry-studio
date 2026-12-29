@@ -8,8 +8,6 @@ import { githubSlots } from './src/slots.ts'
 const manifest = JSON.parse(readFileSync('plugin.json', 'utf8'))
 const extension = manifest.extensions['com.cherryai.studio']
 const entry = './com.cherryai.studio/workers/summary.mjs'
-extension.$schema =
-  'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json'
 extension.hostAccess.push('ui.worker')
 extension.workers = { protocol: 1, summary: { id: githubSlots.summary.id, entry } }
 

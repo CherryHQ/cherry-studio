@@ -4,17 +4,17 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import { type Catalog, type Release, workerExtensionId, workerEntries } from '../package/official/contracts'
+import { type Catalog, type Release, workerEntries } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import { assetUrl, capabilityDigest, catalogUrl, catalogHeader } from '../package/official/trust'
 import { packFixture } from './npmFixture'
 
-export async function officialFixture(entries?: { server: string; ui?: string; worker?: string }, extraId?: string) {
+export async function officialFixture(entries?: { server: string; worker?: string }, extraId?: string) {
   const catalog = generateKeyPairSync('ed25519')
   const host = {
     platform: 'linux-x64',
     channel: 'stable',
-    sdk: '1.3.0',
+    sdk: '1.0.0',
     cherry: '2.3.0'
   } as const
   const assets = new Map<string, Buffer>()
@@ -23,7 +23,6 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
   const extra = new Map<string, Buffer>()
   if (entries?.worker) {
     const extension = manifest.extensions['com.cherryai.studio']
-    extension.$schema = workerExtensionId
     extension.hostAccess.push('ui.worker')
     extension.workers = { protocol: 1, summary: { id: 'list', entry: workerEntries.summary } }
     extra.set(
@@ -33,8 +32,6 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
     extra.set(workerEntries.summary.slice(2), Buffer.from(entries.worker))
     extra.set('com.cherryai.studio/apps/detail.html', Buffer.from('<p>Detail</p>'))
   }
-  if (!entries || entries.ui)
-    manifest.extensions['com.cherryai.studio'].native.ui = './com.cherryai.studio/ui/index.mjs'
   const targets = ['1.0.0', '1.1.0', '1.2.0'].map((version) => ({ name: manifest.name as string, version }))
   if (extraId) targets.push({ name: extraId, version: '1.0.0' })
   for (const { name, version } of targets) {
@@ -42,13 +39,10 @@ export async function officialFixture(entries?: { server: string; ui?: string; w
       new Map([
         ...extra,
         ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, name, version }))],
-        ...Object.keys(manifest.extensions['com.cherryai.studio'].native).map(
-          (side) =>
-            [
-              `com.cherryai.studio/${side}/index.mjs`,
-              Buffer.from(entries?.[side as keyof typeof entries] ?? 'throw new Error("unexpected execution")')
-            ] as const
-        )
+        [
+          'com.cherryai.studio/server/index.mjs',
+          Buffer.from(entries?.server ?? 'throw new Error("unexpected execution")')
+        ]
       ])
     )
     const sourceSha = 'b'.repeat(40)

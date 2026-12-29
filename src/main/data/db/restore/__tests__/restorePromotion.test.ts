@@ -695,7 +695,8 @@ describe('runRestorePromotion', () => {
     writeFileSync(livePath(), 'THIS IS NOT A SQLITE DATABASE'.repeat(300))
     writeRestoreJournal({ ...journal, state: 'promoting', step: 'work-promoted' })
 
-    await runRestorePromotion()
+    // The failure dialog copies this text, so it must name the cause.
+    await expect(runRestorePromotion()).resolves.toMatch(/not a database/)
 
     // Old DB is live again; the failed candidate is removed after rollback.
     expect(readMarker(livePath())).toBe('old')

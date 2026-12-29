@@ -468,7 +468,7 @@ export class Application {
       logger.warn('Relaunch is not supported in dev mode. Please restart manually.')
       /**
        * @quirk electron-pre-ready-dialog-guard: Guard dev relaunch dialog.showMessageBoxSync with app.isReady(); log and exit cleanly before readiness
-       * @why Electron throws when dialog.showMessageBoxSync or app.getLocale is called before app 'ready' during preboot profile-wipe relaunches
+       * @why Electron throws when dialog.showMessageBoxSync is called before app 'ready' during preboot profile-wipe relaunches; app.getLocale is only reliable after it
        * @revisit Permanent Electron main-process dialog lifecycle constraint
        */
       if (app.isReady()) {
