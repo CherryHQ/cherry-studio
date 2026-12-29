@@ -31,7 +31,7 @@ import { type DispatchDecision, toolApprovalRegistry } from '@main/ai/toolApprov
 import type { AiToolApprovalRespondResponse } from '@shared/ai/transport'
 
 import { RemoteAgentHub } from '../agentJournal'
-import { sha256 } from '../agentQueries'
+import { sha256, wireToolCallId } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
 import type { RemoteCatalogTracker } from '../RemoteCatalogTracker'
 import { RemoteConnection } from '../RemoteConnection'
@@ -1393,6 +1393,60 @@ describe('Remote attention inbox and catalog sync (#30656)', () => {
     })
     expect(journal.activeExecutionId).toBe(runId2)
     expect(fake.activeStreams.get(sessionId)!.listeners).toHaveLength(1)
+  })
+
+  it('lists oversized toolCallId approvals from both persisted messages and the live registry without failing schema validation', async () => {
+    const shortId = 'toolu_01ShortClaude'
+    const oversizedPersisted = 'p'.repeat(3811)
+    const oversizedRegistry = 'r'.repeat(18120)
+
+    agentSessionMessageService.saveMessage({
+      sessionId,
+      message: {
+        id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1f010',
+        role: 'assistant',
+        status: 'paused',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'bash',
+              toolCallId: oversizedPersisted,
+              state: 'approval-requested',
+              input: { command: 'echo persisted' },
+              approval: { id: 'oversized-persisted-ap' }
+            },
+            {
+              type: 'dynamic-tool',
+              toolName: 'bash',
+              toolCallId: shortId,
+              state: 'approval-requested',
+              input: { command: 'echo short' },
+              approval: { id: 'short-persisted-ap' }
+            }
+          ]
+        }
+      }
+    })
+    toolApprovalRegistry.register({
+      approvalId: 'oversized-registry-ap',
+      sessionId,
+      toolCallId: oversizedRegistry,
+      toolName: 'bash',
+      originalInput: { command: 'echo registry' },
+      resolve: () => {}
+    })
+
+    const attention = await call('agent.attention.list', { kinds: ['interaction'] })
+    const byId = new Map(
+      attention.items.map((item: { interaction: { interactionId: string; toolCallId: string } }) => [
+        item.interaction.interactionId,
+        item.interaction.toolCallId
+      ])
+    )
+    expect(byId.get('oversized-persisted-ap')).toBe(wireToolCallId(oversizedPersisted))
+    expect(byId.get('oversized-registry-ap')).toBe(wireToolCallId(oversizedRegistry))
+    expect(byId.get('short-persisted-ap')).toBe(shortId)
   })
 
   it('rejects agent.attention.list and agent.catalog.sync with GRANT_REVOKED after device revocation', async () => {
