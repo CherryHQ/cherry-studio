@@ -258,6 +258,11 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       return this.prepareSteerContinuation(subscriber, req, topic?.assistantId ?? undefined)
     }
 
+    const submissionParentId =
+      req.trigger === 'submit-message' && req.targetMode === 'active-path' && req.followActivePath
+        ? (topic.activeNodeId ?? undefined)
+        : req.parentAnchorId
+
     const selectedModelId = req.mentionedModelIds?.[0]
     const { assistantId, defaultModelId } =
       !topic?.assistantId && selectedModelId
@@ -290,7 +295,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       const steerModelId = req.mentionedModelIds?.[0] ?? defaultModelId
       const userMessage = messageService.create(req.topicId, {
         role: 'user',
-        parentId: req.parentAnchorId,
+        parentId: submissionParentId,
         data: { parts: req.userMessageParts },
         status: 'success',
         // User rows carry only `modelId` (read by steer-continuation); the author snapshot
@@ -397,7 +402,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
               mode: 'create' as const,
               dto: {
                 role: 'user' as const,
-                parentId: req.parentAnchorId,
+                parentId: submissionParentId,
                 data: { parts: req.userMessageParts },
                 status: 'success' as const,
                 modelId: defaultModelId
@@ -425,7 +430,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
         }))
       })
 
-      const shouldAutoNameInitialTurn = !isRegenerate && !req.parentAnchorId
+      const shouldAutoNameInitialTurn = !isRegenerate && !submissionParentId
       if (shouldAutoNameInitialTurn) {
         topicNamingService.maybeRenameFromFirstUserMessage(req.topicId, userMessage.id)
       }

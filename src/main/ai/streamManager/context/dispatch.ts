@@ -66,6 +66,8 @@ export type MainDispatchRequest = (
    * task), so runtimes must not enable ask-the-user tools. Never set on renderer requests.
    */
   headless?: boolean
+  /** Main-only queued submit: resolve the active branch tip under the dispatch lock. */
+  followActivePath?: true
   /** Main-only durable user row accepted by the cross-session delivery path. */
   agentDeliveryMessage?: AgentSessionMessageEntity
   /** Trusted main-process sender identity for targeted MCP interaction requests. */
