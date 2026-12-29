@@ -96,6 +96,10 @@ export function isAgentWorkspaceNotFoundError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND
 }
 
+export function isAgentSessionWorkspaceUnavailableError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE
+}
+
 export function isAgentSessionArchiveBusyError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_ARCHIVE_BUSY
 }

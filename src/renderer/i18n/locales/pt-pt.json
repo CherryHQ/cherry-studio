@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "Configurações do projeto",
   "agent.session.workdir.rename.trigger": "Configurações do projeto",
   "agent.session.workspace_open.prepare_failed": "Não foi possível preparar a pasta do espaço de trabalho da tarefa. Verifique as permissões da pasta ou selecione um projeto.",
+  "agent.session.workspace_open.session_not_found": "Esta tarefa já não existe ou foi arquivada.",
   "agent.session.workspace_selector.create_failed": "Falha ao adicionar o projeto.",
   "agent.session.workspace_selector.create_new": "Adicionar novo projeto",
   "agent.session.workspace_selector.empty_text": "Sem projetos",

@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "Configuración del proyecto",
   "agent.session.workdir.rename.trigger": "Configuración del proyecto",
   "agent.session.workspace_open.prepare_failed": "No se pudo preparar la carpeta del espacio de trabajo de la tarea. Compruebe los permisos de la carpeta o seleccione un proyecto.",
+  "agent.session.workspace_open.session_not_found": "Esta tarea ya no existe o ha sido archivada.",
   "agent.session.workspace_selector.create_failed": "Error al añadir el proyecto.",
   "agent.session.workspace_selector.create_new": "Añadir nuevo proyecto",
   "agent.session.workspace_selector.empty_text": "Sin proyectos",

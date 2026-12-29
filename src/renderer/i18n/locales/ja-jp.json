@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "プロジェクト設定",
   "agent.session.workdir.rename.trigger": "プロジェクト設定",
   "agent.session.workspace_open.prepare_failed": "タスクのワークスペースフォルダーを準備できません。フォルダーの権限を確認するか、プロジェクトを選択してください。",
+  "agent.session.workspace_open.session_not_found": "このタスクは存在しないか、アーカイブされています。",
   "agent.session.workspace_selector.create_failed": "プロジェクトの追加に失敗しました。",
   "agent.session.workspace_selector.create_new": "新しいプロジェクトを追加",
   "agent.session.workspace_selector.empty_text": "プロジェクトがありません",

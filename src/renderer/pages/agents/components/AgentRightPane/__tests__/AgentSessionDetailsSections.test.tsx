@@ -4,10 +4,14 @@ import type { ReactElement } from 'react'
 import { SWRConfig } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { loggerService } from '@logger'
 import { ComputerUseAppIcons } from '@renderer/components/chat/messages/tools/automation/ComputerUseAppIcons'
 import enUsCatalog from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
+import { externalOpenTargetService } from '@renderer/services/externalOpenTargetService'
 import { toast } from '@renderer/services/toast'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import type { AgentRightPaneStatus, AgentRunTask } from '../agentRightPaneProjection'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
@@ -358,52 +362,75 @@ it('shows finished shell commands newest-first without raw taskType noise and ex
 describe('workspace open button', () => {
   const fileManagerTarget = { id: 'file_manager', kind: 'file_manager' as const }
 
-  it('ensures a system workspace directory before opening it', async () => {
-    const user = userEvent.setup()
-    const calls: string[] = []
-    const workspacePath = '/data/Agents/system/2026-12-29/session-1'
-    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-      if (route === 'external_app.target.list') {
-        return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
-      }
-      calls.push(route)
-      return undefined
-    })
-    const toastError = vi.spyOn(toast, 'error').mockClear()
+  it.each(['system', 'user'] as const)(
+    'opens a %s workspace via a single ai.agent.session.workspace.open IPC without passing paths',
+    async (workspaceType) => {
+      const user = userEvent.setup()
+      const calls: Array<{ route: string; payload: unknown }> = []
+      const workspacePath =
+        workspaceType === 'system' ? '/data/Agents/system/2026-12-29/session-1' : '/home/alice/project'
+      const rememberPreference = vi.spyOn(externalOpenTargetService, 'rememberPreference')
+      vi.spyOn(ipcApi, 'request').mockImplementation(async (route, payload) => {
+        if (route === 'external_app.target.list') {
+          return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
+        }
+        calls.push({ route, payload })
+        return undefined
+      })
+      const toastError = vi.spyOn(toast, 'error').mockClear()
 
-    render(
-      <SWRConfig value={{ provider: () => new Map() }}>
-        <AgentSessionDetailsSections
-          sessionId="session-1"
-          workspaceType="system"
-          workspacePath={workspacePath}
-          status={status([])}
-        />
-      </SWRConfig>
-    )
+      render(
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <AgentSessionDetailsSections
+            sessionId="session-1"
+            workspaceType={workspaceType}
+            workspaceName={workspaceType === 'user' ? 'My Project' : undefined}
+            workspacePath={workspacePath}
+            status={status([])}
+          />
+        </SWRConfig>
+      )
 
-    const button = await screen.findByRole('button', { name: /common\.open_in/ })
-    await waitFor(() => expect(button).toBeEnabled())
-    await user.click(button)
+      const button = await screen.findByRole('button', { name: /common\.open_in/ })
+      await waitFor(() => expect(button).toBeEnabled())
+      await user.click(button)
 
-    await waitFor(() => expect(calls).toEqual(['ai.agent.session.workspace.ensure', 'external_app.target.open']))
-    expect(ipcApi.request).toHaveBeenCalledWith('ai.agent.session.workspace.ensure', { sessionId: 'session-1' })
-    expect(toastError).not.toHaveBeenCalled()
-  })
+      await waitFor(() =>
+        expect(calls).toEqual([
+          { route: 'ai.agent.session.workspace.open', payload: { sessionId: 'session-1', targetId: 'file_manager' } }
+        ])
+      )
+      expect(rememberPreference).toHaveBeenCalledWith(workspacePath, 'directory', 'file_manager')
+      expect(toastError).not.toHaveBeenCalled()
+    }
+  )
 
-  it('shows a localized error without raw path and skips opening when ensuring a system workspace fails', async () => {
+  it.each([
+    {
+      name: 'workspace unavailable',
+      error: new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE, 'EACCES: /secret/path'),
+      expectedToast: 'agent.session.workspace_open.prepare_failed'
+    },
+    {
+      name: 'session not found',
+      error: new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, 'Session missing'),
+      expectedToast: 'agent.session.workspace_open.session_not_found'
+    },
+    {
+      name: 'open target unavailable',
+      error: new IpcError('FILE_OPEN_TARGET_UNAVAILABLE', 'Refusing to open an unavailable path'),
+      expectedToast:
+        'files.error.open_path:path=/data/Agents/system/2026-12-29/session-2: Refusing to open an unavailable path'
+    }
+  ])('maps $name error and logs a warning', async ({ error, expectedToast }) => {
     const user = userEvent.setup()
     const workspacePath = '/data/Agents/system/2026-12-29/session-2'
-    const calls: string[] = []
+    const warn = vi.spyOn(loggerService.withContext('AgentSessionWorkspaceOpen'), 'warn').mockImplementation(() => {})
     vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
       if (route === 'external_app.target.list') {
         return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
       }
-      calls.push(route)
-      if (route === 'ai.agent.session.workspace.ensure') {
-        throw new Error(`EACCES: ${workspacePath}`)
-      }
-      return undefined
+      throw error
     })
     const toastError = vi.spyOn(toast, 'error').mockClear()
 
@@ -422,37 +449,7 @@ describe('workspace open button', () => {
     await waitFor(() => expect(button).toBeEnabled())
     await user.click(button)
 
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith('agent.session.workspace_open.prepare_failed'))
-    expect(calls).toEqual(['ai.agent.session.workspace.ensure'])
-  })
-
-  it('does not call workspace.ensure for a user workspace', async () => {
-    const user = userEvent.setup()
-    const calls: string[] = []
-    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-      if (route === 'external_app.target.list') {
-        return { pathKind: 'directory', recommendedTargetId: 'file_manager', targets: [fileManagerTarget] }
-      }
-      calls.push(route)
-      return undefined
-    })
-
-    render(
-      <SWRConfig value={{ provider: () => new Map() }}>
-        <AgentSessionDetailsSections
-          sessionId="session-3"
-          workspaceType="user"
-          workspaceName="My Project"
-          workspacePath="/home/alice/project"
-          status={status([])}
-        />
-      </SWRConfig>
-    )
-
-    const button = await screen.findByRole('button', { name: /common\.open_in/ })
-    await waitFor(() => expect(button).toBeEnabled())
-    await user.click(button)
-
-    await waitFor(() => expect(calls).toEqual(['external_app.target.open']))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(expectedToast))
+    expect(warn).toHaveBeenCalledTimes(1)
   })
 })

@@ -18,6 +18,7 @@ import { usePreferredExternalOpenTarget } from '@renderer/hooks/useExternalOpenT
 import type { ExternalOpenTargetPathKind } from '@renderer/services/externalOpenTargetService'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import type { ExternalOpenTarget } from '@shared/types/externalApp'
 
 import { OpenTargetIcon } from './OpenTargetIcon'
 import { getOpenTargetBadge, getOpenTargetLabel } from './openTargetPresentation'
@@ -31,7 +32,7 @@ const SPLIT_BUTTON_CLASS = 'h-full rounded-none p-0'
 export interface OpenTargetButtonProps {
   targetPath: string
   pathKind: ExternalOpenTargetPathKind
-  beforeOpen?: () => Promise<boolean | void> | boolean | void
+  onOpen?: (target: ExternalOpenTarget) => Promise<void>
   primaryContent?: ReactNode
   primaryShortcut?: ReactNode
   primaryClassName?: string
@@ -45,7 +46,7 @@ export interface OpenTargetButtonProps {
 export function OpenTargetButton({
   targetPath,
   pathKind,
-  beforeOpen,
+  onOpen,
   primaryContent,
   primaryShortcut,
   primaryClassName,
@@ -62,7 +63,10 @@ export function OpenTargetButton({
   const handleOpen = useCallback(
     async (target = selectedTarget) => {
       if (!target) return
-      if ((await beforeOpen?.()) === false) return
+      if (onOpen) {
+        await onOpen(target)
+        return
+      }
       try {
         await openTarget(target)
       } catch (error) {
@@ -70,7 +74,7 @@ export function OpenTargetButton({
         toast.error(formatErrorMessageWithPrefix(error, prefix, { preservePrefix: true }))
       }
     },
-    [beforeOpen, openTarget, selectedTarget, t, targetPath]
+    [onOpen, openTarget, selectedTarget, t, targetPath]
   )
 
   const primaryLabel = selectedTarget

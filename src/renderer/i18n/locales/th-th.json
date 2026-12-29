@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "การตั้งค่าโปรเจกต์",
   "agent.session.workdir.rename.trigger": "การตั้งค่าโปรเจกต์",
   "agent.session.workspace_open.prepare_failed": "ไม่สามารถเตรียมโฟลเดอร์พื้นที่ทำงานของงานได้ กรุณาตรวจสอบสิทธิ์ของโฟลเดอร์หรือเลือกโปรเจกต์",
+  "agent.session.workspace_open.session_not_found": "งานนี้ไม่มีอยู่อีกต่อไปหรือถูกเก็บถาวรแล้ว",
   "agent.session.workspace_selector.create_failed": "ไม่สามารถเพิ่มโปรเจกต์ได้",
   "agent.session.workspace_selector.create_new": "เพิ่มโปรเจกต์ใหม่",
   "agent.session.workspace_selector.empty_text": "ไม่มีโปรเจกต์",

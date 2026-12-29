@@ -14,9 +14,15 @@ import {
 } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
+import {
+  AgentSessionWorkspaceError,
+  assertAgentSessionWorkspaceDirectory,
+  ensureSystemWorkspaceDirectory
+} from '@main/ai/runtime/agentSessionWorkspace'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -360,6 +366,94 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   workspaceStoragePaths(workspace: string): string[] {
     return ['', ...storage.WORKSPACE_STORAGE_SUFFIXES].map((suffix) => `${workspace}${suffix}`)
+  }
+
+  /** Ensures an active managed system workspace directory exists without colliding with storage recovery. */
+  async ensureActiveSystemWorkspace(workspace: Workspace): Promise<void> {
+    if (this.isRelocationBlocked(workspace.path)) {
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.relocation_pending', { path: workspace.path })
+      )
+    }
+    const root = path.resolve(application.getPath('feature.agents.system_workspaces'))
+    const target = path.resolve(workspace.path)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.outside_root', { path: workspace.path }))
+    }
+
+    const paths = this.workspaceStoragePaths(workspace.path)
+    let release: ReturnType<AgentWorkspaceStorageService['reserveWorkspaceStorage']>
+    try {
+      release = this.reserveWorkspaceStorage(paths, workspace.path)
+    } catch (error) {
+      logger.warn('Failed to reserve system workspace storage', { workspace: workspace.path, error })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.inaccessible', { path: workspace.path }))
+    }
+    if (release === 'claimed') {
+      logger.warn('Refusing to materialize system workspace claimed by another workspace', {
+        workspace: workspace.path
+      })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.inaccessible', { path: workspace.path }))
+    }
+    if (release === 'in-use') {
+      logger.warn('System workspace storage is currently in use', { workspace: workspace.path })
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.inaccessible', { path: workspace.path }),
+        true
+      )
+    }
+    if (typeof release === 'function') {
+      try {
+        let state: Awaited<ReturnType<AgentWorkspaceStorageService['inspect']>>
+        try {
+          state = await this.inspect(root, workspace)
+        } catch (error) {
+          logger.warn('Failed to inspect system workspace storage state', { workspace: workspace.path, error })
+          throw new AgentSessionWorkspaceError(
+            t('agent.session.workspace_status.inaccessible', { path: workspace.path })
+          )
+        }
+        // Creating an empty folder while archive/restore/pending artifacts exist breaks restore.
+        if (state?.record || state?.archive || state?.pending) {
+          logger.warn('Refusing to materialize system workspace with pending storage state', {
+            workspace: workspace.path,
+            hasRecord: Boolean(state.record),
+            hasArchive: state.archive,
+            hasPending: state.pending
+          })
+          throw new AgentSessionWorkspaceError(
+            t('agent.session.workspace_status.inaccessible', { path: workspace.path })
+          )
+        }
+        if (!state?.directory) {
+          await ensureSystemWorkspaceDirectory(workspace.path)
+        }
+        await assertAgentSessionWorkspaceDirectory(workspace.id, workspace.path)
+        return
+      } finally {
+        release()
+      }
+    }
+
+    const claims = agentWorkspaceService
+      .listStorageClaims()
+      .filter((row) => row.type !== AGENT_WORKSPACE_TYPE.SYSTEM || path.resolve(row.path) !== target)
+    const exactContains = createPathContainmentCheck(paths, new Map())
+    if (claims.some((row) => exactContains(row.path))) {
+      logger.warn('Refusing to materialize system workspace claimed by another workspace', {
+        workspace: workspace.path
+      })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.inaccessible', { path: workspace.path }))
+    }
+    if ([...this.reservations].some((reservation) => paths.some(reservation.overlaps))) {
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.inaccessible', { path: workspace.path }),
+        true
+      )
+    }
+    await ensureSystemWorkspaceDirectory(workspace.path)
+    await assertAgentSessionWorkspaceDirectory(workspace.id, workspace.path)
   }
 
   private async withSystemWorkspaceStorage<T>(workspace: string, operation: () => Promise<T>): Promise<T | undefined> {

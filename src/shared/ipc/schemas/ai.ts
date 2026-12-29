@@ -934,8 +934,8 @@ export const aiRequestSchemas = {
     input: z.strictObject({ sessionId: z.string().min(1), workspace: AgentSessionWorkspaceSourceSchema }),
     output: AgentSessionEntitySchema
   }),
-  'ai.agent.session.workspace.ensure': defineRoute({
-    input: z.strictObject({ sessionId: z.string().min(1) }),
+  'ai.agent.session.workspace.open': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), targetId: z.string().min(1) }),
     output: z.void()
   }),
   'ai.agent.session.restore': defineRoute({

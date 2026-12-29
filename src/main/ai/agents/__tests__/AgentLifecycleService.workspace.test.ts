@@ -25,6 +25,7 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { aiHandlers } from '@main/ipc/handlers/ai'
+import { externalAppService } from '@main/services/externalApp'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
@@ -67,7 +68,8 @@ vi.mock('@application', async () => {
       isSessionBusy: () => false,
       isSessionBusyForArchive: mocks.busyForArchive,
       closeSession: mocks.closeSession,
-      closeSessionForArchive: mocks.closeSessionForArchive
+      closeSessionForArchive: mocks.closeSessionForArchive,
+      changeWorkspace: (_id: string, operation: () => unknown) => operation()
     },
     AgentSessionDeliveryService: {
       // The real disposable is idempotent — repeated dispose() is a no-op.
@@ -1695,5 +1697,203 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     } finally {
       MockApplicationUtils.setService('TerminalService', originalTerminal)
     }
+  })
+
+  describe('openSessionWorkspace and creation/reconciliation materialization', () => {
+    it('always opens the authoritative DB path after workspace changes without accepting renderer paths', async () => {
+      const openTarget = vi.spyOn(externalAppService, 'openTarget').mockResolvedValue(undefined)
+      const movedPath = path.join(root, '2026-10-12', 'system-moved')
+      dbh.db.update(agentWorkspaceTable).set({ path: movedPath }).where(eq(agentWorkspaceTable.id, 'system')).run()
+
+      expect(existsSync(movedPath)).toBe(false)
+      await lifecycle.openSessionWorkspace('system', 'file_manager')
+
+      expect(existsSync(movedPath)).toBe(true)
+      expect(openTarget).toHaveBeenCalledExactlyOnceWith(movedPath, 'file_manager', 'directory')
+    })
+
+    it('rejects archived and purged sessions with NOT_FOUND without recreating directories or opening targets', async () => {
+      const openTarget = vi.spyOn(externalAppService, 'openTarget').mockResolvedValue(undefined)
+      const systemDir = path.join(root, '2026-10-12', 'system')
+      await lifecycle.archiveSessions(['system'])
+      await rm(systemDir, { recursive: true, force: true })
+
+      await expect(lifecycle.openSessionWorkspace('system', 'file_manager')).rejects.toMatchObject({
+        code: 'NOT_FOUND'
+      })
+      expect(existsSync(systemDir)).toBe(false)
+      expect(openTarget).not.toHaveBeenCalled()
+
+      await lifecycle.purgeSessions(['system'])
+      await expect(lifecycle.openSessionWorkspace('system', 'file_manager')).rejects.toMatchObject({
+        code: 'NOT_FOUND'
+      })
+      expect(existsSync(systemDir)).toBe(false)
+      expect(openTarget).not.toHaveBeenCalled()
+    })
+
+    it('serializes openSessionWorkspace behind an in-flight archiveSessions lock', async () => {
+      const openTarget = vi.spyOn(externalAppService, 'openTarget').mockResolvedValue(undefined)
+      const systemDir = path.join(root, '2026-10-12', 'system')
+      const gate = Promise.withResolvers<void>()
+      const enteredArchive = Promise.withResolvers<void>()
+      mocks.closeSessionForArchive.mockImplementationOnce(async () => {
+        enteredArchive.resolve()
+        await gate.promise
+      })
+
+      const archivePromise = lifecycle.archiveSessions(['system'])
+      await enteredArchive.promise
+      const openPromise = lifecycle.openSessionWorkspace('system', 'file_manager')
+
+      await rm(systemDir, { recursive: true, force: true })
+      gate.resolve()
+      await archivePromise
+
+      await expect(openPromise).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      expect(existsSync(systemDir)).toBe(false)
+      expect(openTarget).not.toHaveBeenCalled()
+    })
+
+    it('opens environment.path for environment-bound sessions without auto-creating missing directories', async () => {
+      const parentDir = path.join(root, 'env-open-user-ws')
+      const envDir = path.join(root, 'env-open-worktree')
+      await mkdir(parentDir, { recursive: true })
+      const userWorkspace = agentWorkspaceService.findOrCreateByPath(parentDir)
+      const env = dbh.db.transaction((tx) =>
+        agentWorkspaceEnvironmentService.createTx(tx, {
+          workspaceId: userWorkspace.id,
+          path: envDir,
+          name: 'worktree',
+          pluginId: 'plugin.vcs',
+          provisionerId: 'worktree',
+          provisionerStateJson: '{}'
+        })
+      )
+      const envSession = agentSessionService.create({
+        agentId: 'agent',
+        name: 'Env Session',
+        workspace: { type: 'user', workspaceId: userWorkspace.id }
+      })
+      agentSessionService.setEnvironment(envSession.id, env.id)
+
+      const openTarget = vi.spyOn(externalAppService, 'openTarget')
+      openTarget.mockResolvedValueOnce(undefined)
+      await lifecycle.openSessionWorkspace(envSession.id, 'file_manager')
+      expect(openTarget).toHaveBeenCalledWith(envDir, 'file_manager', 'directory')
+      expect(existsSync(envDir)).toBe(false)
+
+      openTarget.mockRestore()
+      await expect(lifecycle.openSessionWorkspace(envSession.id, 'file_manager')).rejects.toThrow(
+        'Refusing to open an unavailable path'
+      )
+      expect(existsSync(envDir)).toBe(false)
+    })
+
+    it('materializes system workspaces on reuseOrCreateSession, setSessionWorkspace, and onSessionCreated', async () => {
+      const originalTerminal = application.get('TerminalService')
+      MockApplicationUtils.setService('TerminalService', {
+        ...originalTerminal,
+        changeWorkspace: (_id: string, operation: () => unknown) => operation()
+      })
+      try {
+        const reused = await lifecycle.reuseOrCreateSession({ agentId: 'agent', workspace: { type: 'system' } })
+        expect(reused.created).toBe(true)
+        expect(existsSync(reused.session.workspace.path)).toBe(true)
+
+        const userOnly = agentSessionService.create({
+          agentId: 'agent',
+          name: '',
+          workspace: { type: 'user', workspaceId: 'user' }
+        })
+        const switched = await lifecycle.setSessionWorkspace(userOnly.id, { type: 'system' })
+        expect(switched.workspace.type).toBe('system')
+        expect(existsSync(switched.workspace.path)).toBe(true)
+
+        await lifecycle._doInit()
+        try {
+          const direct = agentSessionService.create({
+            agentId: 'agent',
+            name: 'Direct API',
+            workspace: { type: 'system' }
+          })
+          await vi.waitFor(() => expect(existsSync(direct.workspace.path)).toBe(true))
+        } finally {
+          await lifecycle._doStop()
+        }
+      } finally {
+        MockApplicationUtils.setService('TerminalService', originalTerminal)
+      }
+    })
+
+    it('does not fail reuseOrCreateSession or setSessionWorkspace when best-effort materialization fails', async () => {
+      const originalTerminal = application.get('TerminalService')
+      MockApplicationUtils.setService('TerminalService', {
+        ...originalTerminal,
+        changeWorkspace: (_id: string, operation: () => unknown) => operation()
+      })
+      const warn = vi.spyOn(loggerService.withContext('AgentLifecycleService'), 'warn').mockImplementation(() => {})
+      const ensureSpy = vi
+        .spyOn(agentWorkspaceStorageService, 'ensureActiveSystemWorkspace')
+        .mockRejectedValue(new Error('disk full'))
+      try {
+        const created = await lifecycle.reuseOrCreateSession({ agentId: 'agent', workspace: { type: 'system' } })
+        expect(created.created).toBe(true)
+
+        const userSession = agentSessionService.create({
+          agentId: 'agent',
+          name: '',
+          workspace: { type: 'user', workspaceId: 'user' }
+        })
+        const switched = await lifecycle.setSessionWorkspace(userSession.id, { type: 'system' })
+        expect(switched.workspace.type).toBe('system')
+        expect(ensureSpy).toHaveBeenCalled()
+        expect(warn).toHaveBeenCalled()
+      } finally {
+        MockApplicationUtils.setService('TerminalService', originalTerminal)
+      }
+    })
+
+    it('heals missing active system workspaces in reconcileActiveSystemWorkspaces and sweepOrphans while respecting pending restore and relocation blocks', async () => {
+      const systemDir = path.join(root, '2026-10-12', 'system')
+      await rm(systemDir, { recursive: true, force: true })
+      const journalPath = path.join(root, 'restore.journal.json')
+      const baseGetPath = vi.mocked(application.getPath).getMockImplementation()!
+      vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
+        key === 'feature.backup.restore.file' ? journalPath : baseGetPath(key, filename)
+      )
+
+      await writeFile(
+        journalPath,
+        JSON.stringify({
+          version: 1,
+          restoreId: 'r1',
+          createdAt: '2026-12-29T00:00:00.000Z',
+          state: 'staged',
+          db: {
+            promote: 'staged/work.sqlite',
+            aside: 'aside/work.sqlite',
+            fingerprint: 'fp',
+            chain: [{ folderMillis: 1, hash: 'h' }]
+          },
+          fileResources: []
+        })
+      )
+      await lifecycle.reconcileActiveSystemWorkspaces()
+      expect(existsSync(systemDir)).toBe(false)
+
+      await rm(journalPath, { force: true })
+      agentWorkspaceStorageService.blockRelocation(systemDir)
+      await lifecycle.reconcileActiveSystemWorkspaces()
+      expect(existsSync(systemDir)).toBe(false)
+
+      agentWorkspaceStorageService.completeRelocation(systemDir, systemDir)
+      await lifecycle.reconcileActiveSystemWorkspaces()
+      expect(existsSync(systemDir)).toBe(true)
+
+      await rm(systemDir, { recursive: true, force: true })
+      await lifecycle.sweepOrphans()
+      expect(existsSync(systemDir)).toBe(true)
+    })
   })
 })

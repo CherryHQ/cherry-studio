@@ -610,8 +610,8 @@ const NO_ENSURE = [
   'feature.binary.data.aube_metadata_cache',
   'feature.binary.data.uv_cache',
   'feature.binary.powershell',
-  // AgentSessionService stores this path through DataApi. The runtime creates
-  // the concrete session directory later, keeping database writes filesystem-free.
+  // AgentSessionService stores this path through DataApi. AgentLifecycleService
+  // and the runtime materialize the directory post-commit, keeping DB writes FS-free.
   'feature.agents.system_workspaces',
   // Materialized lazily only when the user creates an empty project inside it.
   'feature.agents.projects',

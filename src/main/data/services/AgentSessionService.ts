@@ -305,6 +305,8 @@ export class AgentSessionService {
       .get()
     if (row?.owner) throw new Error('Child execution must be accessed through its native owner')
   }
+  private readonly sessionCreated = new Emitter<AgentSessionEntity>()
+  readonly onSessionCreated: Event<AgentSessionEntity> = this.sessionCreated.event
   private readonly sessionUpdated = new Emitter<{ sessionId: string; messagesChanged?: boolean }>()
   readonly onSessionUpdated: Event<{ sessionId: string; messagesChanged?: boolean }> = this.sessionUpdated.event
   private readonly catalogChanged = new Emitter<AgentSessionCatalogChangedEvent>()
@@ -512,7 +514,9 @@ export class AgentSessionService {
       }
     )
     this.notifyReadModelChange([id], 'membership')
-    return this.getById(id)
+    const session = this.getById(id)
+    this.sessionCreated.fire(session)
+    return session
   }
 
   /**

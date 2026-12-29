@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "專案設定",
   "agent.session.workdir.rename.trigger": "專案設定",
   "agent.session.workspace_open.prepare_failed": "無法準備任務工作區資料夾。請檢查資料夾權限或選擇一個專案。",
+  "agent.session.workspace_open.session_not_found": "此任務已不存在或已封存。",
   "agent.session.workspace_selector.create_failed": "新增專案失敗。",
   "agent.session.workspace_selector.create_new": "新增專案",
   "agent.session.workspace_selector.empty_text": "目前沒有專案",

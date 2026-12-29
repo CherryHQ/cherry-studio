@@ -240,11 +240,17 @@ it('requires a valid workspace source and session for workspace switching', () =
   expect(schema.safeParse({ sessionId: '', workspace: { type: 'system' } }).success).toBe(false)
 })
 
-it('accepts only sessionId when ensuring a system workspace directory', () => {
-  const schema = aiRequestSchemas['ai.agent.session.workspace.ensure'].input
-  expect(schema.safeParse({ sessionId: 'session-1' }).success).toBe(true)
-  expect(schema.safeParse({ sessionId: '' }).success).toBe(false)
-  expect(schema.safeParse({ sessionId: 'session-1', path: '/tmp/arbitrary' }).success).toBe(false)
+it('accepts only sessionId and targetId when opening a session workspace', () => {
+  const schema = aiRequestSchemas['ai.agent.session.workspace.open'].input
+  expect(schema.safeParse({ sessionId: 'session-1', targetId: 'file_manager' }).success).toBe(true)
+  expect(schema.safeParse({ sessionId: '', targetId: 'file_manager' }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: 'session-1', targetId: '' }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: 'session-1', targetId: 'file_manager', path: '/tmp/arbitrary' }).success).toBe(
+    false
+  )
+  expect(
+    schema.safeParse({ sessionId: 'session-1', targetId: 'file_manager', targetPath: '/tmp/arbitrary' }).success
+  ).toBe(false)
 })
 
 describe('ai.agent.session.restore IPC schema', () => {

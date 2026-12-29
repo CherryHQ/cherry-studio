@@ -21,6 +21,10 @@ class ExternalOpenTargetService {
 
   async open(targetPath: string, pathKind: ExternalOpenTargetPathKind, targetId: string): Promise<void> {
     await ipcApi.request('external_app.target.open', { targetPath, pathKind, targetId })
+    this.rememberPreference(targetPath, pathKind, targetId)
+  }
+
+  rememberPreference(targetPath: string, pathKind: ExternalOpenTargetPathKind, targetId: string): void {
     const scope = getExternalOpenTargetScope(targetPath, pathKind)
     cacheService.setPersist('external_app.target.preferences', (preferences) => ({
       ...preferences,

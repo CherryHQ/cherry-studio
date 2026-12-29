@@ -16,6 +16,7 @@ import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { externalAppService } from '@main/services/externalApp'
 import { protectLocalAgentEnvironment } from '@main/services/localAgentCredentials'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import {
@@ -30,7 +31,7 @@ import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessio
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import {
   type AgentSessionEntity,
@@ -38,7 +39,7 @@ import {
   type ReusableAgentSessionPlaceholdersResponse,
   type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { KeyedMutex } from '@shared/utils/async'
 
 import {
@@ -91,6 +92,7 @@ export class AgentLifecycleService extends BaseService {
   private readonly sessionLocks = new KeyedMutex()
   private readonly ingressHolds = new Set<symbol>()
   private readonly inFlight = new Map<Promise<unknown>, string>()
+  private reconcileAbortController: AbortController | undefined
   private isShuttingDown = false
 
   protected override onInit(): void {
@@ -108,10 +110,25 @@ export class AgentLifecycleService extends BaseService {
   protected override onReady(): void {
     application.get('DbService').withWriteTx((tx) => this.reconcileSchedulesTx(tx))
     agentSessionContextService.setReclaimableObserver((targets) => enqueueScopedAutoGc(targets))
+    this.registerDisposable(
+      agentSessionService.onSessionCreated((session) => {
+        if (!session.environment && session.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+          void this.ensureSystemWorkspaceBestEffort(session.id)
+        }
+      })
+    )
+    const controller = new AbortController()
+    this.reconcileAbortController = controller
+    void this.reconcileActiveSystemWorkspaces(controller.signal).catch((error) => {
+      if (controller.signal.aborted || error instanceof AgentLifecyclePausedError) return
+      logger.warn('Failed to reconcile active system workspaces on startup', { error })
+    })
   }
 
   protected override async onStop(): Promise<void> {
     this.isShuttingDown = true
+    this.reconcileAbortController?.abort()
+    this.reconcileAbortController = undefined
     agentSessionContextService.setReclaimableObserver(undefined)
     while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight.keys()])
   }
@@ -376,6 +393,24 @@ export class AgentLifecycleService extends BaseService {
     })
   }
 
+  async openSessionWorkspace(sessionId: string, targetId: string): Promise<void> {
+    const cwd = await this.runOperation('prepare-session-workspace:' + sessionId, () =>
+      this.sessionLocks.runExclusive(sessionId, async () => {
+        const session = agentSessionService.getById(sessionId)
+        const targetPath = getSessionWorkingDirectory(session)
+        if (!session.environment && session.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+          await application.get('AgentWorkspaceStorageService').ensureActiveSystemWorkspace({
+            id: session.id,
+            path: session.workspace.path
+          })
+        }
+        return targetPath
+      })
+    )
+    // Open outside sessionLocks so slow external launches never block lifecycle mutations or shutdown drain.
+    await externalAppService.openTarget(cwd, targetId, 'directory')
+  }
+
   setSessionWorkspace(id: string, source: AgentSessionWorkspaceSource) {
     return this.runOperation('set-session-workspace:' + id, () =>
       this.sessionLocks.runExclusive(id, async () => {
@@ -386,11 +421,25 @@ export class AgentLifecycleService extends BaseService {
             : current.workspace.type === 'user' && current.workspaceId === source.workspaceId
         agentSessionService.assertWorkspaceChangeAllowed(id)
         if (unchanged) return current
-        return application
+        const updated = await application
           .get('AgentSessionRuntimeService')
           .changeWorkspace(id, () =>
             application.get('TerminalService').changeWorkspace(id, () => agentSessionService.setWorkspace(id, source))
           )
+        if (!hasPendingRestore() && !updated.environment && updated.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+          try {
+            await application.get('AgentWorkspaceStorageService').ensureActiveSystemWorkspace({
+              id: updated.id,
+              path: updated.workspace.path
+            })
+          } catch (error) {
+            logger.warn('Failed to materialize system workspace directory after switch; will retry on use', {
+              sessionId: updated.id,
+              error
+            })
+          }
+        }
+        return updated
       })
     )
   }
@@ -484,6 +533,35 @@ export class AgentLifecycleService extends BaseService {
     })
   }
 
+  async reconcileActiveSystemWorkspaces(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
+    await this.runOperation('reconcile-active-system-workspaces', async () => {
+      if (signal?.aborted || hasPendingRestore()) return
+      for (const { id } of agentSessionService.listSystemWorkspaceSessions()) {
+        if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
+        await this.sessionLocks.runExclusive(id, async () => {
+          if (signal?.aborted || this.isShuttingDown || hasPendingRestore()) return
+          for (const workspace of agentSessionService.listSystemWorkspaceSessions([id])) {
+            const active = workspace.deletedAt === null || workspace.sharedWithLiveSession
+            if (!active) continue
+            try {
+              const storage = application.get('AgentWorkspaceStorageService')
+              await storage.reconcileWorkspace(workspace, 'active', this.quiesceWorkspace)
+              if (!storage.isRelocationBlocked(workspace.path)) {
+                await storage.ensureActiveSystemWorkspace(workspace)
+              }
+            } catch (error) {
+              logger.warn('Failed to reconcile active system workspace directory', {
+                workspace: workspace.path,
+                error
+              })
+            }
+          }
+        })
+      }
+    })
+  }
+
   sweepOrphans(signal?: AbortSignal) {
     return this.runOperation('sweep-agent-orphans', async () => {
       if (hasPendingRestore()) return sweepAgentOrphans(signal)
@@ -494,7 +572,8 @@ export class AgentLifecycleService extends BaseService {
             // A workspace another live session uses stays as it is, whatever this session's state.
             const active = workspace.deletedAt === null || workspace.sharedWithLiveSession
             try {
-              await application.get('AgentWorkspaceStorageService').reconcileWorkspace(
+              const storage = application.get('AgentWorkspaceStorageService')
+              await storage.reconcileWorkspace(
                 workspace,
                 active ? 'active' : 'archived',
                 this.quiesceWorkspace,
@@ -507,6 +586,9 @@ export class AgentLifecycleService extends BaseService {
                       pack: async () => this.enqueueWorkspaceArchive(workspace.id)
                     }
               )
+              if (active && !storage.isRelocationBlocked(workspace.path)) {
+                await storage.ensureActiveSystemWorkspace(workspace)
+              }
             } catch (error) {
               logger.warn('Workspace storage operation retained for retry', { workspace: workspace.path, error })
             }
@@ -754,11 +836,40 @@ export class AgentLifecycleService extends BaseService {
     })
   }
 
+  private async ensureSystemWorkspaceBestEffort(sessionId: string): Promise<void> {
+    if (this.isShuttingDown || hasPendingRestore()) return
+    try {
+      await this.runOperation('ensure-system-workspace:' + sessionId, () =>
+        this.sessionLocks.runExclusive(sessionId, async () => {
+          if (hasPendingRestore()) return
+          let session: AgentSessionEntity
+          try {
+            session = agentSessionService.getById(sessionId)
+          } catch (error) {
+            if (isDataApiResourceNotFoundError(error, 'Session')) return
+            throw error
+          }
+          if (session.environment || session.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM) return
+          await application.get('AgentWorkspaceStorageService').ensureActiveSystemWorkspace({
+            id: session.id,
+            path: session.workspace.path
+          })
+        })
+      )
+    } catch (error) {
+      if (error instanceof AgentLifecyclePausedError) return
+      logger.warn('Failed to materialize system workspace directory; will retry on use', { sessionId, error })
+    }
+  }
+
   private async reuseOrCreateSessionInternal(
     input: ReuseOrCreateAgentSessionDto
   ): Promise<ReusableAgentSessionPlaceholdersResponse> {
     const result = agentSessionService.reuseOrCreatePlaceholderWithImpact(input)
     await this.finishDeletion(result.deletedDuplicateSessionIds, result.deliveryResults)
+    if (!result.session.environment && result.session.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
+      await this.ensureSystemWorkspaceBestEffort(result.session.id)
+    }
     return {
       session: result.session,
       created: result.created,

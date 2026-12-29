@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -9,6 +9,7 @@ import { create } from 'tar'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 
 import * as storage from '../agentWorkspaceStorage'
@@ -449,5 +450,105 @@ describe(`workspace storage protocol (${process.platform})`, () => {
     await expect(service.archiveWorkspace({ id: 'root', path: root }, quiesce)).rejects.toThrow()
     await expect(service.archiveWorkspace({ id: 'outside', path: path.dirname(root) }, quiesce)).rejects.toThrow()
     expect(await output()).toBe('recoverable output')
+  })
+
+  describe('ensureActiveSystemWorkspace', () => {
+    it('creates a missing system workspace even before the managed root exists and is idempotent', async () => {
+      const missingRoot = path.join(root, 'uninitialized-system-root')
+      const target = path.join(missingRoot, '2026-12-29', 'session-new')
+      vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
+        key === 'feature.agents.system_workspaces' ? missingRoot : file ? path.join(root, file) : root
+      )
+
+      await service.ensureActiveSystemWorkspace({ id: 'session-new', path: target })
+      expect(existsSync(target)).toBe(true)
+
+      await writeFile(path.join(target, 'keep.txt'), 'ok')
+      await service.ensureActiveSystemWorkspace({ id: 'session-new', path: target })
+      expect(await readFile(path.join(target, 'keep.txt'), 'utf8')).toBe('ok')
+    })
+
+    it('rejects paths outside the managed root or while relocation is blocked without creating them', async () => {
+      const outside = path.join(path.dirname(root), `outside-${Date.now()}`)
+      await expect(service.ensureActiveSystemWorkspace({ id: 'outside', path: outside })).rejects.toThrow()
+      expect(existsSync(outside)).toBe(false)
+
+      const blocked = path.join(root, '2026-12-29', 'blocked-session')
+      service.blockRelocation(blocked)
+      await expect(service.ensureActiveSystemWorkspace({ id: 'blocked', path: blocked })).rejects.toThrow()
+      expect(existsSync(blocked)).toBe(false)
+    })
+
+    it('refuses to create an empty directory over an archived workspace and keeps restore working', async () => {
+      await archive()
+      expect(existsSync(workspace.path)).toBe(false)
+      expect(existsSync(`${workspace.path}.tar.gz`)).toBe(true)
+
+      await expect(service.ensureActiveSystemWorkspace(workspace)).rejects.toThrow()
+      expect(existsSync(workspace.path)).toBe(false)
+
+      await restore()
+      expect(await output()).toBe('recoverable output')
+    })
+
+    it('refuses to create an empty directory when a pending .archiving directory or .storage.json exists', async () => {
+      const pendingDir = `${workspace.path}.archiving`
+      await rename(workspace.path, pendingDir)
+
+      await expect(service.ensureActiveSystemWorkspace(workspace)).rejects.toThrow()
+      expect(existsSync(workspace.path)).toBe(false)
+
+      await rm(pendingDir, { recursive: true, force: true })
+      await writeFile(`${workspace.path}.storage.json`, JSON.stringify({}))
+      await expect(service.ensureActiveSystemWorkspace(workspace)).rejects.toThrow()
+      expect(existsSync(workspace.path)).toBe(false)
+    })
+
+    it('rejects when another storage reservation holds the path with retryable=true', async () => {
+      await rm(workspace.path, { recursive: true, force: true })
+      const release = service.reserveWorkspaceStorage(service.workspaceStoragePaths(workspace.path), workspace.path)
+      expect(typeof release).toBe('function')
+      try {
+        await expect(service.ensureActiveSystemWorkspace(workspace)).rejects.toMatchObject({ retryable: true })
+        expect(existsSync(workspace.path)).toBe(false)
+      } finally {
+        if (typeof release === 'function') release()
+      }
+    })
+
+    it('rejects symlinked paths inside the managed system workspaces root', async () => {
+      const outsideTarget = await mkdtemp(path.join(os.tmpdir(), 'workspace-outside-'))
+      try {
+        const symlinkParent = path.join(root, 'linked-date')
+        await symlink(outsideTarget, symlinkParent, 'junction')
+        const target = path.join(symlinkParent, 'session-uuid')
+
+        await expect(service.ensureActiveSystemWorkspace({ id: 'linked', path: target })).rejects.toThrow(
+          AgentSessionWorkspaceError
+        )
+        expect(existsSync(target)).toBe(false)
+      } finally {
+        await rm(outsideTarget, { recursive: true, force: true })
+      }
+    })
+
+    // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX directory permissions.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'rejects with AgentSessionWorkspaceError when the parent directory is read-only',
+      async () => {
+        const readOnlyParent = path.join(root, '2026-12-29')
+        await mkdir(readOnlyParent, { recursive: true })
+        await chmod(readOnlyParent, 0o555)
+        const target = path.join(readOnlyParent, 'readonly-session')
+        try {
+          await expect(service.ensureActiveSystemWorkspace({ id: 'readonly-session', path: target })).rejects.toThrow(
+            AgentSessionWorkspaceError
+          )
+          expect(existsSync(target)).toBe(false)
+        } finally {
+          await chmod(readOnlyParent, 0o755)
+        }
+      }
+    )
   })
 })

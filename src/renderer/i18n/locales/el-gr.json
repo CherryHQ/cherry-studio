@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "Ρυθμίσεις έργου",
   "agent.session.workdir.rename.trigger": "Ρυθμίσεις έργου",
   "agent.session.workspace_open.prepare_failed": "Δεν ήταν δυνατή η προετοιμασία του φακέλου χώρου εργασίας της εργασίας. Ελέγξτε τα δικαιώματα του φακέλου ή επιλέξτε ένα έργο.",
+  "agent.session.workspace_open.session_not_found": "Αυτή η εργασία δεν υπάρχει πλέον ή έχει αρχειοθετηθεί.",
   "agent.session.workspace_selector.create_failed": "Αποτυχία προσθήκης έργου.",
   "agent.session.workspace_selector.create_new": "Προσθήκη νέου έργου",
   "agent.session.workspace_selector.empty_text": "Κανένα έργο",

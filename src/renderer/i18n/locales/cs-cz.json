@@ -531,6 +531,7 @@
   "agent.session.workdir.rename.title": "Nastavení projektu",
   "agent.session.workdir.rename.trigger": "Nastavení projektu",
   "agent.session.workspace_open.prepare_failed": "Nepodařilo se připravit složku pracovního prostoru úkolu. Zkontrolujte oprávnění složky nebo vyberte projekt.",
+  "agent.session.workspace_open.session_not_found": "Tento úkol již neexistuje nebo byl archivován.",
   "agent.session.workspace_selector.create_failed": "Nepodařilo se přidat projekt.",
   "agent.session.workspace_selector.create_new": "Přidat nový projekt",
   "agent.session.workspace_selector.empty_text": "Žádné projekty",

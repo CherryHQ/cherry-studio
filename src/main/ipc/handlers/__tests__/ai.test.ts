@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
+import { loggerService } from '@logger'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
-import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
-import type * as AgentSessionWorkspace from '@main/ai/runtime/agentSessionWorkspace'
+import { AgentLifecyclePausedError, AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
@@ -27,8 +27,7 @@ const {
   createBuiltinSkillSession,
   createBuiltinSupportSession,
   localAgentAuthService,
-  openRequestPath,
-  ensureSessionSystemWorkspaceDirectory
+  openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
@@ -49,8 +48,7 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn(),
-  ensureSessionSystemWorkspaceDirectory: vi.fn()
+  openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService }))
@@ -59,15 +57,16 @@ vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
-vi.mock('@main/ai/runtime/agentSessionWorkspace', async (importOriginal) => {
-  const actual = await importOriginal<typeof AgentSessionWorkspace>()
-  return { ...actual, ensureSessionSystemWorkspaceDirectory }
-})
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent }))
 vi.mock('@main/ai/agents/createBuiltinAssistantSession', () => ({ createBuiltinAssistantSession }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession }))
 vi.mock('@main/ai/agents/createBuiltinSupportSession', () => ({ createBuiltinSupportSession }))
 vi.mock('@main/ai/agents/AgentLifecycleService', () => ({
+  AgentLifecyclePausedError: class AgentLifecyclePausedError extends Error {
+    constructor() {
+      super('Agent lifecycle writes are paused')
+    }
+  },
   AgentSessionArchiveBusyError: class AgentSessionArchiveBusyError extends Error {
     constructor(readonly sessionIds: string[]) {
       super('Agent Sessions are busy')
@@ -120,6 +119,7 @@ const agentLifecycleService = {
   archiveSessions: vi.fn(),
   deleteActiveSessionsPermanently: vi.fn(),
   restoreSession: vi.fn(),
+  openSessionWorkspace: vi.fn(),
   reassignSession: vi.fn(),
   restoreAgent: vi.fn(),
   reuseOrCreateSession: vi.fn(),
@@ -1021,33 +1021,47 @@ describe('aiHandlers — agent sessions & tasks', () => {
     })
   })
 
-  it('workspace.ensure resolves the session from the database and ensures its system directory', async () => {
-    const session = { id: 's1', workspace: { type: 'system', path: '/data/Agents/system/2026-12-29/s1' } }
-    agentSessionService.getById.mockReturnValue(session)
-    ensureSessionSystemWorkspaceDirectory.mockResolvedValue(undefined)
+  it('workspace.open delegates sessionId and targetId to AgentLifecycleService', async () => {
+    agentLifecycleService.openSessionWorkspace.mockResolvedValue(undefined)
 
-    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 's1' }, ctx)).resolves.toBeUndefined()
-    expect(agentSessionService.getById).toHaveBeenCalledExactlyOnceWith('s1')
-    expect(ensureSessionSystemWorkspaceDirectory).toHaveBeenCalledExactlyOnceWith(session)
+    await expect(
+      aiHandlers['ai.agent.session.workspace.open']({ sessionId: 's1', targetId: 'file_manager' }, ctx)
+    ).resolves.toBeUndefined()
+    expect(agentLifecycleService.openSessionWorkspace).toHaveBeenCalledExactlyOnceWith('s1', 'file_manager')
   })
 
-  it('workspace.ensure maps missing sessions and unavailable workspaces to domain IPC error codes', async () => {
-    agentSessionService.getById.mockImplementationOnce(() => {
-      throw DataApiErrorFactory.notFound('Session', 'missing')
-    })
-    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 'missing' }, ctx)).rejects.toMatchObject({
-      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND
-    })
+  it('workspace.open maps domain errors, passes through open errors, and logs warnings', async () => {
+    const warn = vi.spyOn(loggerService.withContext('ipc/ai'), 'warn').mockImplementation(() => {})
 
-    const session = { id: 's2', workspace: { type: 'system', path: '/data/Agents/system/2026-12-29/s2' } }
-    agentSessionService.getById.mockReturnValueOnce(session)
-    ensureSessionSystemWorkspaceDirectory.mockRejectedValueOnce(
+    agentLifecycleService.openSessionWorkspace.mockRejectedValueOnce(DataApiErrorFactory.notFound('Session', 'missing'))
+    await expect(
+      aiHandlers['ai.agent.session.workspace.open']({ sessionId: 'missing', targetId: 'file_manager' }, ctx)
+    ).rejects.toMatchObject({ code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND })
+
+    agentLifecycleService.openSessionWorkspace.mockRejectedValueOnce(
       new AgentSessionWorkspaceError('workspace inaccessible')
     )
-    await expect(aiHandlers['ai.agent.session.workspace.ensure']({ sessionId: 's2' }, ctx)).rejects.toMatchObject({
+    await expect(
+      aiHandlers['ai.agent.session.workspace.open']({ sessionId: 's2', targetId: 'file_manager' }, ctx)
+    ).rejects.toMatchObject({
       code: aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE,
       message: 'workspace inaccessible'
     })
+
+    agentLifecycleService.openSessionWorkspace.mockRejectedValueOnce(new AgentLifecyclePausedError())
+    await expect(
+      aiHandlers['ai.agent.session.workspace.open']({ sessionId: 's3', targetId: 'file_manager' }, ctx)
+    ).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE
+    })
+
+    const unavailable = new IpcError('FILE_OPEN_TARGET_UNAVAILABLE', 'Refusing to open an unavailable path')
+    agentLifecycleService.openSessionWorkspace.mockRejectedValueOnce(unavailable)
+    await expect(
+      aiHandlers['ai.agent.session.workspace.open']({ sessionId: 's4', targetId: 'file_manager' }, ctx)
+    ).rejects.toBe(unavailable)
+
+    expect(warn).toHaveBeenCalledTimes(4)
   })
 
   it('respond_tool_approval delegates to AiService with the resolved sender WebContents', async () => {

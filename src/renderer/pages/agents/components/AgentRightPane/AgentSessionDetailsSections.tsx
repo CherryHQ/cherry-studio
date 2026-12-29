@@ -48,7 +48,7 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
-import { ensureSessionSystemWorkspaceBeforeOpen } from './ensureSessionWorkspaceBeforeOpen'
+import { openAgentSessionWorkspace } from './openAgentSessionWorkspace'
 import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
@@ -543,9 +543,9 @@ export function AgentSessionDetailsSections({
               <OpenTargetButton
                 targetPath={workspacePath}
                 pathKind="directory"
-                beforeOpen={
-                  workspaceType === 'system' && sessionId
-                    ? () => ensureSessionSystemWorkspaceBeforeOpen({ sessionId, workspaceType, t })
+                onOpen={
+                  sessionId
+                    ? (target) => openAgentSessionWorkspace({ sessionId, target, fallbackPath: workspacePath, t })
                     : undefined
                 }
                 className="h-7 shrink-0"
