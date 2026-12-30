@@ -44,6 +44,7 @@ import {
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -174,6 +175,8 @@ import {
   readStoredAgentSessionPath,
   attachAgentSessionMessagePartsTx,
   ensureAgentSessionRootTx,
+  readAgentSessionHistoryRevisionMsTx,
+  touchAgentSessionHistoryRevisionTx,
   getAgentSessionHead,
   getVerifiedBranchEntry,
   hydrateAgentSessionMessageDataTx,
@@ -300,7 +303,7 @@ function isUnplacedRunInputCandidate(row: RunHistoryRow): boolean {
     !row.data.nativePlaced &&
     !row.data.locallyHandled &&
     !row.data.importedHistory &&
-    (row.inputContextId !== null || row.nativeInputId !== null)
+    (row.status === 'paused' || row.inputContextId !== null || row.nativeInputId !== null)
   )
 }
 
@@ -348,6 +351,19 @@ function compareCreatedIdAsc(a: { createdAt: number; id: string }, b: { createdA
 const MESSAGE_CURSOR_CONFIG = {
   fieldMessage: 'must be a valid message cursor',
   errorMessage: 'Invalid message cursor'
+}
+
+export interface PendingApprovalPartRow {
+  readonly sessionId: string
+  readonly agentId: string
+  readonly sessionName: string
+  readonly sessionUpdatedAt: number
+  readonly messageId: string
+  readonly messageUpdatedAt: number
+  readonly partId: string
+  readonly approvalId: string
+  readonly part: Extract<CherryMessagePart, { toolCallId: string }>
+  readonly createdAt: number
 }
 
 export interface AgentSessionMessageRangeMetadata {
@@ -1074,8 +1090,11 @@ export class AgentSessionMessageService {
    * The reply Main opened for an input. An input saved before replies were linked falls back to its
    * latest direct reply that no other input claims.
    */
-  replyTo(sessionId: string, inputId: string): { id: string; status: string } | undefined {
-    const db = application.get('DbService').getDb()
+  replyTo(
+    sessionId: string,
+    inputId: string,
+    db: DbOrTx = application.get('DbService').getDb()
+  ): { id: string; status: string } | undefined {
     const reply = { id: sessionMessagesTable.id, status: sessionMessagesTable.status }
     const input = db
       .select({ replyId: sessionMessagesTable.replyId })
@@ -1648,6 +1667,33 @@ export class AgentSessionMessageService {
       .all()
   }
 
+  countStagedFollowupsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const counts = new Map<string, number>()
+    if (!uniqueIds.length) return counts
+    const db = application.get('DbService').getDb()
+    for (const batch of chunk(uniqueIds, 500)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          total: count()
+        })
+        .from(sessionMessagesTable)
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .where(
+          and(
+            inArray(sessionMessagesTable.sessionId, batch),
+            isNull(sessionTable.deletedAt),
+            sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') = 1`
+          )
+        )
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) counts.set(row.sessionId, Number(row.total))
+    }
+    return counts
+  }
+
   stageRestoredFollowups(sessionId: string, contextId: string, messageIds: readonly string[]): void {
     if (!messageIds.length) return
     const changed = application.get('DbService').withWriteTx((tx) => {
@@ -1894,15 +1940,38 @@ export class AgentSessionMessageService {
   }
 
   selectBranch(sessionId: string, messageId: string): void {
-    const head = application.get('DbService').withWriteTx((tx) => {
+    const { head, contextUsageCleared } = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
+      const current = tx
+        .select({
+          activeNodeId: sessionTable.activeNodeId,
+          hasContextUsage: sql<number>`CASE WHEN ${sessionTable.contextUsage} IS NOT NULL THEN 1 ELSE 0 END`
+        })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .get()
       const head = this.branchTip(sessionId, messageId, tx)
-      tx.update(sessionTable).set({ activeNodeId: head }).where(eq(sessionTable.id, sessionId)).run()
-      return head
+      const branchChanged = current?.activeNodeId !== head
+      const contextUsageCleared = branchChanged && current?.hasContextUsage === 1
+      tx.update(sessionTable)
+        .set({
+          activeNodeId: head,
+          ...(branchChanged ? { contextUsage: null } : {})
+        })
+        .where(eq(sessionTable.id, sessionId))
+        .run()
+      touchAgentSessionHistoryRevisionTx(tx, sessionId)
+      return { head, contextUsageCleared }
     })
     this.branchSelected.fire({ sessionId, head })
     notifyDataApiDataChange([
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } }
+      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', routeParams: { sessionId } },
+      ...(contextUsageCleared
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [sessionId] },
+            { endpoint: '/agent-sessions/:sessionId/context-usage' as const, routeParams: { sessionId } }
+          ]
+        : [])
     ])
   }
 
@@ -1997,19 +2066,23 @@ export class AgentSessionMessageService {
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
-    if (resolution.kind !== 'ready')
-      throw new AgentSessionEditError(resolution.kind === 'invalid' ? 'invalid_target' : 'checkpoint_unsupported')
+    if (resolution.kind !== 'ready') throw new AgentSessionEditError('invalid_target')
     const rows = readAgentSessionPath(tx, sessionId)
     const user = rows.find((row) => row.id === messageId)
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
     if (this.hasUnsettledWorkTx(tx, sessionId)) throw new AgentSessionEditError('busy')
+    // Exclude passive contextUsage telemetry so hovering the context meter during edit cannot
+    // cause a spurious history_changed conflict on resend.
+    const { contextUsage: _contextUsage, ...sessionForVersion } = source.session
     return {
       ...source,
       rows,
       user,
       plan: resolution.plan,
-      version: createHash('sha256').update(JSON.stringify({ source, rows })).digest('hex')
+      version: createHash('sha256')
+        .update(JSON.stringify({ source: { ...source, session: sessionForVersion }, rows }))
+        .digest('hex')
     }
   }
 
@@ -2050,8 +2123,9 @@ export class AgentSessionMessageService {
       sessionId,
       rows.map((row) => row.id)
     )
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     tx.update(sessionTable)
-      .set({ activeNodeId: plan.retainedHeadId ?? root })
+      .set({ activeNodeId: plan.retainedHeadId ?? root, contextUsage: null })
       .where(eq(sessionTable.id, sessionId))
       .run()
     tx.delete(sessionMessagesTable).where(replaced).run()
@@ -2060,7 +2134,10 @@ export class AgentSessionMessageService {
       sessionId,
       rows.map((row) => row.id)
     )
-    if (rows.length) refreshImportedHistoryMessageCountTx(tx, sessionId)
+    if (rows.length) {
+      refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
+    }
     agentSessionContextService.markNativePrefixDivergedTx(tx, sessionId, [...truncatedContextIds])
     return agentSessionContextService.markOrphanedSessionContextsReclaimableTx(tx, sessionId)
   }
@@ -3108,6 +3185,34 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Highest persisted message timestamp for one session, used as its transcript history revision. */
+  getHistoryRevisionTimestamp(sessionId: string): number | undefined {
+    return readAgentSessionHistoryRevisionMsTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  /** Batch lookup of persisted transcript history revision timestamps across sessions. */
+  getHistoryRevisionTimestamps(sessionIds: readonly string[]): Map<string, number> {
+    const uniqueIds = [...new Set(sessionIds)]
+    if (uniqueIds.length === 0) return new Map()
+    const db = application.get('DbService').getDb()
+    const result = new Map<string, number>()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = db
+        .select({
+          sessionId: sessionMessagesTable.sessionId,
+          maxUpdatedAt: sql<number | null>`max(${sessionMessagesTable.updatedAt})`
+        })
+        .from(sessionMessagesTable)
+        .where(inArray(sessionMessagesTable.sessionId, idChunk))
+        .groupBy(sessionMessagesTable.sessionId)
+        .all()
+      for (const row of rows) {
+        if (row.maxUpdatedAt !== null) result.set(row.sessionId, row.maxUpdatedAt)
+      }
+    }
+    return result
+  }
+
   /** Active-path message IDs and revisions updated strictly after `updatedAfterMs`, regardless of depth. */
   listUpdatedMessageRevisions(
     sessionId: string,
@@ -3634,6 +3739,116 @@ export class AgentSessionMessageService {
     )
   }
 
+  /**
+   * Lists persisted `approval-requested` parts across active conversation sessions whose owning agent is active.
+   * Uses the literal predicate so SQLite resolves the query through `agent_session_message_part_approval_requested_idx`.
+   */
+  listPendingApprovalParts(filter?: {
+    agentId?: string
+    sessionIds?: readonly string[]
+    limit?: number
+  }): PendingApprovalPartRow[] {
+    if (filter?.sessionIds && filter.sessionIds.length === 0) return []
+    const database = application.get('DbService').getDb()
+    const queryChunk = (sessionIdChunk?: readonly string[]) => {
+      const conditions: SQL[] = [
+        sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+        eq(sessionTable.type, 'conversation'),
+        isNull(sessionTable.deletedAt),
+        isNotNull(sessionTable.agentId)
+      ]
+      if (filter?.agentId) conditions.push(eq(sessionTable.agentId, filter.agentId))
+      if (sessionIdChunk) conditions.push(inArray(sessionMessagesTable.sessionId, [...sessionIdChunk]))
+
+      const baseQuery = database
+        .select({
+          sessionId: sessionTable.id,
+          agentId: agentTable.id,
+          sessionName: sessionTable.name,
+          sessionUpdatedAt: sessionTable.updatedAt,
+          messageId: sessionMessagesTable.id,
+          messageUpdatedAt: sessionMessagesTable.updatedAt,
+          partId: sessionMessagePartsTable.id,
+          payload: sessionMessagePartsTable.payload,
+          createdAt: sessionMessagePartsTable.createdAt
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(and(...conditions))
+        .orderBy(desc(sessionMessagePartsTable.createdAt), asc(sessionMessagePartsTable.id))
+
+      return filter?.limit !== undefined && !sessionIdChunk ? baseQuery.limit(filter.limit).all() : baseQuery.all()
+    }
+
+    const rawRows = filter?.sessionIds
+      ? chunk([...new Set(filter.sessionIds)], SQLITE_INARRAY_CHUNK).flatMap((idChunk) => queryChunk(idChunk))
+      : queryChunk()
+
+    const results: PendingApprovalPartRow[] = []
+    for (const row of rawRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'approval-requested' || !part.approval?.id) continue
+      results.push({
+        sessionId: row.sessionId,
+        agentId: row.agentId,
+        sessionName: row.sessionName,
+        sessionUpdatedAt: row.sessionUpdatedAt,
+        messageId: row.messageId,
+        messageUpdatedAt: row.messageUpdatedAt,
+        partId: row.partId,
+        approvalId: part.approval.id,
+        part,
+        createdAt: row.createdAt
+      })
+    }
+    if (filter?.sessionIds && filter.limit !== undefined) {
+      results.sort((a, b) => b.createdAt - a.createdAt || (a.partId < b.partId ? -1 : a.partId > b.partId ? 1 : 0))
+      return results.slice(0, filter.limit)
+    }
+    return results
+  }
+
+  /** Batch-lookup pending approval IDs grouped by sessionId for paginated session summaries. */
+  listPendingApprovalIdsBySessionIds(sessionIds: readonly string[]): Map<string, Set<string>> {
+    const uniqueIds = [...new Set(sessionIds)]
+    const bySession = new Map<string, Set<string>>()
+    if (uniqueIds.length === 0) return bySession
+    const database = application.get('DbService').getDb()
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      const rows = database
+        .select({
+          sessionId: sessionTable.id,
+          approvalId: sql<string | null>`json_extract(${sessionMessagePartsTable.payload}, '$.approval.id')`
+        })
+        .from(sessionMessagePartsTable)
+        .innerJoin(sessionMessagesTable, eq(sessionMessagesTable.id, sessionMessagePartsTable.messageId))
+        .innerJoin(sessionTable, eq(sessionTable.id, sessionMessagesTable.sessionId))
+        .innerJoin(agentTable, and(eq(agentTable.id, sessionTable.agentId), isNull(agentTable.deletedAt)))
+        .where(
+          and(
+            sql`json_extract(${sessionMessagePartsTable.payload}, '$.state') = 'approval-requested'`,
+            inArray(sessionMessagesTable.sessionId, idChunk),
+            eq(sessionTable.type, 'conversation'),
+            isNull(sessionTable.deletedAt),
+            isNotNull(sessionTable.agentId)
+          )
+        )
+        .all()
+      for (const row of rows) {
+        if (!row.approvalId) continue
+        let ids = bySession.get(row.sessionId)
+        if (!ids) {
+          ids = new Set<string>()
+          bySession.set(row.sessionId, ids)
+        }
+        ids.add(row.approvalId)
+      }
+    }
+    return bySession
+  }
+
   deleteSessionMessage(sessionId: string, messageId: string): void {
     if (!messageId) {
       throw DataApiErrorFactory.validation({ messageId: ['must not be empty'] })
@@ -3654,8 +3869,12 @@ export class AgentSessionMessageService {
         : []),
       ...(result.hasLocalSessionCost
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+        : []),
+      ...(result.hasLocalTurnUsage || result.hasUsageRecord
+        ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
+    agentSessionService.notifySessionUpdated(sessionId)
   }
 
   getSessionMessage(
@@ -3986,13 +4205,16 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean } {
+  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        status: sessionMessagesTable.status,
+        replyId: sessionMessagesTable.replyId,
+        nativePlaced: sql<number | null>`json_extract(${sessionMessagesTable.data}, '$.nativePlaced')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
       })
@@ -4015,8 +4237,24 @@ export class AgentSessionMessageService {
       )
       .limit(1)
       .get()
+    // A paused user row records withdrawal before receipt. Keep uncertain submissions
+    // and legacy parent-only replies locked even when there is no timeline position.
     if (existing?.inputContextId || ownsPendingReply) {
-      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      const withdrawn =
+        !ownsPendingReply &&
+        existing?.role === 'user' &&
+        existing.status === 'paused' &&
+        existing.deliveryStatus === null &&
+        existing.replyId === null &&
+        !existing.nativePlaced &&
+        !this.replyTo(sessionId, messageId, tx)
+      if (
+        !withdrawn ||
+        !existing.inputContextId ||
+        !this.releaseInputBindingTx(tx, sessionId, messageId, existing.inputContextId)
+      ) {
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      }
     }
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {
@@ -4030,6 +4268,7 @@ export class AgentSessionMessageService {
         .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.activeNodeId, messageId)))
         .run()
     }
+    const prevHistoryMs = readAgentSessionHistoryRevisionMsTx(tx, sessionId)
     const result = tx
       .delete(sessionMessagesTable)
       .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
@@ -4037,11 +4276,21 @@ export class AgentSessionMessageService {
     if (result.changes) {
       deleteMessageProvenanceTx(tx, sessionId, messageId)
       refreshImportedHistoryMessageCountTx(tx, sessionId)
+      touchAgentSessionHistoryRevisionTx(tx, sessionId, { minPreviousMs: prevHistoryMs })
     }
+    const hasUsageRecord =
+      result.changes > 0 &&
+      tx
+        .select({ id: aiUsageRecordTable.id })
+        .from(aiUsageRecordTable)
+        .where(and(eq(aiUsageRecordTable.messageKind, 'agent-session'), eq(aiUsageRecordTable.messageId, messageId)))
+        .limit(1)
+        .get() !== undefined
     return {
       rowsAffected: result.changes,
       hasLocalTurnUsage: existing?.localTurnUsageType === 'object',
-      hasLocalSessionCost: existing?.localSessionCostType === 'object'
+      hasLocalSessionCost: existing?.localSessionCostType === 'object',
+      hasUsageRecord
     }
   }
 
@@ -4832,7 +5081,9 @@ export class AgentSessionMessageService {
         params.nativeThreadId
       ).superseded
     }
-    agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    if (!params.stageFollowup) {
+      agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    }
     if (result.activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(db, params.sessionId, result.activityTimestamp)
     }
@@ -4874,6 +5125,9 @@ export class AgentSessionMessageService {
           : []),
         ...(result.entity.data.localSessionCost
           ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
+          : []),
+        ...(result.entity.data.localTurnUsage
+          ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
           : []),
         ...agentSessionReadModelEffects(result.activityTimestamp !== null ? [sessionId] : [], 'projection'),
         {
@@ -5191,6 +5445,7 @@ export class AgentSessionMessageService {
           : []),
         { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
       ])
+      agentSessionService.notifyCatalogChanged([persisted.sessionId], 'membership')
       if (input.scheduledRun) {
         agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
       }

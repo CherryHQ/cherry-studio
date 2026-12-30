@@ -154,20 +154,30 @@ function getTabIconAndStatus(
             stopped: t('message.tools.cancelled')
           }[tab.status]
         : undefined
-      const icon =
-        tab.flowKind === 'shell' ? (
-          <TerminalSquare className="size-3.5 shrink-0" aria-hidden />
-        ) : tab.flowKind === 'workflow' ? (
-          <Workflow className="size-3.5 shrink-0" aria-hidden />
-        ) : (
-          <SubagentAvatar
-            toolCallId={tab.toolCallId}
-            title={tab.label}
-            agentId={tab.agentId}
-            role={tab.role}
-            size={16}
-          />
-        )
+      let icon: ReactNode
+      switch (tab.flowKind) {
+        case 'shell':
+          icon = <TerminalSquare className="size-3.5 shrink-0" aria-hidden />
+          break
+        case 'workflow':
+          icon = <Workflow className="size-3.5 shrink-0" aria-hidden />
+          break
+        case 'subagent':
+          icon = (
+            <SubagentAvatar
+              toolCallId={tab.toolCallId}
+              title={tab.label}
+              agentId={tab.agentId}
+              role={tab.role}
+              size={16}
+            />
+          )
+          break
+        default: {
+          const exhaustive: never = tab.flowKind
+          icon = exhaustive
+        }
+      }
       return {
         title: tab.label,
         path: tab.label,
@@ -423,6 +433,7 @@ function WorkbenchGroupPaneInner({
                         side="bottom"
                         sideOffset={8}
                         data-testid="workbench-terminal-dock-hint"
+                        data-onboarding-guide="terminal-dock"
                         className="w-72 p-3"
                         onOpenAutoFocus={(event) => event.preventDefault()}
                         onCloseAutoFocus={(event) => event.preventDefault()}

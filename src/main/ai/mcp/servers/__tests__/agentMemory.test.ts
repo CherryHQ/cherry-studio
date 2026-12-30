@@ -107,6 +107,14 @@ describe('agent-memory MCP server', () => {
     expect((await readdir(memoryPath)).filter((entry) => entry.endsWith('.tmp'))).toEqual([])
   })
 
+  it('finds the first event in a UTF-8 BOM journal', async () => {
+    const event = { ts: '2026-12-22T09:00:00Z', tags: ['release'], text: 'Atlas 上线' }
+    await writeFile(path.join(memoryPath, 'JOURNAL.jsonl'), '\uFEFF' + JSON.stringify(event) + '\r\n')
+
+    const result = await callTool(createServer(), { action: 'search', query: 'Atlas' })
+    expect(result.content[0].text).toContain(event.text)
+  })
+
   it('appends and searches journal entries', async () => {
     const server = createServer()
     await callTool(server, { action: 'append', text: 'Deployed v1.0', tags: ['deploy'] })

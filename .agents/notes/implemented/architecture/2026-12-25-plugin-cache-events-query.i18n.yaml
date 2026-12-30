@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-25-plugin-cache-events-query.md
-2026-12-25-plugin-cache-events-query.md: 82140b1e78e8d1e556ab7f6e612ae9e57f427579
-2026-12-25-plugin-cache-events-query.zh.md: e0034c73ca4c9cfcb9f9d33c8e9a269dd3c4e96f

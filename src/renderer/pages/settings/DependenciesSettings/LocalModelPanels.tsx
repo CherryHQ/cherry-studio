@@ -116,7 +116,7 @@ function Chip({ brand, name }: { brand?: keyof typeof badges; name: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        'flex size-11 shrink-0 items-center justify-center gap-px rounded-xl border border-border-subtle font-semibold text-xs',
+        'flex size-11 shrink-0 items-center justify-center gap-px rounded-xl border border-border-subtle text-xs font-semibold',
         badge ? 'text-white outline-1 -outline-offset-4 outline-white/25' : 'bg-muted text-muted-foreground',
         badge?.[1]
       )}>
@@ -206,7 +206,7 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                       <Badge
                         key={tagKey}
                         variant="secondary"
-                        className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                        className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground">
                         {t(tagKey)}
                       </Badge>
                     ))}
@@ -214,18 +214,18 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {installed && version && (
-                    <span className="text-muted-foreground text-xs tabular-nums">
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       v{version}
                       {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
                     </span>
                   )}
                   {installed && runtimeId === 'onnxruntime-node' && (
-                    <span className="text-muted-foreground text-xs">
+                    <span className="text-xs text-muted-foreground">
                       {backends[enabled ? info.onnxProvider : 'cpu']}
                     </span>
                   )}
                   {installed && session?.backend && runtimeId === session.engine && (
-                    <span className="text-muted-foreground text-xs">{backends[session.backend]}</span>
+                    <span className="text-xs text-muted-foreground">{backends[session.backend]}</span>
                   )}
                   {installed && availableVersion && (
                     <Button
@@ -293,12 +293,12 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                 <Badge
                   key={tagKey}
                   variant="secondary"
-                  className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                  className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground">
                   {t(tagKey)}
                 </Badge>
               ))}
               {activeRuntime.installed && activeRuntime.version && (
-                <span className="text-muted-foreground text-xs tabular-nums">v{activeRuntime.version}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">v{activeRuntime.version}</span>
               )}
               <span className={cn('ms-auto text-xs', !activeRuntime.installed && 'text-muted-foreground')}>
                 {activeRuntime.installed
@@ -389,7 +389,7 @@ export function DownloadSourceAvatar({ source, size = 18 }: { source: LocalModel
     return (
       <span className="relative inline-flex shrink-0 items-center justify-center" aria-hidden="true">
         {avatar}
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-warning text-warning-foreground ring-1 ring-background">
+        <span className="text-warning-foreground absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-warning ring-1 ring-background">
           <Zap className="size-1.5 fill-current" />
         </span>
       </span>
@@ -473,7 +473,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
   }
 
   return (
-    <div className="space-y-6 ps-4">
+    <div className="space-y-6">
       <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
         <SettingTitle role="heading" aria-level={3}>
           {t('settings.dependencies.localModels.advanced.general')}
@@ -544,7 +544,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
               className="h-8 w-24 text-right tabular-nums"
             />
             {idleDraft === '0' && (
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {t('settings.dependencies.localModels.advanced.idleUnload.never')}
               </span>
             )}
@@ -573,7 +573,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
                 <SettingRowTitle className="shrink-0">
                   {t('settings.dependencies.localModels.advanced.storage.directory')}
                 </SettingRowTitle>
-                <span className="min-w-0 truncate font-mono text-muted-foreground text-xs" title={storage.modelsDir}>
+                <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={storage.modelsDir}>
                   {storage.modelsDir}
                 </span>
               </div>
@@ -593,7 +593,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
                 <SettingRowTitle className="shrink-0">
                   {t('settings.dependencies.localModels.advanced.storage.usage')}
                 </SettingRowTitle>
-                <span className="text-muted-foreground text-xs tabular-nums">
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {t('settings.dependencies.localModels.advanced.storage.models')} {formatFileSize(storage.modelsBytes)}{' '}
                   · {t('settings.dependencies.localModels.advanced.storage.runtimes')}{' '}
                   {formatFileSize(storage.runtimesBytes)} ·{' '}
@@ -632,12 +632,6 @@ type Sample = OutputFor<'local_model.get_monitor'>
 type Reading = Pick<Sample, 'cpu' | 'gpu' | 'availableBytes' | 'npuPowerWatts'>
 type Severity = 'normal' | 'warning' | 'critical'
 
-const severityCardClass: Record<Severity, string> = {
-  normal: 'border-border-subtle bg-card',
-  warning: 'border-warning-border bg-warning-subtle/35',
-  critical: 'border-destructive/40 bg-destructive/5'
-}
-
 const severityToneClass: Record<Severity, string | undefined> = {
   normal: undefined,
   warning: 'text-warning',
@@ -651,12 +645,13 @@ function tempTone(temp?: number): string | undefined {
   return undefined
 }
 
-function HardwareCard({
+function MetricRow({
   title,
   icon: Icon,
   tone,
   severity = 'normal',
   value,
+  inlineValue = false,
   hint,
   hintTone,
   children,
@@ -667,50 +662,76 @@ function HardwareCard({
   tone: string
   severity?: Severity
   value: ReactNode
+  inlineValue?: boolean
   hint?: string
   hintTone?: string
   children?: ReactNode
   plot?: ReactNode
 }) {
-  const effectiveTone = severityToneClass[severity] ?? tone
   return (
     <section
       aria-label={title}
       data-severity={severity}
-      className={cn(
-        'flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors',
-        severityCardClass[severity]
-      )}>
-      <div className="flex items-center gap-2">
-        <div className={cn('grid size-7 shrink-0 place-items-center rounded-lg bg-current/10', effectiveTone)}>
-          <Icon aria-hidden className="size-4" />
-        </div>
-        <h4 className="font-semibold">{title}</h4>
-        {hint && (
-          <span className={cn('ms-auto truncate text-muted-foreground text-xs tabular-nums', hintTone)} title={hint}>
-            {hint}
-          </span>
-        )}
-      </div>
+      className="grid min-w-0 grid-cols-2 items-center gap-x-4 gap-y-3 border-b border-border/70 py-4 tabular-nums @lg:grid-cols-[minmax(9.5rem,24%)_minmax(0,1fr)_30%] @2xl:gap-x-6">
       <div
-        className={cn('text-balance font-semibold text-2xl tabular-nums tracking-tight', severityToneClass[severity])}>
-        {value}
+        className={cn(
+          'flex min-w-0 flex-col gap-1',
+          !plot && '@lg:col-span-2',
+          inlineValue && '@lg:flex-row @lg:items-center @lg:gap-5'
+        )}>
+        <div className="flex items-center gap-2">
+          <Icon aria-hidden className={cn('size-4 shrink-0', severityToneClass[severity] ?? tone)} />
+          <h4 className="font-semibold wrap-anywhere">{title}</h4>
+          {hint && (
+            <span className={cn('truncate text-xs text-muted-foreground', hintTone)} title={hint}>
+              {hint}
+            </span>
+          )}
+        </div>
+        <div
+          className={cn(
+            'font-semibold wrap-anywhere',
+            !inlineValue && 'text-xl tracking-tight',
+            severityToneClass[severity]
+          )}>
+          {value}
+        </div>
       </div>
-      <div className="flex flex-1 flex-col justify-end gap-2">{children}</div>
-      {plot}
+      {plot && <div className="min-w-0 @max-lg:order-last @max-lg:col-span-full">{plot}</div>}
+      <div className="min-w-0 space-y-1.5 text-xs wrap-anywhere">{children}</div>
     </section>
   )
 }
+
 function Facts({ items }: { items: [string, string][] }) {
   return (
-    <dl className="flex flex-wrap justify-between gap-2 text-xs">
+    <dl className="space-y-0.5">
       {items.map(([key, value]) => (
-        <div key={key}>
+        <div key={key} className="flex justify-between gap-2">
           <dt className="text-muted-foreground">{key}</dt>
-          <dd className="mt-0.5 font-medium tabular-nums">{value}</dd>
+          <dd className="text-end font-medium">{value}</dd>
         </div>
       ))}
     </dl>
+  )
+}
+
+function UsageBar({ label, value, total, tone }: { label: string; value: number; total: number; tone: string }) {
+  const { t } = useTranslation()
+  const used = Math.min(value, total)
+  return (
+    <div className="space-y-1.5">
+      <Progress
+        aria-label={label}
+        value={used}
+        max={total}
+        className={cn('bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-current', tone)}
+      />
+      <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+        <span>{t('agent.right_pane.info.context_categories.used')}</span>
+        <span>{Math.round((used / total) * 100)}%</span>
+      </div>
+    </div>
   )
 }
 
@@ -767,13 +788,15 @@ function useTrends(history: Reading[], total: number) {
     fallback ? (
       <MetricSparkline values={values(key)} minRange={1} className={cn('h-10 w-full', tone)} />
     ) : (
-      <canvas width={600} height={100} aria-hidden data-trend={key} className={cn('h-10 w-full', tone)} />
+      <canvas
+        width={600}
+        height={100}
+        aria-hidden
+        data-trend={key}
+        className={cn('mx-auto h-auto w-full max-w-[21rem]', tone)}
+      />
     )
   return { root, plot }
-}
-
-function EmptyTrend() {
-  return <div aria-hidden className="h-10 w-full border-border-subtle border-b border-dashed" />
 }
 
 export function Monitor({
@@ -850,7 +873,7 @@ export function Monitor({
     : t('settings.dependencies.localModels.machine.memory')
   const backend = host.backend ? backends[host.backend] : undefined
   const small = (value: string) => (
-    <span className="font-normal text-muted-foreground text-sm tracking-normal">{value}</span>
+    <span className="text-sm font-normal tracking-normal text-muted-foreground">{value}</span>
   )
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
 
@@ -896,13 +919,13 @@ export function Monitor({
         : 'normal'
 
   return (
-    <div className="space-y-5 ps-4 text-sm">
-      <section className="space-y-3">
-        {(residency || last) && (
+    <div ref={root} className="@container space-y-6 px-4 text-sm">
+      {id && (
+        <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 className="font-semibold text-base">{nameFor((residency ?? last)!.id)}</h3>
+            <h3 className="text-base font-semibold">{nameFor(id)}</h3>
             {residency ? (
-              <span className="text-success text-xs">
+              <span className="text-xs text-success">
                 {residency.state === 'running'
                   ? t('settings.dependencies.localModels.running')
                   : residency.state === 'loading'
@@ -910,115 +933,113 @@ export function Monitor({
                     : t('settings.dependencies.localModels.loaded')}
               </span>
             ) : (
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {t('settings.dependencies.localModels.machine.recent')}
               </span>
             )}
             {session && (
-              <span className="ms-auto text-muted-foreground text-xs">
+              <span className="ms-auto text-xs text-muted-foreground">
                 {session.engine} {session.backend && backends[session.backend]}
               </span>
             )}
           </div>
-        )}
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(30%,15rem)),1fr))] gap-3">
-          <HardwareCard
-            title={t('settings.usage.table.tps')}
-            icon={Gauge}
-            tone="text-success"
-            value={tps === undefined ? '—' : t('settings.usage.table.tpsValue', { value: tps.toFixed(1) })}
-            plot={
-              tpsSeries.length > 1 ? (
-                <MetricSparkline values={tpsSeries} minRange={1} className="h-10 w-full text-success" />
-              ) : (
-                <EmptyTrend />
-              )
-            }>
-            <Facts
-              items={[
-                [
-                  t('settings.dependencies.localModels.machine.average'),
-                  tpsSeries.length > 1
-                    ? t('settings.usage.table.tpsValue', {
-                        value: (tpsSeries.reduce((a, b) => a + b, 0) / tpsSeries.length).toFixed(1)
-                      })
-                    : '—'
-                ],
-                [
-                  t('settings.dependencies.localModels.machine.peak'),
-                  tpsSeries.length > 1
-                    ? t('settings.usage.table.tpsValue', { value: Math.max(...tpsSeries).toFixed(1) })
-                    : '—'
-                ]
-              ]}
-            />
-          </HardwareCard>
-          <HardwareCard
-            title={t('settings.usage.table.ttft')}
-            icon={Timer}
-            tone="text-chart-2"
-            value={last?.timeFirstTokenMs == null ? '—' : Math.round(last.timeFirstTokenMs) + ' ms'}
-            plot={
-              ttftSeries.length > 1 ? (
-                <MetricSparkline values={ttftSeries} minRange={1} className="h-10 w-full text-chart-2" />
-              ) : (
-                <EmptyTrend />
-              )
-            }>
-            <Facts
-              items={[
-                [
-                  t('settings.dependencies.localModels.machine.loadTime'),
-                  session?.loadMs !== undefined ? Math.round(session.loadMs) + ' ms' : '—'
-                ],
-                [
-                  t('settings.dependencies.localModels.machine.peak'),
-                  ttftSeries.length > 1 ? Math.round(Math.max(...ttftSeries)) + ' ms' : '—'
-                ]
-              ]}
-            />
-          </HardwareCard>
-          <HardwareCard
-            title={t('agent.right_pane.info.context')}
-            icon={Layers}
-            tone="text-chart-4"
-            value={
-              contextUsed !== undefined && contextTotal !== undefined ? (
-                <>
-                  {contextUsed.toLocaleString()} {small('/ ' + contextTotal.toLocaleString())}
-                </>
-              ) : (
-                '—'
-              )
-            }>
-            {contextUsed !== undefined && contextTotal && contextTotal > 0 ? (
-              <Progress
-                aria-label={t('agent.right_pane.info.context')}
-                value={Math.min(contextUsed, contextTotal)}
-                max={contextTotal}
-                className="h-1.5 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-chart-4"
+          <div className="border-t border-border/70">
+            <MetricRow
+              title={t('settings.usage.table.tps')}
+              icon={Gauge}
+              tone="text-success"
+              value={tps === undefined ? '—' : t('settings.usage.table.tpsValue', { value: tps.toFixed(1) })}
+              plot={
+                tpsSeries.length > 1 && (
+                  <MetricSparkline values={tpsSeries} minRange={1} className="h-10 w-full text-success" />
+                )
+              }>
+              <Facts
+                items={[
+                  [
+                    t('settings.dependencies.localModels.machine.average'),
+                    tpsSeries.length > 1
+                      ? t('settings.usage.table.tpsValue', {
+                          value: (tpsSeries.reduce((a, b) => a + b, 0) / tpsSeries.length).toFixed(1)
+                        })
+                      : '—'
+                  ],
+                  [
+                    t('settings.dependencies.localModels.machine.peak'),
+                    tpsSeries.length > 1
+                      ? t('settings.usage.table.tpsValue', { value: Math.max(...tpsSeries).toFixed(1) })
+                      : '—'
+                  ]
+                ]}
               />
-            ) : (
-              <div aria-hidden className="h-1.5 rounded-full bg-muted" />
-            )}
-            <Facts
-              items={[
-                [t('settings.usage.local.inputTokens'), last?.inputTokens?.toLocaleString() ?? '—'],
-                [
-                  t('settings.usage.local.outputTokens'),
-                  last?.outputTokens != null ? last.outputTokens.toLocaleString() : '—'
-                ]
-              ]}
-            />
-          </HardwareCard>
-        </div>
-      </section>
+            </MetricRow>
+            <MetricRow
+              title={t('settings.usage.table.ttft')}
+              icon={Timer}
+              tone="text-chart-2"
+              value={last?.timeFirstTokenMs == null ? '—' : Math.round(last.timeFirstTokenMs) + ' ms'}
+              plot={
+                ttftSeries.length > 1 && (
+                  <MetricSparkline values={ttftSeries} minRange={1} className="h-10 w-full text-chart-2" />
+                )
+              }>
+              <Facts
+                items={[
+                  [
+                    t('settings.dependencies.localModels.machine.loadTime'),
+                    session?.loadMs !== undefined ? Math.round(session.loadMs) + ' ms' : '—'
+                  ],
+                  [
+                    t('settings.dependencies.localModels.machine.peak'),
+                    ttftSeries.length > 1 ? Math.round(Math.max(...ttftSeries)) + ' ms' : '—'
+                  ]
+                ]}
+              />
+            </MetricRow>
+            <MetricRow
+              title={t('agent.right_pane.info.context')}
+              icon={Layers}
+              tone="text-chart-4"
+              value={
+                contextUsed !== undefined && contextTotal !== undefined ? (
+                  <>
+                    {contextUsed.toLocaleString()} {small('/ ' + contextTotal.toLocaleString())}
+                  </>
+                ) : (
+                  '—'
+                )
+              }
+              plot={
+                contextUsed !== undefined &&
+                contextTotal !== undefined &&
+                contextTotal > 0 && (
+                  <UsageBar
+                    label={t('agent.right_pane.info.context')}
+                    value={contextUsed}
+                    total={contextTotal}
+                    tone="text-chart-4"
+                  />
+                )
+              }>
+              <Facts
+                items={[
+                  [t('settings.usage.local.inputTokens'), last?.inputTokens?.toLocaleString() ?? '—'],
+                  [
+                    t('settings.usage.local.outputTokens'),
+                    last?.outputTokens != null ? last.outputTokens.toLocaleString() : '—'
+                  ]
+                ]}
+              />
+            </MetricRow>
+          </div>
+        </section>
+      )}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <Chip brand={brand} name={name} />
           <div className="min-w-0">
-            <h3 className="font-semibold text-base">{name}</h3>
-            <div className="text-muted-foreground text-xs">
+            <h3 className="text-base font-semibold">{name}</h3>
+            <div className="text-xs text-muted-foreground">
               {[
                 platforms[host.platform] ?? host.platform,
                 host.arch,
@@ -1029,14 +1050,14 @@ export function Monitor({
             </div>
           </div>
           {thermalText && (
-            <span className="inline-flex items-center gap-1 text-muted-foreground text-xs">
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Thermometer className="size-3.5" aria-hidden />
               {t('settings.dependencies.localModels.machine.temperature')} {thermalText}
             </span>
           )}
           {backend && (
             <span
-              className="ms-auto text-muted-foreground text-xs"
+              className="ms-auto text-xs text-muted-foreground"
               title={t('settings.dependencies.localModels.machine.backend')}>
               {backend}
             </span>
@@ -1047,8 +1068,8 @@ export function Monitor({
             </Button>
           )}
         </div>
-        <div ref={root} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(30%,15rem)),1fr))] gap-3">
-          <HardwareCard
+        <div className="border-t border-border/70">
+          <MetricRow
             title="CPU"
             hint={data?.cpuTemp !== undefined ? degrees(data.cpuTemp) : undefined}
             hintTone={tempTone(data?.cpuTemp)}
@@ -1070,9 +1091,9 @@ export function Monitor({
                 ]
               ]}
             />
-          </HardwareCard>
+          </MetricRow>
           {(host.gpu || data?.gpu !== undefined || host.vram) && (
-            <HardwareCard
+            <MetricRow
               title="GPU"
               icon={Box}
               tone="text-chart-5"
@@ -1121,9 +1142,9 @@ export function Monitor({
                   total={host.vram.totalBytes}
                 />
               )}
-            </HardwareCard>
+            </MetricRow>
           )}
-          <HardwareCard
+          <MetricRow
             title={t('settings.dependencies.localModels.machine.ram')}
             icon={MemoryStick}
             tone="text-chart-4"
@@ -1152,10 +1173,8 @@ export function Monitor({
                 />
               </>
             )}
-          </HardwareCard>
-        </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,max(40%,15rem)),1fr))] gap-3">
-          <HardwareCard
+          </MetricRow>
+          <MetricRow
             title={t('settings.dependencies.localModels.machine.storage')}
             icon={HardDrive}
             tone="text-chart-2"
@@ -1166,22 +1185,17 @@ export function Monitor({
                 {disk === undefined ? '—' : formatFileSize(disk)}{' '}
                 {data?.diskTotalBytes ? small('/ ' + formatFileSize(data.diskTotalBytes)) : null}
               </>
-            }>
-            {diskUsedPct !== undefined && (
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className={cn(
-                    'h-full transition-colors',
-                    diskSeverity === 'critical'
-                      ? 'bg-destructive'
-                      : diskSeverity === 'warning'
-                        ? 'bg-warning'
-                        : 'bg-chart-2'
-                  )}
-                  style={{ width: diskUsedPct + '%' }}
+            }
+            plot={
+              diskUsedPct !== undefined && (
+                <UsageBar
+                  label={t('settings.dependencies.localModels.machine.storage')}
+                  value={diskUsedPct}
+                  total={100}
+                  tone={severityToneClass[diskSeverity] ?? 'text-chart-2'}
                 />
-              </div>
-            )}
+              )
+            }>
             {(data?.readBps !== undefined || data?.writeBps !== undefined) && (
               <Facts
                 items={[
@@ -1190,22 +1204,17 @@ export function Monitor({
                 ]}
               />
             )}
-          </HardwareCard>
+          </MetricRow>
           {host.npu && (
-            <HardwareCard
+            <MetricRow
               title={t('settings.dependencies.localModels.machine.npu')}
               hint={
                 session?.placement === 'split' ? 'GPU + NPU' : data?.npuPowerWatts !== undefined ? host.npu : undefined
               }
               icon={CircuitBoard}
               tone="text-chart-3"
-              value={
-                data?.npuPowerWatts !== undefined ? (
-                  watts(data.npuPowerWatts)
-                ) : (
-                  <span className="text-lg">{host.npu}</span>
-                )
-              }
+              inlineValue={data?.npuPowerWatts === undefined}
+              value={data?.npuPowerWatts !== undefined ? watts(data.npuPowerWatts) : host.npu}
               plot={data?.npuPowerWatts !== undefined ? plot('npuPowerWatts', 'text-chart-3') : undefined}>
               {data?.npuPowerWatts !== undefined ? (
                 <Facts
@@ -1233,11 +1242,11 @@ export function Monitor({
                   ]}
                 />
               ) : (
-                <span className="text-muted-foreground text-xs">
+                <span className="block text-end text-muted-foreground">
                   {t('settings.dependencies.localModels.machine.noUtilization')}
                 </span>
               )}
-            </HardwareCard>
+            </MetricRow>
           )}
         </div>
         {session?.fallbackReason && (

@@ -171,7 +171,11 @@ export const RetryPartDataSchema = z.discriminatedUnion('state', [
     /** 1-based number of the upcoming attempt, including the original call. */
     attempt: z.number(),
     /** Short human reason, e.g. http 429: rate limit exceeded. */
-    reason: z.string()
+    reason: z.string(),
+    /** Epoch ms when the retry backoff window began. */
+    retryFrom: z.number().optional(),
+    /** Epoch ms when the upcoming retry attempt is scheduled. */
+    retryAt: z.number().optional()
   }),
   z.object({ state: z.literal('settled') })
 ])
@@ -187,8 +191,18 @@ export type RetryPartData = z.infer<typeof RetryPartDataSchema>
  */
 export type PromptProgressPartData = { percent: number; etaMs: number } | null
 
+export type RuntimeStatusPhase = 'launching' | 'handshaking' | 'resuming' | 'rebuilding' | 'creating' | 'configuring'
+
+export type RuntimeStatusPartData = {
+  phase: RuntimeStatusPhase
+  startedAt: number
+  agentName?: string
+  restoreMode?: 'resume' | 'load'
+} | null
+
 export type CherryDataPartTypes = {
   'prompt-progress': PromptProgressPartData
+  'runtime-status': RuntimeStatusPartData
   'agent-plan': LocalAgentPlan
   'imported-status': { status: string }
   error: ErrorPartData
@@ -506,6 +520,11 @@ export function stripContextHandoffPart<T extends { type: string }>(parts: reado
   return parts.filter((part) => part.type !== CONTEXT_HANDOFF_PART_TYPE)
 }
 
+/** Remove persisted provenance markers that are not part of an editable draft. */
+export function stripEditDraftMetadata<T extends { type: string }>(parts: readonly T[]): T[] {
+  return parts.filter((part) => part.type !== 'data-agent-session-fork')
+}
+
 export type ClearContextPart = Extract<CherryMessagePart, { type: typeof CLEAR_CONTEXT_PART_TYPE }>
 export type ScheduledRunReportPart = Extract<CherryMessagePart, { type: typeof SCHEDULED_RUN_REPORT_PART_TYPE }>
 
@@ -563,7 +582,8 @@ const STATIC_PART_HIDDEN = {
   'data-clear': true,
   'data-code': false,
   'data-retry': false,
-  'data-prompt-progress': true
+  'data-prompt-progress': true,
+  'data-runtime-status': true
 } as const satisfies Record<StaticMessagePartType, boolean>
 
 // Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.

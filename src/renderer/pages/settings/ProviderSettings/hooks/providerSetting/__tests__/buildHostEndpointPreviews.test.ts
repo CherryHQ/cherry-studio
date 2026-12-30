@@ -382,3 +382,113 @@ describe('Anthropic endpoint preview', () => {
     expect(anthropicHostPreview).toBe(expected)
   })
 })
+
+describe('Trailing-# full endpoint preview (#30331)', () => {
+  const deepseekProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
+    id: 'deepseek',
+    presetProviderId: 'deepseek',
+    name: 'DeepSeek',
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    isEnabled: true,
+    settings: {},
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        baseUrl: 'https://api.deepseek.com',
+        adapterFamily: 'deepseek'
+      }
+    }
+  }
+  const geminiProvider: Parameters<typeof buildHostEndpointPreviews>[0]['provider'] = {
+    id: 'gemini',
+    presetProviderId: 'gemini',
+    name: 'Gemini',
+    authType: 'api-key',
+    apiKeys: [],
+    reportsActualCost: false,
+    isEnabled: true,
+    settings: {},
+    endpointConfigs: {
+      [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        adapterFamily: 'google'
+      }
+    }
+  }
+
+  it.each([
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions#',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/chat/completions#',
+      'https://api.deepseek.com/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions/# ',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'https://api.openai.com/v1/responses#', 'https://api.openai.com/v1/responses'],
+    [
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      'https://api.anthropic.com/v1/messages#',
+      'https://api.anthropic.com/v1/messages'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.example.com/custom#',
+      'https://api.example.com/custom/chat/completions'
+    ]
+  ])('does not duplicate the %s endpoint segment for %s', (primaryEndpoint, apiHost, expected) => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: deepseekProvider,
+      primaryEndpoint,
+      apiHost,
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe(expected)
+  })
+
+  it('does not duplicate /messages on anthropicHostPreview for a trailing-# full endpoint', () => {
+    const { anthropicHostPreview } = buildHostEndpointPreviews({
+      provider: deepseekProvider,
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://api.deepseek.com',
+      anthropicApiHost: 'https://api.deepseek.com/anthropic/v1/messages#',
+      providerAnthropicHost: ''
+    })
+
+    expect(anthropicHostPreview).toBe('https://api.deepseek.com/anthropic/v1/messages')
+  })
+
+  it('previews a saved Gemini streaming endpoint as streamGenerateContent?alt=sse', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: geminiProvider,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'http://127.0.0.1:4010/v1beta/models/gemini-2.5-flash:streamGenerateContent#',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('http://127.0.0.1:4010/v1beta/models/{model}:streamGenerateContent?alt=sse')
+  })
+
+  it('keeps the non-streaming preview for a saved Gemini generateContent endpoint', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: geminiProvider,
+      primaryEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      apiHost: 'http://127.0.0.1:4010/v1beta/models/gemini-2.5-flash:generateContent#',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('http://127.0.0.1:4010/v1beta/models/{model}:generateContent')
+  })
+})

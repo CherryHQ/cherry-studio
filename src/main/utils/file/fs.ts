@@ -737,8 +737,9 @@ export function createPreparedAtomicWriteStream(
   return new AtomicWriteStreamImpl(target, onPrepared, options)
 }
 
-async function prepareAtomicCopyStream(
-  src: AbsoluteFilePath,
+/** Stream `source` into a prepared tmp file without replacing `dest` yet. */
+export async function prepareAtomicWriteStream(
+  source: Readable,
   dest: AbsoluteFilePath,
   signal?: AbortSignal
 ): Promise<PreparedAtomicWrite> {
@@ -747,12 +748,20 @@ async function prepareAtomicCopyStream(
     result = prepared
   })
   if (signal) {
-    await pipeline(createReadStream(src), writer, { signal })
+    await pipeline(source, writer, { signal })
   } else {
-    await pipeline(createReadStream(src), writer)
+    await pipeline(source, writer)
   }
-  if (!result) throw new Error(`Atomic copy to ${dest} finished without a prepared write`)
+  if (!result) throw new Error(`Atomic stream write to ${dest} finished without a prepared write`)
   return result
+}
+
+async function prepareAtomicCopyStream(
+  src: AbsoluteFilePath,
+  dest: AbsoluteFilePath,
+  signal?: AbortSignal
+): Promise<PreparedAtomicWrite> {
+  return prepareAtomicWriteStream(createReadStream(src), dest, signal)
 }
 
 /** Copy `src` into a prepared tmp file without replacing `dest` yet. */

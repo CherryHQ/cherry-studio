@@ -1,5 +1,9 @@
 import type { SerializedError } from '@renderer/types/error'
-import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
+import {
+  isSerializedAiSdkInvalidToolInputError,
+  isSerializedAiSdkRetryError,
+  isSerializedAiSdkToolCallRepairError
+} from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
 import {
   classifyProviderErrorCodes,
@@ -14,7 +18,8 @@ import {
   type ErrorCategory,
   extractProviderRequestStatus,
   getToolArgumentParseDiagnostic,
-  isErrorCategory
+  isErrorCategory,
+  isToolSchemaRejectionMessage
 } from '@shared/utils/errorCategory'
 
 export type { ErrorCategory } from '@shared/utils/errorCategory'
@@ -349,10 +354,26 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (
+      /\bat most \d+ image(?:s|\(s\))? may be provided in one prompt\b/i.test(detail) &&
+      [error.providerErrorCategory, providerError.providerErrorCategory].every(
+        (category) => !isErrorCategory(category) || ['unknown', 'bad_request', 'payload'].includes(category)
+      ) &&
+      ['unknown', 'bad_request', 'payload'].includes(classifyErrorCategory({ text: detail, status: 400 }))
+    ) {
+      return { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+    }
     if (isAutoToolChoiceUnsupported(detail)) {
       return {
         category: 'bad_request',
         i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerId)
+      }
+    }
+    if (isToolSchemaRejectionMessage(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.invalid_tool_schema',
         navTarget: navTargetFor('bad_request', providerId)
       }
     }
@@ -485,6 +506,7 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     }
     return model
   }
+  if (isSerializedAiSdkInvalidToolInputError(error)) return classify('parse')
 
   const responseBodyText = typeof errorBag.responseBody === 'string' ? errorBag.responseBody : ''
   let dataText = ''

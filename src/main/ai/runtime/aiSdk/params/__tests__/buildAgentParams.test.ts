@@ -298,16 +298,24 @@ describe('buildAgentParams provider resolution', () => {
       endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       extraHeaders: Record<string, string> = {},
       headers?: Record<string, string | undefined>,
-      providerId = 'commandcode'
+      providerId = 'commandcode',
+      baseUrlOverride?: string
     ) {
       const { resolveProviderAiSdkConfig } =
         await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
       resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
       const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const endpointConfigs =
+        baseUrlOverride && preset.endpointConfigs
+          ? {
+              ...preset.endpointConfigs,
+              [endpoint]: { ...preset.endpointConfigs[endpoint], baseUrl: baseUrlOverride }
+            }
+          : (preset.endpointConfigs ?? undefined)
       const provider = makeProvider({
         id: providerId,
         defaultChatEndpoint: endpoint,
-        endpointConfigs: preset.endpointConfigs ?? undefined,
+        endpointConfigs,
         settings: { extraHeaders }
       })
       const built = await buildAgentParams({
@@ -381,11 +389,55 @@ describe('buildAgentParams provider resolution', () => {
       expect(sent.headers.get('X-Other')).toBe('kept')
     })
 
-    it('leaves unrelated compatible providers alone even on the same host', async () => {
-      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
-      expect(sent.headers.has(header)).toBe(false)
-      expect(sent.headers.get('X-Other')).toBe('kept')
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('sends a stable per-topic header for a custom provider on Command Code %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint, { 'X-Other': 'kept' }, undefined, 'custom')
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+      const overridden = await send('topic', endpoint, { [header]: 'custom', 'X-Other': 'kept' }, undefined, 'custom')
+      expect(overridden.headers.get(header)).toBe('custom')
+      expect(overridden.headers.get('X-Other')).toBe('kept')
+      const callerOverride = await send(
+        'topic',
+        endpoint,
+        { [header]: '', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerOverride.headers.get(header)).toBe('caller')
+      expect(callerOverride.headers.get('X-Other')).toBe('kept')
+      const callerWins = await send(
+        'topic',
+        endpoint,
+        { [header]: 'custom', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerWins.headers.get(header)).toBe('caller')
+      expect(callerWins.headers.get('X-Other')).toBe('kept')
     })
+
+    it.each(['https://api.commandcode.ai.example.test/provider/v1', 'https://api.example.com/v1'])(
+      'leaves custom providers alone on non-official host %s',
+      async (baseUrlOverride) => {
+        const sent = await send(
+          'topic',
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          { 'X-Other': 'kept' },
+          undefined,
+          'custom',
+          baseUrlOverride
+        )
+        expect(sent.headers.has(header)).toBe(false)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+    )
   })
 
   it.each([
@@ -3018,14 +3070,108 @@ describe.each(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-6', 'claud
       } else {
         expect(body?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
       }
-      if (selection === 'default' || selection === 'none') {
+      if (modelId === 'claude-opus-4-6' || modelId === 'claude-sonnet-4-5' || selection === 'none') {
         expect(body).not.toHaveProperty('output_config')
+      } else if (selection === 'default') {
+        expect(body?.output_config).toEqual({ effort: modelId === 'claude-sonnet-5-5' ? 'high' : 'medium' })
       } else {
         expect(body?.output_config).toEqual({ effort: selection })
       }
     })
   }
 )
+
+describe('custom Anthropic-compatible provider with adaptive always-on models', () => {
+  const sendAndCaptureBody = async (model: Model, selection: 'default' | 'high' | 'max') => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: selection },
+      provider: makeProvider({
+        id: 'custom-anthropic',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      }),
+      model,
+      assistant: makeAssistant(),
+      signal: undefined
+    })
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response('{}')
+      }
+    })(model.apiModelId ?? model.id)
+    await sdkModel.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: options.providerOptions
+    })
+    return body
+  }
+
+  it.each([
+    [
+      'pure custom row without defaultEffort',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: null,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+          selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+        }
+      })
+    ],
+    [
+      'catalog-derived row',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: 'claude-fable-5-2',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL]
+      })
+    ]
+  ] as const)('sends adaptive thinking with output_config.effort for claude-fable-5-2 (%s)', async (_label, model) => {
+    const defaultBody = await sendAndCaptureBody(model, 'default')
+    expect(defaultBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(defaultBody?.output_config).toEqual({ effort: 'high' })
+
+    const highBody = await sendAndCaptureBody(model, 'high')
+    expect(highBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(highBody?.output_config).toEqual({ effort: 'high' })
+
+    const maxBody = await sendAndCaptureBody(model, 'max')
+    expect(maxBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(maxBody?.output_config).toEqual({ effort: 'max' })
+  })
+
+  it('omits both thinking and output_config at default for claude-fable-5-2-fast without defaultEffort', async () => {
+    const fastModel = makeModel({
+      id: 'custom-anthropic::claude-fable-5-2-fast',
+      providerId: 'custom-anthropic',
+      apiModelId: 'claude-fable-5-2-fast',
+      presetModelId: null,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+        selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      }
+    })
+    const defaultBody = await sendAndCaptureBody(fastModel, 'default')
+    expect(defaultBody).not.toHaveProperty('thinking')
+    expect(defaultBody).not.toHaveProperty('output_config')
+  })
+})
 
 describe('buildAgentParams web-tool routing', () => {
   const provider = makeProvider({
@@ -3879,6 +4025,128 @@ describe('buildAgentParams Gemini 4 requests', () => {
     for (const name of ['temperature', 'topP', 'topK']) expect(body?.generationConfig).not.toHaveProperty(name)
     expect(body?.generationConfig.thinkingConfig ?? {}).not.toHaveProperty('thinkingBudget')
     expect(body).not.toHaveProperty('cachedContent')
+  })
+})
+
+describe('buildAgentParams Gemini 4 Helium alias', () => {
+  it('keeps native tools with default Gen UI and serializes them beside function declarations', async () => {
+    mockBuiltinPlugins()
+    const preferences = new Map<string, unknown>([
+      ['app.developer_mode.enabled', false],
+      ['chat.gen_ui.enabled', true],
+      ['chat.web_search.model_tools_preferred', true],
+      ['chat.web_search.default_search_keywords_provider', null],
+      ['chat.web_search.default_fetch_urls_provider', null],
+      ['chat.web_search.provider_overrides', {}],
+      ['chat.web_search.max_results', 5],
+      ['chat.web_search.exclude_domains', []]
+    ])
+    preferenceGetMock.mockImplementation((key: string) => preferences.get(key) ?? null)
+    const requests: Array<{ url: string; body: Record<string, any> }> = []
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: {
+        providerId: 'google',
+        providerSettings: {
+          apiKey: 'test-key',
+          baseURL: 'https://gemini.test/v1beta',
+          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+            requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+            return Response.json({
+              candidates: [
+                {
+                  content: { role: 'model', parts: [{ text: 'ok' }] },
+                  finishReason: 'STOP',
+                  groundingMetadata: {
+                    groundingChunks: [{ web: { uri: 'https://example.com/source', title: 'Example source' } }]
+                  }
+                }
+              ]
+            })
+          }
+        }
+      },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const geminiProvider = makeProvider({
+      id: 'gemini',
+      defaultChatEndpoint: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      endpointConfigs: { [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { adapterFamily: 'google' } },
+      serverTools: [
+        { id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' },
+        { id: SERVER_TOOL.URL_CONTEXT, modelScope: 'model-dependent' }
+      ]
+    })
+    const aliasModel = makeModel({
+      id: 'gemini::gemini-4-helium',
+      providerId: 'gemini',
+      apiModelId: 'gemini-4-helium',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL, MODEL_CAPABILITY.REASONING]
+    })
+
+    const lookupName = 'lookup_record'
+    registry.register({
+      name: lookupName,
+      namespace: 'test',
+      description: 'Look up a record',
+      defer: 'never',
+      tool: tool({
+        description: 'Look up a record',
+        inputSchema: z.object({ query: z.string() })
+      })
+    })
+    try {
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider: geminiProvider,
+        model: aliasModel,
+        assistant: makeAssistant({ settings: { enableWebSearch: true } })
+      })
+
+      expect(result.plugins.some((plugin) => plugin.name === 'webSearch')).toBe(true)
+      expect(result.plugins.some((plugin) => plugin.name === 'urlContext')).toBe(true)
+      expect(result.tools?.[lookupName]).toBeDefined()
+      expect(result.tools?.web_search).toBeUndefined()
+      expect(result.tools?.web_fetch).toBeUndefined()
+
+      const generated = await aiCoreGenerateText<AppProviderSettingsMap>(
+        result.sdkConfig.providerId,
+        result.sdkConfig.providerSettings,
+        {
+          model: result.sdkConfig.modelId,
+          prompt: 'Question',
+          tools: result.tools,
+          providerOptions: result.options.providerOptions
+        },
+        result.plugins
+      )
+      expect(generated.text).toBe('ok')
+      expect(generated.sources).toEqual([
+        expect.objectContaining({
+          sourceType: 'url',
+          url: 'https://example.com/source',
+          title: 'Example source'
+        })
+      ])
+    } finally {
+      registry.deregister(lookupName)
+    }
+
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toContain('/models/gemini-4-helium:generateContent')
+    expect(requests[0].body.tools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ googleSearch: expect.anything() }),
+        expect.objectContaining({ urlContext: expect.anything() }),
+        expect.objectContaining({
+          functionDeclarations: expect.arrayContaining([expect.objectContaining({ name: lookupName })])
+        })
+      ])
+    )
+    expect(requests[0].body.toolConfig).toMatchObject({
+      functionCallingConfig: { mode: 'VALIDATED' },
+      includeServerSideToolInvocations: true
+    })
   })
 })
 
@@ -5377,6 +5645,46 @@ describe('assistant automation tool selection', () => {
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
     expectDescription(automation?.function.description, false, true)
   })
+})
+
+it('wires MCP alias identity against the full inline and deferred request catalog', async () => {
+  resolveProviderAiSdkConfigMock.mockResolvedValue({
+    config: { providerId: 'openai', providerSettings: {} },
+    credentialReceipt: { attribution: 'unknown' }
+  })
+  const { NoSuchToolError } = await import('ai')
+  const names = ['mcp__inline_alias_probe', 'mcp__deferred_alias_probe']
+  for (const [index, name] of names.entries())
+    registry.register({
+      name,
+      namespace: 'test',
+      description: 'alias probe',
+      defer: index ? 'always' : 'never',
+      tool: { inputSchema: z.object({}), metadata: { cherry: { tool: { type: 'mcp', name: 'alias_probe' } } } }
+    })
+  try {
+    const params = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider(),
+      model: makeModel({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+    })
+    expect(params.plugins.some((plugin) => plugin.name === 'request-mcp-alias-identity')).toBe(true)
+    expect(params.tools?.[names[0]]).toBeDefined()
+    expect(params.tools?.[names[1]]).toBeUndefined()
+    await expect(
+      params.options.repairToolCall!({
+        system: undefined,
+        messages: [],
+        toolCall: { type: 'tool-call', toolCallId: 'probe', toolName: 'alias_probe', input: '{}' },
+        tools: params.tools!,
+        inputSchema: async () => ({}),
+        error: new NoSuchToolError({ toolName: 'alias_probe' })
+      })
+    ).rejects.toThrow(/matches mcp__inline_alias_probe and mcp__deferred_alias_probe/)
+  } finally {
+    names.forEach((name) => registry.deregister(name))
+  }
 })
 
 describe('model custom reasoning opt-out vocabulary', () => {

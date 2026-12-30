@@ -47,9 +47,14 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { messageService } from '@main/data/services/MessageService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { topicService } from '@main/data/services/TopicService'
 import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
-import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
+import {
+  downloadImageAsBase64,
+  downloadPublicImageAsBase64,
+  GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS
+} from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
@@ -64,14 +69,24 @@ import {
   sanitizeSeedreamImageParams,
   validateSeedreamImageParams
 } from '@shared/ai/seedreamImageContract'
-import type { AiToolApprovalRespondRequest, AiToolApprovalRespondResponse } from '@shared/ai/transport'
+import {
+  aiStreamAdmissionReasons,
+  type AiToolApprovalRespondRequest,
+  type AiToolApprovalRespondResponse
+} from '@shared/ai/transport'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
-import { ENDPOINT_TYPE, type Model, type UniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import {
+  ENDPOINT_TYPE,
+  type EndpointType,
+  type Model,
+  type UniqueModelId,
+  parseUniqueModelId
+} from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { Base64String, CreateInternalEntryIpcParams, UrlString } from '@shared/types/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
@@ -105,7 +120,7 @@ import { deleteImageInputEntries, imageGenerationJobHandler } from './provider/c
 import type { ImageGenerationJobOutput, ImageGenerationJobPayload } from './provider/custom/tasks/jobTypes'
 import { buildVendorProviderOptions } from './provider/custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from './provider/custom/wire/wireProfile'
-import { resolveEffectiveEndpoint, resolveEmbeddingEndpoint, resolveWireModelId } from './provider/endpoint'
+import { resolveEffectiveEndpoint, resolveModalityEndpoint, resolveWireModelId } from './provider/endpoint'
 import { listModels as listModelsFromProvider, probeOllamaModel } from './provider/listModels'
 import { resolveSdkConfig } from './provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from './replay/routePolicy'
@@ -122,7 +137,8 @@ import type {
   NativeFileSupport,
   PromptProgressSink,
   RecoverableModelTransportFailure,
-  RequestFeature
+  RequestFeature,
+  RequiredNativeFileSupport
 } from './runtime/aiSdk'
 import {
   Agent,
@@ -139,7 +155,7 @@ import {
 } from './runtime/aiSdk'
 import { skillService } from './skills/SkillService'
 import type { AiStreamSource } from './streamManager'
-import { type MessageRuntimeTimingSink } from './streamManager'
+import { AiStreamAdmissionError, type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
 import type { RequestContext } from './tools/adapters/aiSdk/context'
@@ -185,13 +201,13 @@ const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/pn
 
 /** Edit-only probes pick the first mode the model declares, in painting-tab preference order. */
 const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
-type MutableNativeFileSupport = { -readonly [K in keyof NativeFileSupport]: NativeFileSupport[K] }
+type MutableNativeFileSupport = { -readonly [K in keyof RequiredNativeFileSupport]: RequiredNativeFileSupport[K] }
 
 /** Native attachment shapes preserved for the primary and therefore replayed unchanged to a fallback. */
 export function resolveRequiredNativeFileSupport(
   messages: ReadonlyArray<unknown> | undefined,
   primarySupport: NativeFileSupport
-): NativeFileSupport {
+): RequiredNativeFileSupport {
   if (!messages) return NO_NATIVE_FILE_REQUIREMENTS
   const required: MutableNativeFileSupport = { ...NO_NATIVE_FILE_REQUIREMENTS }
   for (const message of messages) {
@@ -203,8 +219,11 @@ export function resolveRequiredNativeFileSupport(
       if (p.type !== 'file' || typeof p.mediaType !== 'string') continue
       if (p.mediaType.startsWith('image/') && primarySupport.image) required.image = true
       else if (p.mediaType.startsWith('video/') && primarySupport.video) required.video = true
-      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) required.audio = true
-      else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
+      else if (p.mediaType.startsWith('audio/') && primarySupport.audio) {
+        required.audio = true
+        required.audioMediaTypes ??= []
+        required.audioMediaTypes.push(p.mediaType)
+      } else if (p.mediaType === 'application/pdf' && primarySupport.pdf) required.pdf = true
     }
   }
   return required
@@ -489,6 +508,7 @@ export type AsInProcess<T extends AiRequest> = Omit<T, 'requestOptions'> & {
 /** Chat requests additionally carry the turn's correlation and the stream manager's sinks. */
 export type AsInProcessChat<T extends AiChatRequest> = AsInProcess<T> & {
   usageContext?: InProcessUsageContext
+  verifiedAgentSessionId?: string
   runtimeTimingSink?: MessageRuntimeTimingSink
   /**
    * Emits compaction lifecycle events as `data-compaction-anchor` chunks.
@@ -889,6 +909,18 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
 
+    // Refuse before committing the approval decision when the continuation's provider is disabled:
+    // otherwise `applyToolApprovalDecisions` settles the row in DB while `prepareContinueDispatch`
+    // rejects with `PROVIDER_DISABLED`, permanently stranding the approval after re-enabling.
+    if (this.isToolApprovalProviderDisabled(payload.topicId, payload.anchorId)) {
+      logger.warn('Tool-approval response refused: continuation provider is disabled', {
+        approvalId: payload.approvalId,
+        topicId: payload.topicId,
+        anchorId: payload.anchorId
+      })
+      return { ok: false, reason: 'rejected' }
+    }
+
     // Main is the single authority for the approval mutation: the
     // renderer no longer PATCHes (it sourced parts from a DB projection
     // that didn't carry the overlay-only `approval-requested` part and
@@ -951,6 +983,13 @@ export class AiService extends BaseService {
         approvalDecisions: [decision]
       })
     } catch (error) {
+      if (
+        appliedApprovalIds.length > 0 &&
+        error instanceof AiStreamAdmissionError &&
+        error.reason === aiStreamAdmissionReasons.PROVIDER_DISABLED
+      ) {
+        messageService.revertToolApprovalDecisions(payload.anchorId, appliedApprovalIds)
+      }
       // dispatch runs prepareDispatch+send under the per-topic dispatch lock. If a concurrent submit
       // started a live turn after the hasLiveStream pre-check above, send() refuses to inject-drop the
       // prepared continuation (throws) rather than swallowing it with a success shape. Resolve through
@@ -963,6 +1002,42 @@ export class AiService extends BaseService {
       return { ok: false, reason: 'rejected' }
     }
     return { ok: true }
+  }
+
+  private isToolApprovalProviderDisabled(topicId: string, anchorId: string): boolean {
+    let continueModelId: UniqueModelId | null | undefined
+    try {
+      const anchor = messageService.getById(anchorId)
+      if (anchor.topicId !== topicId) return false
+      continueModelId = anchor.modelId as UniqueModelId | null | undefined
+    } catch {
+      return false
+    }
+
+    if (!continueModelId) {
+      try {
+        const topic = topicService.getById(topicId)
+        if (topic.assistantId) {
+          continueModelId = assistantDataService.getById(topic.assistantId).modelId
+        } else {
+          continueModelId = application.getExisting('PreferenceService')?.get('chat.default_model_id') as
+            | UniqueModelId
+            | null
+            | undefined
+        }
+      } catch {
+        return false
+      }
+    }
+
+    if (!continueModelId) return false
+    try {
+      const { providerId } = parseUniqueModelId(continueModelId)
+      const provider = providerService.getByProviderId(providerId)
+      return !provider.isEnabled
+    } catch {
+      return false
+    }
   }
 
   // ── Streaming chat (agent.stream) ──
@@ -1172,7 +1247,7 @@ export class AiService extends BaseService {
                       signal,
                       primaryUniqueModelId: model.id,
                       primaryHasTools: !!tools && Object.keys(tools).length > 0,
-                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+                      requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
                       extraFeatures,
                       retryPolicy,
                       createUsagePlugin: ({ provider, model, sdkModelId, credentialReceipt }) =>
@@ -1251,7 +1326,7 @@ export class AiService extends BaseService {
           signal,
           primaryUniqueModelId: model.id,
           primaryHasTools: !!tools && Object.keys(tools).length > 0,
-          requiredNativeFileSupport: resolveRequiredNativeFileSupport(request.messages, nativeFileSupport),
+          requiredNativeFileSupport: resolveRequiredNativeFileSupport(effectiveMessages, nativeFileSupport),
           extraFeatures,
           promptProgressSink,
           retryPolicy,
@@ -1724,7 +1799,11 @@ export class AiService extends BaseService {
       )
     }
 
-    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request)
+    // The OpenAI-compatible SDK selects /images/edits when the prompt contains reference images.
+    const imageEndpoint = request.inputImages?.length
+      ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+      : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+    const { sdkConfig, credentialReceipt } = await this.resolveTransportFor(request, imageEndpoint)
     const imageDownloadSettings =
       sdkConfig.providerId === 'openai-compatible'
         ? (sdkConfig.providerSettings as AppProviderSettingsMap['openai-compatible'])
@@ -1777,7 +1856,7 @@ export class AiService extends BaseService {
     const callPrompt = isNanoBanana3Upscale
       ? typeof promptParam === 'string'
         ? ''
-        : { ...promptParam, text: '' }
+        : { ...promptParam, text: wireProviderId === 'google-vertex' ? undefined : '' }
       : promptParam
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
@@ -1827,6 +1906,7 @@ export class AiService extends BaseService {
                       baseURL: imageDownloadSettings.baseURL,
                       apiKey: imageDownloadSettings.apiKey,
                       signal,
+                      retryOnNotFoundDelaysMs: GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS,
                       onHttpError: (host, status) => {
                         imageDownloadErrorDetails = `${host}, HTTP ${status}`
                       }
@@ -2045,7 +2125,7 @@ export class AiService extends BaseService {
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
       request,
-      'embedding'
+      ENDPOINT_TYPE.OPENAI_EMBEDDINGS
     )
     const usageContext = createCaptureContext({
       provider,
@@ -2210,11 +2290,18 @@ export class AiService extends BaseService {
 
   /** Dispatches rerank first, then prefers text for chat-primary models over embedding. */
   async checkModel(
-    request: AsInProcess<AiRequest> & { timeout?: number },
+    request: AsInProcess<AiRequest> & { timeout?: number; keyId?: string },
     options?: { chatOnly: boolean }
   ): Promise<{ latency: number }> {
     request.requestOptions?.signal?.throwIfAborted()
     const { provider, model } = this.getProviderAndModel(request)
+    if (request.keyId) {
+      const entry = providerService
+        .getApiKeysForRuntime(provider.id, { enabled: true })
+        .find((item) => item.id === request.keyId)
+      if (!entry) throw new Error('Selected API key is unavailable')
+      request = { ...request, apiKeyOverride: entry.key }
+    }
     const start = performance.now()
     const timeout = request.timeout ?? 15000
 
@@ -2360,13 +2447,12 @@ export class AiService extends BaseService {
   // ── Shared agent parameter resolution ──
 
   /** Transport resolution shared by every modality: provider, model, credential, wire model id. */
-  private async resolveTransportFor(request: AsInProcess<AiRequest>, modality?: 'embedding') {
+  private async resolveTransportFor(request: AsInProcess<AiRequest>, endpointType?: EndpointType) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
-    const resolveEndpoint = modality === 'embedding' ? resolveEmbeddingEndpoint : resolveEffectiveEndpoint
     const { sdkConfig, credentialReceipt } = await resolveSdkConfig(
       provider,
       model,
-      resolveEndpoint(provider, model),
+      resolveModalityEndpoint(provider, model, endpointType),
       request.apiKeyOverride
     )
     applyHttpTrace(sdkConfig.providerSettings, { modelName: model.name ?? model.id })

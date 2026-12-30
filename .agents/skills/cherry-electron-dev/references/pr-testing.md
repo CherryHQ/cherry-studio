@@ -66,7 +66,7 @@ For Electron:
    ownership. Never reclassify a persistent instance as ephemeral.
 4. Otherwise gracefully replace only the verified same-workspace instance.
 5. Launch an `ephemeral`, agent-owned instance with an isolated
-   `CS_DEV_USER_DATA_SUFFIX`, such as `PR-<NUMBER>`.
+   `CS_DEV_PROFILE_ROOT`, such as `$PWD/.context/cherry-electron-dev/pr-<NUMBER>`.
 6. Keep its managed terminal/session, PIDs, ports, log, exact target, and
    `pr-test:<NUMBER>` launch purpose in
    `instance.json`.

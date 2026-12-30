@@ -388,7 +388,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // draft-clear on a model switch (see usePaintingComposerInputFiles CLEAR).
   const inputCapability: InputCapability = !model ? 'unknown' : couldAddImageFile ? 'accept' : 'reject'
 
-  const { materializeInputs } = usePaintingComposerInputFiles({
+  const { materializeInputs, restoringInputs } = usePaintingComposerInputFiles({
     paintingId: painting.id,
     inputFiles: painting.inputFiles ?? [],
     files,
@@ -442,6 +442,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         sendDisabled={
           generating ||
           submitting ||
+          restoringInputs ||
           !model ||
           (text.trim().length === 0 && files.length === 0) ||
           missingRequiredImage ||

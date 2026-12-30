@@ -1,9 +1,9 @@
 import i18n, { type TFunction } from 'i18next'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
 import type { ProvisionerInfo, workspaceEnvironmentCatalogService as catalog } from '@renderer/services/agents'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionForkTargetEnvironment } from '@shared/ipc/schemas/ai'
 import type { InputFor } from '@shared/ipc/types'

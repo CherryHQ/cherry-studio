@@ -20,13 +20,31 @@ import {
 import { startTestHttpServer } from '@test-helpers/http/server'
 import { expect, it, vi } from 'vitest'
 
+vi.mock('@main/i18n', async () => {
+  const { default: english } = await import('@main/i18n/locales/en-us.json')
+  return {
+    t: (key: string, params?: Record<string, string | number>) => {
+      const template = (english as Record<string, string>)[key] ?? key
+      if (!params) return template
+      return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    }
+  }
+})
+
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import { type ClaudeControl, type ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
+import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { AsyncEventQueue } from '@shared/utils/async/AsyncEventQueue'
 
+import { ClaudeControlState } from '../../../../../../packages/agent-runtime-claude-code/src/control'
+import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
 import { forkClaudeSession } from '../claudeFork'
+import { ClaudeMessageMetadata } from '../ClaudeMessageMetadata'
 import { ClaudeCodeResultError } from '../ClaudeRuntimeState'
+import { readRefusalOriginalModel } from '../refusalPresentation'
 
 vi.mock('../forkWorker?nodeWorker', () => ({
   default: (options: ConstructorParameters<typeof Worker>[1]) =>
@@ -79,7 +97,7 @@ function modelReply(res: ServerResponse, id: string, model: string) {
       }
       send('content_block_stop', { index: index++ })
     },
-    finish(stopReason: 'end_turn' | 'tool_use' = 'end_turn') {
+    finish(stopReason: 'end_turn' | 'tool_use' | 'refusal' = 'end_turn') {
       send('message_delta', { delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 5 } })
       send('message_stop', {})
       res.end()
@@ -104,7 +122,7 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
 type RequestBody = { model: string; messages: SDKUserMessage['message'][] }
 
 async function nativeProbe(
-  options: Pick<Options, 'agents' | 'tools' | 'allowedTools'> = {},
+  options: Pick<Options, 'agents' | 'tools' | 'allowedTools' | 'model'> = {},
   interceptResponse?: (res: ServerResponse) => boolean
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), 'cherry-claude-contract-'))
@@ -1086,6 +1104,136 @@ it('keeps a fork child archive separate while preserving its inherited context',
     const history = await probe.history(result.session_id)
     expect(history.children[answer.agent_id!]).toContainEqual(expect.objectContaining({ uuid: answer.uuid }))
     expect(history.root.some((message) => message.uuid === answer.uuid)).toBe(false)
+  } finally {
+    await probe.close()
+  }
+})
+
+it('normalizes real Claude Code stop_reason refusal frames across both display paths for non-Anthropic providers', async () => {
+  const modelId = 'cherryin:google/gemini-3.6-flash[1m]'
+  let requestCount = 0
+  const probe = await nativeProbe({ model: modelId, tools: [], allowedTools: [] }, (res) => {
+    requestCount += 1
+    const reply = modelReply(res, `msg_refusal_${requestCount}`, modelId)
+    reply.finish('refusal')
+    return true
+  })
+  try {
+    const inputUuid = probe.send('Trigger a synthetic refusal from the local endpoint')
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === inputUuid)
+    if (result.type !== 'result') throw new Error('Missing refusal result')
+
+    // Capture the exact native frames produced by the bundled CLI for downstream diagnostics.
+    const refusalNotice = probe.events.find(
+      (event) => event.type === 'system' && event.subtype === 'model_refusal_no_fallback'
+    )
+    const assistantFrames = probe.events.filter((event) => event.type === 'assistant')
+    const syntheticAssistant = assistantFrames.findLast((event) => event.message.model === '<synthetic>')
+    expect(syntheticAssistant).toBeDefined()
+    if (!syntheticAssistant) throw new Error('Missing synthetic refusal assistant message')
+
+    const rawText = syntheticAssistant.message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    expect(rawText.length).toBeGreaterThan(0)
+
+    const attribution = {
+      primary: {
+        isFirstPartyAnthropic: false,
+        providerId: 'cherryin',
+        providerName: 'CherryIN',
+        modelId: 'google/gemini-3.6-flash'
+      }
+    }
+
+    // Path A: ClaudeFeed + ClaudeMessageMetadata (live assistant bubble)
+    const feed = new ClaudeFeed((error) => {
+      throw error
+    })
+    const batches: ClaudeObservation[] = []
+    const observed = feed.observe((batch) => {
+      batches.push(batch)
+    })
+    feed.publish(
+      [
+        {
+          type: 'message.reconcile',
+          message: {
+            id: syntheticAssistant.uuid,
+            role: 'assistant',
+            metadata: { completeness: 'complete' },
+            parts: [{ type: 'text', text: rawText, state: 'done' }]
+          }
+        }
+      ],
+      [
+        ...(refusalNotice ? [{ source: 'live' as const, message: refusalNotice }] : []),
+        { source: 'live' as const, message: syntheticAssistant }
+      ]
+    )
+    await observed.drain()
+    await observed.stop()
+    const publishedNative = batches.flatMap((batch) => batch.native)
+    const taggedAssistant = publishedNative.find((entry) => entry.message.uuid === syntheticAssistant.uuid)
+    expect(taggedAssistant?.isApiErrorMessage).toBe(true)
+
+    const metadata = new ClaudeMessageMetadata({}, undefined, attribution)
+    const projection = new ThreadMessageProjection(
+      { backendId: runtimeId('claude'), id: runtimeId('root') },
+      metadata.decorate
+    )
+    for (const batch of batches) {
+      await projection.accept(batch.events, metadata.accept(batch) ? true : [])
+    }
+    const projectedText = projection
+      .snapshot()
+      .messages.flatMap((msg) => msg.parts)
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('')
+    await projection.close()
+    expect(projectedText).not.toContain('anthropic.com/legal/aup')
+    expect(projectedText).not.toContain('[1m]')
+    expect(projectedText).toContain('CherryIN / google/gemini-3.6-flash')
+
+    // Path B: ClaudeControlState + ClaudeCodeResultError + serializeError (ErrorBlock payload)
+    const controls: ClaudeControl[] = []
+    const controlState = new ClaudeControlState((event) => controls.push(event))
+    controlState.beginTurn([inputUuid])
+    controlState.accept(result)
+    const controlResult = controls.find((event) => event.type === 'result')
+    expect(controlResult?.failure).toBeDefined()
+    const error = new ClaudeCodeResultError(controlResult!.failure!, {
+      refusalAttribution: attribution,
+      refusalOriginalModel: refusalNotice ? readRefusalOriginalModel(refusalNotice) : undefined
+    })
+    const serialized = serializeError(error)
+    expect(serialized.message).not.toContain('anthropic.com/legal/aup')
+    expect(serialized.message).not.toContain('[1m]')
+    expect(serialized.message).toContain('CherryIN / google/gemini-3.6-flash')
+    expect(serialized.finishReason).toBe('refusal')
+    expect(serialized.providerErrorCategory).toBe('content')
+
+    // Control: first-party Anthropic attribution keeps native text intact.
+    const firstPartyRaw =
+      "API Error: claude-sonnet-4-5's safeguards flagged this message (https://www.anthropic.com/legal/aup). Claude Code can't respond to this message with claude-sonnet-4-5."
+    const firstPartyError = new ClaudeCodeResultError(
+      { ...controlResult!.failure!, message: firstPartyRaw, errors: [firstPartyRaw] },
+      {
+        refusalAttribution: {
+          primary: {
+            isFirstPartyAnthropic: true,
+            providerId: 'anthropic',
+            providerName: 'Anthropic',
+            modelId: 'claude-sonnet-4-5'
+          }
+        },
+        refusalOriginalModel: 'claude-sonnet-4-5'
+      }
+    )
+    expect(firstPartyError.message).toBe(firstPartyRaw)
+    expect(firstPartyError.providerErrorCategory).toBe('content')
   } finally {
     await probe.close()
   }

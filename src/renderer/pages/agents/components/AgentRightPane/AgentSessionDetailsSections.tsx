@@ -20,6 +20,7 @@ import {
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
@@ -38,7 +39,6 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
-import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { RunTaskStopButton } from '../AgentRunTaskStops'
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
@@ -160,6 +160,7 @@ function RunTaskList({
                     onOpenFlow?.({
                       toolCallId,
                       title: task.title,
+                      flowKind: 'subagent',
                       ...(task.subagentType ? { role: task.subagentType } : {})
                     })
                   }>

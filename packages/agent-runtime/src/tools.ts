@@ -140,7 +140,8 @@ export const ToolAskUserQuestionOptionSchema = z.object({
   id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
-  preview: z.string().optional()
+  preview: z.string().optional(),
+  recommended: z.boolean().optional()
 })
 export type ToolAskUserQuestionOption = z.infer<typeof ToolAskUserQuestionOptionSchema>
 

@@ -99,6 +99,40 @@ describe('PRESET_MCP_SERVERS', () => {
     expect(resolveMcpSourceToolAccess(installed, { name: 'search' })).toEqual({ enabled: true, approval: 'auto' })
   })
 
+  it('keeps SupaBird opt-in and prompts before publishing, scheduling, deleting or spending credits', () => {
+    const server = preset(BuiltinMcpServerNames.supabird)!
+    expect(server).toMatchObject({ type: 'streamableHttp', baseUrl: 'https://api.supabird.io/mcp', isActive: false })
+    // A preset Authorization header would override OAuth sign-in on this hosted endpoint.
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'supabird', isActive: true }
+    for (const tool of [
+      'schedule_post',
+      'schedule_saved_post',
+      'cross_post',
+      'unschedule_post',
+      'edit_post',
+      'save_draft',
+      'reply_to_comment',
+      'reply_to_discover_post',
+      'set_comment_rules',
+      'remove_posting_slot',
+      'delete_content_machine_search',
+      'generate_ideas',
+      'search_tweets'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of [
+      'get_drafts',
+      'get_scheduled_posts',
+      'get_connected_socials',
+      'get_posting_slots',
+      'check_job_status'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps @cherry/empiriolabs opt-in without a preset Authorization header and prompts before spending credits or mutating resources', () => {
     const server = preset(BuiltinMcpServerNames.empiriolabs)!
     expect(server).toMatchObject({

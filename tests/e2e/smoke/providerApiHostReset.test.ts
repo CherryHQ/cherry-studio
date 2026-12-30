@@ -46,7 +46,7 @@ test('confirms provider API host reset and keeps edits on cancel', async ({ main
 
   const openDeepseek = async () => {
     await openSettingsSection(mainWindow, en['settings.provider.title'])
-    const search = settings.getByPlaceholder(en['settings.provider.search'], { exact: true })
+    const search = settings.getByLabel(en['settings.provider.search'], { exact: true })
     await expect(search, 'Setup: the provider list must load before selecting deepseek').toBeVisible()
     const row = settings.getByTestId('provider-list-item-deepseek')
     if (!(await row.isVisible())) {

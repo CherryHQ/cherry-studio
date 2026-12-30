@@ -133,6 +133,28 @@ describe('local agent model persistence', () => {
     expect(updateNativeModel).not.toHaveBeenCalled()
   })
 
+  it('renders cached ACP models immediately while disconnected and persists offline selection', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelControl
+        agent={agent}
+        sessionId="cached-session"
+        info={null}
+        cachedInfo={info}
+        disabled={false}
+        side="top"
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '选择模型' }))
+    await user.click(await screen.findByRole('option', { name: 'Second' }))
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Second' })).not.toBeInTheDocument())
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.select_session_model', {
+      sessionId: 'cached-session',
+      modelId: 'second'
+    })
+  })
+
   it.each(['disconnected', 'current-only', 'selectable'] as const)(
     'offers configured Qwen models while %s',
     async (status) => {

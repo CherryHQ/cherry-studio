@@ -216,6 +216,13 @@ function createPastedTextTokenTextResolver(
   }
 }
 
+/**
+ * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
+ * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
+ */
+const citedTextToPlainText = (content: string): string =>
+  markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
+
 const formatMessageAsPlainText = (
   message: ExportableMessage,
   getTokenText?: (token: ComposerMessageToken, index: number) => string
@@ -223,7 +230,7 @@ const formatMessageAsPlainText = (
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
+  const plainTextContent = citedTextToPlainText(copyableTextContent(message, getTokenText)).trim()
   return `${roleText}\n${plainTextContent}`
 }
 
@@ -246,7 +253,7 @@ const copyableTextContent = (
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
+  return citedTextToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {

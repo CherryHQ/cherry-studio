@@ -42,7 +42,7 @@ const KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES = [
 
 type KnowledgeItemRow = typeof knowledgeItemTable.$inferSelect
 type KnowledgeItemRowLike = Omit<KnowledgeItemRow, 'data'> & {
-  data: KnowledgeItemData | string
+  data: KnowledgeItemData | string | null
 }
 
 type FailedKnowledgeItemStatusUpdate = {
@@ -120,6 +120,20 @@ function rowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem {
   })
 }
 
+function tryRowToKnowledgeItem(row: KnowledgeItemRowLike): KnowledgeItem | null {
+  try {
+    return rowToKnowledgeItem(row)
+  } catch (error) {
+    logger.warn('Skipping knowledge item row with unparseable or invalid data', {
+      id: row.id,
+      baseId: row.baseId,
+      type: row.type,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
+}
+
 function encodeKnowledgeItemListCursor(cursor: KnowledgeItemListCursor | SortedKnowledgeItemCursor): string {
   return Buffer.from(JSON.stringify(cursor)).toString('base64url')
 }
@@ -178,7 +192,11 @@ export class KnowledgeItemService {
     const { limit, type, groupId, sortBy } = query
     const sortOrder = query.sortOrder ?? (sortBy === 'updatedAt' ? 'desc' : 'asc')
 
-    const filterConditions: SQL[] = [eq(knowledgeItemTable.baseId, baseId), ne(knowledgeItemTable.status, 'deleting')]
+    const filterConditions: SQL[] = [
+      eq(knowledgeItemTable.baseId, baseId),
+      ne(knowledgeItemTable.status, 'deleting'),
+      sql`CASE WHEN json_valid(${knowledgeItemTable.data}) THEN json_type(${knowledgeItemTable.data}) = 'object' ELSE 0 END`
+    ]
 
     if (type !== undefined) {
       filterConditions.push(eq(knowledgeItemTable.type, type))
@@ -243,7 +261,10 @@ export class KnowledgeItemService {
     const pageRows = rows.slice(0, limit)
 
     return {
-      items: pageRows.map((row) => rowToKnowledgeItem(row.item)),
+      items: pageRows.flatMap((row) => {
+        const item = tryRowToKnowledgeItem(row.item)
+        return item ? [item] : []
+      }),
       total: count,
       nextCursor:
         rows.length > limit

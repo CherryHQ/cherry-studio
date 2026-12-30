@@ -1240,6 +1240,19 @@ else process.exit(1);
     expect(formatInstallErrorDetail('npm WARN cleanup only\nplain failure')).toContain('npm WARN cleanup only')
   })
 
+  it('does not start a truncated install error detail on a lone low surrogate', async () => {
+    const suffix = 'y'.repeat(1999)
+    const stderr = `npm error EACCES 🍎${suffix}`
+    expect(formatInstallErrorDetail(stderr)).toBe(suffix)
+    state.exit = '1'
+    state.env = { INSTALL_STDERR: stderr }
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: false,
+      reason: 'failed',
+      detail: suffix
+    })
+  })
+
   it('replaces mixed-case empty shell proxy keys when app proxy provides both casings', () => {
     const merged = mergeInstallProxyEnv(
       { PATH: '/usr/bin', Http_Proxy: '' },
@@ -2080,9 +2093,9 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
     await service.getVersion('kilo', true, { autoUpgrade: true })
     await vi.waitFor(async () => {
       expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
+      expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
     })
     expect(await installCalls()).toHaveLength(2)
-    expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
 
     await service._doStop()
   })

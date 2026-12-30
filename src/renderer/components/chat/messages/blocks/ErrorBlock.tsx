@@ -69,7 +69,8 @@ const ErrorMessage: React.FC<{
   category: ErrorCategory
   providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
+  diagnosisKey: string
+}> = ({ error, category, providerId, headingUsesAppOwnedKey, diagnosisKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
   // Custom providers have no built-in label, so fall back to the id only when settings have no name.
@@ -155,7 +156,8 @@ const ErrorMessage: React.FC<{
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&
+    !(errorStatus === 400 && diagnosisKey === 'error.diagnosis.image_count_limit')
   ) {
     return (
       <span>
@@ -227,6 +229,8 @@ const MessageErrorInfo: React.FC<{
     errorProviderId ??
     getMessageListItemModel(message)?.provider ??
     attributedFailureProviderId
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -278,7 +282,11 @@ const MessageErrorInfo: React.FC<{
         affordable: String(creditReservation.affordable)
       })
     }
-    return t(classification.i18nKey, providerId ? { provider: t(getProviderLabelKey(providerId)) } : undefined)
+    if (!providerId) return t(classification.i18nKey)
+    const labelKey = getProviderLabelKey(providerId, '')
+    return t(classification.i18nKey, {
+      provider: providerDisplayName || (labelKey ? t(labelKey) : providerId)
+    })
   }, [
     cherryCloudQuotaRejection,
     useAppOwnedHeading,
@@ -287,6 +295,7 @@ const MessageErrorInfo: React.FC<{
     creditReservation,
     error,
     localModelFailure,
+    providerDisplayName,
     providerId,
     t
   ])
@@ -361,7 +370,7 @@ const MessageErrorInfo: React.FC<{
   return (
     <div
       className={cn(
-        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-all duration-200',
+        'group relative my-2 rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-[13px] transition-colors duration-200',
         canOpenDetail && 'cursor-pointer'
       )}
       onClick={canOpenDetail ? showErrorDetail : undefined}>
@@ -369,7 +378,7 @@ const MessageErrorInfo: React.FC<{
       {canRemoveErrorPart && (
         <button
           type="button"
-          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
+          className="absolute top-2 right-2 flex h-5.5 w-5.5 cursor-pointer items-center justify-center rounded border-none bg-transparent text-muted-foreground opacity-0 transition-[color,background-color,opacity] duration-150 group-hover:opacity-100 hover:bg-error/12 hover:text-error focus-visible:opacity-100"
           onClick={onRemoveErrorPart}
           aria-label={t('common.close')}>
           <X size={14} />
@@ -396,6 +405,7 @@ const MessageErrorInfo: React.FC<{
               error={error}
               providerId={providerId}
               category={classification.category}
+              diagnosisKey={classification.i18nKey}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />
           )}
