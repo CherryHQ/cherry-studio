@@ -82,8 +82,8 @@ export class ClaudeCodeBinaryService extends BaseService {
     return executable
   }
 
-  async ensureExecutable(): Promise<string> {
-    this.ensure()
+  async ensureExecutable(options?: { retry?: boolean }): Promise<string> {
+    this.ensure(options?.retry === true)
     await this.pending
     return this.requireExecutable()
   }
