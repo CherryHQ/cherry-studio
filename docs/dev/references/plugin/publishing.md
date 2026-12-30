@@ -7,7 +7,7 @@ sources:
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
-  - src/main/features/plugins/package/official/distribution.json
+  - packages/agent-plugin-format/src/distribution.json
   - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
@@ -22,7 +22,7 @@ sources:
 
 English | [中文](publishing.zh.md)
 
-Run both workflows from a reviewed commit on protected `CherryHQ/cherry-studio` `main`. The [distribution settings](../../../../src/main/features/plugins/package/official/distribution.json) select the public repository and schema tag. Restrict both environments to `main` and require release approval.
+Run both workflows from a reviewed commit on protected `CherryHQ/cherry-studio` `main`. The [distribution settings](../../../../packages/agent-plugin-format/src/distribution.json) select the public repository and schema tag. Restrict both environments to `main` and require release approval.
 
 ## Configure release access
 

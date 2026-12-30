@@ -6,14 +6,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import semver from 'semver'
 
-import { maxArchiveBytes } from '../../src/main/features/plugins/package/official/archive'
+import { maxArchiveBytes } from '@cherrystudio/agent-plugin-format/archive'
 import {
   listingFiles,
   maxReadmeBytes,
   officialDirectory,
   readIntroduction
-} from '../../src/main/features/plugins/package/official/listing'
-import { isReleaseVersion, parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+} from '@cherrystudio/agent-plugin-format/listing'
+import { isReleaseVersion, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { readRegularFile } from './package'
 
 function history(path: string, version: string) {

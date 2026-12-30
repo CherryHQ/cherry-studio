@@ -29,12 +29,10 @@ import {
   maxTarballBytes,
   npmPackage,
   validateFiles
-} from '../../src/main/features/plugins/package/official/archive'
+} from '@cherrystudio/agent-plugin-format/archive'
+import { parseOfficialManifest, parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { linkOfficialServer } from '../../src/main/features/plugins/package/official/link'
-import {
-  parseOfficialManifest,
-  parseCommunityManifest
-} from '../../src/main/features/plugins/package/official/manifest'
 
 export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string, directory?: string) {
   return {
@@ -138,7 +136,7 @@ export async function packageDirectory(
   directory?: string
 ) {
   const files = new Map<string, Buffer>()
-  const guard = entryGuard(channel)
+  const guard = entryGuard()
   let remaining = maxArchiveBytes
   function visit(dir: string, prefix: string, depth: number) {
     if (depth > 2 || !lstatSync(dir).isDirectory()) throw new Error('Expected a package directory without links')

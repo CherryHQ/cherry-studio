@@ -22,7 +22,7 @@ sources:
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
-  - src/shared/utils/pluginWorkerSlots.ts
+  - packages/agent-plugin-format/src/workerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
@@ -47,7 +47,7 @@ sources:
   - plugins/vcs/vite.config.ts
   - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
-  - src/main/features/plugins/package/community.ts
+  - packages/agent-plugin-format/src/community.ts
   - scripts/official-plugins/trial.sh
   - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
@@ -103,7 +103,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 用 `ctx.cache` 保存可丢弃的快照。清除缓存会删除快照并刷新活跃查询，保留草稿、选择和 `ctx.storage` 中用于校验[评审会话](../../../../plugins/github/src/server/pageAgent.ts)访问权限的账号与 PR 关联。清除数据会重置插件状态。
 
-官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
+官方包和社区包均拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
 ### 为 Agent 挂载插件的 MCP 工具
 
@@ -117,7 +117,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 `pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中请求 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
-校验包时只检查[协议](../../../../src/shared/utils/pluginWorkerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
+校验包时只检查[协议](../../../../packages/agent-plugin-format/src/workerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
 
 运行 Worker 需要用户授予 `ui.worker` 权限，还要有与目录序号、插件 ID、版本和归档完整性值匹配的[签名审批](publishing.md)。撤销其中任一项，宿主都会停止 Worker 并恢复静态文档。刷新目录后，已打开的窗口可以恢复获批的 Worker。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 

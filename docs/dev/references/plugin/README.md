@@ -22,7 +22,7 @@ sources:
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
-  - src/shared/utils/pluginWorkerSlots.ts
+  - packages/agent-plugin-format/src/workerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
@@ -47,7 +47,7 @@ sources:
   - plugins/vcs/vite.config.ts
   - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
-  - src/main/features/plugins/package/community.ts
+  - packages/agent-plugin-format/src/community.ts
   - scripts/official-plugins/trial.sh
   - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
@@ -103,7 +103,7 @@ The [Server](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snap
 
 Use `ctx.cache` for disposable snapshots. Clear Cache removes them and refreshes live queries. It preserves drafts, selections and the account and PR links in `ctx.storage` that authorize [review sessions](../../../../plugins/github/src/server/pageAgent.ts). Clear Data resets plugin state.
 
-Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
+Both channels reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
 
 ### Mount a plugin's MCP tools
 
@@ -117,7 +117,7 @@ For local filtering, return the document with `viewProps.summary` or `viewProps.
 
 `pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
-Validation checks the [protocol](../../../../src/shared/utils/pluginWorkerSlots.ts), paths and code without execution. Activation matches approved entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
+Validation checks the [protocol](../../../../packages/agent-plugin-format/src/workerSlots.ts), paths and code without execution. Activation matches approved entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
 
 The host requires both the user’s `ui.worker` grant and a [signed approval](publishing.md) matching the catalog sequence, plugin ID, version and archive integrity. Withdrawing either stops the Worker and restores the static document. Refreshing the catalog can restore an approved Worker in an open window. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 

@@ -4,9 +4,10 @@ import { isDeepStrictEqual } from 'node:util'
 
 import semver from 'semver'
 
-import { previewCommunityPackage } from '../../src/main/features/plugins/package/community'
-import { maxTarballBytes } from '../../src/main/features/plugins/package/official/archive'
-import { readOfficialJson } from '../../src/main/features/plugins/package/official/manifest'
+import { maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
+import { previewCommunityPackage } from '@cherrystudio/agent-plugin-format/community'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { readRegularFile } from './package'
 import { buildIndex, pluginIdFor, type RecordEntry, recordSchema, resolvePin } from './registry'
 

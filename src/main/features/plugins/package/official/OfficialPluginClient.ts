@@ -6,14 +6,19 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import {
+  listingFiles,
+  maxReadmeBytes,
+  officialDirectory,
+  readIntroduction
+} from '@cherrystudio/agent-plugin-format/listing'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { previewPluginManifest } from '../parser'
-import { npmPackage } from './archive'
 import type { Release, ExecutionApprovals } from './contracts'
-import { listingFiles, maxReadmeBytes, officialDirectory, readIntroduction } from './listing'
-import { readOfficialJson } from './manifest'
 import {
   approvalsUrl,
   catalogUrl,

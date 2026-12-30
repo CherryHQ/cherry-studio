@@ -5,14 +5,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
-import { maxTarballBytes, npmPackage } from '../../src/main/features/plugins/package/official/archive'
+import { maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+
 import {
   approvals,
   type Catalog,
   type ExecutionApprovals,
   type Release
 } from '../../src/main/features/plugins/package/official/contracts'
-import { readOfficialJson } from '../../src/main/features/plugins/package/official/manifest'
 import {
   approvalsHeader,
   eligibleApprovals,
