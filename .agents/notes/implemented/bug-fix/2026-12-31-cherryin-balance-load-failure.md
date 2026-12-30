@@ -52,13 +52,8 @@ blank card.
 
 ## Verification
 
-- Regression — `ProviderSpecific/__tests__/CherryInOauth.test.tsx`: a failing request shows the
-  `balance_load_failed` text plus a retry action, and the loaded figure is no longer rendered.
-- Regression — same file: a failed retry keeps the error state; a later successful retry restores
-  the figure.
-- Regression — same file: a re-authorization failure after new tokens are persisted drops the
-  previous account's figure and reloads the new account's balance.
-- Regression — same file: a late failure from a superseded request does not hide a newer successful
-  refresh.
-- `scripts/i18n-check.ts` covers the new `settings.provider.oauth.balance_load_failed` key in every
-  locale.
+- Regression — `ProviderSpecific/__tests__/CherryInOauth.test.tsx`: a failing request shows the `balance_load_failed` text plus a retry action, and the loaded figure is no longer rendered.
+- Regression — same file: a failed retry keeps the error state; a later successful retry restores the figure.
+- Regression — same file: a re-authorization failure after new tokens are persisted drops the previous account's figure and reloads the new account's balance.
+- Regression — same file: a late failure from a superseded request does not hide a newer successful refresh.
+- `scripts/i18n-check.ts` covers the new `settings.provider.oauth.balance_load_failed` key in every locale.
