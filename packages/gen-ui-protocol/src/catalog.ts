@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { baseIconNames } from './icons'
+
 const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
 const width = z.enum(['content', 'fill'])
 const rowData = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
@@ -11,71 +13,10 @@ const field = {
   required: z.boolean().optional()
 }
 
-/** Icon names describe meaning rather than a glyph, so each reader may draw them with its own icon set. */
-const baseIconNames = [
-  'success',
-  'warning',
-  'error',
-  'info',
-  'help',
-  'check',
-  'cross',
-  'plus',
-  'minus',
-  'star',
-  'heart',
-  'flag',
-  'bookmark',
-  'bell',
-  'arrow-up',
-  'arrow-down',
-  'arrow-left',
-  'arrow-right',
-  'trend-up',
-  'trend-down',
-  'calendar',
-  'clock',
-  'location',
-  'globe',
-  'home',
-  'flight',
-  'car',
-  'train',
-  'hotel',
-  'food',
-  'person',
-  'people',
-  'mail',
-  'phone',
-  'chat',
-  'money',
-  'cart',
-  'tag',
-  'gift',
-  'file',
-  'folder',
-  'image',
-  'link',
-  'code',
-  'book',
-  'search',
-  'settings',
-  'lock',
-  'sun',
-  'moon',
-  'cloud',
-  'rain',
-  'snow',
-  'wind',
-  'temperature',
-  'idea',
-  'lightning',
-  'trophy',
-  'target'
-] as const
-const iconSymbols = ['dot', 'pull-request', 'create-pull-request'] as const
-export const GEN_UI_ICON_NAMES = [...baseIconNames, ...iconSymbols] as const
-export type GenUiIconName = (typeof GEN_UI_ICON_NAMES)[number]
+export const genUiIconSymbol = z
+  .string()
+  .max(64)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export type GenUiGroup = 'layout' | 'display' | 'input'
 
@@ -168,7 +109,9 @@ export const genUiCatalog = {
       'To show one beside text, put both in a horizontal Stack with align center.',
     props: z.strictObject({
       name: z.enum(baseIconNames),
-      symbol: z.enum(iconSymbols).optional().describe('More specific symbol. Older readers display name instead.'),
+      symbol: genUiIconSymbol
+        .optional()
+        .describe('Optional local icon name in kebab case. Readers without it display name.'),
       size: z.enum(['sm', 'md', 'lg']).default('md'),
       tone: textTone.default('default')
     })

@@ -149,7 +149,7 @@ FileEditor 内直接使用 Pierre 公开的 File props、编辑事件和 Editor 
 
 ## 验证
 
-- AC1 — 已迁移 Pierre 文件/diff 表面统一使用查看器主题且不再受 `chat.code.editor.enabled` 影响，由 `src/renderer/components/CodeStyleProvider.tsx`、`src/renderer/utils/pierreCodeTheme.ts` 与 `src/renderer/components/FileEditor.tsx` 实现，并由 `src/renderer/components/__tests__/CodeStyleProvider.test.tsx` 验证。
+- AC1 — 已迁移 Pierre 文件/diff 表面统一使用查看器主题且不再受 `chat.code.editor.enabled` 影响，由 `src/renderer/components/CodeStyleProvider.tsx`、`packages/ui/src/diff.tsx` 与 `src/renderer/components/FileEditor.tsx` 实现，并由 `src/renderer/components/__tests__/CodeStyleProvider.test.tsx` 验证。
 - AC2 — Unicode、空白、换行保真及基于补丁的只读选区与剪贴板由 `src/renderer/components/FileEditor.tsx` 与 `patches/@pierre__diffs@1.6.1.patch` 实现，并由 `tests/e2e/ondemand/specs/file-editor.ts` 覆盖。
 - AC3 — Skill 与 Artifact 编辑保留 `FileEditSession` 保存/刷盘/恢复且回显草稿不重置历史由 `src/renderer/pages/extensions/skills/SkillFileBrowser.tsx` 与 `src/renderer/components/chat/panes/ArtifactPane.tsx` 实现，并由 `src/renderer/pages/extensions/skills/__tests__/SkillFileBrowser.test.tsx` 与 `src/renderer/components/chat/panes/__tests__/ArtifactPane.test.tsx` 验证。
 - AC4 — `FileEditor` 宿主中的只读权限、外部冲突处理与过期会话回调拦截由 `src/renderer/components/FilePreview/__tests__/FilePreview.observation.test.tsx`、`src/renderer/pages/extensions/skills/__tests__/SkillFileBrowser.test.tsx` 与 `src/renderer/services/fileEdit/__tests__/FileEditSessionManager.test.ts` 验证。

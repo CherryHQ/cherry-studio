@@ -209,8 +209,7 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
       const activePinsRef = useRef<Map<string, () => void>>(new Map())
       const isMountedRef = useRef(false)
       const ownerKeyRef = useRef('')
-      const rawGetKeyRef = useRef(rawGetKey)
-      rawGetKeyRef.current = rawGetKey
+      const ownerKey = rawGetKey ? resolveInfiniteOwnerKey(rawGetKey) : resolveSerializedKey(key)
 
       const pinKey = useCallback((cacheKey: string): void => {
         if (!cacheKey || activePinsRef.current.has(cacheKey)) return
@@ -221,20 +220,13 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
       // synchronously before SWR writes them to `cache.set(...)`.
       const effectiveKey = rawGetKey
         ? (((pageIndex: number, previousPageData: unknown) => {
-            const loader = rawGetKeyRef.current
-            const pageArg = loader ? loader(pageIndex, previousPageData) : null
-            if (isMountedRef.current && pageArg) {
+            // A different list may have mounted while SWR awaited the previous page.
+            const pageArg = rawGetKey(pageIndex, previousPageData)
+            if (isMountedRef.current && ownerKey && ownerKeyRef.current === ownerKey && pageArg) {
               const pageKey = resolveSerializedKey(pageArg)
               if (pageKey) {
-                if (pageIndex === 0) {
-                  const owner = `${INFINITE_KEY_PREFIX}${pageKey}`
-                  if (ownerKeyRef.current === owner) {
-                    pinKey(owner)
-                    pinKey(pageKey)
-                  }
-                } else if (ownerKeyRef.current) {
-                  pinKey(pageKey)
-                }
+                if (pageIndex === 0) pinKey(ownerKey)
+                pinKey(pageKey)
               }
             }
             return pageArg
@@ -243,7 +235,6 @@ export function createBoundedSwrRetentionMiddleware(cache: BoundedSwrCache): Mid
 
       const result = useSWRNext(effectiveKey, fetcher, config)
 
-      const ownerKey = rawGetKey ? resolveInfiniteOwnerKey(rawGetKey) : resolveSerializedKey(key)
       const infiniteSize =
         isInfinite && 'size' in result && typeof (result as { size?: unknown }).size === 'number'
           ? (result as { size: number }).size

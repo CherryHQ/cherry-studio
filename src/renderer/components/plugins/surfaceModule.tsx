@@ -3,25 +3,25 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import { Button, ScrollArea } from '@cherrystudio/ui'
+import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { ExtensionPoint, PluginExtension } from '@renderer/types/plugin'
 import {
-  appLaunchpadPageSlot,
-  type ExtensionPoint,
-  type PluginSettingsComponentProps,
-  getPluginI18nNamespace
-} from '@cherrystudio/plugin-sdk/ui'
-import {
-  type AgentSessionScope,
   agentSessionSidebarBadgeSlot,
   agentWorkspaceSourceSlot,
   agentSessionHeaderSlot,
   agentSessionDetailsSlot,
-  agentRightPanelSlot,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, ScrollArea } from '@cherrystudio/ui'
-import { genUiIcons } from '@cherrystudio/ui/gen-ui'
-import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
-import type { PluginExtension } from '@renderer/types/plugin'
+  agentRightPanelSlot
+} from '@renderer/utils/agentPluginSlots'
+import {
+  appLaunchpadPageSlot,
+  type PluginIconProps,
+  type PluginSettingsComponentProps,
+  getPluginI18nNamespace
+} from '@renderer/utils/pluginUi'
 import { defaultLanguage } from '@shared/utils/languages'
 import { publishedSurfaces } from '@shared/utils/pluginSurfaces'
 
@@ -34,7 +34,7 @@ import { WorkspaceSource } from './WorkspaceSource'
 
 function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: string | undefined) {
   const { openRightPanel } = useAgentSessionActions()
-  const source = useSurfaceScope(scope)
+  const source = useSurfaceScope(scope, views.pluginId)
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
     active.current = source
@@ -73,7 +73,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labels[key] = text
       return key
     }
-    for (const entry of [badge, summary, header, workspace, vcs?.header, vcs?.summary, vcs?.badge, vcs?.clone]) {
+    for (const entry of [badge, summary, header, workspace, vcs?.header, vcs?.summary, vcs?.clone]) {
       if (entry) entry.labelKey = literal(entry.labelKey)
     }
     for (const entry of [panel, settings, setup, ...launchpad]) {
@@ -100,13 +100,16 @@ export function createSurfaceModule(pluginId: string, generation: number, source
   const panelId = panel && id(panel.id)
   const identity = { pluginId, generation }
   const svgIcon = publication.artwork?.['icon.svg']
-  function artwork(entry: { artwork?: string; icon?: keyof typeof genUiIcons }) {
+  function artwork(entry: { artwork?: string; icon?: string }) {
     const svg = (entry.artwork && publication.artwork?.[entry.artwork]) || svgIcon
-    const icon = entry.icon ? genUiIcons[entry.icon] : Puzzle
-    if (!svg) return { icon }
-    return { svgIcon: svg, icon: entry.icon && !entry.artwork ? icon : createPluginIconComponent({ svgIcon: svg }) }
+    const fallback = svg ? createPluginIconComponent({ svgIcon: svg }) : Puzzle
+    const icon =
+      entry.icon && !entry.artwork
+        ? (props: PluginIconProps) => <GenUiIcon symbol={entry.icon} fallback={fallback} {...props} />
+        : fallback
+    return { svgIcon: svg, icon }
   }
-  if (vcs) addVersionControls(vcs, pluginId, artwork({}), id, add)
+  if (vcs) addVersionControls(pluginId, vcs, artwork, id, add)
   for (const route of launchpad) {
     add(appLaunchpadPageSlot, {
       id: id(route.id),
@@ -201,7 +204,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
               canMaximize: true
             },
       component: function Panel({ scope, active }) {
-        const source = useSurfaceScope(scope)
+        const source = useSurfaceScope(scope, views.pluginId)
         const token = useSyncExternalStore(views.onNavigation, () => views.target(source))
         const { t } = useTranslation()
         if (!active) return null

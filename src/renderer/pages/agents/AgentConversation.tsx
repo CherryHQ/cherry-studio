@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 
-import type { AgentConversationProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { useSession } from '@renderer/hooks/agent/useSession'
+import type { AgentConversationProps } from '@renderer/hooks/plugins/agentScope'
 import { cn } from '@renderer/utils/style'
 
 import AgentChat from './AgentChat'

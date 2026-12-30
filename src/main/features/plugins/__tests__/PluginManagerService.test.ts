@@ -10,6 +10,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -159,19 +160,14 @@ describe('PluginManagerService (SQLite integration)', () => {
   let catalogServiceOverride: McpCatalogService | null
   const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
-  let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
-  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
-    persistStore = {}
-    sharedCache = new Map()
     deniedAccess = {}
-    volatileCache = new Map()
     catalogServiceOverride = null
     hostedServices.clear()
     getToolPolicySnapshot.mockReset()
@@ -218,25 +214,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
-      }
-      if (name === 'CacheService') {
-        return {
-          has: (key: string) => volatileCache.has(key),
-          get: (key: string) => volatileCache.get(key),
-          set: (key: string, val: unknown) => {
-            volatileCache.set(key, val)
-          },
-          delete: (key: string) => volatileCache.delete(key),
-          getShared: (key: string) => sharedCache.get(key),
-          setShared: (key: string, val: unknown) => {
-            sharedCache.set(key, val)
-          },
-          deleteShared: (key: string) => sharedCache.delete(key),
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        }
       }
       if (name === 'PreferenceService') {
         return {
@@ -2199,7 +2176,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
-    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    const status = () => application.get('CacheService').getShared(`mcp.status.${server.id}`)
     expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
@@ -4379,7 +4356,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId1 = installed1.mcpServers[0]?.installedServerId
     expect(serverId1).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
     const zipV2 = new JSZip()
@@ -4401,7 +4378,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId2 = installed2.mcpServers[0]?.installedServerId
     expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
   })
 
