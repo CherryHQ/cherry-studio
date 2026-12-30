@@ -15,7 +15,7 @@ import {
   useEffect
 } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import * as ui from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -32,7 +32,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { voiceTargetManager } from '@renderer/services/voice'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import {
   COMPOSER_CLIPBOARD_FRAGMENT_MIME,
   createComposerClipboardFragment
@@ -1087,6 +1087,32 @@ describe('ChatComposer', () => {
     expect(mocks.surfaceProps?.sendBlockedReason).toBeUndefined()
     render(<>{mocks.surfaceProps?.queueContent}</>)
     expect(screen.getByRole('button', { name: 'settings.subscription.go_to_subscribe' })).toBeInTheDocument()
+  })
+
+  it('shows a failed dictation above the input and retries into the same composer', async () => {
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const markCurrent = vi.spyOn(voiceTargetManager, 'markCurrent').mockReturnValue(true)
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, markCurrent, start].forEach((spy) => spy.mockRestore()))
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+
+    const { container } = render(<QuickPanelProvider>{mocks.surfaceProps?.queueContent}</QuickPanelProvider>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(markCurrent).toHaveBeenCalledWith(mocks.surfaceProps?.voiceTarget?.targetId)
+    expect(start).toHaveBeenCalledOnce()
   })
 
   it('does not flash the quota notice banner while Cherry Cloud availability is unknown or stale', () => {

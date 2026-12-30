@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
@@ -33,6 +33,7 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -1094,6 +1095,41 @@ describe('AgentComposer', () => {
     catalog = enUs
     rerender(<AgentComposer {...props} />)
     expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+  })
+
+  it('shows a failed dictation above the input and retries into the same composer', async () => {
+    mocks.optionalQuickPanel = { isVisible: false, symbol: '', updateList: vi.fn() }
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const markCurrent = vi.spyOn(voiceTargetManager, 'markCurrent').mockReturnValue(true)
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, markCurrent, start].forEach((spy) => spy.mockRestore()))
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(markCurrent).toHaveBeenCalledWith(mocks.surfaceProps?.voiceTarget?.targetId)
+    expect(start).toHaveBeenCalledOnce()
   })
 
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {

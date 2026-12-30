@@ -124,6 +124,7 @@ import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
 import { excludeComposerDraftTokens } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { ComposerInputFilePreviewAction } from '../filePreview'
 import { createComposerFolderToken } from '../folderToken'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
@@ -2766,6 +2767,7 @@ const AgentComposerInner = ({
         : undefined,
     [belowControls, slotRenderBelowControls]
   )
+  const voiceTargetId = `composer:session:${sessionId}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2777,7 +2779,7 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: sessionId }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
@@ -2835,6 +2837,7 @@ const AgentComposerInner = ({
                 showNonVisionImageNotice={showNonVisionImageNotice}
                 onRemoveImages={handleRemoveImageAttachments}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
               )}
