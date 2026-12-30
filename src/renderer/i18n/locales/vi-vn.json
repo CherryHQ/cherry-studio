@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Quét bằng ứng dụng di động của nền tảng và xác nhận cấp quyền.",
   "agent.channels.qrSetup.start": "Kết nối bằng mã QR",
   "agent.channels.security.assistantCommandsAllowedChats": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ ai trong các cuộc trò chuyện được phép đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ người dùng được phép nào đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ người dùng được phép nào trong các cuộc trò chuyện được phép đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
   "agent.channels.security.assistantCommandsAnyone": "Nếu bạn chọn “Phê duyệt thay tôi” hoặc “Toàn quyền truy cập”, hoặc kế thừa một trong hai, bất kỳ ai có thể nhắn tin cho bot này đều có thể yêu cầu Cherry Assistant chạy lệnh trên máy tính này.",
   "agent.channels.security.inheritFromAgent": "Kế thừa từ Agent",
   "agent.channels.security.inheritFromAgentMode": "Kế thừa từ tác tử ({{mode}})",

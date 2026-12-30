@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "請用對應平台的手機應用程式掃描 QR 碼並確認授權。",
   "agent.channels.qrSetup.start": "掃描 QR 碼連線",
   "agent.channels.security.assistantCommandsAllowedChats": "選擇「智慧批准」或「完全存取」，或者繼承到其中之一後，允許的對話裡的人都可以讓 Cherry 小助手在這台電腦上執行命令。",
+  "agent.channels.security.assistantCommandsAllowedUsers": "選擇「智慧批准」或「完全存取」，或者繼承到其中之一後，允許的使用者都可以讓 Cherry 小助手在這台電腦上執行命令。",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "選擇「智慧批准」或「完全存取」，或者繼承到其中之一後，允許的使用者在允許的對話裡都可以讓 Cherry 小助手在這台電腦上執行命令。",
   "agent.channels.security.assistantCommandsAnyone": "選擇「智慧批准」或「完全存取」，或者繼承到其中之一後，能傳訊息給這個機器人的人都可以讓 Cherry 小助手在這台電腦上執行命令。",
   "agent.channels.security.inheritFromAgent": "繼承智能體設定",
   "agent.channels.security.inheritFromAgentMode": "繼承智能體設定（{{mode}}）",

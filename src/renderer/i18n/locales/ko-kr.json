@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "채널의 모바일 앱으로 스캔하고 승인을 확인하세요.",
   "agent.channels.qrSetup.start": "QR 코드로 연결",
   "agent.channels.security.assistantCommandsAllowedChats": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 허용된 채팅에 있는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 허용된 사용자는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 허용된 채팅에 있는 허용된 사용자는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
   "agent.channels.security.assistantCommandsAnyone": "‘대신 승인’ 또는 ‘전체 접근’을 선택하거나 둘 중 하나를 상속하면, 이 봇에 메시지를 보낼 수 있는 누구나 Cherry Assistant가 이 컴퓨터에서 명령을 실행하게 할 수 있습니다.",
   "agent.channels.security.inheritFromAgent": "에이전트 설정 상속",
   "agent.channels.security.inheritFromAgentMode": "에이전트 설정 따르기 ({{mode}})",

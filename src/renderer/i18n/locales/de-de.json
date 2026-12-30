@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Scannen Sie mit der mobilen App der Plattform und bestätigen Sie die Autorisierung.",
   "agent.channels.qrSetup.start": "Mit QR-Code verbinden",
   "agent.channels.security.assistantCommandsAllowedChats": "Wenn Sie „Für mich genehmigen“ oder „Vollzugriff“ wählen oder einen dieser Modi erben, kann jeder in den zugelassenen Chats Cherry Assistant Befehle auf diesem Computer ausführen lassen.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Wenn Sie „Für mich genehmigen“ oder „Vollzugriff“ wählen oder einen dieser Modi erben, kann jeder zugelassene Benutzer Cherry Assistant Befehle auf diesem Computer ausführen lassen.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Wenn Sie „Für mich genehmigen“ oder „Vollzugriff“ wählen oder einen dieser Modi erben, kann jeder zugelassene Benutzer in den zugelassenen Chats Cherry Assistant Befehle auf diesem Computer ausführen lassen.",
   "agent.channels.security.assistantCommandsAnyone": "Wenn Sie „Für mich genehmigen“ oder „Vollzugriff“ wählen oder einen dieser Modi erben, kann jeder, der diesem Bot schreiben kann, Cherry Assistant Befehle auf diesem Computer ausführen lassen.",
   "agent.channels.security.inheritFromAgent": "Von Agent erben",
   "agent.channels.security.inheritFromAgentMode": "Vom Agenten übernehmen ({{mode}})",

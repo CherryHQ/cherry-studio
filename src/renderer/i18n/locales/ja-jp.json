@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "対応するモバイルアプリでスキャンし、認証を確認してください。",
   "agent.channels.qrSetup.start": "QR コードで接続",
   "agent.channels.security.assistantCommandsAllowedChats": "「自動で承認」または「フルアクセス」を選択するか、いずれかを継承すると、許可されたチャットの参加者は誰でも、Cherry Assistant にこのコンピューターでコマンドを実行させることができます。",
+  "agent.channels.security.assistantCommandsAllowedUsers": "「自動で承認」または「フルアクセス」を選択するか、いずれかを継承すると、許可されたユーザーは誰でも、Cherry Assistant にこのコンピューターでコマンドを実行させることができます。",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "「自動で承認」または「フルアクセス」を選択するか、いずれかを継承すると、許可されたユーザーは誰でも、許可されたチャットから Cherry Assistant にこのコンピューターでコマンドを実行させることができます。",
   "agent.channels.security.assistantCommandsAnyone": "「自動で承認」または「フルアクセス」を選択するか、いずれかを継承すると、このボットにメッセージを送れる人は誰でも、Cherry Assistant にこのコンピューターでコマンドを実行させることができます。",
   "agent.channels.security.inheritFromAgent": "エージェントから継承",
   "agent.channels.security.inheritFromAgentMode": "エージェントの設定を継承（{{mode}}）",

@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Platformun mobil uygulamasıyla tarayıp yetkilendirmeyi onaylayın.",
   "agent.channels.qrSetup.start": "QR koduyla bağlan",
   "agent.channels.security.assistantCommandsAllowedChats": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, izin verilen sohbetlerdeki herkes Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, izin verilen her kullanıcı Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, izin verilen sohbetlerdeki izin verilen her kullanıcı Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
   "agent.channels.security.assistantCommandsAnyone": "“Benim Yerime Onayla” veya “Tam Erişim” seçeneğini belirlerseniz ya da bunlardan birini devralırsanız, bu bota mesaj gönderebilen herkes Cherry Assistant'a bu bilgisayarda komut çalıştırtabilir.",
   "agent.channels.security.inheritFromAgent": "Ajandan devral",
   "agent.channels.security.inheritFromAgentMode": "Ajandan devral ({{mode}})",

@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Σαρώστε με την εφαρμογή της πλατφόρμας στο κινητό και επιβεβαιώστε την εξουσιοδότηση.",
   "agent.channels.qrSetup.start": "Σύνδεση με κωδικό QR",
   "agent.channels.security.assistantCommandsAllowedChats": "Αν επιλέξετε «Έγκριση για μένα» ή «Πλήρης πρόσβαση», ή κληρονομήσετε κάποιο από τα δύο, οποιοσδήποτε στις επιτρεπόμενες συνομιλίες μπορεί να βάλει το Cherry Assistant να εκτελέσει εντολές σε αυτόν τον υπολογιστή.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Αν επιλέξετε «Έγκριση για μένα» ή «Πλήρης πρόσβαση», ή κληρονομήσετε κάποιο από τα δύο, οποιοσδήποτε επιτρεπόμενος χρήστης μπορεί να βάλει το Cherry Assistant να εκτελέσει εντολές σε αυτόν τον υπολογιστή.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Αν επιλέξετε «Έγκριση για μένα» ή «Πλήρης πρόσβαση», ή κληρονομήσετε κάποιο από τα δύο, οποιοσδήποτε επιτρεπόμενος χρήστης στις επιτρεπόμενες συνομιλίες μπορεί να βάλει το Cherry Assistant να εκτελέσει εντολές σε αυτόν τον υπολογιστή.",
   "agent.channels.security.assistantCommandsAnyone": "Αν επιλέξετε «Έγκριση για μένα» ή «Πλήρης πρόσβαση», ή κληρονομήσετε κάποιο από τα δύο, οποιοσδήποτε μπορεί να στείλει μήνυμα σε αυτό το bot μπορεί να βάλει το Cherry Assistant να εκτελέσει εντολές σε αυτόν τον υπολογιστή.",
   "agent.channels.security.inheritFromAgent": "Κληρονομήστε από τον πράκτορα",
   "agent.channels.security.inheritFromAgentMode": "Κληρονόμηση από τον πράκτορα ({{mode}})",

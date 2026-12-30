@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "请用对应平台的手机应用扫码并确认授权。",
   "agent.channels.qrSetup.start": "扫码连接",
   "agent.channels.security.assistantCommandsAllowedChats": "选择「智能批准」或「完全访问」，或者继承到其中之一后，允许的会话里的人都可以让 Cherry 小助手在这台电脑上执行命令。",
+  "agent.channels.security.assistantCommandsAllowedUsers": "选择「智能批准」或「完全访问」，或者继承到其中之一后，允许的用户都可以让 Cherry 小助手在这台电脑上执行命令。",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "选择「智能批准」或「完全访问」，或者继承到其中之一后，允许的用户在允许的会话里都可以让 Cherry 小助手在这台电脑上执行命令。",
   "agent.channels.security.assistantCommandsAnyone": "选择「智能批准」或「完全访问」，或者继承到其中之一后，能给这个机器人发消息的人都可以让 Cherry 小助手在这台电脑上执行命令。",
   "agent.channels.security.inheritFromAgent": "继承智能体设置",
   "agent.channels.security.inheritFromAgentMode": "继承智能体设置（{{mode}}）",

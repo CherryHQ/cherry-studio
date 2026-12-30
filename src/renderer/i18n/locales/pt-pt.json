@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Leia o código com a aplicação móvel da plataforma e confirme a autorização.",
   "agent.channels.qrSetup.start": "Ligar com código QR",
   "agent.channels.security.assistantCommandsAllowedChats": "Se escolher «Aprovar por mim» ou «Acesso total», ou herdar um deles, qualquer pessoa nos chats permitidos pode fazer o Cherry Assistant executar comandos neste computador.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Se escolher «Aprovar por mim» ou «Acesso total», ou herdar um deles, qualquer utilizador permitido pode fazer o Cherry Assistant executar comandos neste computador.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Se escolher «Aprovar por mim» ou «Acesso total», ou herdar um deles, qualquer utilizador permitido nos chats permitidos pode fazer o Cherry Assistant executar comandos neste computador.",
   "agent.channels.security.assistantCommandsAnyone": "Se escolher «Aprovar por mim» ou «Acesso total», ou herdar um deles, qualquer pessoa que possa enviar mensagens a este bot pode fazer o Cherry Assistant executar comandos neste computador.",
   "agent.channels.security.inheritFromAgent": "Herdar do agente",
   "agent.channels.security.inheritFromAgentMode": "Herdar do agente ({{mode}})",

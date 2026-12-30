@@ -200,6 +200,29 @@ describe('DingTalk channel contract', () => {
     expect(client.ack.mock.calls.map(([id]: [string]) => id)).toEqual(['ack-1', 'redelivery', 'ack-2'])
   })
 
+  // The command notice in ChannelPermissionMode.tsx tells the owner exactly this.
+  it.each([
+    ['nobody is limited', {}, ['alice in dm:alice', 'alice in group:team', 'bob in group:team', 'bob in group:other']],
+    ['users are limited', { allowed_user_ids: ['alice'] }, ['alice in dm:alice', 'alice in group:team']],
+    ['chats are limited', { allowed_chat_ids: ['group:team'] }, ['alice in group:team', 'bob in group:team']],
+    [
+      'users and chats are limited',
+      { allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] },
+      ['alice in group:team']
+    ]
+  ])('admits only the people the allowlists name when %s', async (_case, config, expected) => {
+    const { instance, client } = await adapter(config)
+    const admitted: string[] = []
+    instance.on('message', ({ userId, chatId }) => admitted.push(`${userId} in ${chatId}`))
+    const group = { conversationType: '2', conversationId: 'team', isInAtList: true }
+    client.callback(frame('1'))
+    client.callback(frame('2', group))
+    client.callback(frame('3', { ...group, senderStaffId: 'bob' }))
+    client.callback(frame('4', { ...group, conversationId: 'other', senderStaffId: 'bob' }))
+    await tick()
+    expect(admitted.sort()).toEqual([...expected].sort())
+  })
+
   it('rejects unauthorized identities, wrong bots and unmentioned groups before downloads or Agent execution', async () => {
     const { instance, client } = await adapter({ allowed_chat_ids: ['group:team'], allowed_user_ids: ['alice'] })
     const messages: unknown[] = []

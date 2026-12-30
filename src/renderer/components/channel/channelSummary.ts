@@ -9,6 +9,11 @@ export function allowedChatIds(config: ChannelData['config']): string[] {
   return (config.allowed_chat_ids ?? config.allowed_channel_ids ?? []) as string[]
 }
 
+/** The senders a channel is limited to, on top of its chats; only WeCom and DingTalk have this list. */
+export function allowedUserIds(config: ChannelData['config']): string[] {
+  return (config.allowed_user_ids ?? []) as string[]
+}
+
 /** One-line channel summary: Feishu domain, allowed chats, and the permission mode in force. */
 export function channelSummary(
   t: TFunction,

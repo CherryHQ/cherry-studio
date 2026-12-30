@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Naskenujte QR kód v mobilní aplikaci příslušné platformy a potvrďte autorizaci.",
   "agent.channels.qrSetup.start": "Připojit pomocí QR kódu",
   "agent.channels.security.assistantCommandsAllowedChats": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli v povolených chatech nechat Cherry Assistant spouštět příkazy na tomto počítači.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli z povolených uživatelů nechat Cherry Assistant spouštět příkazy na tomto počítači.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli z povolených uživatelů v povolených chatech nechat Cherry Assistant spouštět příkazy na tomto počítači.",
   "agent.channels.security.assistantCommandsAnyone": "Pokud zvolíte „Schválit za mě“ nebo „Plný přístup“, nebo některý z nich převezmete od agenta, může kdokoli, kdo může tomuto botovi napsat, nechat Cherry Assistant spouštět příkazy na tomto počítači.",
   "agent.channels.security.inheritFromAgent": "Převzít od agenta",
   "agent.channels.security.inheritFromAgentMode": "Zdědit od agenta ({{mode}})",

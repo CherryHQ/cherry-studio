@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Scanați cu aplicația mobilă a platformei și confirmați autorizarea.",
   "agent.channels.qrSetup.start": "Conectare prin cod QR",
   "agent.channels.security.assistantCommandsAllowedChats": "Dacă alegi „Aprobă în locul meu” sau „Acces complet” ori moștenești unul dintre ele, oricine din chat-urile permise poate pune Cherry Assistant să execute comenzi pe acest computer.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Dacă alegi „Aprobă în locul meu” sau „Acces complet” ori moștenești unul dintre ele, orice utilizator permis poate pune Cherry Assistant să execute comenzi pe acest computer.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Dacă alegi „Aprobă în locul meu” sau „Acces complet” ori moștenești unul dintre ele, orice utilizator permis din chat-urile permise poate pune Cherry Assistant să execute comenzi pe acest computer.",
   "agent.channels.security.assistantCommandsAnyone": "Dacă alegi „Aprobă în locul meu” sau „Acces complet” ori moștenești unul dintre ele, oricine îi poate scrie acestui bot poate pune Cherry Assistant să execute comenzi pe acest computer.",
   "agent.channels.security.inheritFromAgent": "Moștenește de la agent",
   "agent.channels.security.inheritFromAgentMode": "Moștenește de la agent ({{mode}})",

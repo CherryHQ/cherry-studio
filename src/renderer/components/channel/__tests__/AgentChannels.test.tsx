@@ -125,15 +125,26 @@ describe('AgentChannels', () => {
   })
 
   describe('who can have Cherry Assistant run commands', () => {
-    const notice = (key: 'assistantCommandsAnyone' | 'assistantCommandsAllowedChats') =>
-      zhCN[`agent.channels.security.${key}`]
+    const notice = (
+      key:
+        | 'assistantCommandsAnyone'
+        | 'assistantCommandsAllowedChats'
+        | 'assistantCommandsAllowedUsers'
+        | 'assistantCommandsAllowedUsersInChats'
+    ) => zhCN[`agent.channels.security.${key}`]
 
     it.each([
       ['telegram', { bot_token: 'token', allowed_chat_ids: [] }, 'assistantCommandsAnyone'],
       ['telegram', { bot_token: 'token', allowed_chat_ids: ['1'] }, 'assistantCommandsAllowedChats'],
       ['discord', { bot_token: 'token', allowed_channel_ids: ['channel:1'] }, 'assistantCommandsAllowedChats'],
-      ['wecom', { bot_id: 'b', secret: 's', allowed_chat_ids: [], allowed_user_ids: [] }, 'assistantCommandsAnyone'],
-      ['dingtalk', { client_id: 'c', allowed_chat_ids: ['g'], allowed_user_ids: [] }, 'assistantCommandsAllowedChats']
+      ['wecom', { allowed_chat_ids: [], allowed_user_ids: [] }, 'assistantCommandsAnyone'],
+      ['wecom', { allowed_chat_ids: ['group:g'], allowed_user_ids: [] }, 'assistantCommandsAllowedChats'],
+      ['wecom', { allowed_chat_ids: [], allowed_user_ids: ['u'] }, 'assistantCommandsAllowedUsers'],
+      ['wecom', { allowed_chat_ids: ['group:g'], allowed_user_ids: ['u'] }, 'assistantCommandsAllowedUsersInChats'],
+      ['dingtalk', { allowed_chat_ids: [], allowed_user_ids: [] }, 'assistantCommandsAnyone'],
+      ['dingtalk', { allowed_chat_ids: ['group:g'], allowed_user_ids: [] }, 'assistantCommandsAllowedChats'],
+      ['dingtalk', { allowed_chat_ids: [], allowed_user_ids: ['u'] }, 'assistantCommandsAllowedUsers'],
+      ['dingtalk', { allowed_chat_ids: ['group:g'], allowed_user_ids: ['u'] }, 'assistantCommandsAllowedUsersInChats']
     ] as const)('follows the allowlist of a %s channel with %j', async (type, config, expected) => {
       channels = [channel('c1', 'agent-1', 'Team bot', { type, config })]
       const user = userEvent.setup()

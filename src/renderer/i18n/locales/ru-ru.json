@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Отсканируйте код мобильным приложением платформы и подтвердите авторизацию.",
   "agent.channels.qrSetup.start": "Подключить по QR-коду",
   "agent.channels.security.assistantCommandsAllowedChats": "Если выбрать «Одобрять за меня» или «Полный доступ» либо унаследовать один из этих режимов, любой участник разрешённых чатов сможет через Cherry Assistant выполнять команды на этом компьютере.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "Если выбрать «Одобрять за меня» или «Полный доступ» либо унаследовать один из этих режимов, любой разрешённый пользователь сможет через Cherry Assistant выполнять команды на этом компьютере.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "Если выбрать «Одобрять за меня» или «Полный доступ» либо унаследовать один из этих режимов, любой разрешённый пользователь в разрешённых чатах сможет через Cherry Assistant выполнять команды на этом компьютере.",
   "agent.channels.security.assistantCommandsAnyone": "Если выбрать «Одобрять за меня» или «Полный доступ» либо унаследовать один из этих режимов, любой, кто может написать этому боту, сможет через Cherry Assistant выполнять команды на этом компьютере.",
   "agent.channels.security.inheritFromAgent": "Унаследовать от агента",
   "agent.channels.security.inheritFromAgentMode": "Наследовать от агента ({{mode}})",

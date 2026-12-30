@@ -101,6 +101,8 @@
   "agent.channels.qrSetup.pending": "Scan with the channel’s mobile app and confirm authorization.",
   "agent.channels.qrSetup.start": "Connect with QR code",
   "agent.channels.security.assistantCommandsAllowedChats": "If you choose Approve for Me or Full Access, or inherit either, anyone in the allowed chats can have Cherry Assistant run commands on this computer.",
+  "agent.channels.security.assistantCommandsAllowedUsers": "If you choose Approve for Me or Full Access, or inherit either, any allowed user can have Cherry Assistant run commands on this computer.",
+  "agent.channels.security.assistantCommandsAllowedUsersInChats": "If you choose Approve for Me or Full Access, or inherit either, any allowed user in the allowed chats can have Cherry Assistant run commands on this computer.",
   "agent.channels.security.assistantCommandsAnyone": "If you choose Approve for Me or Full Access, or inherit either, anyone who can message this bot can have Cherry Assistant run commands on this computer.",
   "agent.channels.security.inheritFromAgent": "Inherit from agent",
   "agent.channels.security.inheritFromAgentMode": "Inherit from Agent ({{mode}})",

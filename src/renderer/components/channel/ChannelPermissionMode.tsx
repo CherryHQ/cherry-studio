@@ -5,10 +5,22 @@ import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } 
 import { FullAccessConfirmDialog, PermissionModeSelectItem } from '@renderer/components/PermissionModeOption'
 import { permissionModeCards } from '@renderer/utils/agent'
 
-import { allowedChatIds } from './channelSummary'
-import type { ChannelFormProps } from './channelTypes'
+import { allowedChatIds, allowedUserIds } from './channelSummary'
+import type { ChannelData, ChannelFormProps } from './channelTypes'
 
 const INHERIT_PERMISSION_MODE_VALUE = '__inherit'
+
+/** Names exactly who the channel's allowlists admit: a sender has to pass every list that is set. */
+function commandNoticeKey(config: ChannelData['config']) {
+  if (allowedUserIds(config).length) {
+    return allowedChatIds(config).length
+      ? 'agent.channels.security.assistantCommandsAllowedUsersInChats'
+      : 'agent.channels.security.assistantCommandsAllowedUsers'
+  }
+  return allowedChatIds(config).length
+    ? 'agent.channels.security.assistantCommandsAllowedChats'
+    : 'agent.channels.security.assistantCommandsAnyone'
+}
 
 export function ChannelPermissionMode({
   channel,
@@ -77,11 +89,7 @@ export function ChannelPermissionMode({
       </Select>
       {isCherryAssistant && (
         <span id={commandNoticeId} className="text-muted-foreground text-xs leading-5">
-          {t(
-            allowedChatIds(channel.config).length
-              ? 'agent.channels.security.assistantCommandsAllowedChats'
-              : 'agent.channels.security.assistantCommandsAnyone'
-          )}
+          {t(commandNoticeKey(channel.config))}
         </span>
       )}
       <FullAccessConfirmDialog
