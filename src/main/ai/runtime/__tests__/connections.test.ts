@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -3981,6 +3981,28 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await vi.waitFor(() => expect(JSON.parse(text())).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } }))
     expect(events.some((event) => event.type === 'tool-approval-request')).toBe(false)
+  })
+
+  it.each(['existing', 'new'])('does not publish a cancelled ACP write to file (%s)', async (kind) => {
+    const target = path.join(cwd, 'acp-relative-write.txt')
+    if (kind === 'existing') await writeFile(target, 'original')
+    const { connection, text } = create('acp', 'acp-policy-relative-paths')
+    await connection.start(cwd)
+    await connection.setMode(ACP_HOST_PERMISSION_MODE_ID, 'acceptEdits')
+
+    // Cancel after the host starts file I/O, before the next filesystem operation settles.
+    const makeDir = fs.mkdir
+    const spy = vi.spyOn(fs, 'mkdir').mockImplementationOnce(async (dir, options) => {
+      const result = await makeDir(dir, options)
+      process.nextTick(() => connection['turnAbort'].abort())
+      return result
+    })
+    onTestFinished(() => spy.mockRestore())
+
+    await connection.send(input)
+    await vi.waitFor(() => expect(JSON.parse(text()).wrote).toBe(false))
+    if (kind === 'existing') await expect(readFile(target, 'utf8')).resolves.toBe('original')
+    else await expect(readFile(target)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('resolves relative ACP host file paths against the session workspace', async () => {
