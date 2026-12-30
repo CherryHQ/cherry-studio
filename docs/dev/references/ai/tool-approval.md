@@ -48,6 +48,9 @@ sources:
   - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
   - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/agents/builtin/builtinAgentCapabilities.ts
+  - src/main/ai/agents/builtin/builtinAgentGuardRules.ts
+  - src/main/data/services/AgentChannelService.ts
   - src/main/ai/toolApproval/dependencyGuard.ts
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/runtime/claudeCode/guardRules.ts
@@ -746,6 +749,34 @@ installs, edits, and role-level asks (Support's `support-bash` still blocks in P
 | Workspace path containment | `toolApproval/pathContainment.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
 | Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
 | User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
+
+### Built-in Agents in channels
+
+`builtinAgentCapabilities.ts` declares which Cherry-owned tools each built-in Agent gets in a
+channel-linked session. Cherry Assistant and Cherry Support get the same five app tools there.
+Support also keeps the host file tools (`read_file`, `save_attachment`, `move_to_trash`). The
+Assistant does not get them, nor the tools that create or update Agents.
+
+Nobody can answer an approval during a channel turn. With the default choice for each tool, or with
+Auto Approve turned on for it, a call ends like this:
+
+| Tool | Default choice in Default, Accept Edits or Auto | Auto Approve on in the same modes | Full Access |
+|---|---|---|---|
+| `product_info`, `navigate` | Runs | Runs | Runs |
+| `diagnose`, `apply_setting` | Denied | Runs | Runs |
+| `prepare_diagnostic_report` | Denied | Denied | Denied |
+
+The first two rows are the ordinary MCP decision. Turning Auto Approve off for `product_info` or
+`navigate` denies them as well, outside Full Access. The last row comes from the
+`support-diagnostic-draft` rule in `builtinAgentGuardRules.ts`, because a channel cannot show the
+report for review. Plan mode denies all five, whatever the tool choices are. Auto Approve is stored
+per tool, not per Agent, so one choice covers both Agents and their desktop sessions.
+
+A channel turn uses the mode stored on the channel, or the Agent's mode when the channel stores
+none. `AgentChannelService` stores `default` (Ask Before Acting) in the same write that binds a
+channel to Cherry Assistant, if the channel has no mode or one the Assistant's runtime cannot run.
+Later edits that keep the Agent never apply it again, so choosing **Inherit from Agent** on a bound
+channel stays null. Channels of other Agents store no default.
 
 ### External autonomous CLI boundary
 
