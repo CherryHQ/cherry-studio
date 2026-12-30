@@ -6,6 +6,7 @@ import { CHERRY_CLOUD_AUTO_MODEL_ID } from '@shared/data/presets/cherryai'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
+import { resolveNativeFileSupport } from '../../params/nativeFileSupport'
 import type { RetryPolicy } from '../retryPolicy'
 
 const getByProviderId = vi.fn()
@@ -455,6 +456,45 @@ describe('buildFallbackModels', () => {
       expect(resolveLanguageModel).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'assistant', 'audio/wav', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'assistant', 'audio/wav', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/ogg', false],
+    ['openai-compatible', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/wav', true],
+    ['openrouter', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'user', 'audio/wav', true],
+    ['google', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'assistant', 'audio/wav', true],
+    ['google-vertex', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'assistant', 'audio/wav', true]
+  ] as const)('checks %s %s replay of %s %s', async (id, endpointType, role, mediaType, supported) => {
+    const provider = makeProvider({ id })
+    const model = makeModel({ capabilities: [AUDIO] })
+    getByProviderId.mockReturnValue(provider)
+    getByKey.mockReturnValue(model)
+    const nativeFileSupport = resolveNativeFileSupport(provider, model, {
+      aiSdkProviderId: id,
+      runtimeProviderId: id,
+      endpointType
+    })
+    stubBuildAgentParams('audio')
+    buildAgentParams.mockResolvedValue({
+      ...(await buildAgentParams()),
+      nativeFileSupport
+    })
+    const [resolve] = buildFallbackModels({
+      ...baseArgs,
+      primaryUniqueModelId: 'google::primary',
+      requiredNativeFileSupport: {
+        ...NO_NATIVE_SUPPORT,
+        audio: true,
+        audioInputs: [
+          { mediaType: 'audio/wav', encodedBytes: 512, role: 'user' },
+          { mediaType, encodedBytes: 512, role }
+        ]
+      },
+      retryPolicy: policy([id + '::audio'])
+    })
+    expect((await resolve()) !== null).toBe(supported)
+  })
 
   it('gates native PDF support after resolving fallback provider parameters', async () => {
     getByKey.mockReturnValue(makeModel({ id: 'anthropic::pdf', providerId: 'anthropic' }))
