@@ -31,35 +31,26 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
       const useAllFiles = extensions.length > 20
 
       setSelecting(true)
-      const _files = await window.api.file.select({
-        properties: ['openFile', 'multiSelections'],
-        filters: [
-          {
-            name: 'Files',
-            extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', ''))
-          }
-        ]
-      })
-      setSelecting(false)
-      window.requestAnimationFrame(() => restoreFocus?.())
+      try {
+        const files = await window.api.file.select({
+          properties: ['openFile', 'multiSelections'],
+          filters: [{ name: 'Files', extensions: useAllFiles ? ['*'] : extensions.map((i) => i.replace('.', '')) }]
+        })
+        if (!files?.length) return
 
-      if (_files) {
-        if (!useAllFiles) {
-          setFiles((currentFiles) => [...currentFiles, ...toComposerAttachments(_files)])
-          return
+        const supported = useAllFiles ? await filterSupportedFiles(files, extensions) : files
+        if (supported.length) {
+          const attachments = toComposerAttachments(supported)
+          setFiles((current) => [...current, ...attachments])
         }
-        const supportedFiles = await filterSupportedFiles(_files, extensions)
-        if (supportedFiles.length > 0) {
-          setFiles((currentFiles) => [...currentFiles, ...toComposerAttachments(supportedFiles)])
+        if (supported.length !== files.length) {
+          toast.info(t('chat.input.file_not_supported_count', { count: files.length - supported.length }))
         }
-
-        if (supportedFiles.length !== _files.length) {
-          toast.info(
-            t('chat.input.file_not_supported_count', {
-              count: _files.length - supportedFiles.length
-            })
-          )
-        }
+      } catch {
+        toast.error(t('chat.input.file_error'))
+      } finally {
+        setSelecting(false)
+        window.requestAnimationFrame(() => restoreFocus?.())
       }
     },
     [extensions, selecting, setFiles, t]
@@ -76,7 +67,7 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
         searchAliases: getQuickPanelSearchAliases(t, 'chat.input.upload.attachment', ['upload attachment']),
         tooltip: isDocumentOnly ? t('chat.input.upload.image_not_supported') : undefined,
         suffix: isDocumentOnly ? t('chat.input.upload.document_only') : undefined,
-        disabled,
+        disabled: disabled || selecting,
         action: ({ inputAdapter }) => {
           void openFileSelectDialog(inputAdapter?.focus)
         }
@@ -86,7 +77,7 @@ const useAttachmentToolController = ({ launcher, couldAddImageFile, extensions, 
     return () => {
       disposeLauncher()
     }
-  }, [couldAddImageFile, disabled, launcher, openFileSelectDialog, t])
+  }, [couldAddImageFile, disabled, launcher, openFileSelectDialog, selecting, t])
 }
 
 export const AttachmentToolRuntime: FC<Props> = (props) => {

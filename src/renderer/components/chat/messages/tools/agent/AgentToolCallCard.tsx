@@ -38,6 +38,7 @@ import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
 import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
+import { ToolInspectionContext } from '../shared/ToolInspectionContext'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
@@ -351,14 +352,15 @@ export function AgentToolCallCard({
       presentation.headerTrailing
     )
   // Settled cards still refresh the terminal resource list when mounted.
-  const shellExecutionAction = toolTaskId ? (
-    <ShellExecutionActions
-      toolCallId={toolCallId}
-      toolTaskId={toolTaskId}
-      running={isStreaming}
-      hidden={phase !== 'running'}
-    />
-  ) : null
+  const shellExecutionAction =
+    toolTaskId && !use(ToolInspectionContext) ? (
+      <ShellExecutionActions
+        toolCallId={toolCallId}
+        toolTaskId={toolTaskId}
+        running={isStreaming}
+        hidden={phase !== 'running'}
+      />
+    ) : null
   const actionItems = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean)
   const combinedActions =
     actionItems.length > 1 ? (

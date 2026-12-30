@@ -195,6 +195,16 @@
     --muted: var(--background-subtle);
   }
 
+  .pa-user-bubble {
+    --chat-user: color-mix(in oklab, var(--primary) 13%, var(--card));
+    border: 1px solid color-mix(in oklab, var(--primary) 24%, transparent);
+  }
+
+  .dark .pa-user-bubble {
+    --chat-user: color-mix(in oklab, var(--primary) 22%, var(--card));
+    border: 1px solid color-mix(in oklab, var(--primary) 32%, transparent);
+  }
+
   :is(.bubble.messages-container, .bubble .messages-container):not(.multi-select-mode) .message-user .MessageFooter {
     margin-top: 2px;
     align-self: self-end;

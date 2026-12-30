@@ -3,8 +3,8 @@ import type { PropsWithChildren, ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AgentToolCallCard } from '@renderer/components/chat/messages/tools/agent/AgentToolCallCard'
+import type { AgentTurnDiffSummary } from '@renderer/components/chat/messages/tools/model/agentTurnDiffModel'
 
-import type { AgentTurnDiffSummary } from '../../diff/agentTurnDiffModel'
 import { AgentTurnDiffBar } from '../AgentTurnDiffBar'
 
 const openDiffReviewMock = vi.fn()

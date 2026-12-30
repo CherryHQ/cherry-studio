@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { use, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWRImmutable from 'swr/immutable'
 
@@ -7,18 +7,21 @@ import ImageViewer from '@renderer/components/ImageViewer'
 import { ipcApi } from '@renderer/ipc'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { ToolInspectionContext } from './ToolInspectionContext'
 import type { ToolResultLinkData } from './toolResultLinks'
 
 export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('tool')
+  const inspectOnly = use(ToolInspectionContext)
   const [failedSource, setFailedSource] = useState<string | null>(null)
   const { data: imageSource } = useSWRImmutable(
-    ['tool-result-image', url, isImage],
+    inspectOnly ? null : ['tool-result-image', url, isImage],
     ([, targetUrl, imageHint]) => ipcApi.request('tool_result.preview_image', { url: targetUrl, imageHint }),
     { shouldRetryOnError: false }
   )
 
+  if (inspectOnly) return <span className="block break-all">{name ?? url}</span>
   if (imageSource && failedSource !== url) {
     return (
       <ImageViewer

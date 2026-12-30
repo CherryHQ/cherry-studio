@@ -140,7 +140,7 @@ export function MessageVirtualList<T>({
   bottomPadding = MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX,
   keepMountedKeys,
   showScrollToBottomButton = false,
-  scrollToBottomButtonBottomOffset = MESSAGE_SCROLL_TO_BOTTOM_BUTTON_DEFAULT_BOTTOM_OFFSET_PX,
+  scrollToBottomButtonBottomOffset = Math.max(MESSAGE_SCROLL_TO_BOTTOM_BUTTON_DEFAULT_BOTTOM_OFFSET_PX, bottomPadding),
   topicId
 }: MessageVirtualListProps<T>): React.ReactElement {
   const { t } = useTranslation()

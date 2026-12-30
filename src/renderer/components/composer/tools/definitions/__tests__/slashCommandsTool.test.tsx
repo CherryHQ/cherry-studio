@@ -110,6 +110,16 @@ describe('slashCommandsTool', () => {
     ])
   })
 
+  it('does not reintroduce disabled commands when the supplied catalog has been filtered to empty', () => {
+    mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/goal' }, { command: '/clear' }])
+    const launchers = slashCommandsTool.composer?.menuItems?.createItems({
+      actions: { onTextChange: vi.fn() },
+      session: { agentType: 'pi-durable', slashCommands: [], authoritativeCommands: true },
+      t: (key: string) => key
+    } as any)
+    expect(launchers).toEqual([])
+  })
+
   it('falls back to the builtin list when the live session catalog is empty', () => {
     mockGetBuiltinSlashCommands.mockReturnValue([{ command: '/clear', description: 'builtin clear' }])
 

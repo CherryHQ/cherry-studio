@@ -18,6 +18,7 @@ import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { ToolIdentity } from '../shared/ToolIdentity'
+import { ToolInspectionContext } from '../shared/ToolInspectionContext'
 import { getDeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
@@ -133,6 +134,17 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         }
       />
     )
+  }
+
+  // Action cards, generated forms and media can access resources outside the recorded result.
+  const needsResources =
+    route.placement === 'inline-card' ||
+    route.kind === 'gen-ui' ||
+    route.kind === 'channel-auth-qr' ||
+    route.kind === 'automation-repl' ||
+    route.kind === 'generate-image'
+  if (needsResources && React.use(ToolInspectionContext)) {
+    return <MessageMcpTool view={view} />
   }
 
   switch (route.kind) {
