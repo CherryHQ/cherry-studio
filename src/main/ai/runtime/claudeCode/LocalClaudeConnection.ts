@@ -337,11 +337,12 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
       }),
       ...(settingsEnv && { settings: { env: settingsEnv }, settingsDelivery: 'initialize' }),
+      // A resumed Claude thread otherwise reuses the first prompt even after a profile edit.
       ...(systemPromptText?.trim() && {
         systemPrompt:
           typeof this.input.systemPrompt === 'object' && this.input.systemPrompt.mode === 'override'
-            ? systemPromptText
-            : { type: 'preset' as const, preset: 'claude_code' as const, append: systemPromptText }
+            ? { type: 'custom' as const, prompt: systemPromptText, snapshot: false }
+            : { type: 'preset' as const, preset: 'claude_code' as const, append: systemPromptText, snapshot: false }
       }),
       ...(localSkillPlugin && { plugins: [{ type: 'local' as const, path: localSkillPlugin }] }),
       ...(Object.keys(injectedMcpServers).length > 0 && {

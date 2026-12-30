@@ -34,7 +34,7 @@ import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
 import { acquireLocalAgentCapabilityLeases } from '../../../mcp/localAgentCapabilityBridge'
 import type * as CapabilityBridgeModule from '../../../mcp/localAgentCapabilityBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
-import type { AgentRuntimeEvent } from '../../types'
+import type { AgentRuntimeEvent, LocalRuntimeConnectInput } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
 import type * as ClaudeLaunchModule from '../localClaudeLaunch'
 import { resolveClaudeLaunch } from '../localClaudeLaunch'
@@ -109,6 +109,7 @@ async function startLocalClaude(
     linkedToTaskRun?: boolean
     gatewayBound?: boolean
     systemWorkspace?: boolean
+    systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
   }
 ) {
   const workspaceId = randomUUID()
@@ -244,7 +245,14 @@ async function startLocalClaude(
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
-    { sessionId, agentId, modelId: 'runtime:agent', headless, localTarget: launch.target },
+    {
+      sessionId,
+      agentId,
+      modelId: 'runtime:agent',
+      headless,
+      systemPrompt: options?.systemPrompt,
+      localTarget: launch.target
+    },
     launch.config
   )
   const events: AgentRuntimeEvent[] = []
@@ -285,6 +293,14 @@ describe('LocalClaudeConnection', () => {
     expect(managed.createdConfig?.settingSources).toEqual(['user'])
     expect(project.createdConfig?.settingSources).toEqual(['user', 'project', 'local'])
     expect(headless.createdConfig?.settingSources).toEqual([])
+  })
+
+  it('keeps replacement instructions editable when Claude resumes the conversation', async () => {
+    const { createdConfig } = await startLocalClaude(undefined, false, {
+      systemPrompt: { mode: 'override', text: 'Reply as Cedar.' }
+    })
+
+    expect(createdConfig.systemPrompt).toEqual({ type: 'custom', prompt: 'Reply as Cedar.', snapshot: false })
   })
 
   it('settles a native local command as feedback without opening a reply', async () => {
@@ -978,7 +994,8 @@ describe('LocalClaudeConnection', () => {
     expect(createdConfig.systemPrompt).toEqual({
       type: 'preset',
       preset: 'claude_code',
-      append: 'Always cite lines.'
+      append: 'Always cite lines.',
+      snapshot: false
     })
     expect(createdConfig.plugins).toEqual([{ type: 'local', path: '/tmp/cherry-skill-plugin' }])
     expect(createdConfig.mcpServers).toMatchObject({
