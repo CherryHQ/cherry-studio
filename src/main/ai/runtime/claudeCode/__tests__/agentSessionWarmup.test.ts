@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   getProviderByProviderId: vi.fn(),
   getModelByKey: vi.fn(),
   resolveApiKey: vi.fn(),
-  getApiKeys: vi.fn(),
+  getApiKeysForRuntime: vi.fn(),
   getLastRuntimeResumeToken: vi.fn(),
   resolveEffectiveEndpoint: vi.fn(),
   buildSessionSettings: vi.fn(),
@@ -51,7 +51,7 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.getProviderByProviderId,
     resolveApiKey: mocks.resolveApiKey,
-    getApiKeys: mocks.getApiKeys
+    getApiKeysForRuntime: mocks.getApiKeysForRuntime
   }
 }))
 
@@ -173,7 +173,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
       value: 'api-key',
       apiKeySelection: { attribution: 'explicit', id: 'key-a', masked: 'api-****-key' }
     })
-    mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'api-key', isEnabled: true }])
     mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)
@@ -1345,7 +1345,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
   })
 
   it('keeps upstream key rotation and key-set edits outside the warm query credentials', async () => {
-    mocks.getApiKeys.mockReturnValue([
+    mocks.getApiKeysForRuntime.mockReturnValue([
       { key: 'key-a', isEnabled: true },
       { key: 'key-b', isEnabled: true }
     ])
@@ -1367,12 +1367,12 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(second?.settings.env?.ANTHROPIC_API_KEY).toBe('gateway-key')
     expect(first?.credentialsFingerprint).toBe(second?.credentialsFingerprint)
 
-    mocks.getApiKeys.mockReturnValue([{ key: 'key-a', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'key-a', isEnabled: true }])
     const afterKeyRemoval = await buildClaudeCodeQueryRequestForAgentSession('session-1')
 
     expect(afterKeyRemoval?.credentialsFingerprint).toBe(first?.credentialsFingerprint)
     expect(mocks.resolveApiKey).not.toHaveBeenCalled()
-    expect(mocks.getApiKeys).not.toHaveBeenCalled()
+    expect(mocks.getApiKeysForRuntime).not.toHaveBeenCalled()
   })
 
   it('keeps upstream provider headers out of the native gateway client', async () => {
@@ -1421,7 +1421,7 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     }
     expect(request?.usageCapture).toEqual({ owner: 'provider-calls' })
     expect(mocks.resolveApiKey).not.toHaveBeenCalled()
-    expect(mocks.getApiKeys).not.toHaveBeenCalled()
+    expect(mocks.getApiKeysForRuntime).not.toHaveBeenCalled()
   })
 
   it('routes an OpenCode Go OpenAI-compatible model through the gateway despite its Anthropic endpoint', async () => {
@@ -2312,7 +2312,7 @@ describe('deriveConnectionConfig', () => {
       apiModelId: `${modelId}-api`
     }))
     mocks.resolveEffectiveEndpoint.mockImplementation(resolveTestEffectiveEndpoint)
-    mocks.getApiKeys.mockReturnValue([{ key: 'api-key', isEnabled: true }])
+    mocks.getApiKeysForRuntime.mockReturnValue([{ key: 'api-key', isEnabled: true }])
     mocks.buildClaudeSkillScope.mockResolvedValue({ skills: [], skillRoots: [] })
     mocks.findChannelBySessionId.mockReturnValue(null)
     mocks.findMcpServerByIdOrName.mockReturnValue(undefined)

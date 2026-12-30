@@ -36,6 +36,7 @@ import {
   useMcpRegistryState
 } from '@renderer/components/mcp/McpServerFields'
 import { SettingContainer, SettingDivider, SettingTitle } from '@renderer/components/SettingsPrimitives'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServer, useMcpServerMutations } from '@renderer/hooks/useMcpServer'
@@ -45,11 +46,13 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatMcpError } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
+import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+import { encodeVaultSecretKey } from '@shared/utils/vault'
 
 import McpDescription from './McpDescription'
 import McpInstructions from './McpInstructions'
@@ -624,6 +627,30 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   <McpEndpointField {...fieldsProps} />
                   <McpTransportFields {...fieldsProps} />
                 </McpFormGrid>
+                {[
+                  ...Object.entries(server.env ?? {}).map(([key, value]) => ({ path: ['env', key], value })),
+                  ...Object.entries(server.headers ?? {}).map(([key, value]) => ({ path: ['headers', key], value })),
+                  { path: ['base-url'], value: server.baseUrl },
+                  ...(server.args ?? []).map((value, index) => ({ path: ['args', String(index)], value }))
+                ].map(({ path, value }) =>
+                  value && (isCredentialPlaceholder(value) || (path[0] === 'base-url' && value.includes(vaultMask))) ? (
+                    <div
+                      key={server.id + ':' + encodeVaultSecretKey(path)}
+                      className="flex items-center justify-between gap-2">
+                      <span>
+                        {path[0] === 'env'
+                          ? t('settings.mcp.env')
+                          : path[0] === 'headers'
+                            ? t('settings.mcp.headers')
+                            : path[0] === 'args'
+                              ? t('settings.mcp.args')
+                              : t('settings.mcp.url')}{' '}
+                        {path[1]}
+                      </span>
+                      <VaultSecretActions address={vaultAddress('mcp', server.id, ...path)} />
+                    </div>
+                  ) : null
+                )}
               </McpFormSection>
 
               <McpFormSection>

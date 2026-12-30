@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeProvider } from '../../__tests__/fixtures'
-import { getBaseUrl, getExtraHeaders, routeToEndpoint } from '../provider'
+import { resolveProviderHeaders, getBaseUrl, getExtraHeaders, routeToEndpoint } from '../provider'
 
 function relayProvider() {
   return makeProvider({
@@ -17,6 +17,11 @@ function relayProvider() {
   })
 }
 
+it('does not interpret legacy non-string headers as credentials', () => {
+  const provider = relayProvider()
+  provider.settings.extraHeaders = JSON.parse('{"X-Count":1,"X-Null":null}')
+  expect(resolveProviderHeaders(provider)).toEqual({ 'X-Count': 1, 'X-Null': null })
+})
 describe('getBaseUrl', () => {
   it('keeps ZhiPu images on the configured OpenAI host unless an image host is specified', () => {
     const provider = makeProvider({

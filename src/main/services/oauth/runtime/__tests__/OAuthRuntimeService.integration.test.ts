@@ -143,7 +143,7 @@ describe('OAuth login with a real callback server and token store', () => {
       await authorize()
 
       await expect(login).resolves.toEqual({ accountId: null })
-      expect(providerService.getAuthConfig('openai-oidc')).toMatchObject({ accessToken: 'private-token' })
+      expect(providerService.getAuthConfigForRuntime('openai-oidc')).toMatchObject({ accessToken: 'private-token' })
       expect(readRow().isEnabled).toBe(true)
     })
 
@@ -158,7 +158,7 @@ describe('OAuth login with a real callback server and token store', () => {
       await authorize()
 
       expect(await outcome).toMatchObject({ message: expect.stringMatching(/connection changed/) })
-      expect(providerService.getAuthConfig('openai-oidc')?.type).not.toBe('oauth')
+      expect(providerService.getAuthConfigForRuntime('openai-oidc')?.type).not.toBe('oauth')
       expect(readRow().isEnabled).toBe(false)
     })
   })

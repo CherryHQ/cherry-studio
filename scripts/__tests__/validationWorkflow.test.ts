@@ -153,30 +153,95 @@ describe('full CI validation', () => {
 })
 
 describe('CI preparation and preflight', () => {
+  const action = parse(readFileSync('.github/actions/setup-validation/action.yml', 'utf8'))
+  const steps = action.runs.steps
+  const step = (name: string) => steps.find((entry: { name?: string }) => entry.name === name)
+
   it.each([
-    { exitCode: 0, skipBuild: false },
-    { exitCode: 7, skipBuild: false },
-    { exitCode: 0, skipBuild: true }
-  ])('only marks workspace exports prepared after building them: %j', ({ exitCode, skipBuild }) => {
-    const action = parse(readFileSync('.github/actions/setup-validation/action.yml', 'utf8'))
-    const install = action.runs.steps.find((step: { name?: string }) => step.name === 'Install dependencies')
-    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-install-'))
-    directories.push(cwd)
-    writeFileSync(join(cwd, 'pnpm'), '#!/bin/sh\nexit "$INSTALL_EXIT"\n', { mode: 0o755 })
-    const envFile = join(cwd, 'environment')
-    const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', install.run], {
-      env: {
-        ...process.env,
-        PATH: `${cwd}:${process.env.PATH}`,
-        INSTALL_EXIT: String(exitCode),
-        GITHUB_ENV: envFile,
-        VALIDATION_SKIP_WORKSPACE_BUILD: String(skipBuild)
+    { enabled: true, hit: true, fail: '', commands: 'install:true', prepared: true },
+    { enabled: true, hit: false, fail: '', commands: 'install:true\nrun:false', prepared: true },
+    { enabled: true, hit: false, fail: 'run', commands: 'install:true\nrun:false', prepared: false },
+    { enabled: true, hit: true, fail: 'install', commands: 'install:true', prepared: false },
+    { enabled: false, hit: false, fail: '', commands: 'install:true', prepared: false }
+  ])(
+    'only marks workspace exports prepared after restore or build: %j',
+    ({ enabled, hit, fail, commands, prepared }) => {
+      const install = step('Install dependencies')
+      const restore = step('Restore workspace build cache')
+      const build = step('Build workspace exports')
+      const mark = step('Mark workspace exports prepared')
+      expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(restore))
+      expect(steps.indexOf(restore)).toBeLessThan(steps.indexOf(build))
+      expect(steps.indexOf(build)).toBeLessThan(steps.indexOf(mark))
+      expect(restore.if).toBe("inputs.build-workspace == 'true'")
+      expect(build.if).toBe("inputs.build-workspace == 'true' && steps.workspace-build.outputs.cache-hit != 'true'")
+      expect(mark.if).toBe("inputs.build-workspace == 'true'")
+
+      const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-install-'))
+      directories.push(cwd)
+      writeFileSync(
+        join(cwd, 'pnpm'),
+        '#!/bin/sh\necho "$1:$VALIDATION_SKIP_WORKSPACE_BUILD" >> "$COMMANDS"\n[ "$1" != "$FAIL_STEP" ]\n',
+        { mode: 0o755 }
+      )
+      const envFile = join(cwd, 'environment')
+      const log = join(cwd, 'commands')
+      for (const current of [install, ...(enabled && !hit ? [build] : []), ...(enabled ? [mark] : [])]) {
+        const result = spawnSync('bash', ['-e', '-c', current.run], {
+          cwd,
+          env: {
+            ...process.env,
+            ...current.env,
+            PATH: `${cwd}:${process.env.PATH}`,
+            GITHUB_ENV: envFile,
+            COMMANDS: log,
+            FAIL_STEP: fail
+          }
+        })
+        expect(result.status).toBe(
+          (current === install && fail === 'install') || (current === build && fail === 'run') ? 1 : 0
+        )
+        if (result.status !== 0) break
       }
-    })
-    expect(result.status).toBe(exitCode)
-    expect(existsSync(envFile) ? readFileSync(envFile, 'utf8') : '').toBe(
-      exitCode === 0 && !skipBuild ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
-    )
+      expect(readFileSync(log, 'utf8').trim()).toBe(commands)
+      expect(existsSync(envFile) ? readFileSync(envFile, 'utf8') : '').toBe(
+        prepared ? 'VALIDATION_WORKSPACE_PREPARED=true\n' : ''
+      )
+    }
+  )
+
+  it('invalidates the workspace cache when an input is renamed without changing its bytes', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-cache-key-'))
+    directories.push(cwd)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
+    const pkg = 'packages/agent-runtime-example'
+    mkdirSync(join(cwd, pkg, 'src'), { recursive: true })
+    git('init', '-q')
+    const before = `${pkg}/src/cli.ts`
+    const after = `${pkg}/src/command.ts`
+    writeFileSync(join(cwd, before), 'export {}')
+    git('add', '.')
+    const script = join(process.cwd(), 'scripts/validation/workspaceCacheKey.mjs')
+    const key = () =>
+      execFileSync(process.execPath, [script], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64' }
+      }).trim()
+    const initial = key()
+    for (const dir of ['dist', 'node_modules']) {
+      mkdirSync(join(cwd, pkg, dir))
+      writeFileSync(join(cwd, pkg, dir, 'generated.js'), 'generated')
+    }
+    git('add', '.')
+    expect(key()).toBe(initial)
+    git('mv', before, after)
+    expect(readFileSync(join(cwd, after), 'utf8')).toBe('export {}')
+    expect(key()).not.toBe(initial)
+    git('mv', after, before)
+    expect(key()).toBe(initial)
+    writeFileSync(join(cwd, before), 'export const changed = true')
+    expect(key()).not.toBe(initial)
   })
 
   it('checks formatting without installing workspace dependencies', () => {

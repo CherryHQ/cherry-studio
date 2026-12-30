@@ -35,6 +35,19 @@ describe('refineChunksByTokenLimit', () => {
     expectVerbatimSlices(refined)
   })
 
+  it.each([
+    ['alpha one two\r\n\r\nbeta\r\ngamma delta', ['alpha one two', 'beta\r\ngamma delta']],
+    ['alpha one two\n\nbeta\r\n\r\ngamma delta', ['alpha one two\n\nbeta', 'gamma delta']]
+  ])('cuts at the last paragraph break that fits in %j', async (contentText, expected) => {
+    const refined = await refineChunksByTokenLimit(
+      { contentText, chunks: [{ unitIndex: 0, charStart: 0, charEnd: contentText.length, text: contentText }] },
+      { maxTokens: 26, overlapTokens: 0, countTokens: countChars }
+    )
+
+    expect(refined.chunks.map((chunk) => chunk.text)).toEqual(expected)
+    expectVerbatimSlices(refined)
+  })
+
   it('splits oversized chunks and keeps every emitted chunk under the token limit', async () => {
     const chunked: ChunkedKnowledgeContent = {
       contentText: 'abcdefghij',

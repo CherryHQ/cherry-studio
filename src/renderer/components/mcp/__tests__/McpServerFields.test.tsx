@@ -69,7 +69,7 @@ describe('toMcpServerFields', () => {
       baseUrl: 'https://mcp.example.com/mcp',
       oauth: {
         clientId: 'cid-1',
-        clientSecret: 'sec-1',
+        clientSecret: '••••••••',
         callbackPort: 8080,
         scopes: 'read write',
         authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
@@ -77,9 +77,18 @@ describe('toMcpServerFields', () => {
       isActive: false
     })
 
+    const values = stdioFormValues({
+      serverType: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com/mcp',
+      command: '',
+      oauthClientId: defaults.oauthClientId,
+      oauthClientSecret: defaults.oauthClientSecret
+    })
+    expect(toMcpServerFields({ ...values, oauthClientSecret: '' }).oauth).toEqual({ clientId: 'cid-1' })
+    expect(toMcpServerFields({ ...values, oauthClientSecret: 'replacement' }).oauth?.clientSecret).toBe('replacement')
     expect(defaults).toMatchObject({
       oauthClientId: 'cid-1',
-      oauthClientSecret: 'sec-1',
+      oauthClientSecret: '••••••••',
       oauthCallbackPort: 8080,
       oauthScopes: 'read write',
       oauthAuthServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
@@ -87,16 +96,15 @@ describe('toMcpServerFields', () => {
 
     expect(
       toMcpServerFields({
-        ...stdioFormValues({ serverType: 'streamableHttp', baseUrl: 'https://mcp.example.com/mcp', command: '' }),
+        ...values,
         oauthClientId: ' cid-1 ',
-        oauthClientSecret: 'sec-1',
         oauthCallbackPort: 8080,
         oauthScopes: ' read write ',
         oauthAuthServerMetadataUrl: ' https://auth.example.com/.well-known/openid-configuration '
       }).oauth
     ).toEqual({
       clientId: 'cid-1',
-      clientSecret: 'sec-1',
+      clientSecret: '••••••••',
       callbackPort: 8080,
       scopes: 'read write',
       authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
@@ -237,4 +245,10 @@ describe('showsEnvEditor', () => {
     expect(showsEnvEditor('streamableHttp')).toBe(false)
     expect(showsEnvEditor('sse')).toBe(false)
   })
+})
+
+it('requires re-entry after moving a masked argument', () => {
+  const schema = buildMcpSchema((k) => k)
+  expect(schema.safeParse(stdioFormValues({ args: '--password\n••••••••[3]' })).success).toBe(false)
+  expect(schema.safeParse(stdioFormValues({ args: '--password\nreplacement' })).success).toBe(true)
 })
