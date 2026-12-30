@@ -56,6 +56,27 @@ describe('tool_inspect meta-tool', () => {
     expect(ledger.has('mcp__s1__t')).toBe(false)
   })
 
+  it('refuses a direct-presentation tool and does not record it as inspected', async () => {
+    const reg = new ToolRegistry()
+    reg.register({
+      name: 'render_ui',
+      namespace: 'ui',
+      description: 'direct only',
+      defer: 'never',
+      tool: {
+        type: 'function',
+        description: 'direct only',
+        inputSchema: jsonSchema({ type: 'object' })
+      }
+    })
+    const ledger = new Set<string>()
+    const tool = createToolInspectTool(reg, new Set(['render_ui']), ledger)
+    await expect(callInspect(tool, { name: 'render_ui' })).rejects.toThrow(
+      /Tool render_ui must be called directly instead of via tool_invoke/
+    )
+    expect(ledger.has('render_ui')).toBe(false)
+  })
+
   it('throws when the tool is not registered', async () => {
     const reg = makeRegistry()
     const tool = createToolInspectTool(reg, new Set(['unknown']), new Set())

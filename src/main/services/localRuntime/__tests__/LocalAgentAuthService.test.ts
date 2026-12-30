@@ -98,6 +98,15 @@ describe('LocalAgentAuthService', () => {
     await fs.rm(tmpDir, { recursive: true, force: true })
   })
 
+  // The restart test leaves `service` initialized with a pending 2s startup
+  // prewarm timer. Without cleanup that real timer can fire late (after the
+  // event loop was blocked) during a later describe that shares the global
+  // cachePersist/readCursorQuota mocks, doubling the observed prewarm
+  // concurrency (2 workers x 2 instances = 4 instead of 2).
+  afterAll(async () => {
+    await service._doStop().catch(() => {})
+  })
+
   it('redacts rejected runtime credentials', async () => {
     const config: LocalAgentConfiguration = {
       presetId: 'cursor',

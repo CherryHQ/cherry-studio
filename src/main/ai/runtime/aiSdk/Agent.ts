@@ -28,6 +28,7 @@ import { serializeError } from '../../utils/serializeError'
 import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
 import {
+  assertNoTrailingRecordedTerminalToolFailure,
   resolveContentFilterTerminalError,
   resolveOutputTokenLimitTerminalError,
   resolveToolLoopTerminalError
@@ -37,6 +38,12 @@ import { attachUsageObserver } from './observers/usage'
 import { composeHooks } from './params/composeHooks'
 
 type AppProviderKey = StringKeys<AppProviderSettingsMap>
+
+function requestIdOf(context: unknown): string | undefined {
+  if (typeof context !== 'object' || context === null) return undefined
+  const requestId = (context as { requestId?: unknown }).requestId
+  return typeof requestId === 'string' ? requestId : undefined
+}
 
 function normalizeStreamError(error: unknown, providerId: string, modelId: string): unknown {
   if (isMissingFinishReason(error)) {
@@ -140,6 +147,13 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
     const toolsWithHooks = wrapToolsWithExecutionHooks(params.tools, hooks)
     const forwardedPrepareStep = wrapForwardedHook('prepareStep', hooks.prepareStep)
     const prepareStep: AgentLoopHooks['prepareStep'] = async (options) => {
+      // Stop before the next provider request when a trusted terminal
+      // failure was recorded for a just-executed tool result trailing the
+      // messages. Approval-resumed executions never become recorded steps,
+      // so the stop condition cannot see them; this hook runs before the
+      // provider call with those messages in hand. Deliberately outside
+      // the forwarded (safeCall-swallowed) hook chain.
+      assertNoTrailingRecordedTerminalToolFailure(requestIdOf(opts.context), options.messages)
       const routedMessages = routeToolResultMedia(
         options.messages,
         params.mediaCapabilities ?? ALL_MEDIA,

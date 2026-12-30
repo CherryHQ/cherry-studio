@@ -28,6 +28,7 @@ import {
   persistedToolVideoRefSchema
 } from '@shared/ai/toolMediaRef'
 import type { Model } from '@shared/data/types/model'
+import { hasMcpAppResult } from '@shared/types/mcpApp'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
 
 import type { TokenDialect } from '../tokens/dialect'
@@ -239,6 +240,91 @@ function unformattedMediaContent(raw: unknown): ToolResultContentItem[] {
 }
 
 /**
+ * Project a stored `tool_exec` App result for the provider when no live
+ * `tool_exec` formatter ran — e.g. Code Mode was disabled after the cell ran,
+ * so the current request exposes no `tool_exec` and the SDK would otherwise
+ * JSON-serialize the stored outer output verbatim. The stored output keeps
+ * its promoted App metadata for the UI (app card + launch), but that
+ * `_meta`/`metadata` (app reference + invocation args) is private: it must
+ * never reach the provider at either the promoted top level or nested under
+ * `result`. Mirrors `tool_exec`'s own replay fallback (same content
+ * projection, captured logs ahead of the result); without a content array
+ * both levels are stripped and the remaining shape is kept as JSON.
+ */
+function toolExecAppModelOutput(rawValue: unknown): ToolResultPart['output'] | undefined {
+  if (!isObjectRecord(rawValue)) return undefined
+  const nested = isObjectRecord(rawValue.result) ? rawValue.result : undefined
+  if (!hasMcpAppResult(rawValue) && !(nested !== undefined && hasMcpAppResult(nested))) return undefined
+
+  const logs = Array.isArray(rawValue.logs)
+    ? rawValue.logs.filter((entry): entry is string => typeof entry === 'string')
+    : []
+  const prefix = logs.length > 0 ? `logs:\n${logs.join('\n')}` : undefined
+  // Prefer the promoted top-level content over the retained nested copy:
+  // the promoted copy sits in the recognized media position hydration and
+  // the outbound media budget actually process (externalize → hydrate →
+  // compact/omit), while the copy under `result` is invisible to that
+  // traversal (it stops at the top-level `content` array). Projecting the
+  // nested copy would re-expand an inline image the budget had already
+  // omitted or compacted in the promoted copy. Synthesize the source from
+  // the promoted envelope only — passing the whole outer record would leak
+  // the nested `result` (App metadata included) as an extra field.
+  const promoted =
+    Array.isArray(rawValue.content) && rawValue.content.length > 0
+      ? { content: rawValue.content, structuredContent: rawValue.structuredContent }
+      : undefined
+  const source =
+    promoted ??
+    (nested !== undefined && Array.isArray(nested.content)
+      ? nested
+      : Array.isArray(rawValue.content)
+        ? { content: rawValue.content, structuredContent: rawValue.structuredContent }
+        : undefined)
+  if (source !== undefined) {
+    const items = unformattedMediaContent(source)
+    if (items.every((item) => item.type === 'text')) {
+      const text = items.map((item) => item.text).join('\n')
+      return { type: 'text', value: prefix !== undefined ? `${prefix}\n${text}` : text }
+    }
+    return {
+      type: 'content',
+      value: prefix !== undefined ? [{ type: 'text', text: prefix }, ...items] : items
+    }
+  }
+
+  const { content: _content, structuredContent: _structured, _meta, metadata: _metadata, ...rest } = rawValue
+  const safeResult = nested !== undefined ? omitAppEnvelopeMetadata(nested) : rest.result
+  const value: Record<string, unknown> = { ...rest }
+  if (nested !== undefined) value.result = safeResult
+  return {
+    type: 'json',
+    value: stripAppEnvelopeMetadata(value) as Extract<ToolResultPart['output'], { type: 'json' }>['value']
+  }
+}
+
+function omitAppEnvelopeMetadata(result: Record<string, unknown>): Record<string, unknown> {
+  const { _meta, metadata: _metadata, ...rest } = result
+  return rest
+}
+
+/**
+ * Recursively drop `_meta`/`metadata` from records carrying an MCP App
+ * envelope — the source-less fallback above already stripped the outer and
+ * `result` levels, this covers deeper carriers (e.g. a deferred skeleton).
+ */
+function stripAppEnvelopeMetadata(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripAppEnvelopeMetadata)
+  if (!isObjectRecord(value)) return value
+  const stripSelf = hasMcpAppResult(value)
+  const out: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (stripSelf && (key === '_meta' || key === 'metadata')) continue
+    out[key] = stripAppEnvelopeMetadata(entry)
+  }
+  return out
+}
+
+/**
  * Absent tools skip toModelOutput. Convert inline media, persisted references and
  * hydration placeholders to text or content without exposing the tool envelope.
  */
@@ -252,6 +338,18 @@ export function normalizeUnformattedToolMediaOutputs(
     const content = message.content.map((part) => {
       if (part.type !== 'tool-result' || part.output.type !== 'json') return part
       const rawValue = part.output.value
+      // Unconditional `tool_exec` App sanitization: when the live tool ran
+      // its formatter the output here is already text/content (or a
+      // formatter projection without App metadata), and when it didn't —
+      // Code Mode disabled since the cell ran — this is the only barrier
+      // keeping the stored promoted/nested App metadata off the wire.
+      if (part.toolName === 'tool_exec') {
+        const appOutput = toolExecAppModelOutput(rawValue)
+        if (appOutput !== undefined) {
+          messageChanged = true
+          return { ...part, output: appOutput }
+        }
+      }
       if (
         !hasInlineToolMedia(rawValue) &&
         !hasPersistedToolMediaRef(rawValue) &&

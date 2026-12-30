@@ -2095,7 +2095,14 @@ if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1]
       expect(JSON.parse(await readFile(packageJson, 'utf8')).version).toBe('7.8.1')
     })
     expect(await installCalls()).toHaveLength(2)
-    expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
+    // The version file lands inside the mock installer, before the async
+    // install tail (detect + verify) broadcasts availability — wait for it.
+    await vi.waitFor(
+      () => {
+        expect(broadcastSpy).toHaveBeenCalledWith('binary.availability_changed', undefined)
+      },
+      { timeout: 5000 }
+    )
 
     await service._doStop()
   })

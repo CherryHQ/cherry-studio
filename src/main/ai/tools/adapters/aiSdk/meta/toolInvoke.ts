@@ -25,6 +25,7 @@ import { isApprovalGated } from '../isApprovalGated'
 import type { ToolRegistry } from '../registry'
 import { resolveRequestToolName } from '../toolNameAlias'
 import type { ToolEntry } from '../types'
+import { DIRECT_ONLY_TOOL_NAMES, directOnlyRefusal } from './directOnlyTools'
 import { buildToolStub } from './schemaStub'
 
 export const TOOL_INVOKE_TOOL_NAME = 'tool_invoke'
@@ -95,9 +96,19 @@ export function createToolInvokeTool(
     execute: async ({ name: requestedName, params }, options) => {
       // Bridge MCP protocol-name aliases ('nmap_scan') to the wire id the
       // request exposes ('mcp__{serverSlug}__{toolSlug}_{digest}'); a name
-      // that stays unresolved throws with the reason (#24583).
+      // that stays unresolved throws with the reason (#24583). Resolution
+      // also enforces the per-request allowed set.
       const name = resolveRequestToolName(requestedName, allowedNames, (n) => registry.getByName(n)?.tool)
       resolvedNameByCallId.set(options.toolCallId, name)
+      // Direct-presentation tools (`render_ui`, `generate_image`) emit their
+      // effect as a named part only on a direct call; through `tool_invoke`
+      // the outer meta part would swallow it (no inline form, no image
+      // preview/export). They stay inline (see `shouldDefer`), so refuse the
+      // indirect route and steer the model to call them directly — mirroring
+      // the `tool_exec` backstop. Checked on the resolved name, before
+      // Guard A, so the refusal neither runs the tool nor records it as
+      // inspected.
+      if (DIRECT_ONLY_TOOL_NAMES.has(name)) throw directOnlyRefusal(name, 'tool_invoke')
       const entry = registry.getByName(name)
       if (!entry) throw new Error(`Tool not found: ${name}`)
       if (typeof entry.tool.execute !== 'function') {

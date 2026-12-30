@@ -43,7 +43,7 @@ interface ToolEntry {
 |---|---|---|
 | 内置 | 固定线上名称（`<namespace>_<verb>`） | `web_search`、`kb_search` |
 | MCP（AI SDK） | `mcp__<server-slug>__<tool-slug>_<identity-digest>` | `mcp__gmail__sendMessage_a1b2c3d4e5f60718293a` |
-| 元工具 | `tool_<verb>` | `tool_search`、`tool_invoke`、`tool_inspect`（`tool_exec` 已定义但未注入，见下文） |
+| 元工具 | `tool_<verb>` | `tool_search`、`tool_invoke`、`tool_inspect`（另有 Code Mode 显式开启时注入的 `tool_exec`，见下文） |
 
 内置线上名称位于 `@shared/ai/builtinTools`，使用单下划线，例如 `web_search`，
 不采用 MCP 的 `__` 分段约定。AI SDK MCP 摘要由稳定服务器 ID 和原始协议工具名生成。
@@ -123,30 +123,42 @@ MCP 运行时在执行前也会在来源连接上检查同一可见性，包括�
 ## 元工具
 
 `src/main/ai/tools/adapters/aiSdk/meta/` 定义四个工具，
-让模型以先搜索、后调用的方式使用注册表。仅前三个会被注入：
+让模型以先搜索、后调用的方式使用注册表。前三个在请求延迟工具时注入；
+`tool_exec` 仅在助理启用 Code Mode 时注入：
 
 | 工具 | 是否注入 | 用途 |
 |---|---|---|
-| `tool_search` | 是 | 按命名空间和查询浏览延迟工具池，返回简短描述 |
-| `tool_inspect` | 是 | 输出某个工具的 JSDoc 桩，提供正确调用所需的信息 |
-| `tool_invoke` | 是 | 按名称和 JSON 参数调用注册表中的工具 |
-| `tool_exec` | **否** | 沙箱 JS 执行，将完整注册表作为全局 API（`meta/exec/runtime.ts`、`meta/exec/worker.ts`），已定义但有意不注入 |
+| `tool_search` | 延迟时 | 按命名空间和查询浏览延迟工具池，返回简短描述 |
+| `tool_inspect` | 延迟时 | 输出某个工具的 JSDoc 桩，提供正确调用所需的信息 |
+| `tool_invoke` | 延迟时 | 按名称和 JSON 参数调用注册表中的工具 |
+| `tool_exec` | 仅 Code Mode 显式开启 | 工作线程 JS 执行，桥接完整注册表（`meta/exec/runtime.ts` 校验参数并拒绝需审批工具；`src/main/ai/tools/codeMode/worker.ts` 的隔离**不是**安全沙箱，因此该工具本身设为 `needsApproval`，用户逐个审批每个单元格）——在一轮内串联多次调用；只有单元格的返回值和其捕获的日志进入上下文 |
 
-只有请求确实延迟了工具时，`applyDeferExposition` 才会把前三个工具加入工具集，见下文。
+只有请求确实延迟了工具时，`applyDeferExposition` 才会把搜索、检查和调用工具加入工具集。
+`tool_exec` 仅在助理启用 Code Mode（`settings.enableCodeMode`，issue #25379）时加入，见下文。
 
 ## 延迟暴露
 
 `src/main/ai/tools/adapters/aiSdk/exposition/`：
 
-- `shouldDefer(entries, contextWindow)` 返回要延迟的名称集合。
+- `shouldDefer(entries, contextWindow, options?)` 返回要延迟的名称集合。
   除简单阈值外，还有两个条件：
   - **MIN_AUTO_DEFER_COUNT**：自动延迟池必须足够大，先搜索再调用才比直接内联合算。
   - **META_TOOLS_OVERHEAD_TOKENS**：估算节省量必须超过元工具本身的静态提示词开销。
       否则，小工具集和小上下文模型可能触发延迟，却反而增加 token 消耗。
+  - Code Mode 显式开启（`forceDeferAuto`）会绕过以上两个门槛，延迟每一个
+    `auto` 工具，使搜索加执行的路径在小工具池和小上下文本地模型上也可用。
+    `never` 条目（需审批工具）在任何模式下仍不延迟；直接呈现工具
+    （`render_ui`、`generate_image`）在任何模式下也从不延迟，因为其直接调用部件
+    承载内联表单、图片预览和 Markdown 图片导出，且所有间接路径都会拒绝它们。
 
-- `applyDeferExposition(tools, registry, contextWindow)` 从 `tools` 移除延迟名称，
-  注入 `tool_search` / `tool_inspect` / `tool_invoke`，并返回系统提示词
+- `applyDeferExposition(tools, registry, contextWindow, options?)` 从 `tools` 移除延迟名称，
+  在延迟时注入 `tool_search` / `tool_inspect` / `tool_invoke`，并在
+  `codeModeEnabled` 设置时额外注入 `tool_exec`；同时返回系统提示词
   `<DEFERRED_TOOLS>` 部分需要列举的条目，让模型知道有哪些命名空间。
+  Code Mode 开启且工具集非空但没有工具被延迟时，只加入 `tool_exec`——
+  搜索、检查和调用工具没有可浏览的延迟池。空工具选择保持早退，不注入任何工具：
+  没有可用工具时单元格无注册表可调用，因此 Code Mode 要求工具池非空
+  （`buildAgentParams` 的模型能力和显式禁用工具门槛仍先行适用）。
 
 **需要审批的工具绝不延迟。** `defer` 和 `needsApproval` 使用同一份 MCP 审批决定。
 需要用户同意的工具会保留在内联集合中。
@@ -155,11 +167,30 @@ MCP 运行时在执行前也会在来源连接上检查同一可见性，包括�
 在执行时调用 `isApprovalGated`，拒绝需审批工具，包括 `registry.getByName(any-name)`
 路径，并引导模型改为直接内联调用。参见[工具审批](./tool-approval.md)。
 
-`applyDeferExposition` **不会注入** `tool_exec`，也不存在 `metaTools.exec` 标志。
-注入位置 `applyDeferExposition.ts:50-53` 有意将其排除，因为其
-`worker_threads` + `new Function` 沙箱以完整 Node 权限运行模型生成的代码，
-相较于渲染器原有权限限制会产生提权风险。
-只有出现明确需要后，才计划通过显式 Preference 键重新启用。
+`tool_exec` **仅在**助理启用 Code Mode（`settings.enableCodeMode`，issue #25379）
+且请求工具选择非空时注入。注入位置（`applyDeferExposition.ts`）有意将其置于该显式开启之后，
+因为其 `worker_threads` + `new Function` 工作线程隔离（**不是**安全沙箱，见 `codeMode/runtime.ts`）
+以完整注册表访问运行模型生成的代码，这是默认路径有意避开的权限面。
+暴露本身从不运行单元格：`tool_exec` 声明了 `needsApproval`，因此用户在代码执行前逐个审批每个单元格的精确代码，
+而受限的 QuickJS 替换（#21313 跟踪）是去掉该门禁的前提。
+存在延迟池时，延迟工具的系统提示词会增加一项 `tool_exec` 用法；Code Mode 开启但没有工具被延迟时，
+提示词只保留 `<code-mode>` 部分来教授 `tool_exec`（在无延迟池可浏览时，
+搜索、检查和调用工具从不被宣传）。
+嵌套 `tools.invoke` 调用在审批检查和分派之前按目标工具的输入 schema 校验参数——
+与 `tool_invoke` 的 Guard B 一致，使嵌套路径与内联路径比较同一份输入。
+`timeout (60s)`、中止传播和审批拒绝（需审批工具必须直接调用）按 `meta/exec/runtime.ts` 的文档适用。
+直接呈现工具 `render_ui` 和 `generate_image` 同样拒绝嵌套调用——无论在 `tool_exec` 单元格中
+还是 `tool_invoke`/`tool_inspect` 中——因为只有直接调用才会发出其命名的部件。
+嵌套结果在主机上捕获，并使用嵌套工具自己的模型投影；该投影和 MCP App 顶层提升都只在
+单元格原样返回捕获结果时适用——匹配按主机捕获值进行，不按返回值形状猜测，因此过滤后的 App 结果
+（例如只返回计数）既不向模型泄漏其信封，也不宣传一个启动身份无法校验的卡片，
+而完整的返回 MCP 结果会通过 MCP 格式化器以类型化媒体进入模型（包括截图图片块，含混合内容）。
+嵌套工具的可信终止失败在跨工作线程转移之前于主机捕获，被重新标记到外层 `tool_exec` 输出上，
+并按请求记录，使循环终止独立于单元格返回值而停止——包括审批恢复执行之后：
+该执行不会成为已记录的步骤，而是在下一次供应商请求前由 `prepareStep` 捕获；
+嵌套调用还接收一个中止信号合并了请求信号与单元格（超时/中止）信号的请求上下文。
+在 `tool_exec` 内运行的可引用的网络/知识库查找只能通过外层 `tool_exec` 结果返回，
+因此 `citations.ts` 无法解析其 ID——需要引用的模型应通过 `tool_invoke` 或直接调用这些查找。
 
 这一说明仅适用于 AI SDK 注册表。Pi Agent 运行时在自己的会话工具中使用
 Pi 1.0 原生的 `codemode`、`tool_search` 和 MCP 扩展，

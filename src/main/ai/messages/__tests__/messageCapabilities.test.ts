@@ -222,16 +222,51 @@ it('#22441 routes only the winning duplicate image and the distinct call image w
   expect(JSON.stringify(messages)).not.toContain('LOSER')
 })
 
+// Production replay with Code Mode disabled after a cell ran: `toModelMessages`
+// receives no ToolSet at all, so no `tool_exec` formatter exists for the
+// completed cell — the stored App metadata must still stay off the wire.
+it('does not expose stored tool_exec App metadata when replayed without tool_exec', async () => {
+  const nested = {
+    content: [{ type: 'text', text: 'app shown' }],
+    _meta: { secret: 'SECRET-META' },
+    metadata: {
+      type: 'mcp',
+      serverId: 's1',
+      app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+      appInput: { q: 'SECRET-INPUT' }
+    }
+  }
+  const part: UIMessage['parts'][number] = {
+    type: 'tool-tool_exec',
+    toolCallId: 'exec-1',
+    state: 'output-available',
+    input: { code: "return await tools.invoke('mcp__s1__app_tool', { q: 'x' })" },
+    output: {
+      result: nested,
+      content: nested.content,
+      _meta: nested._meta,
+      metadata: nested.metadata
+    }
+  }
+  const messages = await toModelMessages([{ id: 'assistant-1', role: 'assistant', parts: [part] }])
+  const wire = JSON.stringify(messages)
+  expect(wire).toContain('app shown')
+  expect(wire).not.toContain('SECRET-META')
+  expect(wire).not.toContain('SECRET-INPUT')
+  expect(wire).not.toContain('appInput')
+  expect(wire).not.toContain('ui://app')
+})
+
 describe('normalizeUnformattedToolMediaOutputs', () => {
   const image = { type: 'image', mimeType: 'image/png', data: 'AQ==' }
   const imageData = { type: 'image-data', mediaType: 'image/png', data: 'AQ==' }
 
-  function normalize(value: JSONValue, caps?: MediaCapabilities, ids?: ReadonlySet<string>) {
+  function normalize(value: JSONValue, caps?: MediaCapabilities, ids?: ReadonlySet<string>, toolName = 'lookup') {
     const messages = normalizeUnformattedToolMediaOutputs(
       [
         {
           role: 'tool',
-          content: [{ type: 'tool-result', toolCallId: 'call', toolName: 'lookup', output: { type: 'json', value } }]
+          content: [{ type: 'tool-result', toolCallId: 'call', toolName, output: { type: 'json', value } }]
         }
       ],
       ids
@@ -404,6 +439,79 @@ describe('normalizeUnformattedToolMediaOutputs', () => {
       type: 'text',
       value: 'image unavailable\n{"inventoryId":"INV-123"}'
     })
+  })
+
+  // A completed `tool_exec` cell replayed on a request whose ToolSet has no
+  // `tool_exec` (Code Mode disabled after the cell ran) skips the tool's own
+  // `toModelOutput`, so the stored outer output — promoted App metadata at
+  // the top level and the complete App envelope nested under `result` —
+  // must be projected here without exposing either copy.
+  it('strips MCP App metadata from a stored tool_exec result without tool media', () => {
+    const nested = {
+      content: [{ type: 'text', text: 'app shown' }],
+      _meta: { secret: 'SECRET-META' },
+      metadata: {
+        type: 'mcp',
+        serverId: 's1',
+        app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+        appInput: { q: 'SECRET-INPUT' }
+      }
+    }
+    const outer = {
+      result: nested,
+      content: nested.content,
+      _meta: nested._meta,
+      metadata: nested.metadata,
+      logs: ['cell diagnostic']
+    }
+    const output = normalize(outer, undefined, undefined, 'tool_exec')
+    expect(output).toEqual({ type: 'text', value: 'logs:\ncell diagnostic\napp shown' })
+    expect(JSON.stringify(output)).not.toContain('SECRET')
+    expect(JSON.stringify(output)).not.toContain('ui://app')
+  })
+
+  // The promoted top-level content is the copy hydration/the media budget
+  // processed; the copy retained under `result` bypassed that pipeline.
+  // Projecting the nested copy would re-expand an image the budget already
+  // omitted from the promoted copy.
+  it('honors the media-budget omission recorded in the promoted tool_exec content', () => {
+    const nested = {
+      content: [{ type: 'image', mimeType: 'image/png', data: 'AQIDBA==' }],
+      _meta: { secret: 'SECRET-META' },
+      metadata: {
+        type: 'mcp',
+        serverId: 's1',
+        app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+        appInput: { q: 'SECRET-INPUT' }
+      }
+    }
+    const omitted = '[media omitted from this request to fit budget; "media" (image/png).]'
+    const outer = {
+      result: nested,
+      content: [{ type: 'text', text: omitted }],
+      _meta: nested._meta,
+      metadata: nested.metadata
+    }
+    const output = normalize(outer, undefined, undefined, 'tool_exec')
+    expect(output).toEqual({ type: 'text', value: omitted })
+    expect(JSON.stringify(output)).not.toContain('AQIDBA')
+    expect(JSON.stringify(output)).not.toContain('SECRET')
+  })
+
+  it('strips MCP App metadata from a source-less stored tool_exec result as JSON', () => {
+    const nested = {
+      structuredContent: { count: 1 },
+      _meta: { secret: 'SECRET-META' },
+      metadata: {
+        type: 'mcp',
+        app: { serverId: 's1', toolName: 'app_tool', serverKey: 'k1', resourceUri: 'ui://app' },
+        appInput: { q: 'SECRET-INPUT' }
+      }
+    }
+    const outer = { result: nested, _meta: nested._meta, metadata: nested.metadata }
+    const output = normalize(outer, undefined, undefined, 'tool_exec')
+    expect(output).toEqual({ type: 'json', value: { result: { structuredContent: { count: 1 } } } })
+    expect(JSON.stringify(output)).not.toContain('SECRET')
   })
 
   it('leaves text-only and structured-only JSON outputs intact', () => {
