@@ -24,15 +24,31 @@ function cli(name, ...args) {
 }
 let catalog = '-'
 const approvals = []
+const documents = {}
 function append(path, file) {
   const next = join(folder, file + '.json')
   const archive = join(folder, path, 'package.tgz')
   cli('release', 'append', catalog, next, archive, sha)
   catalog = next
+  const directory = path === 'git' ? 'plugins/vcs' : 'plugins/github'
+  const manifest = JSON.parse(readFileSync(join(directory, 'plugin.json'), 'utf8'))
+  const pluginId = manifest.name
+  const version = path && path !== 'git' ? path : manifest.version
+  const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
   if (path !== 'git' && mode !== '--static') {
-    const { name: pluginId, version } = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
-    const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
-    approvals.push({ pluginId, version: path || version, integrity, worker: true, live: mode === '--updates' })
+    approvals.push({ pluginId, version, integrity, worker: true, live: mode === '--updates' })
+  }
+  const name = '@cherrystudio/official-' + pluginId.slice('cherry.'.length)
+  const metadata = join(path, 'metadata.json')
+  writeFileSync(
+    join(folder, metadata),
+    JSON.stringify({ name, version, cherrySource: sha, repository: { directory }, dist: { integrity } })
+  )
+  documents['https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version] = metadata
+  for (const file of ['README.md', 'README.zh.md', 'src/assets/icon.svg', 'plugin.json']) {
+    const dest = join(pluginId, file)
+    cpSync(join(directory, file), join(folder, dest))
+    documents['https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + sha + '/' + directory + '/' + file] = dest
   }
 }
 function approve(name) {
@@ -73,3 +89,4 @@ if (mode === '--updates') {
     if (version !== firstUpdate) approve('approvals-' + version)
   }
 }
+writeFileSync(join(folder, 'documents.json'), JSON.stringify(documents))

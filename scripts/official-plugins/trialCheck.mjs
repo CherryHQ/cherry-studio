@@ -58,46 +58,81 @@ const gitState = (api) => packageState(api, 'cherry.git')
 const requestLog = join(resources, 'trial/requests.log')
 const requests = () => (existsSync(requestLog) ? readFileSync(requestLog, 'utf8').trim().split('\n') : [])
 
-async function checkArtwork(image, file) {
-  const bytes = readFileSync(join(root, 'build/com.cherryai.studio/assets', file))
+async function checkArtwork(image, file, build = 'build') {
+  const bytes = readFileSync(join(root, build, 'com.cherryai.studio/assets', file))
   await expect(image).toHaveAttribute('src', 'data:image/svg+xml;base64,' + bytes.toString('base64'))
   await image.evaluate((img) => img.decode())
+}
+
+async function discover(page, name, metadata = 'metadata.json') {
+  const before = requests()
+  await button(page.getByRole('navigation', { name: 'Resource types' }), 'Plugins').click()
+  const card = page.getByRole('article', { name, exact: true })
+  await expect(button(card, 'README')).toBeVisible()
+  await expect(button(card, 'Release history')).toBeVisible()
+  await expect(card.getByText('Official', { exact: true })).toBeVisible()
+  await expect(card.getByText(/^cherry\./)).toHaveCount(0)
+  await checkArtwork(card.getByRole('img', { name, exact: true }), 'icon.svg', name === 'Git' ? 'git' : 'build')
+  expect(requests().slice(before.length).sort()).toEqual(
+    [
+      'catalog.json',
+      'approvals.json',
+      metadata,
+      'git/metadata.json',
+      'cherry.github/plugin.json',
+      'cherry.git/plugin.json',
+      'cherry.github/README.md',
+      'cherry.git/README.md',
+      'cherry.github/src/assets/icon.svg',
+      'cherry.git/src/assets/icon.svg'
+    ].sort()
+  )
+  return card
 }
 
 async function installPackage({ api, open }, name, archive) {
   const pluginId = 'cherry.' + name.toLowerCase()
   const installed = () => packageState(api, pluginId)
   const prefix = name === 'Git' ? 'git-' : ''
-  const settings = await open(prefix + 'install', '/app/marketplace/plugins')
+  const settings = await open(prefix + 'install', '/app/marketplace')
   await settings.bringToFront()
-  const install = button(settings, 'Install Plugin')
-  if (!(await install.isVisible()) && (await button(settings, 'Back to Plugins').isVisible()))
-    await button(settings, 'Back to Plugins').click()
-  await expect(install).toBeVisible()
+  await expect(button(settings.getByRole('navigation', { name: 'Resource types' }), 'Plugins')).toBeVisible()
   expect(await installed()).toBeUndefined()
-  await snap(settings, prefix + 'before-install')
-  async function download() {
+  await snap(settings, prefix + 'discover')
+  const offer = await discover(settings, name)
+  if (name === 'Git')
+    await expect(button(settings.getByRole('article', { name: 'GitHub', exact: true }), 'Manage')).toBeVisible()
+  await snap(settings, prefix + 'official-catalog')
+  const beforeDetails = requests()
+  await button(offer, name).click()
+  const details = settings.getByRole('dialog', { name, exact: true })
+  await expect(details).toContainText('Share relevant information with the agent')
+  await expect(details.getByText('agent.context.provide', { exact: true })).toBeHidden()
+  await expect(details.getByText('Plugin SDK', { exact: true })).toBeHidden()
+  await expect(details).toHaveCSS('opacity', '1')
+  await snap(settings, prefix + 'official-details')
+  await button(details, 'Technical details').click()
+  await expect(details.getByText('agent.context.provide', { exact: true })).toBeVisible()
+  await expect(details.getByText('Plugin SDK', { exact: true })).toBeVisible()
+  expect(requests()).toEqual(beforeDetails)
+  expect(await installed()).toBeUndefined()
+  async function download(from) {
     const earlier = requests()
-    await install.click()
     const dialog = settings.getByRole('dialog')
-    await dialog.getByRole('tab', { name: 'Official' }).click()
-    await expect(dialog.getByText('cherry.github', { exact: true })).toHaveCount(name === 'GitHub' ? 1 : 0)
-    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json'])
-    await expect(dialog.getByText('cherry.git', { exact: true })).toBeVisible()
-    if (!earlier.length) await snap(settings, prefix + 'official-catalog')
-    const offer = dialog.getByRole('listitem').filter({ has: dialog.page().getByText(pluginId, { exact: true }) })
-    await offer.getByRole('button', { name: 'Download', exact: true }).click()
+    await button(from, 'Download').click()
+    await expect(dialog.getByText(pluginId, { exact: true })).toBeVisible()
     await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
-    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json', archive])
+    expect(requests()).toEqual([...earlier, archive])
     expect(await installed()).toBeUndefined()
     return dialog
   }
-  const preview = await download()
+  const preview = await download(details)
+  await expect(preview).toHaveCSS('opacity', '1')
   await snap(settings, prefix + 'official-permissions')
   await preview.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(preview).toHaveCount(0)
   expect(await installed()).toBeUndefined()
-  const confirmation = await download()
+  const confirmation = await download(offer)
   await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
   const toggle = settings.getByRole('switch', { name, exact: true })
   await expect(toggle).toBeVisible()
@@ -186,6 +221,8 @@ async function launch(run) {
                 .first()
                 .isVisible()) ||
                 (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
+                (url === '/app/marketplace' &&
+                  (await p.getByRole('navigation', { name: 'Resource types' }).isVisible())) ||
                 (url === '/app/marketplace/plugins' &&
                   ((await button(p, 'Back to Plugins').isVisible()) ||
                     (await button(p, 'Install Plugin').isVisible()))) ||
@@ -1051,7 +1088,7 @@ async function verifyUpdates(model) {
     const selected = () => guest(p, `document.querySelector('${line}').getAttribute('aria-pressed')`)
     await expect.poll(selected).toBe('true')
     await snap(p, 'unsaved-review')
-    const settings = await open('updates', '/app/marketplace/plugins')
+    const settings = await open('updates', '/app/marketplace')
     const current = () => api('plugin.get', { pluginId })
     async function update(sequence, version, reason, source = settings) {
       const dir = join(resources, 'trial')
@@ -1062,19 +1099,21 @@ async function verifyUpdates(model) {
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
-      if (source === settings) {
-        await button(settings, 'Install Plugin').click()
-        await dialog.getByRole('tab', { name: 'Official' }).click()
-      } else await button(source, 'Check for updates').click()
-      const offer = dialog.getByRole('listitem')
-      await expect(offer).toHaveCount(1)
-      await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+      let offer
+      if (source === settings) offer = await discover(settings, 'GitHub', version + '/metadata.json')
+      else {
+        await button(source, 'Check for updates').click()
+        offer = dialog.getByRole('listitem')
+        await expect(offer).toHaveCount(1)
+        expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+        await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+      }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
-      expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
       await snap(source, 'offer-' + version)
+      const listed = requests()
       await button(offer, 'Download').click()
       await expect(dialog.getByText(reason)).toBeVisible()
-      expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json', version + '/package.tgz'])
+      expect(requests()).toEqual([...listed, version + '/package.tgz'])
       await snap(source, 'review-' + version)
       await button(dialog, 'Update').click()
       await expect(dialog).toHaveCount(0)

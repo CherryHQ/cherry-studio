@@ -12,6 +12,7 @@ sources:
   - src/main/features/plugins/package/official/OfficialActivation.ts
   - src/main/features/plugins/package/official/OfficialInstaller.ts
   - src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx
+  - src/renderer/pages/marketplace/MarketplacePlugins.tsx
   - scripts/official-plugins/trialCatalog.mjs
   - scripts/official-plugins/trialCheck.mjs
 ---
@@ -44,7 +45,12 @@ my-plugin/
   README.zh.md
   CHANGELOG.md
   CHANGELOG.zh.md
+  src/assets/icon.svg
 ```
+
+市场从对应源码提交的 `plugin.json` 读取展示名称、描述、作者、许可证、关键词和相关链接。可在 `extensions.com.cherryai.studio` 下声明 `engines` 和 `hostAccess`，让读者在下载前了解版本要求和请求的权限。只读预览不会加载入口、授予权限或认定插件为官方插件。
+
+如需展示插件图标，可在 `src/assets/icon.svg` 保存一份不超过 32 KiB 的 SVG，并在构建时将它复制到包内的 `com.cherryai.studio/assets/icon.svg`。浏览官方插件时，宿主从该版本对应的源码提交读取图标。图标缺失或无法显示时，卡片使用通用图标。
 
 每份 README 以纯文本 `# 标题` 开头（最多 80 个字符），空一行后写简介（最多 280 个字符）。在下方说明前置条件和第一个使用场景。两个语言版本互相链接。每份 README 不超过 32 KiB，每份更新记录不超过 256 KiB。
 
@@ -101,9 +107,9 @@ bash scripts/official-plugins/trial.sh --verify
 
 ## 验证更新
 
-打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
+打开**发现 → 插件**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证签名目录并列出兼容版本。每张官方插件卡片都有**官方**标签。可按名称、ID 或简介搜索，点击**使用说明**或**版本历史**在线查看对应版本的资料。点击卡片预览清单。点击**下载**后才获取并校验插件包。核对插件 ID 和权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
 
-要更新已安装的插件，请在插件设置中点击**检查更新**，或重新打开**官方目录**。即使插件已停用，宿主也会提供兼容的最新版本。核对当前版本、目标版本和包大小后再点击**下载**。查看新增、移除和已关闭的权限及预计生效时间。如有新增权限，需先明确同意再点击**更新**。更新会保留用户关闭的权限。若其他窗口更改了安装状态或权限，请重新预览。
+要更新已安装的插件，请在插件设置中点击**检查更新**，或重新打开**发现 → 插件**。即使插件已停用，宿主也会提供兼容的最新版本。核对当前版本、目标版本和包大小后再点击**下载**。查看新增、移除和已关闭的权限及预计生效时间。如有新增权限，需先明确同意再点击**更新**。更新会保留用户关闭的权限。若其他窗口更改了安装状态或权限，请重新预览。
 
 显示**更新待生效**时，当前版本只要仍符合使用条件就会继续运行。保存编辑、关闭插件页面，完成或取消进行中的任务后，点击**重试**。只有新旧两个包均获批准且宿主能跟踪全部运行中任务时，才能在线切换。其他情况需重启 Cherry Studio。停用后重新启用已运行的插件也要经过同样的检查。更新已停用的插件后，插件仍保持停用，直到用户主动启用。
 
