@@ -4,7 +4,9 @@ import { type ElectronApplication, type Page } from '@playwright/test'
 
 import enUs from '../../../src/renderer/i18n/locales/en-us.json'
 import { BUILTIN_AGENT_ROLE } from '../../../src/shared/ai/builtinAgent'
+import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
+import { startMockChatServer } from '../../helpers/http/mockChatServer'
 import { selectSidebarApp } from '../regression/navigation'
 import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { stickyWindow } from './utils/stickySmoke'
@@ -44,7 +46,8 @@ async function initializePreferences(page: Page) {
     await window.api.preference.setMultiple({
       'app.privacy.policy_version': policyVersion,
       'app.onboarding.provider_setup.status': 'skipped',
-      'app.language': 'en-US'
+      'app.language': 'en-US',
+      'topic.naming.enabled': false
     })
   }, LATEST_PRIVACY_POLICY_VERSION)
   await page.reload()
@@ -75,6 +78,29 @@ async function listSessions(page: Page): Promise<ListedSession[]> {
   })
 }
 
+/** Gives the Agent a local mock model, so that a conversation can have content. */
+async function useMockModel(page: Page, agentId: string, baseUrl: string, modelId: string) {
+  await page.evaluate(
+    async ({ agentId, baseUrl, modelId, uniqueModelId }) => {
+      const send = async (method: 'POST' | 'PATCH', path: string, body: unknown) => {
+        const response = await window.api.dataApi.request({ id: crypto.randomUUID(), method, path, body })
+        if (response.error) throw new Error(response.error.message)
+      }
+      await send('POST', '/providers', {
+        providerId: 'mock',
+        name: 'Mock',
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: { 'openai-chat-completions': { baseUrl } },
+        apiKeys: [{ id: 'mock-key', key: 'mock-key', isEnabled: true }]
+      })
+      await send('PATCH', '/providers/mock', { isEnabled: true })
+      await send('POST', '/models', [{ providerId: 'mock', modelId, endpointTypes: ['openai-chat-completions'] }])
+      await send('PATCH', `/agents/${agentId}`, { model: uniqueModelId })
+    },
+    { agentId, baseUrl, modelId, uniqueModelId: createUniqueModelId('mock', modelId) }
+  )
+}
+
 const test = base.extend<{ profileDir: string }>({
   profileDir: async ({}, provide, testInfo) => {
     const profile = testInfo.outputPath('profile')
@@ -91,6 +117,7 @@ test.setTimeout(240_000)
 test('keeps Cherry Assistant as the sole built-in Agent across restart and handles delete, empty state, and add-back', async ({
   profileDir
 }) => {
+  const server = await startMockChatServer()
   let app = await launchProfile(profileDir)
   try {
     let page = await openMainWindow(app)
@@ -158,9 +185,19 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
       .filter({ visible: true })
     const visibleComposer = uiLocator(page, 'chat.composer').filter({ visible: true })
     await selectSidebarApp(page, 'Work')
-    await expect(activeTab).toHaveText('Cherry Assistant')
+    await expect(activeTab).toHaveText(restoredBuiltins[0].name)
     await expect(visibleComposer).toBeVisible()
     await expect(visibleEmptyText).toHaveCount(0)
+
+    const question = 'Which session is kept?'
+    const answer = 'This one is kept.'
+    await useMockModel(page, assistantId, server.baseUrl, server.modelId)
+    await visibleComposer.locator('[contenteditable="true"]').first().fill(question)
+    await page.getByRole('button', { name: enUs['chat.input.send'], exact: true }).filter({ visible: true }).click()
+    const request = await server.nextRequest(30_000)
+    expect(JSON.stringify(request.body.messages)).toContain(question)
+    request.complete(answer)
+    await expect(uiLocator(page, 'chat.message').filter({ hasText: answer, visible: true })).toBeVisible()
 
     // AC18: Keeping a session when deleting its Agent leaves the session readable without showing the empty state.
     await page.evaluate(async (agentId) => {
@@ -182,6 +219,16 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     page = await openMainWindow(app)
     await expect(uiLocator(page, 'app.shell').first()).toBeVisible({ timeout: 90_000 })
     expect(await listAgents(page)).toHaveLength(0)
+
+    // AC18: A new renderer has only the stored conversation to show.
+    await page.evaluate(
+      (sessionId) =>
+        window.api.ipcApi.request('navigation.open_route_in_main', { path: `/app/agents?sessionId=${sessionId}` }),
+      orphanSession!.id
+    )
+    const visibleMessage = uiLocator(page, 'chat.message').filter({ visible: true })
+    await expect(visibleMessage.filter({ hasText: question })).toBeVisible()
+    await expect(visibleMessage.filter({ hasText: answer })).toBeVisible()
 
     // AC6: Feedback entry prompts to add Cherry Assistant back; dismissing changes nothing, confirming continues.
     await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/about' }))
@@ -208,7 +255,14 @@ test('keeps Cherry Assistant as the sole built-in Agent across restart and handl
     const recreated = (await listAgents(page))[0]
     expect(recreated.configuration?.builtin_role).toBe(BUILTIN_AGENT_ROLE.ASSISTANT)
     expect(recreated.configuration?.avatar).toBe('cherry-ip:cloud')
+
+    // The confirmed action continues: its new session belongs to the recreated Assistant and is open in Work.
+    await expect.poll(async () => (await listSessions(page)).filter((s) => s.agentId === recreated.id).length).toBe(1)
+    await expect(page.locator('[data-tab-id][data-active="true"]')).toHaveText(recreated.name)
+    await expect(uiLocator(page, 'chat.composer').filter({ visible: true })).toBeVisible()
+    await expect(visibleMessage).toHaveCount(0)
   } finally {
     await closeElectronApp(app)
+    await server.close()
   }
 })
