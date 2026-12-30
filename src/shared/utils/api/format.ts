@@ -1,6 +1,7 @@
 import { trim } from 'es-toolkit/compat'
 
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+// Types only: redaction puts this module on every window's first-screen graph, which must not load zod.
+import type { EndpointType } from '@shared/data/types/model'
 
 /**
  * Matches an API version at the end of a URL (with optional trailing slash).
@@ -261,12 +262,12 @@ const SUPPORTED_ROUTED_ENDPOINTS = [
 ] as const
 
 const ENDPOINT_TYPE_ROUTED_SUFFIXES: Partial<Record<EndpointType, readonly string[]>> = {
-  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: ['chat/completions'],
-  [ENDPOINT_TYPE.OPENAI_RESPONSES]: ['responses'],
-  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: ['messages'],
-  [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: ['images/generations', 'images/edits'],
-  [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: ['images/edits'],
-  [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]: ['embeddings']
+  'openai-chat-completions': ['chat/completions'],
+  'openai-responses': ['responses'],
+  'anthropic-messages': ['messages'],
+  'openai-image-generation': ['images/generations', 'images/edits'],
+  'openai-image-edit': ['images/edits'],
+  'openai-embeddings': ['embeddings']
 }
 
 const GOOGLE_MODEL_OPERATION_PATTERN = /\/models\/[^/]+:(streamGenerateContent|generateContent)$/
@@ -295,7 +296,7 @@ export function routeToEndpoint(apiHost: string, endpointType?: EndpointType): {
   const originPrefix = host.slice(0, pathStart)
   const pathname = host.slice(pathStart)
 
-  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+  if (endpointType === 'google-generate-content') {
     const googleMatch = GOOGLE_MODEL_OPERATION_PATTERN.exec(pathname)
     if (!googleMatch) {
       return { baseURL: host, endpoint: '' }
