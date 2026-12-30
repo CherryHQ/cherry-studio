@@ -7,6 +7,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import type { AgentRuntimeToolApprovalRequest } from '../runtime/types'
+import type { RedactionToolName } from './assistantToolNames'
 import { liveExternalToolAccess, sessionToolAccess, unavailableMcpTool, watchMcpRevocation } from './mcpAccess'
 import {
   isAllowedInReadonlyEventTurn,
@@ -99,18 +100,31 @@ export async function waitForMcpApproval(
   }
 }
 
-// Only the holder of a local browser lease reaches this entry. Native protocol choices do not authorize MCP.
-export async function approveLocalAutomation(
+type LocalApproval<Tool extends string> = [
   sessionId: string,
-  tool: 'js' | 'reset',
+  tool: Tool,
   input: Record<string, unknown>,
   signal: AbortSignal,
   mode: Mode,
   interaction: () => ToolGuardInteractionState,
   disabled: () => readonly string[] | undefined,
   emit: (request: AgentRuntimeToolApprovalRequest) => void
+]
+
+export function approveLocalAutomation(...args: LocalApproval<'js' | 'reset'>) {
+  return approveLocalTool('automation', ...args)
+}
+
+export function approveLocalRedaction(...args: LocalApproval<RedactionToolName>) {
+  return approveLocalTool('app', ...args)
+}
+
+// Native protocol choices do not authorize tools on Cherry's local MCP leases.
+async function approveLocalTool(
+  server: 'app' | 'automation',
+  ...[sessionId, tool, input, signal, mode, interaction, disabled, emit]: LocalApproval<string>
 ) {
-  const toolName = 'mcp__automation__' + tool
+  const toolName = buildRawMcpToolName(server, tool)
   const review = () => {
     const state = interaction()
     const allowed =
@@ -118,7 +132,7 @@ export async function approveLocalAutomation(
       !state.readonlyEventTurn &&
       !isAgentMcpToolDisabled(toolName, disabled() ?? [])
     return authorizeTool(
-      allowed ? (sessionToolAccess('automation', tool) ?? unavailableMcpTool) : unavailableMcpTool,
+      allowed ? (sessionToolAccess(server, tool, input) ?? unavailableMcpTool) : unavailableMcpTool,
       mode(),
       state
     )
@@ -128,7 +142,13 @@ export async function approveLocalAutomation(
   if (initial.kind === 'allow') return
   const answer = await waitForMcpApproval(
     sessionId,
-    { toolCallId: randomUUID(), toolName, input, presentation: 'message' },
+    {
+      toolCallId: randomUUID(),
+      toolName,
+      input,
+      presentation: 'message',
+      providerMetadata: { cherry: { transport: 'local-mcp-approval' } }
+    },
     signal,
     mode,
     review,

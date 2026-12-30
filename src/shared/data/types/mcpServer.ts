@@ -96,7 +96,11 @@ export const McpComponentAccessSchema = z.object({
     z.string(),
     z.object({
       enabled: z.boolean(),
-      toolSettings: McpToolSettingsSchema
+      // A mandatory approval is a built-in policy, never a stored or editable setting.
+      toolSettings: z.record(
+        McpToolSettingsSchema.keyType,
+        McpToolSettingsSchema.valueType.extend({ alwaysAsk: z.boolean().optional() })
+      )
     })
   )
 })

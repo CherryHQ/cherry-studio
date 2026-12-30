@@ -116,7 +116,8 @@ import {
   acquireLocalAgentCapabilityLeases,
   type LocalAgentCapabilityLeases
 } from '../../mcp/localAgentCapabilityBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentMcpLease, getLocalAgentMcpBridge } from '../../mcp/localAgentMcpLease'
 import type { AttachedLocalSkillDescriptor } from '../../mcp/servers/localAgentSkillsServer'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import {
@@ -675,6 +676,7 @@ export class AcpConnection extends LocalConnection {
   private skillOverlayLease?: { dispose(): Promise<void> }
   private authorizedGatewayModel?: string
   private browserLease?: LocalAgentBrowserLease
+  private redactionLease?: LocalAgentMcpLease
   private capabilityLeases?: LocalAgentCapabilityLeases
   private readonly injectedMcpServerAliases = new Map<string, string>()
   private pendingFallbackSystemPrompt?: PlannedFallbackSystemPrompt
@@ -901,6 +903,19 @@ export class AcpConnection extends LocalConnection {
     const base = await super.reconcile(target)
     if (base !== 'current') return base
     const preset = acpPreset(this.config.presetId)
+    // ACP can only attach a missing session endpoint at launch. Existing leases recheck tools per request.
+    if (
+      !this.redactionLease &&
+      !this.active &&
+      !this.session?.acp.awaitingNativeTurn &&
+      preset?.sessionMcp !== 'unsupported' &&
+      getLocalAgentMcpBridge(this.agentId, this.headless)?.canIssueRedactionLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId
+      })
+    ) {
+      return 'rebuild'
+    }
     const modelSwitch = this.gatewayLease?.modelSwitch
     while (!this.closed) {
       const signature = preset?.chatConfigSignature?.(this.config, !!modelSwitch, this.target.sessionModelOverride)
@@ -1086,6 +1101,18 @@ export class AcpConnection extends LocalConnection {
         signal: this.abort.signal,
         permissionMode: () => this.hostPermissionMode
       })
+    const acquireRedaction = () =>
+      acquireLocalAgentMcpLease(
+        {
+          sessionId: this.sessionId,
+          agentId: this.agentId,
+          headless: this.headless,
+          signal: this.abort.signal,
+          turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
+          permissionMode: () => this.hostPermissionMode
+        },
+        (bridge, input) => bridge.issueRedactionLease(input)
+      )
     const acquireCapability = () =>
       preset?.sessionMcp !== 'unsupported'
         ? acquireLocalAgentCapabilityLeases({
@@ -1116,8 +1143,10 @@ export class AcpConnection extends LocalConnection {
     if (canShare) {
       this.browserLease = await acquireBrowser()
       this.capabilityLeases = await acquireCapability()
+      if (preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
     }
-    const hasInjectedMcp = Boolean(this.browserLease) || Boolean(this.capabilityLeases?.leases.length)
+    const hasInjectedMcp =
+      Boolean(this.browserLease) || Boolean(this.redactionLease) || Boolean(this.capabilityLeases?.leases.length)
     const shared = canShare && !resumeNeedsFreshProcess && (!hasInjectedMcp || sharing !== 'without-mcp')
     // Overlap MCP bridge lease acquisition with child process spawn and ACP initialize.
     const pendingBrowserLease =
@@ -1338,6 +1367,7 @@ export class AcpConnection extends LocalConnection {
     this.localSessionInfo.images = this.promptCapabilities.image === true
     this.localSessionInfo.audio = this.promptCapabilities.audio === true
     const tBrowserReady = performance.now()
+    if (!canShare && preset?.sessionMcp !== 'unsupported') this.redactionLease = await acquireRedaction()
     const mcpServers = this.buildInjectedMcpServers(
       response.agentCapabilities?.mcpCapabilities?.http === true,
       shared && sharing === 'unique-session-mcp'
@@ -2057,6 +2087,9 @@ export class AcpConnection extends LocalConnection {
         url: this.browserLease.url,
         token: this.browserLease.token
       })
+    }
+    if (this.redactionLease) {
+      entries.push({ baseName: 'cherry_redaction', url: this.redactionLease.url, token: this.redactionLease.token })
     }
     for (const lease of this.capabilityLeases?.leases ?? []) {
       entries.push({ baseName: lease.name, url: lease.url, token: lease.token })
@@ -3717,6 +3750,8 @@ export class AcpConnection extends LocalConnection {
     this.clearSubagentState()
     void this.browserLease?.dispose().catch(() => {})
     this.browserLease = undefined
+    void this.redactionLease?.dispose().catch(() => {})
+    this.redactionLease = undefined
     void this.capabilityLeases?.dispose().catch(() => {})
     this.capabilityLeases = undefined
     void this.gatewayLease?.dispose()

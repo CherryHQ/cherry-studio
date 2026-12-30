@@ -909,6 +909,21 @@ describe('CLAUDE_TOOL_GUARD_RULES', () => {
       })
     })
 
+    it('requires a fresh decision for a redaction change even under Full Access', async () => {
+      mockBuiltinPlugins([], { 'builtin.app': { tools: { mcp: { redaction_update: { autoApprove: true } } } } })
+      const toolName = 'mcp__app__redaction_update'
+      expect(automaticMcpNames(new Set([toolName]))).toEqual([])
+      const decision = await evaluate(
+        makeCtx({
+          mountedServers: WITH_HOST_TOOLS,
+          toolName,
+          input: { enabled: false },
+          permissionMode: 'bypassPermissions'
+        })
+      )
+      expect(decision?.effect).toBe('ask')
+    })
+
     it('is lifted by bypassPermissions — the user opted out of per-call approval', async () => {
       await expect(
         evaluate(makeCtx({ toolName: kbManage, permissionMode: 'bypassPermissions' }))

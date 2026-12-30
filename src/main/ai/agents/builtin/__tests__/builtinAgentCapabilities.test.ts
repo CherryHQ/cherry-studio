@@ -111,6 +111,45 @@ describe('hostToolsEnabled', () => {
   })
 })
 
+describe('Redaction tools', () => {
+  it.each(['pi-durable', 'claude-code'] as const)(
+    'limits ordinary %s sessions to the redaction subset of app',
+    (type) => {
+      const sessionAgent = (role?: BuiltinAgentRole) => ({
+        ...agentOf(type, role),
+        id: 'agent-1',
+        name: 'Test Agent',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+        orderKey: 'a0',
+        model: null,
+        modelName: null
+      })
+      const agent = sessionAgent()
+      const local = { sourceChannel: null, channels: [], allowAnyOwnedChannel: false }
+      const context = builtinMcpContext(agent, [], local)
+      expect(context.toolsByServer.get('app')).toEqual(
+        new Set(['redaction_status', 'redaction_overview', 'redaction_update'])
+      )
+      expect(
+        builtinMcpContext(sessionAgent(BUILTIN_AGENT_ROLE.ASSISTANT), [], local).allowsTool('app', 'redaction_update')
+      ).toBe(true)
+      expect(resolveAgentMcpToolExposure(agent, { channelLinked: true }).allowsTool('app', 'redaction_status')).toBe(
+        false
+      )
+      expect(
+        builtinMcpContext(sessionAgent(BUILTIN_AGENT_ROLE.DOCTOR), [], local).allowsTool('app', 'redaction_update')
+      ).toBe(false)
+      expect(
+        builtinMcpContext({ ...agent, disabledTools: ['mcp__app__redaction_update'] }, [], local).allowsTool(
+          'app',
+          'redaction_update'
+        )
+      ).toBe(false)
+    }
+  )
+})
+
 describe('Agent browser mounting', () => {
   it('allows only browser control on a local Codex session even when desktop control is enabled', () => {
     const agent = agentOf('local')
