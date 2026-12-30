@@ -3,6 +3,36 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('shares MCP core data types without exposing server factories or transports in the protocol', () => {
+    const { diagnostics } = lintSources({
+      'packages/protocol/src/domain/mcp.ts': [
+        "import type { ToolSchema } from '@modelcontextprotocol/core'",
+        "import type { Skill } from '@modelcontextprotocol/core/ext/skills'",
+        "import { PromptSchema } from '@modelcontextprotocol/core'",
+        "import type { Client } from '@modelcontextprotocol/client'",
+        "import type { Server } from '@main/services/private'",
+        "import type { Transport } from '@modelcontextprotocol/server/stdio'",
+        "import type { McpServerFactory } from '@modelcontextprotocol/server'",
+        "import type * as Events from '@modelcontextprotocol/server/ext/events'"
+      ].join('\n'),
+      'packages/protocol/src/domain/other.ts': "import type { ToolSchema } from '@modelcontextprotocol/core'"
+    })
+    expect(
+      diagnostics
+        .filter((d) => d.code === 'eslint(no-restricted-imports)')
+        .map((d) => [d.filename, d.labels[0].span.line])
+        .sort()
+    ).toEqual([
+      ['packages/protocol/src/domain/mcp.ts', 3],
+      ['packages/protocol/src/domain/mcp.ts', 4],
+      ['packages/protocol/src/domain/mcp.ts', 5],
+      ['packages/protocol/src/domain/mcp.ts', 6],
+      ['packages/protocol/src/domain/mcp.ts', 7],
+      ['packages/protocol/src/domain/mcp.ts', 8],
+      ['packages/protocol/src/domain/other.ts', 1]
+    ])
+  })
+
   it('allows the Vite adapter only in build configuration and keeps sibling implementations private', () => {
     const adapter = "import '@cherrystudio/plugin-cli/vite'"
     const { diagnostics } = lintSources({
