@@ -2,10 +2,10 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
-import { createMcpHandler, type McpHttpHandler } from '@modelcontextprotocol/server'
+import { createMcpHandler, type McpHttpHandler, type McpServer, type Server } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
-import { type AutomationReplController, createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { createAutomationReplController } from '@main/ai/mcp/servers/automationRepl'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -21,6 +21,20 @@ export interface LocalAgentBrowserLeaseInput {
   isReadOnly?: () => boolean
 }
 
+export interface LocalAgentMcpServerLeaseInput {
+  name: string
+  createServer: () => McpServer | Server
+  onDispose?: () => Promise<void> | void
+}
+
+export interface LocalAgentMcpServerLease {
+  readonly name: string
+  readonly url: string
+  readonly token: string
+  readonly headers: Readonly<Record<string, string>>
+  dispose(): Promise<void>
+}
+
 export interface LocalAgentBrowserLease {
   readonly url: string
   readonly token: string
@@ -29,9 +43,9 @@ export interface LocalAgentBrowserLease {
 }
 
 interface ActiveLease {
-  readonly controller: AutomationReplController
   readonly handler: McpHttpHandler
   readonly tokenHash: Buffer
+  readonly onDispose?: () => Promise<void> | void
   disposed: boolean
   closing?: Promise<void>
 }
@@ -104,29 +118,21 @@ export class LocalAgentMcpBridgeService extends BaseService {
     this.accepting = true
   }
 
-  async issueBrowserLease(input: LocalAgentBrowserLeaseInput): Promise<LocalAgentBrowserLease> {
+  async issueServerLease(input: LocalAgentMcpServerLeaseInput): Promise<LocalAgentMcpServerLease> {
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
-    if (!input.agentId) throw new Error('Browser lease requires an agentId')
-
     const port = await this.ensureServer()
     if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
 
     const leaseId = randomUUID()
     const token = randomBytes(32).toString('hex')
-    const controller = createAutomationReplController(input.sessionId, input.agentId, {
-      browserOnly: true,
-      permissionMode: input.permissionMode,
-      isBrowserAllowed: input.isBrowserAllowed,
-      isReadOnly: input.isReadOnly
-    })
-    const handler = createMcpHandler(() => controller.createServer(), {
+    const handler = createMcpHandler(() => input.createServer(), {
       legacy: 'stateless',
       maxRequestBodySize: MAX_REQUEST_BODY_BYTES
     })
     const entry: ActiveLease = {
-      controller,
       handler,
       tokenHash: hashToken(token),
+      onDispose: input.onDispose,
       disposed: false
     }
     this.leases.set(leaseId, entry)
@@ -135,7 +141,9 @@ export class LocalAgentMcpBridgeService extends BaseService {
       if (entry.closing) return entry.closing
       entry.disposed = true
       this.leases.delete(leaseId)
-      const task = Promise.allSettled([handler.close(), controller.dispose()]).then(() => undefined)
+      const task = Promise.allSettled([handler.close(), Promise.resolve().then(() => entry.onDispose?.())]).then(
+        () => undefined
+      )
       entry.closing = task
       this.closingLeases.add(task)
       void task.finally(() => this.closingLeases.delete(task))
@@ -143,10 +151,39 @@ export class LocalAgentMcpBridgeService extends BaseService {
     }
 
     return {
+      name: input.name,
       url: `http://127.0.0.1:${port}${MCP_ROUTE_PREFIX}${leaseId}`,
       token,
       headers: { Authorization: `Bearer ${token}` },
       dispose
+    }
+  }
+
+  async issueBrowserLease(input: LocalAgentBrowserLeaseInput): Promise<LocalAgentBrowserLease> {
+    if (!this.accepting) throw new Error('LocalAgentMcpBridgeService is stopped')
+    if (!input.agentId) throw new Error('Browser lease requires an agentId')
+
+    const controller = createAutomationReplController(input.sessionId, input.agentId, {
+      browserOnly: true,
+      permissionMode: input.permissionMode,
+      isBrowserAllowed: input.isBrowserAllowed,
+      isReadOnly: input.isReadOnly
+    })
+    try {
+      const lease = await this.issueServerLease({
+        name: 'automation',
+        createServer: () => controller.createServer(),
+        onDispose: () => controller.dispose()
+      })
+      return {
+        url: lease.url,
+        token: lease.token,
+        headers: lease.headers,
+        dispose: lease.dispose
+      }
+    } catch (error) {
+      await controller.dispose().catch(() => undefined)
+      throw error
     }
   }
 
@@ -298,9 +335,10 @@ export class LocalAgentMcpBridgeService extends BaseService {
     for (const [leaseId, entry] of this.leases) {
       this.leases.delete(leaseId)
       entry.disposed = true
-      const task = (entry.closing ??= Promise.allSettled([entry.handler.close(), entry.controller.dispose()]).then(
-        () => undefined
-      ))
+      const task = (entry.closing ??= Promise.allSettled([
+        entry.handler.close(),
+        Promise.resolve().then(() => entry.onDispose?.())
+      ]).then(() => undefined))
       disposals.push(task)
     }
     await Promise.allSettled(disposals)

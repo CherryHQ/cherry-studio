@@ -5,6 +5,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import type { RuntimeCommandInvocation } from '@cherrystudio/agent-runtime'
 import type {
   ClaudeObservation,
@@ -23,13 +24,17 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { executeCommand } from '@main/utils/processRunner'
+import type * as ProcessRunnerModule from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../../mcp/localAgentBrowserBridge'
 import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentCapabilityLeases } from '../../../mcp/localAgentCapabilityBridge'
+import type * as CapabilityBridgeModule from '../../../mcp/localAgentCapabilityBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
-import type { AgentRuntimeEvent } from '../../types'
+import type { AgentRuntimeEvent, LocalRuntimeConnectInput } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
 import type * as ClaudeLaunchModule from '../localClaudeLaunch'
 import { resolveClaudeLaunch } from '../localClaudeLaunch'
@@ -47,6 +52,16 @@ vi.mock('../localClaudeLaunch', async (load) => ({
 vi.mock('../../../mcp/localAgentBrowserBridge', async (load) => ({
   ...(await load<typeof BrowserBridgeModule>()),
   acquireLocalAgentBrowserLease: vi.fn()
+}))
+
+vi.mock('../../../mcp/localAgentCapabilityBridge', async (load) => ({
+  ...(await load<typeof CapabilityBridgeModule>()),
+  acquireLocalAgentCapabilityLeases: vi.fn(async () => ({ leases: [], dispose: async () => {} }))
+}))
+
+vi.mock('@main/utils/processRunner', async (load) => ({
+  ...(await load<typeof ProcessRunnerModule>()),
+  executeCommand: vi.fn()
 }))
 
 const db = setupTestDatabase()
@@ -89,15 +104,29 @@ function linkTaskRunSession(sessionId: string, agentId: string): void {
 async function startLocalClaude(
   nativeModel = 'cherryin:anthropic/claude-haiku-4.5',
   headless = false,
-  options?: { sessionType?: 'conversation' | 'background'; linkedToTaskRun?: boolean; gatewayBound?: boolean }
+  options?: {
+    sessionType?: 'conversation' | 'background'
+    linkedToTaskRun?: boolean
+    gatewayBound?: boolean
+    systemWorkspace?: boolean
+    systemPrompt?: LocalRuntimeConnectInput['systemPrompt']
+  }
 ) {
   const workspaceId = randomUUID()
   const sessionId = randomUUID()
   const agentId = randomUUID()
-  const cwd = `/tmp/local-claude-test-${workspaceId}`
+  const cwd = options?.systemWorkspace
+    ? application.getPath('feature.agents.system_workspaces', workspaceId)
+    : `/tmp/local-claude-test-${workspaceId}`
   db.db
     .insert(agentWorkspaceTable)
-    .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
+    .values({
+      id: workspaceId,
+      name: 'Work',
+      type: options?.systemWorkspace ? 'system' : 'user',
+      path: cwd,
+      orderKey: 'a0'
+    })
     .run()
   db.db
     .insert(agentSessionTable)
@@ -216,7 +245,14 @@ async function startLocalClaude(
   const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
-    { sessionId, agentId, modelId: 'runtime:agent', headless, localTarget: launch.target },
+    {
+      sessionId,
+      agentId,
+      modelId: 'runtime:agent',
+      headless,
+      systemPrompt: options?.systemPrompt,
+      localTarget: launch.target
+    },
     launch.config
   )
   const events: AgentRuntimeEvent[] = []
@@ -249,6 +285,24 @@ async function startLocalClaude(
 }
 
 describe('LocalClaudeConnection', () => {
+  it('keeps the shared Cherry skill mirror out of no-project sessions while retaining native user skills', async () => {
+    const managed = await startLocalClaude(undefined, false, { systemWorkspace: true })
+    const project = await startLocalClaude()
+    const headless = await startLocalClaude(undefined, true, { systemWorkspace: true })
+
+    expect(managed.createdConfig?.settingSources).toEqual(['user'])
+    expect(project.createdConfig?.settingSources).toEqual(['user', 'project', 'local'])
+    expect(headless.createdConfig?.settingSources).toEqual([])
+  })
+
+  it('keeps replacement instructions editable when Claude resumes the conversation', async () => {
+    const { createdConfig } = await startLocalClaude(undefined, false, {
+      systemPrompt: { mode: 'override', text: 'Reply as Cedar.' }
+    })
+
+    expect(createdConfig.systemPrompt).toEqual({ type: 'custom', prompt: 'Reply as Cedar.', snapshot: false })
+  })
+
   it('settles a native local command as feedback without opening a reply', async () => {
     const { connection, sessionId, events, emitObservation } = await startLocalClaude()
     const head = agentSessionMessageService.captureHead(sessionId)
@@ -274,6 +328,31 @@ describe('LocalClaudeConnection', () => {
     await expect(submitted).resolves.toEqual({ severity: 'info', title: 'Usage details' })
     expect(agentSessionMessageService.captureHead(sessionId)).toBe(head)
     expect(events.some(({ type }) => type === 'autonomous-turn-state')).toBe(false)
+  })
+
+  it('rejects a remembered detached skill path even when the user granted ordinary reads for the session', async () => {
+    const { agentId, events, createdConfig } = await startLocalClaude()
+    const signal = new AbortController().signal
+    const read = (filePath: string) =>
+      createdConfig.canUseTool('Read', { file_path: filePath }, { toolUseID: randomUUID(), signal })
+    const nativeRead = read('.claude/skills/project/references/stock.md')
+    const approval = await vi.waitFor(() => {
+      const event = events.find((e) => e.type === 'tool-approval-request')
+      if (!event) throw new Error('Waiting for project file approval')
+      return event.request
+    })
+    toolApprovalRegistry.dispatch(approval.approvalId, {
+      approved: true,
+      updatedInput: { localPermissionOption: 'allow_session' }
+    })
+    await expect(nativeRead).resolves.toMatchObject({ behavior: 'allow' })
+    const retired = application.getPath(
+      'feature.agents.data',
+      `${agentId}/skill-mounts/1234567890abcdef/claude-fdecba0987654321/skills/dispatch/references/stock.md`
+    )
+    await expect(read(retired)).resolves.toMatchObject({ behavior: 'deny' })
+    await expect(read('notes.md')).resolves.toMatchObject({ behavior: 'allow' })
+    expect(events.filter((e) => e.type === 'tool-approval-request')).toHaveLength(1)
   })
 
   it('emits unified decision options in canUseTool and caches session grants', async () => {
@@ -793,5 +872,143 @@ describe('LocalClaudeConnection', () => {
 
     linkTaskRunSession(sessionId, agentId)
     await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
+  })
+
+  it('passes custom local systemPrompt, claude-plugin mount, and merged MCP leases on start', async () => {
+    const workspaceId = randomUUID()
+    const sessionId = randomUUID()
+    const agentId = randomUUID()
+    const cwd = `/tmp/local-claude-custom-${workspaceId}`
+    db.db
+      .insert(agentWorkspaceTable)
+      .values({ id: workspaceId, name: 'Work', type: 'user', path: cwd, orderKey: 'a0' })
+      .run()
+    db.db
+      .insert(agentSessionTable)
+      .values({ id: sessionId, type: 'conversation', workspaceId, name: 'Claude Custom', orderKey: 'a0' })
+      .run()
+    db.db
+      .insert(agentTable)
+      .values({
+        id: agentId,
+        type: 'local',
+        name: 'Claude Custom',
+        instructions: 'Always cite lines.',
+        configuration: { local_profile: true },
+        orderKey: 'a0'
+      })
+      .run()
+
+    vi.mocked(resolveClaudeLaunch).mockResolvedValue({
+      installation: { componentId: 'claude', path: '/usr/local/bin/claude', source: 'system' },
+      cwd,
+      args: ['--verbose'],
+      env: {}
+    })
+    vi.mocked(executeCommand).mockResolvedValue('2.1.327 (Claude Code)\n')
+    vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue({
+      url: 'http://127.0.0.1:4100/browser',
+      token: 'tok-browser',
+      headers: { authorization: 'Bearer tok-browser' },
+      dispose: async () => {}
+    })
+    vi.mocked(acquireLocalAgentCapabilityLeases).mockResolvedValue({
+      leases: [
+        {
+          name: 'cherry_github',
+          url: 'http://127.0.0.1:4100/github',
+          token: 'tok-gh',
+          headers: { authorization: 'Bearer tok-gh' },
+          dispose: async () => {}
+        }
+      ],
+      dispose: async () => {}
+    })
+    MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
+
+    let createdConfig: any
+    let observationSink: ClaudeObservationSink | undefined
+    const handle: ClaudeThreadHandle = {
+      thread: { id: 'thread-custom' as any, backendId: 'backend-1' as any },
+      claude: {
+        sessionId: 'claude-native-custom',
+        state: () => ({ active: false }),
+        relation: () => undefined,
+        openChild: vi.fn(),
+        start: () => ({ status: 'confirmed', value: undefined }),
+        supportedCommands: async () => ({ status: 'confirmed', value: [] }),
+        supportedModels: async () => ({ status: 'confirmed', value: [] }),
+        archive: async () => ({ status: 'confirmed', value: { content: [], legacy: {}, retracted: [] } }),
+        observe: async (sink) => {
+          observationSink = sink
+          return { status: 'confirmed', value: { drain: async () => {}, stop: async () => {} } }
+        }
+      }
+    } as unknown as ClaudeThreadHandle
+    vi.mocked(createClaudeCodeRuntime).mockReturnValue({
+      lookupInput: vi.fn(),
+      settled: async () => {},
+      shutdown: async () => {
+        await observationSink?.({ events: [{ type: 'closed', reason: 'shutdown' }], native: [], retracted: [] })
+        return { status: 'confirmed', value: undefined }
+      },
+      create: async (cfg) => {
+        createdConfig = cfg
+        return { status: 'confirmed', value: handle }
+      },
+      open: async () => ({ status: 'confirmed', value: handle })
+    } as unknown as ReturnType<typeof createClaudeCodeRuntime>)
+
+    const runtime = agentProviderService.setBindingTx(db.db, agentId, {
+      presetId: 'claude',
+      enabled: true,
+      args: [],
+      env: {}
+    })
+    const launch = localLaunch(runtime, runtime.providerId)
+    const connection = new LocalClaudeConnection(
+      {
+        sessionId,
+        agentId,
+        modelId: 'runtime:agent',
+        headless: false,
+        localTarget: launch.target,
+        systemPrompt: 'Always cite lines.',
+        localSkillMount: { mode: 'claude-plugin', pluginPath: '/tmp/cherry-skill-plugin' }
+      },
+      launch.config
+    )
+    const drainedEvents: AgentRuntimeEvent[] = []
+    const drained = (async () => {
+      for await (const event of connection.events) {
+        drainedEvents.push(event)
+      }
+    })()
+    cleanups.push(async () => {
+      await connection.close()
+      await drained
+    })
+
+    await connection.start(cwd)
+
+    expect(createdConfig.systemPrompt).toEqual({
+      type: 'preset',
+      preset: 'claude_code',
+      append: 'Always cite lines.',
+      snapshot: false
+    })
+    expect(createdConfig.plugins).toEqual([{ type: 'local', path: '/tmp/cherry-skill-plugin' }])
+    expect(createdConfig.mcpServers).toMatchObject({
+      [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
+        type: 'http',
+        url: 'http://127.0.0.1:4100/browser',
+        headers: { authorization: 'Bearer tok-browser' }
+      },
+      cherry_github: {
+        type: 'http',
+        url: 'http://127.0.0.1:4100/github',
+        headers: { authorization: 'Bearer tok-gh' }
+      }
+    })
   })
 })

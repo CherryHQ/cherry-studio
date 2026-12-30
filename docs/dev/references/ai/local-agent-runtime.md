@@ -40,6 +40,8 @@ sources:
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
   - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
+  - src/main/ai/mcp/localAgentCapabilityBridge.ts
+  - src/main/ai/runtime/localAgentSkillMount.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts
@@ -75,6 +77,23 @@ choose an existing project. Changing the directory invalidates the existing
 connection and its native resume ID, even if the original connect is still
 pending. The first message locks the Agent and directory. Missing project
 directories fail explicitly.
+
+In the managed directory, local Claude Code and OpenCode skip project configuration
+so they cannot discover Cherry's shared `Agents/.claude/skills` mirror as project
+skills. Interactive sessions still load user-level skills and the skills attached
+to the Agent. Choosing an existing project preserves the CLI's project discovery.
+
+When a custom local Agent with native skill mounting reconnects to a task with
+history, Cherry lists the current skill names and folder aliases in the prompt.
+An empty list tells the model that all Cherry skills have been detached.
+
+Skill chips and `/skill` commands use the mounted descriptor path when available.
+Claude Code, OpenCode, and Kilo keep separate mount directories for each task.
+On reconnect, Cherry removes obsolete mounts for that task and leaves other
+tasks' mounts in place. When Claude Code requests approval to read a file from
+an inactive mount, Cherry declines the request without prompting the user.
+Home overlays expire with the CLI launch. Detaching a skill preserves the
+installed files and the conversation history. The CLI still controls file access.
 
 Local Code Mate tasks use `agent_list` and `agent_delegate`. Startup removes retired
 shell wrappers only when the installed skills are app-owned. User-owned copies
@@ -196,8 +215,25 @@ while retaining CLI installations and per-Agent skill choices.
   The native shell uses the SDK environment. Cherry requests Cursor Auto-review and passes
   the selected Agent or Plan mode with each turn. The optional browser MCP endpoint keeps its
   session-scoped lease. Recovery uses the SDK agent ID. [Cursor SDK documentation](https://cursor.com/docs/api/sdk/typescript)
-- For CLI-backed routes the CLI owns authentication, project settings, MCP and Skills. Local turns use
-  native resources and controls. Main rejects Cherry knowledge scopes for these turns.
+- For CLI-backed routes the CLI owns authentication, project settings, and native MCP and Skills.
+  Auto-created preset singletons and user-created custom local-runtime Agents (`configuration.local_profile: true`,
+  sharing the selected base runtime's `agent_provider` via N:1 `agent_provider_binding` rows and cascading
+  provider rotations and disable/restore lifecycle updates) layer Cherry's System Prompt, memory files,
+  reply language, per-agent `env_vars` (CLI runtimes), `disabledTools` (excluding computer use), knowledge bases
+  (including per-turn composer selections), skills, external MCP servers, channels, and scheduled tasks on top
+  of the native environment when the preset supports session MCP (`supportsSessionMcp !== false`).
+  `LocalAgentMcpBridgeService` (`issueServerLease`) and `localAgentCapabilityBridge` expose enabled Cherry
+  built-in domain MCP servers under canonical underscore names (`workspace`, `knowledge`, `schedules`,
+  `extensions`, `files`, `web_search`, `image_generation`, `gen_ui`, omitting `gen_ui` and `image_generation`
+  headlessly), user-attached `agent.mcps`, and a `realpath`-contained, UTF-8-validated `cherry_skills` server
+  under Cherry's shared MCP approval, Plan-mode read-only, and unattended scheduled-task read-only policy.
+  Claude mounts Cherry-attached skills via content-addressed local SDK plugins, OpenCode and Kilo merge
+  content-addressed skill directories into `OPENCODE_CONFIG_CONTENT` / `KILO_CONFIG_CONTENT`, and Codex,
+  Copilot, Kimi, Qwen, Pi ACP, Oh My Pi, Hermes, CodeBuddy, Mistral Vibe, ZCode, and Grok Build compose
+  per-launch skill directory links through `LocalAgentOverlayService`; remaining MCP-capable presets fall
+  back to `cherry_skills`. ACP peers lacking native `systemPrompt` and Cursor track per-thread
+  `<agent_instructions>` digests (`injectedPromptHash`) committed after prompt admission, re-injecting
+  `update="supersedes-prior"` on edits and withdrawing instructions when cleared.
 - Native CLI login uses the shared stdio process capability. The desktop forwards
   device codes and login URLs. Each harness declares its account status command
   and output format.
