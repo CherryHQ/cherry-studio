@@ -19,8 +19,8 @@ const logger = loggerService.withContext('SingleInstance')
  * Timing contract:
  *   - Must run after `resolveUserDataLocation()`. Electron scopes the
  *     single-instance lock to the resolved userData path, so dev runs
- *     using different userData suffixes can coexist while same-suffix
- *     runs still exclude each other.
+ *     using different profile roots can coexist while runs sharing a
+ *     profile still exclude each other.
  *   - Must run before `application.initPathRegistry()` so second
  *     instances exit before wasting work on a frozen path snapshot.
  *   - Packaged runs also resolve userData before this lock. That keeps

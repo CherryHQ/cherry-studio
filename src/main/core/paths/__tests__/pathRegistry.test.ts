@@ -436,9 +436,20 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
 
-  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+  it('keeps disposable workspace icons in the profile cache without creating it on lookup', () => {
+    expect(buildPathRegistry()['feature.agents.workspace_icon_cache']).toBe(
+      path.join('/mock/userData', 'Cache', 'WorkspaceIcons')
+    )
+    expect(shouldAutoEnsure('feature.agents.workspace_icon_cache')).toBe(false)
+  })
+
+  it('resolves current and legacy plugin roots without auto-creating them', () => {
     const registry = buildPathRegistry()
 
+    expect(registry['feature.plugins.legacy_worktrees']).toBe(
+      path.join(registry['feature.plugins.data'], 'builtin.vcs', 'worktrees')
+    )
+    expect(shouldAutoEnsure('feature.plugins.legacy_worktrees')).toBe(false)
     expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
     expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
     expect(registry['feature.agents.projects']).toBe(path.join(registry['cherry.home'], 'projects'))

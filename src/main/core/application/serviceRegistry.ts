@@ -2,6 +2,7 @@ import { CacheService } from '@data/CacheService'
 import { DataApiService } from '@data/DataApiService'
 import { DbService } from '@data/db/DbService'
 import { PreferenceService } from '@data/PreferenceService'
+import { VaultService } from '@data/vault/VaultService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { AgentLifecycleService } from '@main/ai/agents/AgentLifecycleService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
@@ -93,6 +94,7 @@ import { OfficialAnnouncementService } from '@main/services/OfficialAnnouncement
 import { OpenClawService } from '@main/services/OpenClawService'
 import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
+import { PluginPageService } from '@main/services/plugins/PluginPageService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
@@ -230,6 +232,7 @@ export const services = {
   OpenClawService,
   PdfTranslationService,
   PluginRegistryService,
+  PluginPageService,
   PluginManagerService,
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
@@ -264,7 +267,8 @@ export const services = {
   CherryInModelSyncService,
   SchedulerService,
   JobManager,
-  TrashService
+  TrashService,
+  VaultService
 } as const
 
 /** Auto-derived service name to instance type mapping */
