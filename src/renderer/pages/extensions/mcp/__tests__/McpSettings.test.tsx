@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 import McpSettings from '../McpSettings'
 import { formatMcpLogs } from '../utils'

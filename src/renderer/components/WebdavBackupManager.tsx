@@ -60,20 +60,19 @@ export function WebdavBackupManager({
 
   const { webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls } = webdavConfig
 
+  // Invalidate pending lists on location changes even though Main resolves the saved credentials.
+  const location = useMemo(
+    () => ({ webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls }),
+    [webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls]
+  )
   const listFiles = useCallback(async () => {
-    if (!webdavHost) {
+    if (!location.webdavHost) {
       toast.error(t('message.error.invalid.webdav'))
       return []
     }
 
-    return window.api.backup.listWebdavFiles({
-      webdavHost,
-      webdavUser,
-      webdavPass,
-      webdavPath,
-      allowSelfSignedTls
-    })
-  }, [webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls, t])
+    return window.api.backup.listWebdavFiles({ webdavHost: location.webdavHost })
+  }, [location, t])
 
   const { backupFiles, loading, selectedRowKeys, setSelectedRowKeys, currentPage, setCurrentPage, fetchBackupFiles } =
     useBackupFiles(visible, listFiles, (error) =>
@@ -136,13 +135,7 @@ export function WebdavBackupManager({
     try {
       // 依次删除选中的文件
       for (const key of selectedRowKeys) {
-        await window.api.backup.deleteWebdavFile(key.toString(), {
-          webdavHost,
-          webdavUser,
-          webdavPass,
-          webdavPath,
-          allowSelfSignedTls
-        })
+        await window.api.backup.deleteWebdavFile(key.toString(), { webdavHost })
       }
       toast.success(t('settings.data.webdav.backup.manager.delete.success.multiple', { count: selectedRowKeys.length }))
       setSelectedRowKeys([])
@@ -176,13 +169,7 @@ export function WebdavBackupManager({
 
     setDeleting(true)
     try {
-      await window.api.backup.deleteWebdavFile(fileName, {
-        webdavHost,
-        webdavUser,
-        webdavPass,
-        webdavPath,
-        allowSelfSignedTls
-      })
+      await window.api.backup.deleteWebdavFile(fileName, { webdavHost })
       toast.success(t('settings.data.webdav.backup.manager.delete.success.single'))
       await fetchBackupFiles()
     } catch (error) {

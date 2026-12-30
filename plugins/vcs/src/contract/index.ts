@@ -1,5 +1,7 @@
 import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
+import { versionControlEvents } from './events'
+
 export {
   type CloneProgressStream,
   type CloneProgressUpdate,
@@ -303,7 +305,7 @@ export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 export const gitProviderId = 'cherry.git'
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
   gitProviderId,
-  'vcs.targetBranch.changed',
+  versionControlEvents.target,
   { visibility: 'public' }
 )
 export const VCS_TARGET_BRANCH_CHANGED_EVENT = vcsTargetBranchChangedEvent.event

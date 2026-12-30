@@ -133,6 +133,7 @@ import {
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,
+  getComposerInputText,
   getComposerPositionAtTextOffset,
   getComposerSuggestionTriggerContext,
   hasComposerQuickPanelTriggerBoundary,
@@ -423,6 +424,8 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
+  /** Feedback within the editor bounds that must not affect text measurement. */
+  editorOverlay?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -756,6 +759,7 @@ export default function ComposerSurfaceRuntime({
   renderAboveControls,
   renderBelowControls,
   topContent,
+  editorOverlay,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -1402,6 +1406,7 @@ export default function ComposerSurfaceRuntime({
             pendingRootSuggestionExit.generation === lastActiveGenForThisPluginKey - 1
           if (isRestartingExitedRootSource) {
             pendingRootSuggestionExitRef.current = null
+            rootPanelOpenRefreshRequestedRef.current = false
           }
 
           lastActiveRootSuggestionSessionGenByPluginKeyRef.current[pluginKey] = lastActiveGenForThisPluginKey
@@ -1416,11 +1421,6 @@ export default function ComposerSurfaceRuntime({
             position: queryAnchor,
             originalText: triggerText
           } as const
-
-          if (!rootPanelOpenRefreshRequestedRef.current || isRestartingExitedRootSource) {
-            rootPanelOpenRefreshRequestedRef.current = true
-            if (onRootPanelOpen) startTransition(onRootPanelOpen)
-          }
 
           const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
           if (isCommandQuery) {
@@ -1445,7 +1445,9 @@ export default function ComposerSurfaceRuntime({
             if (action === 'esc' || action === 'outsideclick' || action === 'screenshot') exit()
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query) || query.includes(char)) {
+          // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
+          const invalidRootQuery = !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -1496,6 +1498,11 @@ export default function ComposerSurfaceRuntime({
               onClose
             })
             return
+          }
+
+          if (!rootPanelOpenRefreshRequestedRef.current) {
+            rootPanelOpenRefreshRequestedRef.current = true
+            if (onRootPanelOpen) startTransition(onRootPanelOpen)
           }
 
           // The open root already refreshes its list in place. Reopening the same query resets keyboard selection.
@@ -2756,6 +2763,7 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
+          {editorOverlay}
         </div>
         <ComposerFocusShortcut
           focus={focusEditor}

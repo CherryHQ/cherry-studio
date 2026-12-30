@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { type Span, SpanStatusCode } from '@opentelemetry/api'
@@ -167,6 +166,7 @@ import {
   finishProviderExchangeAttempt
 } from '../observability'
 import { isAgentSessionWorkspaceError } from '../runtime/agentSessionWorkspace'
+import { localFilePath } from '../runtime/agentUserContent'
 import { LocalAgentSessionRestoreError } from '../runtime/LocalAgentSessionRestoreError'
 import {
   buildLocalIdleSessionView,
@@ -5104,12 +5104,18 @@ export class AgentSessionRuntimeService extends BaseService {
     const previous = cache.getShared(key)
     const standalone = previous?.status === 'compacting' ? previous.part : undefined
     let part: typeof standalone
+    const compactingContextId = this.currentConnection(entry)?.contextId
     if (standalone && anchor?.status === 'done') {
       const { parentId, ...pending } = standalone
       let markerParentId = parentId
       const completed = {
         ...pending,
-        data: { ...pending.data, ...anchor, completedAt: anchor.completedAt ?? new Date().toISOString() }
+        data: {
+          ...pending.data,
+          ...anchor,
+          ...(compactingContextId && !anchor.contextId ? { contextId: compactingContextId } : {}),
+          completedAt: anchor.completedAt ?? new Date().toISOString()
+        }
       }
       try {
         const db = application.get('DbService').getDb()
@@ -7440,7 +7446,9 @@ function extractMessageText(message: AgentSessionMessageEntity): string {
 function extractAttachmentPaths(message: AgentSessionMessageEntity | undefined): string[] {
   const paths: string[] = []
   for (const part of message?.data?.parts ?? []) {
-    if (part.type === 'file' && part.url.startsWith('file://')) paths.push(fileURLToPath(part.url))
+    if (part.type !== 'file') continue
+    const path = localFilePath(part)
+    if (path) paths.push(path)
   }
   return paths
 }

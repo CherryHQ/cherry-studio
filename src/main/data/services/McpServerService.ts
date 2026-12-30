@@ -6,7 +6,7 @@
  * - Listing with optional filters (isActive, type)
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
 import { isEqual, omit } from 'es-toolkit/compat'
@@ -19,9 +19,12 @@ import { type PluginComponentRow, pluginComponentTable } from '@data/db/schemas/
 import type { DbOrTx, DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
+import { maskSecret } from '@data/vault/vaultMask'
+import { type TransformVaultCredentials, mapMcpCredentials } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
+import { oauthStorageKey } from '@main/utils/mcpOAuthStorageKey'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type {
   ComponentChange,
@@ -33,6 +36,9 @@ import type {
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 import { isHostedMcpServer } from '@shared/utils/mcp'
+import { maskMcpUrl, mcpField } from '@shared/utils/vault'
+import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
+import { encodeVaultSecretKey, isVaultRef } from '@shared/utils/vault'
 
 import { mcpToolService } from './McpToolService'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
@@ -57,7 +63,7 @@ const effectiveActive = sql`(coalesce(${pluginComponentTable.enabled},${mcpServe
   or ${pluginTable.enabled} is 1
 ) and ${hasValidJsonConfig})`.mapWith(mcpServerTable.isActive)
 
-function normalizeOAuthConfig(oauth: McpOAuthConfig | undefined): McpOAuthConfig | null {
+function normalizeOAuthConfig(oauth: McpOAuthConfig | null | undefined): McpOAuthConfig | null {
   if (!oauth) return null
   const normalized = Object.fromEntries(
     Object.entries(oauth).filter(([, value]) => value !== undefined)
@@ -91,12 +97,128 @@ function serversFromRowsTx(
     server: typeof mcpServerTable.$inferSelect
     component: PluginComponentRow | null
     sourcePluginEnabled: boolean | null
-  }[]
+  }[],
+  runtime = false
 ) {
   return mcpToolService.hydrateTx(
     tx,
-    rows.map(({ server, component, sourcePluginEnabled }) => rowToMcpServer(server, component, sourcePluginEnabled))
+    rows.map(({ server, component, sourcePluginEnabled }) =>
+      rowToMcpServer(
+        {
+          ...server,
+          ...mapMcpCredentials(server, (path, schema, value) =>
+            runtime
+              ? application.get('VaultService').getSecretTx(tx, mcpField(server.id, path, schema), value)
+              : schema === 'mcp.oauth-client-secret'
+                ? MASKED_VAULT_SECRET
+                : value && schema === 'mcp.arg'
+                  ? MASKED_VAULT_SECRET + '[' + path[1] + ']'
+                  : schema === 'mcp.url' && !isVaultRef(value)
+                    ? maskMcpUrl(value)
+                    : maskSecret(
+                        value,
+                        application.get('VaultService').getMaskedHintTx(tx, mcpField(server.id, path, schema))
+                      )
+          )
+        },
+        component,
+        sourcePluginEnabled
+      )
+    )
   )
+}
+
+function resolveBaseUrl(tx: DbOrTx, row: typeof mcpServerTable.$inferSelect) {
+  return row.baseUrl && isVaultRef(row.baseUrl)
+    ? application.get('VaultService').getSecretTx(tx, mcpField(row.id, ['base-url'], 'mcp.url'), row.baseUrl)
+    : row.baseUrl
+}
+
+function storeMcpFields<T extends Parameters<typeof mapMcpCredentials>[0]>(
+  tx: DbOrTx,
+  id: string,
+  fields: T,
+  previous?: typeof mcpServerTable.$inferSelect
+): T {
+  if (fields.oauth !== undefined) fields = { ...fields, oauth: normalizeOAuthConfig(fields.oauth) }
+  const secret = fields.oauth?.clientSecret
+  if (fields.oauth !== undefined && previous?.oauth?.clientSecret && !secret) {
+    application.get('VaultService').assertWritable()
+  }
+  if (
+    secret === '' ||
+    (secret && (isVaultRef(secret) || (secret.includes(MASKED_VAULT_SECRET) && secret !== MASKED_VAULT_SECRET)))
+  ) {
+    throw DataApiErrorFactory.validation({ oauth: ['Invalid OAuth client secret'] })
+  }
+  if (previous?.oauth?.clientSecret && (fields.oauth === undefined || secret === MASKED_VAULT_SECRET)) {
+    // A masked URL must also pass the exact stored hint check in setSecretTx.
+    const urlChanged =
+      fields.baseUrl !== undefined &&
+      !fields.baseUrl?.includes(MASKED_VAULT_SECRET) &&
+      fields.baseUrl !== resolveBaseUrl(tx, previous)
+    const oauth = fields.oauth ?? previous.oauth
+    if (
+      urlChanged ||
+      oauth.clientId !== previous.oauth.clientId ||
+      oauth.authServerMetadataUrl !== previous.oauth.authServerMetadataUrl
+    ) {
+      throw DataApiErrorFactory.validation({ oauth: ['Clear or re-enter the OAuth client secret for the new target'] })
+    }
+  }
+  const stored = new Map<string, string>()
+  if (previous) {
+    // Limit removal to fields supplied by this patch.
+    const affected = Object.fromEntries(
+      Object.entries(previous).filter(([name]) => Object.hasOwn(fields, name) && fields[name as keyof T] !== undefined)
+    )
+    mapMcpCredentials(affected, (path, _schema, value) => {
+      stored.set(encodeVaultSecretKey(path), value)
+      return value
+    })
+  }
+  function validateArgs(
+    args: string[] | null | undefined,
+    previousArgs: string[] | null | undefined,
+    namespace: string
+  ) {
+    args?.forEach((arg, index) => {
+      const hasPrior = stored.has(encodeVaultSecretKey([namespace, String(index)]))
+      if (!arg.includes(MASKED_VAULT_SECRET) && !(arg === '' && hasPrior)) return
+      const preceding = stored.has(encodeVaultSecretKey([namespace, String(index - 1)]))
+        ? MASKED_VAULT_SECRET + '[' + (index - 1) + ']'
+        : previousArgs?.[index - 1]
+      if (
+        (arg !== '' && arg !== MASKED_VAULT_SECRET + '[' + index + ']') ||
+        !hasPrior ||
+        args?.[index - 1] !== preceding
+      )
+        throw DataApiErrorFactory.validation(
+          { args: ['Re-enter the moved MCP credential'] },
+          'Re-enter the moved MCP credential'
+        )
+    })
+  }
+  validateArgs(fields.args, previous?.args, 'args')
+  validateArgs(fields.configSample?.args, previous?.configSample?.args, 'sample-args')
+  const encrypted = mapMcpCredentials(
+    fields,
+    (path, schema, value) => {
+      const key = encodeVaultSecretKey(path)
+      const old = stored.get(key)
+      stored.delete(key)
+      if (schema === 'mcp.arg' && value.startsWith(MASKED_VAULT_SECRET)) return old
+      return application.get('VaultService').setSecretTx(tx, mcpField(id, path, schema), value, old)
+    },
+    (path) => stored.has(encodeVaultSecretKey(path))
+  )
+  for (const [key, value] of stored) {
+    if (isVaultRef(value))
+      application
+        .get('VaultService')
+        .deleteSecretTx(tx, { partition: 'mcp', secretKey: encodeVaultSecretKey([id]) + '/' + key })
+  }
+  return { ...fields, ...encrypted }
 }
 
 export interface PluginProjectedMcpServerInput {
@@ -231,10 +353,28 @@ export interface PluginMcpChanges {
 export interface McpServerChange {
   readonly serverId: string
   readonly kind: 'updated' | 'projected' | 'deleted'
-  readonly previousServer?: McpServer
+  readonly reconnect?: boolean
+  readonly previousOAuthStorageKey?: string
 }
 
 export class McpServerService {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(mcpServerTable).all()) {
+      const previous = {
+        env: row.env,
+        headers: row.headers,
+        configSample: row.configSample,
+        baseUrl: row.baseUrl,
+        oauth: row.oauth,
+        args: row.args
+      }
+      const updated = mapMcpCredentials(previous, transform('mcp', [row.id]))
+      if (JSON.stringify(updated) !== JSON.stringify(previous)) {
+        tx.update(mcpServerTable).set(updated).where(eq(mcpServerTable.id, row.id)).run()
+      }
+    }
+  }
+
   private readonly importReplayByDb = new WeakMap<DbType, Map<string, ImportReplay>>()
   private readonly _onChanged = new Emitter<McpServerChange>()
   readonly onChanged = this._onChanged.event
@@ -269,14 +409,24 @@ export class McpServerService {
     return this.readById(this.db, id)
   }
 
-  private readById(db: DbOrTx, id: string): McpServer {
+  getByIdWithSecrets(id: string): McpServer {
+    return this.getByIdWithSecretsTx(this.db, id)
+  }
+
+  getByIdWithSecretsTx(tx: DbOrTx, id: string): McpServer {
+    const vault = application.getExisting('VaultService')
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
+    return this.readById(tx, id, true)
+  }
+
+  private readById(db: DbOrTx, id: string, runtime = false): McpServer {
     const [row] = this.selectWithComponent(db, eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
 
-    return serversFromRowsTx(db, [row])[0]
+    return serversFromRowsTx(db, [row], runtime)[0]
   }
 
   /**
@@ -338,7 +488,8 @@ export class McpServerService {
   }
 
   findByConfig(config: CreateMcpServerDto): McpServer | undefined {
-    return this.findByNameTx(this.db, config.name).find((server) => isSameConnectionConfig(server, config))
+    const match = this.findByNameTx(this.db, config.name).find((server) => isSameConnectionConfig(server, config))
+    return match ? this.readById(this.db, match.id) : undefined
   }
 
   private findByNameTx(tx: DbOrTx, name: string): McpServer[] {
@@ -346,7 +497,8 @@ export class McpServerService {
       tx,
       this.selectWithComponent(tx, eq(mcpServerTable.name, name))
         .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
-        .all()
+        .all(),
+      true
     )
   }
 
@@ -427,12 +579,13 @@ export class McpServerService {
   }
 
   private insertTx(tx: DbOrTx, dto: CreateMcpServerDto) {
-    const { toolSettings, oauth, ...values } = sanitizeClientServerDto(dto)
+    const { toolSettings, ...values } = sanitizeClientServerDto(dto)
+    const id = randomUUID()
     const row = tx
       .insert(mcpServerTable)
       .values({
-        ...values,
-        ...(oauth !== undefined ? { oauth: normalizeOAuthConfig(oauth) } : {}),
+        ...storeMcpFields(tx, id, values),
+        id,
         isSession: false,
         sortOrder: values.sortOrder ?? 0,
         isActive: values.isActive ?? false
@@ -491,10 +644,10 @@ export class McpServerService {
    * Update an existing MCP server
    */
   update(id: string, dto: UpdateMcpServerDto): McpServer {
-    const { previousServer, result } = application.get('DbService').withWriteTx((tx) => {
+    const { previousOAuthStorageKey, result } = application.get('DbService').withWriteTx((tx) => {
       const existing = this.readById(tx, id)
       this.validateName(dto.name ?? existing.name)
-      const { toolSettings, isActive, oauth, ...fields } = sanitizeClientServerDto(dto)
+      const { toolSettings, isActive, ...fields } = sanitizeClientServerDto(dto)
       if (
         existing.type === 'inMemory' &&
         existing.sourcePluginId &&
@@ -504,21 +657,32 @@ export class McpServerService {
           fields.command)
       )
         throw DataApiErrorFactory.validation({ type: ['Hosted MCP transport belongs to the plugin'] })
+      const previous = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()
+      const oldUrl =
+        previous && (fields.baseUrl !== undefined || fields.oauth !== undefined)
+          ? resolveBaseUrl(tx, previous)
+          : undefined
+      const previousOAuthStorageKey = oldUrl ? oauthStorageKey(oldUrl, previous?.oauth ?? undefined) : undefined
       const managed = isActive !== undefined && pluginComponentService.setEnabledByTargetTx(tx, 'mcp', id, isActive)
       tx.update(mcpServerTable)
         .set({
-          ...fields,
-          ...(oauth !== undefined ? { oauth: normalizeOAuthConfig(oauth) } : {}),
+          ...storeMcpFields(tx, id, fields, previous),
           isActive: managed ? undefined : isActive,
           updatedAt: Date.now()
         })
         .where(eq(mcpServerTable.id, id))
         .run()
       if (toolSettings) mcpToolService.replaceTx(tx, id, toolSettings)
-      return { previousServer: existing, result: this.readById(tx, id) }
+      return { previousOAuthStorageKey, result: this.readById(tx, id) }
     })
 
-    this.notifyAvailabilityChanged([id], 'updated', new Map([[id, previousServer]]))
+    const reconnect = ['env', 'headers', 'baseUrl', 'args', 'oauth'].some((key) => Object.hasOwn(dto, key))
+    this.notifyAvailabilityChanged(
+      [id],
+      'updated',
+      previousOAuthStorageKey ? new Map([[id, previousOAuthStorageKey]]) : undefined,
+      reconnect
+    )
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
@@ -527,9 +691,17 @@ export class McpServerService {
   /** Internal-only transaction helpers for plugin-projected MCP rows (`sourcePluginId` stays off client DTOs). */
   createPluginProjectedTx(tx: DbOrTx, input: PluginProjectedMcpServerInput): McpServer {
     this.validateName(input.name)
+    const id = randomUUID()
     const [row] = tx
       .insert(mcpServerTable)
       .values({
+        id,
+        ...storeMcpFields(tx, id, {
+          args: input.args ? [...input.args] : null,
+          env: input.env ? { ...input.env } : null,
+          baseUrl: input.baseUrl ?? null,
+          headers: input.headers ? { ...input.headers } : null
+        }),
         name: input.name,
         type: input.type,
         isActive: input.isActive,
@@ -539,11 +711,7 @@ export class McpServerService {
         providerUrl: input.providerUrl ?? null,
         tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
-        args: input.args ? [...input.args] : null,
-        env: input.env ? { ...input.env } : null,
         cwd: input.cwd ?? null,
-        baseUrl: input.baseUrl ?? null,
-        headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
         sortOrder: 0
@@ -556,9 +724,21 @@ export class McpServerService {
   /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
   updatePluginProjectedTx(tx: DbOrTx, id: string, input: PluginProjectedMcpServerInput): McpServer {
     this.validateName(input.name)
+    const previous = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).get()
     const [row] = tx
       .update(mcpServerTable)
       .set({
+        ...storeMcpFields(
+          tx,
+          id,
+          {
+            args: input.args ? [...input.args] : null,
+            env: input.env ? { ...input.env } : null,
+            baseUrl: input.baseUrl ?? null,
+            headers: input.headers ? { ...input.headers } : null
+          },
+          previous
+        ),
         name: input.name,
         type: input.type,
         description: input.description ?? null,
@@ -567,11 +747,7 @@ export class McpServerService {
         providerUrl: input.providerUrl ?? null,
         tags: input.tags ? [...input.tags] : null,
         command: input.command ?? null,
-        args: input.args ? [...input.args] : null,
-        env: input.env ? { ...input.env } : null,
         cwd: input.cwd ?? null,
-        baseUrl: input.baseUrl ?? null,
-        headers: input.headers ? { ...input.headers } : null,
         reference: input.reference ?? null,
         installSource: 'plugin',
         updatedAt: Date.now()
@@ -589,13 +765,15 @@ export class McpServerService {
     const affectedAgentIds = agentService.removeMcpFromAllAgentsTx(tx, id)
     pluginComponentService.deleteByTargetTx(tx, 'mcp', id)
     tx.delete(mcpServerTable).where(eq(mcpServerTable.id, id)).run()
+    application.get('VaultService').deleteSecretScopeTx(tx, 'mcp', [id])
     return affectedAgentIds
   }
 
   notifyAvailabilityChanged(
     ids: readonly string[],
     kind: 'updated' | 'projected',
-    previousServers?: ReadonlyMap<string, McpServer>
+    previousOAuthStorageKeys?: ReadonlyMap<string, string>,
+    reconnect = false
   ): void {
     if (!ids.length) return
     notifyDataApiDataChange([
@@ -604,7 +782,12 @@ export class McpServerService {
       { endpoint: '/mcp-servers/:id', entityIds: ids }
     ])
     for (const serverId of ids) {
-      this._onChanged.fire({ serverId, kind, previousServer: previousServers?.get(serverId) })
+      this._onChanged.fire({
+        serverId,
+        kind,
+        ...(reconnect ? { reconnect } : {}),
+        previousOAuthStorageKey: previousOAuthStorageKeys?.get(serverId)
+      })
     }
   }
 

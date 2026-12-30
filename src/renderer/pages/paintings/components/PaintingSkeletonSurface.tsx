@@ -1,15 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import {
-  type CSSProperties,
-  type FC,
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { type CSSProperties, type FC, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
 import { getImageBlobFromSource } from '@renderer/utils/image'
@@ -190,7 +180,7 @@ const PaintingSkeletonSurface: FC<{ imageUrl?: string; onRevealReady?: () => voi
   const [sampledColors, setSampledColors] = useState<SampledColors | null>(null)
   const [fadingKey, setFadingKey] = useState<string | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const root = rootRef.current
     if (!root) return
 

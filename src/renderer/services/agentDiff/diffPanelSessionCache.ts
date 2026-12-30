@@ -5,7 +5,7 @@ import type {
   DiffFileFullContents,
   DiffFileSummary,
   DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 
 import { DiffFileCache } from './fileCache'
 

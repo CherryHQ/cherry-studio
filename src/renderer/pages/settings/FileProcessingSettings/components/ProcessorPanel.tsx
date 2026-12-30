@@ -15,6 +15,7 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import { FileProcessorIcon } from '@renderer/components/icons/FileProcessorIcon'
 import {
@@ -35,6 +36,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { formatApiKeys, joinApiKeyString, splitApiKeyString, validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
 import {
   FILE_PROCESSOR_LOCAL_MODEL,
@@ -108,7 +110,9 @@ export function ProcessorPanel({
   const requiredLocalModel = FILE_PROCESSOR_LOCAL_MODEL[processor.id]
   const advancedDoc2x = doc2xCapability?.modelId === 'v3-2026'
 
-  const [apiKeysInput, setApiKeysInput] = useState(() => joinApiKeyString(processor.apiKeys ?? []))
+  const [apiKeysDraft, setApiKeysDraft] = useState<string>()
+  const apiKeysInput = apiKeysDraft ?? joinApiKeyString(processor.apiKeys ?? [])
+  const savingKeys = useRef<Promise<boolean> | undefined>(undefined)
   const [apiHostInput, setApiHostInput] = useState(entry.capability.apiHost ?? '')
   const [modelIdInput, setModelIdInput] = useState(entry.capability.modelId ?? '')
   const [inputEntryKey, setInputEntryKey] = useState(entry.key)
@@ -116,7 +120,7 @@ export function ProcessorPanel({
 
   if (inputEntryKey !== entry.key) {
     setInputEntryKey(entry.key)
-    setApiKeysInput(joinApiKeyString(processor.apiKeys ?? []))
+    setApiKeysDraft(undefined)
     setApiHostInput(entry.capability.apiHost ?? '')
     setModelIdInput(entry.capability.modelId ?? '')
   }
@@ -166,20 +170,31 @@ export function ProcessorPanel({
   )
 
   const handleApiKeysBlur = useCallback(async () => {
-    await persist(() => onSetApiKeys(processor.id, splitApiKeyString(formatApiKeys(apiKeysInput))), 'save API keys')
-  }, [apiKeysInput, onSetApiKeys, persist, processor.id])
+    if (savingKeys.current) return savingKeys.current
+    if (!apiKeysDraft?.trim()) {
+      setApiKeysDraft(undefined)
+      return true
+    }
+    const keys = splitApiKeyString(formatApiKeys(apiKeysDraft))
+    savingKeys.current = persist(() => onSetApiKeys(processor.id, keys), 'save API keys')
+    const saved = await savingKeys.current
+    savingKeys.current = undefined
+    if (saved) setApiKeysDraft(undefined)
+    return saved
+  }, [apiKeysDraft, onSetApiKeys, persist, processor.id])
 
   const openApiKeyList = useCallback(async () => {
+    if (!(await handleApiKeysBlur())) return
     await FileProcessingApiKeyListPopup.show({
       processorId: processor.id,
-      apiKeys: splitApiKeyString(formatApiKeys(apiKeysInput)),
-      onSetApiKeys: async (processorId, apiKeys) => {
-        await onSetApiKeys(processorId, apiKeys)
-        setApiKeysInput(joinApiKeyString(apiKeys))
-      },
-      title: `${processorName} ${t('settings.provider.api.key.list.title')}`
+      apiKeys:
+        preferenceService.getCachedValue('feature.file_processing.overrides')?.[processor.id]?.apiKeys ??
+        processor.apiKeys ??
+        [],
+      onSetApiKeys,
+      title: processorName + ' ' + t('settings.provider.api.key.list.title')
     })
-  }, [apiKeysInput, onSetApiKeys, processor.id, processorName, t])
+  }, [handleApiKeysBlur, onSetApiKeys, processor.apiKeys, processor.id, processorName, t])
 
   const handleApiHostBlur = useCallback(async () => {
     const trimmedApiHost = apiHostInput.trim()
@@ -313,10 +328,14 @@ export function ProcessorPanel({
               <Input
                 type="password"
                 aria-label={t('settings.tool.file_processing.fields.api_key')}
-                value={apiKeysInput}
-                onChange={(event) => setApiKeysInput(event.target.value)}
+                value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
+                onChange={(event) => setApiKeysDraft(event.target.value)}
                 onBlur={() => void handleApiKeysBlur()}
-                placeholder={t('settings.tool.file_processing.fields.api_key')}
+                placeholder={
+                  isCredentialPlaceholder(apiKeysInput)
+                    ? apiKeysInput
+                    : t('settings.tool.file_processing.fields.api_key')
+                }
                 spellCheck={false}
                 className="h-8 flex-1 text-left"
               />
@@ -327,6 +346,7 @@ export function ProcessorPanel({
                   size="icon-sm"
                   className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
                   aria-label={t('settings.provider.api.key.list.open')}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void openApiKeyList()}>
                   <List className="size-3.5" />
                 </Button>

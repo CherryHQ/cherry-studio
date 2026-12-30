@@ -22,7 +22,11 @@ vi.mock('@renderer/services/messageUiStateCache', () => ({
 }))
 
 import type { Topic } from '@renderer/types/topic'
+import { aiStreamAdmissionReasons } from '@shared/ai/transport'
+import { SetActiveNodeSchema } from '@shared/data/api/schemas/topics'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { useChatWriteActions } from '../useChatWriteActions'
 
@@ -1071,5 +1075,34 @@ describe.each([
     finalSeed.reject(error)
     await rejection
     expect(scrollToBottom).not.toHaveBeenCalled()
+  })
+})
+
+describe('useChatWriteActions — forkAndResend disabled-provider rollback', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('rolls back the orphaned sibling and restores activeNodeId when ai.stream.open rejects with PROVIDER_DISABLED', async () => {
+    const cache = makeCache()
+    vi.mocked(cache.createSiblingTrigger).mockResolvedValueOnce({
+      id: 'forked-user',
+      parentId: 'vroot',
+      siblingsGroupId: 1,
+      status: 'success',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    } as never)
+    const harness = renderActions([uiMsg('u1', 'user', 'vroot'), uiMsg('a1', 'assistant', 'u1')], cache, 'a1')
+    const error = new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, 'Provider disabled', {
+      reason: aiStreamAdmissionReasons.PROVIDER_DISABLED
+    })
+    streamOpen.mockRejectedValueOnce(error)
+
+    await expect(harness.actions.forkAndResend('u1', [{ type: 'text', text: 'edited' }])).rejects.toBe(error)
+
+    expect(cache.deleteMessageTrigger).toHaveBeenCalledWith({ params: { id: 'forked-user' } })
+    expect(cache.setActiveNodeTrigger).toHaveBeenCalledWith({ params: { id: 't1' }, body: { nodeId: 'a1' } })
+    const setActiveNodeBody = vi.mocked(cache.setActiveNodeTrigger).mock.calls[0]?.[0]?.body
+    expect(SetActiveNodeSchema.parse(setActiveNodeBody)).toEqual({ nodeId: 'a1' })
   })
 })

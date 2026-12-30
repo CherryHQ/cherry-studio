@@ -104,7 +104,8 @@ export function pluginToolSettings(id: string, preset: ToolPreset) {
   }
   const settings = read(id)
   const approval = preset.owner === id ? settings : read(preset.owner)
-  return mcpToolService.resolve({ enabled: settings?.enabled, autoApprove: approval?.autoApprove }, preset)
+  const resolved = mcpToolService.resolve({ enabled: settings?.enabled, autoApprove: approval?.autoApprove }, preset)
+  return preset.alwaysAsk ? { ...resolved, alwaysAsk: true } : resolved
 }
 
 export function allowsComponent(id: string, key: string, name: string) {

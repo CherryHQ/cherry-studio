@@ -11,8 +11,9 @@ import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import type { AsrSegment, AsrTranscribePayload } from '../capabilities/asr/protocol'
 import type { EmbeddingCountTokensPayload, EmbeddingEmbedPayload } from '../capabilities/embedding/protocol'
 import type { OcrLine, OcrRecognizePayload } from '../capabilities/ocr/protocol'
+import type { RedactionDetectPayload, RedactionDetectResult } from '../capabilities/redaction/protocol'
 import { runtimeArtifactManager } from '../installation/RuntimeArtifactManager'
-import { resolveLocalInferenceProfile } from './inferenceAcceleration'
+import { CPU_LOCAL_INFERENCE_PROFILE, resolveLocalInferenceProfile } from './inferenceAcceleration'
 import type { InferenceInitData, LocalInferenceRuntimeProfile } from './protocol'
 
 export type EmbeddingInferenceContract = {
@@ -25,6 +26,12 @@ export type EmbeddingInferenceContract = {
 export type OcrInferenceContract = {
   methods: {
     recognize: UtilityProcessMethod<OcrRecognizePayload, { text: string; lines: OcrLine[][] }>
+  }
+}
+
+export type RedactionInferenceContract = {
+  methods: {
+    detect: UtilityProcessMethod<RedactionDetectPayload, RedactionDetectResult>
   }
 }
 
@@ -106,4 +113,12 @@ export const ocrInferenceProcess = defineInferenceProcess<OcrInferenceContract>(
   artifacts: ['onnxruntime-node'],
   id: 'inference.ocr',
   entry: 'inference-ocr'
+})
+
+export const redactionInferenceProcess = defineInferenceProcess<RedactionInferenceContract>({
+  artifacts: ['onnxruntime-node'],
+  id: 'inference.redaction',
+  entry: 'inference-redaction',
+  // astrlink-guard-int8 uses external .onnx_data weights that fail under CoreML EP; CPU INT8 avoids cold fallback churn.
+  resolveRuntimeProfile: () => CPU_LOCAL_INFERENCE_PROFILE
 })

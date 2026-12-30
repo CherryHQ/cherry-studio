@@ -109,6 +109,8 @@ Calls
 
 ### 发布与信任
 
+合并版本 PR 后自动发布的[提案](../../proposed/process/2026-12-30-official-plugin-changesets.md)会调整发版触发方式、审批和 npm 回读时机。
+
 打包工具负责 npm 包布局、文件限制和完整性校验。开发者可以离线打包和验证本地构建，无需发布服务或预先安装插件。发布端为这些字节对应的目录条目签名。下载、安装和激活服务直接使用原包。宿主负责决定是否允许安装和运行。
 
 任何人都可以通过 PR 提交源码。官方插件的源码须通过评审，合入 `CherryHQ/cherry-studio` 受保护的 main 分支下的 `plugins/`，再由 `plugin-release.yml` 发布。仅提交清单、外部产物地址、npm 发布者或包名均不能获得官方身份。CI 根据批准发布的版本在 `CherryHQ/cherry-studio-plugins` 生成发现数据，无需另行手工维护发布者或插件名单。
@@ -118,7 +120,7 @@ Calls
 | 顺序 | 发布契约 |
 | --- | --- |
 | Schema | CI 提交生成文件快照，按 [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) 中的版本打标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
-| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业通过 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/) 发布并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
+| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
 | 目录 | 最后在受保护的 `catalog` 分支签署并发布 `catalog.json`。按最新目录串行更新。绑定序号、有效期、渠道、源码 SHA、平台、兼容范围、能力摘要、npm SHA-512 完整性值、压缩包长度、最低安全版本与撤销项。由 ID 和精确版本推导下载地址。发布失败时旧目录可用至过期。 |
 
 宿主固定一把目录公钥。签名目录认证唯一的 npm 压缩包，并使用其完整性值标识撤销项。npm 发布和目录授权分开管理。先校验 npm 完整性，再限量读取压缩包，核对 npm 包名、版本与清单和目录是否一致。在内存中限量读取 `package/` 下的普通文件，拒绝链接、重复条目和非预期文件。客户端不安装依赖、不跟随 dist-tag、不执行包脚本。生产发布前须评审密钥轮换并演练紧急撤销。开发密钥仅在隔离配置中生效。
@@ -159,7 +161,7 @@ Calls
 
 ### 智能体输入、输出和 Harness 归属
 
-资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。当前后端通过 `agentContextProviderHook` 收集工作区上下文，而 [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
+资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。在内置版中，后端通过 `agentContextProviderHook` 收集工作区上下文，[PR 抽屉](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
 
 1. 用户提交时捕获 PR、选区和修订。宿主将结构化快照绑定到插件、代次、会话和输入 ID。禁止按正文或当前焦点重新匹配。动态工作区数据独立收集，限制预算并支持取消。按来源去重、限制大小并标明不可信内容。
 2. [Harness 适配器](2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。
@@ -169,34 +171,25 @@ Calls
 
 ### MCP 能力贡献
 
-官方包仍拒绝托管 MCP 声明。[按智能体挂载的决策](./2026-12-29-official-plugin-hosted-mcp.md)涵盖运行时注册和 Tools。GitHub 注册 `review`，提供只读 PR 查询。其他包格式的独立服务保留已有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
+官方包在代码中注册各个服务。[挂载决策](./2026-12-29-official-plugin-hosted-mcp.md)规定激活与智能体访问规则。[标准 Server 决策](./2026-12-30-official-plugin-mcp-server.md)规定协商、公共业务类型与投递规则。GitHub 注册 `review`，提供只读 PR 查询。其他包格式保留现有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
 
-宿主按需创建和关闭连接，无需开放公共监听。拒绝重复的组件键。共享服务不能保存可变的当前会话。安装服务不会自动为任何智能体挂载。
-
-下图和表格记录后续设想。官方包目前只支持通过智能体桥调用 Tools，资源、提示词、应用、任务和事件仍待实现。
+宿主按需建立和关闭连接，不监听公共端口。拒绝重复的组件键。共享服务不得保存可变的当前会话。安装服务不会自动为智能体挂载。
 
 ```text
-PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
-                                         |                          ^
-                                  commit draft                      |
-                                         |                  scoped tool call
-                              notify -> re-read                     |
-                                         |                          |
-                                      PR page           Agent bridge / MCP App
+PR page -> plugin RPC -> GitHub domain service <- review tool
+                                                     ^
+verified activation -> registered factory -> one server per connection
+                                                     |
+              +----------------------+---------------+-----------------+
+      Tools, Resources, Prompts    Skills          Tasks             Events
+             Agent bridge      verified reads  job coordinator  approved watches
 ```
 
-| 能力 | 执行与降级 |
-| --- | --- |
-| Tools、Resources、Prompts | 逐连接协商。通过[智能体桥](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)让每个操作只有一个模型可见入口，支持读取 PR、限定范围的差异资源和按需模板。分别核验用户、模型和 App 调用范围。能力缺失不得自动扩权。 |
-| [Apps](../feature/2026-11-24-desktop-mcp-apps.md) | 隔离 HTML 绑定已记录调用、对话、服务身份与声明资源。限制 App 专用操作及网络来源。重开只读取 UI，不重复写入。停用后保留普通摘要。原生页面与 App 编辑同一份草稿。 |
-| [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) | 长扫描跟踪任务句柄，短暂等待或转入后台，处理输入、到期、取消与唤醒。只保存句柄无法恢复内存服务端任务。仅重新连接可验证的执行。首版返回 `reviewId`，用只读 `open_review` 打开 App。异步直接展示 App 需持久保存调用来源。 |
-| [Events](../feature/2026-12-16-mcp-events-agent-native.md) | 只发布选定事实，定义筛选与载荷 Schema、账号范围和稳定事件 ID。通过流或轮询提供一次性、限时及常驻订阅。去重、记录检查点、限流并将载荷视为不可信。桌面投递无需 webhook。身份变化时暂停。 |
+服务分别声明支持的能力。只有需要工作区的处理器才请求根目录。[智能体桥接层](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)提供已发布的资源和提示词。技能需要资源能力，读取文件前校验清单。[任务](../feature/2026-12-16-mcp-tasks-agent-native.md)通过原连接处理输入、过期、取消和唤醒。[事件](../feature/2026-12-16-mcp-events-agent-native.md)使用经审批的流或轮询，记录检查点、去重并限流。无需公共端口、Webhook 或向其他客户端授权。
 
-MCP 任务跟踪已提交的操作，事件报告随后可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业调度或跟踪工作。通过标识关联，避免重复调度同一操作。插件停用关闭 App 交互并停止新投递。区分远端继续、已确认取消和结果未知。不能因断连而重发写入。
+MCP 任务跟踪已提交的操作。事件报告未来可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业负责调度或监控。关联各自的标识，避免重复提交同一操作。停用插件会阻止新投递。区分远端仍在执行、已确认取消和结果未知。连接关闭后不能直接重提写入。
 
-早期设想把类型化提供方绑定到清单生成的组件引用，以便宿主拒绝清单外的工厂。这条路径没有落地。新提案将工厂绑定到已验证的激活代次，仍为每条连接创建一个服务实例，共用 GitHub 领域服务。
-
-[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)、[Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) 和 [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) 协议细节由适配器处理。缺少扩展时保留普通工具输出或报告不支持的操作。禁止自动开放公共端口、远端回调或向其他桌面客户端授权。
+[Apps](../feature/2026-11-24-desktop-mcp-apps.md)留待独立接入。隔离的 HTML 需绑定已记录的调用、对话、服务和声明的资源。限制 App 专用操作和网络来源。重新打开评审时应读取同一份草稿，不重复写入。停用后保留纯文本摘要。初期使用 `reviewId` 和只读的 `open_review`。直接绑定异步 App 需要持久的调用来源记录。
 
 ### 合并、总结和归档
 

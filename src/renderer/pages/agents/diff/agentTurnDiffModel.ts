@@ -3,18 +3,17 @@ import ignore from 'ignore'
 import { Map as PersistentMap, OrderedMap, Set as PersistentSet } from 'immutable'
 
 import type {
-  AgentDiffSourceContext,
-  AgentDiffSourceContribution,
   DiffFileChangeKind,
   DiffFileContent,
   DiffFileFullContents,
   DiffFileHunk,
   DiffFileSummary,
   DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import { isToolCallError, getToolCallRawOutput } from '@renderer/components/chat/messages/tools/model/toolCallView'
 import { projectFileEdits, loadRecordedEdits, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
+import type { AgentDiffSourceContext, AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 import { PartOverrides, messagePartsAt, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
@@ -392,6 +391,7 @@ export class SessionChangeIndex {
   }
   private readonly pending = new Set<ProjectedTurn>()
   private hasOlder = false
+  private generation = 0
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -402,14 +402,31 @@ export class SessionChangeIndex {
   readonly getSnapshot = () => this.snapshot
   readonly getToolChanges = (id: string) => this.snapshot?.toolDiffById.get(id)?.changes
 
+  /** Releases retained messages, parts, and derived diff structures on session change or unmount. */
+  dispose(): void {
+    this.generation += 1
+    this.rows.clear()
+    this.owners.clear()
+    this.partialPaths.clear()
+    this.files = OrderedMap<string, DiffFileSummary>()
+    this.order.clear()
+    this.pending.clear()
+    this.turnIds = PersistentSet<string>()
+    this.messages = undefined
+    this.parts = undefined
+    this.snapshot = undefined
+    this.hasOlder = false
+  }
+
   private resolveCounts(row: ProjectedTurn) {
     const tasks = [...row.toolDiffById.values()].flatMap((entry) =>
       entry.changes.flatMap((change) => (change.resolveStats ? [change.resolveStats()] : []))
     )
     if (!tasks.length) return
+    const generation = this.generation
     void Promise.all(tasks).then(() => {
       turnCache.delete(row.parts)
-      if (this.rows.get(row.turnId) !== row || !this.messages || !this.parts) return
+      if (this.generation !== generation || this.rows.get(row.turnId) !== row || !this.messages || !this.parts) return
       this.pending.add(row)
       this.reconcile(this.messages, this.parts, this.hasOlder)
     })
