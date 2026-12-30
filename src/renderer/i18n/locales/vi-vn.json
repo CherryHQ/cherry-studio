@@ -4106,7 +4106,6 @@
   "minimal.input.placeholder": "Mô tả điều bạn muốn làm…",
   "minimal.return_home": "Về trang chủ",
   "minimal.session_list": "Danh sách cuộc trò chuyện",
-  "minimal.start_chat_prompt": "Trò chuyện nào",
   "models.action.configure_custom": "Cấu hình các mô hình tùy chỉnh",
   "models.action.pin": "Thêm vào mục yêu thích",
   "models.action.switch_to_dialog": "Chuyển sang hộp thoại",

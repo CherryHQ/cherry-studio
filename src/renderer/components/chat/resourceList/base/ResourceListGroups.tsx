@@ -25,6 +25,7 @@ import {
   RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
   RESOURCE_LIST_LABEL_CLASS,
   RESOURCE_LIST_LEADING_ACTION_SLOT_CLASS,
+  RESOURCE_LIST_NAVIGATION_ROW_CLASS,
   RESOURCE_LIST_SELECTED_ROW_CLASS,
   RESOURCE_LIST_TEXT_START_PADDING_CLASS,
   RESOURCE_LIST_TITLE_FADE_CLASS,
@@ -101,23 +102,22 @@ function GroupHeaderPermanentDelete({ group }: { group: ResourceListGroup }) {
   return null
 }
 
-/**
- * Group-header labels shrink to their text so the collapse chevron can sit right
- * after the name, which means the fade band would eat the tail of names that fit.
- * Measuring is the only way to tell: the label box shrinks below its text exactly
- * when the row runs out of room (left-panel resize, or the hover actions claiming
- * their reserve), and the observer catches both.
- */
-function useLabelOverflow(label: string) {
-  // A callback ref, not useRef: the label span lives in two different JSX branches (collapsible vs
-  // not), so switching presentation swaps the node while `label` stays the same — a ref-only effect
-  // would keep observing the detached node and freeze the fade in its old state.
+export function ResourceListGroupHeaderLabel({
+  label,
+  selected,
+  overflowTooltip = true
+}: {
+  label: string
+  selected?: boolean
+  overflowTooltip?: boolean
+}) {
   const [element, setElement] = useState<HTMLSpanElement | null>(null)
   const [overflowing, setOverflowing] = useState(false)
 
   useEffect(() => {
     if (!element) return
 
+    // Only fade clipped text: short labels leave room for the adjacent badge or chevron.
     const measure = () => setOverflowing(element.scrollWidth - element.clientWidth > 1)
     measure()
     const observer = new ResizeObserver(measure)
@@ -125,7 +125,26 @@ function useLabelOverflow(label: string) {
     return () => observer.disconnect()
   }, [element, label])
 
-  return { overflowing, ref: setElement }
+  const labelSpan = (
+    <span
+      ref={setElement}
+      className={cn(
+        'min-w-0 overflow-hidden text-left text-clip whitespace-nowrap text-inherit',
+        RESOURCE_LIST_LABEL_CLASS,
+        selected && 'font-medium',
+        overflowing && RESOURCE_LIST_TITLE_FADE_CLASS
+      )}>
+      {label}
+    </span>
+  )
+
+  return overflowTooltip && overflowing ? (
+    <Tooltip content={label} placement="top" delay={500} asChild>
+      {labelSpan}
+    </Tooltip>
+  ) : (
+    labelSpan
+  )
 }
 
 type GroupHeaderProps = ComponentProps<'div'> & {
@@ -154,7 +173,7 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
       ref={ref}
       style={style}
       className={cn(
-        'group/resource-list-section flex w-full items-center text-foreground text-sm',
+        'group/resource-list-section flex w-full items-center text-sm text-foreground',
         RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className,
         className
       )}
@@ -216,7 +235,6 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
     [ref]
   )
   const groupState = useResourceListGroupState(group.id)
-  const labelOverflow = useLabelOverflow(group.label)
   const viewGroup = view.groups.find((candidate) => candidate.group.id === group.id)
   const collapsed = groupState.collapsed
   const groupItems = viewGroup?.allItems ?? EMPTY_GROUP_HEADER_ITEMS
@@ -282,30 +300,12 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const menu = hasGroupHeaderContextMenu ? meta.getGroupHeaderMenu?.(group) : undefined
 
   if (!group.label) return null
-  // Type separates kinds of header, not click behaviour: rows naming a manageable entity (agent,
-  // assistant, workdir — the ones carrying hover actions) read as list content, while structural
-  // buckets (time ranges, pinned) take the same recessed typography as the section headers above
-  // them, so the list has exactly two voices instead of three.
-  const groupHeaderLabelClassName = cn(
-    'min-w-0 overflow-hidden text-clip whitespace-nowrap text-left text-inherit',
-    labelOverflow.overflowing && RESOURCE_LIST_TITLE_FADE_CLASS,
-    RESOURCE_LIST_LABEL_CLASS,
-    // The same weight an item row and the entity rail give a selected row: this header is standing
-    // in for one, so it has to read identically.
-    showsSelectedSurface && 'font-medium'
-  )
-  const showLabelOverflowTooltip = !groupHeaderTooltip && labelOverflow.overflowing
-  const labelSpan = (
-    <span ref={labelOverflow.ref} className={groupHeaderLabelClassName}>
-      {group.label}
-    </span>
-  )
-  const groupHeaderLabel = showLabelOverflowTooltip ? (
-    <Tooltip content={group.label} placement="top" delay={500} asChild>
-      {labelSpan}
-    </Tooltip>
-  ) : (
-    labelSpan
+  const groupHeaderLabel = (
+    <ResourceListGroupHeaderLabel
+      label={group.label}
+      selected={showsSelectedSurface}
+      overflowTooltip={!groupHeaderTooltip}
+    />
   )
   const chevron = (
     <ChevronRight
@@ -317,7 +317,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   const headerContent = (
     <div
       className={cn(
-        'relative flex w-full items-center gap-1.5 transition-[color] duration-150',
+        RESOURCE_LIST_NAVIGATION_ROW_CLASS,
         hasLeadingSlot ? 'px-1.5' : 'px-2.5',
         RESOURCE_LIST_VISUAL_ROW_CLASS,
         RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
@@ -406,9 +406,9 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
       {groupHeaderAction && (
         <div
           className={cn(
-            '-ml-1.5 pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
+            'pointer-events-none -ml-1.5 grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
             !hasLeadingSlot && '-mr-1',
-            'group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
+            'group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
           )}
           onClick={stopEventPropagation}
           onContextMenu={stopEventPropagation}
@@ -425,7 +425,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
       ref={setHeaderRef}
       style={style}
       className={cn(
-        'group/resource-list-group flex w-full items-center text-foreground text-sm',
+        'group/resource-list-group flex w-full items-center text-sm text-foreground',
         RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className,
         className
       )}

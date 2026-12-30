@@ -1,28 +1,24 @@
 import { arrayMove } from '@dnd-kit/helpers'
 import { Archive, MessagesSquare, SquarePen } from 'lucide-react'
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useOptimistic,
-  useState,
-  useTransition
-} from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useOptimistic, useState, useTransition } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, PageSidePanel, ScrollArea, SearchInput, Skeleton } from '@cherrystudio/ui'
-import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
+import { useMutation } from '@data/hooks/useDataApi'
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
+  LocalAgentBadge,
   renderAgentEntityIcon,
   ResourceList,
   RESOURCE_LIST_DEFAULT_ROW_LAYOUT,
   RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
   RESOURCE_LIST_LABEL_CLASS,
+  RESOURCE_LIST_NAVIGATION_ROW_CLASS,
   RESOURCE_LIST_SELECTED_ROW_CLASS,
-  RESOURCE_LIST_VISUAL_ROW_CLASS
+  RESOURCE_LIST_VISUAL_ROW_CLASS,
+  ResourceListGroupHeaderLabel,
+  ResourceListLeadingSlot
 } from '@renderer/components/chat/resourceList/base'
 import { useAgentRemoval } from '@renderer/components/chat/resourceList/useAgentRemoval'
 import { useOwnerResourceActivation } from '@renderer/components/chat/resourceList/useOwnerResourceActivation'
@@ -36,8 +32,6 @@ import { useAgentSessionHistoryQuery } from '@renderer/hooks/useAgentSessionPart
 import { toast } from '@renderer/services/toast'
 import { compareConversationListItems } from '@renderer/utils/chat/conversationListSort'
 import { compareResourceOrderKey, getResourceTimeBucket } from '@renderer/utils/chat/resourceListBase'
-import { markdownToPlainText } from '@renderer/utils/markdown'
-import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { matchesSearchText } from '@renderer/utils/pinyin'
 import { isWin } from '@renderer/utils/platform'
 import { applyOptimisticOrder } from '@renderer/utils/resourceEntity'
@@ -47,46 +41,22 @@ import { type AgentEntity, AgentTypeSchema } from '@shared/data/api/schemas/agen
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 const logger = loggerService.withContext('MinimalAgentList')
-const sessionMessagesPath = '/agent-sessions/:sessionId/messages'
+const MINIMAL_AGENT_ROW_CLASS = cn(
+  RESOURCE_LIST_NAVIGATION_ROW_CLASS,
+  RESOURCE_LIST_VISUAL_ROW_CLASS,
+  'px-2.5 has-[[data-resource-list-leading-slot=true]]:px-1.5'
+)
 
-function AgentResultPreview({ id, sessionId, enabled }: { id: string; sessionId?: string; enabled: boolean }) {
-  const { t } = useTranslation()
-  const params = { sessionId: sessionId ?? '' }
-  const canReadPreview = enabled && !!sessionId
-  const { data, isLoading, refetch } = useQuery(sessionMessagesPath, {
-    enabled: canReadPreview,
-    params,
-    query: { limit: 20, deferToolOutputs: true },
-    swrOptions: { keepPreviousData: !enabled, dedupingInterval: 0 }
-  })
-  useDataChange(canReadPreview ? sessionMessagesPath : [], () => void refetch(), { routeParams: params })
-
-  let preview = ''
-  for (const message of data?.items ?? []) {
-    if (message.role !== 'assistant' || message.status !== 'success') continue
-    preview = markdownToPlainText(getTextFromParts(message.data.parts ?? []))
-      .replace(/\s+/g, ' ')
-      .trim()
-    if (preview) break
-  }
-
-  return (
-    <span id={id} className="truncate font-normal text-xs leading-4 text-muted-foreground">
-      {preview || t(isLoading ? 'common.loading' : 'minimal.start_chat_prompt')}
-    </span>
-  )
-}
-
-function AgentRowContent({ agent, children }: { agent: AgentEntity; children?: ReactNode }) {
+function AgentRowContent({ agent, icon, selected }: { agent: AgentEntity; icon: ReactNode; selected?: boolean }) {
   return (
     <>
-      <span className="flex shrink-0">{renderAgentEntityIcon('emoji', agent, undefined, 32)}</span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm leading-5" title={agent.name}>
-          {agent.name}
-        </span>
-        {children}
-      </span>
+      {icon && (
+        <ResourceListLeadingSlot aria-hidden="true" variant="groupHeader">
+          {icon}
+        </ResourceListLeadingSlot>
+      )}
+      <ResourceListGroupHeaderLabel label={agent.name} selected={selected} />
+      {agent.type === 'local' && <LocalAgentBadge />}
     </>
   )
 }
@@ -211,14 +181,12 @@ function SessionDrawerBody({
 
 export function MinimalAgentList({
   source,
-  dataEnabled = true,
   activeSessionId,
   onSelect,
   onCreate,
   onActiveAgentDeleted
 }: {
   source: SessionSource
-  dataEnabled?: boolean
   activeSessionId: string | null
   onSelect: (session: AgentSessionEntity, created: boolean) => void
   onCreate: (agentId: string) => Promise<AgentSessionEntity>
@@ -234,7 +202,8 @@ export function MinimalAgentList({
   })
   const { trigger: reorderAgent } = useMutation('PATCH', '/agents/:id/order', { refresh: ['/agents'] })
   const { t } = useTranslation()
-  const previewId = useId()
+  const [iconType] = usePreference('agent.icon_type')
+  const [defaultModelId] = usePreference('chat.default_model_id')
   const [drawerAgentId, setDrawerAgentId] = useState<string | null>(null)
   const [resolvingSession, setResolvingSession] = useState(false)
   const [isReordering, startReorder] = useTransition()
@@ -314,24 +283,9 @@ export function MinimalAgentList({
 
   const activeAgentId = source.sessions.find((session) => session.id === activeSessionId)?.agentId
   const drawerAgent = availableAgents.find((agent) => agent.id === drawerAgentId)
-  const latestSessions = useMemo(() => {
-    const latest = new Map<string, AgentSessionEntity>()
-    for (const session of source.sessions) {
-      if (!session.agentId) continue
-      const previous = latest.get(session.agentId)
-      if (
-        !previous ||
-        session.lastActivityAt > previous.lastActivityAt ||
-        (session.lastActivityAt === previous.lastActivityAt && session.id < previous.id)
-      ) {
-        latest.set(session.agentId, session)
-      }
-    }
-    return latest
-  }, [source.sessions])
   return (
-    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col gap-1.5 px-3 pt-1.5 pb-3' }}>
-      {isLoading && agents.length === 0 && <Skeleton className="h-11 w-full rounded-lg" />}
+    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex flex-col px-1.5 pt-[3px] pb-3' }}>
+      {isLoading && agents.length === 0 && <Skeleton className={cn(RESOURCE_LIST_VISUAL_ROW_CLASS, 'w-full')} />}
       {error && (
         <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
           <Button variant="ghost" onClick={() => void refetch()}>
@@ -342,76 +296,78 @@ export function MinimalAgentList({
       <SidebarSortableList
         items={orderedAgents}
         itemKey="id"
-        className="gap-1.5"
         disabled={orderedAgents.length < 2 || opening || isReordering || !!error}
         onReorder={handleReorder}
         renderDragOverlay={(agent) => (
-          <div aria-hidden className="flex h-11 w-full min-w-0 items-center gap-2 rounded-lg bg-sidebar px-2 py-1">
-            <AgentRowContent agent={agent} />
+          <div aria-hidden className={cn(RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className, 'flex items-center')}>
+            <div className={cn(MINIMAL_AGENT_ROW_CLASS, 'bg-sidebar text-foreground')}>
+              <AgentRowContent agent={agent} icon={renderAgentEntityIcon(iconType, agent, defaultModelId)} />
+            </div>
           </div>
         )}>
         {(agent, guardClick) => (
-          <CommandContextMenu
-            key={agent.id}
-            location="resource.context"
-            target={{ agentId: agent.id }}
-            contributions={[
-              {
-                type: 'command',
-                id: 'edit-agent',
-                label: t('agent.edit.title'),
-                icon: <SquarePen />,
-                run: () => openResourceEditDialog({ kind: 'agent', id: agent.id })
-              },
-              {
-                type: 'command',
-                id: 'session-list',
-                label: t('minimal.session_list'),
-                icon: <MessagesSquare />,
-                enabled: !opening,
-                run: () => setDrawerAgentId(agent.id)
-              },
-              ...(isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
-                ? []
-                : [
-                    { type: 'separator' as const },
-                    {
-                      type: 'command' as const,
-                      id: 'archive-agent',
-                      label: t('common.archive'),
-                      icon: <Archive />,
-                      enabled: !opening && deletingAgentId === null,
-                      run: () => void handleDeleteAgent(agent.id)
-                    }
-                  ])
-            ]}>
-            <Button
-              type="button"
-              data-dnd-row-control
-              aria-label={agent.name}
-              aria-describedby={`${previewId}-${agent.id}`}
-              variant="ghost"
-              aria-disabled={opening || undefined}
-              aria-pressed={activeAgentId === agent.id}
-              className="h-11 w-full min-w-0 justify-start gap-2 rounded-lg px-2 py-1 text-left transition-[color] focus-visible:inset-ring-1 focus-visible:inset-ring-sidebar-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-sidebar-accent-foreground"
-              onClick={guardClick(agent.id, async () => {
-                if (opening) return
-                setResolvingSession(true)
-                try {
-                  await activateOwnerResource({ agentId: agent.id, target: 'latest' })
-                } finally {
-                  setResolvingSession(false)
-                }
-              })}>
-              <AgentRowContent agent={agent}>
-                <AgentResultPreview
-                  id={`${previewId}-${agent.id}`}
-                  sessionId={latestSessions.get(agent.id)?.id}
-                  enabled={dataEnabled}
+          <div key={agent.id} className={cn(RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className, 'flex items-center')}>
+            <CommandContextMenu
+              location="resource.context"
+              target={{ agentId: agent.id }}
+              contributions={[
+                {
+                  type: 'command',
+                  id: 'edit-agent',
+                  label: t('agent.edit.title'),
+                  icon: <SquarePen />,
+                  run: () => openResourceEditDialog({ kind: 'agent', id: agent.id })
+                },
+                {
+                  type: 'command',
+                  id: 'session-list',
+                  label: t('minimal.session_list'),
+                  icon: <MessagesSquare />,
+                  enabled: !opening,
+                  run: () => setDrawerAgentId(agent.id)
+                },
+                ...(isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
+                  ? []
+                  : [
+                      { type: 'separator' as const },
+                      {
+                        type: 'command' as const,
+                        id: 'archive-agent',
+                        label: t('common.archive'),
+                        icon: <Archive />,
+                        enabled: !opening && deletingAgentId === null,
+                        run: () => void handleDeleteAgent(agent.id)
+                      }
+                    ])
+              ]}>
+              <button
+                type="button"
+                data-dnd-row-control
+                aria-label={agent.name}
+                aria-disabled={opening || undefined}
+                aria-pressed={activeAgentId === agent.id}
+                className={cn(
+                  MINIMAL_AGENT_ROW_CLASS,
+                  'cursor-pointer focus-visible:inset-ring-1 focus-visible:inset-ring-sidebar-ring',
+                  activeAgentId === agent.id ? RESOURCE_LIST_SELECTED_ROW_CLASS : RESOURCE_LIST_INTERACTIVE_ROW_CLASS
+                )}
+                onClick={guardClick(agent.id, async () => {
+                  if (opening) return
+                  setResolvingSession(true)
+                  try {
+                    await activateOwnerResource({ agentId: agent.id, target: 'latest' })
+                  } finally {
+                    setResolvingSession(false)
+                  }
+                })}>
+                <AgentRowContent
+                  agent={agent}
+                  icon={renderAgentEntityIcon(iconType, agent, defaultModelId)}
+                  selected={activeAgentId === agent.id}
                 />
-              </AgentRowContent>
-            </Button>
-          </CommandContextMenu>
+              </button>
+            </CommandContextMenu>
+          </div>
         )}
       </SidebarSortableList>
       <PageSidePanel

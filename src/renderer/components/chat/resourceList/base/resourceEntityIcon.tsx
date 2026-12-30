@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
-import { Bot, Check } from 'lucide-react'
+import { Bot, Check, Monitor } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { CherryIpState } from '@cherrystudio/cherry-avatar'
 import { EmojiIcon } from '@cherrystudio/ui'
@@ -135,6 +136,13 @@ export function renderAgentEntityIcon(
       className="rounded-full object-cover"
       fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
     />
+  )
+}
+
+export function LocalAgentBadge() {
+  const { t } = useTranslation()
+  return (
+    <Monitor size={12} className="shrink-0 text-foreground-tertiary" role="img" aria-label={t('local_agents.badge')} />
   )
 }
 

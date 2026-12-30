@@ -9,6 +9,9 @@ export const estimateResourceListDefaultRowSize = () => RESOURCE_LIST_DEFAULT_RO
 // Leave 4px above and below a 26px avatar without changing the virtual row height.
 export const RESOURCE_LIST_VISUAL_ROW_CLASS = 'h-8 rounded-lg has-[[data-slot=emoji-icon]]:h-8.5'
 
+export const RESOURCE_LIST_NAVIGATION_ROW_CLASS =
+  'relative flex w-full items-center gap-1.5 transition-[color] duration-150'
+
 export type ResourceListPresentation = 'left-panel' | 'right-panel'
 
 type ResourceListPresentationClassNames = {

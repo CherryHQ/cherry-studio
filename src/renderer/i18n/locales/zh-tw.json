@@ -4106,7 +4106,6 @@
   "minimal.input.placeholder": "描述你想做的事…",
   "minimal.return_home": "返回首頁",
   "minimal.session_list": "對話清單",
-  "minimal.start_chat_prompt": "來聊聊吧",
   "models.action.configure_custom": "設定自訂模型",
   "models.action.pin": "收藏此模型",
   "models.action.switch_to_dialog": "切換為對話框",

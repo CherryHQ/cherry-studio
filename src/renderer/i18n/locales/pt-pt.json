@@ -4106,7 +4106,6 @@
   "minimal.input.placeholder": "Descreva o que pretende fazer…",
   "minimal.return_home": "Voltar ao início",
   "minimal.session_list": "Lista de conversas",
-  "minimal.start_chat_prompt": "Vamos conversar",
   "models.action.configure_custom": "Configurar modelos personalizados",
   "models.action.pin": "Adicionar aos favoritos",
   "models.action.switch_to_dialog": "Mudar para janela de diálogo",
