@@ -1,71 +1,23 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import KnowledgeEntityNameDialog from '../KnowledgeEntityNameDialog'
+import RenameKnowledgeGroupDialog from '../RenameKnowledgeGroupDialog'
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: ({
-    children,
-    loading,
-    type = 'button',
-    ...props
-  }: {
-    children: ReactNode
-    loading?: boolean
-    type?: 'button' | 'submit'
-    [key: string]: unknown
-  }) => (
-    <button type={type} {...props}>
-      {loading ? 'loading' : children}
-    </button>
-  ),
-  Dialog: ({ children, open }: { children: ReactNode; open: boolean }) => (open ? <div>{children}</div> : null),
-  DialogContent: ({
-    children,
-    closeOnOverlayClick,
-    size,
-    ...props
-  }: {
-    children: ReactNode
-    closeOnOverlayClick?: boolean
-    size?: string
-    [key: string]: unknown
-  }) => {
-    void closeOnOverlayClick
-    return (
-      <div role="dialog" data-size={size} {...props}>
-        {children}
-      </div>
-    )
-  },
-  DialogFooter: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-    <div {...props}>{children}</div>
-  ),
-  DialogHeader: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-    <div {...props}>{children}</div>
-  ),
-  DialogTitle: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-    <h1 {...props}>{children}</h1>
-  ),
-  FieldError: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-    <div role="alert" {...props}>
-      {children}
-    </div>
-  ),
-  Input: (props: Record<string, unknown>) => <input {...props} />,
-  Label: ({ children, ...props }: { children: ReactNode; [key: string]: unknown }) => (
-    <label {...props}>{children}</label>
-  )
-}))
+vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
+    t: (key: string, options?: { max: number }) =>
       (
         ({
           'common.cancel': '取消',
           'common.name': '名称',
+          'common.group.name_max_length': `分组名称不能超过 ${options?.max} 个字符`,
+          'knowledge.groups.rename_title': '重命名分组',
+          'knowledge.groups.rename': '重命名',
+          'knowledge.groups.error.failed_to_update': '重命名分组失败',
           'knowledge.name_required': '知识库名称为必填项'
         }) as Record<string, string>
       )[key] ?? key
@@ -159,5 +111,45 @@ describe('KnowledgeEntityNameDialog', () => {
       expect(onSubmit).toHaveBeenCalledWith('Archive')
     })
     expect(screen.getByText('更新失败: boom')).toBeInTheDocument()
+  })
+
+  it('blocks long knowledge group names and keeps write failure details out of the dialog', async () => {
+    const user = userEvent.setup()
+    const groupId = '303e4567-e89b-42d3-a456-426614174000'
+    const onSubmit = vi.fn().mockRejectedValue(new Error(`Write failed in PATCH /groups/${groupId}`))
+    const onOpenChange = vi.fn()
+    render(
+      <RenameKnowledgeGroupDialog
+        open
+        initialName="Research"
+        isSubmitting={false}
+        onSubmit={onSubmit}
+        onOpenChange={onOpenChange}
+      />
+    )
+
+    const dialog = screen.getByRole('dialog', { name: '重命名分组' })
+    const input = screen.getByRole('textbox', { name: '名称' })
+    const save = screen.getByRole('button', { name: '重命名' })
+    const longName = 'A'.repeat(65)
+    await user.clear(input)
+    await user.paste(longName)
+    await user.click(save)
+
+    expect(onSubmit).toHaveBeenCalledTimes(0)
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue(longName)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('分组名称不能超过 64 个字符')
+
+    await user.clear(input)
+    await user.type(input, 'Archive')
+    await user.click(save)
+
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Archive')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(dialog).toBeInTheDocument()
+    expect(input).toHaveValue('Archive')
+    expect(screen.getByRole('alert').textContent).toBe('重命名分组失败')
   })
 })

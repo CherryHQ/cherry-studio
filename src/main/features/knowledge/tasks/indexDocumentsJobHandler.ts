@@ -59,7 +59,8 @@ type LoadedIndexDocumentsInput = {
 type LoadedDocuments = Awaited<ReturnType<typeof loadKnowledgeItemDocuments>>
 
 export function createIndexDocumentsJobHandler(
-  knowledgeLockManager: KeyedMutex
+  knowledgeLockManager: KeyedMutex,
+  onIndexReady?: (payload: { baseId: string; itemId: string; name?: string }) => void
 ): JobHandler<KnowledgeIndexDocumentsPayload> {
   return {
     // Don't auto-resume on restart — a deliberate app quit must not re-spend the
@@ -102,10 +103,21 @@ export function createIndexDocumentsJobHandler(
         // Completing here would make a scanned/image-only PDF look searchable while
         // persisting an empty material. Reject before embedding or replacement so the
         // normal settlement path exposes a failed, reindexable item with this reason.
+        // Keep the thrown value as the stable `empty_indexable_text` code (the
+        // renderer localizes it); put the actionable diagnostics only in the log
+        // because a scanned PDF that went through local OCR should already have
+        // failed earlier with a component-level message (#24551).
+        const totalChars = documents.reduce((sum, document) => sum + document.text.length, 0)
         logger.warn('Knowledge item produced no indexable text; failing indexing', {
           baseId: ctx.input.baseId,
           itemId: ctx.input.itemId,
-          jobId: ctx.jobId
+          jobId: ctx.jobId,
+          itemType: readableItem.type,
+          fileProcessorId: base.fileProcessorId,
+          materialRelativePath: toMaterialRelativePath(readableItem),
+          documentCount: documents.length,
+          totalChars,
+          contentTextLength: chunked.contentText.length
         })
         throw new Error(KNOWLEDGE_ITEM_ERROR_EMPTY_INDEXABLE_TEXT)
       }
@@ -130,7 +142,7 @@ export function createIndexDocumentsJobHandler(
         if (!written) return
 
         reportKnowledgeProgress(ctx, 100, { stage: 'done', currentFile: 1, totalFiles: 1 })
-        return { embedded: rebuildInput.usesEmbeddings }
+        return { embedded: rebuildInput.usesEmbeddings, written: true }
       } finally {
         lingerEmbeddingProgress(ctx.input.itemId)
       }
@@ -138,11 +150,19 @@ export function createIndexDocumentsJobHandler(
 
     async onSettled(event) {
       await markKnowledgeItemFailedOnSettled(event, logger, 'Failed to flip knowledge item to failed in onSettled')
-      if (event.status !== 'completed' || !(event.output as { embedded?: boolean } | undefined)?.embedded) return
+      if (event.status !== 'completed') return
+      const output = event.output as { embedded?: boolean; written?: boolean } | undefined
+      if (!output?.written && !output?.embedded) return
       try {
         const item = knowledgeItemService.getById(event.input.itemId)
         if (item.status === 'deleting') return
         const base = knowledgeBaseService.getById(event.input.baseId)
+        onIndexReady?.({
+          baseId: base.id,
+          itemId: item.id,
+          name: getKnowledgeItemDisplayTitle(item)
+        })
+        if (!output?.embedded) return
         await application.get('NotificationService').publish(
           {
             eventKey: `knowledge:${event.jobId}`,
@@ -294,9 +314,12 @@ async function ensureSnapshot(
       // Another job captured the snapshot (or the item changed) while we produced.
       return isIndexableKnowledgeItem(latest) ? latest : item
     }
-    // A deleting row's pending cleanup still unlinks its paths, so the snapshot must not claim them.
+    const latestBase = knowledgeBaseService.getById(ctx.input.baseId)
+    // A deleting row's pending cleanup still unlinks its paths, and an in-flight file
+    // processor still claims its prospective `.md` target, so the snapshot must not take either.
     const reservedPaths = collectKnowledgeReservedRelativePaths(
-      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true })
+      knowledgeItemService.getItemsByBaseId(ctx.input.baseId, { includeDeleting: true }),
+      { fileProcessorId: latestBase.fileProcessorId }
     )
     const relativePath = await spec.capture(snapshot, reservedPaths)
     const updated = knowledgeItemService.updateSnapshotRelativePath(ctx.input.itemId, spec.type, relativePath)

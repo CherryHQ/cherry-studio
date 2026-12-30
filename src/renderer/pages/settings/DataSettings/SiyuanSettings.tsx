@@ -1,26 +1,36 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
   SettingGroup,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
+
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsInputClassName,
+  dataSettingsFieldActionsClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('SiyuanSettings')
 
 const SiyuanSettings: FC = () => {
   const [siyuanApiUrl, setSiyuanApiUrl] = usePreference('data.integration.siyuan.api_url')
-  const [siyuanToken, setSiyuanToken] = usePreference('data.integration.siyuan.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [siyuanBoxId, setSiyuanBoxId] = usePreference('data.integration.siyuan.box_id')
   const [siyuanRootPath, setSiyuanRootPath] = usePreference('data.integration.siyuan.root_path')
 
@@ -29,10 +39,6 @@ const SiyuanSettings: FC = () => {
 
   const handleApiUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setSiyuanApiUrl(e.target.value)
-  }
-
-  const handleTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setSiyuanToken(e.target.value)
   }
 
   const handleBoxIdChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -52,12 +58,15 @@ const SiyuanSettings: FC = () => {
   }
 
   const handleCheckConnection = async () => {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.siyuan.token')
     try {
-      if (!siyuanApiUrl || !siyuanToken) {
+      if (!siyuanApiUrl || !configured) {
         toast.error(t('settings.data.siyuan.check.empty_config'))
         return
       }
 
+      const siyuanToken = await revealCredential(preferenceAddress('data.integration.siyuan.token'))
       const response = await fetch(`${siyuanApiUrl}/api/notebook/lsNotebooks`, {
         method: 'POST',
         headers: {
@@ -85,72 +94,70 @@ const SiyuanSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.siyuan.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-siyuan-api-url" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.siyuan.api_url')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.siyuan.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-siyuan-api-url" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.siyuan.api_url')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.siyuan.api_url')}
+            className={dataSettingsInputClassName}
             type="text"
             value={siyuanApiUrl || ''}
             onChange={handleApiUrlChange}
             placeholder={t('settings.data.siyuan.api_url_placeholder')}
           />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-siyuan-token" className="scroll-mt-6">
-        <SettingRowTitle className="flex items-center gap-1.5">
-          <span>{t('settings.data.siyuan.token.label')}</span>
-          <HelpTooltip
-            content={t('settings.data.siyuan.token.help')}
-            placement="left"
-            iconProps={{ className: 'text-text-2 cursor-pointer' }}
-            onClick={handleSiyuanHelpClick}
-          />
-        </SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
-          <RowFlex className="w-full min-w-0 items-center gap-2">
-            <Input
-              type="password"
-              value={siyuanToken || ''}
-              onChange={handleTokenChange}
-              onBlur={handleTokenChange}
-              placeholder={t('settings.data.siyuan.token_placeholder')}
-              style={{ width: '100%' }}
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-siyuan-token" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            <span>{t('settings.data.siyuan.token.label')}</span>
+            <HelpTooltip
+              content={t('settings.data.siyuan.token.help')}
+              placement="left"
+              iconProps={{ className: 'text-text-2 cursor-pointer' }}
+              onClick={handleSiyuanHelpClick}
             />
-            <Button onClick={handleCheckConnection} variant="outline" className="h-9 shrink-0">
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            <PreferenceSecretInput
+              ref={secretRef}
+              name="data.integration.siyuan.token"
+              label={t('settings.data.siyuan.token.label')}
+              className={dataSettingsInputClassName}
+            />
+            <Button onClick={handleCheckConnection} variant="outline" className="h-8 shrink-0">
               {t('settings.data.siyuan.check.button')}
             </Button>
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.siyuan.box_id')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.siyuan.box_id')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.siyuan.box_id')}
+            className={dataSettingsInputClassName}
             type="text"
             value={siyuanBoxId || ''}
             onChange={handleBoxIdChange}
             placeholder={t('settings.data.siyuan.box_id_placeholder')}
           />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.siyuan.root_path')}</SettingRowTitle>
-        <RowFlex className={`${settingsControlClasses.text} items-center gap-2`}>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.siyuan.root_path')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.siyuan.root_path')}
+            className={dataSettingsInputClassName}
             type="text"
             value={siyuanRootPath || ''}
             onChange={handleRootPathChange}
             placeholder={t('settings.data.siyuan.root_path_placeholder')}
           />
-        </RowFlex>
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

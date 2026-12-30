@@ -113,16 +113,35 @@ describe('local agent model catalog cache', () => {
 
   it('reuses the catalog across model selections but separates different agents', async () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce(first)
+    const agent = { id: 'one', updatedAt: 'before-selection', localRuntime: { ...config, providerId: 'provider' } }
     const { result, rerender } = renderHook(
-      ({ identity, config }) => useLocalAgentModelCatalog(identity, config, true),
-      { initialProps: { identity: 'one', config } }
+      ({ agent, config }) => useLocalAgentModelCatalog('codex', config, true, agent),
+      { initialProps: { agent, config } }
     )
     await waitFor(() => expect(result.current.catalog).toEqual(first))
-    rerender({ identity: 'one', config: { ...config, nativeModel: 'first' } })
+    rerender({ agent: { ...agent, updatedAt: 'after-selection' }, config: { ...config, nativeModel: 'first' } })
     expect(result.current.catalog).toEqual(first)
     expect(ipcApi.request).toHaveBeenCalledTimes(1)
     vi.mocked(ipcApi.request).mockResolvedValueOnce({ models: [] })
-    rerender({ identity: 'two', config })
+    rerender({ agent: { ...agent, id: 'two' }, config })
     await waitFor(() => expect(result.current.catalog).toEqual({ models: [] }))
+  })
+
+  it('refreshes after the saved provider is updated, even when its public launch settings are unchanged', async () => {
+    vi.mocked(ipcApi.request).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    const agent = {
+      id: 'one',
+      localRuntime: { ...config, providerId: 'provider', providerCatalogFingerprint: 'original' }
+    }
+    const { result, rerender } = renderHook((agent) => useLocalAgentModelCatalog('codex', config, true, agent), {
+      initialProps: agent
+    })
+    await waitFor(() => expect(result.current.catalog).toEqual(first))
+
+    rerender({
+      ...agent,
+      localRuntime: { ...agent.localRuntime, providerCatalogFingerprint: 'credentials-changed' }
+    })
+    await waitFor(() => expect(result.current.catalog).toEqual(second))
   })
 })

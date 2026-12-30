@@ -187,14 +187,7 @@ function verifyPersistence(messages: readonly CherryUIMessage[]): boolean {
   )
   const parts = root.parts(id)
   const serialized = JSON.parse(JSON.stringify(parts ?? []))
-  storedMessages.replaceMessageParts(
-    sessionId,
-    id,
-    parts,
-    root.checkpoint(),
-    root.partPlacement(id)?.partIds,
-    root.partPlacement(id)?.positions
-  )
+  storedMessages.replaceMessageParts(sessionId, id, root.partBody(id) ?? parts, root.checkpoint())
   const restored = new RootMessageProjection(context.id, { lastPos: storedMessages.lastTimelinePosition(sessionId) })
   const changes = restored.accept({ contextId: context.id, messages, live: [], replaces: {}, removed: [] }, id)
   return (

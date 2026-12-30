@@ -3,6 +3,8 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { convertToModelMessages, generateText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { AnthropicMessageConverter } from '../adapters/converters/AnthropicMessageConverter'
+import { GeminiMessageConverter } from '../adapters/converters/GeminiMessageConverter'
 import { OpenAiMessageConverter } from '../adapters/converters/OpenAiMessageConverter'
 import { OpenAiResponsesMessageConverter } from '../adapters/converters/OpenAiResponsesMessageConverter'
 
@@ -101,5 +103,69 @@ describe.each(['openai', 'openai-responses'] as const)('blank client tool serial
         ]
       }
     )
+  })
+})
+
+describe('blank tool declarations and malformed assistant tool_calls replay (#12397)', () => {
+  it('filters whitespace-only and empty tool declarations in Gemini and Anthropic converters', () => {
+    const gemini = new GeminiMessageConverter()
+    const geminiTools = gemini.toAiSdkTools({
+      tools: [
+        {
+          functionDeclarations: [
+            { name: '' },
+            { name: '   ' },
+            { name: 'search', description: 'Search docs', parameters: { type: 'OBJECT', properties: {} } }
+          ]
+        }
+      ]
+    })
+    expect(Object.keys(geminiTools ?? {})).toEqual(['search'])
+
+    const anthropic = new AnthropicMessageConverter()
+    const anthropicTools = anthropic.toAiSdkTools({
+      model: 'claude-sonnet-4-5',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hi' }],
+      tools: [
+        { name: '', input_schema: { type: 'object', properties: {} } },
+        { name: '   ', input_schema: { type: 'object', properties: {} } },
+        { name: 'search', input_schema: { type: 'object', properties: {} } }
+      ]
+    })
+    expect(Object.keys(anthropicTools ?? {})).toEqual(['search'])
+  })
+
+  it('tolerates omitted toolCall.type and skips blank tool names when replaying OpenAI assistant history', () => {
+    const converter = new OpenAiMessageConverter()
+    const uiMessages = converter.toUIMessages({
+      model: 'openai:gpt-4.1',
+      messages: [
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            // Missing `type` (sent by some OpenAI-compatible clients)
+            { id: 'call_valid', function: { name: 'lookup', arguments: '{"q":"cherry"}' } } as never,
+            // Blank function name (must be dropped rather than replayed as empty name)
+            { id: 'call_blank', type: 'function', function: { name: '   ', arguments: '{}' } },
+            // Missing function object
+            { id: 'call_missing_fn', type: 'function' } as never
+          ]
+        },
+        { role: 'tool', tool_call_id: 'call_valid', content: 'ok' }
+      ]
+    })
+    expect(uiMessages).toHaveLength(1)
+    expect(uiMessages[0].parts).toEqual([
+      {
+        type: 'dynamic-tool',
+        toolName: 'lookup',
+        toolCallId: 'call_valid',
+        state: 'output-available',
+        input: { q: 'cherry' },
+        output: 'ok'
+      }
+    ])
   })
 })

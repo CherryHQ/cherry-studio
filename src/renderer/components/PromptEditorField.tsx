@@ -13,9 +13,7 @@ import { StaticMarkdown } from '@renderer/components/markdown'
 import { cn } from '@renderer/utils/style'
 
 // The first lines stop short of the corner controls instead of running under them.
-const promptEditorExtensions = [
-  EditorView.theme({ '&.cm-focused': { outline: 'none' }, '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })
-]
+const promptEditorExtensions = [EditorView.theme({ '.cm-line:nth-child(-n+2)': { paddingRight: '4rem' } })]
 
 /** A control in the editor's style: icon-only and named by its tooltip, or with `showLabel` its text beside the icon. */
 export function PromptEditorIconButton({
@@ -164,7 +162,7 @@ export function PromptEditorField({
           aria-invalid={hasError || undefined}
           onMouseDown={handleEditorAreaMouseDown}
           className={cn(
-            'relative max-w-full min-w-0 overflow-hidden rounded-md border bg-background transition-all',
+            'relative max-w-full min-w-0 overflow-hidden rounded-md border bg-background transition-colors',
             fill && 'flex min-h-0 flex-1 flex-col',
             hasError ? 'border-error-border focus-within:border-error' : 'border-border focus-within:border-ring',
             disabled && 'cursor-not-allowed opacity-50'

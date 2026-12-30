@@ -1,34 +1,49 @@
 import { EmbeddedResourceSchema } from '@modelcontextprotocol/core'
 import { isToolUIPart, type UIMessage } from 'ai'
 
-import type { McpResource } from '@shared/types/mcp'
+import type { McpResource, McpServerOrigin } from '@cherrystudio/protocol/domain/mcp'
+import { persistedToolResourceBlobSchema, type PersistedResourceBlobRef } from '@shared/ai/toolMediaRef'
+
+export type McpToolResource = McpResource & { blobRef?: PersistedResourceBlobRef }
 
 export function mcpToolResourceKey(serverId: string, uri: string): string {
   return JSON.stringify([serverId, uri])
 }
 
 export function registerMcpToolResources(
-  resources: Map<string, McpResource>,
+  resources: Map<string, McpToolResource>,
   output: unknown,
-  source: { serverId: string; serverName: string }
+  source: McpServerOrigin
 ): void {
   if (!output || typeof output !== 'object' || !('content' in output) || !Array.isArray(output.content)) return
   if ('isError' in output && output.isError) return
   for (const item of output.content) {
     const parsed = EmbeddedResourceSchema.safeParse(item)
-    if (!parsed.success) continue
-    const resource = parsed.data.resource
-    resources.set(mcpToolResourceKey(source.serverId, resource.uri), {
-      ...resource,
+    if (parsed.success) {
+      const resource = parsed.data.resource
+      resources.set(mcpToolResourceKey(source.serverId, resource.uri), {
+        ...resource,
+        ...source,
+        name: resource.uri
+      })
+      continue
+    }
+    const persisted = persistedToolResourceBlobSchema.safeParse(item)
+    if (!persisted.success) continue
+    const { uri, mimeType, blobRef } = persisted.data.resource
+    resources.set(mcpToolResourceKey(source.serverId, uri), {
+      uri,
+      mimeType: mimeType ?? blobRef.mimeType,
+      blobRef,
       ...source,
-      name: resource.uri
+      name: uri
     })
   }
 }
 
 /** Only assistant tool results grant access; user text and tool arguments never do. */
-export function collectMcpToolResources(messages: UIMessage[]): Map<string, McpResource> {
-  const resources = new Map<string, McpResource>()
+export function collectMcpToolResources(messages: UIMessage[]): Map<string, McpToolResource> {
+  const resources = new Map<string, McpToolResource>()
   for (const message of messages) {
     if (message.role !== 'assistant') continue
     for (const part of message.parts) {

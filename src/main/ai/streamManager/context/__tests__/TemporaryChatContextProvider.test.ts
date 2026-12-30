@@ -1,7 +1,9 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AiStreamOpenRequest } from '@shared/ai/transport'
+import { aiStreamAdmissionReasons, type AiStreamOpenRequest } from '@shared/ai/transport'
+
+import { AiStreamAdmissionError } from '../../admission'
 
 // ── Service mocks ────────────────────────────────────────────────────
 
@@ -29,6 +31,11 @@ vi.mock('@data/services/AssistantService', () => ({
 const getByKeyMock = vi.fn()
 vi.mock('@main/data/services/ModelService', () => ({
   modelService: { getByKey: getByKeyMock }
+}))
+
+const getByProviderIdMock = vi.fn()
+vi.mock('@main/data/services/ProviderService', () => ({
+  providerService: { getByProviderId: getByProviderIdMock }
 }))
 
 const { TemporaryChatContextProvider } = await import('../TemporaryChatContextProvider')
@@ -68,6 +75,7 @@ describe('TemporaryChatContextProvider', () => {
     retainAvatarMock.mockReset()
     getAssistantByIdMock.mockReset()
     getByKeyMock.mockReset()
+    getByProviderIdMock.mockReset()
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
 
@@ -75,6 +83,7 @@ describe('TemporaryChatContextProvider', () => {
     hasTopicMock.mockReturnValue(true)
     getTopicMock.mockReturnValue({ id: '1', assistantId: 'asst_1' })
     getAssistantByIdMock.mockReturnValue({ id: 'asst_1', modelId: 'openai::gpt-4o' })
+    getByProviderIdMock.mockReturnValue({ id: 'openai', name: 'OpenAI', isEnabled: true })
     getByKeyMock.mockReturnValue({
       id: 'openai::gpt-4o',
       providerId: 'openai',
@@ -211,6 +220,14 @@ describe('TemporaryChatContextProvider', () => {
     expect(prepared.models[0].request.knowledgeBaseIds).toEqual(['kb-1', 'kb-2'])
   })
 
+  it('passes a one-shot window on to the request, so it is not offered inline UI', async () => {
+    const prepared = await provider.prepareDispatch(makeSubscriber(), openReq({ oneShot: true }), {
+      hasLiveStream: false
+    })
+
+    expect(prepared.models[0].request.oneShot).toBe(true)
+  })
+
   it('retains a captured avatar before prepareDispatch first yields', async () => {
     const fileId = '019606a0-0000-7000-8000-00000000aa05'
     getAssistantByIdMock.mockReturnValue({
@@ -237,5 +254,17 @@ describe('TemporaryChatContextProvider', () => {
       'history failed'
     )
     expect(retainAvatarMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects dispatch without appending messages when the provider is disabled (#29970)', async () => {
+    getByProviderIdMock.mockReturnValue({ id: 'openai', name: 'OpenAI', isEnabled: false })
+
+    const err = await provider
+      .prepareDispatch(makeSubscriber(), openReq(), { hasLiveStream: false })
+      .catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(AiStreamAdmissionError)
+    expect((err as AiStreamAdmissionError).reason).toBe(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+    expect(appendMessageMock).not.toHaveBeenCalled()
   })
 })

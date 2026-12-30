@@ -890,13 +890,27 @@ async function readWebBody(
 }
 
 function createBodyAccumulator(contentType?: string, requestHeaders?: Record<string, string>) {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let text = ''
   let size = 0
   let truncated = false
   let note: string | undefined
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   let byteSize = 0
   let decodingFailed = false
+
+  const appendText = (value: string) => {
+    if (!value) return
+    size += value.length
+    if (text.length >= MAX_BODY_CHARS) {
+      truncated = true
+      return
+    }
+
+    const remaining = MAX_BODY_CHARS - text.length
+    text += value.slice(0, remaining)
+    if (value.length > remaining) truncated = true
+  }
+
   const appendBytes = (bytes: Uint8Array) => {
     byteSize += bytes.byteLength
     if (decodingFailed) return
@@ -909,17 +923,15 @@ function createBodyAccumulator(contentType?: string, requestHeaders?: Record<str
     }
   }
 
-  const appendText = (value: string) => {
-    if (value.length === 0) return
-    size += value.length
-    if (text.length >= MAX_BODY_CHARS) {
-      truncated = true
-      return
+  const flushDecoder = () => {
+    if (decodingFailed) return
+    try {
+      appendText(decoder.decode())
+    } catch {
+      decodingFailed = true
+      text = ''
+      note = 'Request body is not valid UTF-8 and cannot be replayed from capture.'
     }
-
-    const remaining = MAX_BODY_CHARS - text.length
-    text += value.slice(0, remaining)
-    if (value.length > remaining) truncated = true
   }
 
   return {
@@ -936,7 +948,13 @@ function createBodyAccumulator(contentType?: string, requestHeaders?: Record<str
         return
       }
       if (Buffer.isBuffer(chunk)) {
-        appendBytes(chunk)
+        const bufferEncoding = typeof encoding === 'string' ? encoding.toLowerCase() : 'utf8'
+        if (bufferEncoding === 'utf8' || bufferEncoding === 'utf-8') {
+          appendBytes(chunk)
+        } else {
+          flushDecoder()
+          appendText(chunk.toString(encoding as BufferEncoding))
+        }
         return
       }
       if (chunk instanceof ArrayBuffer) {
@@ -948,18 +966,11 @@ function createBodyAccumulator(contentType?: string, requestHeaders?: Record<str
         return
       }
 
+      flushDecoder()
       appendText(String(chunk))
     },
     toBody(): MainNetworkDevtoolsBody | undefined {
-      if (!decodingFailed) {
-        try {
-          appendText(decoder.decode())
-        } catch {
-          decodingFailed = true
-          text = ''
-          note = 'Request body is not valid UTF-8 and cannot be replayed from capture.'
-        }
-      }
+      flushDecoder()
       if (decodingFailed) return { contentType, size: byteSize, replayable: false, note }
       if (!text && size === 0 && !note) return undefined
       if (note && !text) return { contentType, size, note }

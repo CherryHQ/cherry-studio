@@ -383,8 +383,18 @@ pauses while an execution's `pendingApprovalToolCallIds` set is non-empty:
 evicted chunks are pure history, but a pending approval's `tool-input-*`
 chunks are still-operable state a reconnect must replay for the user to
 decide. Growth stays bounded because the approval blocks the round (almost no
-chunks stream during the wait) and `approvalIdleTimeoutMs` caps the window.
-Eviction resumes with the same chunk that resolves the approval.
+chunks stream during the wait) and `chat.stream.approval_idle_timeout_minutes`
+(default 120 min, fallback `approvalIdleTimeoutMs`) caps the window. That
+approval-wait override applies only to `messages` (Agent Session) streams, which
+block in-stream waiting for the human; ordinary Chat (`chunks`) streams finish
+before continuation approval can be answered and always keep their finite stream
+idle timeout while live. Setting the preference to `0` disables the approval
+wait timer on `messages` streams so an unattended approval is not aborted
+automatically — removing that safeguard until the user responds or the app quits
+(while keeping sleep prevention active if enabled). When the last pending
+approval clears via `resolveToolApproval`, `retireToolApproval`, or a tool
+outcome part, `exec.rearmIdle` immediately restores the finite stream idle
+timeout. Eviction resumes with the same chunk that resolves the approval.
 
 A host-recorded refusal remains `output-denied` in the message projection and final persistence input even if the runtime later reports the rejected tool as an error. Allowed tools retain their actual execution results; an allowed call can still fail.
 
@@ -572,11 +582,19 @@ For `messages`, `pipeMessageStream` relays accepted part operations, reads
 execution metadata and materializes a message for terminal persistence. Native
 errors travel on the control stream. The publisher reads the Agent owner for
 attach baselines. Idle timeout, approval tracking and terminal dispatch remain
-owned by the manager. The following chunk steps apply to `chunks`.
+owned by the manager. While a tool approval is pending on `messages`, the idle
+timer switches to `chat.stream.approval_idle_timeout_minutes` (default 120 min;
+`0` pauses the timer until `resolveToolApproval`, `retireToolApproval`, or a
+tool outcome part clears the last pending approval and rearms the finite stream
+idle timeout). The following chunk steps apply to `chunks`.
 
-**Step 2 — wrap with `withIdleTimeout`.** Resets per chunk; on idle
-timeout it aborts `exec.abortController`, which the upstream request is
-already wired to.
+**Step 2 — wrap with `withIdleTimeout`.** Resets per chunk using
+`request.requestOptions.timeout` when provided, otherwise the normalized
+`chat.stream.idle_timeout_minutes` preference (default 120 min, finite only,
+fallback `CHAT_STREAM_IDLE_TIMEOUT_MS`). Because ordinary Chat (`chunks`) tool
+approvals are answered after the stream ends via continuation, `chunks` always
+keeps this finite stream idle timeout while live. On timeout it aborts
+`exec.abortController`, which the upstream request is already wired to.
 
 **Step 3 — `pipeStreamLoop` isolates source errors before teeing the stream.**
 

@@ -4,9 +4,7 @@ import type { HighlightRequest, HighlightResponse } from '@renderer/types/codeHi
 
 const replies = new Map<number, (response: HighlightResponse) => void>()
 const host = {
-  onmessage: (_event: { data: HighlightRequest & { id: number; generation: number } }) => {
-    void _event
-  },
+  onmessage: (_event: { data: HighlightRequest & { id: number; generation: number } }) => {},
   postMessage: (response: HighlightResponse) => {
     replies.get(response.id)?.(response)
     replies.delete(response.id)

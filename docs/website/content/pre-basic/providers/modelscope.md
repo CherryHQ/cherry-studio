@@ -23,14 +23,14 @@
 2. **创建访问令牌**
 
     * 进入 [**账户设置 → 访问令牌**](https://modelscope.cn/my/myaccesstoken)
-    * 点击 **`新建令牌`** → 填写描述 → **复制生成的令牌**（_页面示例见下图_） ![新建令牌示例](../../assets/059487cf2b21f10326e1d01a.png)
+    * 点击 **`新建令牌`** → 填写描述 → **复制生成的令牌**（_页面示例见下图_） ![新建令牌示例](../../assets/0624e44e8c9ff24ba3ecdd38.webp)
 
     > 🔑 **重要提示**：令牌泄露将影响账号安全！
 
 ### 步骤 2：配置 Cherry Studio
 
 * 打开 **Cherry Studio** → **设置 → 模型服务 → ModelScope**
-* 在 `API 密钥` 栏粘贴复制的令牌 ![配置界面](../../assets/e5ab20d13b7ff1c637aeccfe.png)
+* 在 `API 密钥` 栏粘贴复制的令牌 ![配置界面](../../assets/d049172ef6f2de561aa56909.webp)
 * 点击 **`保存`** 完成授权
 
 ### 步骤 3：调用模型 API
@@ -38,13 +38,13 @@
 1. **查找支持 API 的模型**
 
     * 访问 [ModelScope 模型库](https://modelscope.cn/models)
-    * 筛选条件：**勾选 `API-Inference`**（或认准模型卡片上的 `API` 图标） ![API 模型筛选](../../assets/2f4415505bbcf559a512a4d3.png)
+    * 筛选条件：**勾选 `API-Inference`**（或认准模型卡片上的 `API` 图标） ![API 模型筛选](../../assets/685aac89b50e4ab0fad587dc.webp)
 
     > API-Inference 覆盖的模型范围，主要根据模型在魔搭社区中的关注程度（参考了点赞，下载等数据）来判断。因此，在能力更强，关注度更高的下一代开源模型发布之后，支持的模型清单也会持续迭代。
 2. **获取模型 ID**
-   * 进入目标模型详情页 → 复制 **Model ID**（格式如 `damo/nlp_structbert_sentiment-classification_chinese-base`） ![复制 Model ID](../../assets/8e5c1eaafe613b410d069b26.png)
+   * 进入目标模型详情页 → 复制 **Model ID**（格式如 `damo/nlp_structbert_sentiment-classification_chinese-base`） ![复制 Model ID](../../assets/d08355a173ad8336956b1ab9.webp)
 3. **填入 Cherry Studio**
-   * 在模型服务配置页的 `模型 ID` 栏输入 ID → 选择任务类型 → 完成配置 ![填入模型 ID](../../assets/c23501141256c50988b0044e.png)
+   * 在模型服务配置页的 `模型 ID` 栏输入 ID → 选择任务类型 → 完成配置 ![填入模型 ID](../../assets/3f8cd2e4e9354795e2aa9739.webp)
 
 ***
 
@@ -60,7 +60,7 @@
 
 ### 查看剩余额度
 
-* 登录 ModelScope → 点击右上角 **`用户名`** → **`API 使用情况`** ![额度查看位置](../../assets/3b41703f297a554813e11078.png)
+* 登录 ModelScope → 点击右上角 **`用户名`** → **`API 使用情况`** ![额度查看位置](../../assets/cae8c809aea7f9c58d2b41c8.webp)
 
 > ⚠️ 注意：推理 API-Inference 每天 2000 次的免费调用额度。更多调用需求可考虑使用阿里云百炼等云上服务。
 

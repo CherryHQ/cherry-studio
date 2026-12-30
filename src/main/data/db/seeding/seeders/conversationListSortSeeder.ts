@@ -34,9 +34,7 @@ export class ConversationListSortSeeder implements ISeeder {
               and(
                 isNull(table.deletedAt),
                 notInArray(table.id, pins),
-                entityType === 'session'
-                  ? and(eq(agentSessionTable.type, 'conversation'), isNull(agentSessionTable.taskId))
-                  : undefined
+                entityType === 'session' ? eq(agentSessionTable.type, 'conversation') : undefined
               )
             )
             .orderBy(asc(table.orderKey), asc(table.id))

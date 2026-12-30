@@ -27,6 +27,20 @@ describe('stable incremental readable text', () => {
     }
   )
 
+  it.each([
+    ['<think>', '</think>'],
+    ['<section data-voice-skip>', '</section>']
+  ])('keeps text inside %s silent across streamed paragraphs', (open, close) => {
+    const cursor = new IncrementalReadableText()
+    const partial = `First.\n\n${open}\n\nDraft`
+    expect(cursor.update(partial)).toBe('First.')
+    const body = `${partial} plan.\n\n- Internal note`
+    expect(cursor.update(body)).toBe('')
+    const answer = `${body}\n\n${close}\n\nAnswer. Next`
+    expect(cursor.update(answer)).toBe('\nAnswer.')
+    expect(cursor.update(`${answer} step.`, true)).toBe('\nNext step.')
+  })
+
   it('accepts tail revisions but rejects edits to already spoken text', () => {
     const cursor = new IncrementalReadableText()
     expect(cursor.update('First. draft')).toBe('First.')

@@ -1,5 +1,8 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { VaultLockedError } from '@data/vault/VaultService'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
@@ -66,7 +69,8 @@ vi.mock('@data/services/ApiGatewayPairedDeviceService', () => ({
 
 vi.mock('systeminformation', () => ({ networkInterfaces: async () => [] }))
 
-vi.mock('node:os', () => ({
+vi.mock('node:os', async (original) => ({
+  ...(await original<object>()),
   hostname: () => 'desktop',
   networkInterfaces: () => ({
     en0: [
@@ -102,6 +106,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: { isInternalRequest: (headers: Headers) => captured.gatewayService?.isInternalRequest(headers) },
     AgentSessionRuntimeService: { getActiveUsageContext: mockGetActiveUsageContext },
     RemoteAccessService: {
+      getRelayEndpoint: vi.fn(() => null),
       updateDirectEndpoint: vi.fn(),
       closeIngress: vi.fn(),
       createInvitation: vi.fn(async () => ({
@@ -169,6 +174,26 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
   startResolvers.at(-1)!()
   return pending
 }
+
+it('leaves the key slot untouched while locked', async () => {
+  MockApplicationUtils.setService('VaultService', {
+    canAccessSecrets: false,
+    assertWritable: () => {
+      throw new VaultLockedError()
+    }
+  })
+  const service = new ApiGatewayService()
+  captured.enabledPreference = true
+  try {
+    await service._doInit()
+    expect(mockStart).not.toHaveBeenCalled()
+    await expect(service.ensureValidApiKey()).rejects.toThrow(VaultLockedError)
+    expect(mockPreferenceSet).not.toHaveBeenCalled()
+  } finally {
+    await service._doStop()
+    MockApplicationUtils.clearService('VaultService')
+  }
+})
 
 const CHAT_SCOPE = { paths: ['/v1/chat/completions'], model: 'openai:gpt-4o' }
 
@@ -364,6 +389,22 @@ describe('ApiGatewayService internal gateway', () => {
     expect(service.isInternalRequest(headers(first.apiKey))).toBe(false)
     expect(service.getCredentialScope(headers(first.apiKey))).toBeUndefined()
     expect(service.isInternalRequest(headers(second.apiKey))).toBe(true)
+  })
+
+  it('changes only the model of a live credential and cannot update a revoked credential', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const scope = { ...CHAT_SCOPE, agentSessionId: 'session-1' }
+    const first = await service.createScopedCredential(scope)
+    const second = await service.createScopedCredential({ ...scope, agentSessionId: 'session-2' })
+    const headers = new Headers({ authorization: `Bearer ${first.apiKey}` })
+    const model = 'cherryai-subscription:qwen3.8-flash'
+    expect(first.setModel(model)).toBe(true)
+    expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
+    expect(service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))?.model).toBe(scope.model)
+    first.dispose()
+    expect(first.setModel(scope.model)).toBe(false)
+    expect(service.getCredentialScope(headers)).toBeUndefined()
   })
 
   // A delayed summary request must retain its initiator when the active turn changes.
@@ -938,4 +979,13 @@ describe('ApiGatewayService running-state publication', () => {
     expect(service.isActivated).toBe(false)
     expect(mockStop).toHaveBeenCalledTimes(1)
   })
+})
+
+it('creates a Relay-only invitation without starting the local gateway or LAN listener', async () => {
+  const service = new ApiGatewayService()
+  const remote = application.get('RemoteAccessService')
+  const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
+  vi.mocked(remote.getRelayEndpoint).mockReturnValueOnce(relay)
+  await expect(service.createRemoteInvitation()).resolves.toMatchObject({ relay, endpoints: [], addresses: [] })
+  expect(mockStart).not.toHaveBeenCalled()
 })

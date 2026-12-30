@@ -163,6 +163,28 @@ describe('native markdown round-trip matrix', () => {
     expect(roundTrip('~~~\nplain\n~~~')).toContain('plain')
   })
 
+  it.each([
+    ['indented backticks', ' ```js\n const n = 1\n ```', 'js', 'const n = 1'],
+    ['indented tildes', '   ~~~sh\necho ok\n   ~~~', 'sh', 'echo ok'],
+    ['list item', '- Example:\n\n    ```js\n    const n = 1\n    ```', 'js', 'const n = 1'],
+    ['nested fences', '````md\n```js\nx\n```\n**literal**\n````', 'md', '```js\nx\n```\n**literal**'],
+    ['backticks in info', '~~~~md title=`x`\n~~~\n~~~~', 'md title=`x`', '~~~']
+  ])('preserves fenced code after an unrelated edit: %s', (_, source, language, code) => {
+    const note = make(`# Note\n\n${source}\n\nAfter.`)
+    note.commands.insertContentAt(5, ' edited')
+    const reopened = make(note.getMarkdown()).state.doc
+    const blocks: string[] = []
+    reopened.descendants((node) => {
+      if (node.type.name === 'codeBlock') {
+        expect(node.attrs.language).toBe(language)
+        blocks.push(node.textContent)
+      }
+    })
+    expect(blocks).toEqual([code])
+    expect(reopened.lastChild?.type.name).toBe('paragraph')
+    expect(reopened.lastChild?.textContent).toBe('After.')
+  })
+
   it('round-trips inline and block math', () => {
     expect(roundTrip('Inline $a + b$ math')).toContain('$a + b$')
 
@@ -198,6 +220,27 @@ describe('native markdown round-trip matrix', () => {
     const original = initial.getJSON()
 
     expect(make(initial.getMarkdown()).getJSON()).toEqual(original)
+  })
+
+  it.each([
+    ['paragraphs', '<p>Install the package.</p><p>Restart the service.</p>'],
+    ['line breaks', '<p>Install the package.<br>Restart the service.</p>'],
+    ['images', '<img src="diagram.png" alt="Deployment diagram">']
+  ])('preserves %s inside a table cell after saving and reopening a note', (_name, cell) => {
+    const initial = make(`<table><tr><th>Step</th></tr><tr><td>${cell}</td></tr></table>`)
+    const original = initial.getJSON()
+    expect(make(initial.getMarkdown()).getJSON()).toEqual(original)
+  })
+
+  it('reopens pipe tables with images between text in header and body cells', () => {
+    const initial = make('| Before ![Header](header.png) after |\n| --- |\n| First ![Body](body.png) last |')
+    const reopened = make(initial.getMarkdown())
+    const cellContents = (selector: string) =>
+      Array.from(reopened.view.dom.querySelector(selector)!.children, (block) =>
+        block.tagName === 'IMG' ? block.getAttribute('src') : block.textContent?.trim()
+      )
+    expect(cellContents('th')).toEqual(['Before', 'header.png', 'after'])
+    expect(cellContents('td')).toEqual(['First', 'body.png', 'last'])
   })
 
   it('parses and round-trips YAML front matter', () => {
@@ -422,7 +465,6 @@ describe('backslash math markdown contract', () => {
         .markdownTokenizer!.tokenize
       const lexer = {
         blockTokens: (_source: string) => {
-          void _source
           throw new Error('tokenizer failure')
         }
       }

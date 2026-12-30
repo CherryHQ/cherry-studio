@@ -27,7 +27,7 @@ interface UseMessageListAdapterCapabilitiesOptions {
   partsByMessageId: MessagePartRows
   streamingLayers?: MessageStreamingLayers
   deleteMessage?: MessageListActions['deleteMessage']
-  canDeleteMessage?: MessageListActions['canDeleteMessage']
+  canDeleteMessage?: Parameters<typeof useMessageSelectionController>[0]['canDeleteMessage']
   diagnosticReport?: ErrorDetailContentProps['diagnosticReport']
   getDoctorSubject: (message: MessageListItem) => DoctorSubjectRef | undefined
   /** Load-all pagination handle for select-all; absent = fully loaded. */

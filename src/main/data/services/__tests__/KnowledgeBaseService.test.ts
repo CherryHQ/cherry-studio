@@ -309,6 +309,33 @@ describe('KnowledgeBaseService', () => {
       expect(result.total).toBe(2)
     })
 
+    // A bad imported ID must not consume a page slot or invalidate adjacent bases.
+    it('filters malformed base IDs before counting, paging and discovery without losing ownership', async () => {
+      const upper = 'AAAAAAAA-AAAA-4AAA-BAAA-AAAAAAAAAAAA'
+      const invalid = [
+        'old-base',
+        `${KNOWLEDGE_BASE_ID}\0suffix`,
+        '00000000-0000-7000-8000-000000000000',
+        '11111111-1111-4111-1111-111111111111',
+        'zzzzzzzz-1111-4111-8111-111111111111'
+      ]
+      for (const [index, id] of invalid.entries())
+        await seedKnowledgeBase({ id, name: 'Atlas A' + index, updatedAt: 100 + index })
+      await seedKnowledgeBase({ id: upper, name: 'Atlas B', createdAt: 20, updatedAt: 20 })
+      await seedKnowledgeBase({ id: KNOWLEDGE_BASE_ID, name: 'Atlas C', createdAt: 10, updatedAt: 10 })
+      const query = { limit: 1, sortBy: 'name', sortOrder: 'asc', search: 'Atlas' } as const
+      const first = service.listCursor(query)
+      expect(first).toMatchObject({ total: 2, items: [{ id: upper }] })
+      expect(first.nextCursor).toBeDefined()
+      const second = service.listCursor({ ...query, cursor: first.nextCursor })
+      expect(second).toMatchObject({ total: 2, items: [{ id: KNOWLEDGE_BASE_ID }] })
+      expect(second.nextCursor).toBeUndefined()
+      expect(service.list({ ...query, page: 2 })).toMatchObject({ total: 2, items: [{ id: KNOWLEDGE_BASE_ID }] })
+      expect(service.listForDiscovery({ limit: 1, query: 'Atlas' })).toMatchObject({ total: 2, items: [{ id: upper }] })
+      expect(service.search({ q: 'Atlas', limit: 1 })).toMatchObject([{ id: upper }])
+      expect(service.listAllIds()).toEqual(new Set([...invalid, upper, KNOWLEDGE_BASE_ID]))
+    })
+
     it('walks 201 knowledge bases without gaps or duplicates', async () => {
       await seedKnowledgeBases(201)
 
@@ -1271,6 +1298,34 @@ describe('KnowledgeBaseService', () => {
       expect(service.update(KNOWLEDGE_BASE_ID, { embeddingModelId, dimensions: 1536 }).embeddingModelId).toBe(
         embeddingModelId
       )
+    })
+  })
+
+  describe('malformed knowledge_item data in search', () => {
+    it('skips corrupt source_item JSON when searching with includeItemSourcesInSearch', async () => {
+      await seedKnowledgeBase({ id: KNOWLEDGE_BASE_ID, name: 'Alpha Base', status: 'completed' })
+      await seedKnowledgeBase({ id: SECOND_KNOWLEDGE_BASE_ID, name: 'Beta Base', status: 'completed' })
+
+      dbh.sqlite
+        .prepare(
+          `INSERT INTO knowledge_item (id, base_id, type, status, data, created_at, updated_at)
+           VALUES (?, ?, 'note', 'completed', '{broken', 1000, 1000)`
+        )
+        .run('0198f3f2-7d60-7abc-8def-123456789001', KNOWLEDGE_BASE_ID)
+
+      dbh.sqlite
+        .prepare(
+          `INSERT INTO knowledge_item (id, base_id, type, status, data, created_at, updated_at)
+           VALUES (?, ?, 'note', 'completed', ?, 1000, 1000)`
+        )
+        .run(
+          '0198f3f2-7d60-7abc-8def-123456789002',
+          SECOND_KNOWLEDGE_BASE_ID,
+          JSON.stringify({ source: 'needle-doc', content: 'hello' })
+        )
+
+      const result = service.listForDiscovery({ limit: 10, query: 'needle-doc' })
+      expect(result.items.map((item) => item.id)).toEqual([SECOND_KNOWLEDGE_BASE_ID])
     })
   })
 })

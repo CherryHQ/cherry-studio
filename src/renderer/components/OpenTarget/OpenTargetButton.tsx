@@ -22,8 +22,10 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { OpenTargetIcon } from './OpenTargetIcon'
 import { getOpenTargetBadge, getOpenTargetLabel } from './openTargetPresentation'
 
-const TOOLBAR_BUTTON_CLASS = 'text-muted-foreground hover:bg-accent hover:text-foreground'
-const SPLIT_BUTTON_GROUP_CLASS = 'h-8 overflow-hidden rounded-md border border-border-subtle'
+const TOOLBAR_BUTTON_CLASS =
+  'text-muted-foreground! hover:bg-accent hover:text-foreground! focus-visible:text-foreground!'
+const SPLIT_BUTTON_GROUP_CLASS =
+  'h-8 rounded-md border border-border-subtle [&>:first-child]:rounded-l-md [&>:last-child]:rounded-r-md'
 const SPLIT_BUTTON_CLASS = 'h-full rounded-none p-0'
 
 export interface OpenTargetButtonProps {
@@ -61,7 +63,8 @@ export function OpenTargetButton({
       try {
         await openTarget(target)
       } catch (error) {
-        toast.error(formatErrorMessageWithPrefix(error, t('files.error.open_path', { path: targetPath })))
+        const prefix = t('files.error.open_path', { path: targetPath })
+        toast.error(formatErrorMessageWithPrefix(error, prefix, { preservePrefix: true }))
       }
     },
     [openTarget, selectedTarget, t, targetPath]
@@ -155,7 +158,7 @@ export function OpenTargetButton({
         <DropdownMenuContent
           align={hasCustomPrimary ? 'start' : 'end'}
           {...menuContentProps}
-          className={cn('w-56 p-1', menuContentProps?.className)}>
+          className={cn('w-56', menuContentProps?.className)}>
           {menuAction === 'select' ? (
             <DropdownMenuRadioGroup value={selectedTarget?.id}>{menuItems}</DropdownMenuRadioGroup>
           ) : (
