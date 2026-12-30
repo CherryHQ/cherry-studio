@@ -449,6 +449,7 @@ describe('MainNetworkDevtoolsService helpers', () => {
     }
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
   it.skipIf(process.platform === 'win32')(
     'replays split UTF-8 Node writes byte-for-byte against a disposable local server',
     async () => {
@@ -824,6 +825,7 @@ describe('bounded capture secrecy and byte parity', () => {
   })
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'replays direct-byte and cloned-Request BOM captures byte-for-byte over local HTTP/cURL',
   async () => {
@@ -1021,6 +1023,7 @@ it('preserves the complete Fetch URLSearchParams effective Content-Type', () => 
   expect(captureRequestBody(body)?.contentType).toBe('application/x-www-form-urlencoded;charset=UTF-8')
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'preserves headerless URLSearchParams Content-Type and bytes in actual Fetch/cURL replay',
   async () => {
@@ -1104,6 +1107,7 @@ it('uses replacement Fetch init headers rather than restoring removed Request he
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'matches actual Fetch replacement headers and flat Node headers during replay',
   async () => {
@@ -1232,6 +1236,7 @@ it('preserves JSON own __proto__ keys at every depth while redacting nested secr
   expect(captured?.replayable).toBe(true)
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'preserves __proto__ payload keys and explicit form metadata during actual HTTP/cURL replay',
   async () => {
@@ -1309,6 +1314,7 @@ it('captures late-set Node header and effective body media type', async () => {
   await service._doStop()
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32').each(['late', 'empty', 'repeated', 'get', 'removed'] as const)(
   'preserves %s Node headers through actual HTTP/cURL replay',
   async (mode) => {
@@ -1419,6 +1425,7 @@ it('reports prematurely terminated ASCII response as a transport error, not inva
   }
 })
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it
   .skipIf(process.platform === 'win32')
   .each([undefined, '', 'text/plain', 'application/json', 'application/octet-stream'])(
@@ -1464,6 +1471,7 @@ it
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32').each(['file', 'node', 'async'] as const)(
   'does not stringify or consume %s streaming uploads or export invented bytes',
   async (kind) => {
@@ -1532,6 +1540,7 @@ it.skipIf(process.platform === 'win32').each(['file', 'node', 'async'] as const)
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32').each([undefined, 'text/plain', 'application/json'])(
   'omits retained multipart bytes despite replacement type %s',
   async (type) => {
@@ -1574,6 +1583,7 @@ it.skipIf(process.platform === 'win32').each([undefined, 'text/plain', 'applicat
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32').each(['/a/../b', '/a/./b', '/%2e%2e/b'])(
   'exports a complete warned command for normalized Node path %s',
   async (path) => {
@@ -1622,6 +1632,7 @@ it.skipIf(process.platform === 'win32').each(['/a/../b', '/a/./b', '/%2e%2e/b'])
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32').each(['/a#fragment', 'http://example.invalid/target'])(
   'keeps an editable command for a special Node target: %s',
   async (path) => {
@@ -1670,6 +1681,7 @@ it.skipIf(process.platform === 'win32').each(['/a#fragment', 'http://example.inv
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'uses Node URL/options port precedence for actual replay destination',
   async () => {
@@ -1723,6 +1735,7 @@ it.skipIf(process.platform === 'win32')(
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'preserves verified zero-length framing for empty Node POST replay',
   async () => {
@@ -1772,6 +1785,7 @@ it.skipIf(process.platform === 'win32')(
   }
 )
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These replay tests drive a real local HTTP/cURL server, so they only run on POSIX hosts and are skipped on Windows.
 it.skipIf(process.platform === 'win32')(
   'replays port-only Node requests against their default localhost destination',
   async () => {
