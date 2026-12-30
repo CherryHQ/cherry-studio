@@ -48,6 +48,22 @@ const PROVIDER_SETTINGS_CATEGORIES: ReadonlySet<ErrorCategory> = new Set<ErrorCa
   'deprecated'
 ])
 
+const EXECUTION_FAILURE_CATEGORIES: Readonly<Record<string, ErrorCategory>> = {
+  auth: 'auth',
+  permission: 'permission',
+  region: 'region',
+  model_not_found: 'model',
+  quota: 'quota',
+  rate_limit: 'rate_limit',
+  context_length: 'context_length',
+  payload_too_large: 'payload',
+  network: 'network',
+  proxy_tls: 'proxy',
+  stream_interrupted: 'stream',
+  content_filter: 'content',
+  provider_unavailable: 'server'
+}
+
 function navTargetFor(category: ErrorCategory, providerId?: string): string | null {
   if (PROVIDER_SETTINGS_CATEGORIES.has(category)) {
     if (providerId && isManagedCherryProviderId(providerId)) return null
@@ -125,6 +141,21 @@ function readStructuredStatus(value: unknown): number | undefined {
   const status = record.statusCode ?? record.status
   const parsed = typeof status === 'number' ? status : typeof status === 'string' ? parseInt(status, 10) : undefined
   return typeof parsed === 'number' && !Number.isNaN(parsed) ? parsed : undefined
+}
+
+/**
+ * The main process projects provider failures into the normalized `executionFailure` contract.
+ * Reuse its provider-layer reason when the serialized error itself carries no structured status.
+ */
+function getExecutionFailureCategory(error: SerializedError): ErrorCategory | undefined {
+  const executionFailure = (error as Record<string, unknown>).executionFailure
+  if (!executionFailure || typeof executionFailure !== 'object' || Array.isArray(executionFailure)) return undefined
+  const failure = (executionFailure as Record<string, unknown>).failure
+  if (!failure || typeof failure !== 'object' || Array.isArray(failure)) return undefined
+  const { reasonCode, source } = failure as Record<string, unknown>
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined
+  if ((source as Record<string, unknown>).layer !== 'provider' || typeof reasonCode !== 'string') return undefined
+  return EXECUTION_FAILURE_CATEGORIES[reasonCode]
 }
 
 // A completed provider HTTP 400 rejection can quote a downstream connection reset (#27372).
@@ -488,6 +519,10 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   }
   if (isErrorCategory(providerCategory) && providerCategory !== 'unknown') {
     return classify(resolveProviderCategory(providerCategory))
+  }
+  if (readStructuredStatus(error) === undefined) {
+    const executionFailureCategory = getExecutionFailureCategory(error)
+    if (executionFailureCategory) return classify(executionFailureCategory)
   }
   // Checked before text classification: the unknown-text fallback would reclassify this local
   // resolution failure as `bad_request` ("请求错误… If you changed model settings, reset them").

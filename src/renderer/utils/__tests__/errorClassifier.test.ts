@@ -2,6 +2,7 @@ import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
+import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
@@ -1377,6 +1378,42 @@ required service tier.`
   it('classifies HTTP 402 as quota', () => {
     const result = classifyError(makeError({ statusCode: 402, message: 'Payment Required' }))
     expect(result.category).toBe('quota')
+  })
+
+  it('classifies a serialized native 402 INSUFFICIENT_TOKENS rejection from its executionFailure', () => {
+    const providerMessage =
+      'Баланс токенов исчерпан. Пополните баланс, чтобы продолжить. Списания за этот запрос не было. ID запроса: fixture-request-id.'
+    const nativeError = Object.assign(
+      new Error(`402: ${JSON.stringify({ error: { code: 'INSUFFICIENT_TOKENS', message: providerMessage } })}`),
+      { reason: 'model-error' }
+    )
+    const serialized = JSON.parse(JSON.stringify(serializeError(nativeError))) as SerializedError
+    expect(serialized.statusCode).toBeUndefined()
+    const executionFailure = toExecutionFailure(serialized, 'fixture-provider::fixture-model')
+    expect(executionFailure.failure).toMatchObject({
+      reasonCode: 'quota',
+      source: { layer: 'provider' },
+      context: { statusCode: 402, providerId: 'fixture-provider' }
+    })
+    const persisted = { ...serialized, executionFailure } as SerializedError
+
+    expect(classifyError(persisted, 'fixture-provider')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=fixture-provider'
+    })
+    const russianOnly = { ...persisted, message: providerMessage }
+    expect(classifyError(russianOnly, 'fixture-provider')).toEqual({
+      category: 'quota',
+      i18nKey: 'error.diagnosis.quota',
+      navTarget: '/settings/provider?id=fixture-provider'
+    })
+    const withoutExecutionFailure = { ...serialized, message: providerMessage }
+    expect(classifyError(withoutExecutionFailure, 'fixture-provider')).toEqual({
+      category: 'unknown',
+      i18nKey: 'error.diagnosis.unknown',
+      navTarget: null
+    })
   })
 
   // Network
