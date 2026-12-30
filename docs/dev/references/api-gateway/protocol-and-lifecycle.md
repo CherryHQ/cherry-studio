@@ -110,7 +110,7 @@ to enable it. It is disabled by default.
 | Another local app uses Cherry Studio's models | Start it and copy the client’s gateway URL. Model requests on loopback do not require a key. The gateway translates supported API protocols for the configured provider. |
 | An Agent uses a Cherry-managed model | Pi and Pi Durable call the gateway in process without a listener. Claude Code uses the internal loopback listener, started on demand independently of the public gateway setting. |
 | PDF translation | Cherry Studio starts the gateway temporarily for the translation task and releases it afterward. You do not need to enable it manually. |
-| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Phone Remote** (sidebar, Launchpad, or **Settings → Phone Remote**), then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
+| A paired device connects to Cherry Studio | For LAN or VPN, choose **Custom → LAN / VPN connection → Allow network access** in **Mobile** (sidebar, Launchpad, or **Settings → Mobile**), then continue to the scan step and approve pairing. Allowing network access starts the gateway if needed. See [LAN exposure](#lan-exposure) for the access boundary. |
 
 ### Start the gateway for a client
 
@@ -199,8 +199,8 @@ src/main/ipc/handlers/apiGateway.ts       ← thin lifecycle-service adapters
 src/main/data/services/ApiGatewayPairedDeviceService.ts ← paired-device persistence + remote authorization grants
 src/renderer/hooks/useApiGateway.ts       ← renderer state (config + running + loading) and actions
 src/renderer/pages/settings/ToolSettings/ApiGatewaySettings/   ← API client settings UI
-src/renderer/components/DeviceConnectionsPanel/                ← Phone Remote panel: remote pairing approval and paired-device access UI
-src/renderer/pages/phoneRemote/                                ← Phone Remote app page (`/app/phone-remote`)
+src/renderer/components/DeviceConnectionsPanel/                ← Mobile panel: remote pairing approval and paired-device access UI
+src/renderer/pages/phoneRemote/                                ← Mobile page (`/app/phone-remote`)
 src/renderer/routes/settings/device-connections.tsx             ← Settings entry for the same panel
 ```
 
@@ -296,7 +296,7 @@ are off, the listener returns to loopback.
 
 The root guard checks the socket peer before CORS. LAN model API sharing allows
 model listing, generation, and token counting after API key verification.
-Phone Remote pairing allows the encrypted `/v1/remote/connect` WebSocket upgrade.
+Pairing through **Mobile** allows the encrypted `/v1/remote/connect` WebSocket upgrade.
 MCP, knowledge bases, and OpenAPI docs remain loopback-only. Plain HTTP does
 not encrypt the gateway key.
 
@@ -622,7 +622,7 @@ cache and config lives in the Preference subsystem.
 | `api_gateway.remote.create_invitation` | active LAN endpoint + one-time invitation and desktop identity; failures use the standard IpcApi error channel | `ApiGatewayService.createRemoteInvitation()` |
 | `api_gateway.remote.list_claims` / `api_gateway.remote.decide_pairing` | pending pairing claims and the local approve/reject decision with granted capabilities | `RemoteAccessService` |
 
-Device Connections reads `feature.remote_access.identity_failure` independently of route status.
+The **Mobile** page reads `feature.remote_access.identity_failure` independently of route status.
 Retry keeps pairings when the original key becomes readable. A confirmed reset replaces the desktop
 key and revokes all Noise grants. On each phone, add the desktop again with a new QR code.
 
@@ -659,8 +659,8 @@ the three IpcApi actions plus `setApiGatewayConfig`. Main owns writes to the
 protocol URLs based on the listening port, model IDs from the gateway catalog, a LAN sharing switch, and
 advanced port and credential controls.
 
-`DeviceConnectionsPanel` owns device pairing and access revocation. The Phone Remote
-app (`/app/phone-remote`) and Settings (`/settings/device-connections`) render the same
+`DeviceConnectionsPanel` owns device pairing and access revocation. The **Mobile** entry in the
+Launchpad (`/app/phone-remote`) and Settings (`/settings/device-connections`) render the same
 panel and share the `settings.device_connections.step` onboarding step. When
 the gateway is stopped, it links to Unified Gateway settings.
 The pairing section uses the same gateway-required guidance. If LAN intent is
@@ -675,7 +675,7 @@ Paired-device records are SQLite-backed business data in
 `api_gateway_paired_device`, keyed by the device's proven identity with one
 grant id per approved capability. Renderer-facing DataApi returns
 device metadata only (`GET /api-gateway/paired-devices`) and exposes revocation
-as `DELETE /api-gateway/paired-devices/:id`. Device Connections requests
+as `DELETE /api-gateway/paired-devices/:id`. The **Mobile** page requests
 `includeRetired` to list peers with no remaining grants in a separate section.
 Reset preserves command receipts. Deleting a retired peer removes its receipts
 and frees capacity. The `retiredOnly` delete condition protects devices approved

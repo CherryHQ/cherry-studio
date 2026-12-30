@@ -221,7 +221,7 @@ describe('Link', () => {
   it.each([
     ['/app/archive', /归档|Archive/],
     ['/app/api-gateway', /统一网关|Unified Gateway/],
-    ['/app/phone-remote', /手机遥控电脑|Phone Remote/],
+    ['/app/phone-remote', /^(移动端|Mobile)$/],
     ['/settings/labs', /实验室|Labs/]
   ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
     const openFilePath = vi.fn()

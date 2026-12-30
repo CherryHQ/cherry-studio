@@ -73,7 +73,7 @@ Deviations from the design doc, kept deliberately small:
 - Legacy files retain metadata-only `data` parts. Remote uploads expose revision-bound file content references.
 
 The desktop identity is sealed with `safeStorage`. Without an OS key store (Linux `basic_text`), it is
-stored unencrypted with mode `0600`. A failed read keeps the existing files and grants. Device Connections offers
+stored unencrypted with mode `0600`. A failed read keeps the existing files and grants. The desktop **Mobile** page offers
 retry and, only for missing or invalid key material with protected storage available, a confirmed reset.
 The profile lock and shared identity promise serialize recovery. Linux requires Chromium's
 protected `v11` tag on a non-secret probe before offering a reset, on the replacement

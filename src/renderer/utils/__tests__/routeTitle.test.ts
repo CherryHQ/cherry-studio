@@ -17,7 +17,7 @@ vi.mock('@renderer/i18n/resolver', () => ({
         'title.files': '文件',
         'title.code': 'Code',
         'code.api_gateway.title': '统一网关',
-        'deviceConnections.title': '手机遥控电脑',
+        'deviceConnections.title': '移动端',
         'title.notes': '笔记',
         'settings.about.releases.title': '更新日志',
         'settings.data.trash.title': '归档',
@@ -55,9 +55,9 @@ describe('routeTitle', () => {
     expect(isTopLevelRoute('/app/api-gateway')).toBe(true)
   })
 
-  it('names the phone remote tab like its sidebar entry', () => {
+  it('names the Mobile tab like its sidebar entry', () => {
     expect(getRouteTitleKey('/app/phone-remote')).toBe('deviceConnections.title')
-    expect(getDefaultRouteTitle('/app/phone-remote')).toBe('手机遥控电脑')
+    expect(getDefaultRouteTitle('/app/phone-remote')).toBe('移动端')
     expect(isTopLevelRoute('/app/phone-remote')).toBe(true)
   })
 

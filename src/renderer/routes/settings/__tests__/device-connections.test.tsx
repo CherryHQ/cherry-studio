@@ -34,7 +34,7 @@ describe('Settings device connections route', () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   })
 
-  it('resumes the onboarding step already advanced from the Phone Remote app', async () => {
+  it('resumes the onboarding step already advanced from the desktop Mobile page', async () => {
     MockUseCacheUtils.setPersistCacheValue('settings.device_connections.step', 'connect')
     const root = createRootRoute()
     const settingsEntry = createRoute({

@@ -324,11 +324,11 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
-  it('keeps phone remote as its own settings destination without developer mode', () => {
+  it('keeps Mobile as its own settings destination without developer mode', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.developer_mode.enabled', false)
     render(<SettingsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: '手机遥控电脑' }))
+    fireEvent.click(screen.getByRole('button', { name: '移动端' }))
 
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/device-connections' })
   })

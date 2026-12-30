@@ -174,7 +174,7 @@ vi.mock('react-i18next', () => ({
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
           'code.title': 'Agents',
-          'deviceConnections.title': 'Phone Remote',
+          'deviceConnections.title': 'Mobile',
           'launchpad.api_gateway': mocks.gatewayLabel,
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -565,9 +565,9 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
-  it('opens phone remote from a tile with its own icon', async () => {
+  it('opens Mobile from a tile with its own icon', async () => {
     render(<LaunchpadPage />)
-    const tile = screen.getByRole('button', { name: 'Phone Remote' })
+    const tile = screen.getByRole('button', { name: 'Mobile' })
     expect(tile.querySelector('img')).toHaveAttribute('src', phoneRemoteIcon)
     await userEvent.click(tile)
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/phone-remote' })

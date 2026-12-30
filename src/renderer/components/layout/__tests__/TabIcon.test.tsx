@@ -42,8 +42,8 @@ it('shows the Archive glyph on the Archive tab', () => {
   expect(container.querySelector('svg.lucide-archive')).toBeInTheDocument()
 })
 
-it('uses the sidebar glyph for the phone remote tab', () => {
-  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Phone Remote' }
+it('uses the sidebar glyph for the Mobile tab', () => {
+  const tab: Tab = { id: 'phone-remote', type: 'route', url: '/app/phone-remote', title: 'Mobile' }
   const tabIcon = render(<TabIcon tab={tab} size={16} />)
   const sidebarIcon = render(<SidebarIcon icon="phone_remote" size={16} />)
 
