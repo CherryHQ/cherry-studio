@@ -24,6 +24,12 @@ vi.mock('@data/services/ModelService', () => ({
 vi.mock('@data/services/AgentSessionMessageService', () => ({
   agentSessionMessageService: { getLastRuntimeResumeToken: () => undefined }
 }))
+vi.mock('@data/services/agentSessionMessageTree', async (original) => ({
+  ...(await original<typeof import('@data/services/agentSessionMessageTree')>()),
+  // No durable session row in this fixture: the driver reads the branch head
+  // before connecting, and the notice behaviour under test does not need one.
+  getAgentSessionHead: () => null
+}))
 vi.mock('@data/services/AgentSessionContextService', () => ({
   agentSessionContextService: { children: () => [], rebuildFileBranch: (context: unknown) => context }
 }))
@@ -44,6 +50,7 @@ vi.mock('@main/ai/agentSession/ThreadMessageProjection', () => ({
 }))
 vi.mock('../claudeContext', () => ({
   claudeBranchQueryIdentity: () => ({ sessionId: '11111111-1111-4111-8111-111111111111' }),
+  resolveClaudeResumeToken: () => null,
   prepareClaudeBranch: () => ({
     id: 'context',
     durableStoreId: 'backend',
