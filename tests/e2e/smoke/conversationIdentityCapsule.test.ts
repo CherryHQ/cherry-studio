@@ -97,6 +97,13 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   await expect(controls).toBeAttached()
   await expect(controls).not.toContainText(namedTitle)
 
+  // The top bar omits the duplicated topic title while the conversation sidebar is open, so close the
+  // sidebar before asserting that the top bar takes the title back once the capsule steps aside.
+  const hideSidebar = chatView.getByRole('button', { name: 'Hide Sidebar', exact: true }).filter({ visible: true })
+  const showSidebar = chatView.getByRole('button', { name: 'Show Sidebar', exact: true }).filter({ visible: true })
+  await hideSidebar.click()
+  await expect(showSidebar).toBeVisible()
+
   // Once messages show who wrote them, the capsule steps aside and the regular controls return.
   // In assistant-grouped chat the top bar only regains the topic title; the assistant name is in each message header.
   await page.evaluate(() => window.api.preference.set('chat.message.show_header', true))
@@ -120,6 +127,9 @@ test('top bar names the assistant and conversation in a capsule while bubble mes
   await expect(capsuleInView).toHaveCount(1)
   await expect(capsuleInView).toContainText(namedTitle)
   await expect(controls).not.toContainText(namedTitle)
+
+  await showSidebar.click()
+  await expect(hideSidebar).toBeVisible()
 
   await openTopic(topicIds.untitled)
   await expect(capsuleInView).not.toContainText(namedTitle)
