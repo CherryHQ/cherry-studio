@@ -1,0 +1,15 @@
+/** Interpretation-domain IpcApi error codes. Import directly from this module on both sides. */
+export const interpretationErrorCodes = {
+  busy: 'INTERPRETATION_BUSY',
+  invalid_request: 'INTERPRETATION_INVALID_REQUEST',
+  engine_not_found: 'INTERPRETATION_ENGINE_NOT_FOUND',
+  model_required: 'INTERPRETATION_MODEL_REQUIRED',
+  key_required: 'INTERPRETATION_KEY_REQUIRED',
+  unsupported: 'INTERPRETATION_UNSUPPORTED',
+  language_unsupported: 'INTERPRETATION_LANGUAGE_UNSUPPORTED',
+  connection_lost: 'INTERPRETATION_CONNECTION_LOST',
+  engine_failed: 'INTERPRETATION_ENGINE_FAILED',
+  service_stopped: 'INTERPRETATION_SERVICE_STOPPED'
+} as const
+
+export type InterpretationErrorReason = keyof typeof interpretationErrorCodes
