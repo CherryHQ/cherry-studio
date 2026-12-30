@@ -58,7 +58,7 @@ sources:
 
 English | [中文](README.zh.md)
 
-When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub](../../../../plugins/github/package.json), decide who supplies the module at runtime.
+For [community plugins](authoring.md), [VCS](../../../../plugins/vcs/package.json) and [GitHub](../../../../plugins/github/package.json), identify who supplies each runtime import.
 
 ## Ownership & ACL
 

@@ -12,12 +12,12 @@ import { validateProject } from './project'
 import { publishPackage } from './publish'
 
 const usage = `Usage: cherry-plugin <command>
-  init [directory] [--name owner.plugin] [--worker] [--page]
+  init [directory] [--name owner.plugin] [--worker] [--page] [--changesets]
   build [--watch]
   validate <plugin.json | directory>
   pack <directory> <output.tgz>
   verify <archive.tgz> [--integrity sha512-...]
-  publish <archive.tgz> [--integrity sha512-...] [--dry-run | --retry]
+  publish <archive.tgz> [--integrity sha512-...] [--dry-run | --retry] [--previous plugin.json]
   release [--dry-run]`
 
 async function buildProject(watch = false) {
@@ -47,7 +47,12 @@ async function run([command, ...args]: string[]) {
     const { positionals, values } = parseArgs({
       args,
       allowPositionals: true,
-      options: { name: { type: 'string' }, worker: { type: 'boolean' }, page: { type: 'boolean' } }
+      options: {
+        name: { type: 'string' },
+        worker: { type: 'boolean' },
+        page: { type: 'boolean' },
+        changesets: { type: 'boolean' }
+      }
     })
     if (positionals.length > 1) throw new Error(usage)
     return initProject(resolve(positionals[0] ?? '.'), values)
@@ -71,13 +76,19 @@ async function run([command, ...args]: string[]) {
     const { positionals, values } = parseArgs({
       args,
       allowPositionals: true,
-      options: { integrity: { type: 'string' }, 'dry-run': { type: 'boolean' }, retry: { type: 'boolean' } }
+      options: {
+        integrity: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        retry: { type: 'boolean' },
+        previous: { type: 'string' }
+      }
     })
     if (positionals.length !== 1 || (values['dry-run'] && values.retry)) throw new Error(usage)
     return publishPackage('.', positionals[0], {
       integrity: values.integrity,
       dryRun: values['dry-run'],
-      retry: values.retry
+      retry: values.retry,
+      previous: values.previous
     })
   }
   if (command === 'verify') {

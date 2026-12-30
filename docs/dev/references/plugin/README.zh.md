@@ -58,7 +58,7 @@ sources:
 
 [English](README.md) | 中文
 
-给 [VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
+给[社区插件](authoring.md)、[VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
 
 ## 所有权与防腐层（Ownership & ACL）
 
