@@ -87,9 +87,14 @@ describe('fetchRemoteText', () => {
     ['text/plain', 'text'],
     ['Text/Markdown; charset=UTF-8', 'text'],
     ['application/json', 'text'],
+    ['application/yaml', 'text'],
+    ['application/x-yaml', 'text'],
+    ['Application/X-YAML; charset=utf-8', 'text'],
+    ['application/vnd.oai.openapi+yaml', 'text'],
     ['application/xml', 'text'],
     ['application/xhtml+xml', 'html'],
     ['text/html', 'html'],
+    ['not a mime type', 'html'],
     [undefined, 'html']
   ])('selects the document parser from %s', async (contentType, inputKind) => {
     mockHttpsResponse({ body: '<input>', headers: { 'content-type': contentType } })

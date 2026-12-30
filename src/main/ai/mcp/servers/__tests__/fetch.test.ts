@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { decodeRemoteDocument } from '@main/utils/decodeRemoteText'
+
 const fetchRemoteTextMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@main/utils/remoteFetch', () => ({
@@ -78,5 +80,62 @@ describe('fetch MCP server', () => {
     const invalid = await callFetchTool('fetch_html', { url: 'not a url' })
     expect(invalid.isError).toBe(true)
     expect(fetchRemoteTextMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe('fetch_txt Content-Type classification', () => {
+    const yamlDocument = [
+      'service:',
+      '  name: demo',
+      '  template: |',
+      '    <div class="note">hello</div>',
+      '    <script>alert(1)</script>',
+      '    line 2'
+    ].join('\n')
+
+    it.each([
+      'application/x-yaml',
+      'application/x-yaml; charset=utf-8',
+      'Application/X-YAML',
+      'Application/X-YAML; charset=utf-8',
+      'application/yaml',
+      'application/vnd.oai.openapi+yaml',
+      'text/plain'
+    ])('returns YAML verbatim for %s', async (contentType) => {
+      fetchRemoteTextMock.mockImplementationOnce(async () =>
+        decodeRemoteDocument(Buffer.from(yamlDocument), contentType)
+      )
+
+      const result = await callFetchTool('fetch_txt', { url: 'https://example.com/config.yaml' })
+
+      expect(result.isError).toBeFalsy()
+      expect(toolText(result)).toBe(yamlDocument)
+    })
+
+    it('keeps HTML extraction for text/html, missing, malformed, and misdeclared Content-Type', async () => {
+      const html =
+        '<html><head><style>p{}</style></head><body><h1>Title</h1><script>x()</script><p>Body  text</p></body></html>'
+
+      fetchRemoteTextMock.mockImplementationOnce(async () => decodeRemoteDocument(Buffer.from(html), 'text/html'))
+      const htmlResult = await callFetchTool('fetch_txt', { url: 'https://example.com/page.html' })
+      expect(htmlResult.isError).toBeFalsy()
+      expect(toolText(htmlResult)).toBe('TitleBody text')
+
+      fetchRemoteTextMock.mockImplementationOnce(async () => decodeRemoteDocument(Buffer.from(html), undefined))
+      const missingResult = await callFetchTool('fetch_txt', { url: 'https://example.com/missing' })
+      expect(missingResult.isError).toBeFalsy()
+      expect(toolText(missingResult)).toBe('TitleBody text')
+
+      fetchRemoteTextMock.mockImplementationOnce(async () => decodeRemoteDocument(Buffer.from(html), 'not a mime type'))
+      const malformedResult = await callFetchTool('fetch_txt', { url: 'https://example.com/malformed' })
+      expect(malformedResult.isError).toBeFalsy()
+      expect(toolText(malformedResult)).toBe('TitleBody text')
+
+      fetchRemoteTextMock.mockImplementationOnce(async () =>
+        decodeRemoteDocument(Buffer.from(yamlDocument), 'text/html')
+      )
+      const misdeclaredResult = await callFetchTool('fetch_txt', { url: 'https://example.com/wrong-type.yaml' })
+      expect(misdeclaredResult.isError).toBeFalsy()
+      expect(toolText(misdeclaredResult)).toBe('service: name: demo template: | hello line 2')
+    })
   })
 })
