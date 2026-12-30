@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { application } from '@application'
-import { discoverLocalMcpServers } from '@main/ai/mcp/localMcpDiscovery'
+import { discoverLocalMcpServers, importLocalMcpServer } from '@main/ai/mcp/localMcpDiscovery'
 import { readMcpResourcePreview } from '@main/ai/mcp/resourcePreview'
 import type { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
 import type { IpcHandlersFor } from '@shared/ipc/types'
@@ -37,6 +37,9 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
   },
   'mcp.server.authorize': async ({ serverId }, { senderId }) => {
     await application.get('McpRuntimeService').authorizeServer(serverId, senderId ?? undefined)
+  },
+  'mcp.server.submit_oauth_callback': async ({ serverId, callbackUrl }) => {
+    application.get('McpRuntimeService').submitOAuthCallback(serverId, callbackUrl)
   },
   'mcp.server.cancel_authorization': async ({ serverId }) => {
     application.get('McpRuntimeService').cancelAuthorization(serverId)
@@ -88,8 +91,11 @@ export const mcpHandlers: IpcHandlersFor<typeof mcpRequestSchemas> = {
     )
   },
   'mcp.server.get_version': async ({ serverId, connect }) =>
-    application.get('McpRuntimeService').getServerVersion(serverId, connect),
+    application
+      .get('McpRuntimeService')
+      .getServerVersion(serverId, { mode: connect === false ? 'connected-only' : 'connect' }),
   'mcp.server.get_logs': async ({ serverId }) => application.get('McpRuntimeService').getServerLogs(serverId),
+  'mcp.server.import_local': ({ id }) => importLocalMcpServer(id),
   'mcp.server.discover_local': async () => discoverLocalMcpServers(),
   'mcp.protocol_install.list_pending': async (_input, { senderId }) =>
     senderId ? application.get('ProtocolService').listPendingMcpInstallRequests(senderId) : [],
