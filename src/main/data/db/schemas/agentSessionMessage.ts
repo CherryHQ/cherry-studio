@@ -75,6 +75,9 @@ export const agentSessionMessageTable = sqliteTable(
     index('agent_session_message_local_turn_usage_idx')
       .on(sql`${t.data} ->> '$.localTurnUsage.reportedAt'`)
       .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localTurnUsage') = 'object'`),
+    index('agent_session_message_session_local_turn_usage_idx')
+      .on(t.sessionId)
+      .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localTurnUsage') = 'object'`),
     index('agent_session_message_local_session_cost_idx')
       .on(sql`${t.data} ->> '$.localSessionCost.reportedAt'`)
       .where(sql`json_valid(${t.data}) AND json_type(${t.data}, '$.localSessionCost') = 'object'`),
