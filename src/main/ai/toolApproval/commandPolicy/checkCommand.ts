@@ -11,8 +11,10 @@ export interface CommandCheckInput {
   dialect: CommandDialect
   /** The directory the shell starts in, shown on the approval card. */
   cwd?: string
-  /** The session workspace that moves may stay in; defaults to `cwd`. */
+  /** The session workspace that moves and overwrites may stay in; defaults to `cwd`. */
   workspacePath?: string
+  /** The Agent's own data directory, whose files it may overwrite. */
+  agentDataPath?: string
   builtinRole?: string
   permissionMode: AgentPermissionMode | undefined
 }
@@ -36,14 +38,17 @@ const decisions = new Map<string, Promise<CommandPolicyDecision>>()
 
 /** Runtimes check one call several times (hook, permission callback, re-check after approval). */
 function evaluate(input: CommandCheckInput): Promise<CommandPolicyDecision> {
-  const { command, dialect, builtinRole, cwd, workspacePath } = input
-  const key = JSON.stringify([command, dialect, builtinRole ?? null, cwd ?? null, workspacePath ?? null])
+  const { command, dialect, builtinRole, cwd, workspacePath, agentDataPath } = input
+  const key = JSON.stringify([
+    ...[command, dialect, builtinRole ?? null],
+    ...[cwd ?? null, workspacePath ?? null, agentDataPath ?? null]
+  ])
   const cached = decisions.get(key)
   if (cached) return cached
-  const pending = evaluateCommandPolicy({ command, dialect, builtinRole, cwd, workspacePath }).then(
+  const pending = evaluateCommandPolicy({ command, dialect, builtinRole, cwd, workspacePath, agentDataPath }).then(
     async (decision) => {
       // A configuration failure has no rule hit; let the next call retry loading the parser.
-      // A move is checked again each time, because a path may since lead elsewhere.
+      // A move or overwrite is checked again each time, because a path may since lead elsewhere.
       if (decision.dependsOnFiles || (decision.effect === 'deny' && decision.hits.length === 0)) decisions.delete(key)
       if (
         decision.effect === 'ask' &&

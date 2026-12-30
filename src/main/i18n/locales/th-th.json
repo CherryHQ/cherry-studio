@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "เรียกใช้โค้ดอินไลน์ของตัวแปลภาษา",
   "command_approval.mass-process-termination": "ยุติกระบวนการจำนวนมาก",
   "command_approval.outside-workspace-move": "ย้ายหรือเปลี่ยนชื่อไฟล์นอกไดเรกทอรีทำงาน",
+  "command_approval.outside-workspace-overwrite": "อาจเขียนทับไฟล์นอกไดเรกทอรีทำงาน",
   "command_approval.package-publish": "เผยแพร่แพ็กเกจ",
   "command_approval.permanent-deletion": "การลบถาวร",
   "command_approval.permission_required": "คำสั่งนี้ต้องได้รับอนุมัติ",

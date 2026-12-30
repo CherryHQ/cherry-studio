@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Запуск встроенного кода интерпретатора",
   "command_approval.mass-process-termination": "Массовое завершение процессов",
   "command_approval.outside-workspace-move": "Перемещение или переименование файлов вне рабочего каталога",
+  "command_approval.outside-workspace-overwrite": "Возможна перезапись файлов вне рабочего каталога",
   "command_approval.package-publish": "Публикация пакета",
   "command_approval.permanent-deletion": "Безвозвратное удаление",
   "command_approval.permission_required": "Эта команда требует подтверждения.",

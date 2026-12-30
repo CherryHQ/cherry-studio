@@ -27,7 +27,7 @@ A PowerShell comma list is analyzed as separate arguments. A Bash command whose 
 - **Add more spellings to `home-path`.** Each new spelling leaves the next one open, and locations outside the home directory stay uncovered.
 - **Ask for every move.** Simple and complete, but renaming files inside the workspace is routine work, and constant prompts train users to approve without reading.
 - **Contain the shell with an operating-system sandbox.** This is the only complete answer and remains a separate boundary. It changes what every command may do and is not available on all platforms.
-- **Cover every write in the same rule.** Copies and redirections to `/tmp`, caches and Agent data directories are routine, so they need their own decision about which locations matter. They keep their current behavior.
+- **Cover every write in the same rule.** Copies and redirections to `/tmp`, caches and Agent data directories are routine, so they need their own decision about which locations matter. The [overwrite rule](2026-12-29-outside-workspace-overwrite-approval.md) makes it.
 
 ## Consequences
 

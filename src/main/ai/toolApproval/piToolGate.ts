@@ -125,6 +125,7 @@ async function inspectCall(
           args: shellInput,
           cwd,
           workspacePath: ctx.workspacePath,
+          agentDataPath: ctx.agentDataPath,
           builtinRole: ctx.builtinRole,
           permissionMode: mode,
           checkReadOnly: planning || mode === 'plan'

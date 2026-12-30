@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Yorumlayıcının satır içi kodunu çalıştırma",
   "command_approval.mass-process-termination": "İşlemleri toplu sonlandırma",
   "command_approval.outside-workspace-move": "Çalışma dizini dışındaki dosyaları taşıma veya yeniden adlandırma",
+  "command_approval.outside-workspace-overwrite": "Çalışma dizini dışındaki dosyaların üzerine yazabilir",
   "command_approval.package-publish": "Paket yayımlama",
   "command_approval.permanent-deletion": "Kalıcı silme",
   "command_approval.permission_required": "Bu komut için onay gerekiyor.",
