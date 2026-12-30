@@ -50,7 +50,7 @@ vi.mock('@application', () => ({ application: { get: mocks.appGet, getPath: mock
 vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.providerGet,
-    getApiKeys: mocks.providerGetApiKeys,
+    getApiKeysForRuntime: mocks.providerGetApiKeys,
     list: mocks.providerList
   }
 }))

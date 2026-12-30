@@ -1,6 +1,7 @@
 import { asc, desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
+import type { PersistedAgentSessionContextUsage } from '@shared/ai/agentSessionContextUsage'
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
@@ -26,6 +27,8 @@ export const agentSessionTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     /** Per-session Local Agent model override; null follows the Local Agent's default. */
     localModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>(),
+    /** Last confirmed harness context-usage snapshot persisted across idle/restarts. */
+    contextUsage: text({ mode: 'json' }).$type<PersistedAgentSessionContextUsage>(),
     name: text().notNull(),
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),

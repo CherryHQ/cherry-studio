@@ -3,11 +3,26 @@ import { describe, expect, it } from 'vitest'
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk/failureFacts'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
+import { classifyErrorCategory } from '@shared/utils/errorCategory'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { nativeOutcomeTerminal, normalizeCompactionContentFilterError } from '../nativeSubmission'
 
 describe('nativeOutcomeTerminal', () => {
+  it('keeps Groq token throttling recognizable after native submission and serialization', () => {
+    const message =
+      '413: {"error":{"message":"Request too large on tokens per minute (TPM): Limit 8000, Requested 15112. Please reduce your message size and try again. Visit https://console.groq.com/settings/billing to upgrade.","code":"rate_limit_exceeded"}}'
+    const terminal = nativeOutcomeTerminal({
+      outcome: 'failed',
+      error: { operation: 'input', code: 'model_error', message }
+    })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const error = serializeError(terminal.error)
+    expect(classifyErrorCategory({ text: error.message ?? '' })).toBe('rate_limit')
+    expect(error.message).toContain('Please reduce your message size and try again')
+  })
+
   it.each([
     ['net::ERR_SSL_BAD_RECORD_MAC_ALERT', 'proxy'],
     ['net::ERR_CONNECTION_RESET', 'stream'],
@@ -28,6 +43,23 @@ describe('nativeOutcomeTerminal', () => {
       outcome: 'failed'
     })
     expect(shouldReportFailure(failure)).toBe(false)
+  })
+
+  it.each(['model_error', 'model-error'])('diagnoses the native Chinese model rejection for %s (#31126)', (code) => {
+    const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+    const message =
+      '400: ' + JSON.stringify({ error: { message: detail, type: 'invalid_request_error', param: null, code: null } })
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+    expect(toExecutionFailure(serializeError(terminal.error))).toMatchObject({
+      message: detail,
+      failure: { reasonCode: 'model_not_found', context: { statusCode: 400 } }
+    })
   })
 
   it.each(['model_error', 'model-error'])(
@@ -67,6 +99,19 @@ describe('nativeOutcomeTerminal', () => {
     const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
     if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
     expect(terminal.error.message).toBe(message)
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+  })
+
+  it.each(['model_error', 'model-error'])('keeps a native 402 quota rejection local for %s', (code) => {
+    const message =
+      '402: {"error":{"code":"INSUFFICIENT_TOKENS","message":"Баланс токенов исчерпан. Пополните баланс, чтобы продолжить."}}'
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+    expect(terminal.error.message).toBe(message)
+    expect(serializeError(terminal.error)).toMatchObject({ statusCode: 402 })
     const failure = classifyAiSdkFailure(terminal.error)
     expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' })
     expect(shouldReportFailure(failure)).toBe(false)

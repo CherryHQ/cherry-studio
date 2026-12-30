@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@renderer/services/toast'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { useProviderModelPullReconcile } from '../useProviderModelPullReconcile'
 
@@ -128,6 +128,50 @@ describe('useProviderModelPullReconcile', () => {
     expect(result.current.staleModelCount).toBe(1)
     expect(result.current.staleModelIds).toEqual(['openai::local-model'])
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
+  })
+
+  it('sends an Ollama vision discovery without writing back a stale capability list', async () => {
+    const saved = {
+      ...catalogModel,
+      id: 'ollama::local:latest',
+      providerId: 'ollama',
+      apiModelId: 'local:latest',
+      capabilities: []
+    }
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    useModelsMock.mockReturnValue({ models: [saved] })
+    fetchResolvedProviderModelsMock.mockResolvedValueOnce({
+      models: [
+        { ...saved, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] },
+        { ...saved, id: 'ollama::text:latest' },
+        { ...saved, id: 'ollama::preset', presetModelId: 'preset', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }
+      ]
+    })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      await result.current.reloadModels()
+    })
+    expect(reconcileTriggerMock).toHaveBeenCalledWith({
+      params: { providerId: 'ollama' },
+      body: { toAdd: [], toRemove: [], ollamaVisionIds: [saved.id] }
+    })
+    expect(createModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('does not send an outdated Ollama discovery after a later sync finishes', async () => {
+    const older = deferred<{ models: unknown[] }>()
+    useProviderMock.mockReturnValue({ provider: { id: 'ollama' } })
+    fetchResolvedProviderModelsMock.mockReturnValueOnce(older.promise).mockResolvedValueOnce({ models: [] })
+    const { result } = renderHook(() => useProviderModelPullReconcile('ollama'))
+    await act(async () => {
+      const pending = result.current.reloadModels()
+      await result.current.reloadModels()
+      older.resolve({
+        models: [{ ...catalogModel, id: 'ollama::old', capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }]
+      })
+      await pending
+    })
+    expect(reconcileTriggerMock).not.toHaveBeenCalled()
   })
 
   it('uses current discovered metadata when a saved model has the same id', async () => {

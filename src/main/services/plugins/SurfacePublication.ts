@@ -1,8 +1,19 @@
 import { randomUUID } from 'node:crypto'
 
 import { collectGenUiIssues } from '@cherrystudio/gen-ui-protocol'
-import type { SurfaceAction, SurfaceProvider, SurfaceScope, SurfacePageRequest } from '@cherrystudio/plugin-sdk/server'
-import type { WindowId } from '@shared/ipc/types'
+import { isDefinedPluginEvent } from '@cherrystudio/plugin-sdk'
+import type {
+  PageWindowAction,
+  PluginEventToken,
+  SurfaceAction,
+  SurfaceEventTarget,
+  SurfaceProvider,
+  SurfaceReader,
+  SurfaceScope,
+  SurfacePageRequest
+} from '@cherrystudio/plugin-sdk/server'
+import { loggerService } from '@logger'
+import type { EventPayload, WindowId } from '@shared/ipc/types'
 import {
   type PublishedDeclaration,
   type PageRoute,
@@ -13,8 +24,11 @@ import {
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
+import { mapWorkerSlots, workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { WorkspaceChoices } from './WorkspaceChoices'
+
+const logger = loggerService.withContext('SurfacePublication')
 
 interface Owner {
   windowId: WindowId
@@ -23,6 +37,7 @@ interface Owner {
 interface View {
   controller: AbortController
   pending?: AbortController
+  subscription?: AbortController
   owner: Owner
   scope: SurfaceScope
   revision: number
@@ -38,26 +53,50 @@ export class SurfacePublication {
   private accountLifetime = new AbortController()
   private readonly selecting = new Map<string, AbortController>()
   private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
+  private readonly openPages = new Map<AbortSignal, { request: SurfacePageRequest; notify: () => void }>()
+  private approvedWorkers?: SurfaceWorkers
+  private workerExpiry?: ReturnType<typeof setTimeout>
   private account?: string
   private sequence = 0
   private observed = 0
 
   constructor(
     private readonly provider: SurfaceProvider,
-    private readonly pages: ReadonlyMap<string, string> = new Map(),
-    private readonly onReset = () => {},
-    readonly workers?: SurfaceWorkers
+    private readonly pageHtml?: string,
+    private readonly onReset: (documentsOnly?: boolean) => void = () => {},
+    private readonly allows?: (operation: string) => boolean,
+    private readonly onChange?: (owner: Owner) => void
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
-    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
+    if ((this.declaration.panel || this.declaration.launchpad.length) && !pageHtml?.trim())
+      throw new Error('Missing packaged page')
     if (provider.workspace)
       this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
         this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
       )
-    for (const { id } of this.declaration.routes) if (!pages.get(id)) throw new Error('Missing packaged page: ' + id)
+  }
+
+  get workers() {
+    return this.approvedWorkers
+  }
+
+  setWorkers(workers: SurfaceWorkers, expiresAt: number) {
+    clearTimeout(this.workerExpiry)
+    if (this.lifetime.signal.aborted) return false
+    const remaining = expiresAt - Date.now()
+    const next = remaining > 0 ? workers : undefined
+    if (next) {
+      if (!matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+      this.workerExpiry = setTimeout(() => this.setWorkers(workers, expiresAt), Math.min(remaining, 2_147_483_647))
+      this.workerExpiry.unref()
+    }
+    if (next === this.workers) return false
+    this.approvedWorkers = next
+    this.onReset(true)
+    return true
   }
 
   private async identify(signal: AbortSignal, starting?: View, refresh = false) {
@@ -120,28 +159,49 @@ export class SurfacePublication {
     this.views.set(instance, view)
     // A refresh supersedes the previous request, but the displayed revision is still interactive.
     view.pending?.abort()
+    view.subscription?.abort()
     const request = new AbortController()
     view.pending = request
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
     try {
       await this.identify(signal, view)
       signal.throwIfAborted()
-      const result = await this.provider.read(view.scope, signal)
+      const subscription = new AbortController()
+      view.subscription = subscription
+      const visible = AbortSignal.any([
+        this.lifetime.signal,
+        view.controller.signal,
+        subscription.signal,
+        this.accountLifetime.signal
+      ])
+      let queued = false
+      const result = await this.provider.read(view.scope, signal, {
+        signal: visible,
+        changed: () => {
+          if (visible.aborted || queued) return
+          queued = true
+          queueMicrotask(() => {
+            queued = false
+            if (!visible.aborted) this.onChange?.(owner)
+          })
+        }
+      })
       await this.identify(signal)
       signal.throwIfAborted()
       const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
-      const props =
-        viewProps && this.workers
-          ? {
-              summary: this.workers.summary && viewProps.summary,
-              header: this.workers.header && viewProps.header
-            }
-          : undefined
+      const workers = this.workers
+      const props = viewProps && workers && mapWorkerSlots((slot) => workers[slot] && viewProps[slot])
       view.bindings = new Map(actions.map((action) => [action.ref, action]))
       view.revision = ++this.sequence
       return { ...reading, viewProps: props, revision: view.revision, refs: [...view.bindings.keys()] }
     } catch (error) {
-      if (this.views.get(instance) === view && view.pending === request) this.release(owner)
+      if (this.views.get(instance) === view && view.pending === request) {
+        // Retire the failed reading's actions, but the mounted slot can still recover on a later event.
+        view.controller.abort()
+        view.controller = new AbortController()
+        view.bindings.clear()
+        view.revision = 0
+      }
       throw error
     } finally {
       if (view.pending === request) view.pending = undefined
@@ -189,6 +249,53 @@ export class SurfacePublication {
     }
   }
 
+  // Guest data stays isolated, so the host cannot tell whether the page contains unsaved edits.
+  trackPage(signal: AbortSignal, notify: () => void, request: SurfacePageRequest) {
+    signal.throwIfAborted()
+    this.openPages.set(signal, { request, notify })
+    signal.addEventListener('abort', () => this.openPages.delete(signal), { once: true })
+  }
+
+  invalidate() {
+    for (const { notify } of this.openPages.values()) notify()
+  }
+
+  onEvent(event: EventPayload<'plugin.event'>, own: boolean, refresh: (owner: Owner) => void) {
+    if (!own && (event.visibility !== 'public' || !this.provider.shouldRefresh)) return
+    const matches = <T>(token: PluginEventToken<T>, match?: (payload: T) => boolean) =>
+      isDefinedPluginEvent(token) &&
+      token.pluginId === event.pluginId &&
+      token.event === event.event &&
+      token.visibility === event.visibility &&
+      (!match || match(event.payload as T))
+    const affected = (target: SurfaceEventTarget) => {
+      const { scope } = event
+      if (scope?.sessionId && scope.sessionId !== target.scope?.sessionId) return false
+      if (scope?.workspaceId && scope.workspaceId !== target.scope?.workspaceId) return false
+      if (scope?.workspacePath && scope.workspacePath !== target.scope?.workspacePath) return false
+      try {
+        return this.provider.shouldRefresh?.(target, matches) ?? (own && !!event.source)
+      } catch (error) {
+        logger.warn('Plugin event filter failed', error as Error)
+        return own
+      }
+    }
+    for (const view of this.views.values()) {
+      if (
+        affected({
+          scope: view.scope,
+          actions: view.revision && !view.pending ? [...view.bindings.values()] : undefined
+        })
+      )
+        refresh(view.owner)
+    }
+    for (const { request, notify } of this.openPages.values()) if (affected(request)) notify()
+  }
+
+  get hasPages() {
+    return this.openPages.size > 0
+  }
+
   async openPage(windowId: WindowId, source: PageRoute, signal: AbortSignal) {
     await this.identify(AbortSignal.any([signal, this.lifetime.signal]))
     let request: SurfacePageRequest
@@ -210,20 +317,40 @@ export class SurfacePublication {
       request = { route: source.route, locale: source.locale, target: {} }
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
-    const html = this.pages.get(request.route)!
-    const read = async (signal: AbortSignal, query?: string) => {
+    const read = async (signal: AbortSignal, query?: string, retry = false, reader?: SurfaceReader) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
       signal.throwIfAborted()
-      const data = await this.provider.readPage?.(query ? { ...request, query } : request, signal)
+      if (retry) await this.provider.refreshPage?.(request)
+      const data = await this.provider.readPage?.({ ...request, ...(query && { query }) }, signal, reader)
       await this.identify(signal)
       signal.throwIfAborted()
       return data
     }
-    const revalidate = async (operation: AbortSignal) => {
+    const revalidate = async (operation: AbortSignal, action?: PageWindowAction) => {
       const signal = AbortSignal.any([operation, lifetime])
       await this.identify(signal, undefined, true)
       signal.throwIfAborted()
+      if (action && this.allows && action.kind !== 'link') {
+        const permission = {
+          workspace: 'workspace.register',
+          conversation: 'agent.conversation.embed',
+          'open-session': 'agent.sessions.get',
+          'delete-session': 'agent.sessions.archive'
+        }[action.kind]
+        if (!this.allows(permission)) throw new Error('Page operation not granted')
+        if (action.kind === 'conversation' && !this.allows('agent.context.provide'))
+          return { ...action, context: undefined }
+      }
+      return action
+    }
+    const query = async (model: unknown, input: unknown, operation: AbortSignal, reader?: SurfaceReader) => {
+      if (!this.provider.queryPage) throw new Error('Unsupported page query')
+      const signal = AbortSignal.any([operation, lifetime])
+      await revalidate(signal)
+      const data = await this.provider.queryPage(request, model, input, signal, reader)
+      await revalidate(signal)
+      return data
     }
     const prepare = async (model: unknown, intent: unknown, signal: AbortSignal) => {
       if (!this.provider.preparePageAction) throw new Error('Read-only page')
@@ -233,7 +360,8 @@ export class SurfacePublication {
       signal.throwIfAborted()
       return action
     }
-    return { request, lifetime, html, read, prepare, revalidate }
+    const refresh = (model: unknown, focus?: string) => this.provider.refreshPage?.(request, model, focus)
+    return { request, lifetime, html: this.pageHtml!, read, query, prepare, revalidate, refresh }
   }
 
   release(owner: Owner) {
@@ -250,6 +378,7 @@ export class SurfacePublication {
   }
 
   dispose() {
+    clearTimeout(this.workerExpiry)
     this.lifetime.abort()
     this.workspace?.clear()
     this.selections.clear()
@@ -268,7 +397,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   )
     throw new Error('Undeclared contribution')
   const refs = new Set<string>()
-  for (const slot of ['header', 'summary'] as const) {
+  for (const slot of workerSlots) {
     const document = snapshot[slot]
     if (!document && snapshot.viewProps?.[slot]) throw new Error('Worker requires a fallback')
     if (!document) continue
@@ -281,13 +410,7 @@ function parseSurfaceSnapshot(declaration: PublishedDeclaration, source: unknown
   }
   const bound = new Set<string>()
   for (const action of actions) {
-    if (
-      !declaration.panel ||
-      !refs.has(action.ref) ||
-      bound.has(action.ref) ||
-      !declaration.routes.some((route) => route.id === action.route)
-    )
-      throw new Error('Invalid surface action')
+    if (!declaration.panel || !refs.has(action.ref) || bound.has(action.ref)) throw new Error('Invalid surface action')
     bound.add(action.ref)
   }
   return snapshot

@@ -103,11 +103,27 @@ export function clearOutboundMediaVariantCacheForTest(): void {
   variantMemoryCache.clear()
 }
 
-export function declaredUpstreamBodyLimit(provider: Pick<Provider, 'id' | 'presetProviderId'>): number | undefined {
-  return matchesPreset(provider, SystemProviderIds['radeon-cloud']) ? RADEON_CLOUD_BODY_LIMIT : undefined
+type BodyLimitProvider = Pick<Provider, 'id' | 'presetProviderId' | 'endpointConfigs'>
+
+const RADEON_CLOUD_HOST = 'developer.amd.com.cn'
+const RADEON_CLOUD_PATH_RE = /^\/radeon(?:\/|$)/
+
+// A manually added provider reaches the same size-capped upstream as the preset,
+// so the endpoint, not the preset id, decides whether the hard limit applies.
+function targetsRadeonCloudUpstream(provider: BodyLimitProvider): boolean {
+  return Object.values(provider.endpointConfigs ?? {}).some((config) => {
+    const url = config?.baseUrl ? URL.parse(config.baseUrl) : null
+    return url !== null && url.hostname === RADEON_CLOUD_HOST && RADEON_CLOUD_PATH_RE.test(url.pathname)
+  })
 }
 
-export function upstreamBodyLimit(provider: Pick<Provider, 'id' | 'presetProviderId'>): number {
+export function declaredUpstreamBodyLimit(provider: BodyLimitProvider): number | undefined {
+  return matchesPreset(provider, SystemProviderIds['radeon-cloud']) || targetsRadeonCloudUpstream(provider)
+    ? RADEON_CLOUD_BODY_LIMIT
+    : undefined
+}
+
+export function upstreamBodyLimit(provider: BodyLimitProvider): number {
   return declaredUpstreamBodyLimit(provider) ?? DEFAULT_UPSTREAM_BODY_LIMIT
 }
 

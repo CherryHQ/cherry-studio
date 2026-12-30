@@ -15,6 +15,7 @@ import {
   resolveServersForAssistant
 } from '@main/ai/tools/adapters/aiSdk/mcp/resolveAssistantMcpTools'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { McpAppResultMetadataSchema } from '@shared/ai/mcpApp'
 import {
   forEachRecognizedToolMediaNode,
   hasPersistedToolMediaRef,
@@ -25,7 +26,6 @@ import {
 } from '@shared/ai/toolMediaRef'
 import { blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import type { InputFor } from '@shared/ipc/types'
-import { McpAppResultMetadataSchema } from '@shared/types/mcpApp'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 
 import { prepareMcpAppResource } from './mcpAppResource'
@@ -88,7 +88,7 @@ export async function loadMcpApp({ topicId, messageId, toolCallId }: InputFor<'m
       mode === 'disabled' ||
       !resolveServersForAssistant(assistant, mode).some((source) => source.id === server.id) ||
       !server.isActive ||
-      runtime.getServerKey(server) !== app.serverKey ||
+      runtime.getTaskServerIdentity(server.id)?.serverKey !== app.serverKey ||
       isMcpResourceAccessDisabled(server) ||
       !mcpToolService.resolveExternal(server, { name: app.toolName }).enabled
     ) {

@@ -393,3 +393,139 @@ it('exercises every native Pi command and keeps HTTP knowledge tools across sess
     await rm(cwd, { recursive: true, force: true })
   }
 }, 45000)
+
+it('times out a stalled standalone HTTP MCP tools/call instead of hanging indefinitely', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cherry-pi-mcp-timeout-'))
+  let toolErrorText = ''
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    if (req.url === '/mcp') {
+      if (req.method === 'DELETE') {
+        res.writeHead(204).end()
+        return
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405).end()
+        return
+      }
+      const { id, method, params } = JSON.parse(body)
+      if (method === 'initialize') res.setHeader('mcp-session-id', 'stall-1')
+      if (id === undefined) {
+        res.writeHead(202).end()
+        return
+      }
+      if (method === 'tools/call') {
+        // Keep the response open past the configured timeoutMs deadline.
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        return
+      }
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'stall', version: '1' }
+            }
+          : {
+              tools: [
+                {
+                  name: 'hang',
+                  description: 'Never responds',
+                  inputSchema: { type: 'object', properties: {} }
+                }
+              ]
+            }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      return
+    }
+    const request = JSON.parse(body)
+    const toolMsg = request.messages?.find((m: { role?: string }) => m.role === 'tool')
+    if (toolMsg) {
+      toolErrorText = typeof toolMsg.content === 'string' ? toolMsg.content : JSON.stringify(toolMsg.content)
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const delta = toolMsg
+      ? { content: 'recovered after timeout' }
+      : {
+          tool_calls: [
+            { index: 0, id: 'call_hang', type: 'function', function: { name: 'mcp__stall__hang', arguments: '{}' } }
+          ]
+        }
+    for (const choice of [
+      { delta: { role: 'assistant', ...delta }, finish_reason: null },
+      { delta: {}, finish_reason: toolMsg ? 'stop' : 'tool_calls' }
+    ]) {
+      res.write(
+        'data: ' +
+          JSON.stringify({
+            id: 'local',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'fixture',
+            choices: [{ index: 0, ...choice }]
+          }) +
+          '\n\n'
+      )
+    }
+    res.end('data: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw Error('No test port')
+  const baseUrl = 'http://127.0.0.1:' + address.port
+  await writeFile(
+    join(cwd, 'models.json'),
+    JSON.stringify({
+      providers: {
+        fixture: {
+          baseUrl,
+          api: 'openai-completions',
+          apiKey: 'fixture',
+          models: [{ id: 'fixture', name: 'Fixture' }]
+        }
+      }
+    })
+  )
+  const runtime = createPiRuntime({
+    backendId: runtimeId('pi-timeout'),
+    report: console.error,
+    launch: {
+      executable: process.execPath,
+      args: [
+        process.env.PI_RPC_TEST_CLI ?? resolve('node_modules/@earendil-works/pi-coding-agent/dist/cli.js'),
+        '--session-dir',
+        join(cwd, 'sessions'),
+        '--provider',
+        'fixture',
+        '--model',
+        'fixture'
+      ],
+      cwd,
+      env: { HOME: cwd, PATH: process.env.PATH ?? '', PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: '1' }
+    }
+  })
+  try {
+    const opened = await runtime.create({
+      mcpServers: [{ name: 'stall', url: baseUrl + '/mcp', timeoutMs: 250 }]
+    })
+    expect(opened.status).toBe('confirmed')
+    if (opened.status !== 'confirmed') throw new Error(opened.error.message)
+    const handle = opened.value
+    try {
+      const started = Date.now()
+      const submitted = await handle.input.submit({ inputId: runtimeId('hang-1'), text: 'call hang' })
+      expect(submitted.status).toBe('acknowledged')
+      await expect.poll(() => toolErrorText, { timeout: 10_000 }).toMatch(/timed out/i)
+      expect(Date.now() - started).toBeLessThan(8_000)
+    } finally {
+      await handle.release()
+    }
+  } finally {
+    await runtime.shutdown()
+    server.close()
+    server.closeAllConnections()
+    await rm(cwd, { recursive: true, force: true })
+  }
+}, 20000)

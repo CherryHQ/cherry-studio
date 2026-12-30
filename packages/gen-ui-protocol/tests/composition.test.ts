@@ -165,6 +165,21 @@ it('degrades an excessively deep history to plain content without its actions', 
   expect(doc.nodes.go).toBeUndefined()
 })
 
+it('keeps surrogate pairs intact when truncating oversized fallback text', () => {
+  const elements = Array.from({ length: 65 }, (_, index) => ({
+    id: String(index),
+    type: 'Stack',
+    props: {},
+    children: [String(index + 1)]
+  }))
+  const doc = readGenUi({
+    elements: [...elements, { id: '65', type: 'Text', props: { text: `${'x'.repeat(65_535)}🚀` } }]
+  })!
+  const markdown = genUiToMarkdown(doc)
+  expect(markdown).toHaveLength(65_535)
+  expect(markdown.at(-1)).toBe('x')
+})
+
 it('preserves legacy list, table and metric readings past the depth limit without enabling effects', () => {
   const stacks = Array.from({ length: 48 }, (_, index) => ({
     id: String(index),

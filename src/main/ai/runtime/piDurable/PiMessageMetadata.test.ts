@@ -336,3 +336,58 @@ it('projects codemode/tool_exec to pi:codemode without cherry:meta shadowing whi
     query: 'vitest'
   })
 })
+
+it.each(['mcp__image_generation__generate_image', 'mcp__cherry_tools__generate_image'])(
+  'projects compact nested %s details to GenerateImageOutput across renderer reload projection',
+  (toolName) => {
+    const images = [{ id: 'f1', name: 'red.png' }]
+    const message: CherryUIMessage = {
+      id: 'nested-image',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName,
+          toolCallId: 'script-1/1',
+          state: 'output-available',
+          input: { prompt: 'a red square' },
+          output: {
+            content: [{ type: 'text', text: 'Generated 1 image(s): red.png (f1)' }],
+            details: { generatedImages: images }
+          },
+          callProviderMetadata: { pi: { parentToolCallId: 'script-1', nested: true, resultOmitted: false } }
+        }
+      ]
+    }
+    const decorated = new PiMessageMetadata().decorate(message).parts[0]
+    expect(decorated).toMatchObject({
+      type: 'dynamic-tool',
+      state: 'output-available',
+      output: images,
+      callProviderMetadata: { pi: { parentToolCallId: 'script-1', nested: true, resultOmitted: false } }
+    })
+    expect(
+      (decorated as { callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } } })
+        .callProviderMetadata?.cherry?.canonicalTool
+    ).not.toHaveProperty('output')
+    expect(projectMessagePartForRenderer(decorated, 'agent-session:test', 'msg-1')).toMatchObject({
+      type: 'dynamic-tool',
+      state: 'output-available',
+      output: images
+    })
+  }
+)
+
+it('falls back to unwrapped text when nested generate_image has no valid generatedImages details', () => {
+  expect(
+    output('mcp__image_generation__generate_image', {
+      content: [{ type: 'text', text: 'No painting model is configured.' }]
+    }).output
+  ).toBe('No painting model is configured.')
+  expect(
+    output('mcp__cherry_tools__generate_image', {
+      content: [{ type: 'text', text: 'Image generation failed' }],
+      details: { generatedImages: [] }
+    }).output
+  ).toBe('Image generation failed')
+})

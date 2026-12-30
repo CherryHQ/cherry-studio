@@ -1,4 +1,4 @@
-import type { AgentChange } from '@earendil-works/pi-durable'
+import type { AgentChange, Extension } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
@@ -34,9 +34,22 @@ import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
-import { buildPiLoginPathPrefix, mergePiShellExecutionEnv } from './piShell'
+import { buildPiBashOptions, mergePiShellExecutionEnv } from './piShell'
 import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { taskRunResultHooks } from './taskRunResultHooks'
+
+export async function createDurableCodemodeTasksExtension() {
+  const [{ defineExtension }, { createCodemodeExtension }, { CodemodeSandbox }] = await Promise.all([
+    import('@earendil-works/pi-durable'),
+    import('@earendil-works/pi-durable/codemode'),
+    import('@earendil-works/pi-codemode')
+  ])
+  const tasks = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }).tasks
+  return defineExtension({
+    name: 'cherry.codemode-tasks',
+    ...(tasks ? { tasks } : {})
+  })
+}
 
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
@@ -84,7 +97,7 @@ export async function prepareDurableDesktop(
     import('@earendil-works/pi-durable/codemode'),
     import('@earendil-works/pi-durable/tool-search'),
     import('@earendil-works/pi-codemode'),
-    import('@earendil-works/pi-durable/images/node'),
+    import('@earendil-works/pi-durable/images/pi-images/node'),
     loadPiSdk(),
     getShellEnv()
   ])
@@ -103,6 +116,9 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  let desktopReady = false
+  let pendingMcpUpdate: Extension | undefined
+  let applyMcpExtension: ((extension: Extension) => void) | undefined
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -125,6 +141,13 @@ export async function prepareDurableDesktop(
         sessionId: session.id,
         agentId: agent.id,
         topicId: buildAgentSessionTopicId(session.id)
+      },
+      pendingServerIds: snapshot.pendingMcpServerIds,
+      warmPromises: snapshot.mcpWarmPromises,
+      shouldHideDynamicTool: (name, target) => isPiToolDisabled(disabled, name, target),
+      onUpdate: (extension) => {
+        if (desktopReady && applyMcpExtension) applyMcpExtension(extension)
+        else pendingMcpUpdate = extension
       }
     }
   )
@@ -142,10 +165,10 @@ export async function prepareDurableDesktop(
     })
     const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+    const coding = tools.createCodingTools({ images: await images.createNodePiImages() })
     const loginPath = getPathFromEnvironment(env)
     // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+    const bashOptions = buildPiBashOptions(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
     const canManage = () =>
       !sandbox &&
       !resolveAgentCapabilities(agent).hostTools?.doctor &&
@@ -167,11 +190,11 @@ export async function prepareDurableDesktop(
       }
     }
     const bash = sandbox
-      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
       : terminalTools.bindDurable(
           withDurableShellTimeout(
             tools.createBashTool({
-              commandPrefix,
+              ...bashOptions,
               background: terminalTools.durableBackground(
                 () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
                 resolveShellWakeup
@@ -197,8 +220,38 @@ export async function prepareDurableDesktop(
         ]
       })
     )
-    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
-    registry.install(createToolSearchExtension())
+    const codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false })
+    // Scoped desktops share one DurableBackend registry that installs `cherry.codemode-tasks` once.
+    if (namespace && codemode.tasks?.length) {
+      const { tasks: _sharedTasks, ...scopedCodemode } = codemode
+      registry.install(native.defineExtension(scopedCodemode))
+    } else {
+      registry.install(codemode)
+    }
+    const toolSearch = createToolSearchExtension()
+    const toolSearchTools = (toolSearch.tools ?? []).map((tool) =>
+      tool.name === 'tool_search'
+        ? native.defineTool({
+            ...tool,
+            async execute(args, api, context) {
+              const result = await tool.execute(args, api, context)
+              if ('kind' in result) return result
+              const pending = mcp.getPendingNamespaces()
+              if (pending.length === 0) return result
+              const note = `\n\nStill connecting (tools not yet indexed — retry shortly or call from codemode): ${pending
+                .map((ns) => (ns.description ? `${ns.name} (${ns.description})` : ns.name))
+                .join(', ')}`
+              const baseOutput = result.output ?? []
+              const output =
+                baseOutput.length === 1 && baseOutput[0]?.type === 'text'
+                  ? [{ ...baseOutput[0], text: `${baseOutput[0].text}${note}` }]
+                  : [...baseOutput, { type: 'text' as const, text: note }]
+              return { ...result, output }
+            }
+          })
+        : tool
+    )
+    registry.install(native.defineExtension({ ...toolSearch, tools: toolSearchTools }))
     registry.install(mcp.extension)
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
@@ -307,6 +360,18 @@ export async function prepareDurableDesktop(
         registry.install(native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` }))
       }
     }
+    applyMcpExtension = (extension) => {
+      const next = namespace
+        ? native.defineExtension({ ...extension, name: `${namespace}/${extension.name}` })
+        : extension
+      registry.install(next)
+    }
+    desktopReady = true
+    if (pendingMcpUpdate) {
+      const next = pendingMcpUpdate
+      pendingMcpUpdate = undefined
+      applyMcpExtension(next)
+    }
     const installed = registry.snapshot().installed()
     const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
@@ -350,6 +415,8 @@ export async function prepareDurableDesktop(
       cwd,
       instructions: null
     }
+    // Tracks the latest external MCP catalog signature applied to `mcp` so revert toggles re-sync without rebuilding.
+    let appliedCatalogSignature = snapshot.signature
     return {
       snapshot,
       registry,
@@ -381,6 +448,14 @@ export async function prepareDurableDesktop(
           next.modelId,
           next.knowledgeBaseIds
         )
+        const sameStructure =
+          current.structuralSignature !== undefined &&
+          snapshot.structuralSignature !== undefined &&
+          current.structuralSignature === snapshot.structuralSignature
+        if (sameStructure && current.signature !== appliedCatalogSignature) {
+          await mcp.syncExternalServers()
+          appliedCatalogSignature = current.signature
+        }
         activeProvider = current.provider
         activeModel = current.model
         mediaPolicy = resolvePiDurableMediaPolicy(activeProvider, activeModel)
@@ -390,7 +465,10 @@ export async function prepareDurableDesktop(
         const permissionChanged = mode !== permissionMode
         permissionMode = mode
         disabled = active ? new Set([...disabled, ...names]) : names
-        return { signature: current.signature, permissionChanged }
+        return {
+          signature: sameStructure ? snapshot.signature : current.signature,
+          permissionChanged
+        }
       },
       async close() {
         try {
