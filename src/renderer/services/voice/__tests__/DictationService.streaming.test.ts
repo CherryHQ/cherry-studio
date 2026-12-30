@@ -6,6 +6,7 @@ import type { TranscriptRevision } from '@shared/ai/voice'
 
 import { DictationService } from '../DictationService'
 import type { StreamingTranscription, VoiceCommandEvent } from '../VoiceService'
+import type { CapturedVoiceTarget, VoiceTranscriptPreview } from '../VoiceTargetManager'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -25,7 +26,17 @@ afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.teardown()))
 })
 
-function harness(mediaDevices?: Pick<MediaDevices, 'getUserMedia'>) {
+function harness(
+  mediaDevices?: Pick<MediaDevices, 'getUserMedia'>,
+  target?: { showsPreview: boolean; insert?: 'inserted' | 'unavailable' }
+) {
+  const binding: CapturedVoiceTarget = {
+    targetId: 'composer',
+    owner: { closed: false } as Window,
+    sourceEntityId: 'topic-a',
+    bindingToken: Symbol('composer')
+  }
+  const targetEvents: Array<['preview', VoiceTranscriptPreview | null] | ['insert', string]> = []
   const result = deferred<{ text: string }>()
   const tail = deferred<number>()
   let revision!: (value: TranscriptRevision) => void
@@ -75,8 +86,15 @@ function harness(mediaDevices?: Pick<MediaDevices, 'getUserMedia'>) {
       discardSession: async () => {}
     },
     targets: {
-      captureCurrent: () => null,
-      insert: () => 'unavailable',
+      captureCurrent: () => (target ? binding : null),
+      insert: (_binding, text) => {
+        if (target) targetEvents.push(['insert', text])
+        return target?.insert ?? 'unavailable'
+      },
+      preview: (_binding, preview) => {
+        targetEvents.push(['preview', preview])
+        return target?.showsPreview ? 'shown' : 'unavailable'
+      },
       insertIntoCurrent: (text) => {
         inserted.push(text)
         return 'inserted'
@@ -93,6 +111,7 @@ function harness(mediaDevices?: Pick<MediaDevices, 'getUserMedia'>) {
     tail,
     capture,
     inserted,
+    targetEvents,
     revise: (value: TranscriptRevision) => revision(value),
     interrupt: () => command({ type: 'command', sessionId: 'session', revision: 1, command: 'interrupt' })
   }
@@ -202,5 +221,84 @@ describe('streaming dictation lifecycle', () => {
     await vi.waitFor(() => expect(h.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'worker_crashed' }))
     expect(h.service.getSnapshot().retryAvailable).toBeUndefined()
     expect(h.capture.cancel).toHaveBeenCalled()
+  })
+
+  it('previews each revision in the target and commits only the completed transcript', async () => {
+    const h = harness(undefined, { showsPreview: true, insert: 'inserted' })
+    const run = h.service.startScoped()
+    await run.result
+    h.revise({ revision: 1, text: '你好', provisionalStart: 0, final: false })
+    h.revise({ revision: 2, text: '你好世界', provisionalStart: 2, final: false })
+    h.revise({ revision: 1, text: 'stale', provisionalStart: 0, final: false })
+
+    expect(h.targetEvents).toEqual([
+      ['preview', { text: '你好', provisionalStart: 0 }],
+      ['preview', { text: '你好世界', provisionalStart: 2 }]
+    ])
+    expect(h.service.getSnapshot()).toMatchObject({ transcript: { text: '你好世界' }, transcriptInTarget: true })
+
+    const stopping = run.stop()
+    h.tail.resolve(1731)
+    await vi.waitFor(() => expect(h.operation.finish).toHaveBeenCalledWith(1731))
+    h.result.resolve({ text: '你好，世界。' })
+    await stopping
+
+    expect(h.targetEvents.slice(2)).toEqual([
+      ['preview', null],
+      ['insert', '你好，世界。']
+    ])
+    expect(h.service.getSnapshot()).toMatchObject({ phase: 'idle', recoveryAvailable: false })
+  })
+
+  it('removes the preview without committing it when dictation is cancelled', async () => {
+    const h = harness(undefined, { showsPreview: true, insert: 'inserted' })
+    const run = h.service.startScoped()
+    await run.result
+    h.revise({ revision: 1, text: 'draft words', provisionalStart: 0, final: false })
+
+    await run.cancel()
+    h.revise({ revision: 2, text: 'late words', provisionalStart: 0, final: true })
+
+    expect(h.targetEvents).toEqual([
+      ['preview', { text: 'draft words', provisionalStart: 0 }],
+      ['preview', null]
+    ])
+    expect(h.service.getSnapshot().phase).toBe('idle')
+  })
+
+  it('removes the preview without committing it when recognition fails', async () => {
+    const h = harness(undefined, { showsPreview: true, insert: 'inserted' })
+    await h.service.start()
+    h.revise({ revision: 1, text: 'draft words', provisionalStart: 0, final: false })
+
+    h.result.reject({ reason: 'worker_crashed' })
+    await vi.waitFor(() => expect(h.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'worker_crashed' }))
+
+    expect(h.targetEvents).toEqual([
+      ['preview', { text: 'draft words', provisionalStart: 0 }],
+      ['preview', null]
+    ])
+  })
+
+  it('keeps the transcript for other displays when the target cannot preview it', async () => {
+    const h = harness(undefined, { showsPreview: false, insert: 'inserted' })
+    const run = h.service.startScoped()
+    await run.result
+    h.revise({ revision: 1, text: 'hello', provisionalStart: 0, final: false })
+
+    const snapshot = h.service.getSnapshot()
+    expect(snapshot.transcript?.text).toBe('hello')
+    expect(snapshot.transcriptInTarget).toBeUndefined()
+
+    const stopping = run.stop()
+    h.tail.resolve(100)
+    await vi.waitFor(() => expect(h.operation.finish).toHaveBeenCalled())
+    h.result.resolve({ text: 'Hello.' })
+    await stopping
+
+    expect(h.targetEvents).toEqual([
+      ['preview', { text: 'hello', provisionalStart: 0 }],
+      ['insert', 'Hello.']
+    ])
   })
 })
