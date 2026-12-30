@@ -401,6 +401,37 @@ describe('DashScope moderation wording', () => {
   })
 })
 
+describe('native DashScope moderation errors (#27756)', () => {
+  const sentence =
+    'Input data may contain inappropriate content. For details, see: https://help.aliyun.com/zh/model-studio/error-code#inappropriate-content'
+  const nativeBody = JSON.stringify({ code: 'DataInspectionFailed', message: sentence, request_id: 'redacted' })
+
+  it.each([
+    nativeBody,
+    sentence,
+    JSON.stringify({ code: 'DataInspectionFailed', message: 'Request declined.' }),
+    `400: ${JSON.stringify({ message: nativeBody })}`
+  ])('diagnoses native moderation without requiring the compatible API wording: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('content')
+  })
+
+  it.each([
+    'Unknown field DataInspectionFailed',
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format',
+      input: 'DataInspectionFailed'
+    }),
+    JSON.stringify({ code: 'InvalidParameter', message: `Invalid parameter value: "${sentence}"` }),
+    JSON.stringify({
+      code: 'InvalidParameter',
+      message: 'Invalid parameter: response_format\nReceived:\nDataInspectionFailed'
+    })
+  ])('keeps validation echoes of native moderation as bad requests: %s', (text) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
+  })
+})
+
 describe('classifyErrorCategory content-filter rejection wording', () => {
   const report = 'This request was blocked by our content filtering policy. Please revise your message.'
   const safetySettingsRejection =
@@ -1513,5 +1544,25 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
       expect(classifyErrorCategory({ text })).toBe('parse')
       expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
     }
+  })
+})
+
+describe('OpenAI Responses missing item reference 404 (#30037)', () => {
+  it('classifies HTTP 404 Item with id not found as bad_request rather than model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "Item with id 'msg_09e008217cfea1af016b2e10be542887d1a919cb5df7c4afe8' not found. (tid: 2026122506442795097758085006178)"
+      })
+    ).toBe('bad_request')
+  })
+
+  it('keeps real model-not-found HTTP 404 errors classified as model', () => {
+    expect(
+      classifyErrorCategory({
+        status: 404,
+        text: "The model 'gpt-4o-mini' does not exist"
+      })
+    ).toBe('model')
   })
 })
