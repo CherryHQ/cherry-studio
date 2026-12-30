@@ -170,7 +170,7 @@ export CHERRY_GITHUB_TOKEN=ghp_xxx
 
 When the region service identifies China, BinaryManager supplies npm and pip mirror defaults to its isolated mise subprocess. An explicit user value wins over a regional default.
 
-Settings → Tools → Local Tools → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
+Settings → Built-in Tools → Local Tools → Advanced install settings persists the GitHub mirror, GitHub token, npm registry, pip index URL, and signature-verification fields together under `feature.binary.install_settings`. These values affect only the isolated install subprocess, never the execution environment of installed CLIs. Empty URL/token values retain default behavior, and signature verification defaults to enabled.
 
 ## Adding a tool
 

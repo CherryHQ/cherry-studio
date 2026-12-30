@@ -348,7 +348,7 @@ describe('SettingsPage', () => {
     expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
 
-    const builtinToolsItem = screen.getByRole('button', { name: '工具' })
+    const builtinToolsItem = screen.getByRole('button', { name: '内置工具' })
     fireEvent.click(builtinToolsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/prompts' })
   })
@@ -356,7 +356,7 @@ describe('SettingsPage', () => {
   it('opens tool settings from the secondary menu', () => {
     locationMock.pathname = '/settings/browser'
     render(<SettingsPage />)
-    const menu = within(screen.getByRole('navigation', { name: '工具' }))
+    const menu = within(screen.getByRole('navigation', { name: '内置工具' }))
     const destinations = [
       ['提示词', '/settings/prompts'],
       ['电脑操作', '/settings/computer-use'],
@@ -382,9 +382,9 @@ describe('SettingsPage', () => {
   it('updates the secondary selection on direct navigation and removes it on other settings pages', () => {
     locationMock.pathname = '/settings/browser'
     const { rerender } = render(<SettingsPage />)
-    const selectedItem = () => within(screen.getByRole('navigation', { name: '工具' }))
+    const selectedItem = () => within(screen.getByRole('navigation', { name: '内置工具' }))
     expect(selectedItem().getByRole('button', { name: '浏览器' })).toHaveAttribute('data-active', 'true')
-    expect(screen.getByRole('button', { name: '工具' })).toHaveAttribute('data-active', 'true')
+    expect(screen.getByRole('button', { name: '内置工具' })).toHaveAttribute('data-active', 'true')
 
     locationMock.pathname = '/settings/dependencies'
     rerender(<SettingsPage />)
@@ -393,8 +393,8 @@ describe('SettingsPage', () => {
 
     locationMock.pathname = '/settings/data'
     rerender(<SettingsPage />)
-    expect(screen.queryByRole('navigation', { name: '工具' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '工具' })).not.toHaveAttribute('data-active')
+    expect(screen.queryByRole('navigation', { name: '内置工具' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '内置工具' })).not.toHaveAttribute('data-active')
   })
 
   it('shows Agents without a Beta badge and opens its settings', () => {

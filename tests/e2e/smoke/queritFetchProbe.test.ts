@@ -79,9 +79,12 @@ test('Querit fetch check distinguishes page failure, usable content and HTTP fai
     await page.setViewportSize({ width: 1280, height: 900 })
     await openSettings(page)
     await expect(page.locator('[data-ui~="settings.view"]')).toBeVisible({ timeout: 60_000 })
-    await page.locator('[data-ui~="settings.navigation"]').getByRole('button', { name: 'Tools', exact: true }).click()
     await page
-      .getByRole('navigation', { name: 'Tools', exact: true })
+      .locator('[data-ui~="settings.navigation"]')
+      .getByRole('button', { name: 'Built-in Tools', exact: true })
+      .click()
+    await page
+      .getByRole('navigation', { name: 'Built-in Tools', exact: true })
       .getByRole('button', { name: 'Web Search', exact: true })
       .click()
 

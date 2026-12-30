@@ -4,7 +4,7 @@ icon: gear
 
 # Settings
 
-Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The sidebar starts with frequently used entries such as model settings, followed by **Extensions / Tools / Preferences / Efficiency / Other**.
+Cherry Studio's settings panel covers everything from **model configuration and tools to interface preferences, efficiency tools and system behavior**. The sidebar starts with frequently used entries such as model settings, followed by **Extensions / Built-in Tools / Preferences / Efficiency / Other**.
 
 ### Models
 
@@ -23,7 +23,7 @@ Open **Launchpad → [Unified Gateway](../../../advanced-basic/developer-tools/a
 | MCP | [MCP and External Tools](../../../advanced-basic/extensions/mcp/README.md) | Connecting Model Context Protocol tools |
 | Skills | [Skills](../../../advanced-basic/extensions/skills.md) | Adding specialized abilities to assistants or Agents |
 
-### Tools
+### Built-in Tools
 
 | Setting | Doc | What it covers |
 | --- | --- | --- |
