@@ -3001,4 +3001,95 @@ required service tier.`
     expect(renderCompactionRecoveryActions).not.toHaveBeenCalled()
     expect(screen.queryByTestId('recovery-actions')).not.toBeInTheDocument()
   })
+
+  it.each<{ label: string; error: SerializedError }>([
+    {
+      label: 'serialized with providerErrorCategory',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal',
+        providerErrorCategory: 'content'
+      }
+    },
+    {
+      label: 'serialized with finishReason only',
+      error: {
+        name: 'ClaudeCodeResultError',
+        message:
+          'CherryIN / google/gemini-3.6-flash declined this request due to its safety policy. Modify your prompt, switch to another model, or start a new session to continue.',
+        stack: null,
+        finishReason: 'refusal'
+      }
+    }
+  ])(
+    'renders a non-Anthropic Claude refusal as content without AUP link, settings link, or AI diagnosis ($label)',
+    ({ error }) => {
+      mocks.translations = new Map(Object.entries(enUS))
+      mocks.i18nKeys = new Set(mocks.translations.keys())
+      const navigateErrorTarget = vi.fn()
+      const diagnoseMessageError = vi.fn()
+      mocks.actions = { navigateErrorTarget, diagnoseMessageError }
+
+      render(<ErrorBlock partId="refusal-part" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.content'])).toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.unknown'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.auth'])).not.toBeInTheDocument()
+      expect(screen.queryByText(enUS['error.diagnosis.permission'])).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: AI_DIAGNOSIS_LABEL })).not.toBeInTheDocument()
+      expect(screen.getByText(/CherryIN \/ google\/gemini-3\.6-flash/)).toBeInTheDocument()
+      expect(screen.getByText(/switch to another model/i)).toBeInTheDocument()
+      expect(screen.queryByText(/anthropic\.com\/legal\/aup/i)).not.toBeInTheDocument()
+    }
+  )
+
+  // #25237 / #25401: AI SDK tool-input JSON parse failures must report an invalid AI response
+  // naming the tool and parse failure instead of blaming network/stream stability.
+  it.each([
+    {
+      language: 'en-US' as const,
+      toolName: 'write',
+      toolInput: '{"path": "/workspace/doc.md", "content": "# Private draft mentioning network timeout'
+    },
+    {
+      language: 'zh-CN' as const,
+      toolName: 'AskUserQuestion',
+      toolInput: '{"questions": [{"description": "私密草稿截断内容'
+    }
+  ])(
+    'renders parse diagnosis and safe tool failure detail for $toolName ($language)',
+    ({ language, toolName, toolInput }) => {
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+
+      const { container } = render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'AI_InvalidToolInputError',
+            message: `Invalid input for tool ${toolName}: JSON parsing failed: Text: ${toolInput}`,
+            toolName,
+            toolInput,
+            stack: null,
+            streamStage: 'response-stream'
+          }}
+          message={message}
+        />
+      )
+
+      expect(screen.getByText(catalog['error.diagnosis.tool_arguments'], { exact: true })).toBeInTheDocument()
+      expect(
+        screen.getByText(`Invalid input for tool ${toolName}: JSON parsing failed`, { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.stream'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.network'], { exact: true })).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.diagnosis.go_to_settings'], { exact: true })).not.toBeInTheDocument()
+      expect(container).not.toHaveTextContent(toolInput)
+    }
+  )
 })

@@ -16,6 +16,8 @@ import {
   reviewSettings,
   sessionOverviewPrKey
 } from '../review'
+import type { ReviewSummaryProps } from '../reviewSummary'
+import { githubSlots } from '../slots'
 import type { GitHubAdapter } from './githubAdapter'
 import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
 import { ExpectedGitHubRepoSchema, type GhAuthStatus, type PullRequestSummary } from './rpcContract'
@@ -67,7 +69,9 @@ function snapshot(rows: Row[], labels: Language, account: string, hasRepository:
     const ref = host + '/' + owner + '/' + repo + '#' + number
     const tone = checksFailed ? 'error' : checksPending ? 'warning' : checksPassed ? 'success' : 'neutral'
     const key = checksFailed ? 'failure' : checksPending ? 'pending' : checksPassed ? 'success' : 'neutral'
-    return { row, ref, target, tone, label: labels['pr.checks.state.' + key] } as const
+    const label = labels['pr.checks.state.' + key]
+    const id = 'review-' + ref.toLowerCase()
+    return { row, id, ref, target, tone, label, name: rowLabel(row, label, labels) } as const
   })
   const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
   const current = entries.find(({ row }) => row.current && row.state === 'OPEN')
@@ -98,35 +102,54 @@ function snapshot(rows: Row[], labels: Language, account: string, hasRepository:
     )
   }
   if (!entries.length) return { header, actions }
-  const worst =
-    entries.find((item) => item.tone === 'error') ?? entries.find((item) => item.tone === 'warning') ?? entries[0]
-  const count = rows.reduce((n, row) => n + row.checksFailed, 0)
+  const primary = entries[0]
+  const count = primary.row.checksFailed
+  const checks = count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : primary.label
+  const number = '#' + primary.row.number
+  const more = entries.length > 1 ? '+' + (entries.length - 1) : ''
   return {
     header,
     actions,
     badge: {
-      tone: worst.tone,
-      label: count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : worst.label
+      tone: primary.tone,
+      label: [number, checks, more].filter(Boolean).join(' · '),
+      content: genUi(
+        <ui.Stack id="status" direction="horizontal" align="center" gap="xs">
+          <ui.Icon id="state" name="code" symbol="pull-request" size="sm" tone={reviewTone(primary.row)} />
+          <ui.Text id="number" text={number} variant="caption" />
+          {primary.row.state === 'OPEN' && primary.tone !== 'neutral' && (
+            <ui.Icon id="checks" name="info" symbol="dot" size="sm" tone={primary.tone} />
+          )}
+          {!!more && <ui.Text id="remaining" text={more} variant="caption" tone="muted" />}
+        </ui.Stack>
+      )
     },
     summaryCount: entries.length,
+    viewProps: {
+      summary: {
+        items: entries.map(({ id, ref, row, name }) => ({
+          id,
+          openRef: ref,
+          failed: row.checksFailed > 0,
+          label: name
+        })),
+        showAll: labels['details.pr.show_all'],
+        showFailed: labels['details.pr.failed_only'],
+        resetFilter: labels['inbox.filter.menu.reset'],
+        empty: labels['details.pr.no_failed'],
+        showLess: labels['details.pr.show_less']
+      } satisfies ReviewSummaryProps
+    },
     summary: genUi(
       <ui.List
         id="pulls"
         plain
         preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
-        {entries.map(({ ref, row, label }) => (
-          <ui.Button
-            key={ref}
-            id={ref}
-            variant="ghost"
-            width="fill"
-            align="start"
-            size="sm"
-            label={rowLabel(row, label, labels)}
-            actionRef={ref}>
-            <ui.Icon id={ref + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
-            <ui.Text id={ref + '-number'} variant="label" text={'#' + row.number} />
-            <ui.Text id={ref + '-title'} variant="label" truncate text={row.title} />
+        {entries.map(({ id, ref, row, name }) => (
+          <ui.Button key={id} id={id} variant="ghost" width="fill" align="start" size="sm" label={name} actionRef={ref}>
+            <ui.Icon id={id + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
+            <ui.Text id={id + '-number'} variant="label" text={'#' + row.number} />
+            <ui.Text id={id + '-title'} variant="label" truncate text={row.title} />
           </ui.Button>
         ))}
       </ui.List>
@@ -141,22 +164,21 @@ export function createReviewSurfaces(
 ): SurfaceProvider {
   const declaration: SurfaceDeclaration = {
     workspace: {
-      id: 'repos',
-      label: 'workspace.source.github_repo.label',
+      ...githubSlots.workspace,
       search: 'workspace.source.github_repo.search_placeholder',
       empty: 'workspace.source.github_repo.empty',
       more: 'workspace.source.github_repo.load_more'
     },
-    badge: { id: 'pr-status', label: 'sidebar.badge.pr_status.label' },
-    summary: { id: 'reviews', label: 'details.pr.list_title', icon: 'pull-request' },
-    header: { id: 'create', label: 'header.menu.aria_label', icon: 'create-pull-request' },
-    routes: [
-      { id: 'detail', label: 'panel.title' },
-      { id: 'inbox', label: 'inbox.sidebar.title', launchpad: true },
-      { id: 'issues', label: 'issues.sidebar.title', launchpad: true },
-      { id: 'create', label: 'dialog.create_pr.title' }
+    badge: { ...githubSlots.badge, icon: 'pull-request' },
+    summary: { ...githubSlots.summary, icon: 'pull-request' },
+    header: { ...githubSlots.header, icon: 'create-pull-request' },
+    panel: { ...githubSlots.panel, icon: 'pull-request', requiresWorkspace: true },
+    launchpad: [
+      { ...githubSlots.inbox, route: 'inbox', artwork: 'pr-review.svg' },
+      { ...githubSlots.issues, route: 'issues', artwork: 'issues.svg' }
     ],
-    settings: { titleKey: 'plugin.title', schema: reviewSettings },
+    setup: { titleKey: githubSlots.setup.titleKey, recheckKey: 'common.recheck' },
+    settings: { ...githubSlots.settings, schema: reviewSettings },
     i18n
   }
   const language = (locale: string) => i18n[locale.toLowerCase()] ?? i18n['en-us']
@@ -205,6 +227,46 @@ export function createReviewSurfaces(
   }
   return {
     declaration,
+    async readStatus(locale, signal) {
+      const labels = language(locale)
+      const status = await adapter.getAuthStatus(signal)
+      if (getGitHubIdentityKey(status)) {
+        const label = [labels['settings.status.connected'], status.username, status.host].join(' · ')
+        return {
+          ready: true,
+          label,
+          content: genUi(
+            <ui.Stack id="account" gap="xs">
+              <ui.Text id="connected" variant="label" text={label} />
+              <ui.Text id="hint" variant="caption" tone="muted" text={labels['settings.status.subtitle']} />
+            </ui.Stack>
+          )
+        }
+      }
+      const missing = !status.installed && !status.binaryPath
+      if (
+        !missing &&
+        (!status.installed ||
+          (status.error && !/not logged in|gh auth login|authentication failed/i.test(status.error)))
+      )
+        throw new Error('GitHub CLI unavailable')
+      const label = labels[missing ? 'setup.install_title' : 'setup.login_title']
+      return {
+        ready: false,
+        label,
+        content: genUi(
+          <ui.Stack id="setup" gap="xs">
+            <ui.Text id="title" variant="label" weight="medium" text={label} />
+            <ui.Text
+              id="hint"
+              variant="caption"
+              tone="muted"
+              text={labels[missing ? 'setup.install_hint' : 'setup.login_hint']}
+            />
+          </ui.Stack>
+        )
+      }
+    },
     workspace: {
       async list(cursor, signal) {
         const account = getGitHubIdentityKey(await adapter.getAuthStatus(signal))
@@ -215,19 +277,24 @@ export function createReviewSurfaces(
           throw new Error('Stale repository list')
         return {
           next: result.hasMore ? (result.endCursor ?? undefined) : undefined,
-          items: result.items.map(({ owner, repo, nameWithOwner, localPath, description }) => ({
-            name: repo,
-            label: nameWithOwner,
-            path: localPath,
-            description: description?.slice(0, 1024),
-            async preflight(signal) {
-              const status = await adapter.preflightCloneRepo(owner, repo, signal, host)
-              return status.status === 'ready' ? status : { status: 'background' as const }
-            },
-            async prepare({ signal, reportProgress }) {
-              return (await adapter.cloneRepo(owner, repo, signal, { host, onProgress: reportProgress })).path
-            }
-          }))
+          items: result.items.map(
+            ({ owner, repo, nameWithOwner, localPath, description, ownerAvatarUrl, isPrivate }) => ({
+              avatarUrl: ownerAvatarUrl ?? undefined,
+              suggestAvatarAsIcon: !!ownerAvatarUrl,
+              badgeKey: isPrivate ? 'workspace.source.github_repo.private' : undefined,
+              name: repo,
+              label: nameWithOwner,
+              path: localPath,
+              description: description?.slice(0, 1024),
+              async preflight(signal) {
+                const status = await adapter.preflightCloneRepo(owner, repo, signal, host)
+                return status.status === 'ready' ? status : { status: 'background' as const }
+              },
+              async prepare({ signal, reportProgress }) {
+                return (await adapter.cloneRepo(owner, repo, signal, { host, onProgress: reportProgress })).path
+              }
+            })
+          )
         }
       }
     },

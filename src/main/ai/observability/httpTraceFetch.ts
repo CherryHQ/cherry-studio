@@ -5,6 +5,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { KB } from '@shared/utils/constants'
 import { redactRecord, redactUrlParams } from '@shared/utils/redaction'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../utils/customFetch'
 import { getSseKeepaliveResponseMeta, type SseKeepaliveResponseMeta } from '../utils/sseKeepaliveFilter'
@@ -286,7 +287,8 @@ function parseJsonMaybe(value: string): unknown {
 }
 
 function truncate(str: string, max: number): string {
-  const preview = str.length > max ? `${str.slice(0, max)}…[truncated ${str.length - max} chars]` : str
+  const end = clampSurrogateBoundary(str, max)
+  const preview = str.length > max ? `${str.slice(0, end)}…[truncated ${str.length - end} chars]` : str
   // Copy UTF-16 code units so the bounded preview cannot retain the full request's backing string.
   return Buffer.from(preview, 'utf16le').toString('utf16le')
 }

@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
+import * as z from 'zod'
+
 import { PluginError, PluginErrorCode, type PluginEventEmitter } from '@cherrystudio/plugin-sdk'
 import {
   createPluginCache,
@@ -137,6 +139,11 @@ export interface GitHubAdapter {
   /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
   getCacheIdentity(): string
   getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
+  getWorkspacePullRequest(
+    workspacePath: string,
+    number: number,
+    signal: AbortSignal
+  ): Promise<Pick<PullRequestSummary, 'number' | 'title' | 'state'>>
   getWorkspaceStatus(
     workspacePath: string,
     options?: AbortSignal | WorkspaceStatusQueryOptions
@@ -926,6 +933,24 @@ const PR_LOOKUP_NODE_SELECTION = `
     }
   }
 `
+
+const PR_SUMMARY_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) { number title state }
+  }
+}
+`
+
+const prSummaryResult = z.object({
+  viewer: z.object({ login: z.string().min(1) }),
+  repository: z.object({
+    nameWithOwner: z.string(),
+    pullRequest: z.object({ number: z.int(), title: z.string(), state: z.enum(['OPEN', 'CLOSED', 'MERGED']) })
+  })
+})
 
 const PR_OPEN_BY_HEAD_QUERY = `
 query($owner: String!, $name: String!, $headRefName: String!, $after: String) {
@@ -2469,6 +2494,20 @@ interface DetectedGitHubRemote {
   readonly info: GitHubRemoteInfo
 }
 
+function distinctGitHubRemotes(remotes: readonly VcsRemoteInfo[], configuredHost: string) {
+  const githubRemotes: DetectedGitHubRemote[] = []
+  const seenRemotes = new Set<string>()
+  for (const candidateRemote of remotes) {
+    const parsed = parseGitHubRemoteInfo(candidateRemote, configuredHost)
+    if (!parsed) continue
+    const key = `${normalizeGitHubHost(parsed.host)}\0${parsed.owner.toLowerCase()}\0${parsed.repo.toLowerCase()}`
+    if (seenRemotes.has(key)) continue
+    seenRemotes.add(key)
+    githubRemotes.push({ remoteName: candidateRemote.name, info: parsed })
+  }
+  return githubRemotes
+}
+
 interface DetectedRepoContext {
   readonly provisionedPr: number | null
   readonly isLinkedWorktree: boolean
@@ -3008,7 +3047,7 @@ export function createGhCliGitHubAdapter(
   const requireVcs = (): VcsProvider => {
     const vcs = opts.getVcsProvider()
     if (!vcs) {
-      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin is disabled or unavailable', {
         outcome: 'response-received'
       })
     }
@@ -3142,16 +3181,7 @@ export function createGhCliGitHubAdapter(
     const repository = await vcs.detectRepository(workspacePath, callOpts).catch(() => null)
     if (!repository) return null
 
-    const githubRemotes: DetectedGitHubRemote[] = []
-    const seenRemotes = new Set<string>()
-    for (const candidateRemote of repository.remotes) {
-      const parsed = parseGitHubRemoteInfo(candidateRemote, configuredHost)
-      if (!parsed) continue
-      const key = `${normalizeGitHubHost(parsed.host)}\0${parsed.owner.toLowerCase()}\0${parsed.repo.toLowerCase()}`
-      if (seenRemotes.has(key)) continue
-      seenRemotes.add(key)
-      githubRemotes.push({ remoteName: candidateRemote.name, info: parsed })
-    }
+    const githubRemotes = distinctGitHubRemotes(repository.remotes, configuredHost)
 
     // Prefer a caller-verified remote when present; otherwise prefer origin, then remaining GitHub remotes.
     const preferredMatch = preferredRepo
@@ -3695,6 +3725,54 @@ export function createGhCliGitHubAdapter(
           })
       )
       return withSettingDefaults(status)
+    },
+
+    async getWorkspacePullRequest(workspacePath, number, signal) {
+      const resolveRemote = async () => {
+        const settings = await getSettings()
+        const repository = await requireVcs().detectRepository(workspacePath, { signal })
+        const candidates = distinctGitHubRemotes(repository?.remotes ?? [], settings.githubHost)
+        if (candidates.length !== 1) throw new Error('Expected one GitHub repository')
+        return candidates[0].info
+      }
+      const remote = await resolveRemote()
+      const { owner, repo } = remote
+      assertValidOwnerRepo(owner, repo)
+      const host = resolveNormalizedGitHubHost(remote.host)
+      const credential = await readArtifactCredential(host, signal)
+      const account = await readAuthStatus(host, signal)
+      if (!account.authenticated || !account.username || account.host !== host)
+        throw new Error('GitHub account unavailable')
+
+      // The query and its viewer use one credential, independent of concurrent workspace or page reads.
+      const { stdout } = await runGhWithRetry(
+        [
+          'api',
+          'graphql',
+          '-f',
+          `query=${PR_SUMMARY_QUERY}`,
+          '-f',
+          `owner=${owner}`,
+          '-f',
+          `name=${repo}`,
+          '-F',
+          `number=${number}`
+        ],
+        { host, signal, env: { GH_TOKEN: credential.token, GH_ENTERPRISE_TOKEN: credential.token } }
+      )
+      const response = JSON.parse(stdout)
+      if (response.errors?.length) throw new Error('GitHub request failed')
+      const { viewer, repository } = prSummaryResult.parse(response.data)
+      if (
+        viewer.login !== account.username ||
+        repository.nameWithOwner.toLowerCase() !== `${owner}/${repo}`.toLowerCase() ||
+        repository.pullRequest.number !== number
+      )
+        throw new Error('GitHub review scope changed')
+      assertExpectedRepo(await resolveRemote(), remote)
+      if ((await readArtifactCredential(host, signal)).id !== credential.id)
+        throw new Error('GitHub credential changed')
+      return repository.pullRequest
     },
 
     async getPullRequestDetail(workspacePath, number, signal, detailOpts) {

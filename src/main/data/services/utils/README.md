@@ -182,11 +182,13 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
   `searchable_text` column.
 - The utility uses a quoted trigram `MATCH` for a contiguous fragment of at
   least three code points whose case SQLite can match. For other terms, or
-  when the fragment covers only part of a term, it checks the full literal
-  against the Markdown-stripped text with the same Unicode-aware regex used
-  for snippets. Terms containing `%` or `_` use that character to select
-  candidates before checking the visible text. Callers combine the
-  conditions with `AND`.
+  when the fragment covers only part of a term, SQL prefiltering
+  (`search_regexp` in `src/main/data/db/sqliteFunctions.ts`) checks each term
+  against the union of raw `searchable_text` and Markdown-stripped text
+  (`stripMarkdownFormatting(searchable_text)`) with the same Unicode-aware
+  regex used for snippets. Terms containing `%` or `_` still require that
+  literal character in `searchable_text` before running `search_regexp`.
+  Callers combine the conditions with `AND`.
 
 **Design boundaries:**
 
@@ -195,6 +197,15 @@ regex revalidation, bounded offset scanning, and next-cursor assembly.
   query and row mapper because each domain joins different tables.
 - **Read-only search only**: this utility never writes, opens transactions, or
   applies domain ownership rules.
+- **Union candidate revalidation (raw or stripped text)**: JS candidate
+  revalidation in `searchWithCursor` and SQL-side `search_regexp` apply the
+  same per-term union rule — a candidate is kept when every term matches either
+  raw `searchable_text` or `stripMarkdownFormatting(searchable_text)` (lazily
+  stripping only when raw text does not match). This preserves candidates that
+  literally contain all terms in `searchable_text` even when Markdown stripping
+  removes markup, while keeping terms split by inline Markdown (such as
+  `` 50`%` `` for `50%`) searchable. Snippet rendering remains delegated to
+  `buildSnippet` (`buildSearchSnippet`), which formats stripped text.
 - **Snippet construction is injected**: callers decide how to build display
   snippets from matched text and terms.
 - **Cursor sort keys are caller-owned**: `mapRow` returns the public item plus

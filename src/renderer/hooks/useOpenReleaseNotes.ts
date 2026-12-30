@@ -5,9 +5,11 @@ import { useTabs } from '@renderer/hooks/tab'
 
 export function useOpenReleaseNotes() {
   const { t } = useTranslation()
-  const { openTab } = useTabs()
+  const { openTab, replaceActiveRoute } = useTabs()
 
   return useCallback(() => {
-    openTab('/app/release-notes', { title: t('settings.about.releases.title') })
-  }, [openTab, t])
+    const url = '/app/release-notes'
+    const options = { title: t('settings.about.releases.title') }
+    if (!replaceActiveRoute(url, options)) openTab(url, options)
+  }, [openTab, replaceActiveRoute, t])
 }

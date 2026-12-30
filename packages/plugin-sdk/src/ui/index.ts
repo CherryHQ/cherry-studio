@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
+import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/domain/plugin-slots'
 import type {
   DiffAnnotationSide,
   DiffFileHunk,
@@ -69,15 +70,7 @@ export type {
   WindowApi
 }
 
-/**
- * Domain-owned typed Slot Token. Core `/ui` stays agnostic of concrete host
- * surfaces; each domain subpath (e.g. `@cherrystudio/plugin-sdk/ui/agent`)
- * declares and exports its own slot tokens via `defineSlot`.
- */
-export interface SlotContributionBase {
-  readonly id: string
-  readonly order?: number
-}
+export type { SlotContributionBase }
 
 export interface ExtensionPolicy {
   readonly cardinality?: 'one' | 'many'
@@ -159,8 +152,7 @@ export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
   return null
 }
 
-export interface AppLaunchpadPageSlotContributionBase extends SlotContributionBase {
-  readonly titleKey: string
+export interface AppLaunchpadPageSlotContributionBase extends LaunchpadSlot {
   readonly component: ComponentType
 }
 
@@ -187,9 +179,7 @@ export interface PluginSettingsComponentProps {
   readonly settingsRevision?: number
 }
 
-export interface PluginSettingsContribution {
-  readonly titleKey: string
-  readonly descriptionKey?: string
+export interface PluginSettingsContribution extends SettingsLabels {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]

@@ -1,4 +1,12 @@
 import type { GenUiIconName, GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import type {
+  LabeledSlot,
+  LaunchpadSlot,
+  PanelSlot,
+  SettingsLabels,
+  SlotContributionBase,
+  WorkspaceSourceSlot
+} from '@cherrystudio/protocol/domain/plugin-slots'
 
 import type { SettingsFieldSchema } from '../shared'
 
@@ -10,21 +18,42 @@ export interface SurfaceScope {
   readonly locale: string
 }
 
-interface Contribution {
-  readonly id: string
-  readonly label: string
+interface Artwork {
+  /** A filename in the verified package's assets directory. Defaults to icon.svg. */
+  readonly artwork?: string
   readonly icon?: GenUiIconName
+}
+
+type Contribution = LabeledSlot & Artwork & { readonly labelKey: string }
+
+/** Native controls call the publishing server's VcsRpcContract. A package opts into each placement separately. */
+interface VersionControlSlots {
+  readonly version: 1
+  readonly branch?: SlotContributionBase
+  readonly header?: SlotContributionBase & { readonly labelKey: string }
+  readonly summary?: SlotContributionBase & { readonly labelKey: string }
+  readonly clone?: WorkspaceSourceSlot
+  readonly projectSettings?: SlotContributionBase
+  readonly options?: SlotContributionBase & { readonly provisionerId: string }
+  readonly badge?: LabeledSlot & { readonly labelKey: string; readonly provisionerId: string }
+  readonly diff?: SlotContributionBase
+  readonly statusTitleKey?: string
 }
 
 /** A single activation publishes the entire set together. Page code belongs to an isolated guest. */
 export interface SurfaceDeclaration {
-  readonly routes: readonly (Contribution & { readonly launchpad?: boolean })[]
+  readonly versionControl?: VersionControlSlots
+  readonly launchpad?: readonly (LaunchpadSlot & Artwork & { readonly route: string })[]
+  readonly panel?: PanelSlot & Artwork & { readonly titleKey: string; readonly requiresWorkspace?: boolean }
   /** Labels are keys in these flat language bundles or literal text without a bundle. */
   readonly i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>
-  readonly settings?: { readonly titleKey: string; readonly schema: readonly SettingsFieldSchema[] }
+  /** Account-level guidance shared by settings and workspace creation. */
+  readonly setup?: { readonly titleKey: string; readonly recheckKey: string }
+  readonly settings?: SettingsLabels & { readonly schema: readonly SettingsFieldSchema[] }
   readonly badge?: Contribution
   readonly summary?: Contribution
-  readonly workspace?: Contribution & { readonly search: string; readonly empty: string; readonly more: string }
+  readonly workspace?: WorkspaceSourceSlot &
+    Artwork & { readonly search: string; readonly empty: string; readonly more: string }
   /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
   readonly header?: Contribution & { readonly route?: string }
 }
@@ -46,7 +75,11 @@ type DisplayValue =
 export interface SurfaceSnapshot {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, DisplayValue>>>>
-  readonly badge?: { readonly label: string; readonly tone: 'success' | 'warning' | 'error' | 'neutral' }
+  readonly badge?: {
+    readonly label: string
+    readonly content?: GenUiInput
+    readonly tone: 'success' | 'warning' | 'error' | 'neutral'
+  }
   readonly header?: GenUiInput
   readonly summary?: GenUiInput
   readonly summaryCount?: number
@@ -54,6 +87,7 @@ export interface SurfaceSnapshot {
 }
 
 export interface SurfacePageRequest {
+  /** Plugin-defined destination in the packaged apps/index.html document. */
   readonly route: string
   readonly target: SurfaceAction['target']
   readonly scope?: SurfaceScope
@@ -78,6 +112,9 @@ export interface SurfaceWorkspaceChoice {
   readonly name: string
   readonly path: string
   readonly description?: string
+  readonly avatarUrl?: string
+  readonly suggestAvatarAsIcon?: boolean
+  readonly badgeKey?: string
   preflight(signal: AbortSignal): Promise<{ status: 'ready'; path: string } | { status: 'background' }>
   prepare(operation: {
     operationId: string
@@ -95,6 +132,8 @@ export interface SurfaceWorkspaceSource {
 
 export interface SurfaceProvider {
   readonly workspace?: SurfaceWorkspaceSource
+  /** Read-only status. The host owns rechecking and never dispatches actions from content. */
+  readStatus?(locale: string, signal: AbortSignal): Promise<{ ready: boolean; label: string; content?: GenUiInput }>
   /** Only verified selections may update history. Persist a stable account key separately from the live identity. */
   rememberSelection?(sessionId: string, action: SurfaceAction, signal: AbortSignal): Promise<void>
   /** Validate untrusted intent against the issued model without performing the write. */

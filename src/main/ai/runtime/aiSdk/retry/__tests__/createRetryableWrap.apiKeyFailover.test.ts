@@ -947,4 +947,50 @@ describe('createRetryableWrap API key failover', () => {
       vi.useRealTimers()
     }
   })
+
+  it('emits retryFrom and retryAt before waiting on a pool-wide Retry-After 429', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(50_000)
+      const onRetryEvent = vi.fn()
+      const secondKeyGenerate = vi
+        .fn()
+        .mockRejectedValueOnce(makeRateLimited({ 'retry-after': '5' }))
+        .mockResolvedValueOnce(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('same-model', secondKeyGenerate))],
+        fallbacks: [],
+        onRetryEvent,
+        retryPolicy: policy(false)
+      })!
+      const primaryGenerate = vi.fn().mockRejectedValueOnce(makeApiError(429))
+
+      const pending = wrap(makeFakeLanguageModel('same-model', primaryGenerate)).doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(onRetryEvent).toHaveBeenCalledTimes(2)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(1, {
+        state: 'retrying',
+        modelId: 'same-model',
+        attempt: 2,
+        reason: 'http 429: http 429'
+      })
+      expect(onRetryEvent).toHaveBeenNthCalledWith(2, {
+        state: 'retrying',
+        modelId: 'same-model',
+        attempt: 3,
+        reason: 'http 429: rate limited',
+        retryFrom: 50_000,
+        retryAt: 55_000
+      })
+
+      await vi.advanceTimersByTimeAsync(5_000)
+      const result = await pending
+      expect(result.content).toEqual(okResult.content)
+      expect(onRetryEvent).toHaveBeenCalledTimes(3)
+      expect(onRetryEvent).toHaveBeenNthCalledWith(3, { state: 'settled' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

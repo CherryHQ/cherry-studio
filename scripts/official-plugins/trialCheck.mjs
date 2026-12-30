@@ -1,8 +1,8 @@
 // Run with node --import tsx on a fresh macOS trial. CDP is confined to the process started here.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -19,6 +19,10 @@ const resources = join(root, 'PluginTrial.app/Contents/Resources')
 const main = pathToFileURL(join(resources, 'app/out/renderer/windows/main/index.html')).href
 const created = join(resources, 'trial/created.ndjson')
 const commandLog = join(resources, 'trial/commands.log')
+const calls = (sessionId) =>
+  readFileSync(join(resources, 'trial/surfaces.log'), 'utf8')
+    .split('\n')
+    .filter((call) => call === 'read ' + sessionId || call === 'select')
 const commands = () => (existsSync(commandLog) ? readFileSync(commandLog, 'utf8') : '')
 const oneCommand = 'started\ncompleted\n'
 const writes = () =>
@@ -38,6 +42,75 @@ async function snap(p, name) {
   } finally {
     await session.detach()
   }
+}
+
+const packageState = async (api, id) => {
+  const list = await api('plugin.list')
+  expect(list.some((p) => p.id === 'builtin.vcs')).toBe(false)
+  expect(list.some((p) => p.id === 'builtin.github')).toBe(false)
+  return list.find((p) => p.id === id)
+}
+const githubState = (api) => packageState(api, 'cherry.github')
+const gitState = (api) => packageState(api, 'cherry.git')
+
+const requestLog = join(resources, 'trial/requests.log')
+const requests = () => (existsSync(requestLog) ? readFileSync(requestLog, 'utf8').trim().split('\n') : [])
+
+async function checkArtwork(image, file) {
+  const bytes = readFileSync(join(root, 'build/com.cherryai.studio/assets', file))
+  await expect(image).toHaveAttribute('src', 'data:image/svg+xml;base64,' + bytes.toString('base64'))
+  await image.evaluate((img) => img.decode())
+}
+
+async function installPackage({ api, open }, name, archive) {
+  const pluginId = 'cherry.' + name.toLowerCase()
+  const installed = () => packageState(api, pluginId)
+  const prefix = name === 'Git' ? 'git-' : ''
+  const settings = await open(prefix + 'install', '/app/marketplace/plugins')
+  await settings.bringToFront()
+  const install = button(settings, 'Install Plugin')
+  await expect(install).toBeVisible()
+  expect(await installed()).toBeUndefined()
+  await snap(settings, prefix + 'before-install')
+  async function download() {
+    const earlier = requests()
+    await install.click()
+    const dialog = settings.getByRole('dialog')
+    await dialog.getByRole('tab', { name: 'Official' }).click()
+    await expect(dialog.getByText('cherry.github', { exact: true })).toHaveCount(name === 'GitHub' ? 1 : 0)
+    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json'])
+    await expect(dialog.getByText('cherry.git', { exact: true })).toBeVisible()
+    if (!earlier.length) await snap(settings, prefix + 'official-catalog')
+    const offer = dialog.getByRole('listitem').filter({ has: dialog.page().getByText(pluginId, { exact: true }) })
+    await offer.getByRole('button', { name: 'Download', exact: true }).click()
+    await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
+    expect(requests()).toEqual([...earlier, 'catalog.json', 'approvals.json', archive])
+    expect(await installed()).toBeUndefined()
+    return dialog
+  }
+  const preview = await download()
+  await snap(settings, prefix + 'official-permissions')
+  await preview.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(preview).toHaveCount(0)
+  expect(await installed()).toBeUndefined()
+  const confirmation = await download()
+  await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
+  const toggle = settings.getByRole('switch', { name, exact: true })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).not.toBeChecked()
+  expect(await installed()).toMatchObject({
+    builtin: false,
+    installState: 'installed-disabled',
+    runtimeState: 'dormant'
+  })
+  await toggle.scrollIntoViewIfNeeded()
+  await expect(toggle).toBeInViewport()
+  if (name === 'GitHub') await checkArtwork(settings.getByRole('img', { name, exact: true }), 'icon.svg')
+  await snap(settings, prefix + 'installed-disabled')
+  await toggle.click()
+  await expect.poll(() => installed()).toMatchObject({ builtin: false, runtimeState: 'active' })
+  await settings.close()
+  console.log(name, 'Manual download, cancel, consent, disabled install and separate enable passed')
 }
 
 async function launch(run) {
@@ -60,7 +133,7 @@ async function launch(run) {
       .poll(
         () => {
           if (child.exitCode !== null) throw new Error(output)
-          return output.includes('Official trial activated cherry.github')
+          return output.includes('Official trial ready')
         },
         { timeout: 100000 }
       )
@@ -90,7 +163,7 @@ async function launch(run) {
       assert.ok(result.status >= 200 && result.status < 300, method + ' ' + path + ' ' + result.status)
       return result.data
     }
-    const open = async (id, url) => {
+    const open = async (id, url, exclude) => {
       await api('tab.detach', { id: 'test-' + id, title: 'Trial ' + id, url, type: 'route' })
       // Detached tabs can reuse prewarmed subwindows.
       let tab
@@ -99,11 +172,13 @@ async function launch(run) {
           for (const p of context.pages()) {
             if (
               p !== page &&
+              p !== exclude &&
               ((await p
                 .getByText('Trial ' + id, { exact: true })
                 .first()
                 .isVisible()) ||
-                (id === 'review' && (await button(p, 'Overview').isVisible())))
+                (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
+                (url === '/app/launchpad' && (await button(p, 'Review PR').isVisible())))
             ) {
               tab = p
               return true
@@ -114,12 +189,8 @@ async function launch(run) {
         .toBe(true)
       return tab
     }
-    const plugins = await api('plugin.list')
-    expect(plugins.filter((p) => ['builtin.github', 'cherry.github'].includes(p.id))).toMatchObject([
-      { id: 'cherry.github', runtimeState: 'active', builtin: false }
-    ])
     await page.evaluate(() => window.api.preference.set('app.language', 'en-US'))
-    return await run({ api, data, open, page, generation: plugins.find((p) => p.id === 'cherry.github').generation })
+    return await run({ api, data, open, page })
   } catch (error) {
     for (const [i, p] of (browser?.contexts()[0]?.pages() ?? []).entries()) {
       await snap(p, 'failure-' + i).catch(() => {})
@@ -182,6 +253,8 @@ async function crashAndReopen(p) {
 async function launchpad(open) {
   const settings = await open('settings', '/app/marketplace/plugins/cherry.github')
   await expect(settings.getByText('Default to draft PR').first()).toBeVisible()
+  await expect(settings.getByText('GitHub CLI Status')).toBeVisible()
+  await expect(button(settings, 'Recheck')).toBeVisible()
   await snap(settings, 'settings')
   const openPage = async (id, route, text) => {
     const p = await open(id, '/app/plugins/cherry.github/plugin.cherry.github.' + route)
@@ -194,7 +267,7 @@ async function launchpad(open) {
     await snap(p, id)
     return { p, url, partition }
   }
-  const inbox = await openPage('inbox', 'inbox', 'Restore the widget label')
+  const inbox = await openPage('inbox', 'pr-review', 'Restore the widget label')
   state('partial-inbox')
   await clickGuest(inbox.p, 'header button')
   await view(inbox.p, 'Some PR categories could not be loaded (Review requested)')
@@ -221,7 +294,7 @@ async function launchpad(open) {
   assert.equal(await guest(inbox.p, 'document.cookie'), 'trial=before')
   assert.equal(await guest(issues.p, 'document.cookie'), '')
   await inbox.p.close()
-  const reopened = await openPage('reopened', 'inbox', 'Restore the widget label')
+  const reopened = await openPage('reopened', 'pr-review', 'Restore the widget label')
   assert.equal(reopened.partition, inbox.partition)
   assert.notEqual(reopened.url, inbox.url)
   assert.equal(await guest(reopened.p, 'document.cookie'), '')
@@ -231,7 +304,8 @@ async function launchpad(open) {
   console.log('Settings, concurrent page isolation and clean partition reuse passed')
 }
 
-async function workspacePreparations({ api, page, generation }) {
+async function workspacePreparations({ api, page }) {
+  const { generation } = await githubState(api)
   const owner = { pluginId: 'cherry.github', generation }
   const list = async () => (await api('plugin.workspace.list', owner)).items
   const prepare = (item) =>
@@ -275,9 +349,7 @@ async function workspacePreparations({ api, page, generation }) {
   console.log('Parallel workspace cancellation, bounded Git output and login reset passed')
 }
 
-async function prepare({ api, data, open }, model) {
-  await launchpad(open)
-  await api('plugin.set_enabled', { pluginId: 'builtin.vcs', enabled: true })
+async function prepare({ api, data }, model) {
   const endpoint = 'openai-chat-completions'
   await data('POST', '/providers', {
     providerId: 'trial-review',
@@ -310,37 +382,68 @@ async function prepare({ api, data, open }, model) {
 }
 
 const review42 = (p) => p.getByRole('button', { name: /^#42 Restore the widget label · / })
-async function overview(p) {
-  await button(p, 'Overview').click()
+const review17 = (p) => p.getByRole('button', { name: /^#17 Change the widget icon/ })
+async function overview(p, review = review42) {
   const summary = p.getByRole('region', { name: 'Pull Requests', exact: true }).first()
+  if (!(await summary.isVisible())) await button(p, 'Overview').click()
   const toggle = summary.getByRole('button', { name: /^Pull Requests [12]$/ })
   await expect(toggle).toBeVisible()
   if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
-  await expect(review42(summary)).toBeInViewport({ ratio: 1 })
+  await expect(review(summary)).toBeInViewport({ ratio: 1 })
   await expect(summary.getByRole('table')).toHaveCount(0)
   return summary
+}
+
+async function enablePrBadge(p) {
+  await expect(p.getByRole('img', { name: /^#42 · / })).toHaveCount(0)
+  await button(p, 'List options').press('Enter')
+  await p.getByRole('menuitem', { name: 'Session display' }).hover()
+  const badge = p.getByRole('menuitemcheckbox', { name: 'PR status' })
+  await expect(badge).toHaveAttribute('aria-checked', 'false')
+  await badge.click()
+  await expect(badge).toHaveAttribute('aria-checked', 'true')
+  await p.keyboard.press('Escape')
+  await p.keyboard.press('Escape')
 }
 
 async function review(p, model, data, sessionId) {
   await expect(button(p, 'Overview')).toBeVisible()
   if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
   if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
+  await enablePrBadge(p)
   const summary = await overview(p)
   const check = (text) => p.getByText(text, { exact: true })
-  await expect(check('2 checks failed')).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · 2 checks failed' })).toBeVisible()
   await expect(review42(summary)).toHaveAccessibleName(/· Failed$/)
   await expect(button(p, 'View PR')).toBeVisible()
   await expect(button(p, 'Create PR')).toHaveCount(0)
   await expect(button(summary, 'Pull Requests 1')).toBeVisible()
   await expect(p.locator('webview')).toHaveCount(0)
+  await expect(button(summary, 'Failed only')).toBeVisible()
   await snap(p, 'initial')
+  const before = calls(sessionId)
+  assert.ok(before.includes('read ' + sessionId))
+  await button(summary, 'Failed only').click()
+  await expect(button(summary, 'Reset filters')).toBeFocused()
+  await p.keyboard.press('Enter')
+  await expect(button(summary, 'Failed only')).toBeFocused()
+  await p.keyboard.press('Space')
+  await expect(button(summary, 'Reset filters')).toBeFocused()
+  await expect(review42(summary)).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · 2 checks failed' })).toBeVisible()
+  assert.deepEqual(calls(sessionId), before, 'Filtering must not reread or select a review')
   state('green')
   console.log('Waiting for the normal one-minute refresh without a mounted plugin page')
   const seen = new Set(p.context().pages())
   const track = (page) => seen.add(page)
   p.context().on('page', track)
+  await expect(summary.getByText('No pull requests have failed checks.')).toBeVisible({ timeout: 90000 })
+  await expect(review42(summary)).toHaveCount(0)
+  await expect(button(summary, 'Pull Requests 1')).toBeVisible()
+  await snap(p, 'filtered')
+  await button(summary, 'Reset filters').click()
   await expect(review42(summary)).toHaveAccessibleName(/· Passed$/, { timeout: 90000 })
-  await expect(check('Passed')).toBeVisible()
+  await expect(p.getByRole('img', { name: '#42 · Passed' })).toBeVisible()
   p.context().off('page', track)
   assert.ok(![...seen].some((page) => isPluginPage(page.url())))
   await snap(p, 'green')
@@ -409,7 +512,7 @@ async function review(p, model, data, sessionId) {
   const body = p.locator('body')
   await expect(body).toContainText('REVIEW_STARTED')
   await snap(p, 'running')
-  await button(p, 'Close Pull Requests').click()
+  await button(p, 'Close Pull Request').click()
   await expect(p.locator('webview')).toHaveCount(0)
   await expect(body).not.toContainText('REVIEW_FINISHED')
   await expect(body).toContainText('REVIEW_FINISHED', { timeout: 45000 })
@@ -478,17 +581,19 @@ async function create(p) {
   await snap(p, 'existing')
 }
 
-async function restore({ api, open }, route) {
-  const p = await open('review', route)
+async function restore({ api, open }, sessionId) {
+  const p = await open('review', '/app/agents?sessionId=' + sessionId)
   await expect(button(p, 'Overview')).toBeVisible()
   const summary = await overview(p)
   await expect(summary.getByRole('button', { name: /^#\d+ / })).toHaveText([/^#43/, /^#42/])
   await expect(button(summary, 'Pull Requests 2')).toBeVisible()
   await expect(p.getByText('PR #43', { exact: true })).toBeVisible()
+  await expect(button(summary, 'Failed only')).toHaveCount(0)
   const previous = await review42(summary).elementHandle()
   state('relogin')
   await previous.click()
   await expect.poll(() => previous.evaluate((button) => button.isConnected)).toBe(false)
+  await expect(button(summary, 'Failed only')).toHaveCount(0)
   await expect(summary.getByRole('button', { name: /^#\d+ / })).toHaveText([/^#43/, /^#42/])
   await expect(p.locator('webview')).toHaveCount(0)
   await snap(p, 'reordered')
@@ -496,16 +601,127 @@ async function restore({ api, open }, route) {
   await review42(summary).click()
   await view(p, 'Restore the widget label #42')
   await snap(p, 'restored')
+  const tiles = await open('launchpad', '/app/launchpad')
+  const review = tiles.getByRole('button', { name: 'Review PR', exact: true })
+  const issues = tiles.getByRole('button', { name: 'Issues', exact: true })
+  await checkArtwork(review.locator('img'), 'pr-review.svg')
+  await checkArtwork(issues.locator('img'), 'issues.svg')
+  await snap(tiles, 'launchpad')
   await api('plugin.set_enabled', { pluginId: 'cherry.github', enabled: false })
+  await expect(review).toHaveCount(0)
+  await expect(issues).toHaveCount(0)
+  await tiles.close()
   await expect(p.locator('webview')).toHaveCount(0)
   await expect(review42(p)).toHaveCount(0)
   await expect(button(p, 'View PR')).toHaveCount(0)
   await snap(p, 'disabled')
+  await p.close()
   console.log('Restart, reordered reviews, correct target and disable passed')
 }
 
-const model = await startAimockServer({ wireTap: true })
-try {
+async function gitControls({ api, data, open }, sessionId) {
+  const workspacePath = join(root, 'widgets')
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: workspacePath,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1'
+      }
+    }).trim()
+  const { generation } = await gitState(api)
+  const changes = async (method, input) => {
+    const result = await api('plugin.rpc.call', {
+      pluginId: 'cherry.git',
+      generation,
+      path: ['changes', method],
+      input: { workspacePath, ...input }
+    })
+    assert.ok(result.ok, JSON.stringify(result.error))
+    return result.data
+  }
+  const [turn] = await changes('turns', { sessionId })
+  expect(turn).toMatchObject({ sessionId, status: 'completed', completeness: 'complete', fileCount: 0 })
+  const { assistantMessageId, beforeTreeOid, afterTreeOid } = turn
+  assert.equal(afterTreeOid, beforeTreeOid)
+  const scope = { kind: 'turn', assistantMessageId, beforeTreeOid, afterTreeOid }
+  expect(await changes('summary', { scope })).toEqual([])
+
+  // The branch selector belongs to the new task composer.
+  const { workspaceId, agentId } = await data('GET', '/agent-sessions/' + sessionId)
+  const task = await api('ai.agent.assistant_session.create', { workspace: { type: 'user', workspaceId } })
+  const p = await open('review', '/app/agents?sessionId=' + task.sessionId)
+  const picker = p.getByTestId('git-branch-switcher-trigger').first()
+  await expect(picker).toContainText('fix/label')
+  await picker.click()
+  const topic = p.getByRole('option', { name: /^topic\b/ }).first()
+  await expect(topic).toBeVisible()
+  await snap(p, 'git-picker')
+  await topic.click()
+  await expect(picker).toContainText('topic')
+  assert.equal(git('branch', '--show-current'), 'topic')
+  const filePath = 'trial.txt'
+  writeFileSync(join(workspacePath, filePath), 'Local edit\n', { flag: 'wx' })
+  await button(p, 'Overview').click()
+  await expect(p.getByTestId('vcs-quick-actions').first()).toBeVisible()
+  await snap(p, 'git-changes')
+  const working = await changes('fileDiff', { filePath, scope: { kind: 'working' } })
+  assert.ok(working.patch.includes('+Local edit'))
+  await changes('stage', { paths: [filePath] })
+  assert.equal(git('diff', '--cached', '--name-only'), filePath)
+  const { sha } = await changes('commit', { message: 'Save trial edit' })
+  assert.equal(git('rev-parse', 'HEAD'), sha)
+  const committed = await changes('fileDiff', { filePath, scope: { kind: 'commit', sha } })
+  assert.ok(committed.patch.includes('+Local edit'))
+
+  const session = await api('agent.workspace.environment.create_session', {
+    operationId: crypto.randomUUID(),
+    agentId,
+    workspaceId,
+    name: 'Isolated worktree',
+    pluginId: 'cherry.git',
+    provisionerId: 'worktree',
+    options: { branch: 'review/check', baseRef: 'topic' }
+  })
+  const { environments } = await api('agent.workspace.environment.list_by_workspace', { workspaceId })
+  const tree = environments.find((env) => env.id === session.environmentId)
+  expect(tree).toMatchObject({ pluginId: 'cherry.git', provisionerId: 'worktree' })
+  assert.ok(realpathSync(tree.path).startsWith(realpathSync(join(root, 'profile')) + '/'))
+  assert.equal(readFileSync(join(tree.path, filePath), 'utf8'), 'Local edit\n')
+  const marker = join(tree.path, 'untracked.txt')
+  writeFileSync(marker, 'Keep local changes', { flag: 'wx' })
+  await api('plugin.set_enabled', { pluginId: 'cherry.git', enabled: false })
+  await expect(picker).toHaveCount(0)
+  await expect(p.getByTestId('vcs-quick-actions')).toHaveCount(0)
+  console.log('Restored unchanged turn, checkout, working and committed diffs, and worktree creation passed')
+  return { session, tree, marker }
+}
+
+async function preserveCheckout({ api, data }, { session, tree, marker }) {
+  const pluginId = 'cherry.git'
+  const workspaceId = session.workspaceId
+  const providers = () => api('agent.workspace.environment.list_provisioners', { workspaceId })
+  const checkCheckout = async () => {
+    const { environments } = await api('agent.workspace.environment.list_by_workspace', { workspaceId })
+    expect(environments).toContainEqual(expect.objectContaining({ id: tree.id, path: tree.path, pluginId }))
+    assert.equal((await data('GET', '/agent-sessions/' + session.id)).environmentId, tree.id)
+    assert.equal(readFileSync(marker, 'utf8'), 'Keep local changes')
+  }
+  expect(await providers()).toEqual([])
+  await api('plugin.set_enabled', { pluginId, enabled: true })
+  await api('plugin.clear_data', { pluginId })
+  await checkCheckout()
+  expect(await providers()).toMatchObject([{ pluginId, provisionerId: 'worktree' }])
+  await api('plugin.uninstall', { pluginId })
+  expect(await gitState(api)).toBeUndefined()
+  expect(await providers()).toEqual([])
+  await checkCheckout()
+  console.log('Clear data and uninstall kept the session, worktree and untracked file')
+}
+
+async function verifyWorkflow(model) {
   model.addFixture({
     match: { userMessage: /Review the edge case/ },
     response: {
@@ -515,20 +731,361 @@ try {
     latency: 100
   })
   model.addFixture({ match: {}, response: { content: 'Fixture response' } })
-  const route = await launch(async (host) => {
+  const sessionId = await launch(async (host) => {
+    expect(requests()).toEqual([])
+    await installPackage(host, 'GitHub', 'package.tgz')
+    await launchpad(host.open)
+    expect(await gitState(host.api)).toBeUndefined()
+    await installPackage(host, 'Git', 'git/package.tgz')
     await workspacePreparations(host)
     const sessionId = await prepare(host, model)
     const route = '/app/agents?sessionId=' + sessionId
     const p = await host.open('review', route)
     await review(p, model, host.data, sessionId)
     await create(p)
-    return route
+    return sessionId
   })
   state('reorder')
-  await launch((host) => restore(host, route))
+  const beforeRestart = requests()
+  const catalog = join(resources, 'trial/catalog.json')
+  let checkout
+  renameSync(catalog, catalog + '.offline')
+  try {
+    checkout = await launch(async (host) => {
+      expect(await githubState(host.api)).toMatchObject({ runtimeState: 'active', builtin: false })
+      expect(await gitState(host.api)).toMatchObject({ runtimeState: 'active', builtin: false })
+      expect(requests()).toEqual([...beforeRestart, 'catalog.json'])
+      await restore(host, sessionId)
+      return gitControls(host, sessionId)
+    })
+  } finally {
+    renameSync(catalog + '.offline', catalog)
+  }
+  const beforeDisabledRestart = requests()
+  await launch(async ({ api, data }) => {
+    expect(await githubState(api)).toMatchObject({
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      builtin: false
+    })
+    expect(await gitState(api)).toMatchObject({
+      installState: 'installed-disabled',
+      runtimeState: 'dormant',
+      builtin: false
+    })
+    expect(requests()).toEqual(beforeDisabledRestart)
+    await preserveCheckout({ api, data }, checkout)
+  })
   assert.equal(commands(), oneCommand, 'Expected just the approved command across recovery and restart')
   assert.equal(writes().length, 1)
   console.log('One approved local creation, no replay after crash or restart')
+}
+
+async function pluginWorkers(p) {
+  const found = []
+  for (const w of p.workers()) {
+    const version = await w
+      .evaluate(() => (self.name === 'cherry-plugin-view' ? self.trialVersion || '1.0.0' : null))
+      .catch(() => null)
+    if (version) found.push(version)
+  }
+  return found
+}
+const reviewReads = () => {
+  const file = join(resources, 'trial/mcp-reads')
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
+
+async function mountReview({ data }, sessionId) {
+  const { agentId } = await data('GET', '/agent-sessions/' + sessionId)
+  const agent = '/agents/' + agentId
+  const servers = async () =>
+    (await data('GET', '/mcp-servers')).items.filter((s) => s.sourcePluginId === 'cherry.github')
+  const entries = await servers()
+  expect(entries).toHaveLength(1)
+  const [server] = entries
+  expect((await data('GET', agent)).mcps ?? []).not.toContain(server.id)
+  await data('PATCH', agent, { mcps: [server.id] })
+  const access = (name, field, value) =>
+    data('PATCH', '/mcp-servers/' + server.id + '/tool-access', {
+      kind: 'tool',
+      server: server.name,
+      name,
+      field,
+      value
+    })
+  return { id: server.id, access }
+}
+
+async function checkReviewMount(data, sessionId, serverId) {
+  const { agentId } = await data('GET', '/agent-sessions/' + sessionId)
+  const { items } = await data('GET', '/mcp-servers')
+  expect(items.filter((s) => s.sourcePluginId === 'cherry.github')).toMatchObject([
+    { id: serverId, toolSettings: { get_pull_request: { enabled: false } } }
+  ])
+  expect((await data('GET', '/agents/' + agentId)).mcps).toEqual([serverId])
+  expect(reviewReads()).toBe('42\n42\n')
+}
+
+function reviewTurn(model, serverId, sessionId, name, hidden = false) {
+  const prefix = ('mcp__' + serverId + '__').replaceAll('-', '_')
+  const prompt = (hidden ? 'Disabled review ' : 'Trial review ') + name
+  const searchId = (hidden ? 'hidden_' : 'find_') + name
+  const readId = 'call_' + name
+  const done = hidden ? 'Hidden after restart' : 'Done ' + name
+  const call = (id, tool, args) => ({ toolCalls: [{ id, name: tool, arguments: JSON.stringify(args) }] })
+  if (!hidden) model.addFixture({ match: { toolCallId: readId }, response: { content: done } })
+  model.addFixture({
+    match: { toolCallId: searchId },
+    response: hidden ? { content: done } : call(readId, prefix + name, { number: 42 })
+  })
+  model.addFixture({
+    match: { userMessage: prompt },
+    response: call(searchId, 'tool_search', { query: 'pull_request', limit: 10 })
+  })
+  return async (p, data) => {
+    await p.bringToFront()
+    await expect(p.locator('webview')).toHaveCount(0)
+    const box = p.locator('[contenteditable=true]').first()
+    await box.click()
+    await p.keyboard.insertText(prompt)
+    await p.keyboard.press('Enter')
+    const reply = (id) => model.wireRequests.find((r) => r.body.messages?.at(-1)?.tool_call_id === id)?.body
+    await expect.poll(() => !!reply(searchId)).toBe(true)
+    const offered = reply(searchId).tools.map((t) => t.function.name)
+    expect(offered.filter((t) => t.startsWith(prefix))).toEqual(hidden ? [] : [prefix + name])
+    return async () => {
+      if (!hidden) await expect.poll(() => reply(readId)?.messages.at(-1).content).toContain('Restore the widget label')
+      await expect
+        .poll(async () => {
+          const { items } = await data('GET', '/agent-sessions/' + sessionId + '/messages')
+          return items.find((m) => m.role === 'assistant' && m.searchableText.includes(done))?.status
+        })
+        .toBe('success')
+      await snap(p, hidden ? 'mcp-disabled' : 'mcp-' + name)
+      console.log(hidden ? 'Disabled tool hidden after restart' : 'Mounted Agent read PR 42 through', name)
+    }
+  }
+}
+
+async function verifyUpdates(model) {
+  const pluginId = 'cherry.github'
+  const { sessionId, serverId, disabled } = await launch(async (host) => {
+    const { api, open, data, page } = host
+    await installPackage(host, 'GitHub', 'package.tgz')
+    await installPackage(host, 'Git', 'git/package.tgz')
+    const git = await gitState(api)
+    const start = await githubState(api)
+    expect(start.version).toBe('1.0.0')
+    expect(git.version).toBe('1.0.0')
+    const sessionId = await prepare(host, model)
+    const review = await mountReview(host, sessionId)
+    const initial = reviewTurn(model, review.id, sessionId, 'get_pull_request')
+    const replacement = reviewTurn(model, review.id, sessionId, 'read_pull_request')
+    const disabled = reviewTurn(model, review.id, sessionId, 'get_pull_request', true)
+    model.addFixture({ match: {}, response: { content: 'Fixture response' } })
+    const route = '/app/agents?sessionId=' + sessionId
+    const p = await open('review', route)
+    await p.bringToFront()
+    await review.access('get_pull_request', 'autoApprove', true)
+    const complete = await initial(p, data)
+    await complete()
+    expect(reviewReads()).toBe('42\n')
+    await review.access('get_pull_request', 'enabled', false)
+    const summary = await overview(p)
+    await expect(button(summary, 'Failed only')).toBeVisible()
+    await expect.poll(() => pluginWorkers(p)).toEqual(['1.0.0'])
+    const q = await open('review-b', route, p)
+    assert.notEqual(p, q)
+    await q.bringToFront()
+    await overview(q)
+    await expect.poll(() => pluginWorkers(q)).toEqual(['1.0.0'])
+    await p.bringToFront()
+    if (!(await button(p, 'View PR').isVisible())) await overview(p)
+    const { workspaceId } = await data('GET', '/agent-sessions/' + sessionId)
+    const owner = { pluginId, generation: start.generation, instance: crypto.randomUUID() }
+    const scope = { sessionId, workspaceId, workspacePath: join(root, 'widgets'), environmentId: null, locale: 'en-US' }
+    const reading = await api('plugin.surface.read', { ...owner, scope })
+    assert.ok(reading.badge.label.startsWith('#42'))
+    const late = { ...owner, revision: reading.revision, ref: reading.refs[0] }
+    await button(p, 'View PR').click()
+    await view(p, "'Preview'")
+    const line = '[aria-label="+ L1"]'
+    await clickGuest(p, line)
+    const selected = () => guest(p, `document.querySelector('${line}').getAttribute('aria-pressed')`)
+    await expect.poll(selected).toBe('true')
+    await snap(p, 'unsaved-review')
+    const settings = await open('updates', '/app/marketplace/plugins')
+    const current = () => api('plugin.get', { pluginId })
+    async function update(sequence, version, reason, source = settings) {
+      const dir = join(resources, 'trial')
+      renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
+      // Deliver the last approval after the new version has started with a static document.
+      if (sequence !== '1.4.0') renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
+      await source.bringToFront()
+      const before = requests()
+      const dialog = source.getByRole('dialog')
+      if (source === settings) {
+        await button(settings, 'Install Plugin').click()
+        await dialog.getByRole('tab', { name: 'Official' }).click()
+      } else await button(source, 'Check for updates').click()
+      const offer = dialog.getByRole('listitem')
+      await expect(offer).toHaveCount(1)
+      await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+      await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
+      expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+      await snap(source, 'offer-' + version)
+      await button(offer, 'Download').click()
+      await expect(dialog.getByText(reason)).toBeVisible()
+      expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json', version + '/package.tgz'])
+      await snap(source, 'review-' + version)
+      await button(dialog, 'Update').click()
+      await expect(dialog).toHaveCount(0)
+    }
+    await update('1.2.0', '1.1.0', /Close plugin pages/)
+    expect(await current()).toMatchObject({
+      version: '1.0.0',
+      runtimeState: 'active',
+      official: { pending: { version: '1.1.0', timing: 'busy' } }
+    })
+    assert.equal(await selected(), 'true')
+    await expect(settings.getByText(/Update pending.*1\.1\.0/).first()).toBeVisible()
+    await settings
+      .getByText(/Update pending.*1\.1\.0/)
+      .last()
+      .scrollIntoViewIfNeeded()
+    await snap(settings, 'pending-list')
+    const detail = await open('access', '/app/marketplace/plugins/cherry.github')
+    await detail.bringToFront()
+    await expect(detail.getByText(/Close plugin pages/)).toBeVisible()
+    await snap(detail, 'pending-detail')
+    const grant = detail.getByRole('switch', { name: 'Provide context to the agent' })
+    await grant.click()
+    await expect(grant).not.toBeChecked()
+    await p.bringToFront()
+    await button(p, 'Close Pull Request').click()
+    await expect(p.locator('webview')).toHaveCount(0)
+    state('seventeen')
+    await detail.bringToFront()
+    await expect.poll(current).toMatchObject({ official: { pending: { timing: 'live' } } })
+    await button(detail, 'Retry').click()
+    await expect.poll(() => current()).toMatchObject({ version: '1.1.0', runtimeState: 'active' })
+    expect(requests().filter((n) => n === '1.1.0/package.tgz')).toHaveLength(1)
+    assert.ok((await githubState(api)).generation > start.generation)
+    const stale = await page.evaluate((input) => window.api.ipcApi.request('plugin.surface.select', input), late)
+    expect(stale).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } })
+    console.log('Late click on #42 rejected')
+    async function inspectWindows(version) {
+      await expect(grant).not.toBeChecked()
+      expect((await current()).official.denied).toEqual(['agent.context.provide'])
+      const registrations = (await api('plugin.list')).filter((p) => p.id === pluginId)
+      expect(registrations).toHaveLength(1)
+      expect(registrations[0]).toMatchObject({ version, runtimeState: 'active' })
+      expect(await gitState(api)).toMatchObject({
+        version: git.version,
+        generation: git.generation,
+        runtimeState: 'active'
+      })
+      for (const win of [p, q]) {
+        await win.bringToFront()
+        const region = await overview(win, review17)
+        await expect.poll(() => pluginWorkers(win)).toEqual([version])
+        await expect(button(region, 'Failed only')).toBeVisible()
+        await snap(win, 'live-' + version + '-' + (win === p ? 'a' : 'b'))
+        await button(win, 'View PR').click()
+        await view(win, 'Change the widget icon #17')
+        assert.equal(await guest(win, 'document.title'), 'GitHub ' + version)
+        await button(win, 'Close Pull Request').click()
+        await expect(win.locator('webview')).toHaveCount(0)
+      }
+      console.log('Two windows with updated page and Worker', version)
+    }
+    await inspectWindows('1.1.0')
+    const clone = { pluginId, generation: (await githubState(api)).generation, operationId: 'trial-clone' }
+    state('cloning')
+    const choice = (await api('plugin.workspace.list', { pluginId, generation: clone.generation })).items.find(
+      (item) => item.name === 'widgets'
+    )
+    // Closing the trial on an earlier assertion failure can reject the in-flight IPC request.
+    const cloning = page
+      .evaluate((input) => window.api.ipcApi.request('plugin.workspace.resolve', input), {
+        ...clone,
+        phase: 'prepare',
+        token: choice.token
+      })
+      .catch((error) => ({ transportError: error.message }))
+    await expect.poll(() => existsSync(join(resources, 'trial/cloning'))).toBe(true)
+    state('mcp-hold')
+    await review.access('read_pull_request', 'autoApprove', true)
+    const finishRead = await replacement(p, data)
+    await expect.poll(reviewReads).toBe('42\n42\n')
+    await update('1.3.0', '1.3.0', /Close plugin pages/, detail)
+    expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
+    await api('plugin.workspace.cancel', clone)
+    expect(await cloning).toMatchObject({ ok: false, error: { code: 'CANCELLED' } })
+    expect(await current()).toMatchObject({ version: '1.1.0', official: { pending: { timing: 'busy' } } })
+    state('seventeen')
+    await finishRead()
+    await expect.poll(current).toMatchObject({ official: { pending: { timing: 'live' } } })
+    await button(detail, 'Retry').click()
+    await expect.poll(() => current()).toMatchObject({ version: '1.3.0', runtimeState: 'active' })
+    await inspectWindows('1.3.0')
+    await checkReviewMount(data, sessionId, review.id)
+    await update('1.4.0', '1.4.0', /Restart Cherry Studio/, detail)
+    expect(await current()).toMatchObject({
+      version: '1.3.0',
+      official: { pending: { version: '1.4.0', timing: 'restart' } }
+    })
+    await api('plugin.set_enabled', { pluginId, enabled: false })
+    await api('plugin.set_enabled', { pluginId, enabled: true })
+    expect(await current()).toMatchObject({
+      version: '1.3.0',
+      runtimeState: 'active',
+      official: { pending: { version: '1.4.0', timing: 'restart' } }
+    })
+    await p.bringToFront()
+    await overview(p, review17)
+    await expect(button(p, 'Failed only')).toHaveCount(0)
+    await expect.poll(() => pluginWorkers(p)).toEqual([])
+    await snap(p, 'static-unapproved')
+    console.log('Lagging approval, no Worker or live replacement even after toggling')
+    return { sessionId, serverId: review.id, disabled }
+  })
+  await launch(async ({ api, data, open }) => {
+    expect(await githubState(api)).toMatchObject({ version: '1.4.0', runtimeState: 'active' })
+    expect((await api('plugin.get', { pluginId })).official.denied).toEqual(['agent.context.provide'])
+    expect(await gitState(api)).toMatchObject({ version: '1.0.0', runtimeState: 'active' })
+    const p = await open('review', '/app/agents?sessionId=' + sessionId)
+    await overview(p, review17)
+    await expect(button(p, 'Failed only')).toHaveCount(0)
+    await expect.poll(() => pluginWorkers(p)).toEqual([])
+    renameSync(join(resources, 'trial/approvals-1.4.0.json'), join(resources, 'trial/approvals.json'))
+    await api('plugin.official.list')
+    await expect(button(p, 'Failed only')).toBeVisible()
+    await expect.poll(() => pluginWorkers(p)).toEqual(['1.4.0'])
+    await snap(p, 'approval-restored')
+    await api('mcp.server.refresh_tools', { serverId })
+    const listed = await p.evaluate(
+      async (id) => (await window.api.cache.getAllShared())['mcp.tools.' + id]?.value,
+      serverId
+    )
+    expect(listed).toMatchObject([{ name: 'get_pull_request' }])
+    const complete = await disabled(p, data)
+    await complete()
+    await checkReviewMount(data, sessionId, serverId)
+    if (!(await button(p, 'View PR').isVisible())) await overview(p, review17)
+    await button(p, 'View PR').click()
+    await view(p, 'Change the widget icon #17')
+    assert.equal(await guest(p, 'document.title'), 'GitHub 1.4.0')
+    await snap(p, 'after-update-restart')
+  })
+  console.log('Restart activated the approved pending package')
+}
+
+const model = await startAimockServer({ wireTap: true })
+try {
+  if (process.argv[3] === '--updates') await verifyUpdates(model)
+  else await verifyWorkflow(model)
 } finally {
   await model.close()
 }

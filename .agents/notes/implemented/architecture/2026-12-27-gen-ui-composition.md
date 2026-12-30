@@ -89,7 +89,7 @@ A widget per use case grows the tool schema and repeats behavior. Free HTML sacr
 
 The common contract is the document and its allowed transitions. Cherry retains its protocol and desktop renderer. OpenUI remains a reference for authoring and evaluation.
 
-The diagram below describes chat and server TSX as implemented. The [live view proposal](../../proposed/architecture/2026-12-27-gen-ui-live-views.md) adds a separate producer for approved plugins. React state and local callbacks would live in a Web Worker. The portable document, chat history and host controls keep their current roles.
+The diagram below covers chat and server TSX. [Live views](2026-12-27-gen-ui-live-views.md) let an approved plugin keep React state and local callbacks in a Web Worker. The portable document, chat history and host controls keep their current roles.
 
 ### Input syntax, execution and deployment
 
@@ -139,6 +139,8 @@ For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in 
 ## Compatibility and migration
 
 Chat tools reject plugin-only action references and filters that can hide their own controls. History retains the original input. If a saved document exceeds the structural limits, the reader keeps up to 65,536 characters of display text with no actions. Unreadable cell references leave their column empty. Copy and Markdown export preserve rich-cell order. Nested tables flatten to text before the outer table escapes the cell once.
+
+The [content boundary](2026-12-28-gen-ui-content-protocol.md) decouples plugin entry artwork from the document icon catalog and specifies how compact slots consume existing nodes. This decision continues to govern composition, local edits, chat replay and text export.
 
 ## Consequences
 

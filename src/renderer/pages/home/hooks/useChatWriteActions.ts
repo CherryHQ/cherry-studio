@@ -125,6 +125,7 @@ export function useChatWriteActions(params: Params): Result {
   const { t } = useTranslation()
   const currentTopicIdRef = useRef(topic.id)
   currentTopicIdRef.current = topic.id
+  const pendingRetries = useRef(new Set<string>())
   const startNewContextPromisesRef = useRef(new Map<string, Promise<void>>())
   const [startingNewContextTopicIds, setStartingNewContextTopicIds] = useState<ReadonlySet<string>>(() => new Set())
   const isStartingNewContext = startingNewContextTopicIds.has(topic.id)
@@ -340,19 +341,25 @@ export function useChatWriteActions(params: Params): Result {
         (regenerateModelId === undefined || regenerateModelId === target.metadata?.modelId)
 
       if (canRetryInPlace) {
-        const ack = await ipcApi.request('ai.stream.open', {
-          trigger: 'regenerate-message',
-          topicId: topic.id,
-          parentAnchorId,
-          retryMessageId: target.id,
-          mentionedModelIds: [retryModelId],
-          ...turnOptionsRequestFields(turnOptions)
-        })
-        if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
-        await seedReservedMessages(ack.reservedMessages ?? [], {
-          activeExecutions: ack.activeExecutions,
-          preserveActiveNode: ack.preserveActiveNode
-        })
+        if (pendingRetries.current.has(target.id)) return
+        pendingRetries.current.add(target.id)
+        try {
+          const ack = await ipcApi.request('ai.stream.open', {
+            trigger: 'regenerate-message',
+            topicId: topic.id,
+            parentAnchorId,
+            retryMessageId: target.id,
+            mentionedModelIds: [retryModelId],
+            ...turnOptionsRequestFields(turnOptions)
+          })
+          if (ack.mode === 'blocked') throw new Error(getStreamBlockedMessage(ack))
+          await seedReservedMessages(ack.reservedMessages ?? [], {
+            activeExecutions: ack.activeExecutions,
+            preserveActiveNode: ack.preserveActiveNode
+          })
+        } finally {
+          pendingRetries.current.delete(target.id)
+        }
         return
       }
 

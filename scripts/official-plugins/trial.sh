@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local smoke package only. Native dependencies and shared resources stay in the checkout.
 set -euo pipefail
-[[ $# == 0 || ( $# == 1 && "$1" == --verify ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify]' >&2; exit 1; }
+[[ $# == 0 || ( $# == 1 && ( "$1" == --verify || "$1" == --updates || "$1" == --static ) ) ]] || { echo 'Usage: bash scripts/official-plugins/trial.sh [--verify|--updates|--static]' >&2; exit 1; }
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Requires macOS arm64' >&2; exit 1; }
 [[ -d out/utility-process && -d out/pi-acp ]] || { echo 'Run pnpm build:utility-process first' >&2; exit 1; }
 unset ELECTRON_RUN_AS_NODE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -24,10 +24,13 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init -q --template= -b fix/label "$run/widgets"
 git -C "$run/widgets" config protocol.https.allow never
 git -C "$run/widgets" remote add origin https://github.com/trial/widgets.git
-git -C "$run/widgets" -c user.name=Trial -c user.email=trial@example.invalid commit -qm initial --allow-empty
+git -C "$run/widgets" config user.name Trial
+git -C "$run/widgets" config user.email trial@example.invalid
+git -C "$run/widgets" commit -qm initial --allow-empty
 git -C "$run/widgets" update-ref refs/remotes/origin/main HEAD
 git -C "$run/widgets" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-git -C "$run/widgets" -c user.name=Trial -c user.email=trial@example.invalid commit -qm change --allow-empty
+git -C "$run/widgets" commit -qm change --allow-empty
+git -C "$run/widgets" branch topic
 git -C "$run/widgets" update-ref refs/remotes/origin/fix/label HEAD
 git -C "$run/widgets" branch -q --set-upstream-to=origin/fix/label
 host="$run/PluginTrial.app"
@@ -36,7 +39,8 @@ plist="$host/Contents/Info.plist"
 mv "$host/Contents/MacOS/Electron" "$host/Contents/MacOS/PluginTrial"
 plutil -replace CFBundleExecutable -string PluginTrial "$plist"
 plutil -replace CFBundleIdentifier -string com.cherryai.plugin-trial "$plist"
-plutil -replace CFBundleShortVersionString -string 2.3.0 "$plist"
+version=$(node -p "require('./package.json').version")
+plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 resources="$host/Contents/Resources"
 app="$resources/app"
 mkdir -p "$app/out" "$resources/trial" "$run/profile"
@@ -66,7 +70,7 @@ cp -R out/utility-process "$app/out/"
 # The desktop build hooks rebuild native addons in shared checkout directories.
 /usr/bin/lockf -k .context/official-plugins/host.lock \
   node_modules/.bin/electron-vite build --config scripts/official-plugins/trial.config.ts --outDir "$app/out" > "$run/host.log"
-echo '{"name":"CherryPluginTrial","version":"2.3.0","main":"launch.cjs"}' > "$app/package.json"
+printf '{"name":"CherryPluginTrial","version":"%s","main":"launch.cjs"}\n' "$version" > "$app/package.json"
 cat > "$app/launch.cjs" <<'JS'
 const {app} = require('electron')
 const path = require('node:path')
@@ -84,21 +88,12 @@ require('./out/main/main.js')
 JS
 (cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run build) > "$run/build.log"
 cp "$run/build/plugin.json" "$resources/trial/plugin.json"
+(cd plugins/vcs && CHERRY_PLUGIN_OUT_DIR="$run/git" node --run build) >> "$run/build.log"
+mkdir "$resources/trial/git"
+cp "$run/git/plugin.json" "$resources/trial/git/plugin.json"
+GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/git" "$resources/trial/git" >> "$run/build.log"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/build" "$resources/trial" >> "$run/build.log"
-node - "$resources/trial" "$(git rev-parse HEAD)" <<'JS'
-const {generateKeyPairSync}=require('node:crypto')
-const {writeFileSync}=require('node:fs')
-const {execFileSync}=require('node:child_process')
-const [folder,sha]=process.argv.slice(2)
-const archive=folder+'/package.tgz'
-const {publicKey,privateKey}=generateKeyPairSync('ed25519')
-const pem=publicKey.export({format:'pem',type:'spki'})
-writeFileSync(folder+'/catalog.pub',pem)
-const cli=['--import','tsx','scripts/official-plugins/release.ts']
-execFileSync(process.execPath,[...cli,'append','-',folder+'/catalog.json',archive,sha],{
-  env:{...process.env,PLUGIN_CATALOG_PUBLIC_KEY:pem,PLUGIN_SIGNING_KEY:privateKey.export({format:'pem',type:'pkcs8'})}
-})
-JS
+node scripts/official-plugins/trialCatalog.mjs "$run" "${1:-}"
 cat > "$run/start" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -109,8 +104,8 @@ exec env -i HOME="$run/profile" SHELL=/bin/zsh ZDOTDIR="$run/profile" PATH="$run
   --user-data-dir="$run/profile" --remote-debugging-address=127.0.0.1 "$@"
 SH
 chmod +x "$run/start"
-if [[ ${1:-} == --verify ]]; then
-  node --import tsx scripts/official-plugins/trialCheck.mjs "$run"
+if [[ ${1:-} == --verify || ${1:-} == --updates ]]; then
+  node --import tsx scripts/official-plugins/trialCheck.mjs "$run" "$1"
   echo "Trial passed. Screenshots in $run/captures"
   exit 0
 fi

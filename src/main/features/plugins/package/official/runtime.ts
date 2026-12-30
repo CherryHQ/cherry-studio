@@ -1,45 +1,54 @@
 import { createHash } from 'node:crypto'
 
+import { app } from 'electron'
+
 import { application } from '@application'
 import * as server from '@cherrystudio/plugin-sdk/server'
-import { getBuiltinServerPlugins, officialServerBinding } from '@main/services/plugins/registerBuiltinPlugins'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { workerSlots } from '@shared/utils/pluginWorkerSlots'
 
-import { namespace } from './contracts'
-import { linkPluginEntry, serverHostModules } from './link'
-import type { VerifiedPackage } from './OfficialPluginClient'
+import { officialAccess } from './access'
+import { catalog, officialPagePath } from './contracts'
+import { linkOfficialServer, serverHostModules } from './link'
+import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
+import { pinnedCatalogKey } from './trust'
 
 const modules = new Map(Object.entries(serverHostModules))
 
-/** Only trusted bootstrap can approve a reviewed archive for the renderer's Worker environment. */
-export async function prepareOfficialServer(
-  pkg: VerifiedPackage,
-  signal: AbortSignal,
-  generation: number,
-  approval?: { pluginId: string; digest: string }
-) {
+export function officialHost(): OfficialHost | undefined {
+  const platform = catalog.shape.releases.element.shape.platform.safeParse(process.platform + '-' + process.arch)
+  if (!platform.success || platform.data === 'universal') return
+  return {
+    platform: platform.data,
+    channel: 'stable',
+    cherry: app.getVersion(),
+    sdk: '1.0.0'
+  }
+}
+
+export function createOfficialClient() {
+  const host = officialHost()
+  return host && new OfficialPluginClient(pinnedCatalogKey(), host)
+}
+
+/** The signed approval applies only to the verified archive. */
+export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortSignal, generation: number) {
   signal.throwIfAborted()
   const { pluginId, version, extension } = pkg.archive.manifest
-  const bind = officialServerBinding(pluginId, getBuiltinServerPlugins())
-  if (!extension.native.server || extension.native.ui) throw new Error('Expected server-only package')
   if (createHash('sha512').update(pkg.bytes).digest('hex') !== pkg.archive.digest) throw new Error('Package changed')
   const files = pkg.archive.files
-  const source = new TextDecoder().decode(files[extension.native.server.slice(2)])
-  const entry = linkPluginEntry(source, 'server')
+  const entry = linkOfficialServer(pkg.archive)
   const mod = instantiatePluginModule(entry, modules) as server.ServerPluginModule
   if (!server.isDefinedServerPlugin(mod) || mod.id !== pluginId || mod.version !== version)
     throw new Error('Unexpected server identity')
-  const pages = new Map<string, string>()
-  const prefix = namespace + '/apps/'
-  for (const [name, bytes] of Object.entries(files)) {
-    if (name.startsWith(prefix) && name.endsWith('.html'))
-      pages.set(name.slice(prefix.length, -5), new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-  }
+  const page = files[officialPagePath]
+  const pageHtml = page && new TextDecoder('utf-8', { fatal: true }).decode(page)
+  const access = officialAccess(pluginId, extension.hostAccess)
   let workers: SurfaceWorkers | undefined
-  if (extension.workers && approval?.pluginId === pluginId && approval.digest === pkg.archive.digest) {
+  if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
-    for (const slot of ['summary', 'header'] as const) {
+    for (const slot of workerSlots) {
       const worker = extension.workers[slot]
       if (worker)
         workers[slot] = {
@@ -48,5 +57,5 @@ export async function prepareOfficialServer(
         }
     }
   }
-  return application.get('PluginRegistryService').preparePlugin(bind(mod), generation, signal, pages, workers)
+  return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pageHtml, workers, access)
 }

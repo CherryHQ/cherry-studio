@@ -1,6 +1,7 @@
 import { startCase } from 'es-toolkit'
 import type { TFunction } from 'i18next'
 import { ChevronRight } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type {
@@ -10,11 +11,13 @@ import type {
   OperationResult,
   ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ScrollArea } from '@cherrystudio/ui'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { ContextUsageSummary } from '@renderer/components/chat/contextUsage'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { cn } from '@renderer/utils/style'
+import { createDurationFormatter } from '@renderer/utils/time'
+import { type AgentSessionStats, hasAgentSessionStats } from '@shared/ai/agentSessionStats'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
@@ -88,6 +91,8 @@ interface AgentContextUsageSummaryProps {
   modelName?: string
   /** Native session cost reported by a local CLI runtime. */
   cost?: { amount: number; currency: string } | null
+  /** Aggregate session performance & cache statistics. */
+  sessionStats?: AgentSessionStats | null
   /** The composer shows only the total; the status pane includes native details. */
   showCategories?: boolean
   tokenFormat?: ContextUsageDisplayFormat
@@ -101,11 +106,21 @@ export function AgentContextUsageSummary({
   isCompacting = false,
   modelName,
   cost,
+  sessionStats,
   showCategories = true,
   tokenFormat
 }: AgentContextUsageSummaryProps) {
   const { t, i18n } = useTranslation()
   const disclosure = useOverviewDisclosure('context')
+  const collapsedCacheSummary =
+    showCategories && typeof sessionStats?.cacheHitRate === 'number'
+      ? t('agent.right_pane.info.session_stats.cache_hit_short', {
+          value: new Intl.NumberFormat(i18n.resolvedLanguage, {
+            style: 'percent',
+            maximumFractionDigits: 1
+          }).format(sessionStats.cacheHitRate)
+        })
+      : undefined
   const costFormatter = cost
     ? new Intl.NumberFormat(i18n.resolvedLanguage, {
         style: 'currency',
@@ -178,6 +193,7 @@ export function AgentContextUsageSummary({
       className={className}
       summaryClassName={showCategories ? 'px-3' : undefined}
       disclosure={showCategories ? disclosure : undefined}
+      collapsedSummary={collapsedCacheSummary}
       tokenFormat={tokenFormat}
       description={[
         usage?.breakdown?.coverage === 'partial' && t('agent.right_pane.info.context_details.partial'),
@@ -189,6 +205,9 @@ export function AgentContextUsageSummary({
       {showCategories && (
         <AgentContextUsageDetails categories={categories} resources={usage?.resources} windowTokens={windowTokens} />
       )}
+      {showCategories && sessionStats && hasAgentSessionStats(sessionStats) ? (
+        <AgentSessionStatsRows stats={sessionStats} hasPrecedingDetails={Boolean(usage?.used)} />
+      ) : null}
       {cost && costFormatter ? (
         <div
           className={cn(
@@ -337,5 +356,113 @@ function AgentContextResourceRows({
         )
       })}
     </ScrollArea>
+  )
+}
+
+function AgentSessionStatsRows({
+  stats,
+  hasPrecedingDetails
+}: {
+  stats: AgentSessionStats
+  hasPrecedingDetails: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = i18n.resolvedLanguage
+  const percentFormatter = useMemo(
+    () => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }),
+    [locale]
+  )
+  const decimalFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
+  const durationFormatter = useMemo(() => createDurationFormatter(locale), [locale])
+
+  const cacheTooltip =
+    typeof stats.cacheHitRate === 'number'
+      ? [
+          `${t('chat.message.token_details.cache_read')} ${formatTokens(stats.cacheReadTokens)}`,
+          stats.cacheWriteTokens > 0
+            ? `${t('chat.message.token_details.cache_write')} ${formatTokens(stats.cacheWriteTokens)}`
+            : undefined,
+          `${t('chat.message.token_details.uncached')} ${formatTokens(stats.noCacheTokens)}`
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined
+
+  const tpsTooltip =
+    typeof stats.tokensPerSecond === 'number'
+      ? `${formatTokens(stats.measuredOutputTokens)} · ${durationFormatter(stats.generationDurationMs)}`
+      : undefined
+
+  const ttftTooltip =
+    typeof stats.avgTimeFirstTokenMs === 'number'
+      ? [
+          typeof stats.latestTimeFirstTokenMs === 'number'
+            ? t('agent.right_pane.info.session_stats.latest_ttft', {
+                value: durationFormatter(stats.latestTimeFirstTokenMs)
+              })
+            : undefined,
+          t('agent.right_pane.info.session_stats.invocation_count', { count: stats.ttftInvocationCount })
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : undefined
+
+  const rows = [
+    typeof stats.cacheHitRate === 'number'
+      ? {
+          id: 'cache-hit-rate',
+          label: t('agent.right_pane.info.session_stats.cache_hit_rate'),
+          value: percentFormatter.format(stats.cacheHitRate),
+          tooltip: cacheTooltip
+        }
+      : null,
+    typeof stats.tokensPerSecond === 'number'
+      ? {
+          id: 'tps',
+          label: t('agent.right_pane.info.session_stats.tps'),
+          value: t('chat.message.token_details.tokens_per_second_value', {
+            value: decimalFormatter.format(stats.tokensPerSecond)
+          }),
+          tooltip: tpsTooltip
+        }
+      : null,
+    typeof stats.avgTimeFirstTokenMs === 'number'
+      ? {
+          id: 'ttft',
+          label: t('agent.right_pane.info.session_stats.ttft'),
+          value: durationFormatter(stats.avgTimeFirstTokenMs),
+          tooltip: ttftTooltip
+        }
+      : null
+  ].filter((row): row is { id: string; label: string; value: string; tooltip: string | undefined } => row !== null)
+
+  if (rows.length === 0) return null
+
+  return (
+    <dl
+      data-testid="agent-session-stats"
+      className={cn(
+        'mx-3 space-y-1 text-muted-foreground',
+        hasPrecedingDetails && 'border-t border-border-subtle pt-2'
+      )}>
+      {rows.map((row) => (
+        <div key={row.id} className="flex items-center justify-between gap-3">
+          <dt className="truncate">{row.label}</dt>
+          <dd className="shrink-0 text-foreground tabular-nums">
+            {row.tooltip ? (
+              <Tooltip content={row.tooltip}>
+                <span
+                  tabIndex={0}
+                  className="cursor-default rounded-xs focus-visible:outline focus-visible:outline-ring">
+                  {row.value}
+                </span>
+              </Tooltip>
+            ) : (
+              row.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }

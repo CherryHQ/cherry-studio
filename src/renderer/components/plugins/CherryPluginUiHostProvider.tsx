@@ -31,7 +31,6 @@ import {
   pluginUiSharedCacheEntryKey,
   pluginUiSharedCachePrefix
 } from '@renderer/services/plugins/pluginUiSharedCache'
-import { getBuiltinUiPlugins } from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import type { RendererWindowCommandOverrides } from '@renderer/services/plugins/rendererPluginApi'
 import {
   attachPluginI18nBridge,
@@ -139,7 +138,8 @@ async function invokePluginRpc(
   pluginId: string,
   path: readonly string[],
   input: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  generation?: number
 ): Promise<unknown> {
   if (signal?.aborted) {
     throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was aborted before dispatch', {
@@ -154,6 +154,7 @@ async function invokePluginRpc(
   try {
     const response = await ipcApi.request('plugin.rpc.call', {
       pluginId,
+      ...(generation && { generation }),
       path: [...path],
       input,
       callId
@@ -202,7 +203,7 @@ const loadSurfaces = () => import('./surfaceModule')
 export function CherryPluginUiHostProvider({
   children,
   registry = uiPluginRegistry,
-  getBuiltins = getBuiltinUiPlugins,
+  getBuiltins,
   windowOverrides
 }: {
   readonly children: ReactNode
@@ -244,6 +245,7 @@ export function CherryPluginUiHostProvider({
     return {
       getApi: (id) => registry.getApi(id),
       subscribeApi: registry.subscribe,
+      getGeneration: (id) => registry.getBarrier(id).generation || undefined,
       invokeRpc: invokePluginRpc,
       subscribeEvent: subscribePluginEvent,
       usePersistCache,
@@ -261,7 +263,7 @@ export function CherryPluginUiHostProvider({
     try {
       registry.setWindowOverrides(resolvedWindowOverrides)
       store.add(attachPluginI18nBridge(registry))
-      for (const mod of getBuiltins()) {
+      for (const mod of getBuiltins?.() ?? []) {
         store.add(registry.registerPlugin(mod, { enabled: false }))
       }
     } catch (error) {

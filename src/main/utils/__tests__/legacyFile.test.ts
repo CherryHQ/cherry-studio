@@ -1,7 +1,6 @@
 import * as fsPromises from 'node:fs/promises'
 import path from 'node:path'
 
-import chardet from 'chardet'
 import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -42,28 +41,13 @@ describe('file', () => {
   describe('readTextFileWithAutoEncoding', () => {
     const mockFilePath = '/path/to/mock/file.txt'
 
-    it('should read file with auto encoding', async () => {
-      const content = '这是一段GB18030编码的测试内容'
-      const buffer = Buffer.from(iconv.encode(content, 'GB18030'))
+    it.each([
+      ['GB18030', '这是一段GB18030编码的测试内容'],
+      ['UTF-8', 'The total cost of the order is €300.']
+    ])('preserves %s text when reading by path', async (encoding, content) => {
+      vi.mocked(fsPromises.readFile).mockResolvedValue(Buffer.from(iconv.encode(content, encoding)))
 
-      // 模拟文件读取和编码检测
-      vi.spyOn(fsPromises, 'readFile').mockResolvedValue(buffer)
-      vi.spyOn(chardet, 'detectFile').mockResolvedValue('GB18030')
-
-      const result = await readTextFileWithAutoEncoding(mockFilePath)
-      expect(result).toBe(content)
-    })
-
-    it('should try to fix bad detected encoding', async () => {
-      const content = '这是一段UTF-8编码的测试内容'
-      const buffer = Buffer.from(iconv.encode(content, 'UTF-8'))
-
-      // 模拟文件读取
-      vi.spyOn(fsPromises, 'readFile').mockResolvedValue(buffer)
-      vi.spyOn(chardet, 'detectFile').mockResolvedValue('GB18030')
-
-      const result = await readTextFileWithAutoEncoding(mockFilePath)
-      expect(result).toBe(content)
+      expect(await readTextFileWithAutoEncoding(mockFilePath)).toBe(content)
     })
   })
 

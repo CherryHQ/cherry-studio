@@ -1,3 +1,4 @@
+import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -7,14 +8,17 @@ import type {
   AgentWorkspaceSourcePrepareContext,
   AgentWorkspaceSourceProps
 } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, Input, ScrollArea } from '@cherrystudio/ui'
+import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import type { WorkspaceLabels } from '@shared/utils/pluginSurfaces'
+import type { PublishedDeclaration, WorkspaceLabels } from '@shared/utils/pluginSurfaces'
+
+import { useSurfaceSetup } from './PluginSurface'
 
 type Owner = InputFor<'plugin.workspace.cancel'>
 type List = OutputFor<'plugin.workspace.list'>
-type Props = AgentWorkspaceSourceProps & Omit<Owner, 'operationId'> & { labels: WorkspaceLabels }
+type Props = AgentWorkspaceSourceProps &
+  Omit<Owner, 'operationId'> & { labels: WorkspaceLabels; setup?: PublishedDeclaration['setup'] }
 
 function draftFor(pluginId: string, generation: number, item?: List['items'][number]): AgentWorkspaceSourceDraft {
   async function resolve(
@@ -50,7 +54,9 @@ function draftFor(pluginId: string, generation: number, item?: List['items'][num
       signal.removeEventListener('abort', cancel)
     }
   }
+  const suggestedIcon = item?.suggestAvatarAsIcon && item.avatarUrl ? 'url:' + item.avatarUrl : undefined
   return {
+    suggestedIcon,
     canSubmit: Boolean(item),
     targetPathPreview: item?.path,
     suggestedName: item?.name,
@@ -60,12 +66,12 @@ function draftFor(pluginId: string, generation: number, item?: List['items'][num
     async prepare(signal, context) {
       const result = await resolve('prepare', signal, context)
       if (result.status !== 'ready') throw new Error('Workspace not prepared')
-      return { path: result.path, suggestedName: item?.name }
+      return { path: result.path, suggestedName: item?.name, suggestedIcon }
     }
   }
 }
 
-export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraftChange, initialState }: Props) {
+export function WorkspaceSource({ pluginId, generation, labels, setup, disabled, onDraftChange, initialState }: Props) {
   const { t } = useTranslation(getPluginI18nNamespace(pluginId))
   const { t: local } = useTranslation()
   const [query, setQuery] = useState('')
@@ -73,7 +79,8 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
   const [choice, select] = useState(typeof initialState === 'string' ? initialState : undefined)
   const [page, setPage] = useState<{ cursor?: string }>({})
   const [state, setState] = useState<'loading' | 'failed' | 'ready'>('loading')
-  const selected = list.items.find((row) => row.token === choice)
+  const { ready, content } = useSurfaceSetup(pluginId, generation, setup)
+  const selected = ready ? list.items.find((row) => row.token === choice) : undefined
   useEffect(
     () => onDraftChange(draftFor(pluginId, generation, selected)),
     [pluginId, generation, selected, onDraftChange]
@@ -81,6 +88,7 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
   useEffect(
     () =>
       ipcApi.on('plugin.surface.reset', (event) => {
+        if (event.documentsOnly) return
         if (event.pluginId !== pluginId || event.generation !== generation) return
         setList({ items: [] })
         select(undefined)
@@ -89,6 +97,7 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
     [pluginId, generation]
   )
   useEffect(() => {
+    if (!ready) return
     let retired = false
     setState('loading')
     void ipcApi.request('plugin.workspace.list', { pluginId, generation, cursor: page.cursor }).then(
@@ -109,7 +118,8 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
     return () => {
       retired = true
     }
-  }, [pluginId, generation, page])
+  }, [pluginId, generation, page, ready])
+  if (!ready) return content
   const filter = query.trim().toLowerCase()
   const visible = list.items.filter((row) =>
     [row.label, row.description].some((text) => text?.toLowerCase().includes(filter))
@@ -126,12 +136,35 @@ export function WorkspaceSource({ pluginId, generation, labels, disabled, onDraf
         {visible.map((row) => (
           <Button
             key={row.token}
-            className="h-auto flex-col items-start gap-0.5 py-2 text-left"
+            className="h-auto w-full flex-col items-start gap-1 py-2 text-left"
             variant={row === selected ? 'secondary' : 'ghost'}
             disabled={disabled}
             aria-pressed={row === selected}
             onClick={() => select(row.token)}>
-            <span className="w-full truncate">{row.label}</span>
+            <span className="flex w-full min-w-0 items-center gap-1.5">
+              {row === selected ? (
+                <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              ) : (
+                row.avatarUrl && (
+                  <img
+                    key={row.avatarUrl}
+                    src={row.avatarUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="size-3.5 shrink-0 rounded-xs object-cover"
+                    onError={(event) => {
+                      event.currentTarget.hidden = true
+                    }}
+                  />
+                )
+              )}
+              <span className="truncate text-xs font-medium">{row.label}</span>
+              {row.badgeKey && (
+                <Badge variant="outline" className="ml-auto h-4 px-1.5 text-[10px]">
+                  {t(row.badgeKey)}
+                </Badge>
+              )}
+            </span>
             {row.description && (
               <span className="w-full truncate text-xs font-normal text-muted-foreground">{row.description}</span>
             )}

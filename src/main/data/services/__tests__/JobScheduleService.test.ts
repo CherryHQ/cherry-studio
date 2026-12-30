@@ -1,6 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -318,6 +318,92 @@ describe('JobScheduleService', () => {
       dbh.db.update(jobScheduleTable).set({ enabled: false }).where(eq(jobScheduleTable.id, schedule.id)).run()
 
       expect(jobScheduleService.getById(schedule.id)?.nextRun).toBeNull()
+    })
+  })
+
+  describe('monotonic updatedAt invariants', () => {
+    it('advances updatedAt monotonically across touchUpdatedAtTx and every sibling writer within the same millisecond', () => {
+      const frozenNow = 1_760_000_000_000
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
+      try {
+        const created = jobScheduleService.create({
+          type: 'agent.task',
+          name: 'monotonic-token',
+          trigger: baseTrigger,
+          jobInputTemplate: {},
+          catchUpPolicy: { kind: 'skip-missed' }
+        })
+        const readUpdatedAtMs = () =>
+          dbh.db
+            .select({ updatedAt: jobScheduleTable.updatedAt })
+            .from(jobScheduleTable)
+            .where(eq(jobScheduleTable.id, created.id))
+            .get()!.updatedAt
+
+        let prev = readUpdatedAtMs()
+
+        // Multiple conversation touches within the same ms advance updatedAt ahead of wall-clock now
+        dbh.db.transaction((tx) => {
+          jobScheduleService.touchUpdatedAtTx(tx, [created.id], frozenNow)
+          jobScheduleService.touchUpdatedAtTx(tx, [created.id], frozenNow)
+        })
+        const afterTouches = readUpdatedAtMs()
+        expect(afterTouches).toBeGreaterThanOrEqual(prev + 2)
+        prev = afterTouches
+
+        // Every sibling writer in the same millisecond must advance monotonically and never regress to frozenNow
+        const writers: Array<[string, () => void]> = [
+          [
+            'updateTx',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.updateTx(tx, created.id, { name: 'monotonic-renamed' }))
+            }
+          ],
+          [
+            'setEnabledTx',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.setEnabledTx(tx, created.id, false))
+            }
+          ],
+          [
+            'setMetadataTx (non-silent)',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.setMetadataTx(tx, created.id, { step: 1 }))
+            }
+          ],
+          [
+            'markFiredTx',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.markFiredTx(tx, created.id, frozenNow, frozenNow + 60_000))
+            }
+          ],
+          [
+            'setNextRunTx',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.setNextRunTx(tx, created.id, frozenNow + 120_000))
+            }
+          ],
+          [
+            'setLastRunTx',
+            () => {
+              dbh.db.transaction((tx) => jobScheduleService.setLastRunTx(tx, created.id, frozenNow + 10))
+            }
+          ]
+        ]
+
+        for (const [label, write] of writers) {
+          write()
+          const next = readUpdatedAtMs()
+          expect(next, `${label} must advance updatedAt monotonically`).toBeGreaterThan(prev)
+          prev = next
+        }
+
+        // Silent metadata checkpoints deliberately leave updatedAt untouched
+        dbh.db.transaction((tx) => jobScheduleService.setMetadataTx(tx, created.id, { step: 2 }, { silent: true }))
+        expect(readUpdatedAtMs()).toBe(prev)
+      } finally {
+        nowSpy.mockRestore()
+      }
     })
   })
 })

@@ -1,7 +1,7 @@
-import { composeEventHandlers } from '@radix-ui/primitive'
-import * as SelectPrimitive from '@radix-ui/react-select'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
+import { composeEventHandlers } from 'radix-ui/internal'
+import * as SelectPrimitive from 'radix-ui/select'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

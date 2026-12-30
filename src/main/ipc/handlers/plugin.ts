@@ -48,6 +48,13 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
     cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
+  'plugin.surface.status': ({ pluginId, generation, locale }, { senderId }) =>
+    withSendingWindow(senderId, (_windowId, signal) => {
+      const registry = application.get('PluginRegistryService')
+      const surfaces = registry.getSurfaces(pluginId, generation)
+      if (!surfaces?.declaration.setup) throw new IpcError(PluginErrorCode.UNAVAILABLE)
+      return registry.runPluginOperation(pluginId, (ctx) => surfaces.readStatus(locale, ctx.signal), signal)
+    }),
   'plugin.surface.read': ({ pluginId, generation, instance, scope }, ctx) =>
     withSendingWindow(ctx.senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
@@ -128,6 +135,46 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.clear_cache': async ({ pluginId }) => application.get('PluginManagerService').clearCache(pluginId),
   'plugin.clear_data': async ({ pluginId, includeSecrets }) =>
     application.get('PluginManagerService').clearData(pluginId, { includeSecrets }),
+  'plugin.official.list': async (_, ctx) =>
+    withSendingWindow(ctx.senderId, () => application.get('PluginManagerService').listOfficialPlugins()),
+  'plugin.official.preview': async ({ pluginId, version }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender, signal) => {
+      const { previewId, capabilityDigest, hostAccess, denied } = await application
+        .get('PluginManagerService')
+        .previewOfficialInstall(pluginId, version, sender, { signal })
+      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied }
+    }),
+  'plugin.official.preview_update': async ({ pluginId, version, base }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender, signal) => {
+      const { previewId, capabilityDigest, hostAccess, denied, update } = await application
+        .get('PluginManagerService')
+        .previewOfficialInstall(pluginId, version, sender, { signal, base })
+      return { pluginId, version, previewId, capabilityDigest, hostAccess, denied, update }
+    }),
+  'plugin.official.set_access': (input, ctx) =>
+    withSendingWindow(ctx.senderId, (_sender, signal) =>
+      application.get('PluginManagerService').setOfficialAccess(input, signal)
+    ),
+  'plugin.official.retry_update': ({ pluginId, version, base }, ctx) =>
+    withSendingWindow(ctx.senderId, (_sender, signal) =>
+      application.get('PluginManagerService').retryOfficialUpdate(pluginId, version, base, signal)
+    ),
+  'plugin.official.confirm_update': async ({ previewId, capabilityDigest, acceptAdditionalAccess }, ctx) =>
+    withSendingWindow(ctx.senderId, (sender, signal) =>
+      application
+        .get('PluginManagerService')
+        .confirmOfficialInstall(previewId, sender, capabilityDigest, acceptAdditionalAccess, signal)
+    ),
+  'plugin.official.confirm': async ({ previewId, capabilityDigest }, ctx) =>
+    withSendingWindow(ctx.senderId, (sender, signal) =>
+      application
+        .get('PluginManagerService')
+        .confirmOfficialInstall(previewId, sender, capabilityDigest, undefined, signal)
+    ),
+  'plugin.official.cancel': async ({ previewId }, ctx) =>
+    withSendingWindow(ctx.senderId, async (sender) =>
+      application.get('PluginManagerService').cancelOfficialInstall(previewId, sender)
+    ),
   'plugin.install.preview': async (input, ctx) =>
     application.get('PluginManagerService').previewInstall(input, ctx.senderId),
   'plugin.install.preview_archive': async ({ buffer, fileName }, ctx) =>

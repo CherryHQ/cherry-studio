@@ -498,6 +498,13 @@ describe('McpTaskService', () => {
       ])
       .run()
 
+    const before = dbh.db.select().from(jobTable).all()
+    for (const status of ['locked', 'unavailable']) {
+      MockApplicationUtils.setService('VaultService', { status, canAccessSecrets: false })
+      h.service.recoverPersistedTasks()
+      expect(dbh.db.select().from(jobTable).all()).toEqual(before)
+    }
+    MockApplicationUtils.clearService('VaultService')
     await h.start()
 
     expect(h.getTaskSpy).not.toHaveBeenCalled()

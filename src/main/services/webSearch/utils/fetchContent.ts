@@ -1,7 +1,7 @@
 import { loggerService } from '@logger'
 import { readableContentService } from '@main/services/readableContent'
 import { isAbortError } from '@main/utils/error'
-import { fetchRemoteText } from '@main/utils/remoteFetch'
+import { fetchRemoteDocument } from '@main/utils/remoteFetch'
 import type { WebSearchResult } from '@shared/data/types/webSearch'
 
 const logger = loggerService.withContext('MainWebSearchContentFetcher')
@@ -23,13 +23,15 @@ export async function fetchWebSearchContent(url: string, httpOptions: RequestIni
   try {
     // web_fetch is reachable from untrusted channel input and auto-allowed, so
     // direct main-process fetches must bind the connection to validated DNS results.
-    const html = await fetchRemoteText(url, {
+    const { text, inputKind } = await fetchRemoteDocument(url, {
       headers: buildHeaders(httpOptions.headers),
       signal: httpOptions.signal ?? undefined,
       maxRedirects: 5
     })
 
-    const article = await readableContentService.extractReadableMarkdown(html, {
+    if (inputKind === 'text') return { title: url, url, content: text, sourceInput: url }
+
+    const article = await readableContentService.extractReadableMarkdown(text, {
       signal: httpOptions.signal ?? undefined
     })
 

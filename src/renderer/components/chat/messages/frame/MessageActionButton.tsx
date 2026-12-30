@@ -22,7 +22,7 @@ export const MessageActionButton = ({
       active={active}
       icon={children}
       className={classNames(
-        'flex size-6.5 items-center justify-center rounded-md border-0 bg-transparent p-1 text-muted-foreground! transition-all duration-150 ease-out',
+        'flex size-6.5 items-center justify-center rounded-md border-0 bg-transparent p-1 text-muted-foreground! transition-[color,background-color,opacity] duration-150 ease-out',
         "[&_svg:not([class*='size-'])]:!size-[15px] [&_.icon]:text-current! [&_.lucide]:text-current!",
         'enabled:cursor-pointer enabled:hover:text-foreground!',
         'enabled:[&_svg]:cursor-pointer',

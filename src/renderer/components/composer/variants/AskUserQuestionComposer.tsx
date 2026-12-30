@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { parseAskUserQuestionOptionLabel } from '@renderer/components/chat/messages/tools/shared/askUserQuestionOption'
+import { AskUserQuestionRecommendedIcon } from '@renderer/components/chat/messages/tools/shared/AskUserQuestionRecommendedIcon'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
 import { isMac } from '@renderer/utils/platform'
@@ -156,7 +158,15 @@ export default function AskUserQuestionComposer({
   const needsInterviewDecision = isLastQuestion && !!interviewActions?.length
   const customActionSubmitsAll = isLastQuestion && (form != null || hasAnyAnswerValue || needsInterviewDecision)
   const hasCurrentAnswer = hasAnswerAt(currentIndex)
-  const isPrimaryAction = form != null || hasCurrentAnswer || (isLastQuestion && hasAnyAnswerValue)
+  const isPrimaryAction = hasCurrentAnswer || (isLastQuestion && (form != null || hasAnyAnswerValue))
+  const isActionDisabled = isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)
+  const showActionShortcut = !(needsInterviewDecision && !hasAnyAnswerValue)
+  const actionLabel =
+    customActionSubmitsAll || isPrimaryAction
+      ? isLastQuestion
+        ? t('agent.askUserQuestion.submit')
+        : t('agent.askUserQuestion.next')
+      : t('agent.askUserQuestion.skip')
 
   const buildAnswers = useCallback(
     (answersByIndex: AnswersByIndex = selectedAnswers) => {
@@ -345,7 +355,7 @@ export default function AskUserQuestionComposer({
   )
 
   const handleCustomAction = useCallback(async () => {
-    if (isSubmitting) return
+    if (isActionDisabled) return
 
     if (customActionSubmitsAll) {
       await submitAnswers(selectedAnswers)
@@ -357,7 +367,7 @@ export default function AskUserQuestionComposer({
     } else {
       setCurrentIndex((index) => index + 1)
     }
-  }, [customActionSubmitsAll, handleDismiss, isLastQuestion, isSubmitting, selectedAnswers, submitAnswers])
+  }, [customActionSubmitsAll, handleDismiss, isActionDisabled, isLastQuestion, selectedAnswers, submitAnswers])
 
   if (!currentQuestion) return null
 
@@ -375,6 +385,11 @@ export default function AskUserQuestionComposer({
           const option = currentQuestion.options[index]
           if (!option || isSubmitting) return false
           handleSelectOption(option.id ?? option.label)
+          return true
+        }}
+        onEnterShortcut={() => {
+          if (isActionDisabled) return false
+          void handleCustomAction()
           return true
         }}
         title={
@@ -444,7 +459,18 @@ export default function AskUserQuestionComposer({
                   setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
                 },
                 onKeyDown: (event) => {
-                  if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    isActionDisabled
+                  )
+                    return
                   event.preventDefault()
                   void handleCustomAction()
                 }
@@ -477,13 +503,19 @@ export default function AskUserQuestionComposer({
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
               )}
               loading={customActionSubmitsAll && isSubmitting}
-              disabled={isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)}
+              disabled={isActionDisabled}
               onClick={handleCustomAction}>
-              {customActionSubmitsAll || isPrimaryAction
-                ? isLastQuestion
-                  ? t('agent.askUserQuestion.submit')
-                  : t('agent.askUserQuestion.next')
-                : t('agent.askUserQuestion.skip')}
+              <span>{actionLabel}</span>
+              {showActionShortcut && (
+                <Kbd
+                  aria-hidden="true"
+                  className={cn(
+                    'shrink-0',
+                    isPrimaryAction ? 'bg-current/10 text-current' : 'bg-muted text-muted-foreground'
+                  )}>
+                  Enter
+                </Kbd>
+              )}
             </Button>
           </div>
         }>
@@ -502,6 +534,14 @@ export default function AskUserQuestionComposer({
           <div className="mt-2 flex min-w-0 flex-col gap-0.5">
             {currentQuestion.options.map((option, optionIndex) => {
               const isSelected = selectedForCurrent.includes(option.id ?? option.label)
+              const rawLabel =
+                field?.type === 'boolean'
+                  ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
+                  : option.label
+              const { label: displayLabel, recommended: isRecommended } = parseAskUserQuestionOptionLabel(
+                rawLabel,
+                option.recommended
+              )
 
               return (
                 <Button
@@ -527,9 +567,8 @@ export default function AskUserQuestionComposer({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-                      {field?.type === 'boolean'
-                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
-                        : option.label}
+                      {displayLabel}
+                      {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
                       <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">

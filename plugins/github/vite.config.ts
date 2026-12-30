@@ -15,7 +15,7 @@ const languages = Object.fromEntries(
     .map((file) => {
       const catalog = JSON.parse(readFileSync('src/locales/' + file, 'utf8'))
       const labels = Object.entries(catalog).filter(([key]) =>
-        /^(common\.|details\.pr\.|dialog\.|header\.(menu\.|quick\.(create_pr|view_pr)$)|inbox\.|issues\.|panel\.title|plugin\.title|pr\.(checks|state)\.|settings\.|sidebar\.|workspace\.)/.test(
+        /^(common\.|details\.pr\.|dialog\.|header\.(menu\.|quick\.(create_pr|view_pr)$)|inbox\.|issues\.|panel\.title|plugin\.(title|description)|setup\.|pr\.(checks|state)\.|settings\.|sidebar\.|workspace\.)/.test(
           key
         )
       )
@@ -27,7 +27,6 @@ export default defineConfig({
   publicDir: false,
   envDir: false,
   define: {
-    __GITHUB_RELEASE__: JSON.stringify({ id: manifest.name, version: manifest.version }),
     __GITHUB_LABELS__: JSON.stringify(languages)
   },
   plugins: [
@@ -36,13 +35,21 @@ export default defineConfig({
       name: 'github-release',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName: 'plugin.json', source: readFileSync('plugin.json') })
-        for (const route of ['detail', 'inbox', 'issues', 'create']) {
+        for (const [name, source] of Object.entries({
+          'icon.svg': 'github-plugin.svg',
+          'issues.svg': 'launchpad-issues.svg',
+          'pr-review.svg': 'launchpad-pr-review.svg'
+        }))
           this.emitFile({
             type: 'asset',
-            fileName: namespace + '/apps/' + route + '.html',
-            source: readFileSync('src/page.html')
+            fileName: namespace + '/assets/' + name,
+            source: readFileSync('src/ui/assets/' + source)
           })
-        }
+        this.emitFile({
+          type: 'asset',
+          fileName: namespace + '/apps/index.html',
+          source: readFileSync('src/page.html')
+        })
       }
     }
   ],

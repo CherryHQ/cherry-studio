@@ -1,11 +1,25 @@
-import { useCallback, useLayoutEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Badge } from '@cherrystudio/ui'
+import { Badge, Button } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
+import { ipcApi } from '@renderer/ipc'
 import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
 import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
+import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+import type { WorkerSlot } from '@shared/utils/pluginWorkerSlots'
 
 interface Props {
   views: SurfaceViews
@@ -29,10 +43,77 @@ function useReading({ views, scope }: Props) {
   return { reading, current, source }
 }
 
+export function useSurfaceSetup(
+  pluginId: string,
+  generation: number,
+  setup: PublishedDeclaration['setup'],
+  settingsRevision?: number
+) {
+  const { t, i18n } = useTranslation(getPluginI18nNamespace(pluginId))
+  const { t: local } = useTranslation()
+  const locale = i18n.language || 'en-us'
+  const { data, error, isValidating, mutate } = useSWR(
+    setup ? ['plugin.surface.status', pluginId, generation, locale] : null,
+    () => ipcApi.request('plugin.surface.status', { pluginId, generation, locale }),
+    { shouldRetryOnError: false, revalidateOnFocus: false, revalidateOnReconnect: false }
+  )
+  const previous = useRef(settingsRevision)
+  useEffect(() => {
+    if (setup && previous.current !== settingsRevision) void mutate()
+    previous.current = settingsRevision
+  }, [settingsRevision, mutate, setup])
+  useEffect(() => {
+    if (!setup) return
+    return ipcApi.on('plugin.surface.reset', (event) => {
+      if (event.documentsOnly) return
+      if (event.pluginId === pluginId && event.generation === generation) void mutate(undefined, { revalidate: true })
+    })
+  }, [pluginId, generation, setup, mutate])
+  if (!setup) return { ready: true, content: null }
+  const ready = !isValidating && !error && !!data?.ready
+  const text = isValidating
+    ? local('common.loading')
+    : error || !data
+      ? local('sidebar.resource_unavailable')
+      : data.label
+  return {
+    ready,
+    content: (
+      <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3">
+        <div role="status" className="min-w-0 flex-1 basis-52 text-sm wrap-anywhere">
+          {!isValidating && !error && data?.content ? (
+            <GenUiRenderer interactive={false} input={data.content} fallback={text} />
+          ) : (
+            text
+          )}
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={isValidating} onClick={() => void mutate()}>
+          {t(setup.recheckKey)}
+        </Button>
+      </div>
+    )
+  }
+}
+
 export function SurfaceBadge(props: Props) {
   const { reading } = useReading(props)
   const badge = reading?.badge
   if (!badge) return null
+  if (badge.content)
+    return (
+      <div
+        role="img"
+        aria-label={badge.label}
+        title={badge.label}
+        className="inline-flex h-4 max-w-28 shrink-0 items-center overflow-hidden rounded bg-secondary px-1 text-secondary-foreground tabular-nums">
+        <GenUiRenderer
+          input={badge.content}
+          interactive={false}
+          fallback={badge.label}
+          className="w-auto [&_svg]:size-3"
+        />
+      </div>
+    )
   return (
     <Badge
       variant={badge.tone === 'neutral' || badge.tone === 'success' ? 'secondary' : badge.tone}
@@ -50,7 +131,7 @@ export function SurfaceContent({
   renderSection
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
-  slot?: 'header' | 'summary'
+  slot?: WorkerSlot
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
 }) {
   const { reading, current, source } = useReading({ views, scope })
@@ -78,7 +159,7 @@ function SurfaceDocument({
   select
 }: {
   reading: SurfaceReading
-  slot: 'summary' | 'header'
+  slot: WorkerSlot
   code?: string
   current: () => SurfaceReading | undefined
   select: (ref: string) => void
