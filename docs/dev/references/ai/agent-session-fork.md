@@ -2,6 +2,7 @@
 description: Native Agent history operations — service ownership, opaque checkpoints, workspace handling, publication, and recovery
 sources:
   - src/main/ai/agentSession/fork
+  - plugins/vcs/src/server/worktreeProvisioner.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts
   - src/main/data/services/AgentSessionForkService.ts
@@ -21,6 +22,26 @@ sources:
 ---
 
 # Agent Session Fork
+
+## Personal Assistant checkouts
+
+A Personal Assistant request can use the same checkout preparation and
+recovery mechanism without copying conversation history. The live
+operation reserves a new directory and tracks the original Git commit,
+branch and registration identity. Main commits the environment, private
+worker and delivery together, then removes its preparation journal.
+Concurrent attempts to create the same delivery share a lock.
+
+If publication fails, the built-in VCS provider removes only its own
+verified, unchanged checkout. It checks the checkout and Git registration,
+locks, ignored and untracked files, submodules and branch state. Any Git
+submodule entry keeps the checkout in place. Git can report a clean status
+even when an uninitialized submodule directory contains user files.
+Uncertain ownership or user changes also prevent removal. Automatic rollback
+uses a non-forced removal and checks the expected branch commit before
+deleting a branch it created. A recovery provider that cannot confirm the
+protected rollback mode leaves the journal for investigation. Existing
+worktrees selected for a delivery never enter this rollback path.
 
 ## Behavior
 
@@ -78,6 +99,11 @@ own operation; only user forks of one reply share one.
 Pi Durable forks keep the source backend ID and use the SDK's ownerless same-storage fork. One Harness owns that backend, with separate root model, approval, extension and environment routing. A connection release cannot close a peer's owner. Checkpoints include backend identity because native conversation and entry IDs are local to a store. Prefix grouping delegates binding validation to the adapter, so equal conversation IDs across `/clear` contexts are not ambiguous.
 
 The operation journal records the intended native context before preparation. The native fork and its context marker share one commit, so an uncertain receipt can be reconciled. Product publication remains a separate atomic transaction. A failed or cancelled publication leaves no visible product fork; its prepared native conversation remains inert and identifiable. The SDK has no public conversation deletion API, so rollback retains it and never deletes or truncates the shared store. Source deletion also retains the ancestry required by surviving forks. A later rebuild may omit an inert preparation once no surviving context or native dependency needs it.
+
+When an ordinary conversation contains delegated Personal Assistant work,
+forking retains the privacy marker even when it drops the original delivery
+envelope. An archived native descendant inherits the privacy of its
+immediate parent, including when it arrives after the work has settled.
 
 ## Edit and resend within a session
 

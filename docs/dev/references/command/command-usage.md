@@ -248,6 +248,15 @@ single-surface action local when no cross-surface contract is needed.
    `builtinMenus` in `src/renderer/services/command/MenuRegistryService.ts`.
    For entity actions, use the owning view's command registration and target.
 
+## Personal Assistant entry
+
+The command `app.personal_assistant.open` defaults to Cmd+Shift+P on macOS
+and Ctrl+Shift+P elsewhere. The command and sidebar resolve the same
+`/app/personal-assistant` tab, including when it already shows a work
+preview. The one-time sidebar upgrade appends a missing shortcut. It
+preserves a pinned position and honors later unpinning. Opening the
+assistant keeps the existing startup and recent conversation targets.
+
 ## Verification
 
 Run explicit test files for the changed command behavior and affected consumers.

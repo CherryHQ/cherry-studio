@@ -16,6 +16,9 @@ sources:
   - src/main/data/services/AgentTaskService.ts
   - src/main/data/services/AgentTaskRunService.ts
   - src/main/data/services/NotificationRecordService.ts
+  - src/main/ai/agents/paScheduleManagement.ts
+  - src/main/data/api/handlers/paSchedules.ts
+  - src/renderer/pages/personalAssistant/PlanCard.tsx
 ---
 
 # Scheduled tasks page
@@ -42,7 +45,7 @@ The header shows the current view's title. Recent runs adds a filter: All, Compl
 
 Unbinding a task closes its embedded conversation and returns the view to task details. If the tab was hidden while the task was unbound and rebound to the same conversation, it still shows task details when you return. Renaming the task alone keeps the conversation open.
 
-The desktop session lists show a conversation while any task binds it, like any other. They hide conversations with only unbound task links by default. Select Scheduled tasks under Filters to include these report recipients and legacy per-run conversations. Background run sessions always stay out of the lists. A task links a conversation while bound or after delivering output (`agent_task_conversation`). Several tasks can bind one conversation. Unbinding retains links with delivered output for remote discovery and removes unused links. An archived conversation leaves the list like any other and returns unbound when restored. Deleting a task removes its links. Restoring a conversation from the Recycle Bin does not recreate a task or change its historical run records.
+Ordinary conversations stay visible in desktop session lists while any task binds them. By default, the lists hide conversations with only unbound task links. Select Scheduled tasks under Filters to include these report recipients and legacy per-run conversations. Background runs and private Personal Assistant sessions stay out of the lists. A task links a conversation while bound or after delivering output (`agent_task_conversation`). Several tasks can bind one conversation. Unbinding retains links with delivered output for remote discovery and removes unused links. An archived conversation leaves the list like any other and returns unbound when restored. Deleting a task removes its links. Restoring a conversation from the Recycle Bin does not recreate a task or change its historical run records.
 
 ## Runs, reports, and run process
 
@@ -74,6 +77,14 @@ Each of the three task groups returns at most 50 items per page, for at most 150
 Creation, pause, resume, explicit execution, editing, and deletion use the existing `ai.agent.task.*` commands. Opening the menu does not execute a command.
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
+
+Personal Assistant can schedule work in the desktop app. The user can select a single file from an active project's Workspace as a live source. Main checks the selected file and the project's binding again before reading it.
+
+For a one-time plan with no next fire, the card checks the recorded run for that occurrence. A pending run stays active. A completed run and a missed occurrence have distinct states. A failed run or an advanced clock without a matching run appears blocked. A manual run or an optional initial check cannot stand in for the scheduled occurrence. The initial check time records when that read-only run finished. It does not certify that the Agent read every file or had enough information to compare changes. Reopening the app does not resend it.
+
+Ask Personal Assistant to schedule a reminder, check or delegated task. Open **Plans** to inspect saved instructions, execution target, time zone and delivery settings. Select a project to narrow the list. The card and coordinator use the same plan ID. Retrying the same manual run request preserves its original run ID. The card lets you edit the instruction, timing, time zone and delivery mode, or pause, resume, run or remove an eligible plan. Conditional delivery requires a condition and is available for work and coordinator plans. Switching to another delivery mode clears the condition. Editing the instruction alone keeps the next scheduled time. A run request acknowledges acceptance. Check running, queued and missed counts separately. Removing a plan keeps its conversation and earlier deliveries.
+
+Managed plans have a separate [execution lifecycle](./overview.md#handler-owned-schedules). The ordinary task and job APIs exclude these records before counting and pagination. Remote task lists, details and run logs apply the same filtering. An eligible ordinary Agent conversation can serve as a plan target without manual linking. It retains its regular Work entry. While a plan reserves a conversation for execution, another schedule cannot reserve it for reuse. Several plans can report to the same coordinator.
 
 ## Sidebar shortcut
 

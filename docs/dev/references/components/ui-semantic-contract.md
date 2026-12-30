@@ -144,6 +144,7 @@ The maintained application shell currently includes:
 The maintained feature surfaces currently include:
 
 - `agent.view`;
+- `personal-assistant.view`, `personal-assistant.work-card`, `personal-assistant.question` and `personal-assistant.approval` for the desktop assistant, work previews, pending questions and permission decisions
 - `files.view`, `files.navigation`, `files.content`, `files.row`, and `part:file-size`;
 - `knowledge.view`, `knowledge.navigation`, and `knowledge.content`;
 - `notes.view`, `notes.navigation`, `notes.editor`, and `notes.editor-footer`;

@@ -73,7 +73,11 @@ derived resources.
 
 Restore applies to the explicitly selected entity. Independent related Sessions
 remain independently restorable. Owned child archives follow their root Session's
-archive, restore, and permanent deletion; they are not independent restore targets.
+archive, restore, and permanent deletion. This includes a private background
+archive created while an ordinary session was executing delegated work.
+Main verifies the root and ownership before cascading the change. A child
+cannot be targeted independently, and an open assignment still protects
+the session.
 Reassigning the root to another Agent updates its child archives in the same
 transaction. Cross-runtime reassignment only closes mismatched live connections and updates
 `agent_session.agentId` (clearing incompatible model overrides); it leaves existing
@@ -95,6 +99,16 @@ Archive rejects unsettled generation, including terminal persistence and runtime
 background work. Idle connections and warm preloads can be closed and drained. Agent-only
 archive checks its associated Sessions too; retaining Sessions is not permission
 to interrupt their generation.
+
+Clearing an Agent's conversations selects only active, ordinary-purpose conversations.
+An internal Personal Assistant worker can keep running under the same Agent. An
+explicit batch containing a managed Session fails before cancellation or runtime
+teardown. Main protects global and project coordinator identities. A current
+open assignment also protects an ordinary linked destination and the related
+message anchors. The lifecycle owner checks the selected sessions before
+cancelling or closing work, holds only those destinations until cleanup ends,
+and checks the write again in SQLite. Unrelated sessions remain available.
+See [session visibility](agent-session-runtime.md#background-sessions-and-conversation-navigation).
 
 The Session menu separates recoverable **Archive** from red **Delete Permanently**.
 The latter requires confirmation and uses `ai.agent.session.delete_permanently`
@@ -288,6 +302,35 @@ shutdown before removal. Orphan sweep reclaims each workspace's artifacts as one
 group, preserves the group if any member is fresh or claimed by a user workspace,
 and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
 driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
+
+## Project workspaces
+
+Archiving a project preserves its workspace, sessions and history. Removing the
+last ordinary session leaves the project and files intact. Deleting the entire
+workspace is a separate operation. Work previews affected PA work and plans
+alongside ordinary references, then asks for confirmation once.
+
+Before stopping work, Main checks the scope, coordinator, workers and child
+sessions. A conflicting binding, a child in another workspace, a receipt being
+processed by global PA or a plan actively executing outside the workspace can
+block deletion. The same guard prevents new admissions during the drain.
+A failed drain leaves the database records intact. An interrupted action outside
+the database cannot be rolled back.
+
+The existing workspace transaction retires related plans, closes open project
+assignments, and removes the configuration, owned sessions and dedicated project
+Agent. Standalone session operations still protect internal sessions. Original
+workspace files remain on disk. Global PA keeps the outcomes and files it received
+even when the original worker can no longer accept revisions. Worktree release
+continues to follow the environment policy below.
+
+The `feature.personal_assistant.project_workspaces` root stores directories allocated
+for named projects. These are persistent user workspaces with opaque directory
+names. The project name never determines the path. A failed create may remove
+only its own unchanged, empty and unclaimed directory. A hard exit before commit can
+leave an unregistered directory. Cleanup preserves anything it cannot attribute.
+Agent orphan cleanup also checks workspace claims before reclaiming an old
+per-agent directory.
 
 ## Workspace environments
 
