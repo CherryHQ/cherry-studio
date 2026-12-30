@@ -11,6 +11,7 @@ const field = pluginSettings.shape.schema.element.extend({
   key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
   descriptionKey: z.string().min(1).max(256).optional(),
   placeholderKey: z.string().min(1).max(256).optional(),
+  placement: z.literal('local-storage').optional(),
   sectionKey: z.string().min(1).max(256).optional(),
   inputKind: z.enum(['text', 'code', 'path', 'directory']).optional()
 })

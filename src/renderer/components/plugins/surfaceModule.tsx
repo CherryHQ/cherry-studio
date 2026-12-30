@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
 import {
   appLaunchpadPageSlot,
+  localStorageSettingsSlot,
   type ExtensionPoint,
   type PluginSettingsComponentProps,
   getPluginI18nNamespace
@@ -105,6 +106,15 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     const icon = entry.icon ? genUiIcons[entry.icon] : Puzzle
     if (!svg) return { icon }
     return { svgIcon: svg, icon: entry.icon && !entry.artwork ? icon : createPluginIconComponent({ svgIcon: svg }) }
+  }
+  const storageFields = settings?.schema.filter((field) => field.placement === 'local-storage')
+  if (storageFields?.length) {
+    add(localStorageSettingsSlot, {
+      id: id('local-storage-settings'),
+      order: 10,
+      titleKey: storageFields[0].sectionKey,
+      schema: storageFields
+    })
   }
   if (vcs) addVersionControls(vcs, pluginId, artwork({}), id, add)
   for (const route of launchpad) {
@@ -231,6 +241,9 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     svgIcon,
     settings: settings && {
       ...settings,
+      schema: storageFields?.length
+        ? settings.schema.filter((field) => !storageFields.includes(field))
+        : settings.schema,
       svgIcon,
       ...(vcs?.statusTitleKey && {
         componentTitleKey: vcs.statusTitleKey,

@@ -68,8 +68,8 @@ const localStorageOverviewSchema = z.object({
   completeness: localStorageCompletenessSchema,
   paths: z.object({
     appDataPath: z.string(),
-    worktreesRoot: z.string(),
-    reposRoot: z.string(),
+    environmentRoots: z.array(z.string()),
+    repositoryRoots: z.array(z.string()),
     homePath: z.string()
   }),
   cacheGroups: z.array(
