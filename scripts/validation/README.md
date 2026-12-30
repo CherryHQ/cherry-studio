@@ -60,9 +60,12 @@ runner, leaving one core for timer and subprocess tests. The PR diff's inserted 
 deleted lines determine the matrix size.
 Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
 and changes of 2,000 lines or more use three. `general-test` requires the matrix to
-succeed when selected. Pushes to `main`
-compare the event's before/after range and run the planned static checks and
-repository guards. Release pushes, Nightly CI (02:17 Beijing time), and manual
+succeed when selected. Pushes to `main` run static checks and repository guards
+for the diff from the latest successful `main` push CI under the cumulative policy
+to the checked-out commit. The baseline must be an ancestor with the cumulative
+marker and successful required jobs from the same attempt. First use, unavailable
+history, and unverifiable baselines fall back to full static validation.
+Release pushes, Nightly CI (02:17 Beijing time), and manual
 dispatch run the complete Linux plan. The release gate checks the exact branch
 and commit. The CI plan uses Linux runners for every event.
 
@@ -73,7 +76,8 @@ without changing their keys, interpolation variables, markup tags, or nested tra
 references, or touching other files. It does not alter CI selection.
 Concurrency groups are isolated by event and PR number or full ref. New PR runs
 replace earlier runs for that PR. New manual runs replace earlier manual runs for
-the same ref. Pushes run independently so each pushed range is checked.
+the same ref. New `main` pushes can replace a pending run. The next successful
+run checks the cumulative diff, including changes retained from replaced pushes.
 Scheduled full validation remains independent. Pull requests targeting a parent
 stack branch also run CI.
 

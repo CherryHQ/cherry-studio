@@ -94,6 +94,64 @@ describe('Nightly CI repair', () => {
     expect(run(failed).status).toBe(1)
     expect(readFileSync(output, 'utf8')).not.toContain('ready=true')
   })
+
+  it.each([
+    { available: 'true', status: 0 },
+    { available: 'false', status: 1 }
+  ])('handles unavailable Nightly logs when another failed job is readable: $available', ({ available, status }) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'cherry-nightly-logs-'))
+    directories.push(cwd)
+    const gh = join(cwd, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/bash
+case "$*" in
+  'run view 123 --attempt 2 --log-failed --repo CherryHQ/cherry-studio')
+    echo "log not found: 41" >&2
+    exit 1
+    ;;
+  'api --paginate repos/CherryHQ/cherry-studio/actions/runs/123/attempts/2/jobs?per_page=100 '*)
+    printf '%s\\t%s\\n' 41 'main-test (2/2)' 42 package-test
+    ;;
+  'run view 123 --attempt 2 --repo CherryHQ/cherry-studio --job 41 --log-failed')
+    exit 1
+    ;;
+  'run view 123 --attempt 2 --repo CherryHQ/cherry-studio --job 42 --log-failed')
+    if [[ "$PACKAGE_LOG_AVAILABLE" == true ]]; then
+      echo "FAIL retained nightly regression"
+    fi
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+`,
+      { mode: 0o755 }
+    )
+    const logStep = repairWorkflow.jobs.repair.steps.find(
+      (step: { name?: string }) => step.name === 'Get failed Nightly logs'
+    )
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', logStep.run], {
+      cwd,
+      env: {
+        ...process.env,
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'CherryHQ/cherry-studio',
+        FAILED_RUN: '123',
+        FAILED_ATTEMPT: '2',
+        RUNNER_TEMP: cwd,
+        PACKAGE_LOG_AVAILABLE: available
+      }
+    })
+    const log = readFileSync(join(cwd, 'nightly-failures.log'), 'utf8')
+    expect(result.status).toBe(status)
+    expect(log).toContain('main-test (2/2)')
+    if (status === 0) {
+      expect(log).toContain('FAIL retained nightly regression')
+    } else {
+      expect(log).not.toContain('FAIL retained nightly regression')
+    }
+  })
 })
 
 describe('full CI validation', () => {
@@ -469,7 +527,7 @@ describe('CI validation planning', () => {
     git('checkout', 'main')
     git('-c', 'commit.gpgsign=false', 'merge', '--no-ff', 'feature', '-m', 'merge')
     const script = workflow.jobs.changes.steps.find((step: { id?: string }) => step.id === 'plan').run
-    const run = (event: string, before = base, ref = 'refs/heads/main') => {
+    const run = (event: string, ref = 'refs/heads/main') => {
       const output = join(cwd, '.git', 'validation-output')
       writeFileSync(output, '')
       execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
@@ -478,7 +536,7 @@ describe('CI validation planning', () => {
           ...process.env,
           VALIDATION_PLAN: '',
           EVENT_NAME: event,
-          BEFORE_SHA: before,
+          MAIN_BASE_SHA: '',
           GITHUB_REF: ref,
           GITHUB_OUTPUT: output
         }
@@ -499,18 +557,135 @@ describe('CI validation planning', () => {
     expect(workflow.on.schedule.length).toBeGreaterThan(0)
     const full = createPlan([], 'Full validation')
     const releaseRef = 'refs/heads/release/v2.0.0'
-    for (const plan of [run('push', base, releaseRef), run('schedule'), run('workflow_dispatch')]) {
+    for (const plan of [run('push', releaseRef), run('schedule'), run('workflow_dispatch')]) {
       expect(plan).toMatchObject({ tasks: full.tasks, projects: full.projects, platform: true })
     }
-    const fallback = run('push', '0000000000000000000000000000000000000000')
+    const fallback = run('push')
     expect(fallback.tasks).toContain('types-node')
     expect(fallback.projects).toEqual([])
     expect(fallback.platform).toBe(false)
     git('checkout', '-qb', 'docs-only', base)
     writeFileSync(join(cwd, 'README.md'), 'docs only')
     commit('docs only')
-    expect(run('pull_request', base).tasks).toEqual(['format', 'docs'])
-    expect(run('push', base, releaseRef)).toMatchObject({ projects: full.projects, platform: true })
+    expect(run('pull_request').tasks).toEqual(['format', 'docs'])
+    expect(run('push', releaseRef)).toMatchObject({ projects: full.projects, platform: true })
+  })
+
+  it('covers a superseded main push from the last validated ancestor', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cherry-main-coverage-'))
+    directories.push(directory)
+    const upstream = join(directory, 'upstream')
+    const checkout = join(directory, 'checkout')
+    mkdirSync(upstream)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: upstream, encoding: 'utf8' }).trim()
+    const commit = (name: string) => {
+      git('add', '.')
+      git('-c', 'commit.gpgsign=false', 'commit', '-qm', name)
+      return git('rev-parse', 'HEAD')
+    }
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 'test@example.com')
+    git('config', 'user.name', 'Test')
+    git('config', 'uploadpack.allowReachableSHA1InWant', 'true')
+    cpSync('scripts/validation', join(upstream, 'scripts/validation'), { recursive: true })
+    const baseline = commit('last successful main push')
+    mkdirSync(join(upstream, 'src/renderer'), { recursive: true })
+    const changedSource = 'src/renderer/affected.ts'
+    writeFileSync(join(upstream, changedSource), 'export const value = 1')
+    const replaced = commit('push whose pending CI is replaced')
+    writeFileSync(join(upstream, 'README.md'), 'docs only')
+    const head = commit('latest push')
+    git('clone', '-q', '--no-local', '--depth=2', upstream, checkout)
+    git('checkout', '-qb', 'unrelated', baseline)
+    writeFileSync(join(upstream, 'README.md'), 'unrelated history')
+    const unrelated = commit('different branch')
+    git('checkout', '-q', 'main')
+
+    writeFileSync(
+      join(directory, 'gh'),
+      `#!/bin/bash
+case "$*" in
+  'api repos/CherryHQ/cherry-studio/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1')
+    [[ -n "$RUN_HISTORY" ]] || exit 1
+    printf '%s' "$RUN_HISTORY"
+    ;;
+  'api repos/CherryHQ/cherry-studio/actions/runs/123/attempts/2/jobs?per_page=100')
+    printf '%s' "$JOB_HISTORY"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`,
+      { mode: 0o755 }
+    )
+    const trustedRun = {
+      id: 123,
+      run_attempt: 2,
+      event: 'push',
+      head_branch: 'main',
+      conclusion: 'success',
+      head_sha: baseline,
+      head_repository: { full_name: 'CherryHQ/cherry-studio' }
+    }
+    const successfulJobs = [
+      {
+        name: 'changes',
+        conclusion: 'success',
+        steps: [{ name: 'Main cumulative static validation v1', conclusion: 'success' }]
+      },
+      ...['basic-checks', 'general-test', 'render-test'].map((name) => ({ name, conclusion: 'success' }))
+    ]
+    const plan = (history: unknown[] | undefined, jobs: unknown[]) => {
+      const output = join(checkout, '.git', 'validation-output')
+      const env = {
+        ...process.env,
+        PATH: `${directory}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: 'CherryHQ/cherry-studio',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: head,
+        GITHUB_OUTPUT: output,
+        EVENT_NAME: 'push',
+        BEFORE_SHA: replaced,
+        VALIDATION_PLAN: '',
+        RUN_HISTORY: history ? JSON.stringify({ workflow_runs: history }) : '',
+        JOB_HISTORY: JSON.stringify({ jobs })
+      }
+      const step = (id: string) => workflow.jobs.changes.steps.find((entry: { id?: string }) => entry.id === id)?.run
+      const run = (script: string, variables = {}) =>
+        execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], { cwd: checkout, env: { ...env, ...variables } })
+      writeFileSync(output, '')
+      const chooseBase = step('main-base')
+      if (chooseBase) run(chooseBase)
+      const selected = /^sha=(.*)$/m.exec(readFileSync(output, 'utf8'))?.[1] ?? ''
+      run(step('plan'), { MAIN_BASE_SHA: selected })
+      const planValue = /^plan=(.*)$/m.exec(readFileSync(output, 'utf8'))?.[1] ?? ''
+      return JSON.parse(planValue)
+    }
+
+    const cumulative = plan([trustedRun], successfulJobs)
+    expect(cumulative.reasons['types-web'] ?? []).toContain(changedSource)
+    expect(cumulative.reasons.docs).toContain('README.md')
+    expect(cumulative.tasks).not.toContain('types-node')
+    expect(cumulative.projects).toEqual([])
+    expect(cumulative.platform).toBe(false)
+    expect(plan([{ ...trustedRun, head_sha: replaced }], successfulJobs).tasks).toEqual(['format', 'docs'])
+
+    const full = createPlan([], 'Explicit full validation')
+    for (const fallback of [
+      plan([], successfulJobs),
+      plan(undefined, successfulJobs),
+      plan([{ ...trustedRun, head_sha: unrelated }], successfulJobs),
+      plan([{ ...trustedRun, head_sha: head }], successfulJobs),
+      plan([{ ...trustedRun, conclusion: 'cancelled' }], successfulJobs),
+      plan([trustedRun], [{ ...successfulJobs[0], steps: [] }, ...successfulJobs.slice(1)]),
+      plan(
+        [trustedRun],
+        successfulJobs.filter((job) => job.name !== 'basic-checks')
+      )
+    ]) {
+      expect(fallback).toMatchObject({ tasks: full.tasks, projects: [], platform: false })
+    }
   })
 
   it('fails test gates on missing classification and failed, cancelled, skipped or missing dependencies', () => {

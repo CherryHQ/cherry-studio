@@ -24,6 +24,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      actions: read
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       repository: ${{ steps.plan.outputs.repository }}
@@ -42,18 +45,26 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+      - name: Main cumulative static validation v1
+        id: main-base
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(node scripts/validation/selectMainPushBase.mjs)
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
       - name: Plan affected validation
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
+          MAIN_BASE_SHA: ${{ steps.main-base.outputs.sha }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             node scripts/validation/run.mjs --committed --base HEAD^1 --no-tests --github-output
           elif [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
-            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] &&
-               git fetch --no-tags --depth=1 origin "$BEFORE_SHA"; then
-              node scripts/validation/run.mjs --committed --base "$BEFORE_SHA" --no-tests --github-output
+            if [[ -n "$MAIN_BASE_SHA" ]]; then
+              echo "Selecting static checks from validated main commit $MAIN_BASE_SHA"
+              node scripts/validation/run.mjs --committed --base "$MAIN_BASE_SHA" --no-tests --github-output
             else
               node scripts/validation/run.mjs --all --no-tests --github-output
             fi
