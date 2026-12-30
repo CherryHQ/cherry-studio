@@ -86,8 +86,21 @@ const NOOP_SUBSCRIBE = () => () => {}
  * so volatile readings, error banners, and per-turn targets bypass ChatComposerSlot and
  * re-render only the subscribing leaf islands.
  */
-export function ChatComposerStateProvider({ value, children }: { value: ChatComposerState; children: ReactNode }) {
-  const [store] = useState(() => createChatComposerStateStore(value))
+export function ChatComposerStateProvider({
+  topicId,
+  value,
+  children
+}: {
+  topicId: string
+  value: ChatComposerState
+  children: ReactNode
+}) {
+  const [scopedStore, setScopedStore] = useState(() => ({ topicId, store: createChatComposerStateStore(value) }))
+  // A reused composer must read the new topic before its selector initialization effect runs.
+  if (scopedStore.topicId !== topicId) {
+    setScopedStore({ topicId, store: createChatComposerStateStore(value) })
+  }
+  const { store } = scopedStore
 
   useLayoutEffect(() => {
     store.publish(value)
