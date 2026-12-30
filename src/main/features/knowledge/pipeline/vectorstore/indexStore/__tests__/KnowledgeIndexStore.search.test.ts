@@ -225,6 +225,15 @@ describe('KnowledgeIndexStore.search', () => {
     expect(matches.map((m) => m.materialId)).toEqual(['m1'])
   })
 
+  it('bm25 mode finds the unit containing a Hindi word, not ones that only share its letters', async () => {
+    indexMaterial('m1', 'a.md', 'कंपनी की वार्षिक रिपोर्ट सभी कर्मचारियों के लिए उपलब्ध है', [1, 0, 0])
+    indexMaterial('m2', 'b.md', 'परिवार टमाटर', [0, 1, 0])
+
+    const matches = store.search({ queryText: 'रिपोर्ट', mode: 'bm25', topK: 10 })
+
+    expect(matches.map((m) => m.materialId)).toEqual(['m1'])
+  })
+
   it('LIKE fallback ANDs every token when nothing in the query is indexable', async () => {
     indexMaterial('m1', 'a.md', '今天天气很好，温度适宜', [1, 0, 0])
     indexMaterial('m2', 'b.md', '今天天气很好', [0, 1, 0])

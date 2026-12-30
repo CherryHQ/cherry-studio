@@ -63,9 +63,31 @@ const MAX_MATCH_TERMS = 64
 /** Count of Unicode code points (what the trigram tokenizer windows over). */
 const charCount = (term: string): number => [...term].length
 
-/** Extract word/number tokens (Unicode letters, numbers, underscore) from free user text. */
+const INDIC_SCRIPTS = [
+  'Devanagari',
+  'Bengali',
+  'Gurmukhi',
+  'Gujarati',
+  'Oriya',
+  'Tamil',
+  'Telugu',
+  'Kannada',
+  'Malayalam',
+  'Sinhala'
+]
+const INDIC_MARK_PATTERN = String.raw`(?=[${INDIC_SCRIPTS.map((script) => String.raw`\p{Script=${script}}`).join('')}])\p{M}`
+const FTS_TOKEN_REGEX = new RegExp(String.raw`[\p{L}\p{N}_](?:[\p{L}\p{N}_]|${INDIC_MARK_PATTERN})*`, 'gu')
+
+/**
+ * Extract word/number tokens (Unicode letters, numbers, underscore) from free user text.
+ *
+ * Indic scripts spell most vowels with combining marks, so those stay in the token: without
+ * them 「रिपोर्ट」 breaks into single letters that match almost any Hindi text. Marks of other
+ * scripts still split, being optional (Arabic, Hebrew) or the only break in a space-less
+ * clause (Thai).
+ */
 export function extractFtsTokens(query: string): string[] {
-  return query.match(/[\p{L}\p{N}_]+/gu) ?? []
+  return query.match(FTS_TOKEN_REGEX) ?? []
 }
 
 /**

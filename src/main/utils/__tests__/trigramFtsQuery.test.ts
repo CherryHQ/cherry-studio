@@ -31,6 +31,16 @@ describe('extractMatchTerms', () => {
     expect(extractMatchTerms('データベース設計')).toEqual(['データ', 'ータベ', 'タベー', 'ベース', 'ース設', 'ス設計'])
   })
 
+  it('keeps Indic words whole across their vowel signs and viramas', () => {
+    expect(extractMatchTerms('छुट्टी नीति')).toEqual(['छुट्टी', 'नीति'])
+    expect(extractMatchTerms('விடுமுறை கொள்கை')).toEqual(['விடுமுறை', 'கொள்கை'])
+  })
+
+  it('leaves the splitting of space-less and optionally vocalized scripts unchanged', () => {
+    expect(extractMatchTerms('ประกันสุขภาพ')).toEqual(['ประก', 'ขภาพ'])
+    expect(extractShortTerms('مُدرِّس')).toEqual(['م', 'در', 'س'])
+  })
+
   it('omits sub-trigram terms from MATCH — extractShortTerms surfaces them instead', () => {
     // 'to' and '天气' cannot be indexed, but the indexable terms must still be searched.
     expect(extractMatchTerms('how to configure')).toEqual(['how', 'configure'])
