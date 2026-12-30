@@ -1,9 +1,10 @@
 import { Loader2 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
-import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 
 import type { VcsChangedFileDto, VcsRpcContract } from './contract'
 import { gitActionErrorMessage } from './gitActionErrorMessage'
@@ -192,7 +193,7 @@ export function GitChangesSection({
 
   const body = (
     <div className="space-y-2">
-      <p className="text-[11px] tabular-nums text-muted-foreground">
+      <p className="text-[11px] text-muted-foreground tabular-nums">
         {t('changes.summary', { count: files.length, additions: totals.additions, deletions: totals.deletions })}
       </p>
       <div className="space-y-0.5">
@@ -215,7 +216,7 @@ export function GitChangesSection({
                 <span className="text-muted-foreground">{dir}</span>
                 {name}
               </button>
-              <span className="shrink-0 tabular-nums text-muted-foreground">
+              <span className="shrink-0 text-muted-foreground tabular-nums">
                 +{file.additions} −{file.deletions}
               </span>
             </div>

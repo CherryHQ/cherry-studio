@@ -76,7 +76,7 @@ flowchart LR
 - **服务端缓存命名空间（`PluginCacheNamespace<T>`）**：按 `(factory, name)` 单例化的聚合根，结合 L1 `memoryCache` 与可选的 L2 按插件独立 `persist-cache.json`。维护 `namespaceGeneration`、活跃 `FlightToken`、普通 `inFlight` 与强制刷新 `inFlightForce` 映射。
 - **键级 UI 缓存条目**：单个逻辑 `(pluginId, key)` 条目。`useSharedCache` 将每个 `(pluginId, key)` 映射到现有宿主 `CacheService` 上的独立模板 key，并通过零副作用的 `useSharedCacheValue` 读取；`usePersistCache` 在 `cherry.plugin.ui_persist_meta.<hexPluginId>` 中维护按插件逻辑世代元信息，并将每个 `(pluginId, key)` 存入按世代轮转的独立 `localStorage` 条目（`cherry.plugin.ui_persist_cache.<hexPluginId>.e<logicEpoch>.<hexKey>`），通过 `window.api.cache` 按键同步。读取缺失键时仅在本地回退返回 `initialValue`，绝不修改或广播存储状态。
 - **传输契约事件 Token（`PluginEventToken<TPayload>`）**：由 `defineEvents`（或旧版 `defineEvent`）生成的不可伪造冻结 token，将 `(pluginId, event, visibility)` 绑定到幂等同步 Standard Schema（`StandardSchemaV1<TPayload, TPayload>`）以及可选的 `PluginEventMeta`（`eventId`、`occurredAt`、`source`、`version`）。
-- **宿主桥接插件查询（`usePluginQuery`）**：一等公民 SDK hook，对外契约位于 `@cherrystudio/plugin-sdk/ui`（让插件开发者只关心业务逻辑），底层实现位于宿主渲染进程（`CherryPluginUiHostProvider`），直接基于宿主已有的 **`swr`（`^2.3.6`，锁定 `2.3.8`）** 与 **按插件隔离的有界 `LRUCache` SWR `Cache` Provider**。SWR 负责共享 key 状态存储、`Cache` Provider 订阅分发、迟到**成功**响应的时间戳丢弃以及假值 `isLoading` 准确判断。由于 SWR 2.3.8 在拒绝 `catch` 分支不检查时间戳即提交 `finalState.error`，且其 focus/reconnect 重验证仅调用 `revalidators[key][0]`，因此由宿主封装层（`PluginQueryHostManager` / `useHostPluginQuery`）负责按 key 单调递增的 flight 序列号围栏（拦截迟到拒绝）、独立的多观察者 `poll`/`refreshOn`（`focus`/`visible`/`online`）调度及 fresh remount 轮询恢复、异步 fetcher 适配器内的同步抛错归一化、`(generation, cacheEpoch)` 屏障中止与缓存清空、`plugin.event → mutate(key)` 联动、`AbortSignal`/`force` 透传以及轮询 jitter + 有界指数退避。
+- **宿主桥接插件查询（`usePluginQuery`）**。[渲染进程 Hook](../../../../src/renderer/hooks/plugins/pluginScope.ts) 使用[查询类型](../../../../src/renderer/types/pluginQuery.ts)。`CherryPluginUiHostProvider` 复用宿主的 **`swr`（`^2.3.6`，锁定 `2.3.8`）** 与 **按插件隔离的有界 `LRUCache` SWR `Cache` Provider**。SWR 负责共享 key 状态存储、`Cache` Provider 订阅分发、迟到**成功**响应的时间戳丢弃以及假值 `isLoading` 准确判断。由于 SWR 2.3.8 在拒绝 `catch` 分支不检查时间戳即提交 `finalState.error`，且其 focus/reconnect 重验证仅调用 `revalidators[key][0]`，因此由宿主封装层（`PluginQueryHostManager` / `useHostPluginQuery`）负责按 key 单调递增的 flight 序列号围栏（拦截迟到拒绝）、独立的多观察者 `poll`/`refreshOn`（`focus`/`visible`/`online`）调度及 fresh remount 轮询恢复、异步 fetcher 适配器内的同步抛错归一化、`(generation, cacheEpoch)` 屏障中止与缓存清空、`plugin.event → mutate(key)` 联动、`AbortSignal`/`force` 透传以及轮询 jitter + 有界指数退避。
 
 ### 因果一致性流向（Cache-First, Event-Second）
 
@@ -136,7 +136,7 @@ flowchart LR
 
 ## Alternatives considered
 
-- **在 `packages/plugin-sdk/src/ui/query.ts` 中从零手写自定义 `QueryCoordinator` 状态机（`#30189` 原型）**：不采用。相当于重造了一遍 SWR，在宿主已有 `useDataApi`（`swr`）旁引入第二套平行维护的前端查询缓存库，且已直接暴露 5 个 blocking 并发/生命周期缺陷（在途事件丢失、后渲染覆盖共享选项、fresh remount 停轮询、同步抛错锁死、无界内存驻留）。
+- **在 SDK 中从零手写自定义 `QueryCoordinator` 状态机（`#30189` 原型）**：不采用。相当于重造了一遍 SWR，在宿主已有 `useDataApi`（`swr`）旁引入第二套平行维护的前端查询缓存库，且已直接暴露 5 个 blocking 并发/生命周期缺陷（在途事件丢失、后渲染覆盖共享选项、fresh remount 停轮询、同步抛错锁死、无界内存驻留）。
 - **SDK 不提供 `usePluginQuery`，要求每个插件自行编写 `swr` + `cacheEpoch` + `usePluginEvent → mutate` 样板**：不采用。会把平台级缓存一致性与生命周期复杂度转嫁给插件开发者，在各插件间制造重复样板，且宿主无法保证 Clear Cache / 禁用时必清全部插件查询缓存。通过宿主桥接提供干净的 `usePluginQuery` API，才能让开发者只关心业务逻辑、由平台统一扛住稳定性与底层引擎演进。
 - **基于可写 `useSharedCache` 整桶同步 `Record<string, unknown>`（`#30181` 原型）**：不采用。已证实会导致跨窗口并发丢键、挂载时 `{}` 默认写覆盖别窗数据，以及单键不可克隆值毒化全部无关 key。复用 `CacheService` 键级模板 key + 只读 `useSharedCacheValue` 无需新建状态库即可彻底解决三类问题。
 - **在 `memoryCache` 内存放带内 `__plugin_cache_epoch__` 哨兵（`#30183` 原型）**：不采用。普通 FIFO/LRU 容量淘汰会驱逐哨兵并误触发全局清理，且与 `githubAdapter` 双轨 epoch 叠加会造成跨账号缓存泄漏。
@@ -169,7 +169,7 @@ flowchart LR
 - 在 `PluginRegistryService.events.emit` 执行单次发送校验（显式 `scope` 缺省时正确回退 `options.scope`），对 schema 输出执行 O(N) structured-clone 校验（覆盖 `Map`/`Set`/DAG 并兜底异步 schema 拒绝），在 Renderer 接收端做一次校验并将订阅方调用置于校验 `try/catch` 之外。
 
 ### 5. 宿主桥接的 Renderer 插件查询（基于宿主 `swr` 的 `usePluginQuery`）
-- 在 `@cherrystudio/plugin-sdk/ui` 通过 `PluginUiHostBridge` 暴露 `usePluginQuery<T>(options)`（保持 `@cherrystudio/plugin-sdk` 不新增额外第三方运行期依赖，同时让插件与底层查询引擎升级解耦）。
+- 将 `usePluginQuery<T>(options)` 和 `PluginUiHostBridge` 留在渲染进程内部，SDK 无需依赖宿主查询引擎。
 - 在 `src/renderer/` 基于宿主已有的 **`swr`（`^2.3.6`，锁定 `2.3.8`）** + 按插件隔离的 **`LRUCache` SWR `Cache` Provider** 实现桥接：
   - 由 SWR 负责共享 key 状态存储、`Cache` Provider 订阅分发、`mutate(key)` 期间迟到成功响应的时间戳丢弃，以及假值 `isLoading` 判断。
   - 由于 SWR 2.3.8 不在其 `catch` 分支围栏迟到拒绝，且原生 focus/reconnect 重验证仅路由到 `revalidators[key][0]`，宿主桥接层显式关闭 SWR 原生 focus/reconnect/interval 钩子并由自身负责：按 key 单调递增的 flight 序列号围栏（抑制被替代请求的迟到拒绝）；独立的多观察者 `poll`/`refreshOn`（`focus`/`visible`/`online`）调度、fresh remount 轮询恢复、jitter、有界指数错误退避与终态停轮询；异步 fetcher 适配器内的同步抛错归一化；`(generation, cacheEpoch)` 屏障中止 + 按插件 SWR 缓存清空；`events` 订阅 → 合并后的 `mutate(key)`（含部分订阅失败回滚）；以及按 key 的 `AbortController` + `{ signal, force }` 透传（支持手动 `refresh({ force })` 与卸载取消）。

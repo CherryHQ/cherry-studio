@@ -1,5 +1,4 @@
-import type { PluginEventToken } from '../shared'
-import { useRequiredPluginScope } from './scope'
+import type { PluginEventToken } from '@cherrystudio/plugin-sdk'
 
 export type PluginQueryRefreshTrigger = 'focus' | 'visible' | 'online'
 
@@ -48,12 +47,4 @@ export interface PluginQueryOptions<T> {
 
 export interface PluginQueryResult<T> extends PluginQuerySnapshot<T> {
   readonly refresh: (options?: { readonly force?: boolean }) => Promise<T | undefined>
-}
-
-/**
- * Host-managed query hook backed by the host renderer's SWR runtime and per-plugin
- * bounded cache provider, automatically fenced by `(generation, cacheEpoch)` barriers.
- */
-export function usePluginQuery<T>(options: PluginQueryOptions<T>): PluginQueryResult<T> {
-  return useRequiredPluginScope().useQuery(options)
 }

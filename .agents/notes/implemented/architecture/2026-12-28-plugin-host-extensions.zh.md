@@ -88,7 +88,7 @@ flowchart TD
 
 ### 复用现有插槽契约
 
-内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
+内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
 
 服务端一次注册一组贡献，窗口把宿主组件接到已有插槽令牌。只有数据跨 IPC 传递。以下示例节选默认使用包内图标。
 

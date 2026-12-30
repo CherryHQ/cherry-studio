@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 
-import type { BoundPluginScope } from '@cherrystudio/plugin-sdk/host'
-import type {
-  PluginEventToken,
-  PluginQueryEventSubscription,
-  PluginQueryOptions,
-  PluginQueryResult
-} from '@cherrystudio/plugin-sdk/ui'
+import type { PluginEventToken } from '@cherrystudio/plugin-sdk'
+import type { BoundPluginScope } from '@renderer/hooks/plugins/pluginScope'
 import type { PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import type { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import type { PluginQueryEventSubscription, PluginQueryOptions, PluginQueryResult } from '@renderer/types/pluginQuery'
 
 function normalizeEventSubscription(sub: PluginQueryEventSubscription): {
   readonly token: PluginEventToken<any>

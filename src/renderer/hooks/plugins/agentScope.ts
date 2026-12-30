@@ -1,9 +1,8 @@
-import { type ComponentType, createContext, createElement, type ReactNode, useMemo } from 'react'
+import { type ComponentType, createContext, createElement, type ReactNode, Suspense, use, useMemo } from 'react'
 
+import type { AgentPageContext, AgentSessionSummary } from '@cherrystudio/plugin-sdk/api'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
-
-import type { AgentPageContext, AgentSessionSummary } from '../../api'
 
 export interface AgentSessionActions {
   openRightPanel(panelId: string): void
@@ -22,7 +21,7 @@ const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
   openFileInEditor: () => {}
 }
 
-export const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({
+const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({
   scope: null,
   actions: DEFAULT_AGENT_ACTIONS
 })
@@ -68,5 +67,31 @@ export interface AgentSurface {
   readonly Conversation: ComponentType<AgentConversationProps>
 }
 
-export const AgentSurfaceContext = createContext<AgentSurface | null>(null)
+const AgentSurfaceContext = createContext<AgentSurface | null>(null)
 export const AgentSurfaceProvider = AgentSurfaceContext.Provider
+
+export function useAgentSessionScope(): AgentSessionScope | null {
+  return use(AgentSessionPluginContext).scope
+}
+
+export function useAgentSessionActions(): AgentSessionActions {
+  return use(AgentSessionPluginContext).actions
+}
+
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
+}

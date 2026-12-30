@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentDiffHeaderActionProps } from '@renderer/utils/agentPluginSlots'
 
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload, type GitRefItem } from '../contract'
 import { VcsDiffHeaderActions } from '../VcsDiffHeaderActions'
@@ -26,7 +26,7 @@ function emitPluginEvent(event: string, payload: unknown, scope?: Readonly<Recor
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
+vi.mock('@renderer/hooks/plugins/pluginScope', async () => {
   const react = await import('react')
   return {
     useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),

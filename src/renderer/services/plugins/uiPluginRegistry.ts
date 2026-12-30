@@ -3,6 +3,10 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { type Disposable, toDisposable, assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
+import { pluginCommandHost } from '@renderer/services/command'
+import type { ExtensionPoint } from '@renderer/types/plugin'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
@@ -10,12 +14,8 @@ import {
   type PluginI18nLoader,
   type PluginIconDescriptor,
   type UiPluginModule,
-  type ExtensionPoint,
   isDefinedUiPlugin
-} from '@cherrystudio/plugin-sdk/ui'
-import { loggerService } from '@logger'
-import { ipcApi } from '@renderer/ipc'
-import { pluginCommandHost } from '@renderer/services/command'
+} from '@renderer/utils/pluginUi'
 
 import { activateUiPlugin, type UiModule } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'

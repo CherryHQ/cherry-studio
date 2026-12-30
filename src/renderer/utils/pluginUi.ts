@@ -1,87 +1,11 @@
-import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
-import {
-  type ComponentType,
-  createElement,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useSyncExternalStore
-} from 'react'
+import type { ComponentType } from 'react'
 
+import type { Disposable, ExecutionProfile, SettingsFieldSchema } from '@cherrystudio/plugin-sdk'
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/domain/plugin-slots'
-import type {
-  DiffAnnotationSide,
-  DiffFileHunk,
-  DiffLineAnnotation,
-  DiffLineRange,
-  DiffViewSource
-} from '@cherrystudio/protocol/ui/diff'
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
-
-import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
-import type { Disposable, ExecutionProfile, PluginEventMeta, PluginEventToken, SettingsFieldSchema } from '../shared'
-import {
-  type PluginQueryEventRule,
-  type PluginQueryEventSubscription,
-  type PluginQueryFetcherContext,
-  type PluginQueryOptions,
-  type PluginQueryPollContext,
-  type PluginQueryPollInterval,
-  type PluginQueryRefreshTrigger,
-  type PluginQueryResult,
-  type PluginQuerySnapshot,
-  usePluginQuery
-} from './query'
-import {
-  createPluginRpcClient,
-  getPluginContextKey,
-  type PluginDiffViewProps,
-  useOptionalBoundPluginScope,
-  useRequiredDiffViewComponent,
-  useRequiredPluginScope
-} from './scope'
-
-export { getPluginContextKey, usePluginQuery }
-export type {
-  PluginQueryEventRule,
-  PluginQueryEventSubscription,
-  PluginQueryFetcherContext,
-  PluginQueryOptions,
-  PluginQueryPollContext,
-  PluginQueryPollInterval,
-  PluginQueryRefreshTrigger,
-  PluginQueryResult,
-  PluginQuerySnapshot
-}
-export type {
-  AnyContractRouter,
-  ContractRouterClient,
-  DiffAnnotationSide,
-  DiffFileHunk,
-  DiffLineAnnotation,
-  DiffLineRange,
-  DiffViewSource,
-  PluginDiffViewProps,
-  PluginEventToken,
-  PluginNotificationInput,
-  SettingsFieldSchema,
-  WindowApi
-}
-
-export type { SlotContributionBase }
-
-export interface ExtensionPolicy {
-  readonly cardinality?: 'one' | 'many'
-  readonly maxPerPlugin?: number
-}
-
-export interface ExtensionPoint<T> {
-  readonly id: string
-  readonly policy: ExtensionPolicy
-  readonly __contribution?: T
-}
+import type { ExtensionPoint, ExtensionPolicy } from '@renderer/types/plugin'
 
 export function defineExtensionPoint<T>(id: string, policy: ExtensionPolicy = {}): ExtensionPoint<T> {
   if (
@@ -93,8 +17,6 @@ export function defineExtensionPoint<T>(id: string, policy: ExtensionPolicy = {}
   return Object.freeze({ id, policy: Object.freeze({ ...policy }) })
 }
 
-export type { CommandTarget, MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema }
-
 export type SlotToken<T extends SlotContributionBase = SlotContributionBase> = ExtensionPoint<T>
 export const defineSlot = defineExtensionPoint
 
@@ -103,10 +25,6 @@ export type ViewRenderer<TProps> =
   | { readonly mode: 'component'; readonly component: ComponentType<TProps> }
   | { readonly mode: 'declarative'; readonly entry: string }
   | { readonly mode: 'webview'; readonly entry: string; readonly whenHidden?: 'close' | 'keep' }
-
-export function defineMenu<T extends MenuId>(id: T): T {
-  return id
-}
 
 export interface UiPluginKeybinding {
   readonly command: string
@@ -298,98 +216,4 @@ export function defineUiPlugin(
 
 export function isDefinedUiPlugin(mod: UiPluginModule): boolean {
   return builtinModules.has(mod)
-}
-
-const noopSubscribe = () => () => {}
-
-export function usePluginApi(): PluginApi | null {
-  const scope = useOptionalBoundPluginScope()
-  const subscribe = useCallback(
-    (listener: () => void) => (scope ? scope.subscribeApi(listener) : noopSubscribe()),
-    [scope]
-  )
-  const getSnapshot = useCallback(() => scope?.getApi() ?? null, [scope])
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-}
-
-export function useAgent() {
-  return usePluginApi()?.agent ?? null
-}
-
-export function useWorkspace() {
-  return usePluginApi()?.workspace ?? null
-}
-
-export function useWindow(): WindowApi | null {
-  return usePluginApi()?.window ?? null
-}
-
-export function usePluginRpcClient<TContract extends AnyContractRouter>(): ContractRouterClient<TContract> {
-  const scope = useRequiredPluginScope()
-  return useMemo(
-    () =>
-      createPluginRpcClient<TContract>(scope.pluginId, (_id, path, input, signal) =>
-        scope.invokeRpc(path, input, signal)
-      ),
-    [scope]
-  )
-}
-
-export interface PluginEventSubscriber {
-  <TPayload>(
-    event: PluginEventToken<TPayload>,
-    handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
-  ): () => void
-  <TPayload = unknown>(
-    event: string,
-    handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
-  ): () => void
-}
-
-export function usePluginEventSubscriber(): PluginEventSubscriber {
-  return useRequiredPluginScope().subscribeEvent
-}
-
-export function usePluginEvent<TPayload>(
-  event: PluginEventToken<TPayload>,
-  handler: (payload: NoInfer<TPayload>, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
-): void
-export function usePluginEvent<TPayload = unknown>(
-  event: string,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
-): void
-export function usePluginEvent<TPayload = unknown>(
-  event: string | PluginEventToken<TPayload>,
-  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>, meta?: PluginEventMeta) => void
-): void {
-  const scope = useRequiredPluginScope()
-  useEffect(() => {
-    if (typeof event === 'string') return scope.subscribeEvent<TPayload>(event, handler)
-    return scope.subscribeEvent<TPayload>(event, handler)
-  }, [scope, event, handler])
-}
-
-export function usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
-  return useRequiredPluginScope().usePersistCache(key, initialValue)
-}
-
-/** Cross-window, plugin-scoped in-memory cache with per-key sync and read-only default mounts. */
-export function useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void] {
-  return useRequiredPluginScope().useSharedCache(key, initialValue)
-}
-
-export function usePluginContextKey(key: string, value: boolean | number | string | undefined): void {
-  useRequiredPluginScope().useContextKey(key, value)
-}
-
-export function usePluginTranslation(): {
-  readonly t: (key: string, vars?: Record<string, unknown>) => string
-} {
-  return useRequiredPluginScope().useTranslation()
-}
-
-export function PluginDiffView<TAnnotation = unknown>(props: PluginDiffViewProps<TAnnotation>): ReactNode {
-  const DiffView = useRequiredDiffViewComponent()
-  if (!DiffView) return null
-  return createElement(DiffView, props as PluginDiffViewProps<unknown>)
 }

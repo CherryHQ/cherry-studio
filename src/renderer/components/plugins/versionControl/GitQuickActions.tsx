@@ -1,8 +1,7 @@
 import { ArrowDown, ArrowUp, GitBranch, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import {
   Button,
   Dialog,
@@ -15,6 +14,7 @@ import {
   Textarea,
   Tooltip
 } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 
 import type { VcsRpcContract, VcsStatusDto } from './contract'
 import { gitActionErrorMessage } from './gitActionErrorMessage'

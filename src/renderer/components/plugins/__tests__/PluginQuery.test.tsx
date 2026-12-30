@@ -3,9 +3,8 @@ import useSWR, { mutate as globalSwrMutate } from 'swr'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineEvent } from '@cherrystudio/plugin-sdk'
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { usePluginEvent, usePluginQuery } from '@cherrystudio/plugin-sdk/ui'
 import { installCacheApiMock } from '@renderer/data/hooks/__tests__/testUtils'
+import { PluginScopeProvider, usePluginEvent, usePluginQuery } from '@renderer/hooks/plugins/pluginScope'
 import { PartitionedPluginSwrCache, PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import { clearPluginUiCaches, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 

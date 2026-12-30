@@ -223,9 +223,9 @@ repository configuration coverage.
 ## Plugin client ownership and host boundaries
 
 `plugin-contract/client-owner` reserves client factories and Host API domain contract declarations (`AgentHostContract`, `WorkspaceHostContract`, `HostApiContract`) for `packages/plugin-sdk/src/api`.
-Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host-assembly symbols re-exported from `plugin-sdk/src/ui`, and host-assembly symbols imported by plugins.
+Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host providers re-exported from any SDK module, and host-assembly symbols imported by plugins.
 
-`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing `@cherrystudio/plugin-sdk/host`, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
+`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing renderer modules or retired SDK UI entries, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
 
 `plugin-contract/host-boundary` enforces host runtime and transport boundaries:
 - Keeps `PluginRegistryService.ts`, `serverPluginApi.ts`, `src/main/services/plugins/host/runtime.ts`, `src/main/services/plugins/host/ipcTransport.ts`, `src/main/ipc/handlers/plugin.ts`, `rendererPluginApi.ts`, and `hostApiTransport.ts` free of concrete host business-domain imports (only `src/main/services/plugins/host/hostApi.ts` statically composes domain routers).

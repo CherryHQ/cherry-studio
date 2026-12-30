@@ -27,6 +27,7 @@ import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
 import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
+import { readGitSurface } from './worktreeBadge'
 import { createWorktreeProvisioner, resolveWorktreeDefaultBase } from './worktreeProvisioner'
 
 export default defineServerPlugin({
@@ -59,7 +60,7 @@ export default defineServerPlugin({
     ctx.registerSurfaces({
       declaration: surfaces,
       identity: async () => ctx.pluginId,
-      read: async () => ({ actions: [] })
+      read: async (scope) => readGitSurface(scope)
     })
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,

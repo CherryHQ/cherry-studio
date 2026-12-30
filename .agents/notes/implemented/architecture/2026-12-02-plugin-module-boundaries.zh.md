@@ -57,12 +57,12 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 |---|---|---|
 | 平台基础能力 | 插件平台管理注册、权限、通信和资源释放 | SDK 的注册原语、RPC、事件、存储与缓存 |
 | 宿主业务 API | 按业务域组织，运行环境决定可用操作 | `api/agent`、`api/workspace` 和 `api/files` 分别管理会话、工作区和文件选择 |
-| 宿主 UI | 宿主控制组件渲染与交互 | 页面挂载 `AgentChatSlot`、`AgentConversation` 或 `PluginDiffView` |
+| 宿主 UI | 宿主控制渲染与交互 | 渲染进程在已授权页面旁挂载 `AgentConversation`，并渲染插槽文档 |
 | 宿主扩展点 | 宿主声明何时、在何处调用插件 | 插件注册 Slot、Hook、环境供应器或 Diff 数据源 |
 | 插件领域 API | 提供能力的插件维护兼容性 | 其他插件通过 `@cherrystudio/plugin-vcs/contract` 等公开入口依赖它 |
 | 插件私有实现 | 插件自行演进 | Git CLI、GitHub 登录、PR 列表和评审策略留在各自包内 |
 
-例如，GitHub 页面调用 Agent 创建会话时，宿主处理请求。宿主准备工作区时，会反过来调用 Git 注册的环境供应器。页面还可以挂载宿主会话组件。三条路径分别需要业务 API、扩展点和组件。把它们都塞进一个页面上下文，会迫使自绘页面先挂载聊天界面。
+例如，GitHub 页面通过插件服务端请求创建会话。宿主准备工作区时调用 Git 注册的环境供应器。确认后，宿主可以在页面旁展示会话。页面只收到操作结果，无法取得 Agent 客户端或桌面 React Provider。
 
 用以下四种变更检查边界。每次扩展都应通过[客户端契约和消费方验证](2026-12-17-agent-plugin-client.md)。
 
@@ -85,12 +85,13 @@ packages/plugin-sdk/src/
   shared/
   api/{agent,workspace,files}/
   server/agent/
-  ui/{index.ts,agent/}
-plugins/vcs/src/{contract,server,ui}/
-plugins/github/src/{server,ui}/
+  page/{index.ts,react.ts}
+plugins/vcs/src/{assets,contract,server}/
+plugins/github/src/{assets,server,ui,worker}/
+src/renderer/hooks/plugins/{agentScope,pluginScope}.ts
 ```
 
-宿主和 SDK 通过类型导入共享 `protocol` 中的值结构。会话导航和删除请求归 Agent，目录选择归 Files。两端共用 `plugin-sdk/src/api` 中的客户端。宿主适配器将协议值转换为本地调用或 IPC 请求。React 组件、绑定和可视扩展点放在 `ui/`。客户端契约不能导入组件、宿主私有服务或 Electron IPC。
+宿主和 SDK 从 `protocol` 导入值类型。会话导航和删除请求归 Agent，目录选择归 Files。宿主把领域客户端映射到本地调用或 IPC。只有渲染进程持有桌面上下文。隔离页面可以打包公共 UI 组件和自己的样式，SDK 传输绑定当前页面模型。
 
 新增同类插件只需注册实现，新增消费页面只需组合现有能力。只有宿主提供了可独立复用的新行为，才扩充 SDK。详见[客户端和边界验收](2026-12-17-agent-plugin-client.md)与 [Git 和 GitHub 协作](../feature/2026-12-03-git-github-plugins.md)。
 
@@ -134,14 +135,14 @@ plugins/github/src/{server,ui}/
 模块边界通过三层机械防线强制执行，而不靠口头约定：
 
 1. **编译期与类型系统隔离**：
-   - `packages/plugin-sdk` 与 `plugins/*` 均使用独立 `tsconfig`，绝不继承宿主路径别名（`@main/*`、`@renderer/*`、`@data/*`、`@application`、`@logger`、`@shared/*`），并按运行环境严格切分编译库（`src/shared/` 仅 ES2022；`src/server/` 仅 ES2022 + Node，无 DOM/JSX；`src/ui/` 仅 ES2022 + DOM + JSX，无 Node）。
+   - `packages/plugin-sdk` 与 `plugins/*` 的 TypeScript 项目都不继承宿主路径别名。服务端可以使用 Node 和 GenUI JSX，无法使用 DOM。Worker 可以使用 Web Worker 全局对象，无法使用 Node 和 `window`。SDK 的 `src/ui/` 供宿主渲染进程使用。
    - 通过封闭的 `package.json` `exports` 封锁包内部路径（仅公开 `.`、`./contract`、`./shared`、`./server*`、`./ui*`、`./view` 等声明子路径）。
    - 用类型设计让非法状态不可表达：判别联合（强迫穷举处理 detached HEAD、跳过快照与鉴权错误态，且 UI DTO 类型物理不含原始令牌）、克制的领域类型区分（不对宿主仍为 `string` 的 ID 另造第三套 `Brand` 工具，待后续统一现有 `MiniAppId`/`RuntimeId`，仅对易混淆的领域值如 `TreeOid` 与 `CommitSha` 做区分）、最小权限上下文拆分（`ServerPluginContext`、启动注册期 `UiPluginContext` 与渲染期 React Hooks 彼此隔离）、oRPC 契约优先路由（`@orpc/contract`，Renderer 侧仅 `import type` 零 Zod 入包），以及三条扩展轴统一使用按领域分治的强类型 Token（`define*Hook` / `HookToken`、`defineSlot` / `SlotToken`、`defineProvider` / `ProviderToken` 配合 `ctx.getProviders(token)`），并由宿主托管的 `DisposableStore` 自动释放。
 2. **Oxlint 强制约束（[oxlint.config.mts](../../../../oxlint.config.mts) `overrides`，CI `--deny-warnings`）**：
    - `plugins/**/*.{ts,tsx}`：禁止所有宿主路径别名、`electron`、`better-sqlite3`、`drizzle-orm/**`、相对路径越界到 `src/{main,renderer,shared,preload}/**` 以及 `window.api`/`window.electron`。
    - `plugins/*/**/*.{ts,tsx}`：禁止跨插件实现导入（`@cherrystudio/plugin-*` 根路径及 `./server`/`./ui`/`./shared`，以及相对路径越界 `plugins/`），**仅放行**纯契约子路径 `@cherrystudio/plugin-*/contract`（仅类型与 Token，零运行期副作用），让插件通过宿主 `ctx.getProviders(token)` 弱耦合协作。
-   - `plugins/*` 与 `packages/plugin-sdk` 内部按运行环境约束：`contract/` 与 `shared/` 禁 Node/React/UI；`server/` 禁 React/UI/diffs 并禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组）；`ui/` 禁 Node/`server/`/`@cherrystudio/sandbox` 并纳入 Cherry 渲染层 UI lint 规则。
-   - `src/main/**` 和 `src/renderer/**` 禁止导入插件实现或 SDK 内部模块。只有 `src/renderer/components/plugins/versionControl/contract.ts` 可以从 `@cherrystudio/plugin-vcs/controls` 具名导入控件契约，其中包含事件名、表单辅助函数和类型。
+   - `plugins/*` 与 `packages/plugin-sdk` 内部按运行环境约束：`contract/` 与 `shared/` 禁 Node/React/UI；`server/` 禁 React/UI/diffs 并禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组）；`worker/` 禁止导入 Node、桌面 UI、Server 运行时和沙盒模块。
+   - `src/main/**` 和 `src/renderer/**` 禁止导入插件实现或 SDK 内部模块。版本控制使用 `@cherrystudio/protocol/domain/version-control` 中的共享类型和 SDK 的 RPC 与事件契约。Git 在插件服务端校验输入。
 3. **边界依赖与 Second-Plugin 防泄漏单测**：复用 [Pi Durable 边界测试](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts) 模式，断言封闭的 `exports`、与 `pnpm-lock.yaml` 对齐的运行期依赖白名单、擦除类型后零非法运行期依赖，以及核心 SDK 与宿主管道中零具体插件或业务领域术语泄漏。
 
 ### 3. UI 组合与 slot
@@ -169,9 +170,9 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 加固 `@cherrystudio/ui` 的组件契约是开放宿主代渲染协议与纯数据主题插件的前提。当前 `src/renderer/` 中存在大量通过 `className` 覆写弹窗宽度/滚动布局、浮层 `z-index`/最大高度和按钮尺寸的做法，且绕开了库中已有的复合组件（`menu-list`、`tree-view`、`entity-selector`、`form`、`confirm-dialog`、`data-table`、`page-side-panel`）。在开放宿主代渲染协议或主题包之前，`@cherrystudio/ui` 必须收回并固化语义化弹窗尺寸与可滚布局、统一的浮层层级令牌与视口上限、语义化按钮/菜单变体，以及带交互契约测试（键盘导航、焦点回退、截断、暗色模式）的复合组件；同时收紧 renderer 的 `className` 边界，仅允许外部布局定位（通过 `uiContract`/lint 拦截 `z-*`、`rounded-*` 与硬编码高度覆写）。
 
-冻结首批公开 slot ID 前，按三个切口渐进演进 renderer：第一步保持 Command/Menu/QuickPanel 留在各自原目录，在 `@cherrystudio/plugin-sdk/ui` 暴露四件套客户端插件契约（并在宿主自持的 `@cherrystudio/plugin-sdk/ui/agent` 暴露 Agent 槽位 Token）且同步加固所需的 `@cherrystudio/ui` 复合组件；第二步以 `plugins/*` 内置领域插件（`plugins/vcs`、`plugins/github`）和 Unit A 工具/代码块预览做试点，跑通 `(kind, version, schema)` 选择与宿主回退；第三步将三处模型选择器、`ModelSpeedControl` 与 Composer 收敛到共享无 React 客户端模型，并将核心垂直域提升至 `src/renderer/features/<domain>/`。
+Command、Menu、QuickPanel、[插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts)和共享组件归宿主渲染进程所有。Git 与 GitHub 在各自的 Server 中注册扩展。Unit A 工具和代码块预览按 `(kind, version, schema)` 选择，宿主提供回退。三处模型选择器、`ModelSpeedControl` 与 Composer 可复用 `src/renderer/features/<domain>/` 内无 React 依赖的客户端模型。
 
-物理隔离的 UI 插件（`plugins/*` 禁止导入 `@renderer/*`）不能只靠裸 `SlotRegistry` 工作。因此 `@cherrystudio/plugin-sdk/ui` 将**启动注册期**（`defineUiPlugin({ id, setup(ctx) })`）与**组件渲染期 React Hooks** 明确分层，提供四项刚需能力：
+插件包不能导入 `@renderer/*`。[宿主适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)将**注册阶段**（`defineUiPlugin({ id, setup(ctx) })`）和**渲染阶段的 React Hooks** 分开。以下能力只供渲染进程内部使用。
 
 1. **多形态 Slot 加 `ErrorBoundary` 隔离**：支持 `rightPanel`（携带 `readiness`、`instanceKey`、`widthPreset`、`canMaximize` 桥接入 `RightPanel.tsx`）、有序 `list`（`agent.session.header`、`agent.session.sidebarBadge`）、`keyed`（带版本的工具/时间线预览）与 `settingsPage`，区分 `root`/`session` 作用域并一律由宿主包裹 `ErrorBoundary`。
 2. **双层设置页 Slot（`Settings > Plugins`）**：复用 `SettingsPage.tsx` 的二级子菜单模式（路由 `/settings/plugins/$pluginId`，接入 `settingsSearch` 搜索索引），同时支持声明式 `settingsSchema` 自动表单（适合简单与第三方插件）和自定义 `settingsPage` Slot（适合 GitHub Device Flow 登录卡片或 Git 路径探测等交互页，且页内可嵌入宿主渲染的 schema 表单块）。
@@ -247,7 +248,7 @@ manifest 声明的网络访问把目标来源与传输模式分开：
 - **默认 `brokered` 模式**：沙盒在 macOS、Windows 和 Linux 上统一运行于 `network: { mode: 'deny' }`，出站 HTTP 与流式请求走宿主 RPC（`host.network.fetch` / `host.network.stream`，可选绑定至 guest `globalThis.fetch`）。主进程统一执行 manifest/连接白名单、Cherry 的 `ProxyService`、SSRF 私网过滤（保留 `198.18.0.0/15` 以兼容 fake-IP 代理）、禁设头过滤、`credentials: 'omit'`、禁止重定向和宿主侧 `Connection` 凭据注入，让第三方代码不接触原始 API Key。
 - **可选 `proxy` 模式**：面向无法替换 `fetch` 的原生/Python SDK，在 Bucket 2..k 中使用 `packages/sandbox` 的实例级回环代理白名单。该模式无法隐藏原始凭据，在不支持 proxy 模式的平台上显式失败。
 
-SDK 隐藏 Electron 传输，不隐藏能力差异。双端插件分别导出 `./contract`（可选，供跨插件消费的纯 SPI 类型与 `ProviderToken`）、`./shared`（纯类型与 `@orpc/contract` 路由契约）、`./server`（`defineServerPlugin({ id, setup(ctx) })`，跑在 Main 或沙盒）与 `./ui`（`defineUiPlugin({ id, setup(ctx) })`，跑在 Renderer），各端零跨环境导入。跨进程通信完全复用 Cherry 现有的 `IpcApi`（不新增原生 Electron IPC 通道、不改动 `src/preload/ipc.ts`，也不按业务域膨胀宿主 IPC 路由表），统一经通用插件 RPC 漏斗（`plugin.rpc.call`、`plugin.rpc.cancel`、`plugin.event`）承载 oRPC `IpcApiLink` / `RPCHandler`，由 `PluginRegistryService` / `PluginHostService` 路由到插件注册的 oRPC 契约处理器（Renderer 侧仅用 `import type` Proxy 客户端，零 Zod 运行时打进 Renderer 包）；面向宿主能力的调用则走独立且与领域无关的 Host API 受控通道（`plugin.host.call`、`plugin.host.cancel`、`plugin.host.progress`），与本地服务端插件共享同一套主进程领域路由与 oRPC 校验。公共调用全异步、传递校验后的值或限定句柄，在本地与沙盒宿主间共享取消、结构化错误和流语义（`eventIterator` / `AsyncIterable`），绝不暴露原始 `ipcRenderer` 或无限制 `IpcApi`。插件间严禁直接导入对方实现，跨插件协作一律经由宿主托管的 `ProviderToken` 查询（`ctx.getProviders(token)`）完成，可选插件停用时平滑降级。
+SDK 分别处理传输与能力授权。插件可共享可选的 `./contract` 类型、`ProviderToken` 和 `@orpc/contract` 路由。Server 在 `setup(ctx)` 中注册扩展，桌面端负责插槽渲染，交互视图运行在隔离的 Worker 中。跨进程通信完全复用 Cherry 现有的 `IpcApi`（不新增原生 Electron IPC 通道、不改动 `src/preload/ipc.ts`，也不按业务域膨胀宿主 IPC 路由表），统一经通用插件 RPC 漏斗（`plugin.rpc.call`、`plugin.rpc.cancel`、`plugin.event`）承载 oRPC `IpcApiLink` / `RPCHandler`，由 `PluginRegistryService` / `PluginHostService` 路由到插件注册的 oRPC 契约处理器（Renderer 侧仅用 `import type` Proxy 客户端，零 Zod 运行时打进 Renderer 包）；面向宿主能力的调用则走独立且与领域无关的 Host API 受控通道（`plugin.host.call`、`plugin.host.cancel`、`plugin.host.progress`），与本地服务端插件共享同一套主进程领域路由与 oRPC 校验。公共调用全异步、传递校验后的值或限定句柄，在本地与沙盒宿主间共享取消、结构化错误和流语义（`eventIterator` / `AsyncIterable`），绝不暴露原始 `ipcRenderer` 或无限制 `IpcApi`。插件间严禁直接导入对方实现，跨插件协作一律经由宿主托管的 `ProviderToken` 查询（`ctx.getProviders(token)`）完成，可选插件停用时平滑降级。
 
 激活保持惰性：静态 manifest `contributes` 在不启动进程或 Worker 的前提下渲染 UI 入口，仅当命中对应 `activationEvent` 时才启动插件 `Worker`（或 Bucket 2..k 独立沙盒，借鉴 VS Code）。激活仅在必要初始化成功后发布贡献；失败时回滚已获取资源。更新与配置变更通过有界排空窗口让在途流收尾（`retireWait`，借鉴 Magpie），同时把新请求路由到新代次；安全撤权优先于排空，立即终止旧 `Worker` 或沙盒。反复崩溃触发按插件维度的熔断并展示故障状态，不陷入无限重启循环。后台工作必须显式声明，不能成为关闭最后一个窗口的意外结果。
 
@@ -340,7 +341,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 | `@cherrystudio/plugin-sdk/server/agent/acp` | 同 `/server` | 官方 ACP 协议适配辅助层 |
 | `@cherrystudio/plugin-sdk/server/usage` | 同 `/server` | 账号配额与计费窗口 `UsageSourceDefinition` |
 | `@cherrystudio/plugin-sdk/view` | 隔离 `<webview>` | 向后兼容 `window.cherry`，新增 `slot` 上下文与 `plugin.rpc` |
-| `@cherrystudio/plugin-sdk/ui` | 仅仓库内部 Bucket 0 UI 插件（`plugins/*`，不对外发布） | `defineUiPlugin`、`UiPluginContext`、多形态 `SlotRegistry`、`SettingsContribution`、`PluginUiHostProvider`、宿主 UI/oRPC/ContextKey hooks 与 `@cherrystudio/ui` 绑定 |
+| `src/renderer/utils/pluginUi.ts` | 宿主渲染进程 | 插槽与设置。`agentPluginSlots.ts` 管理 Agent 令牌，`hooks/plugins/` 管理 React 作用域。 |
 
 核心类型、按次上下文、Hook Token 与后端入口（`@cherrystudio/plugin-sdk` 与 `/server`；第一期内置插件仅使用核心生命周期/RPC/Hook/Provider 能力，面向沙盒插件的代理 `storage`/`file`/`network`/`ai`/`knowledge` 客户端随第二期逐步展开）：
 
@@ -473,7 +474,7 @@ export const agentContextProviderHook = defineCollectorHook<
   { id: string; content: string; priority?: number }
 >('agent.context.provide')
 
-// Renderer entry (@cherrystudio/plugin-sdk/ui, internal Bucket 0 only)
+// Renderer entry (src/renderer/utils/pluginUi.ts, internal Bucket 0 only)
 export declare function defineUiPlugin(spec: {
   readonly id: string
   setup(ctx: UiPluginContext): void
@@ -556,7 +557,7 @@ export interface CherryViewApi {
 | D | 文件声明的 Pi Durable 智能体与一个 Local Agent CLI adapter | 原生身份、输入、流、审批与重启证据 |
 | E | 版本化安装与更新 | 打包产物、权限/主机变更、激活失败与崩溃恢复 |
 
-每个单元以证据结束，再扩展下一步范围。不先迁移所有 UI 功能或建立市场。交付 Unit A 与开放宿主代渲染 UI/主题插件前的工程前置项，包括加固 `@cherrystudio/ui` 的行为与布局契约（消除 renderer 对弹窗、浮层、按钮与复合组件的临时覆写）及落地极薄的 `@cherrystudio/plugin-sdk/ui` slot 契约。Unit B 方面，`packages/sandbox` 的 RPC/lease/proxy 升级与无头 `SandboxService` 拆分已落地（`#26176`、`#26177`）；交付 Unit B 前剩余的前置工程项为实现 Bucket 1 `ExtHostSupervisor` 多路复用，并将 `1 个共享沙盒 + N 个 worker_threads` 与已实测的 64.6 MiB 单沙盒基线做对比基准。实现 Spec 还必须在交付相关单元前确定首批公共 slot ID、精确 wire/schema 版本、原生依赖打包和数据迁移策略。本文不授权也不声称完成实现。
+每个单元以证据结束，再扩展下一步范围。不先迁移所有 UI 功能或建立市场。交付 Unit A 与开放宿主代渲染 UI/主题插件前的工程前置项，包括加固 `@cherrystudio/ui` 的行为与布局契约（消除 renderer 对弹窗、浮层、按钮与复合组件的临时覆写）及落地极薄的 `src/renderer/utils/pluginUi.ts` slot 契约。Unit B 方面，`packages/sandbox` 的 RPC/lease/proxy 升级与无头 `SandboxService` 拆分已落地（`#26176`、`#26177`）；交付 Unit B 前剩余的前置工程项为实现 Bucket 1 `ExtHostSupervisor` 多路复用，并将 `1 个共享沙盒 + N 个 worker_threads` 与已实测的 64.6 MiB 单沙盒基线做对比基准。实现 Spec 还必须在交付相关单元前确定首批公共 slot ID、精确 wire/schema 版本、原生依赖打包和数据迁移策略。本文不授权也不声称完成实现。
 
 ### 11. 证据与参考取舍
 
@@ -641,7 +642,7 @@ Obsidian 有四项设计不符合 Cherry 的跨进程安全模型：
 
 | 参考 | 已检查证据与设计影响 |
 |---|---|
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/docs/subsystems/web-client.md) | 吸收无 React 客户端模型、`@cherrystudio/plugin-sdk/ui` 极薄 slot 注册表与渲染解耦；不采用 Cordis 的“万物皆插件”跨服务级联卸载，不新造大杂烩 `packages/ui-slots`，也不把所有内部 UI 域拆成 25 个以上 `packages/ui-*` 微包。 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/docs/subsystems/web-client.md) | 吸收无 React 客户端模型、`src/renderer/utils/pluginUi.ts` 极薄 slot 注册表与渲染解耦；不采用 Cordis 的“万物皆插件”跨服务级联卸载，不新造大杂烩 `packages/ui-slots`，也不把所有内部 UI 域拆成 25 个以上 `packages/ui-*` 微包。 |
 | [DSH 模型选择器](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/client/ui-model-selection/src/client/index.ts) | 命令与输入框贡献共享一个会话模型目录。用具体功能证明共享状态所有权。 |
 | [DSH Script Realm](https://github.com/deepseek-ai/deepseek-harness/blob/841f76d3c51966375ebed9b25512ebce4ac02079/packages/client/script-realm-iframe/README.md) | 同源 iframe 保留引用，并明确不是恶意代码隔离。不能将模块隔离误认为安全隔离。 |
 | [VS Code](https://code.visualstudio.com/api/extension-capabilities/overview) | 吸收 `O(1)` 共享 Extension Host 池化、`ProxyIdentifier` 多路复用、静态 `contributes`、隐式惰性 `activationEvents`、`Disposable` 订阅、`AuthenticationProvider` 隔离和禁止访问主 DOM；以 `@cherrystudio/sandbox` + `worker_threads` + Bucket 2..k 加固，不采用无沙盒单 Isolate 进程。 |

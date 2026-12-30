@@ -13,13 +13,9 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import {
-  type PluginSettingsComponentProps,
-  usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
-} from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
+import type { PluginSettingsComponentProps } from '@renderer/utils/pluginUi'
 
 import type { VcsEnvStatus, VcsRpcContract } from './contract'
 

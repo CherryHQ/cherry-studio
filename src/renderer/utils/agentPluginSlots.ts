@@ -1,18 +1,20 @@
-import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
+import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
+import type { ComponentType, ReactNode } from 'react'
 
-import type { AgentSessionEnvironmentScope, AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
-import type { LabeledSlot, PanelSlot, WorkspaceSourceSlot } from '@cherrystudio/protocol/domain/plugin-slots'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
-  DiffFileChangeKind,
+  SlotContributionBase,
+  LabeledSlot,
+  PanelSlot,
+  WorkspaceSourceSlot
+} from '@cherrystudio/protocol/domain/plugin-slots'
+import type {
   DiffFileContent,
   DiffFileFullContents,
-  DiffFileHunk,
   DiffFileSummary,
-  DiffReviewTarget,
-  DiffScopeDescriptor,
-  DiffScopeGroup,
-  DiffScopeKind
+  DiffScopeDescriptor
 } from '@cherrystudio/protocol/ui/diff'
+import type { DeclarativeOptionsSchema } from '@cherrystudio/protocol/ui/menu'
 import type {
   RightPanePublicWidthPreset,
   RightPanelHeaderMode,
@@ -20,44 +22,12 @@ import type {
 } from '@cherrystudio/protocol/ui/right-panel'
 
 import {
-  type AnyContractRouter,
-  type ContractRouterClient,
   defineExtensionPoint,
-  type DeclarativeOptionsSchema,
   defineSlot,
-  defineMenu,
   type PluginIconComponent,
   type PluginSvgIcon,
-  type ViewRenderer,
-  type SlotContributionBase
-} from '..'
-import {
-  type AgentChatSlotProps,
-  type AgentConversationProps,
-  type AgentSessionActions,
-  AgentSessionPluginContext,
-  AgentSurfaceContext
-} from './scope'
-
-export type {
-  AgentChatSlotProps,
-  AgentConversationProps,
-  AgentSessionActions,
-  AgentSessionEnvironmentScope,
-  AgentSessionScope,
-  DiffFileChangeKind,
-  DiffFileContent,
-  DiffFileFullContents,
-  DiffFileHunk,
-  DiffFileSummary,
-  DiffReviewTarget,
-  DiffScopeDescriptor,
-  DiffScopeGroup,
-  DiffScopeKind,
-  RightPanelHeaderMode,
-  RightPanelReadiness,
-  RightPanePublicWidthPreset
-}
+  type ViewRenderer
+} from './pluginUi'
 
 /**
  * Formats a provisioned workspace environment name for display. Older VCS worktree
@@ -80,11 +50,6 @@ export interface AgentRightPanelResolvedInstance {
   readonly headerMode?: RightPanelHeaderMode
   readonly canMaximize?: boolean
 }
-
-export const agentSessionMenu = defineMenu('agent.session.context')
-export const agentMessageFooterMenu = defineMenu('agent.message.footer')
-export const agentMessageContextMenu = defineMenu('agent.message.context')
-export const agentForkTargetsMenu = defineMenu('agent.session.forkTargets')
 
 export interface AgentRightPanelProps {
   readonly active: boolean
@@ -302,29 +267,3 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
 }
 
 export const agentDiffSourcePoint = defineExtensionPoint<AgentDiffSourceContribution>('agent.diffSource')
-
-export function useAgentSessionScope(): AgentSessionScope | null {
-  return use(AgentSessionPluginContext).scope
-}
-
-export function useAgentSessionActions(): AgentSessionActions {
-  return use(AgentSessionPluginContext).actions
-}
-
-export function AgentConversation(props: AgentConversationProps): ReactNode {
-  const surface = use(AgentSurfaceContext)
-  return surface
-    ? createElement(
-        Suspense,
-        { fallback: null },
-        createElement(surface.Conversation, { ...props, key: props.sessionId })
-      )
-    : null
-}
-
-export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
-  const surface = use(AgentSurfaceContext)
-  return surface
-    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
-    : null
-}

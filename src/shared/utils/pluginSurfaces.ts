@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -25,7 +25,7 @@ const assetName = z
 const location = {
   id,
   order,
-  icon: z.enum(GEN_UI_ICON_NAMES).optional(),
+  icon: genUiIconSymbol.optional(),
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
@@ -40,7 +40,6 @@ const versionControl = z
     clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
     projectSettings: control.optional(),
     options: control.extend({ provisionerId: id }).optional(),
-    badge: labeledControl.extend({ provisionerId: id, defaultVisible: z.boolean().optional() }).optional(),
     diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
     statusTitleKey: label.optional()
   })
@@ -86,11 +85,10 @@ export const surfaceDeclaration = z
     header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(
-    ({ versionControl: vcs, badge, header, summary, workspace, settings, setup }) =>
+    ({ versionControl: vcs, header, summary, workspace, settings, setup }) =>
       !vcs ||
       (!(vcs.header && header) &&
         !(vcs.summary && summary) &&
-        !(vcs.badge && badge) &&
         !(vcs.clone && workspace) &&
         (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
@@ -109,6 +107,7 @@ export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
   workspaceId: z.string().min(1).max(256).nullable(),
   environmentId: z.string().min(1).max(256).nullable(),
+  environment: z.strictObject({ provisionerId: id, label: z.string().max(4096) }).optional(),
   workspacePath: z.string().min(1).max(4096).nullable(),
   locale: z.string().min(1).max(64)
 })

@@ -23,7 +23,7 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
   useWindow: () => ({ notify: mockNotify }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({

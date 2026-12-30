@@ -12,6 +12,7 @@ sources:
   - plugins/github/src/ui/main.tsx
   - plugins/github/src/server/pageContract.ts
   - plugins/github/src/server/pages.ts
+  - plugins/vcs/src/server/worktreeBadge.tsx
   - packages/plugin-sdk/src/page/index.ts
   - packages/plugin-sdk/src/page/react.ts
   - packages/ui/src/diff.tsx
@@ -24,8 +25,14 @@ sources:
   - src/shared/utils/pluginWorkerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
-  - packages/plugin-sdk/src/ui/scope.ts
-  - packages/plugin-sdk/src/ui/query.ts
+  - packages/plugin-sdk/package.json
+  - src/renderer/components/plugins/PluginSurface.tsx
+  - src/renderer/utils/pluginUi.ts
+  - src/renderer/utils/agentPluginSlots.ts
+  - src/renderer/hooks/plugins/pluginScope.ts
+  - src/renderer/hooks/plugins/agentScope.ts
+  - src/renderer/types/plugin.ts
+  - src/renderer/types/pluginQuery.ts
   - packages/plugin-sdk/src/server/cache.ts
   - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -54,10 +61,10 @@ sources:
 
 ## 所有权与防腐层（Ownership & ACL）
 
-- **插件 SDK 契约（`packages/plugin-sdk`）**：拥有封闭的宿主子路径导出与 React 插件作用域（`packages/plugin-sdk/src/ui/scope.ts`），确保 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入保持隔离。
-- **版本控制插槽**由 [Git](../../../../plugins/vcs/src/server/surfaces.ts) 选择控件、文案、顺序和设置项。[渲染进程](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) 将控件绑定到声明它的插件的 RPC 客户端。停用插件后，宿主移除相应入口。
+- **插件 SDK** — [公共入口](../../../../packages/plugin-sdk/package.json)提供服务端注册、领域客户端、GenUI、Worker 运行时和隔离页面支持。桌面 React Provider 留在渲染进程内。
+- **版本控制** — [Git](../../../../plugins/vcs/src/server/surfaces.ts) 用 GenUI 发布[工作树徽标](../../../../plugins/vcs/src/server/worktreeBadge.tsx)，并选择控件、标签、顺序和设置。[渲染进程](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)将通用控件绑定到发布方的 RPC 客户端。禁用插件后，宿主撤下该插件的贡献。
 - **外部插件包与技能管理器（`src/main/features/plugins/PluginManagerService.ts`）**：负责 `plugin.json` 发现、预览与授权绑定（发起者、访问摘要、提交哈希与 TTL）、包路径越界校验、官方插件激活以及 MCP/技能投影（`src/main/features/plugins/projection/`）。
-- **宿主共享 UI 上下文（`packages/ui/src/components/primitives/portal-container.tsx`）**：通过必需的 `peerDependencies` 提供共享 React Portal 与 UI 上下文，而非由各插件各自打包副本。
+- **宿主渲染进程**通过[插槽适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)将 Server 注册的扩展绑定到 [Agent 插槽](../../../../src/renderer/utils/agentPluginSlots.ts)和[插件作用域](../../../../src/renderer/hooks/plugins/pluginScope.ts)。Git 和 GitHub 都不导出 React 入口。
 
 ## 选择依赖字段
 
@@ -117,8 +124,8 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 ## 不变量
 
-- `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` 仅暴露封闭的宿主自有子路径导出，保持 `src/shared`、`src/ui` 与 `src/server` 与禁止的运行时或宿主导入隔离，并使其直接依赖与 `pnpm-lock.yaml` 保持一致。（执行保障：`packages/plugin-sdk/tests/boundary/dependencies.test.ts`）
-- `INV-PLUGIN-02` — 工作区插件包（`plugins/vcs`、`plugins/github`）分别对服务端和可选的 UI 入口执行 TypeScript 类型检查：不允许使用宿主路径别名，服务端入口禁用 DOM 全局对象，UI 入口禁用 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
+- `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` 仅暴露封闭的宿主自有子路径导出，保持 `src/shared`、`src/worker` 与 `src/server` 与禁止的运行时或宿主导入隔离，并使其直接依赖与 `pnpm-lock.yaml` 保持一致。（执行保障：`packages/plugin-sdk/tests/boundary/dependencies.test.ts`）
+- `INV-PLUGIN-02` — Git 和 GitHub 的服务端与 GitHub Worker 分开做类型检查。两种环境都禁止导入宿主路径别名。服务端没有 DOM 全局对象，Worker 没有 `window` 和 Node 全局对象。（执行保障：`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`）
 - `INV-PLUGIN-03` — `PluginManagerService` 将官方插件安装授权绑定到单个发起者、访问摘要与提交哈希，拒绝过期或已撤销的预览，并拒绝覆盖磁盘上冲突的归档字节。（执行保障：`src/main/features/plugins/__tests__/PluginManagerService.test.ts`）
 - `INV-PLUGIN-04` — 插件托管的 MCP 服务器从所属插件投影只读 `sourcePluginEnabled` 字段，在父插件禁用时禁用 UI 启用开关，并在出站 DTO 与服务写入前剥离该只读字段。（执行保障：`src/main/data/services/__tests__/McpServerService.test.ts`）
 - `INV-PLUGIN-05` — 社区与官方插件打包渠道保持严格隔离：`--community` 拒绝保留的 `cherry.*`、`builtin.*` 与 `@cherrystudio/*` 命名空间，官方校验拒绝社区压缩包，且两者均不执行包内代码。（执行保障：`scripts/official-plugins/community.test.ts`）

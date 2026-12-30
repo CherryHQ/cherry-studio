@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient } from '@renderer/hooks/plugins/pluginScope'
 
 import { type CurrentBranchInput, type VcsRpcContract, REF_PAGE_SIZE } from './contract'
 

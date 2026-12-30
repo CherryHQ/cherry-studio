@@ -1,22 +1,15 @@
+import type { AnyContractRouter } from '@orpc/contract'
 import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  createPluginRpcClient,
-  PluginScopeProvider,
-  useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/host'
-import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
-  AgentDiffSourceContext,
-  AgentDiffSourceContribution,
-  AgentSessionScope,
   DiffFileSummary,
   DiffReviewTarget,
   DiffScopeDescriptor,
   DiffScopeGroup
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@cherrystudio/protocol/ui/diff'
 import {
   Button,
   DropdownMenu,
@@ -43,6 +36,11 @@ import { loggerService } from '@logger'
 import { EmptyState } from '@renderer/components/chat/primitives'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
+  createPluginRpcClient,
+  PluginScopeProvider,
+  useOptionalPluginUiHostBridge
+} from '@renderer/hooks/plugins/pluginScope'
+import {
   type CachedDiffSessionSnapshot,
   clearCachedSession,
   getCachedSessionFiles,
@@ -55,6 +53,7 @@ import {
   type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { AgentDiffSourceContext, AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 import type { DiffScopePreference, DiffSessionReviewRecord } from '@shared/data/cache/cacheValueTypes'
 
@@ -1322,7 +1321,7 @@ function SessionDiffReviewPanel({
     <DropdownMenuRadioItem key={entry.key} value={entry.key} className="gap-2 text-xs">
       <span className="min-w-0 flex-1 wrap-anywhere">{entry.descriptor.label}</span>
       {entry.descriptor.badge ? (
-        <span className="shrink-0 font-code text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
+        <span className="font-code shrink-0 text-[11px] text-muted-foreground">{entry.descriptor.badge}</span>
       ) : null}
     </DropdownMenuRadioItem>
   )
@@ -1527,7 +1526,7 @@ function SessionDiffReviewPanel({
             {activeFilterBadgeCount > 0 ? (
               <span
                 data-testid="diff-filter-active-count"
-                className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 font-code text-[9px] text-primary-foreground">
+                className="font-code pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[9px] text-primary-foreground">
                 {activeFilterBadgeCount}
               </span>
             ) : null}
@@ -1609,14 +1608,14 @@ function SessionDiffReviewPanel({
                   variant="ghost"
                   size="sm"
                   data-testid="diff-scope-picker"
-                  className="min-w-0 max-w-full shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
+                  className="max-w-full min-w-0 shrink gap-1 overflow-hidden px-1.5 text-sm text-foreground hover:bg-accent">
                   <span className="min-w-0 truncate">
                     {selectedScope?.descriptor.triggerLabel ??
                       selectedScope?.descriptor.label ??
                       t('agent.right_pane.tabs.changes')}
                   </span>
                   {!isCompactHeader && selectedScope?.descriptor.badge ? (
-                    <span className="shrink-0 font-code text-[11px] text-muted-foreground">
+                    <span className="font-code shrink-0 text-[11px] text-muted-foreground">
                       {selectedScope.descriptor.badge}
                     </span>
                   ) : null}
@@ -1711,7 +1710,7 @@ function SessionDiffReviewPanel({
           {!isCompactHeader && hasAnyFiles && reviewedCount > 0 ? (
             <span
               data-testid="diff-reviewed-progress"
-              className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-code text-[11px] text-muted-foreground tabular-nums">
+              className="font-code flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground tabular-nums">
               <Check size={11} className="text-success" aria-hidden />
               {reviewedCount}/{files.length}
             </span>

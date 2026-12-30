@@ -846,6 +846,12 @@ importers:
       '@opeoginni/github-copilot-openai-compatible':
         specifier: ^1.0.0
         version: 1.0.0(patch_hash=e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301)(zod@4.6.6)
+      '@orpc/client':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
+      '@orpc/contract':
+        specifier: 1.17.3
+        version: 1.17.3(@opentelemetry/api@1.9.1)
       '@paddleocr/api-sdk':
         specifier: ^0.2.0
         version: 0.2.0(patch_hash=6fa939951ddbe87722c3f8da0143dad97a14e536ba31ba36b08d69322334b3de)

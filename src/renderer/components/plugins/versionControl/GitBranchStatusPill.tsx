@@ -2,8 +2,6 @@ import { GitBranch } from 'lucide-react'
 import { useState } from 'react'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceInlineStatusProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Dialog,
@@ -13,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
+import type { AgentWorkspaceInlineStatusProps } from '@renderer/utils/agentPluginSlots'
 
 import type { GitRefItem, VcsRpcContract } from './contract'
 import { GitRefPicker } from './GitRefPickerPopover'
