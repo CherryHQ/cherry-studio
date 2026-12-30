@@ -386,7 +386,7 @@ const NormalTabButton = ({
             className={cn(
               // Width collapses with the opacity so a hidden X frees its space for the
               // title instead of reserving a blank slot at the tab's right edge.
-              'nodrag ml-auto flex h-[18px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm text-muted-foreground transition-all duration-150 hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground',
+              'nodrag ml-auto flex h-[18px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-sm text-muted-foreground transition-[width,opacity,color,background-color] duration-150 hover:bg-foreground/10 hover:text-foreground focus-visible:bg-foreground/10 focus-visible:text-foreground',
               // A closing tab keeps its X visible (Chrome-style) — hover no longer
               // matches once pointer events are off, and the handover cleared isActive.
               isActive || isClosing
