@@ -9,7 +9,8 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  parseInsufficientCreditMaxTokens,
+  parseMaxTokensRange
 } from '../errorCategory'
 
 describe('Work incomplete output limits', () => {
@@ -1469,5 +1470,26 @@ describe('classifyErrorCategory AI SDK tool-input parse failures (#25237, #25401
       expect(classifyErrorCategory({ text })).toBe('parse')
       expect(classifyErrorCategory({ status: 400, text })).toBe('bad_request')
     }
+  })
+})
+
+describe('max_tokens range rejections (#22190)', () => {
+  it.each([
+    ['Invalid max_tokens value, the valid range of max_tokens is [1, 393216]', 393216],
+    ['Range of max_tokens should be [1, 8192]', 8192],
+    ['max_tokens must be an integer in [1, 131072]', 131072]
+  ] as const)('extracts the provider-reported limits from %s', (message, max) => {
+    expect(parseMaxTokensRange(message)).toEqual({ min: 1, max })
+  })
+
+  it.each([
+    'max_tokens is [1, 393216]',
+    'Invalid max_tokens value, the valid range of max_tokens is [0, 8192]',
+    'Invalid max_tokens value, the valid range of max_tokens is [20, 10]',
+    'Invalid max_tokens value, the valid range of max_tokens is [1, 9007199254740993]',
+    'Invalid max_tokens value, the valid range of max_tokens is [1.5, 8192]',
+    'Invalid max_tokens value, the valid range of max_tokens is [1, 8192.5]'
+  ])('does not invent actionable bounds from %s', (message) => {
+    expect(parseMaxTokensRange(message)).toBeUndefined()
   })
 })

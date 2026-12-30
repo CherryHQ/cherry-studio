@@ -46,6 +46,25 @@ describe('Error diagnosis', () => {
   })
 
   describe('diagnoseError', () => {
+    it('explains the rejected max_tokens range without suggesting a network retry', async () => {
+      respondWith(
+        JSON.stringify({ summary: 'Invalid output limit', category: 'bad_request', explanation: '', steps: [] })
+      )
+      await diagnoseError(
+        makeError({
+          message: 'Invalid max_tokens value, the valid range of max_tokens is [1, 393216]',
+          status: 400
+        }),
+        'en'
+      )
+      const context = requestInput().system?.split('## Context\n')[1]?.split('\n')[0]
+      expect(context).toContain('Max Tokens')
+      expect(context).toContain('1')
+      expect(context).toContain('393216')
+      expect(context).toContain('integer')
+      expect(context).toContain('does not identify the value that was sent')
+    })
+
     it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
       'selects request-size guidance for %s',
       async (message) => {

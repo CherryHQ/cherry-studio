@@ -197,6 +197,67 @@ describe('ErrorBlock', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    { catalog: enUS, wrapper: 'responseBody' },
+    { catalog: zhCN, wrapper: 'responseBody' },
+    { catalog: enUS, wrapper: 'data' },
+    { catalog: enUS, wrapper: 'retry' }
+  ])('shows max_tokens adjustment guidance from $wrapper', ({ catalog, wrapper }) => {
+    mocks.translations = new Map(Object.entries(catalog))
+    const detail = 'Invalid max_tokens value, the valid range of max_tokens is [1, 393216]'
+    const providerError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        url: 'https://provider.example.test/chat/completions',
+        requestBodyValues: {},
+        statusCode: 400,
+        responseBody: JSON.stringify({ error: { message: detail, type: 'invalid_request_error' } })
+      })
+    )
+    const error: SerializedError =
+      wrapper === 'retry'
+        ? {
+            name: 'AI_RetryError',
+            message: 'Failed after 2 attempts. Last error:',
+            stack: null,
+            cause: null,
+            reason: 'maxRetriesExceeded',
+            lastError: { name: 'AI_APICallError', statusCode: 400, data: { error: { message: detail } } },
+            errors: []
+          }
+        : wrapper === 'data'
+          ? {
+              name: 'AI_APICallError',
+              message: 'Bad Request',
+              stack: null,
+              statusCode: 400,
+              data: { error: { message: detail } }
+            }
+          : providerError
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+    const expected = catalog['error.diagnosis.max_tokens_range'].replace('{{min}}', '1').replace('{{max}}', '393216')
+    expect(screen.getByText(expected)).toBeInTheDocument()
+    expect(screen.getByText(/Invalid max_tokens value/)).toHaveTextContent(detail)
+  })
+
+  it('preserves quota guidance when a billing error also mentions a max_tokens range', () => {
+    mocks.translations = new Map(Object.entries(enUS))
+    render(
+      <ErrorBlock
+        partId="part-1"
+        error={{
+          name: 'AI_APICallError',
+          message: 'insufficient_balance. Invalid max_tokens value, the valid range of max_tokens is [1, 393216]',
+          statusCode: 402,
+          stack: null
+        }}
+        message={message}
+      />
+    )
+    expect(screen.queryByText(/Set Max Tokens/)).not.toBeInTheDocument()
+    expect(screen.getByText(enUS['error.diagnosis.quota'])).toBeInTheDocument()
+  })
+
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
     const navigateErrorTarget = vi.fn()

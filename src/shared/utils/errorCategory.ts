@@ -144,6 +144,19 @@ export function parseInsufficientCreditMaxTokens(text: string): { requested: num
   return { requested, affordable }
 }
 
+/** Accepted output-token bounds reported by a provider rejecting max_tokens. */
+export function parseMaxTokensRange(text: string): { min: number; max: number } | undefined {
+  const match =
+    /(?:invalid max_tokens value,\s*the valid range of max_tokens is|range of max_tokens should be|max_tokens must be an integer in)\s*\[(\d+),\s*(\d+)\]/i.exec(
+      text
+    )
+  if (!match) return undefined
+  const min = Number(match[1])
+  const max = Number(match[2])
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max < min) return undefined
+  return { min, max }
+}
+
 export function isQuotaErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
   return isQuotaExhaustionMessage(msg) || msg.includes('billing') || msg.includes('payment')

@@ -14,7 +14,8 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
-  parseInsufficientCreditMaxTokens
+  parseInsufficientCreditMaxTokens,
+  parseMaxTokensRange
 } from '@shared/utils/errorCategory'
 
 const logger = loggerService.withContext('errorDiagnosis')
@@ -145,6 +146,11 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
   if (status === 403 || msg.includes('forbidden')) {
     const provider = errorInfo.provider || context?.providerId || 'the provider'
     return `## Context\n${provider} refused this request with HTTP 403. The API key was NOT rejected as invalid, so this is usually an account plan, key permission, or resource-access restriction rather than a wrong key. Read the provider's own error text in the error data before concluding. DO NOT tell the user their API key is invalid or suggest regenerating it unless the provider's error text says so.\n`
+  }
+
+  const maxTokensRange = parseMaxTokensRange(msg)
+  if (maxTokensRange && classifyErrorCategory({ text: msg, status: status || undefined }) === 'bad_request') {
+    return `## Context\nThe provider rejected max_tokens and accepts an integer from ${maxTokensRange.min} to ${maxTokensRange.max}. Suggest setting Max Tokens within that range and checking any custom max_tokens parameter before retrying. The response does not identify the value that was sent. Do not invent that value or suggest waiting for network recovery.\n`
   }
 
   // A malformed inline image is a request error; "too many requests" in the same text is not a 429 (#25923).
