@@ -1,15 +1,5 @@
 import { Check, ChevronDown, GitBranch } from 'lucide-react'
-import {
-  createContext,
-  type ReactNode,
-  use,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
@@ -99,6 +89,109 @@ export function VcsRefPickerRoot(props: VcsRefPickerRootProps) {
   )
 }
 
+interface VcsRefPickerActionDeps {
+  readonly activeRef?: string
+  readonly cacheRef: React.RefObject<Map<string, State<unknown, unknown>>>
+  readonly data: readonly BranchPage[] | undefined
+  readonly disabled?: boolean
+  readonly error: unknown
+  readonly hasMore: boolean
+  readonly isValidating: boolean
+  readonly mutate: () => Promise<unknown>
+  readonly onSelect: (item: VcsRefItem) => void
+  readonly optionById: ReadonlyMap<string, VcsRefItem>
+  readonly pending: React.RefObject<AbortController | null>
+  readonly requestGenRef: React.RefObject<number>
+  readonly setCached: React.Dispatch<React.SetStateAction<BranchPage | undefined>>
+  readonly setDebouncedQuery: React.Dispatch<React.SetStateAction<string>>
+  readonly setOpenSeq: React.Dispatch<React.SetStateAction<number>>
+  readonly setOpenState: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setPinnedRef: React.Dispatch<React.SetStateAction<string | undefined>>
+  readonly setQueryState: React.Dispatch<React.SetStateAction<string>>
+  readonly setSize: (size: number) => Promise<unknown>
+  readonly size: number
+}
+
+function createVcsRefPickerActions(depsRef: { readonly current: VcsRefPickerActionDeps }) {
+  const abortInFlight = () => {
+    const { pending, requestGenRef } = depsRef.current
+    requestGenRef.current += 1
+    pending.current?.abort()
+    pending.current = null
+  }
+
+  const setQuery = (next: string) => {
+    abortInFlight()
+    depsRef.current.setCached(undefined)
+    depsRef.current.setQueryState(next)
+  }
+
+  const loadMore = () => {
+    const { hasMore, error, isValidating, data, size, setSize } = depsRef.current
+    if (hasMore && !error && !isValidating && data?.length === size) {
+      void setSize(size + 1)
+    }
+  }
+
+  const setOpen = (next: boolean) => {
+    const {
+      disabled,
+      activeRef,
+      cacheRef,
+      setOpenState,
+      setPinnedRef,
+      setCached,
+      setOpenSeq,
+      setQueryState,
+      setDebouncedQuery
+    } = depsRef.current
+    if (disabled && next) return
+    abortInFlight()
+    setOpenState(next)
+    if (next) {
+      cacheRef.current.clear()
+      // Keep the pinned row order stable while the popover is open.
+      setPinnedRef(activeRef)
+      setCached(undefined)
+      setOpenSeq((seq) => seq + 1)
+    } else {
+      cacheRef.current.clear()
+      setQueryState('')
+      setDebouncedQuery('')
+      setCached(undefined)
+    }
+  }
+
+  const retry = () => {
+    void depsRef.current.mutate()
+  }
+
+  const selectItem = (item: VcsRefItem) => {
+    depsRef.current.onSelect(item)
+    setOpen(false)
+  }
+
+  const handleSelectValue = (selectedId: string) => {
+    const item = depsRef.current.optionById.get(selectedId)
+    if (item) depsRef.current.onSelect(item)
+  }
+
+  const publicActions: VcsRefPickerActions = {
+    setOpen,
+    setQuery,
+    selectItem,
+    loadMore,
+    retry
+  }
+
+  return {
+    abortInFlight,
+    handleSelectValue,
+    publicActions,
+    setOpen
+  }
+}
+
 function VcsRefPickerRootInner({
   parentPath,
   activeRef,
@@ -119,19 +212,8 @@ function VcsRefPickerRootInner({
   const requestGenRef = useRef(0)
   const trimmedQuery = query.trim()
   const trimmedQueryRef = useRef(trimmedQuery)
-  useLayoutEffect(() => {
-    trimmedQueryRef.current = trimmedQuery
-  }, [trimmedQuery])
   const isDebouncing = trimmedQuery !== '' && trimmedQuery !== debouncedQuery
   const activeQuery = trimmedQuery === '' ? '' : debouncedQuery
-
-  const abortInFlight = useCallback(() => {
-    requestGenRef.current += 1
-    pending.current?.abort()
-    pending.current = null
-  }, [])
-
-  useEffect(() => abortInFlight, [abortInFlight])
 
   useEffect(() => {
     if (!open) return
@@ -142,15 +224,6 @@ function VcsRefPickerRootInner({
     const timer = window.setTimeout(() => setDebouncedQuery(trimmedQuery), 120)
     return () => window.clearTimeout(timer)
   }, [open, trimmedQuery])
-
-  const setQuery = useCallback(
-    (next: string) => {
-      abortInFlight()
-      setCached(undefined)
-      setQueryState(next)
-    },
-    [abortInFlight]
-  )
 
   const { data, error, isValidating, size, setSize, mutate } = useSWRInfinite(
     (index, previous) =>
@@ -226,54 +299,75 @@ function VcsRefPickerRootInner({
   }, [activeRef, options])
 
   const hasMore = size * PAGE_SIZE < (data?.at(-1)?.totalCount ?? 0)
-  const loadMore = useCallback(() => {
-    if (hasMore && !error && !isValidating && data?.length === size) {
-      void setSize(size + 1)
-    }
-  }, [hasMore, error, isValidating, data, size, setSize])
-
-  const setOpen = useCallback(
-    (next: boolean) => {
-      if (disabled && next) return
-      abortInFlight()
-      setOpenState(next)
-      if (next) {
-        cacheRef.current.clear()
-        // Keep the pinned row order stable while the popover is open.
-        setPinnedRef(activeRef)
-        setCached(undefined)
-        setOpenSeq((seq) => seq + 1)
-      } else {
-        cacheRef.current.clear()
-        setQueryState('')
-        setDebouncedQuery('')
-        setCached(undefined)
-      }
-    },
-    [abortInFlight, activeRef, cacheRef, disabled]
-  )
-
-  const retry = useCallback(() => {
-    void mutate()
-  }, [mutate])
-
   const optionById = useMemo(() => new Map(options.map((opt) => [opt.id, opt.item])), [options])
 
-  const selectItem = useCallback(
-    (item: VcsRefItem) => {
-      onSelect(item)
-      setOpen(false)
-    },
-    [onSelect, setOpen]
-  )
+  const [depsRef] = useState<{ current: VcsRefPickerActionDeps }>(() => ({
+    current: {
+      activeRef,
+      cacheRef,
+      data,
+      disabled,
+      error,
+      hasMore,
+      isValidating,
+      mutate,
+      onSelect,
+      optionById,
+      pending,
+      requestGenRef,
+      setCached,
+      setDebouncedQuery,
+      setOpenSeq,
+      setOpenState,
+      setPinnedRef,
+      setQueryState,
+      setSize,
+      size
+    }
+  }))
+  useLayoutEffect(() => {
+    trimmedQueryRef.current = trimmedQuery
+    depsRef.current = {
+      activeRef,
+      cacheRef,
+      data,
+      disabled,
+      error,
+      hasMore,
+      isValidating,
+      mutate,
+      onSelect,
+      optionById,
+      pending,
+      requestGenRef,
+      setCached,
+      setDebouncedQuery,
+      setOpenSeq,
+      setOpenState,
+      setPinnedRef,
+      setQueryState,
+      setSize,
+      size
+    }
+  }, [
+    depsRef,
+    trimmedQuery,
+    activeRef,
+    cacheRef,
+    data,
+    disabled,
+    error,
+    hasMore,
+    isValidating,
+    mutate,
+    onSelect,
+    optionById,
+    setSize,
+    size
+  ])
+  const [actions] = useState(() => createVcsRefPickerActions(depsRef))
 
-  const handleSelectValue = useCallback(
-    (selectedId: string) => {
-      const item = optionById.get(selectedId)
-      if (item) onSelect(item)
-    },
-    [optionById, onSelect]
-  )
+  useEffect(() => actions.abortInFlight, [actions])
 
   const isInitialLoading = !error && options.length === 0 && (isDebouncing || isValidating)
   const isLoadingMore = !error && options.length > 0 && isValidating
@@ -291,13 +385,7 @@ function VcsRefPickerRootInner({
         isLoadingMore,
         hasMore
       },
-      actions: {
-        setOpen,
-        setQuery,
-        selectItem,
-        loadMore,
-        retry
-      },
+      actions: actions.publicActions,
       meta: { parentPath, activeRef, disabled }
     }),
     [
@@ -310,11 +398,7 @@ function VcsRefPickerRootInner({
       isInitialLoading,
       isLoadingMore,
       hasMore,
-      setOpen,
-      setQuery,
-      selectItem,
-      loadMore,
-      retry,
+      actions,
       parentPath,
       activeRef,
       disabled
@@ -323,7 +407,11 @@ function VcsRefPickerRootInner({
 
   return (
     <VcsRefPickerContext value={contextValue}>
-      <Selector.Root open={open} onOpenChange={setOpen} value={selectedValue} onValueChange={handleSelectValue}>
+      <Selector.Root
+        open={open}
+        onOpenChange={actions.setOpen}
+        value={selectedValue}
+        onValueChange={actions.handleSelectValue}>
         {children}
       </Selector.Root>
     </VcsRefPickerContext>

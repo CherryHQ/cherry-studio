@@ -1,5 +1,5 @@
 import { isEqual } from 'es-toolkit/compat'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ipcApi } from '@renderer/ipc'
@@ -86,6 +86,477 @@ function isFixedScreen(frame: TerminalViewFrame | null | undefined) {
   return Boolean(frame && (frame.alternate || frame.resource.cleanup === 'confirmed'))
 }
 
+function canAcceptTerminalActions(closing: boolean, resource: TerminalResourceState): boolean {
+  return !closing && resource.cleanup === 'none' && resource.process.kind === 'running'
+}
+
+interface TerminalViewActionDeps {
+  readonly closing: boolean
+  readonly expandedBlocks: Set<string>
+  readonly onResource: (state: TerminalResourceState) => void
+  readonly presentation: TerminalPresentation
+  readonly setControlPending: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setControlling: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setError: React.Dispatch<React.SetStateAction<string | null | { reason: 'stale_generation' }>>
+  readonly setGeometryReady: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setSearchResult: React.Dispatch<React.SetStateAction<TerminalSearchProjection | null>>
+  readonly t: ReturnType<typeof useTranslation>['t']
+}
+
+interface TerminalViewActionRefs {
+  readonly anchor: React.RefObject<TerminalViewLayout['anchor']>
+  readonly blocks: React.RefObject<TerminalBlockSummary[]>
+  readonly blockSelectionColor: React.RefObject<CanvasRenderingContext2D['fillStyle']>
+  readonly canvas: React.RefObject<HTMLCanvasElement | null>
+  readonly chrome: React.RefObject<HTMLDivElement | null>
+  readonly composing: React.RefObject<{
+    viewId: string
+    controlRevision: number
+    epoch: number
+    recipient: string
+  } | null>
+  readonly confirmedGeometry: React.RefObject<string>
+  readonly controlEpoch: React.RefObject<number>
+  readonly current: React.RefObject<TerminalResourceState>
+  readonly currentMatchColor: React.RefObject<string>
+  readonly cursorOn: React.RefObject<boolean>
+  readonly dirty: React.RefObject<Set<number>>
+  readonly draw: React.RefObject<number | null>
+  readonly epoch: React.RefObject<number>
+  readonly expansionRevision: React.RefObject<number>
+  readonly findPadding: React.RefObject<number>
+  readonly findRef: React.RefObject<TerminalPresentation['find']>
+  readonly findTimer: React.RefObject<ReturnType<typeof setTimeout> | undefined>
+  readonly findVisible: React.RefObject<boolean>
+  readonly focus: React.RefObject<boolean>
+  readonly font: React.RefObject<string>
+  readonly force: React.RefObject<boolean>
+  readonly highlight: React.RefObject<TerminalSearchProjection | null>
+  readonly input: React.RefObject<HTMLTextAreaElement | null>
+  readonly measuredGeometry: React.RefObject<string>
+  readonly metrics: React.RefObject<GhosttyCellMetrics>
+  readonly offset: React.RefObject<number>
+  readonly overlay: React.RefObject<HTMLCanvasElement | null>
+  readonly pendingRevision: React.RefObject<number>
+  readonly projected: React.RefObject<TerminalBlockLayout | null>
+  readonly queue: React.RefObject<Promise<void>>
+  readonly queued: React.RefObject<number>
+  readonly queuedBytes: React.RefObject<number>
+  readonly refreshView: React.RefObject<(() => void) | null>
+  readonly root: React.RefObject<HTMLDivElement | null>
+  readonly scrolledRow: React.RefObject<number>
+  readonly scrollRange: React.RefObject<number>
+  readonly scrollViewport: React.RefObject<HTMLDivElement | null>
+  readonly searchQuery: React.RefObject<{ revision: number; signature: string }>
+  readonly selection: React.RefObject<Selection | null>
+  readonly sequence: React.RefObject<number>
+  readonly snapshot: React.RefObject<GhosttySnapshot | null>
+  readonly sourceFrame: React.RefObject<TerminalViewFrame | null>
+  readonly theme: React.RefObject<GhosttyTheme | undefined>
+  readonly view: React.RefObject<string | null>
+  readonly viewport: React.RefObject<DOMRectReadOnly | null>
+  readonly viewRevision: React.RefObject<number>
+}
+
+function createTerminalViewActions(
+  depsRef: { readonly current: TerminalViewActionDeps },
+  refs: TerminalViewActionRefs
+) {
+  const acceptsActions = () => canAcceptTerminalActions(depsRef.current.closing, refs.current.current)
+
+  const rememberExpansion = (id: string) => {
+    const { expandedBlocks } = depsRef.current
+    if (expandedBlocks.has(id)) return false
+    expandedBlocks.add(id)
+    refs.expansionRevision.current++
+    return true
+  }
+
+  const scrollTo = (next: number, layout: TerminalBlockLayout | null) => {
+    refs.offset.current = next
+    refs.anchor.current =
+      layout && next ? terminalTopAnchor({ ...layout, top: Math.max(0, layout.total - layout.rows - next) }) : null
+    depsRef.current.presentation.offset = next
+  }
+
+  const hiddenHeader = () =>
+    refs.findVisible.current && refs.findRef.current.scope === 'block' ? refs.findRef.current.blockId : null
+
+  const controlBlocks = (values: TerminalBlockSummary[]) => values.filter((block) => block.id !== hiddenHeader())
+
+  const syncScrollPosition = (maxOffset: number, targetOffset: number) => {
+    const element = refs.scrollViewport.current
+    if (!element || refs.offset.current !== targetOffset) return
+    const top = Math.max(0, maxOffset - targetOffset) * refs.metrics.current.height
+    if (Math.round(element.scrollTop / refs.metrics.current.height) !== Math.round(top / refs.metrics.current.height))
+      element.scrollTop = top
+    refs.scrolledRow.current = Math.round(element.scrollTop / refs.metrics.current.height)
+  }
+
+  const visibleRows = (rows: number) =>
+    refs.viewport.current
+      ? Math.min(rows, Math.max(1, Math.floor((refs.viewport.current.height - 16) / refs.metrics.current.height)))
+      : rows
+
+  const findPaddingRows = (rows: number) =>
+    Math.min(Math.max(0, visibleRows(rows) - 1), refs.findVisible.current ? refs.findPadding.current : 0)
+
+  const paint = () => {
+    refs.draw.current = null
+    const screen = refs.snapshot.current
+    const content = refs.canvas.current?.getContext('2d')
+    const cursor = refs.overlay.current?.getContext('2d')
+    const bounds = refs.viewport.current
+    if (!screen || !content || !cursor || !bounds) return
+    const frame = refs.sourceFrame.current
+    const projection = refs.projected.current
+    const width = Math.max(bounds.width, screen.cols * refs.metrics.current.width + 16)
+    const height = isFixedScreen(frame)
+      ? Math.max(bounds.height, screen.rows * refs.metrics.current.height + 16)
+      : bounds.height
+    const ratio = devicePixelRatio || 1
+    for (const surface of [content.canvas, cursor.canvas]) {
+      const pixels = Math.round(width * ratio)
+      const pixelHeight = Math.round(height * ratio)
+      if (surface.width !== pixels || surface.height !== pixelHeight) {
+        surface.width = pixels
+        surface.height = pixelHeight
+        surface.getContext('2d')?.setTransform(ratio, 0, 0, ratio, 0, 0)
+        refs.force.current = true
+      }
+      surface.style.width = `${width}px`
+      surface.style.height = `${height}px`
+      surface.style.transform = isFixedScreen(frame)
+        ? `translateY(-${refs.scrollViewport.current?.scrollTop ?? 0}px)`
+        : ''
+    }
+    renderGhosttySnapshot({
+      context: content,
+      snapshot: { ...screen, cursorVisible: false, dirtyRows: refs.dirty.current },
+      metrics: refs.metrics.current,
+      fontSize: 14,
+      fontFamily: refs.font.current,
+      padding: 8,
+      originY: 0,
+      forceFull: refs.force.current,
+      cursorOn: false
+    })
+    cursor.clearRect(0, 0, cursor.canvas.width, cursor.canvas.height)
+    const activeBlock =
+      refs.findVisible.current && refs.findRef.current.scope === 'block' ? refs.findRef.current.blockId : null
+    const block = !isFixedScreen(frame) && refs.blocks.current.find((candidate) => candidate.id === activeBlock)
+    const blockRows = block && terminalBlockSourceRows(block, frame?.sourceContentEnd ?? 0)
+    if (blockRows && projection) {
+      const first = terminalVisualAt(projection, { x: 0, y: blockRows.start })
+      const last = terminalVisualAt(projection, { x: 0, y: blockRows.end - 1 })
+      if (first !== null && last !== null) {
+        const top = Math.max(0, first),
+          bottom = Math.min(screen.rows, last + 1)
+        if (bottom > top) {
+          cursor.fillStyle = refs.blockSelectionColor.current
+          cursor.fillRect(0, top * refs.metrics.current.height, width, (bottom - top) * refs.metrics.current.height)
+        }
+      }
+    }
+    renderGhosttyCursor({
+      context: cursor,
+      snapshot: screen,
+      metrics: refs.metrics.current,
+      fontSize: 14,
+      fontFamily: refs.font.current,
+      padding: 8,
+      originY: 0,
+      cursorOn: refs.cursorOn.current || !screen.cursorBlinking || !refs.focus.current,
+      focused: refs.focus.current
+    })
+    if (projection && refs.theme.current) {
+      const { r, g, b } = refs.theme.current.foreground
+      cursor.fillStyle = `rgba(${r},${g},${b},0.16)`
+      for (let row = 0; row < screen.rows; row++) {
+        const source = terminalSourceAt(projection, row)
+        if (
+          source !== null &&
+          refs.blocks.current.some(
+            (candidate) =>
+              candidate.reliable &&
+              candidate.output?.x === 0 &&
+              candidate.end?.x === 0 &&
+              source >= candidate.output.y &&
+              source < candidate.end.y
+          )
+        )
+          cursor.fillRect(3, row * refs.metrics.current.height, 1, refs.metrics.current.height)
+      }
+    }
+    if (refs.highlight.current) {
+      cursor.save()
+      const paintMatch = (match: TerminalSearchProjection['matches'][number], selected: boolean) => {
+        const first = projection
+            ? terminalVisualAt(projection, match.start)
+            : match.start.y - (refs.sourceFrame.current?.sourceOrigin ?? 0),
+          last = projection
+            ? terminalVisualAt(projection, match.end)
+            : match.end.y - (refs.sourceFrame.current?.sourceOrigin ?? 0)
+        if (first === null || last === null) return
+        cursor.fillStyle = selected ? refs.currentMatchColor.current : 'rgba(234,179,8,0.22)'
+        for (let y = Math.max(0, first); y <= Math.min(screen.rows - 1, last); y++) {
+          if (projection && terminalSourceAt(projection, y) === null) continue
+          const left = 8 + (y === first ? match.start.x : 0) * refs.metrics.current.width
+          const top = y * refs.metrics.current.height
+          const matchWidth =
+            ((y === last ? match.end.x + 1 : screen.cols) - (y === first ? match.start.x : 0)) *
+            refs.metrics.current.width
+          cursor.fillRect(left, top, matchWidth, refs.metrics.current.height)
+          if (selected) {
+            const { r, g, b } = screen.foreground
+            cursor.strokeStyle = `rgb(${r},${g},${b})`
+            cursor.lineWidth = 2
+            cursor.strokeRect(left + 1, top + 1, matchWidth - 2, refs.metrics.current.height - 2)
+          }
+        }
+      }
+      for (const match of refs.highlight.current.matches) paintMatch(match, false)
+      if (refs.highlight.current.selected?.range) paintMatch(refs.highlight.current.selected.range, true)
+      cursor.restore()
+    }
+    const range = refs.selection.current
+    if (range && range.epoch === refs.epoch.current) {
+      const [start, end] =
+        range.start.y * screen.cols + range.start.x <= range.end.y * screen.cols + range.end.x
+          ? [range.start, range.end]
+          : [range.end, range.start]
+      cursor.fillStyle = 'rgba(72, 122, 191, 0.35)'
+      for (let row = start.y; row <= end.y; row++) {
+        if (refs.projected.current && terminalSourceAt(refs.projected.current, row) === null) continue
+        const left = range.rectangle ? Math.min(start.x, end.x) : row === start.y ? start.x : 0
+        const right = range.rectangle ? Math.max(start.x, end.x) + 1 : row === end.y ? end.x + 1 : screen.cols
+        cursor.fillRect(
+          8 + left * refs.metrics.current.width,
+          row * refs.metrics.current.height,
+          (right - left) * refs.metrics.current.width,
+          refs.metrics.current.height
+        )
+      }
+    }
+    if (refs.input.current) {
+      refs.input.current.style.left = `${8 + Math.max(0, screen.cursorX) * refs.metrics.current.width}px`
+      refs.input.current.style.top = `${Math.max(0, screen.cursorY) * refs.metrics.current.height - (isFixedScreen(frame) ? (refs.scrollViewport.current?.scrollTop ?? 0) : 0)}px`
+    }
+    refs.viewRevision.current = refs.pendingRevision.current
+    refs.dirty.current.clear()
+    refs.force.current = false
+  }
+
+  const schedule = () => {
+    if (refs.draw.current === null) refs.draw.current = requestAnimationFrame(paint)
+  }
+
+  const send = (intent: Action, acceptedPress?: Promise<boolean>): Promise<'handled' | 'unhandled' | 'rejected'> => {
+    const { setControlPending, setControlling, setError, setGeometryReady, t } = depsRef.current
+    if (!acceptsActions() || (intent.kind === 'rerun' && (refs.composing.current || refs.queued.current)))
+      return Promise.resolve('rejected')
+    const action: WireAction =
+      intent.kind === 'key' || intent.kind === 'paste' ? { ...intent, geometryEpoch: refs.epoch.current } : intent
+    const controlChange = action.kind === 'take-control' || action.kind === 'return-control'
+    if (controlChange) {
+      refs.controlEpoch.current++
+      setGeometryReady(false)
+      setControlPending(true)
+    }
+    const viewId = refs.view.current
+    const controlRevision = refs.current.current.controlRevision
+    const geometry = refs.measuredGeometry.current
+    if (action.kind === 'key' || action.kind === 'paste') {
+      scrollTo(0, null)
+      refs.selection.current = null
+      refs.force.current = true
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(action)).byteLength
+    if (!viewId || refs.queued.current >= 32 || refs.queuedBytes.current + bytes > 128 * 1024) {
+      if (controlChange) setControlPending(false)
+      setError(t('terminal.error.input_queue'))
+      return Promise.resolve('rejected')
+    }
+    refs.queued.current++
+    refs.queuedBytes.current += bytes
+    let outcome: 'handled' | 'unhandled' | 'rejected' = 'rejected'
+    const work = refs.queue.current
+      .then(async () => {
+        if (acceptedPress && !(await acceptedPress)) return
+        if (!acceptsActions()) return
+        // A takeover invalidates resizes queued against the old control revision.
+        if (action.kind === 'resize' && refs.current.current.controlRevision !== controlRevision) return
+        if (refs.view.current !== viewId) throw new Error(depsRef.current.t('terminal.error.view_changed'))
+        const submitted =
+          action.kind === 'resize'
+            ? { ...action, geometryEpoch: refs.current.current.geometryEpoch ?? refs.epoch.current }
+            : action
+        const submit = () =>
+          ipcApi.request('terminal.action', {
+            viewId,
+            operationId: ++refs.sequence.current,
+            controlRevision,
+            action: submitted
+          })
+        let receipt = await submit()
+        for (const delay of [100, 300]) {
+          if (action.kind !== 'resize' || receipt.kind !== 'rejected' || receipt.reason !== 'capacity_exceeded') break
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          if (
+            !acceptsActions() ||
+            refs.view.current !== viewId ||
+            refs.current.current.controlRevision !== controlRevision ||
+            refs.measuredGeometry.current !== geometry ||
+            refs.current.current.control.kind !== 'user'
+          )
+            return
+          receipt = await submit()
+        }
+        if (action.kind === 'focus') return
+        if (receipt.kind === 'rejected' && receipt.reason === 'stale_control' && action.kind === 'wheel') return
+        if (receipt.kind === 'rejected' && receipt.reason === 'stale_generation') {
+          if (acceptsActions()) setError({ reason: receipt.reason })
+          return
+        }
+        if (receipt.kind !== 'resource')
+          throw new Error(
+            depsRef.current.t('terminal.error.rejected', {
+              reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown'
+            })
+          )
+        if (receipt.resource.revision >= refs.current.current.revision) refs.current.current = receipt.resource
+        depsRef.current.onResource(receipt.resource)
+        if (!acceptsActions()) return
+        if (controlChange) {
+          refs.measuredGeometry.current = ''
+          refs.confirmedGeometry.current = ''
+        }
+        if (action.kind === 'take-control') setControlling(true)
+        if (action.kind === 'take-control') refs.input.current?.focus()
+        if (action.kind === 'return-control') setControlling(false)
+        outcome = receipt.inputHandled === true || action.kind === 'resize' ? 'handled' : 'unhandled'
+        setError(null)
+      })
+      .catch((cause: unknown) => {
+        if (acceptsActions()) setError(cause instanceof Error ? cause.message : String(cause))
+      })
+      .finally(() => {
+        if (controlChange) {
+          refs.controlEpoch.current++
+          setControlPending(false)
+        }
+        refs.queued.current--
+        refs.queuedBytes.current -= bytes
+        refs.refreshView.current?.()
+      })
+    refs.queue.current = work
+    return work.then(() => outcome)
+  }
+
+  const mouseData = (
+    event: MouseEvent | React.PointerEvent,
+    action: 'press' | 'motion' | 'release'
+  ): GhosttyMouseInput => {
+    const rect = refs.root.current!.getBoundingClientRect()
+    return {
+      action,
+      button: event.button === 0 ? 1 : event.button === 1 ? 3 : event.button === 2 ? 2 : null,
+      mods: mods(event),
+      x: Math.max(0, event.clientX - rect.left + refs.root.current!.scrollLeft),
+      y: (() => {
+        const pan = isFixedScreen(refs.sourceFrame.current) ? (refs.scrollViewport.current?.scrollTop ?? 0) : 0
+        const visual = Math.floor((event.clientY - rect.top + pan) / refs.metrics.current.height)
+        const source = refs.projected.current ? terminalSourceAt(refs.projected.current, visual) : null
+        return source === null
+          ? Math.max(0, event.clientY - rect.top + pan)
+          : (source - ((refs.sourceFrame.current?.sourceTotal ?? 0) - (refs.snapshot.current?.rows ?? 0))) *
+              refs.metrics.current.height
+      })(),
+      screenWidth: Math.max(rect.width, (refs.snapshot.current?.cols ?? 1) * refs.metrics.current.width + 16),
+      screenHeight: Math.max(rect.height, (refs.snapshot.current?.rows ?? 1) * refs.metrics.current.height + 16),
+      cellWidth: refs.metrics.current.width,
+      cellHeight: refs.metrics.current.height,
+      paddingLeft: 8,
+      paddingRight: 8,
+      paddingTop: 0,
+      paddingBottom: 16,
+      anyButtonPressed: event.buttons !== 0
+    }
+  }
+
+  const onScroll = () => {
+    const element = refs.scrollViewport.current
+    if (!element) return
+    if (refs.chrome.current) refs.chrome.current.style.left = `${element.scrollLeft}px`
+    if (isFixedScreen(refs.sourceFrame.current)) {
+      schedule()
+      return
+    }
+    const row = Math.round(element.scrollTop / refs.metrics.current.height)
+    // Our own writes and the browser's caret reveal also scroll; only a new row is a request to move.
+    if (row === refs.scrolledRow.current) return
+    refs.scrolledRow.current = row
+    // A taller panel clamps the scroller, and new frames extend it late; its own end still means follow.
+    const atEnd = element.scrollHeight - element.clientHeight - element.scrollTop < refs.metrics.current.height / 2
+    const next = atEnd ? 0 : Math.max(0, refs.scrollRange.current - row)
+    if (next === refs.offset.current) return
+    const frame = refs.sourceFrame.current
+    // Live output without blocks has no projection yet; its rows still tell which one this scroll shows first.
+    const nextLayout =
+      refs.projected.current ?? (frame && terminalBlockLayout([], frame.sourceTotal ?? 0, frame.snapshot.rows, 0))
+    scrollTo(next, nextLayout)
+    refs.selection.current = null
+    refs.force.current = true
+    refs.refreshView.current?.()
+  }
+
+  const flushFind = async () => {
+    if (refs.findTimer.current) clearTimeout(refs.findTimer.current)
+    const state = refs.findRef.current,
+      viewId = refs.view.current
+    if (!viewId) return null
+    const scope =
+      state.scope === 'block' ? { kind: 'block' as const, blockId: state.blockId } : { kind: 'terminal' as const }
+    const signature = JSON.stringify({ scope, needle: state.needle })
+    if (signature !== refs.searchQuery.current.signature) {
+      void ipcApi
+        .request('terminal.search.close', { viewId, queryRevision: refs.searchQuery.current.revision })
+        .catch(() => {})
+      refs.searchQuery.current = { revision: refs.searchQuery.current.revision + 1, signature }
+    }
+    const revision = refs.searchQuery.current.revision
+    const result = await ipcApi.request('terminal.search.set', {
+      viewId,
+      queryRevision: revision,
+      scope,
+      needle: state.needle
+    })
+    if (refs.view.current !== viewId || refs.searchQuery.current.revision !== revision) return null
+    depsRef.current.setSearchResult(result)
+    refs.highlight.current = result
+    refs.refreshView.current?.()
+    schedule()
+    return result
+  }
+
+  return {
+    acceptsActions,
+    controlBlocks,
+    findPaddingRows,
+    flushFind,
+    hiddenHeader,
+    mouseData,
+    onScroll,
+    paint,
+    rememberExpansion,
+    schedule,
+    scrollTo,
+    send,
+    syncScrollPosition,
+    visibleRows
+  }
+}
+
 export function useTerminalView({
   resource,
   active,
@@ -111,12 +582,6 @@ export function useTerminalView({
   const viewport = useRef<DOMRectReadOnly | null>(null)
   const current = useRef(resource)
   if (resource.id !== current.current.id || resource.revision >= current.current.revision) current.current = resource
-  const closingRef = useRef(closing)
-  closingRef.current = closing
-  const acceptsActions = useCallback(
-    () => !closingRef.current && current.current.cleanup === 'none' && current.current.process.kind === 'running',
-    []
-  )
   const callback = useRef(onResource)
   callback.current = onResource
   const view = useRef<string | null>(null)
@@ -126,26 +591,8 @@ export function useTerminalView({
   const presentation = savedPresentation ?? fallbackPresentation.current
   const expandedBlocks = useMemo(() => (presentation.expandedBlocks ??= new Set<string>()), [presentation])
   const expansionRevision = useRef(0)
-  const rememberExpansion = useCallback(
-    (id: string) => {
-      if (expandedBlocks.has(id)) return false
-      expandedBlocks.add(id)
-      expansionRevision.current++
-      return true
-    },
-    [expandedBlocks]
-  )
   const offset = useRef(presentation.offset)
   const anchor = useRef<TerminalViewLayout['anchor']>(null)
-  const scrollTo = useCallback(
-    (next: number, layout: TerminalBlockLayout | null) => {
-      offset.current = next
-      anchor.current =
-        layout && next ? terminalTopAnchor({ ...layout, top: Math.max(0, layout.total - layout.rows - next) }) : null
-      presentation.offset = next
-    },
-    [presentation]
-  )
   const blocks = useRef<TerminalBlockSummary[]>([])
   const sourceFrame = useRef<TerminalViewFrame | null>(null)
   const projected = useRef<TerminalBlockLayout | null>(null)
@@ -166,14 +613,6 @@ export function useTerminalView({
   findRef.current = find
   const [currentBlockId, setCurrentBlockId] = useState<string | null>(null)
   const currentBlock = useRef<string | null>(null)
-  const hiddenHeader = useCallback(
-    () => (findVisible.current && findRef.current.scope === 'block' ? findRef.current.blockId : null),
-    []
-  )
-  const controlBlocks = useCallback(
-    (values: TerminalBlockSummary[]) => values.filter((block) => block.id !== hiddenHeader()),
-    [hiddenHeader]
-  )
   const projectedHeader = useRef<string | null>(null)
   const [searchResult, setSearchResult] = useState<TerminalSearchProjection | null>(null)
   const searchQuery = useRef({ revision: 0, signature: '' })
@@ -240,276 +679,105 @@ export function useTerminalView({
   scrollGeometryRef.current = scrollGeometry
   const scrollRange = useRef(0)
   const scrolledRow = useRef(0)
-  const syncScrollPosition = useCallback((maxOffset: number, targetOffset: number) => {
-    const element = scrollViewport.current
-    if (!element || offset.current !== targetOffset) return
-    const top = Math.max(0, maxOffset - targetOffset) * metrics.current.height
-    if (Math.round(element.scrollTop / metrics.current.height) !== Math.round(top / metrics.current.height))
-      element.scrollTop = top
-    scrolledRow.current = Math.round(element.scrollTop / metrics.current.height)
-  }, [])
-  const visibleRows = useCallback(
-    (rows: number) =>
-      viewport.current
-        ? Math.min(rows, Math.max(1, Math.floor((viewport.current.height - 16) / metrics.current.height)))
-        : rows,
-    []
+
+  const [depsRef] = useState<{ current: TerminalViewActionDeps }>(() => ({
+    current: {
+      closing,
+      expandedBlocks,
+      onResource,
+      presentation,
+      setControlPending,
+      setControlling,
+      setError,
+      setGeometryReady,
+      setSearchResult,
+      t
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      closing,
+      expandedBlocks,
+      onResource,
+      presentation,
+      setControlPending,
+      setControlling,
+      setError,
+      setGeometryReady,
+      setSearchResult,
+      t
+    }
+  }, [depsRef, closing, expandedBlocks, onResource, presentation, t])
+  const [actions] = useState(() =>
+    createTerminalViewActions(depsRef, {
+      anchor,
+      blocks,
+      blockSelectionColor,
+      canvas,
+      chrome,
+      composing,
+      confirmedGeometry,
+      controlEpoch,
+      current,
+      currentMatchColor,
+      cursorOn,
+      dirty,
+      draw,
+      epoch,
+      expansionRevision,
+      findPadding,
+      findRef,
+      findTimer,
+      findVisible,
+      focus,
+      font,
+      force,
+      highlight,
+      input,
+      measuredGeometry,
+      metrics,
+      offset,
+      overlay,
+      pendingRevision,
+      projected,
+      queue,
+      queued,
+      queuedBytes,
+      refreshView,
+      root,
+      scrolledRow,
+      scrollRange,
+      scrollViewport,
+      searchQuery,
+      selection,
+      sequence,
+      snapshot,
+      sourceFrame,
+      theme,
+      view,
+      viewport,
+      viewRevision
+    })
   )
-  const findPaddingRows = useCallback(
-    (rows: number) => Math.min(Math.max(0, visibleRows(rows) - 1), findVisible.current ? findPadding.current : 0),
-    [visibleRows]
-  )
+  const {
+    acceptsActions,
+    controlBlocks,
+    findPaddingRows,
+    flushFind,
+    hiddenHeader,
+    mouseData,
+    onScroll,
+    rememberExpansion,
+    schedule,
+    scrollTo,
+    send,
+    syncScrollPosition,
+    visibleRows
+  } = actions
 
   useLayoutEffect(() => {
     syncScrollPosition(scrollGeometry.maxOffset, scrollGeometry.offset)
   }, [scrollGeometry, syncScrollPosition])
-
-  const paint = useCallback(() => {
-    draw.current = null
-    const screen = snapshot.current
-    const content = canvas.current?.getContext('2d')
-    const cursor = overlay.current?.getContext('2d')
-    const bounds = viewport.current
-    if (!screen || !content || !cursor || !bounds) return
-    const frame = sourceFrame.current
-    const projection = projected.current
-    const width = Math.max(bounds.width, screen.cols * metrics.current.width + 16)
-    const height = isFixedScreen(frame)
-      ? Math.max(bounds.height, screen.rows * metrics.current.height + 16)
-      : bounds.height
-    const ratio = devicePixelRatio || 1
-    for (const surface of [content.canvas, cursor.canvas]) {
-      const pixels = Math.round(width * ratio)
-      const pixelHeight = Math.round(height * ratio)
-      if (surface.width !== pixels || surface.height !== pixelHeight) {
-        surface.width = pixels
-        surface.height = pixelHeight
-        surface.getContext('2d')?.setTransform(ratio, 0, 0, ratio, 0, 0)
-        force.current = true
-      }
-      surface.style.width = `${width}px`
-      surface.style.height = `${height}px`
-      surface.style.transform = isFixedScreen(frame) ? `translateY(-${scrollViewport.current?.scrollTop ?? 0}px)` : ''
-    }
-    renderGhosttySnapshot({
-      context: content,
-      snapshot: { ...screen, cursorVisible: false, dirtyRows: dirty.current },
-      metrics: metrics.current,
-      fontSize: 14,
-      fontFamily: font.current,
-      padding: 8,
-      originY: 0,
-      forceFull: force.current,
-      cursorOn: false
-    })
-    cursor.clearRect(0, 0, cursor.canvas.width, cursor.canvas.height)
-    const activeBlock = findVisible.current && findRef.current.scope === 'block' ? findRef.current.blockId : null
-    const block = !isFixedScreen(frame) && blocks.current.find((block) => block.id === activeBlock)
-    const blockRows = block && terminalBlockSourceRows(block, frame?.sourceContentEnd ?? 0)
-    if (blockRows && projection) {
-      const first = terminalVisualAt(projection, { x: 0, y: blockRows.start })
-      const last = terminalVisualAt(projection, { x: 0, y: blockRows.end - 1 })
-      if (first !== null && last !== null) {
-        const top = Math.max(0, first),
-          bottom = Math.min(screen.rows, last + 1)
-        if (bottom > top) {
-          cursor.fillStyle = blockSelectionColor.current
-          cursor.fillRect(0, top * metrics.current.height, width, (bottom - top) * metrics.current.height)
-        }
-      }
-    }
-    renderGhosttyCursor({
-      context: cursor,
-      snapshot: screen,
-      metrics: metrics.current,
-      fontSize: 14,
-      fontFamily: font.current,
-      padding: 8,
-      originY: 0,
-      cursorOn: cursorOn.current || !screen.cursorBlinking || !focus.current,
-      focused: focus.current
-    })
-    if (projection && theme.current) {
-      const { r, g, b } = theme.current.foreground
-      cursor.fillStyle = `rgba(${r},${g},${b},0.16)`
-      for (let row = 0; row < screen.rows; row++) {
-        const source = terminalSourceAt(projection, row)
-        if (
-          source !== null &&
-          blocks.current.some(
-            (block) =>
-              block.reliable &&
-              block.output?.x === 0 &&
-              block.end?.x === 0 &&
-              source >= block.output.y &&
-              source < block.end.y
-          )
-        )
-          cursor.fillRect(3, row * metrics.current.height, 1, metrics.current.height)
-      }
-    }
-    if (highlight.current) {
-      cursor.save()
-      const paintMatch = (match: TerminalSearchProjection['matches'][number], selected: boolean) => {
-        const first = projection
-            ? terminalVisualAt(projection, match.start)
-            : match.start.y - (sourceFrame.current?.sourceOrigin ?? 0),
-          last = projection
-            ? terminalVisualAt(projection, match.end)
-            : match.end.y - (sourceFrame.current?.sourceOrigin ?? 0)
-        if (first === null || last === null) return
-        cursor.fillStyle = selected ? currentMatchColor.current : 'rgba(234,179,8,0.22)'
-        for (let y = Math.max(0, first); y <= Math.min(screen.rows - 1, last); y++) {
-          if (projection && terminalSourceAt(projection, y) === null) continue
-          const left = 8 + (y === first ? match.start.x : 0) * metrics.current.width
-          const top = y * metrics.current.height
-          const width =
-            ((y === last ? match.end.x + 1 : screen.cols) - (y === first ? match.start.x : 0)) * metrics.current.width
-          cursor.fillRect(left, top, width, metrics.current.height)
-          if (selected) {
-            const { r, g, b } = screen.foreground
-            cursor.strokeStyle = `rgb(${r},${g},${b})`
-            cursor.lineWidth = 2
-            cursor.strokeRect(left + 1, top + 1, width - 2, metrics.current.height - 2)
-          }
-        }
-      }
-      for (const match of highlight.current.matches) paintMatch(match, false)
-      if (highlight.current.selected?.range) paintMatch(highlight.current.selected.range, true)
-      cursor.restore()
-    }
-    const range = selection.current
-    if (range && range.epoch === epoch.current) {
-      const [start, end] =
-        range.start.y * screen.cols + range.start.x <= range.end.y * screen.cols + range.end.x
-          ? [range.start, range.end]
-          : [range.end, range.start]
-      cursor.fillStyle = 'rgba(72, 122, 191, 0.35)'
-      for (let row = start.y; row <= end.y; row++) {
-        if (projected.current && terminalSourceAt(projected.current, row) === null) continue
-        const left = range.rectangle ? Math.min(start.x, end.x) : row === start.y ? start.x : 0
-        const right = range.rectangle ? Math.max(start.x, end.x) + 1 : row === end.y ? end.x + 1 : screen.cols
-        cursor.fillRect(
-          8 + left * metrics.current.width,
-          row * metrics.current.height,
-          (right - left) * metrics.current.width,
-          metrics.current.height
-        )
-      }
-    }
-    if (input.current) {
-      input.current.style.left = `${8 + Math.max(0, screen.cursorX) * metrics.current.width}px`
-      input.current.style.top = `${Math.max(0, screen.cursorY) * metrics.current.height - (isFixedScreen(frame) ? (scrollViewport.current?.scrollTop ?? 0) : 0)}px`
-    }
-    viewRevision.current = pendingRevision.current
-    dirty.current.clear()
-    force.current = false
-  }, [])
-  const schedule = useCallback(() => {
-    if (draw.current === null) draw.current = requestAnimationFrame(paint)
-  }, [paint])
-
-  const send = useCallback(
-    (intent: Action, acceptedPress?: Promise<boolean>): Promise<'handled' | 'unhandled' | 'rejected'> => {
-      if (!acceptsActions() || (intent.kind === 'rerun' && (composing.current || queued.current)))
-        return Promise.resolve('rejected')
-      const action: WireAction =
-        intent.kind === 'key' || intent.kind === 'paste' ? { ...intent, geometryEpoch: epoch.current } : intent
-      const controlChange = action.kind === 'take-control' || action.kind === 'return-control'
-      if (controlChange) {
-        controlEpoch.current++
-        setGeometryReady(false)
-        setControlPending(true)
-      }
-      const viewId = view.current
-      const controlRevision = current.current.controlRevision
-      const geometry = measuredGeometry.current
-      if (action.kind === 'key' || action.kind === 'paste') {
-        scrollTo(0, null)
-        selection.current = null
-        force.current = true
-      }
-      const bytes = new TextEncoder().encode(JSON.stringify(action)).byteLength
-      if (!viewId || queued.current >= 32 || queuedBytes.current + bytes > 128 * 1024) {
-        if (controlChange) setControlPending(false)
-        setError(t('terminal.error.input_queue'))
-        return Promise.resolve('rejected')
-      }
-      queued.current++
-      queuedBytes.current += bytes
-      let outcome: 'handled' | 'unhandled' | 'rejected' = 'rejected'
-      const work = queue.current
-        .then(async () => {
-          if (acceptedPress && !(await acceptedPress)) return
-          if (!acceptsActions()) return
-          // A takeover invalidates resizes queued against the old control revision.
-          if (action.kind === 'resize' && current.current.controlRevision !== controlRevision) return
-          if (view.current !== viewId) throw new Error(t('terminal.error.view_changed'))
-          const submitted =
-            action.kind === 'resize'
-              ? { ...action, geometryEpoch: current.current.geometryEpoch ?? epoch.current }
-              : action
-          const submit = () =>
-            ipcApi.request('terminal.action', {
-              viewId,
-              operationId: ++sequence.current,
-              controlRevision,
-              action: submitted
-            })
-          let receipt = await submit()
-          for (const delay of [100, 300]) {
-            if (action.kind !== 'resize' || receipt.kind !== 'rejected' || receipt.reason !== 'capacity_exceeded') break
-            await new Promise((resolve) => setTimeout(resolve, delay))
-            if (
-              !acceptsActions() ||
-              view.current !== viewId ||
-              current.current.controlRevision !== controlRevision ||
-              measuredGeometry.current !== geometry ||
-              current.current.control.kind !== 'user'
-            )
-              return
-            receipt = await submit()
-          }
-          if (action.kind === 'focus') return
-          if (receipt.kind === 'rejected' && receipt.reason === 'stale_control' && action.kind === 'wheel') return
-          if (receipt.kind === 'rejected' && receipt.reason === 'stale_generation') {
-            if (acceptsActions()) setError({ reason: receipt.reason })
-            return
-          }
-          if (receipt.kind !== 'resource')
-            throw new Error(
-              t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
-            )
-          if (receipt.resource.revision >= current.current.revision) current.current = receipt.resource
-          callback.current(receipt.resource)
-          if (!acceptsActions()) return
-          if (controlChange) {
-            measuredGeometry.current = ''
-            confirmedGeometry.current = ''
-          }
-          if (action.kind === 'take-control') setControlling(true)
-          if (action.kind === 'take-control') input.current?.focus()
-          if (action.kind === 'return-control') setControlling(false)
-          outcome = receipt.inputHandled === true || action.kind === 'resize' ? 'handled' : 'unhandled'
-          setError(null)
-        })
-        .catch((cause: unknown) => {
-          if (acceptsActions()) setError(cause instanceof Error ? cause.message : String(cause))
-        })
-        .finally(() => {
-          if (controlChange) {
-            controlEpoch.current++
-            setControlPending(false)
-          }
-          queued.current--
-          queuedBytes.current -= bytes
-          refreshView.current?.()
-        })
-      queue.current = work
-      return work.then(() => outcome)
-    },
-    [t, acceptsActions, scrollTo]
-  )
 
   useEffect(() => {
     if (!takeControlOnAttach) {
@@ -861,6 +1129,7 @@ export function useTerminalView({
     scrollTo,
     syncScrollPosition,
     expandedBlocks,
+    presentation,
     visibleRows,
     hiddenHeader,
     findPaddingRows
@@ -1003,36 +1272,6 @@ export function useTerminalView({
     range.end = end
     schedule()
   }
-  const mouseData = useCallback(
-    (event: MouseEvent | React.PointerEvent, action: 'press' | 'motion' | 'release'): GhosttyMouseInput => {
-      const rect = root.current!.getBoundingClientRect()
-      return {
-        action,
-        button: event.button === 0 ? 1 : event.button === 1 ? 3 : event.button === 2 ? 2 : null,
-        mods: mods(event),
-        x: Math.max(0, event.clientX - rect.left + root.current!.scrollLeft),
-        y: (() => {
-          const pan = isFixedScreen(sourceFrame.current) ? (scrollViewport.current?.scrollTop ?? 0) : 0
-          const visual = Math.floor((event.clientY - rect.top + pan) / metrics.current.height)
-          const source = projected.current ? terminalSourceAt(projected.current, visual) : null
-          return source === null
-            ? Math.max(0, event.clientY - rect.top + pan)
-            : (source - ((sourceFrame.current?.sourceTotal ?? 0) - (snapshot.current?.rows ?? 0))) *
-                metrics.current.height
-        })(),
-        screenWidth: Math.max(rect.width, (snapshot.current?.cols ?? 1) * metrics.current.width + 16),
-        screenHeight: Math.max(rect.height, (snapshot.current?.rows ?? 1) * metrics.current.height + 16),
-        cellWidth: metrics.current.width,
-        cellHeight: metrics.current.height,
-        paddingLeft: 8,
-        paddingRight: 8,
-        paddingTop: 0,
-        paddingBottom: 16,
-        anyButtonPressed: event.buttons !== 0
-      }
-    },
-    []
-  )
   const lastMouse = useRef<GhosttyMouseInput | null>(null)
   const mouse = (
     event: React.PointerEvent,
@@ -1058,31 +1297,6 @@ export function useTerminalView({
       (outcome) => outcome === 'handled'
     )
   }
-  const onScroll = useCallback(() => {
-    const element = scrollViewport.current
-    if (!element) return
-    if (chrome.current) chrome.current.style.left = `${element.scrollLeft}px`
-    if (isFixedScreen(sourceFrame.current)) {
-      schedule()
-      return
-    }
-    const row = Math.round(element.scrollTop / metrics.current.height)
-    // Our own writes and the browser's caret reveal also scroll; only a new row is a request to move.
-    if (row === scrolledRow.current) return
-    scrolledRow.current = row
-    // A taller panel clamps the scroller, and new frames extend it late; its own end still means follow.
-    const atEnd = element.scrollHeight - element.clientHeight - element.scrollTop < metrics.current.height / 2
-    const next = atEnd ? 0 : Math.max(0, scrollRange.current - row)
-    if (next === offset.current) return
-    const frame = sourceFrame.current
-    // Live output without blocks has no projection yet; its rows still tell which one this scroll shows first.
-    const layout =
-      projected.current ?? (frame && terminalBlockLayout([], frame.sourceTotal ?? 0, frame.snapshot.rows, 0))
-    scrollTo(next, layout)
-    selection.current = null
-    force.current = true
-    refreshView.current?.()
-  }, [scrollTo, schedule])
   useEffect(() => {
     const element = root.current
     if (!element || !active) return
@@ -1181,7 +1395,8 @@ export function useTerminalView({
     const text = selectedText()
     if (text !== null) void navigator.clipboard.writeText(text).catch((cause: unknown) => setError(String(cause)))
   }
-  const controlled = acceptsActions() && controlling && resource.control.kind === 'user'
+  const acceptsActionsNow = canAcceptTerminalActions(closing, current.current)
+  const controlled = acceptsActionsNow && controlling && resource.control.kind === 'user'
   const canInput = controlled && geometryReady && !resizeSuspended
   const canRun =
     canInput &&
@@ -1204,34 +1419,6 @@ export function useTerminalView({
     schedule()
     if (active) input.current?.focus({ preventScroll: true })
   }
-  const flushFind = useCallback(async () => {
-    if (findTimer.current) clearTimeout(findTimer.current)
-    const state = findRef.current,
-      viewId = view.current
-    if (!viewId) return null
-    const scope =
-      state.scope === 'block' ? { kind: 'block' as const, blockId: state.blockId } : { kind: 'terminal' as const }
-    const signature = JSON.stringify({ scope, needle: state.needle })
-    if (signature !== searchQuery.current.signature) {
-      void ipcApi
-        .request('terminal.search.close', { viewId, queryRevision: searchQuery.current.revision })
-        .catch(() => {})
-      searchQuery.current = { revision: searchQuery.current.revision + 1, signature }
-    }
-    const revision = searchQuery.current.revision
-    const result = await ipcApi.request('terminal.search.set', {
-      viewId,
-      queryRevision: revision,
-      scope,
-      needle: state.needle
-    })
-    if (view.current !== viewId || searchQuery.current.revision !== revision) return null
-    setSearchResult(result)
-    highlight.current = result
-    refreshView.current?.()
-    schedule()
-    return result
-  }, [schedule])
   const changeFind = (needle: string) => {
     if (findPadding.current) {
       findPadding.current = 0
@@ -1488,11 +1675,11 @@ export function useTerminalView({
     }
   }
   const menuActions: TerminalMenuAction[] = [
-    ...(acceptsActions() && (!controlled || agentConnected)
+    ...(acceptsActionsNow && (!controlled || agentConnected)
       ? [
           {
             label: t(controlled ? 'terminal.return_control' : 'terminal.take_control'),
-            disabled: !acceptsActions() || controlPending || takeControlOnAttach,
+            disabled: !acceptsActionsNow || controlPending || takeControlOnAttach,
             onSelect: () => void send({ kind: controlled ? 'return-control' : 'take-control' })
           }
         ]
@@ -1597,7 +1784,7 @@ export function useTerminalView({
     presentation,
     mousePress,
     offset,
-    error: typeof error === 'string' ? error : error && acceptsActions() ? t('terminal.unavailable') : null,
+    error: typeof error === 'string' ? error : error && acceptsActionsNow ? t('terminal.unavailable') : null,
     viewError,
     accessible,
     composition,

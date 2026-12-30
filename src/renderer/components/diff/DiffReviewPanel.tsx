@@ -1,6 +1,6 @@
 import type { AnyContractRouter } from '@orpc/contract'
 import { Check, ChevronDown, FileDiff, List, ListFilter, RefreshCw } from 'lucide-react'
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
@@ -259,6 +259,372 @@ function DiffPaneSplit({
   )
 }
 
+function createDiffSourceContext(
+  scope: AgentSessionScope,
+  pluginHostBridge: ReturnType<typeof useOptionalPluginUiHostBridge>,
+  { pluginId, generation }: Pick<DiffSourceEntry, 'pluginId' | 'generation'>,
+  signal?: AbortSignal
+): AgentDiffSourceContext {
+  if (!pluginId) {
+    return { scope, signal }
+  }
+  const invokeRpc = pluginHostBridge?.invokeRpc
+  return {
+    scope,
+    signal,
+    subscribeEvent: pluginHostBridge
+      ? (event, onChange) =>
+          pluginHostBridge.subscribeEvent(pluginId, event, (_payload, eventScope) => {
+            if (!eventScope || eventScope.workspacePath !== scope.workspacePath) return
+            if (eventScope.sessionId && eventScope.sessionId !== scope.sessionId) return
+            onChange()
+          })
+      : undefined,
+    ...(invokeRpc
+      ? {
+          createRpcClient: <TContract extends AnyContractRouter>() =>
+            createPluginRpcClient<TContract>(pluginId, invokeRpc, generation)
+        }
+      : undefined),
+    t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
+  }
+}
+
+interface DiffReviewPanelActionDeps {
+  readonly active: boolean
+  readonly contexts: ReturnType<typeof getRegistryDiffCache>['contexts']
+  readonly fetchScheduler: DiffFetchScheduler
+  readonly historyLoads: Map<
+    string,
+    { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
+  >
+  readonly historySeqRef: React.RefObject<number>
+  readonly isWide: boolean
+  readonly lastConsumedTargetSeqRef: React.RefObject<number>
+  readonly lastHistoryBySourceKeyRef: React.RefObject<Map<string, LoadedScopeEntry[]>>
+  readonly latestTargetSeqRef: React.RefObject<number>
+  readonly loadedOwner: LoadedScopeEntry | null
+  readonly loadedScopes: readonly LoadedScopeEntry[]
+  readonly orderedSources: readonly DiffSourceEntry[]
+  readonly pendingFilePathRef: React.RefObject<string | null>
+  readonly pendingScrollPathRef: React.RefObject<string | null>
+  readonly pluginHostBridge: ReturnType<typeof useOptionalPluginUiHostBridge>
+  readonly previews: ReturnType<typeof getRegistryDiffCache>['previews']
+  readonly registryCache: ReturnType<typeof getRegistryDiffCache>
+  readonly scope: AgentSessionScope
+  readonly scopeLoads: Map<
+    string,
+    { source: AgentDiffSourceContribution; controller: AbortController; result: Promise<LoadedScopeEntry[]> }
+  >
+  readonly sectionRefs: React.RefObject<Map<string, HTMLDivElement>>
+  readonly selectedFilePathRef: React.RefObject<string | null>
+  readonly sessionCachePrefix: string
+  readonly sessionStorageKey: string | null
+  readonly setHistoryLoading: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setHistoryScopes: React.Dispatch<React.SetStateAction<LoadedScopeEntry[]>>
+  readonly setLastScopePref: (value: DiffScopePreference | null) => void
+  readonly setNarrowTreeOpen: React.Dispatch<React.SetStateAction<boolean>>
+  readonly setPinnedTarget: React.Dispatch<React.SetStateAction<{ scopeKey: string; path: string } | null>>
+  readonly setRefreshSeq: React.Dispatch<React.SetStateAction<number>>
+  readonly setSearchQuery: React.Dispatch<React.SetStateAction<string>>
+  readonly setSelectedFilePath: React.Dispatch<React.SetStateAction<string | null>>
+  readonly setSelectedScope: React.Dispatch<React.SetStateAction<LoadedScopeEntry | null>>
+  readonly setSessionReviewMap: ReturnType<typeof usePersistCache<'ui.agent.diff_pane.session_review_state'>>[1]
+  readonly setSettings: ReturnType<typeof useDiffPaneSettings>[1]
+  readonly setUnmatchedTargetScopeId: React.Dispatch<React.SetStateAction<string | null | undefined>>
+  readonly setUnpinnedTreeWorkspaces: ReturnType<
+    typeof usePersistCache<'ui.agent.diff_pane.unpinned_tree_workspaces'>
+  >[1]
+  readonly userInteractedRef: React.RefObject<boolean>
+  readonly workspacePinKey: string
+}
+
+function createDiffReviewPanelActions(depsRef: { readonly current: DiffReviewPanelActionDeps }) {
+  const registerSection = (path: string, element: HTMLDivElement | null) => {
+    if (element) depsRef.current.sectionRefs.current.set(path, element)
+    else depsRef.current.sectionRefs.current.delete(path)
+  }
+
+  const getOrCreateSessionSnapshot = (): CachedDiffSessionSnapshot | null => {
+    const { registryCache, sessionStorageKey } = depsRef.current
+    if (!sessionStorageKey) return null
+    let snapshot = registryCache.sessions.get(sessionStorageKey)
+    if (!snapshot) {
+      snapshot = {
+        primaryScopes: [],
+        selectedScopeKey: null
+      }
+      registryCache.sessions.set(sessionStorageKey, snapshot)
+    }
+    return snapshot
+  }
+
+  const handleRefresh = () => {
+    const {
+      contexts,
+      fetchScheduler,
+      historyLoads,
+      lastHistoryBySourceKeyRef,
+      previews,
+      registryCache,
+      scopeLoads,
+      sessionCachePrefix,
+      sessionStorageKey,
+      setHistoryScopes,
+      setRefreshSeq
+    } = depsRef.current
+    for (const load of scopeLoads.values()) load.controller.abort()
+    scopeLoads.clear()
+    for (const load of historyLoads.values()) load.controller.abort()
+    historyLoads.clear()
+    lastHistoryBySourceKeyRef.current.clear()
+    setHistoryScopes([])
+    fetchScheduler.clear()
+    if (sessionStorageKey) clearCachedSession(registryCache, sessionStorageKey)
+    previews.clearPrefix(sessionCachePrefix)
+    contexts.clearPrefix(sessionCachePrefix)
+    setRefreshSeq((prev) => prev + 1)
+  }
+
+  const loadDiff: DiffReviewActions['loadDiff'] = async (file, contextVersion, { full, signal }) => {
+    const { fetchScheduler, loadedOwner, pluginHostBridge, previews, scope, sessionCachePrefix } = depsRef.current
+    if (!loadedOwner) throw new Error('Diff source is not ready')
+    const read = (readSignal: AbortSignal) =>
+      fetchScheduler.schedule(readSignal, () =>
+        loadedOwner.source.loadFileDiff(
+          createDiffSourceContext(scope, pluginHostBridge, loadedOwner, readSignal),
+          loadedOwner.descriptor.id,
+          file,
+          { full }
+        )
+      )
+    const version = !full
+      ? (file.contentDigest ?? contextVersion ?? (loadedOwner.pluginId ? undefined : file))
+      : undefined
+    return version
+      ? previews.load(`${sessionCachePrefix}${loadedOwner.key}\0${file.path}`, version, read, signal)
+      : read(signal)
+  }
+
+  const loadFullContents: DiffReviewActions['loadFullContents'] = (file, contextVersion, signal) => {
+    const { contexts, loadedOwner, pluginHostBridge, scope, sessionCachePrefix } = depsRef.current
+    const load = loadedOwner?.source.loadFileContents
+    if (!loadedOwner || !load) return Promise.resolve(null)
+    const ctx = createDiffSourceContext(scope, pluginHostBridge, loadedOwner, signal)
+    const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, loadedOwner.descriptor.id, file)
+    const version = file.contentDigest ?? contextVersion
+    return version
+      ? contexts.load(`${sessionCachePrefix}${loadedOwner.key}\0${file.path}`, version, read, signal)
+      : read(signal)
+  }
+
+  const readFullContents: DiffReviewActions['readFullContents'] = async (file) => {
+    const { loadedOwner, pluginHostBridge, scope } = depsRef.current
+    const load = loadedOwner?.source.loadFileContents
+    if (!loadedOwner || !load) return null
+    return load(createDiffSourceContext(scope, pluginHostBridge, loadedOwner), loadedOwner.descriptor.id, file)
+  }
+
+  const handleToggleReviewed: DiffReviewActions['toggleReviewed'] = (file, reviewed) => {
+    const { loadedOwner, sessionStorageKey, setPinnedTarget, setSessionReviewMap } = depsRef.current
+    if (!loadedOwner || !sessionStorageKey) return
+    const digest = file.contentDigest
+    if (!digest) return
+    if (reviewed) {
+      setPinnedTarget((prev) => (prev?.scopeKey === loadedOwner.key && prev.path === file.path ? null : prev))
+    }
+    setSessionReviewMap((prev) =>
+      updateSessionReviewRecord(prev, sessionStorageKey, (current) =>
+        toggleFileReviewedInRecord(current, loadedOwner.key, file.path, digest, reviewed)
+      )
+    )
+  }
+
+  const persistSearchQuery = (nextQuery: string) => {
+    const { sessionStorageKey, setPinnedTarget, setSearchQuery, setSessionReviewMap } = depsRef.current
+    setSearchQuery(nextQuery)
+    if (nextQuery.trim()) setPinnedTarget(null)
+    if (!sessionStorageKey) return
+    setSessionReviewMap((prev) =>
+      updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
+        ...(current ?? { updatedAt: Date.now() }),
+        searchQuery: nextQuery || undefined
+      }))
+    )
+  }
+
+  const loadDeferredHistoryScopes = async (): Promise<LoadedScopeEntry[]> => {
+    const {
+      active,
+      historyLoads,
+      historySeqRef,
+      lastHistoryBySourceKeyRef,
+      orderedSources,
+      pluginHostBridge,
+      scope,
+      setHistoryLoading,
+      setHistoryScopes
+    } = depsRef.current
+    if (!active) return []
+    const historySources = orderedSources.filter((entry) => typeof entry.contribution.listHistoryScopes === 'function')
+    if (historySources.length === 0) return []
+    const seq = ++historySeqRef.current
+    setHistoryLoading(true)
+    try {
+      const results = await Promise.all(
+        historySources.map(async ({ pluginId, generation, contribution }) => {
+          const key = makeSourceInstanceKey(pluginId, contribution.id, generation)
+          let load = historyLoads.get(key)
+          if (load?.source !== contribution) {
+            load?.controller.abort()
+            const request = new AbortController()
+            const result = (async () => {
+              try {
+                const descriptors = await contribution.listHistoryScopes!(
+                  createDiffSourceContext(scope, pluginHostBridge, { pluginId, generation }, request.signal)
+                )
+                return descriptors.map((descriptor) => ({
+                  key: makeScopeKey(contribution.id, descriptor.id),
+                  pluginId,
+                  generation,
+                  source: contribution,
+                  descriptor
+                }))
+              } catch (error) {
+                if (!request.signal.aborted) {
+                  logger.warn(`Diff source "${contribution.id}" listHistoryScopes failed`, {
+                    error: error instanceof Error ? error.message : String(error)
+                  })
+                }
+                return []
+              }
+            })()
+            load = { source: contribution, controller: request, result }
+            historyLoads.set(key, load)
+          }
+          const entries = await load.result
+          if (!load.controller.signal.aborted) {
+            lastHistoryBySourceKeyRef.current.set(key, entries)
+          }
+          return entries
+        })
+      )
+      const merged = results.flat()
+      if (seq === historySeqRef.current) {
+        setHistoryScopes(merged)
+      }
+      return merged
+    } finally {
+      if (seq === historySeqRef.current) setHistoryLoading(false)
+    }
+  }
+
+  const consumePendingTargetRequest = () => {
+    const { lastConsumedTargetSeqRef, latestTargetSeqRef, pendingFilePathRef, setUnmatchedTargetScopeId } =
+      depsRef.current
+    if (latestTargetSeqRef.current >= 0) {
+      lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+    }
+    pendingFilePathRef.current = null
+    setUnmatchedTargetScopeId(null)
+  }
+
+  const handleSelectScopeKey = (scopeKey: string) => {
+    const {
+      loadedScopes,
+      sessionStorageKey,
+      setLastScopePref,
+      setPinnedTarget,
+      setSelectedScope,
+      setSessionReviewMap,
+      userInteractedRef
+    } = depsRef.current
+    const targetScope = loadedScopes.find((item) => item.key === scopeKey)
+    if (!targetScope) return
+    userInteractedRef.current = true
+    consumePendingTargetRequest()
+    setPinnedTarget(null)
+    setSelectedScope(targetScope)
+    if (sessionStorageKey) {
+      setSessionReviewMap((prev) =>
+        updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
+          ...(current ?? { updatedAt: Date.now() }),
+          selectedScope: {
+            sourceId: targetScope.source.id,
+            scopeId: targetScope.descriptor.id,
+            scopeKind: targetScope.descriptor.kind
+          }
+        }))
+      )
+    }
+    if (targetScope.descriptor.group !== 'history') {
+      setLastScopePref({
+        sourceId: targetScope.source.id,
+        scopeKind: targetScope.descriptor.kind
+      })
+    }
+  }
+
+  const handleToggleTree = () => {
+    const { isWide, setNarrowTreeOpen, setUnpinnedTreeWorkspaces, workspacePinKey } = depsRef.current
+    if (isWide) {
+      setUnpinnedTreeWorkspaces((prev) =>
+        prev.includes(workspacePinKey) ? prev.filter((item) => item !== workspacePinKey) : [...prev, workspacePinKey]
+      )
+    } else {
+      setNarrowTreeOpen((prev) => !prev)
+    }
+  }
+
+  const handleSelectFile = (file: DiffFileSummary) => {
+    const {
+      isWide,
+      pendingScrollPathRef,
+      selectedFilePathRef,
+      setNarrowTreeOpen,
+      setPinnedTarget,
+      setSelectedFilePath,
+      userInteractedRef
+    } = depsRef.current
+    userInteractedRef.current = true
+    consumePendingTargetRequest()
+    setPinnedTarget(null)
+    selectedFilePathRef.current = file.path
+    pendingScrollPathRef.current = file.path
+    setSelectedFilePath(file.path)
+    if (!isWide) setNarrowTreeOpen(false)
+  }
+
+  const handleResetFilters = () => {
+    const { setPinnedTarget, setSettings } = depsRef.current
+    setPinnedTarget(null)
+    persistSearchQuery('')
+    void setSettings({
+      hideTests: false,
+      hideIgnored: false,
+      hideGenerated: false,
+      hideReviewed: false
+    })
+  }
+
+  return {
+    consumePendingTargetRequest,
+    getOrCreateSessionSnapshot,
+    handleRefresh,
+    handleResetFilters,
+    handleSelectFile,
+    handleSelectScopeKey,
+    handleToggleReviewed,
+    handleToggleTree,
+    loadDeferredHistoryScopes,
+    loadDiff,
+    loadFullContents,
+    persistSearchQuery,
+    readFullContents,
+    registerSection
+  }
+}
+
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {
   const { sessionId, workspaceId, workspacePath } = props.scope
   return <SessionDiffReviewPanel key={JSON.stringify([sessionId, workspaceId, workspacePath])} {...props} />
@@ -302,38 +668,6 @@ function SessionDiffReviewPanel({
   sessionRecordRef.current = sessionRecord
   const lastScopePrefRef = useRef(lastScopePref)
   lastScopePrefRef.current = lastScopePref
-
-  const createSourceContext = useCallback(
-    (
-      { pluginId, generation }: Pick<DiffSourceEntry, 'pluginId' | 'generation'>,
-      signal?: AbortSignal
-    ): AgentDiffSourceContext => {
-      if (!pluginId) {
-        return { scope, signal }
-      }
-      const invokeRpc = pluginHostBridge?.invokeRpc
-      return {
-        scope,
-        signal,
-        subscribeEvent: pluginHostBridge
-          ? (event, onChange) =>
-              pluginHostBridge.subscribeEvent(pluginId, event, (_payload, eventScope) => {
-                if (!eventScope || eventScope.workspacePath !== scope.workspacePath) return
-                if (eventScope.sessionId && eventScope.sessionId !== scope.sessionId) return
-                onChange()
-              })
-          : undefined,
-        ...(invokeRpc
-          ? {
-              createRpcClient: <TContract extends AnyContractRouter>() =>
-                createPluginRpcClient<TContract>(pluginId, invokeRpc, generation)
-            }
-          : undefined),
-        t: (key, vars) => translatePluginNamespaceKey(pluginId, key, vars)
-      }
-    },
-    [pluginHostBridge, scope]
-  )
 
   const orderedSources = useMemo<DiffSourceEntry[]>(() => {
     const merged: DiffSourceEntry[] = [
@@ -381,7 +715,7 @@ function SessionDiffReviewPanel({
       for (const load of historyLoads.values()) load.controller.abort()
       historyLoads.clear()
     },
-    [active, scopeLoads, historyLoads, createSourceContext, pluginI18nVersion]
+    [active, scopeLoads, historyLoads, pluginHostBridge, scope, pluginI18nVersion]
   )
 
   // Synchronously hydrate cached scopes and file lists so switching pages back to an open diff panel paints immediately.
@@ -525,193 +859,142 @@ function SessionDiffReviewPanel({
   const sectionRefs = useRef(new Map<string, HTMLDivElement>())
   const pendingScrollPathRef = useRef<string | null>(null)
   const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
-  const registerSection = useCallback((path: string, element: HTMLDivElement | null) => {
-    if (element) sectionRefs.current.set(path, element)
-    else sectionRefs.current.delete(path)
-  }, [])
 
-  const getOrCreateSessionSnapshot = useCallback((): CachedDiffSessionSnapshot | null => {
-    if (!sessionStorageKey) return null
-    let snapshot = registryCache.sessions.get(sessionStorageKey)
-    if (!snapshot) {
-      snapshot = {
-        primaryScopes: [],
-        selectedScopeKey: null
-      }
-      registryCache.sessions.set(sessionStorageKey, snapshot)
+  const loadedOwner = loadedFiles?.owner ?? null
+
+  const [depsRef] = useState<{ current: DiffReviewPanelActionDeps }>(() => ({
+    current: {
+      active,
+      contexts,
+      fetchScheduler,
+      historyLoads,
+      historySeqRef,
+      isWide,
+      lastConsumedTargetSeqRef,
+      lastHistoryBySourceKeyRef,
+      latestTargetSeqRef,
+      loadedOwner,
+      loadedScopes,
+      orderedSources,
+      pendingFilePathRef,
+      pendingScrollPathRef,
+      pluginHostBridge,
+      previews,
+      registryCache,
+      scope,
+      scopeLoads,
+      sectionRefs,
+      selectedFilePathRef,
+      sessionCachePrefix,
+      sessionStorageKey,
+      setHistoryLoading,
+      setHistoryScopes,
+      setLastScopePref,
+      setNarrowTreeOpen,
+      setPinnedTarget,
+      setRefreshSeq,
+      setSearchQuery,
+      setSelectedFilePath,
+      setSelectedScope,
+      setSessionReviewMap,
+      setSettings,
+      setUnmatchedTargetScopeId,
+      setUnpinnedTreeWorkspaces,
+      userInteractedRef,
+      workspacePinKey
     }
-    return snapshot
-  }, [registryCache, sessionStorageKey])
-
-  const handleRefresh = useCallback(() => {
-    for (const load of scopeLoads.values()) load.controller.abort()
-    scopeLoads.clear()
-    for (const load of historyLoads.values()) load.controller.abort()
-    historyLoads.clear()
-    lastHistoryBySourceKeyRef.current.clear()
-    setHistoryScopes([])
-    fetchScheduler.clear()
-    if (sessionStorageKey) clearCachedSession(registryCache, sessionStorageKey)
-    previews.clearPrefix(sessionCachePrefix)
-    contexts.clearPrefix(sessionCachePrefix)
-    setRefreshSeq((prev) => prev + 1)
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      active,
+      contexts,
+      fetchScheduler,
+      historyLoads,
+      historySeqRef,
+      isWide,
+      lastConsumedTargetSeqRef,
+      lastHistoryBySourceKeyRef,
+      latestTargetSeqRef,
+      loadedOwner,
+      loadedScopes,
+      orderedSources,
+      pendingFilePathRef,
+      pendingScrollPathRef,
+      pluginHostBridge,
+      previews,
+      registryCache,
+      scope,
+      scopeLoads,
+      sectionRefs,
+      selectedFilePathRef,
+      sessionCachePrefix,
+      sessionStorageKey,
+      setHistoryLoading,
+      setHistoryScopes,
+      setLastScopePref,
+      setNarrowTreeOpen,
+      setPinnedTarget,
+      setRefreshSeq,
+      setSearchQuery,
+      setSelectedFilePath,
+      setSelectedScope,
+      setSessionReviewMap,
+      setSettings,
+      setUnmatchedTargetScopeId,
+      setUnpinnedTreeWorkspaces,
+      userInteractedRef,
+      workspacePinKey
+    }
   }, [
-    scopeLoads,
-    historyLoads,
-    fetchScheduler,
-    registryCache,
-    sessionStorageKey,
-    previews,
+    depsRef,
+    active,
     contexts,
-    sessionCachePrefix
+    fetchScheduler,
+    historyLoads,
+    isWide,
+    loadedOwner,
+    loadedScopes,
+    orderedSources,
+    pluginHostBridge,
+    previews,
+    registryCache,
+    scope,
+    scopeLoads,
+    sessionCachePrefix,
+    sessionStorageKey,
+    setLastScopePref,
+    setSessionReviewMap,
+    setSettings,
+    setUnpinnedTreeWorkspaces,
+    workspacePinKey
   ])
+  const [actions] = useState(() => createDiffReviewPanelActions(depsRef))
+  const {
+    getOrCreateSessionSnapshot,
+    handleRefresh,
+    handleResetFilters,
+    handleSelectFile,
+    handleSelectScopeKey,
+    handleToggleReviewed,
+    handleToggleTree,
+    loadDeferredHistoryScopes,
+    loadDiff,
+    loadFullContents,
+    persistSearchQuery,
+    readFullContents,
+    registerSection
+  } = actions
 
-  const ownerRef = useRef<LoadedScopeEntry | null>(loadedFiles?.owner ?? null)
-  ownerRef.current = loadedFiles?.owner ?? null
-
+  // Called synchronously during render by DiffFileSection, so close over the current render's owner.
   const peekDiff = useCallback<DiffReviewActions['peekDiff']>(
     (file, contextVersion, full) => {
-      const owner = ownerRef.current
-      if (!owner || full) return undefined
-      const version = file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)
+      if (!loadedOwner || full) return undefined
+      const version = file.contentDigest ?? contextVersion ?? (loadedOwner.pluginId ? undefined : file)
       if (!version) return undefined
-      return previews.get(`${sessionCachePrefix}${owner.key}\0${file.path}`, version)
+      return previews.get(`${sessionCachePrefix}${loadedOwner.key}\0${file.path}`, version)
     },
-    [previews, sessionCachePrefix]
+    [loadedOwner, previews, sessionCachePrefix]
   )
-
-  const loadDiff = useCallback<DiffReviewActions['loadDiff']>(
-    async (file, contextVersion, { full, signal }) => {
-      const owner = ownerRef.current
-      if (!owner) throw new Error('Diff source is not ready')
-      const read = (readSignal: AbortSignal) =>
-        fetchScheduler.schedule(readSignal, () =>
-          owner.source.loadFileDiff(createSourceContext(owner, readSignal), owner.descriptor.id, file, {
-            full
-          })
-        )
-      const version = !full ? (file.contentDigest ?? contextVersion ?? (owner.pluginId ? undefined : file)) : undefined
-      return version
-        ? previews.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
-        : read(signal)
-    },
-    [createSourceContext, fetchScheduler, previews, sessionCachePrefix]
-  )
-
-  const loadFullContents = useCallback<DiffReviewActions['loadFullContents']>(
-    (file, contextVersion, signal) => {
-      const owner = ownerRef.current
-      const load = owner?.source.loadFileContents
-      if (!owner || !load) return Promise.resolve(null)
-      const ctx = createSourceContext(owner, signal)
-      const read = (readSignal: AbortSignal) => load({ ...ctx, signal: readSignal }, owner.descriptor.id, file)
-      const version = file.contentDigest ?? contextVersion
-      return version
-        ? contexts.load(`${sessionCachePrefix}${owner.key}\0${file.path}`, version, read, signal)
-        : read(signal)
-    },
-    [createSourceContext, contexts, sessionCachePrefix]
-  )
-
-  const readFullContents = useCallback<DiffReviewActions['readFullContents']>(
-    async (file) => {
-      const owner = ownerRef.current
-      const load = owner?.source.loadFileContents
-      if (!owner || !load) return null
-      return load(createSourceContext(owner), owner.descriptor.id, file)
-    },
-    [createSourceContext]
-  )
-
-  const handleToggleReviewed = useCallback<DiffReviewActions['toggleReviewed']>(
-    (file, reviewed) => {
-      const owner = ownerRef.current
-      if (!owner || !sessionStorageKey) return
-      const digest = file.contentDigest
-      if (!digest) return
-      if (reviewed) {
-        setPinnedTarget((prev) => (prev?.scopeKey === owner.key && prev.path === file.path ? null : prev))
-      }
-      setSessionReviewMap((prev) =>
-        updateSessionReviewRecord(prev, sessionStorageKey, (current) =>
-          toggleFileReviewedInRecord(current, owner.key, file.path, digest, reviewed)
-        )
-      )
-    },
-    [sessionStorageKey, setSessionReviewMap]
-  )
-
-  const persistSearchQuery = useCallback(
-    (nextQuery: string) => {
-      setSearchQuery(nextQuery)
-      if (nextQuery.trim()) setPinnedTarget(null)
-      if (!sessionStorageKey) return
-      setSessionReviewMap((prev) =>
-        updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
-          ...(current ?? { updatedAt: Date.now() }),
-          searchQuery: nextQuery || undefined
-        }))
-      )
-    },
-    [sessionStorageKey, setSessionReviewMap]
-  )
-  const persistSearchQueryRef = useRef(persistSearchQuery)
-  persistSearchQueryRef.current = persistSearchQuery
-
-  const loadDeferredHistoryScopes = useCallback(async (): Promise<LoadedScopeEntry[]> => {
-    if (!active) return []
-    const historySources = orderedSources.filter((entry) => typeof entry.contribution.listHistoryScopes === 'function')
-    if (historySources.length === 0) return []
-    const seq = ++historySeqRef.current
-    setHistoryLoading(true)
-    try {
-      const results = await Promise.all(
-        historySources.map(async ({ pluginId, generation, contribution }) => {
-          const key = makeSourceInstanceKey(pluginId, contribution.id, generation)
-          let load = historyLoads.get(key)
-          if (load?.source !== contribution) {
-            load?.controller.abort()
-            const request = new AbortController()
-            const result = (async () => {
-              try {
-                const descriptors = await contribution.listHistoryScopes!(
-                  createSourceContext({ pluginId, generation }, request.signal)
-                )
-                return descriptors.map((descriptor) => ({
-                  key: makeScopeKey(contribution.id, descriptor.id),
-                  pluginId,
-                  generation,
-                  source: contribution,
-                  descriptor
-                }))
-              } catch (error) {
-                if (!request.signal.aborted) {
-                  logger.warn(`Diff source "${contribution.id}" listHistoryScopes failed`, {
-                    error: error instanceof Error ? error.message : String(error)
-                  })
-                }
-                return []
-              }
-            })()
-            load = { source: contribution, controller: request, result }
-            historyLoads.set(key, load)
-          }
-          const entries = await load.result
-          if (!load.controller.signal.aborted) {
-            lastHistoryBySourceKeyRef.current.set(key, entries)
-          }
-          return entries
-        })
-      )
-      const merged = results.flat()
-      if (seq === historySeqRef.current) {
-        setHistoryScopes(merged)
-      }
-      return merged
-    } finally {
-      if (seq === historySeqRef.current) setHistoryLoading(false)
-    }
-  }, [active, orderedSources, historyLoads, createSourceContext])
 
   const builtInSubscription = builtInSource.subscribe ? builtInSource : undefined
   // A new session projection must not tear down unrelated plugin subscriptions.
@@ -727,7 +1010,7 @@ function SessionDiffReviewPanel({
     for (const entry of entries) {
       if (!entry.contribution.subscribe) continue
       try {
-        const unsub = entry.contribution.subscribe(createSourceContext(entry), () => {
+        const unsub = entry.contribution.subscribe(createDiffSourceContext(scope, pluginHostBridge, entry), () => {
           const key = makeSourceInstanceKey(entry.pluginId, entry.contribution.id, entry.generation)
           scopeLoads.get(key)?.controller.abort()
           scopeLoads.delete(key)
@@ -754,7 +1037,7 @@ function SessionDiffReviewPanel({
         }
       }
     }
-  }, [active, pluginSources, pluginHostBridge, builtInSubscription, createSourceContext, scopeLoads, historyLoads])
+  }, [active, pluginSources, pluginHostBridge, builtInSubscription, scope, scopeLoads, historyLoads])
 
   // Load primary scopes across built-in and plugin diff sources with deterministic precedence.
   useEffect(() => {
@@ -927,7 +1210,7 @@ function SessionDiffReviewPanel({
         const result = (async () => {
           try {
             const descriptors = await contribution.listScopes(
-              createSourceContext({ pluginId, generation }, request.signal)
+              createDiffSourceContext(scope, pluginHostBridge, { pluginId, generation }, request.signal)
             )
             return descriptors.map((descriptor) => ({
               key: makeScopeKey(contribution.id, descriptor.id),
@@ -965,14 +1248,18 @@ function SessionDiffReviewPanel({
   }, [
     active,
     orderedSources,
-    createSourceContext,
+    pluginHostBridge,
+    scope,
     scopeLoads,
+    historyLoads,
     pluginI18nVersion,
     refreshSeq,
     targetRequest,
     builtInSource,
     loadDeferredHistoryScopes,
-    getOrCreateSessionSnapshot
+    getOrCreateSessionSnapshot,
+    registryCache,
+    sessionStorageKey
   ])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
@@ -995,7 +1282,7 @@ function SessionDiffReviewPanel({
 
     const seq = ++filesSeqRef.current
     const controller = new AbortController()
-    const ctx = createSourceContext(selectedScope, controller.signal)
+    const ctx = createDiffSourceContext(scope, pluginHostBridge, selectedScope, controller.signal)
     const snapshot = getOrCreateSessionSnapshot()
     if (snapshot) snapshot.selectedScopeKey = selectedScope.key
 
@@ -1023,7 +1310,7 @@ function SessionDiffReviewPanel({
             !resolved.path.toLowerCase().includes(activeQuery) &&
             !(resolved.previousPath?.toLowerCase().includes(activeQuery) ?? false)
           ) {
-            persistSearchQueryRef.current('')
+            persistSearchQuery('')
           }
         }
         setSelectedFilePath(resolved?.path ?? null)
@@ -1048,9 +1335,11 @@ function SessionDiffReviewPanel({
     active,
     awaitingTarget,
     selectedScope,
-    createSourceContext,
+    pluginHostBridge,
+    scope,
     refreshSeq,
     getOrCreateSessionSnapshot,
+    persistSearchQuery,
     registryCache,
     sessionStorageKey
   ])
@@ -1079,7 +1368,7 @@ function SessionDiffReviewPanel({
         ignoreClassifiers.map(async (entry) => {
           try {
             const ignored = await entry.contribution.classifyIgnoredPaths!(
-              createSourceContext(entry, controller.signal),
+              createDiffSourceContext(scope, pluginHostBridge, entry, controller.signal),
               filePaths
             )
             for (const p of ignored) merged.add(p)
@@ -1093,7 +1382,7 @@ function SessionDiffReviewPanel({
       }
     })()
     return () => controller.abort()
-  }, [active, canHideIgnored, settings.hideIgnored, files, ignoreClassifiers, createSourceContext])
+  }, [active, canHideIgnored, settings.hideIgnored, files, ignoreClassifiers, pluginHostBridge, scope])
 
   const reviewedFilesForScope = selectedScope ? sessionRecord?.reviewedByScope?.[selectedScope.key] : undefined
 
@@ -1205,78 +1494,6 @@ function SessionDiffReviewPanel({
       if (frame) cancelAnimationFrame(frame)
     }
   }, [hasVisibleFiles, visibleFiles, scrollHost, awaitingTarget])
-
-  const consumePendingTargetRequest = useCallback(() => {
-    if (latestTargetSeqRef.current >= 0) {
-      lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
-    }
-    pendingFilePathRef.current = null
-    setUnmatchedTargetScopeId(null)
-  }, [])
-
-  const handleSelectScopeKey = useCallback(
-    (scopeKey: string) => {
-      const targetScope = loadedScopes.find((item) => item.key === scopeKey)
-      if (!targetScope) return
-      userInteractedRef.current = true
-      consumePendingTargetRequest()
-      setPinnedTarget(null)
-      setSelectedScope(targetScope)
-      if (sessionStorageKey) {
-        setSessionReviewMap((prev) =>
-          updateSessionReviewRecord(prev, sessionStorageKey, (current) => ({
-            ...(current ?? { updatedAt: Date.now() }),
-            selectedScope: {
-              sourceId: targetScope.source.id,
-              scopeId: targetScope.descriptor.id,
-              scopeKind: targetScope.descriptor.kind
-            }
-          }))
-        )
-      }
-      if (targetScope.descriptor.group !== 'history') {
-        setLastScopePref({
-          sourceId: targetScope.source.id,
-          scopeKind: targetScope.descriptor.kind
-        })
-      }
-    },
-    [consumePendingTargetRequest, loadedScopes, sessionStorageKey, setSessionReviewMap, setLastScopePref]
-  )
-
-  const handleToggleTree = useCallback(() => {
-    if (isWide) {
-      setUnpinnedTreeWorkspaces((prev) =>
-        prev.includes(workspacePinKey) ? prev.filter((item) => item !== workspacePinKey) : [...prev, workspacePinKey]
-      )
-    } else {
-      setNarrowTreeOpen((prev) => !prev)
-    }
-  }, [isWide, setUnpinnedTreeWorkspaces, workspacePinKey])
-
-  const handleSelectFile = useCallback(
-    (file: DiffFileSummary) => {
-      userInteractedRef.current = true
-      consumePendingTargetRequest()
-      setPinnedTarget(null)
-      selectedFilePathRef.current = file.path
-      pendingScrollPathRef.current = file.path
-      setSelectedFilePath(file.path)
-      if (!isWide) setNarrowTreeOpen(false)
-    },
-    [consumePendingTargetRequest, isWide]
-  )
-
-  const handleResetFilters = useCallback(() => {
-    setPinnedTarget(null)
-    persistSearchQuery('')
-    void setSettings({
-      hideTests: false,
-      hideIgnored: false,
-      hideGenerated: false,
-      hideReviewed: false
-    })
-  }, [persistSearchQuery, setSettings])
 
   const scopeMenu = useMemo(() => {
     const groups = new Map<DiffScopeGroup, LoadedScopeEntry[]>()
