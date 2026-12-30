@@ -26,7 +26,8 @@ export default function ProviderListSearchField({
         <Search className={providerListClasses.searchIcon} />
         <input
           value={value}
-          placeholder={t('settings.provider.search')}
+          aria-label={t('settings.provider.search')}
+          placeholder={t('common.search')}
           onChange={(event: ChangeEvent<HTMLInputElement>) => onValueChange(event.target.value)}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
             if (event.key === 'Escape') {

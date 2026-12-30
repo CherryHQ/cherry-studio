@@ -138,7 +138,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await attachScreenshot('MP-104 proxy destination highlighted')
 
     const sections = [
-      { name: '模型服务', marker: content.getByPlaceholder('搜索模型平台...', { exact: true }) },
+      { name: '模型服务', marker: content.getByLabel('搜索模型平台...', { exact: true }) },
       // Panel-only marker: the submenu shares the same localized title, so a
       // text match could pass while the panel itself is empty.
       { name: '数据', marker: content.locator('#setting-data-data-backup-restore') },
