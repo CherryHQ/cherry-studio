@@ -399,7 +399,7 @@ describe('compressImagePayload — CherryIN image compression', () => {
 
       const outBytes = Buffer.from(out!.base64, 'base64')
       expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
-      expect(await fs.readFile(imgPath)).toEqual(png)
+      expect((await fs.readFile(imgPath)).equals(png)).toBe(true)
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }
