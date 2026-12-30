@@ -13,7 +13,8 @@ class AppEditionService {
     return (this.ready ??= this.watch())
   }
 
-  readonly getEdition = (): AppEdition => this.edition ?? __APP_EDITION__
+  readonly getEdition = (): AppEdition =>
+    this.edition ?? (typeof __APP_EDITION__ !== 'undefined' ? __APP_EDITION__ : 'global')
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
