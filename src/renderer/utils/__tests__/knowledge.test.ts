@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 
 import { CONTENT_TYPES, processMessageContent } from '../knowledge'
+import { resolveKnowledgeFileBatch, resolveKnowledgeFileMetadataEntryData } from '../knowledgeFileEntry'
 
 vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
@@ -39,6 +40,31 @@ describe('processMessageContent', () => {
         type: 'application/pdf'
       })
     ])
+  })
+
+  it('uses the current attachment path and skips missing entries even when old URLs still work', async () => {
+    const moved = '00000000-0000-4000-8000-000000000001'
+    const missing = '00000000-0000-4000-8000-000000000002'
+    const { files } = processMessageContent(
+      message(
+        [moved, missing].map((fileEntryId) => ({
+          type: 'file',
+          mediaType: 'application/pdf',
+          url: `file:///old/${fileEntryId}.pdf`,
+          providerMetadata: { cherry: { fileEntryId } }
+        }))
+      ),
+      [CONTENT_TYPES.FILE]
+    )
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) =>
+      route === 'file.batch_get_physical_paths'
+        ? { ok: true, data: { [moved]: '/current/report.pdf', [missing]: null } }
+        : { ok: true, data: { kind: 'file' } }
+    )
+
+    const batch = await resolveKnowledgeFileBatch(files, resolveKnowledgeFileMetadataEntryData, (file) => file.name)
+    expect(batch.resolved).toEqual([{ path: '/current/report.pdf', source: '/current/report.pdf' }])
+    expect(batch.skipped.map(({ index }) => index)).toEqual([1])
   })
 
   it('keeps the fence and language tag on code parts', () => {
