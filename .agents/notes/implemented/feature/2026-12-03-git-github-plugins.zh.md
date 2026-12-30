@@ -8,7 +8,7 @@ Status: implemented
 
 [Git 官方包决策](../architecture/2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
-[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划用 `ctx.query` 处理第 3 节中 PR、CI 和时间线的读取。查询键由 GitHub 插件定义，远端结果仍可清除并重新获取。工作树归属、评审进度和用户交互仍由本文约定。
+[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划通过 `ctx.query` 共享 Git 分支读取和 GitHub 查询，用 `ctx.cache` 保存可清除的回合快照、仓库预览、列表偏好和评审会话关联。工作树归属、写入前的实时检查、评审进度和用户交互仍由本文约定。
 
 ## Problem
 

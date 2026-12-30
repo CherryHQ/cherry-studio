@@ -141,6 +141,8 @@ export interface PluginEntityWriteIntent {
 
 ### 4. 宿主 `PluginStorageService`、级联清理、迁移与生命周期语义
 
+[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划将实时查询与可清除的键值条目都纳入清缓存范围，内存和磁盘的底层句柄仅供宿主内部使用。下文对业务状态、凭据和受保护路径的保留规则保持不变。
+
 在 `src/main/data/services/PluginStorageService.ts` 实现直接导入单例（对齐 [PinService.ts](../../../../src/main/data/services/PinService.ts) 与 [TagService.ts](../../../../src/main/data/services/TagService.ts)），`inArray` 查询统一按 500 分片：
 
 - **核心实体永久删除同事务级联清理**：在全部 8 类 `EntityType` 的永久删除事务中接入 `pluginStorageService.purgeForEntityTx` / `purgeForEntitiesTx`（`AgentSessionService`、`AgentWorkspaceService`、`AgentWorkspaceEnvironmentService`、`AgentService`、`TopicService`、`AssistantService`、`KnowledgeBaseService`、`ModelService`、`ProviderService`）。软删除（移入回收站）刻意保留 `plugin_entity_state`，确保从回收站恢复时插件元数据完好无损。

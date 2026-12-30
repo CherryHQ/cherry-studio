@@ -1,4 +1,4 @@
-# Agent Note: 插件 SDK 提供服务端查询，GitHub 各入口共享读取结果
+# Agent Note: 插件 SDK 分开管理共享查询与可清除的键值条目
 
 Status: proposed
 
@@ -10,7 +10,7 @@ Status: proposed
 
 目前，清理缓存和通知视图各自判断哪些查询受影响。每增加一种操作，都得同时维护两套规则。
 
-插件开发者从 `setup(ctx)` 开始写代码时，也需要知道在哪里发起共享查询。如果只有 GitHub 插件内部有范例，下一个插件的作者还得自己摸索如何复用请求、响应清缓存操作，以及在禁用时释放订阅。
+断网时，两个 Git 控件仍可能同时读取同一工作树的当前分支。智能体每轮结束后，Git 插件还会记录这一轮修改了哪些文件。当前分支可以重新查询，当时的改动却无法靠重读当前分支还原。插件开发者应当从 `setup(ctx)` 就能看出这两种数据各放在哪里。
 
 ## 现状与证据
 
@@ -19,13 +19,16 @@ Status: proposed
 - [适配器](../../../../plugins/github/src/server/githubAdapter.ts)已按筛选条件区分列表。评论 PR 时会清空全部收件箱和工作区缓存，评论 Issue 时会清空全部 Issue 列表。[RPC 处理器](../../../../plugins/github/src/server/index.ts)另行发送事件。[视图提供方](../../../../plugins/github/src/server/surfaces.tsx)按主机匹配收件箱，按事件类型匹配 Issue 页面。
 - 插槽传入 `authForHost` 时会绕过工作区缓存。[智能体上下文](../../../../plugins/github/src/server/agentContext.ts)另外维护一份映射，适配器的全局计数器一变就丢弃所有工作区的记录。
 - [宿主的 SWR](../../../../src/renderer/services/plugins/pluginUiQuery.ts)在单个窗口内共享状态。隔离的 WebView 有自己的运行环境。关闭所有窗口后，工具调用仍需要数据，此时两者都无法提供。
-- [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) 通过 `ctx.cache` 提供命名缓存。[SDK 指南](../../../../packages/plugin-sdk/README.md)要求开发者自行协调缓存失效、事件和 `shouldRefresh`。[注册服务](../../../../src/main/services/plugins/PluginRegistryService.ts)已为每次激活创建上下文并跟踪清缓存操作。
+- [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) 公开 `ctx.memoryCache`、`ctx.persistCache` 和 `ctx.cache`。[注册服务](../../../../src/main/services/plugins/PluginRegistryService.ts)用前两个句柄构造第三个入口。[命名缓存](../../../../packages/plugin-sdk/src/server/cache.ts)已经负责加载数据、合并请求和控制刷新顺序。[SDK 指南](../../../../packages/plugin-sdk/README.md)要求开发者自行协调失效、事件和 `shouldRefresh`。
+- [Git 分支选择器](../../../../plugins/vcs/src/server/gitRefReader.ts)在内存中保留探测任务和在途请求。[回合快照](../../../../plugins/vcs/src/server/turnSnapshots.ts)、[GitHub 列表偏好](../../../../plugins/github/src/server/pages.ts)和[评审会话关联](../../../../plugins/github/src/server/pageAgent.ts)直接使用持久缓存句柄。GitHub 保存仓库列表首页供预览，创建工作区时会拒绝过期结果。
 
 ## 限界上下文与领域模型
 
-远端数据以 GitHub 为准。GitHub 插件服务端先确认调用方可读取的内容，再把等价的读取归为同一个**查询**。**订阅**将活跃视图与它正在展示的查询关联起来。**修订号**通知视图按自身权限重新读取。
+**查询**向本地 Git 工作树或 GitHub 等权威来源获取当前结果。**快照**记录某个时刻的观察值。清除快照后，历史记录可能出现空缺，不能用当前数据补写过去的记录。
 
-在同一次激活期间，按已验证的主机和登录周期隔离查询。凭据变化也开启新的登录周期。使用不透明的身份标识，查询键、消息和日志中均不得包含凭据。
+插件服务端逐次校验读取权限，再合并等价请求。**订阅**将活跃视图与它正在展示的查询关联起来。**修订号**通知视图按自身权限重新读取。
+
+GitHub 在同一次激活期间按已验证的主机和登录周期隔离查询。凭据变化也开启新的登录周期。使用不透明的身份标识，查询键、消息和日志中均不得包含凭据。
 
 | 查询 | 还需区分的条件 | 哪些变化会影响它 |
 | --- | --- | --- |
@@ -33,21 +36,34 @@ Status: proposed
 | 收件箱或 Issue 列表 | 类型、可选仓库、搜索词、筛选、排序、每页数量和游标 | 可能影响成员、顺序、计数或展示字段的变化。当前页没有的条目也可能进入列表。 |
 | 工作区状态 | 解析后的工作树、相关会话、实际远端、源分支和目标分支 | 该范围内的本地变化，或关联的远端 PR 和分支变化。尚无 PR 的分支也要感知 PR 创建。 |
 | PR 制品 | 已验证凭据下的仓库、PR 编号和最新提交 SHA | 同一 SHA 也可能出现新报告。保留[制品读取规则](../../implemented/feature/2026-12-26-github-pr-artifacts.md)。 |
+| 本地 Git 分支和引用 | 解析后的工作树与所请求的引用列表，按需区分页大小、搜索词、偏移和置顶引用 | 分支切换、关联工作树变化、外部修改引用。选择器可复用观察结果，写入前必须检查 Git 实时状态。 |
 
 ## 所有权与边界
 
-宿主控制激活、授权、清缓存和视图生命周期。SDK 为每个插件的每次激活提供独立的内存查询客户端，并负责释放。各插件定义自己的查询键、加载逻辑、有效期和每次写入的影响范围。GitHub 首先接入。按[插槽与页面契约](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)，动作绑定和审批仍由宿主管理，草稿和选择仍由视图保留。
+宿主控制激活、授权、清缓存和视图生命周期。SDK 为每次激活管理独立的内存查询客户端，按插件和命名空间隔离可清除的条目。插件定义查询键、加载逻辑、有效期和每次写入的影响范围。按[插槽与页面契约](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)，动作绑定和审批仍由宿主管理，草稿和选择仍由视图保留。
+
+| 调用方的需求 | 归属 | 示例 |
+| --- | --- | --- |
+| 共享异步读取，来源变化后重新查询 | `ctx.query` | 本地分支、PR 详情、仓库列表 |
+| 主动记录一个值，清缓存时允许丢失 | `ctx.cache` | 回合快照、上次列表偏好、仓库预览 |
+| 清缓存后仍需保留业务状态 | `ctx.storage` | 插件配置与会话的目标分支 |
+| 保存凭据 | `ctx.secrets` | 插件访问令牌 |
 
 ```mermaid
 flowchart LR
   View["Slot or WebView"] -->|read| Host["Host authorization"]
-  Host -->|scoped read| Server["GitHub Server"]
+  Host -->|scoped read| Server["Plugin Server"]
   Agent["Agent context or MCP"] -->|authorized one-time read| Server
   Write["GitHub write"] -->|changed item| Server
   Git["Git branch event"] -->|workspace and session| Server
   Server -->|read, observe, invalidate| Client["SDK ctx.query per activation"]
   Lifecycle["Host activation and cache epoch"] -->|create, clear, dispose| Client
-  Client -->|run plugin loader once| Remote["Git or GitHub"]
+  Client -->|run plugin loader once| Remote["Local Git or GitHub"]
+  Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
+  Lifecycle -->|guard access and purge| KV
+  KV -->|optional persistence| Disk["Disposable snapshots"]
+  Server -->|business state| Storage["ctx.storage"]
+  Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
   Server -->|notify affected reader| Host
   Host -->|revision| View
@@ -55,7 +71,8 @@ flowchart LR
 
 ## 不变量
 
-- 不同插件或同一插件的两次激活即使用了相同的键，结果、请求和通知也彼此隔离。同一资源只由一处管理缓存。查询结果只保留在内存中，不再向 `ctx.cache` 写入副本。
+- 每份实时结果只由一处管理。插件服务端只用 `ctx.query` 在内存中管理共享读取、在途请求和订阅。不同激活即使用了相同的键，也不会共享这些状态。已保存的预览不能满足要求最新数据的读取，也不能延长查询有效期。
+- 键值条目按插件、命名空间和键隔离。只有显式开启持久化的条目才可跨重启保留。过期、删除和清理同时作用于内存和磁盘。替换失败后，旧磁盘值不能重新出现。
 - 每个等价查询只有一份结果，同一时刻最多只有一次有效加载。每个调用方都要在复用前和交付前通过自己的权限检查。关闭一个视图不能中断其他消费者仍需要的读取。
 - 缓存命中不授予任何权限。[MCP](../../implemented/architecture/2026-12-29-official-plugin-hosted-mcp.md)仍需检查挂载、审批、工作区、远端和当前账号。只有数据范围等价时才能共享，摘要不能替代详情。
 - 漏收通知不能让失效结果重新变为有效。晚到的成功或失败都不能覆盖较新的结果。读取修订号本身不能产生新修订号。
@@ -65,23 +82,27 @@ flowchart LR
 1. 将当前可见的查询绑定到已接受的页面模型或插槽实例。更换筛选条件、页签或作用域时替换订阅。悬停预取和智能体单次读取不留常驻观察者。挂起、关闭、崩溃或最后一次退订时释放订阅。恢复时验证身份并读取当前结果。
 2. 写入后，先取消受影响的旧请求或阻止其结果生效，再将相关查询标记为过期。活跃查询重新验证一次，非活跃查询等到下次读取。如果 CLI 发出请求后超时，重新读取相关数据，既不重放写入，也不报告成功。
 3. 通过现有的[页面通知流](../../../../src/main/services/plugins/PageActions.ts)或插槽通知只发送最新修订号。页面正在审批或执行命令时暂缓通知。读取暂时失败时提供重试，只能保留同一查询键下仍有权查看的结果。
-4. 清缓存时，宿主递增缓存代次。SDK 取消旧请求并清空对应客户端的缓存。在同一客户端上按新代次恢复活跃视图的订阅，保留草稿。检测到登录状态或凭据变化时，GitHub 先撤销相关订阅并移除该身份的结果，再允许复用。
-5. 初始化失败、放弃暂存、禁用、清除数据、卸载或[切换激活版本](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)都会结束对应的激活。即使插件清理失败，也要释放这次激活的观察者、定时器和客户端。发布结果或修订号前检查激活状态和缓存代次，即使取消失败，晚到的结果也无法传到下一次激活。
+4. 清缓存时，宿主递增缓存代次，取消旧请求，清除该插件的查询、内存条目和磁盘快照。`ctx.storage` 和 `ctx.secrets` 保持不变。在同一客户端上恢复活跃订阅，保留草稿。登录状态或凭据变化后，GitHub 先撤销相关订阅并丢弃旧身份的结果和预览，再允许复用。
+5. 初始化失败、放弃暂存、禁用、清除数据、卸载或[切换激活版本](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)都会结束对应的激活。即使清理失败，也要释放观察者、定时器和客户端。异步生成的快照、查询结果或修订号在提交前都要校验激活状态和缓存代次。各操作仍遵循[现有数据保留规则](../../implemented/architecture/2026-12-03-plugin-persistence.md)。
+6. 快照缺失、格式错误或过期时按未命中处理。写入超过配额时，写入方必须能得知失败。回合快照保存失败时不发送保存成功通知。预览写入失败不影响已成功的实时查询。
 
 ## 可证伪假设与重审条件
 
 现有修订通知通道应足以承载更新。如果切换筛选条件后旧列表仍然活跃，或无关窗口发起查询，先核对订阅生命周期和查询键。如果打包后的服务端无法拦截晚到的结果或限制缓存容量，相关资源继续由原实现管理，直到失败用例通过。
+
+清除回合快照不应影响工作区。如果丢失一条记录会破坏工作区归属或导致用户创作的内容丢失，应先将这类记录迁入 `ctx.storage`，再退役原路径。
 
 ## 考虑过的替代方案
 
 - 将客户端打进 GitHub 包可以独立升级，但每位插件作者都要自己选库、接入宿主的清理流程。若所有插件共用一个客户端，插件又能查看其他插件的数据或使其失效。
 - 各页面独立使用 SWR 或 React Query 时，其他窗口、插槽和无界面调用仍需要共享的数据来源。
 - 给 `ctx.cache` 增加 `invalidateWhere` 可以按条件清理条目，但通知视图仍要维护另一套事件过滤规则。在 SDK 自建查询引擎还会重复实现订阅和取消。
+- 同时保留 `namespace.read` 和 `ctx.query` 会让同一次读取有两套独立的过期规则。持久化整个查询客户端还会恢复本应重新验证的账号数据。只持久化明确选定的快照。
 - 只匹配屏幕上已有的行会漏掉新条目、分页重排和状态切换。在本地复刻 GitHub 搜索也无法准确判断远端独有的筛选条件。
 
 ## 提案
 
-**开发入口。** 在 `ServerPluginContext` 上增加 `readonly query: QueryClient`。每个插件服务端都能从 `setup(ctx)` 直接取得 TanStack 原生的 [QueryClient](https://tanstack.com/query/latest/docs/reference/QueryClient)。共享异步读取用 `ctx.query`，需要自行管理的条目用 `ctx.cache`，例如仓库选择器的持久缓存。在两个属性的 JSDoc 和 SDK 指南的第一个服务端示例中写明选择依据。开发者无需创建客户端、添加清单字段或申请额外权限。
+**开发入口。** 在 `ServerPluginContext` 上通过 `readonly query: QueryClient` 提供 TanStack 原生的 [QueryClient](https://tanstack.com/query/latest/docs/reference/QueryClient)。插件服务端运行在 Cherry 内，本地 Git 命令和远端 API 都可以作为查询来源。在 SDK 指南首个 `setup(ctx)` 示例中并列展示共享查询和显式保存快照，并在两个属性的 JSDoc 中说明选择依据。开发者无需创建客户端、添加清单字段或申请额外权限。
 
 在已获授权的处理器中，单次读取和活跃视图复用插件定义的查询键与加载函数。加载函数使用查询自身的取消信号。写入确认成功后，让受影响的查询失效。
 
@@ -94,6 +115,18 @@ const read = () => client.query(options)
 const subscribe = () => new QueryObserver(client, options).subscribe(onResult)
 const invalidate = () => client.invalidateQueries({ queryKey: detailKey, exact: true })
 ```
+
+**可清除的条目。** 保留 `ctx.cache.namespace<T>(name, options)`，仅在该命名空间内提供同步的 `get`、`set`、`delete` 和 `clear`。默认只存内存，支持按需持久化、TTL 和容量上限。持久化模式下，`get` 先查内存再查磁盘。未命中时直接返回 `undefined`，不触发加载。`set` 仅在写入成功时返回 `true`。
+
+每次采集前获取命名空间。清缓存或切换激活版本后，旧句柄失效，迟到的写入会失败。下次采集时重新获取句柄即可正常保存。
+
+```ts
+const turns = ctx.cache.namespace<TurnSnapshot>('turns', { persist: true })
+const snapshot = await captureTurn()
+if (turns.set(turnKey, snapshot)) notifySaved(turnKey)
+```
+
+将 `ctx.memoryCache` 和 `ctx.persistCache` 收回宿主内部。从公开缓存 API 移除命名空间的 `read` 方法、`force`、请求回调、序号分配和全局失效操作。SDK 服务端入口停止导出底层句柄、`createPluginCache` 和加载器类型。只有宿主能清空整个插件的缓存。删除键值条目不会触发查询。
 
 **SDK 交付。** SDK 声明 `@tanstack/query-core` 依赖，桌面端将其与[宿主提供的服务端入口](../../../../src/main/features/plugins/package/official/link.ts)一起打包。通过 `@cherrystudio/plugin-sdk/server` 导出 [QueryObserver](https://tanstack.com/query/latest/docs/reference/QueryObserver) 和 `QueryClient` 类型。插件沿用已有的 SDK 对等依赖。SDK 共享根入口、Worker 和页面不引入查询运行时。查询键、客户端和库类型均不进入 RPC、事件或 GenUI。
 
@@ -109,11 +142,16 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 
 ## 兼容性与迁移
 
-先一并交付 SDK 入口和宿主生命周期管理，再分发依赖 `ctx.query` 的插件包。已发布的宿主遵循[宿主 SDK 兼容规则](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)，尚未发布的契约只保留一条路径。只用 `ctx.cache` 的插件继续正常工作。
+此变更调整了[服务端上下文](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)。尚未发布的 SDK、宿主生命周期和 Git、GitHub 两个插件包一并交付。迁完所有调用方（包括独立适配器测试）后，移除底层句柄和旧加载器。只保留一套契约，不发布别名或备用客户端。面向已发布的宿主时，遵循 [SDK 兼容规则](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)声明所需的宿主版本范围。
 
-迁移[缓存决策](../../implemented/architecture/2026-12-26-plugin-cache-consistency-model.md)和 [GitHub 数据投影](../../implemented/feature/2026-12-03-git-github-plugins.md)中的 GitHub 读取。宿主 SWR 桥接、仓库选择器的持久缓存、身份验证和其他插件保持不变。智能体上下文从对应的工作区查询结果生成。冷读取仍最多等待 400 毫秒，结果在 60 秒内有效，回退到旧结果的时限仍为 10 分钟。身份变化或显式失效后禁止回退到之前的结果。
+按资源逐类迁移[现有缓存](../../implemented/architecture/2026-12-26-plugin-cache-consistency-model.md)和 [Git 与 GitHub 数据投影](../../implemented/feature/2026-12-03-git-github-plugins.md)。每次迁移同时移除该类资源的旧缓存和重复刷新入口。
 
-每次迁移一类资源，同时移除该类资源的旧缓存和重复刷新入口。退役每条旧路径前，用打包产物对照基线。保留现有 React 页面、Worker 布局、类型安全的 RPC 和用户设置。实现交付时再更新[插件参考文档](../../../../docs/dev/references/plugin/README.md)。
+- **GitHub 查询。** 收件箱、Issue、详情、制品和工作区状态由 `ctx.query` 共享。智能体上下文从对应的工作区查询结果生成。冷读取仍最多等待 400 毫秒，结果在 60 秒内有效，回退到旧结果的时限仍为 10 分钟。身份变化或显式失效后禁止回退到之前的结果。
+- **仓库选择器。** 实时查询各页。仅将校验通过的首页预览存入 `ctx.cache`，最多保留 24 小时，按已验证的账号、主机、仓库根目录和每页数量隔离。重新检查本地克隆状态。恢复的预览在实时读取成功前始终标为过期。只有通过账号校验的最新结果才能生成可选的工作区来源。
+- **GitHub 页面。** 列表偏好按账号和路由保存，评审会话关联按账号和 PR 保存，分别使用开启持久化的 `ctx.cache` 命名空间。使用前校验会话。清除关联不会删除会话。
+- **本地 Git。** 分支选择器共享的探测请求和引用列表迁到 `ctx.query`。保留列表 5 秒有效期和最多 4 个工作区的限制。修改工作树前重新检查 Git。每轮的树对象 ID 和改动摘要通过持久化的 `ctx.cache` 保存，按工作树和会话区分。宿主继续管理工作树归属，插件配置和目标分支仍由 `ctx.storage` 保存。
+
+逐项用打包产物对照基线。保留宿主的 SWR 桥接、React 页面、Worker 布局、类型安全的 RPC、身份验证和用户设置。实现交付时同步更新 SDK 指南、[插件参考文档](../../../../docs/dev/references/plugin/README.md)和相关决策。
 
 ## 验收标准
 
@@ -125,7 +163,11 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 - AC6 — 所有视图关闭后，获授权的 MCP 调用仍可使用。挂载撤销、仓库变化或账号不符时无法复用旧结果。页面请求无法绕过刷新授权。（验证：MCP 和页面集成测试）
 - AC7 — 两个视图复用同一已验证版本的完整制品列表。部分失败会保留该列表，手动刷新能发现同一 SHA 上的新报告，浏览量超过容量上限后保留的条目数量仍然有界。（验证：制品和缓存测试）
 - AC8 — 开发者跟随 SDK 指南，在有类型提示的 `setup(ctx)` 中使用 `ctx.query`，通过服务端入口订阅。示例能通过类型检查并作为独立插件包运行，无需直接依赖或打包 TanStack，也无需额外导入宿主模块。页面收到的失效通知只有修订号。Git 控件的刷新行为保持不变。（验证：SDK 示例、包构建和宿主集成测试）
-- AC9 — 两个插件使用同一查询键时各自独立加载。读取期间清空其中一个插件的缓存，仅该插件的活跃消费者刷新一次。初始化失败或放弃暂存后没有活跃订阅。重新激活时从空缓存开始，收不到上一次的结果、错误或通知。（验证：延迟读取和可控时间下的注册服务生命周期测试）
+- AC9 — 两个插件使用同一查询键时各自独立加载。读取期间清空其中一个插件的缓存，仅该插件的活跃消费者刷新一次。初始化失败或放弃暂存后没有活跃订阅。重新激活时查询从空状态开始，收不到上一次的结果、错误或通知。（验证：延迟读取和可控时间下的注册服务生命周期测试）
+- AC10 — SDK 使用方能存取有类型的快照，全程不触发加载。公开类型和打包后的服务端都不再暴露底层句柄或缓存加载器。Git 和 GitHub 只用这套契约即可构建和激活。（验证：SDK 正反类型用例与打包激活测试）
+- AC11 — 重启后只有未过期的持久条目仍可读取。过期、删除、清空命名空间或替换被拒后，旧值不会重新出现。采集期间清缓存会阻止迟到的写入，下次采集可以正常保存。配置、工作树绑定、凭据和其他插件不受影响。（验证：覆盖重启、配额不足和延迟写入的键值缓存及注册服务测试）
+- AC12 — 无网络时两个选择器共享一次本地分支读取，切换分支后都显示新分支。重开同一会话可恢复回合快照。保存失败不发送成功通知。清除快照不改变工作树。（验证：真实 Git 仓库与回合钩子测试）
+- AC13 — 重启后只有匹配的账号可见过期的首页预览。预览不能授权克隆。退出或切换账号会移除预览，实时刷新会替换预览。列表偏好与关联会话只对匹配的账号恢复。清除关联后会话仍在。（验证：仓库选择器、工作区和评审页面集成测试）
 
 ## 风险
 

@@ -8,7 +8,7 @@ The [host extension decision](../architecture/2026-12-28-plugin-host-extensions.
 
 The [official Git decision](../architecture/2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
-The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would use `ctx.query` for the PR, CI and timeline reads in section 3. GitHub defines their keys and remote results stay disposable. Worktree ownership, review progress and user interactions remain here.
+The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would share Git branch reads and GitHub queries through `ctx.query`. Disposable turn snapshots, repository previews, list preferences and review session links would use `ctx.cache`. Worktree ownership, live checks before writes, review progress and user interactions remain here.
 
 ## Problem
 

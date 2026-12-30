@@ -1,4 +1,4 @@
-# Agent Note: Provide server queries through the plugin SDK and share GitHub reads
+# Agent Note: Separate shared queries from disposable key-value entries in the plugin SDK
 
 Status: proposed
 
@@ -10,7 +10,7 @@ A reviewer opens PR #42 in the inbox and the session panel, starts a draft, then
 
 Today the code that discards cached results and the code that wakes views make those decisions independently. Each new operation has to keep both sets of rules in sync.
 
-An author starting with `setup(ctx)` also needs to know where to put a shared read. If the answer lives only inside GitHub, the next plugin has to rediscover how to share requests, respond to Clear Cache and release subscriptions on disable.
+Two Git controls can also ask for the same local branch with the network disconnected. After an Agent turn, the Git plugin records which files changed. It can query the current branch again, but it cannot reconstruct that turn by inspecting the current branch. An author starting with `setup(ctx)` needs a clear rule for these two cases.
 
 ## Current behavior and evidence
 
@@ -19,13 +19,16 @@ The [two-window replay](https://github.com/CherryHQ/cherry-studio/pull/31144/art
 - The [adapter](../../../../plugins/github/src/server/githubAdapter.ts) already keys lists by their filters. Commenting on a PR clears every inbox and workspace entry. Commenting on an Issue clears every Issue list. The [RPC handlers](../../../../plugins/github/src/server/index.ts) separately emit events. The [surface provider](../../../../plugins/github/src/server/surfaces.tsx) matches inboxes by host and Issues pages by event type.
 - The slot path passes `authForHost` and bypasses the workspace cache. [Agent context](../../../../plugins/github/src/server/agentContext.ts) keeps a second map and drops every workspace when the adapter's global counter changes.
 - [Host SWR](../../../../src/renderer/services/plugins/pluginUiQuery.ts) shares state inside one window. An isolated WebView has its own runtime. Neither can serve a tool call with all windows closed.
-- [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) offers `ctx.cache` for named caches. The [SDK guide](../../../../packages/plugin-sdk/README.md) asks authors to coordinate invalidation, events and `shouldRefresh` themselves. The [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) already creates a context per activation and tracks cache clears.
+- [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) exposes `ctx.memoryCache`, `ctx.persistCache` and `ctx.cache`. The [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) builds the third from the first two. [Named caches](../../../../packages/plugin-sdk/src/server/cache.ts) already load data, coalesce requests and order refreshes. The [SDK guide](../../../../packages/plugin-sdk/README.md) leaves invalidation, events and `shouldRefresh` to authors.
+- The [Git branch picker](../../../../plugins/vcs/src/server/gitRefReader.ts) keeps probes and pending reads in memory. [Turn snapshots](../../../../plugins/vcs/src/server/turnSnapshots.ts), [GitHub list preferences](../../../../plugins/github/src/server/pages.ts) and [review session links](../../../../plugins/github/src/server/pageAgent.ts) use the raw persistent handle. GitHub saves the first repository page for previews. Its workspace source rejects stale results.
 
 ## Bounded context and domain model
 
-GitHub owns remote facts. The GitHub Server resolves what the caller may read and groups equivalent reads into one **query**. A **subscription** connects a live view to the queries it currently displays. A **revision** tells that view to read again under its own authorization.
+A **query** asks for the current answer from an authoritative source, such as a local Git checkout or GitHub. A **snapshot** records an observation at a specific time. Losing a disposable snapshot can leave a gap in history. Fetching current data must never fill that gap with invented history.
 
-Within an activation, partition each query by the verified host and login lifetime, including credential changes. Use an opaque identity. Keep credentials out of keys, messages and logs.
+The plugin Server authorizes each read and groups equivalent requests. A **subscription** connects a live view to its queries. A **revision** tells that view to read again under its own authorization.
+
+For GitHub, partition queries within each activation by verified host and login lifetime, including credential changes. Use an opaque identity. Keep credentials out of keys, messages and logs.
 
 | Query | Additional identity | What can change it |
 | --- | --- | --- |
@@ -33,21 +36,34 @@ Within an activation, partition each query by the verified host and login lifeti
 | Inbox or Issue list | Kind, optional repository, search, filters, sort, page size and cursor | A change that can affect membership, order, counts or displayed fields, including an item absent from the current page. |
 | Workspace status | Resolved worktree, session when relevant, effective remote, head and target refs | A local change in that scope or a change to the remote PR or branch it follows. A branch with no PR still depends on PR creation. |
 | PR artifacts | Repository, PR number and head SHA under the verified credential | New reports can appear for the same SHA. Preserve the [artifact rules](../../implemented/feature/2026-12-26-github-pr-artifacts.md). |
+| Local Git branch and refs | Resolved checkout and the requested ref listing, including page size, search, offset and pinned ref when applicable | Checkout changes, linked worktree changes and external edits to refs. A picker may reuse an observation. A write must inspect live Git state. |
 
 ## Ownership and boundaries
 
-The host controls activation, authorization, cache clears and view lifetimes. The SDK provides and disposes one in-memory query client per plugin activation. Each plugin defines its keys, loaders, freshness and the effect of each write. GitHub is the first consumer. Under the [surface and page contract](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md), the host retains action bindings and approvals. Views retain drafts and selection.
+The host controls activation, authorization, cache clears and view lifetimes. The SDK manages an in-memory query client per activation and isolates disposable entries by plugin and namespace. Plugins choose keys, loaders, freshness and which queries a write affects. Under the [surface and page contract](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md), the host retains action bindings and approvals. Views retain drafts and selection.
+
+| What does the caller need? | Owner | Example |
+| --- | --- | --- |
+| Share an asynchronous read and refresh it when the source changes | `ctx.query` | Local branch, PR details, repository list |
+| Save a value explicitly and tolerate its loss on Clear Cache | `ctx.cache` | Turn snapshot, last list preferences, repository preview |
+| Keep business state through Clear Cache | `ctx.storage` | Plugin settings and the session’s target branch |
+| Store a credential | `ctx.secrets` | Plugin access token |
 
 ```mermaid
 flowchart LR
   View["Slot or WebView"] -->|read| Host["Host authorization"]
-  Host -->|scoped read| Server["GitHub Server"]
+  Host -->|scoped read| Server["Plugin Server"]
   Agent["Agent context or MCP"] -->|authorized one-time read| Server
   Write["GitHub write"] -->|changed item| Server
   Git["Git branch event"] -->|workspace and session| Server
   Server -->|read, observe, invalidate| Client["SDK ctx.query per activation"]
   Lifecycle["Host activation and cache epoch"] -->|create, clear, dispose| Client
-  Client -->|run plugin loader once| Remote["Git or GitHub"]
+  Client -->|run plugin loader once| Remote["Local Git or GitHub"]
+  Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
+  Lifecycle -->|guard access and purge| KV
+  KV -->|optional persistence| Disk["Disposable snapshots"]
+  Server -->|business state| Storage["ctx.storage"]
+  Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
   Server -->|notify affected reader| Host
   Host -->|revision| View
@@ -55,7 +71,8 @@ flowchart LR
 
 ## Invariants
 
-- Two plugins or two activations of one plugin can use identical keys without sharing results, requests or notifications. A resource has one cache owner. Query results stay in memory and never double as entries in `ctx.cache`.
+- Each live result has one owner. On the plugin Server, `ctx.query` alone manages shared reads, pending loads and subscriptions in memory. Identical keys in separate activations share none of these. A saved preview cannot satisfy a fresh read or extend query freshness.
+- A KV entry belongs to one plugin, namespace and key. Only entries explicitly marked for persistence may survive restart. Expiry, deletion and clearing affect both tiers. A failed replacement must never reveal an older disk value.
 - One result and at most one current load per equivalent query. Each caller passes its own access checks before reuse and before delivery. Closing one consumer cannot cancel a read another still needs.
 - No cached value grants access. [MCP](../../implemented/architecture/2026-12-29-official-plugin-hosted-mcp.md) retains mount, approval, workspace, remote and viewer checks. Share only equivalent projections. A summary cannot satisfy a detail read.
 - A missed notification cannot make an invalidated result fresh. A late success or failure cannot replace a newer result. Reading a revision cannot trigger another revision by itself.
@@ -65,23 +82,27 @@ flowchart LR
 1. Bind the current visible queries to the accepted page model or slot instance. Replace subscriptions on filter, tab or scope changes. Hover prefetch and one-time Agent calls leave no observer. Release on suspension, close, crash or last unsubscribe. On resume, verify identity and read the current result.
 2. After a write, cancel or fence older affected loads before marking their queries stale. Revalidate active queries once. Inactive entries wait for a read. If the CLI times out after dispatch, reconcile the affected reads without replaying the write or reporting success.
 3. Deliver only the latest revision through the existing [page stream](../../../../src/main/services/plugins/PageActions.ts) or slot notification. Defer page delivery during approval or execution. On a transient read failure, show retry and retain only a still-authorized result for that exact key.
-4. Clear Cache advances the host epoch. The SDK cancels old loads and empties the affected client's cache. Rebind active readers on the same client under the new epoch without losing drafts. On observed login or credential change, GitHub revokes affected readers and removes that identity's results before reuse.
-5. Failed setup, abandoned staging, disable, Clear Data, uninstall and [activation replacement](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md) end the affected activation. Release its observers, timers and client even if plugin cleanup fails. Check the activation and epoch before publishing a result or revision. A late completion cannot reach a successor even if cancellation fails.
+4. Clear Cache advances the host epoch, cancels old loads and clears that plugin’s queries, memory entries and persisted snapshots. Keep `ctx.storage` and `ctx.secrets` intact. Rebind live readers on the same client without losing drafts. On a login or credential change, GitHub revokes affected readers and discards the previous identity’s results and previews before reuse.
+5. Failed setup, abandoned staging, disable, Clear Data, uninstall and [activation replacement](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md) end the affected activation. Release its observers, timers and client even if cleanup fails. Check activation and cache epoch before committing an asynchronous snapshot, query result or revision. Keep the [existing data retention rules](../../implemented/architecture/2026-12-03-plugin-persistence.md) for each operation.
+6. A missing, malformed or expired snapshot is a miss. If a write exceeds quota, report failure to the producer. A failed turn snapshot must not trigger a saved notification. A failed preview write must not turn a successful live read into a failed query.
 
 ## Falsifiable assumptions and revisit conditions
 
 The existing revision channels should suffice. If changing a filter leaves the old list active, or an unrelated window runs a query, check the subscription lifetime and query identity first. If the packaged Server cannot fence late completions or bound retained data, keep the affected resource on its existing owner until the failing case passes.
+
+A turn snapshot may disappear without harming the workspace. If losing a record breaks workspace ownership or removes user-authored work, classify that record as durable and move it to `ctx.storage` before retiring its previous path.
 
 ## Alternatives considered
 
 - Bundling a client in GitHub lets it upgrade independently. It also leaves every plugin author responsible for finding a library and wiring it into host cleanup. A single client for all plugins would let one plugin inspect or invalidate another's data.
 - One SWR provider or React Query client per page still needs a shared owner for other windows, slots and headless calls.
 - Adding `invalidateWhere` to `ctx.cache` helps eviction but leaves a second set of event filters in charge of notifying views. A custom SDK query engine would also duplicate subscription and cancellation logic.
+- Keeping `namespace.read` alongside `ctx.query` gives one read two independent expiry policies. Persisting the whole query client would restore account-scoped results that must start cold. Persist only explicitly chosen snapshots.
 - Matching only the rows currently on screen misses new entries, reordered pages and state transitions. Reimplementing GitHub search locally would give incorrect answers for opaque filters.
 
 ## Proposal
 
-**Developer entry point.** Add `readonly query: QueryClient` to `ServerPluginContext`. Every Server gets the native TanStack [QueryClient](https://tanstack.com/query/latest/docs/reference/QueryClient) through `setup(ctx)`. Use `ctx.query` for shared asynchronous reads and `ctx.cache` for explicitly managed entries such as the persistent repository picker. Put that guidance in both properties' JSDoc and the first Server example in the SDK guide. No client construction, manifest entry or extra permission is required.
+**Developer entry point.** Supply the native TanStack [QueryClient](https://tanstack.com/query/latest/docs/reference/QueryClient) as `readonly query: QueryClient` on `ServerPluginContext`. The Server runs inside Cherry. A local Git command and a remote API can both be loaders. Show a shared read and an explicit snapshot side by side in the first `setup(ctx)` example and explain the choice in both properties’ JSDoc. No client construction, manifest entry or extra permission is required.
 
 In an authorized handler, reuse the same plugin-defined key and loader for a one-time read and a live view. The loader uses the query's cancellation signal. After a confirmed write, invalidate the affected queries.
 
@@ -94,6 +115,18 @@ const read = () => client.query(options)
 const subscribe = () => new QueryObserver(client, options).subscribe(onResult)
 const invalidate = () => client.invalidateQueries({ queryKey: detailKey, exact: true })
 ```
+
+**Disposable entries.** Keep `ctx.cache.namespace<T>(name, options)` with synchronous `get`, `set`, `delete` and `clear` scoped to that namespace. Default to memory. Allow opt-in persistence, TTL and bounded capacity. A persistent `get` checks memory and then disk. A miss returns `undefined` without starting work. `set` returns `true` only if the requested write succeeded.
+
+Acquire the namespace before each capture. Clear Cache or an activation change invalidates the old handle. A late write through it fails. The next capture gets a current handle and can save normally.
+
+```ts
+const turns = ctx.cache.namespace<TurnSnapshot>('turns', { persist: true })
+const snapshot = await captureTurn()
+if (turns.set(turnKey, snapshot)) notifySaved(turnKey)
+```
+
+Keep `ctx.memoryCache` and `ctx.persistCache` private to the host. Remove the cache namespace’s `read` method, `force`, request callbacks, sequence allocation and global invalidation from the public API. Stop exporting raw handles, `createPluginCache` and loader types from the SDK Server entry. Only the host clears a plugin’s entire cache. Deleting a KV entry never schedules a query.
 
 **SDK delivery.** The SDK declares `@tanstack/query-core` and the desktop bundles it with the [host-provided Server entry](../../../../src/main/features/plugins/package/official/link.ts). Export [QueryObserver](https://tanstack.com/query/latest/docs/reference/QueryObserver) and the `QueryClient` type from `@cherrystudio/plugin-sdk/server`. Plugins use the existing SDK peer. Keep the runtime out of the shared SDK root, Workers and pages. Query keys, clients and library types stay out of RPC, events and GenUI.
 
@@ -109,11 +142,16 @@ The SDK sets finite defaults for `staleTime`, `gcTime` and read retries. Plugins
 
 ## Compatibility and migration
 
-Ship the SDK entry and host lifecycle together before distributing a package that requires `ctx.query`. Follow the [host SDK compatibility rules](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md) for released hosts. Keep a single path for the unreleased contract. Packages that use only `ctx.cache` keep working.
+This changes the [Server context](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md). Ship the unreleased SDK, host lifecycle and Git and GitHub packages together. Remove raw handles and the old loader once all callers have moved, including standalone adapter tests. Keep one contract without aliases or a fallback client. For released hosts, follow the [SDK compatibility rules](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md) and declare the required host range.
 
-Migrate the GitHub reads in the [cache decision](../../implemented/architecture/2026-12-26-plugin-cache-consistency-model.md) and [GitHub projections](../../implemented/feature/2026-12-03-git-github-plugins.md). Keep the host's SWR bridge, persistent repository picker, authentication and other plugins unchanged. Derive Agent context from the matching workspace query. Preserve the 400 ms cold wait, 60 s freshness and 10 min stale limit. Never carry a fallback across an identity change or explicit invalidation.
+Migrate one resource family at a time from the [current cache](../../implemented/architecture/2026-12-26-plugin-cache-consistency-model.md) and [Git and GitHub projections](../../implemented/feature/2026-12-03-git-github-plugins.md). Remove its old cache and duplicate refresh triggers in the same change.
 
-Move one resource family at a time. Remove its old cache and duplicate refresh triggers in the same change. Compare the packaged result against the baseline before retiring each path. Keep existing React views, Worker layout, typed RPC and user settings. Update the [plugin reference](../../../../docs/dev/references/plugin/README.md) when the change ships.
+- **GitHub queries.** Share the inbox, Issues, details, artifacts and workspace status through `ctx.query`. Derive Agent context from the matching workspace query. Preserve the 400 ms cold wait, 60 s freshness and 10 min stale limit. Never carry a fallback across an identity change or explicit invalidation.
+- **Repository picker.** Query live pages. Save only a validated first-page preview in `ctx.cache` for up to 24 hours, scoped to the verified viewer, host, repository root and limit. Recheck local clone state. Mark restored previews stale until a live read succeeds. Only a fresh, account-checked result can issue a workspace choice.
+- **GitHub pages.** Save list preferences by account and route, and review session links by account and PR, in separate persistent `ctx.cache` namespaces. Validate the session before use. Clearing a link leaves the underlying session intact.
+- **Local Git.** Move the branch picker’s shared probes and ref lists to `ctx.query`. Preserve the five-second list freshness and four-workspace bound. Recheck Git before modifying a checkout. Save per-turn tree IDs and change summaries through persistent `ctx.cache`, scoped by checkout and session. The host keeps worktree ownership. Plugin settings and target branches stay in `ctx.storage`.
+
+Compare each packaged change against the baseline. Keep the host’s SWR bridge, React views, Worker layout, typed RPC, authentication and user settings. Update the SDK guide, [plugin reference](../../../../docs/dev/references/plugin/README.md) and affected decisions when implementation ships.
 
 ## Acceptance criteria
 
@@ -125,7 +163,11 @@ Move one resource family at a time. Remove its old cache and duplicate refresh t
 - AC6 — An authorized MCP call works with all views closed. A revoked mount, changed repository or wrong account cannot use a warm result. Page requests cannot bypass refresh authorization. (verification: MCP and page integration)
 - AC7 — Two views reuse a complete artifact list for the same verified revision. A partial failure preserves it, a manual refresh finds a new report on the same SHA, and browsing past capacity keeps retained entries bounded. (verification: artifact and cache tests)
 - AC8 — Following the SDK guide, an author can use `ctx.query` from a typed `setup(ctx)` and subscribe through the Server entry. The example type-checks and runs as a packaged plugin with no direct TanStack dependency, bundled copy or extra host import. The page receives only the revision for invalidation. Git controls retain their existing refresh behavior. (verification: SDK example, package build and host integration)
-- AC9 — Two plugins using the same key load independently. Clearing one during a read refreshes only its active consumers once. Failed setup or discarded staging leaves no active subscription. Reactivation starts cold and receives no previous result, error or notification. (verification: registry lifecycle tests with delayed reads and controlled time)
+- AC9 — Two plugins using the same key load independently. Clearing one during a read refreshes only its active consumers once. Failed setup or discarded staging leaves no active subscription. Reactivation starts with cold queries and receives no previous result, error or notification. (verification: registry lifecycle tests with delayed reads and controlled time)
+- AC10 — An SDK consumer can store and retrieve a typed snapshot without running a loader. The public types and packaged Server expose neither raw handles nor cache loaders. Git and GitHub build and activate through this contract alone. (verification: positive and negative SDK type fixtures and packaged activation)
+- AC11 — Only unexpired persistent entries survive restart. Expiry, deletion, namespace clear and a rejected replacement cannot resurrect an older value. Clear Cache during capture blocks the late write. The next capture succeeds. Settings, worktree bindings, secrets and other plugins remain intact. (verification: KV and registry tests with restart, quota failure and delayed writes)
+- AC12 — Without a network, two pickers share a local branch read. After checkout both show the new branch. Reopening the same session restores its turn snapshots. A failed save sends no success notification. Clearing snapshots leaves the checkout untouched. (verification: real Git fixture and turn hook tests)
+- AC13 — On restart only the matching viewer can see a stale first-page preview. It cannot authorize a clone. Logging out or changing accounts removes it. A live refresh replaces it. List preferences and linked sessions return only for the right account. Clearing a link preserves the session. (verification: repository picker, workspace and review page integration)
 
 ## Risks
 
