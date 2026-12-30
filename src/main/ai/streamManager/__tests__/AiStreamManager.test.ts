@@ -19,6 +19,7 @@ import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { SerializedError } from '@shared/types/error'
+import { getSentryLogContext } from '@shared/utils/sentry'
 
 import type { ApprovalRequestedEvent } from '../../types'
 import type { AiStreamRequest } from '../../types/requests'
@@ -4960,6 +4961,39 @@ describe('AiStreamManager', () => {
 
       expect(listener.errorResults[0].error).toMatchObject({ message: 'undefined' })
       expect(mgr.inspect('a')!.status).toBe('error')
+    })
+
+    it('keeps a native Cherry Plus quota refusal out of Sentry and forwards the retry countdown', async () => {
+      const { nativeOutcomeTerminal } = await import('@main/ai/agentSession/nativeSubmission')
+      const detail = '套餐「Cherry Plus」额度已耗尽或不足以完成本次请求，建议 29天3小时6分钟18秒后重试。'
+      const message =
+        '429: ' + JSON.stringify({ error: { code: 'QUOTA_EXHAUSTED', type: 'quota_error', message: detail } })
+      const terminal = nativeOutcomeTerminal({
+        outcome: 'failed',
+        error: { operation: 'input', code: 'model-error', message }
+      })
+      if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+      const feed = controlledMessageSource()
+      mockStreamText.mockResolvedValueOnce(feed.source)
+      const listener = new FakeListener('quota')
+      const topicId = 'agent-session:quota'
+      startSingle(mgr, { topicId, modelId: 'cherryai-subscription::m', request: req(topicId), listeners: [listener] })
+      feed.enqueue({ type: 'error', error: terminal.error })
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+
+      const log = mockMainLoggerService.error.mock.calls[0][1]
+      expect(getSentryLogContext(log)).toBeUndefined()
+      expect(log).toMatchObject({
+        errorMessage: detail,
+        reportingHandled: false,
+        failure: { runtime: 'ai-sdk', source: 'provider', kind: 'expected', reason: 'quota', outcome: 'failed' }
+      })
+      expect(listener.errorResults[0].error).toMatchObject({
+        statusCode: 429,
+        providerErrorCategory: 'quota',
+        message: detail
+      })
     })
 
     it('extracts a safe message from a structured provider stream rejection', async () => {
