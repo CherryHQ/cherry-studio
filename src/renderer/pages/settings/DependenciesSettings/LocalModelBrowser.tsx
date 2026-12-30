@@ -42,6 +42,7 @@ import {
 } from '@cherrystudio/ui'
 import { resolveProviderIconRef, useIcon } from '@cherrystudio/ui/icons'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import { SettingsContentBody, SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { ipcApi } from '@renderer/ipc'
 import { formatFileSize } from '@renderer/utils/file'
@@ -516,17 +517,22 @@ export function LocalModelBrowser<T extends BrowserEntry>({
   const variants = visible.find((group) => group.some((model) => model.id === selected))
   const current = variants?.find((model) => model.id === selected)
   return (
-    <div className={cn('@container flex min-h-0 flex-col px-4', models.length > 0 && 'flex-1')}>
+    <div className={cn('flex min-h-0 flex-col', models.length > 0 && 'flex-1')}>
       {visible.length > 0 && (
         <>
-          <div className={cn(columns, 'shrink-0 border-b border-border/55 py-2 text-xs text-muted-foreground')}>
-            <span>{t('common.model')}</span>
-            <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.runtimes')}</span>
-            <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.ram')}</span>
-            <span className="hidden @xl:block">{t('files.size')}</span>
-            <span>{t('agent.session.display.status')}</span>
-          </div>
-          <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: 'overscroll-contain' }}>
+          <SettingsContentBody className="min-h-0 shrink-0 py-0!" innerClassName="@container px-4">
+            <div className={cn(columns, 'border-b border-border/55 py-2 text-xs text-muted-foreground')}>
+              <span>{t('common.model')}</span>
+              <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.runtimes')}</span>
+              <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.ram')}</span>
+              <span className="hidden @xl:block">{t('files.size')}</span>
+              <span>{t('agent.session.display.status')}</span>
+            </div>
+          </SettingsContentBody>
+          <SettingsContentColumn
+            innerClassName="@container px-4"
+            contentProps={{ className: 'pt-0!' }}
+            viewportProps={{ className: 'overscroll-contain' }}>
             <ul>
               {visible.map((group) => {
                 const downloading = group.find((m) => statuses[m.id] === 'downloading')
@@ -580,7 +586,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
                 )
               })}
             </ul>
-          </ScrollArea>
+          </SettingsContentColumn>
         </>
       )}
       <PageSidePanel

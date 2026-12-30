@@ -33,7 +33,6 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
-  ScrollArea,
   Skeleton,
   Tooltip
 } from '@cherrystudio/ui'
@@ -41,7 +40,13 @@ import { dataApiService } from '@data/DataApiService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
-import { SettingDivider, SettingGroup, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
+import {
+  SettingDivider,
+  SettingGroup,
+  SettingsContentBody,
+  SettingsContentColumn,
+  SettingsPageHeader
+} from '@renderer/components/SettingsPrimitives'
 import { useNavigateToWork } from '@renderer/hooks/agent/useNavigateToWork'
 import { useLocalModelSnapshot } from '@renderer/hooks/useLocalModel'
 import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
@@ -838,54 +843,56 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   )
 
   return (
-    <div className="@container flex h-full min-w-0 flex-col">
-      <div className="mb-4 grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-4 gap-y-3 px-4 @3xl:grid-cols-[auto_auto_minmax(12rem,1fr)]">
-        <SettingsPageHeader
-          title={t('settings.dependencies.localModels.title')}
-          inset={false}
-          className="mb-0 @2xl/settings:mb-0"
-        />
-        {data && !unsupported && (
-          <Tabs
-            value={view}
-            onValueChange={changeView}
-            className="col-span-full row-start-2 min-w-0 justify-self-start @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">
-            <TabsList className="h-auto max-w-full flex-wrap gap-0.5 rounded-[10px] p-0.75 *:h-6.5 *:flex-auto *:rounded-[7px] *:aria-selected:font-semibold @xs:min-w-66">
-              <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
-              <TabsTrigger value="local">{t('settings.skills.source.local')}</TabsTrigger>
-              <TabsTrigger value="monitor">{t('settings.dependencies.localModels.machine.monitor')}</TabsTrigger>
-              <TabsTrigger value="advanced">{t('settings.dependencies.localModels.machine.advanced')}</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        )}
-        {showToolbar && (
-          <div className="flex min-w-0 items-center justify-end gap-2">
-            <LocalModelToolbar
-              key={view}
-              query={query}
-              setQuery={setQuery}
-              categories={categories}
-              category={activeTab}
-              setCategory={setTab}
-              preferred={preferred}
-              recommended={recommended}
-              setRecommended={setRecommended}
-              bySize={bySize}
-              setBySize={setBySize}
-            />
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <SettingsContentBody className="min-h-0 shrink-0 pb-0!" innerClassName="@container">
+        <div className="mb-4 grid shrink-0 grid-cols-[auto_1fr] items-center gap-x-4 gap-y-3 px-4 @3xl:grid-cols-[auto_auto_minmax(12rem,1fr)]">
+          <SettingsPageHeader
+            title={t('settings.dependencies.localModels.title')}
+            inset={false}
+            className="mb-0 @2xl/settings:mb-0"
+          />
+          {data && !unsupported && (
+            <Tabs
+              value={view}
+              onValueChange={changeView}
+              className="col-span-full row-start-2 min-w-0 justify-self-start @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">
+              <TabsList className="h-auto max-w-full flex-wrap gap-0.5 rounded-[10px] p-0.75 *:h-6.5 *:flex-auto *:rounded-[7px] *:aria-selected:font-semibold @xs:min-w-66">
+                <TabsTrigger value="discover">{t('extensions.nav.discover')}</TabsTrigger>
+                <TabsTrigger value="local">{t('settings.skills.source.local')}</TabsTrigger>
+                <TabsTrigger value="monitor">{t('settings.dependencies.localModels.machine.monitor')}</TabsTrigger>
+                <TabsTrigger value="advanced">{t('settings.dependencies.localModels.machine.advanced')}</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          {showToolbar && (
+            <div className="flex min-w-0 items-center justify-end gap-2">
+              <LocalModelToolbar
+                key={view}
+                query={query}
+                setQuery={setQuery}
+                categories={categories}
+                category={activeTab}
+                setCategory={setTab}
+                preferred={preferred}
+                recommended={recommended}
+                setRecommended={setRecommended}
+                bySize={bySize}
+                setBySize={setBySize}
+              />
+            </div>
+          )}
+        </div>
+        {error && (
+          <div role="alert" className="flex items-center gap-2 px-4 py-2">
+            {t('common.error')}
+            <Button variant="outline" size="sm" onClick={() => void reload()}>
+              {t('common.retry')}
+            </Button>
           </div>
         )}
-      </div>
-      {error && (
-        <div role="alert" className="flex items-center gap-2 px-4 py-2">
-          {t('common.error')}
-          <Button variant="outline" size="sm" onClick={() => void reload()}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      )}
+      </SettingsContentBody>
       {isLoading && !data ? (
-        <div aria-busy="true" className="min-w-0">
+        <SettingsContentColumn aria-busy="true" contentProps={{ className: 'pt-0!' }}>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 px-4">
             <Skeleton className="h-8 w-80 max-w-full" />
             <Skeleton className="h-8 w-56 max-w-full" />
@@ -906,19 +913,19 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
               </div>
             ))}
           </SettingGroup>
-        </div>
+        </SettingsContentColumn>
       ) : !data ? null : unsupported ? (
         <p role="status" className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
           {t('settings.dependencies.localModels.unsupported')}
         </p>
       ) : view === 'monitor' || view === 'advanced' ? (
-        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'pb-6' }}>
+        <SettingsContentColumn contentProps={{ className: 'pt-0!' }}>
           {view === 'monitor' ? (
             <Monitor host={data.host} residency={residency} models={models} />
           ) : (
             <AdvancedPanel session={residency?.session} onUpdated={() => refresh('installation')} />
           )}
-        </ScrollArea>
+        </SettingsContentColumn>
       ) : local && !available.length ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3">
           <p role="status" className="text-sm text-muted-foreground">

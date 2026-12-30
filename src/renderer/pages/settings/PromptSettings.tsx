@@ -14,7 +14,6 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   ReorderableList,
-  ScrollArea,
   Skeleton,
   type SortableDragHandleProps
 } from '@cherrystudio/ui'
@@ -28,6 +27,7 @@ import {
   SettingGroup,
   SettingRow,
   SettingsContentBody,
+  SettingsContentColumn,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
 import {
@@ -252,39 +252,41 @@ export function PromptSettings() {
   }, [refetchAgents, refetchAllBindings, refetchAssistants])
 
   return (
-    <SettingsContentBody className="min-h-0 flex-1 overflow-hidden" innerClassName="flex min-h-0 flex-1 flex-col">
-      <SettingsPageHeader
-        title={t('settings.prompts.title')}
-        help={t('settings.prompts.description')}
-        className="mb-2"
-        actionLayout="toolbar"
-        action={
-          <>
-            <CollapsibleSearchBar
-              value={search}
-              onSearch={setSearch}
-              placeholder={t('settings.prompts.searchPlaceholder')}
-              label={t('common.search')}
-              clearLabel={t('common.clear')}
-              variant="settings"
-            />
-            <Button
-              size="sm"
-              className="h-8"
-              aria-label={t('settings.prompts.add')}
-              onClick={() => setPromptDialog({ prompt: null })}>
-              <Plus className="size-3.5" />
-              {t('common.add')}
-            </Button>
-          </>
-        }
-      />
-      <div className="shrink-0 px-4">
-        <SettingDivider className={settingsFlatDividerClassName} />
-      </div>
-
-      {/* The list's top padding keeps the first row's focus halo inside both clips; this margin cancels it. */}
-      <div className="-mt-[3px] flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <SettingsContentBody className="min-h-0 shrink-0 pb-0!" innerClassName="flex flex-col">
+        <SettingsPageHeader
+          title={t('settings.prompts.title')}
+          help={t('settings.prompts.description')}
+          className="mb-2"
+          actionLayout="toolbar"
+          action={
+            <>
+              <CollapsibleSearchBar
+                value={search}
+                onSearch={setSearch}
+                placeholder={t('settings.prompts.searchPlaceholder')}
+                label={t('common.search')}
+                clearLabel={t('common.clear')}
+                variant="settings"
+              />
+              <Button
+                size="sm"
+                className="h-8"
+                aria-label={t('settings.prompts.add')}
+                onClick={() => setPromptDialog({ prompt: null })}>
+                <Plus className="size-3.5" />
+                {t('common.add')}
+              </Button>
+            </>
+          }
+        />
+        <div className="shrink-0 px-4">
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </div>
+      </SettingsContentBody>
+      <SettingsContentColumn
+        className="-mt-[3px]"
+        contentProps={{ className: 'grid min-h-full grid-cols-1 pt-[3px]!' }}>
         {error ? (
           <div className="flex min-h-full items-center justify-center p-4">
             <Alert
@@ -310,41 +312,39 @@ export function PromptSettings() {
             className="py-14"
           />
         ) : (
-          <ScrollArea contentProps={{ className: 'pt-[3px] pb-3' }} className="min-h-0 flex-1">
-            <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
-              <ReorderableList
-                items={prompts}
-                visibleItems={visiblePrompts}
-                getId={(prompt) => prompt.id}
-                onReorder={applyReorderedList}
-                onReorderError={handleReorderError}
-                disabled={savingPrompt || deletingPrompt || isReordering}
-                dragHandle
-                gap={0}
-                restrictions={{ scrollableAncestor: true }}
-                renderItem={(prompt, _index, state) => (
-                  <div>
-                    <PromptRow
-                      prompt={prompt}
-                      bindings={bindingsByPrompt.get(prompt.id) ?? []}
-                      bindingsError={bindingsError}
-                      dragHandleProps={state.dragHandleProps}
-                      isLoadingBindings={isLoadingAllBindings}
-                      isLoadingTargets={isLoadingAssistants || isLoadingAgents}
-                      onEdit={() => setPromptDialog({ prompt })}
-                      onDelete={() => setDeleteTarget(prompt)}
-                      onRetry={handleRetryBindingData}
-                      targets={targetOptions}
-                      targetsError={assistantsError ?? agentsError}
-                    />
-                    <SettingDivider className={settingsFlatDividerClassName} />
-                  </div>
-                )}
-              />
-            </SettingGroup>
-          </ScrollArea>
+          <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
+            <ReorderableList
+              items={prompts}
+              visibleItems={visiblePrompts}
+              getId={(prompt) => prompt.id}
+              onReorder={applyReorderedList}
+              onReorderError={handleReorderError}
+              disabled={savingPrompt || deletingPrompt || isReordering}
+              dragHandle
+              gap={0}
+              restrictions={{ scrollableAncestor: true }}
+              renderItem={(prompt, _index, state) => (
+                <div>
+                  <PromptRow
+                    prompt={prompt}
+                    bindings={bindingsByPrompt.get(prompt.id) ?? []}
+                    bindingsError={bindingsError}
+                    dragHandleProps={state.dragHandleProps}
+                    isLoadingBindings={isLoadingAllBindings}
+                    isLoadingTargets={isLoadingAssistants || isLoadingAgents}
+                    onEdit={() => setPromptDialog({ prompt })}
+                    onDelete={() => setDeleteTarget(prompt)}
+                    onRetry={handleRetryBindingData}
+                    targets={targetOptions}
+                    targetsError={assistantsError ?? agentsError}
+                  />
+                  <SettingDivider className={settingsFlatDividerClassName} />
+                </div>
+              )}
+            />
+          </SettingGroup>
         )}
-      </div>
+      </SettingsContentColumn>
 
       <PromptEditDialog
         open={promptDialog !== null}
@@ -395,7 +395,7 @@ export function PromptSettings() {
         confirmLoading={deletingPrompt}
         onConfirm={handleConfirmDelete}
       />
-    </SettingsContentBody>
+    </div>
   )
 }
 
