@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { defaultServiceInstances } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
@@ -27,7 +28,8 @@ import {
   WINDOWS_ASR_MODEL_ID,
   WINDOWS_TTS_MODEL_ID,
   QWEN3_TTS_MODEL_ID,
-  QWEN3_ASR_MODEL_ID
+  QWEN3_ASR_MODEL_ID,
+  VOICE_LOCALE_PREPARATIONS_CACHE_KEY
 } from '@shared/ai/localVoice'
 
 import type * as LocalAdapters from '../localAdapters'
@@ -43,7 +45,8 @@ const native = vi.hoisted(() => ({
   transcribe: vi.fn(),
   speech: vi.fn(),
   install: vi.fn(),
-  resolveSpeech: vi.fn()
+  resolveSpeech: vi.fn(),
+  resolveTranscription: vi.fn()
 }))
 vi.mock('../localAdapters', async (importOriginal) => {
   const { speechFixture, transcriptionFixture } = await import('./voiceExecutionFixtures')
@@ -55,6 +58,8 @@ vi.mock('../localAdapters', async (importOriginal) => {
     listLocalVoices: vi.fn(),
     resolveSpeechConfiguration: (...args: Parameters<typeof LocalAdapters.resolveSpeechConfiguration>) =>
       native.resolveSpeech(...args),
+    resolveTranscriptionConfiguration: (...args: Parameters<typeof LocalAdapters.resolveTranscriptionConfiguration>) =>
+      native.resolveTranscription(...args),
     installVoiceLocale: (_id: string, language: string, signal: AbortSignal) => native.install(language, signal),
     voiceAudioProcess: { id: 'voice.audio' }
   }
@@ -231,6 +236,8 @@ describe('VoiceSessionService file and admission contract', () => {
     native.speech.mockReset().mockResolvedValue({ audio: wav(), mediaType: 'audio/wav' })
     native.install.mockReset().mockResolvedValue(undefined)
     native.resolveSpeech.mockReset()
+    native.resolveTranscription.mockReset()
+    MockMainCacheServiceUtils.resetMocks()
     await files._doInit()
     service = new VoiceSessionService()
     await service._doInit()
@@ -1744,6 +1751,163 @@ describe('VoiceSessionService file and admission contract', () => {
     await work
     expect(listenerCount).toBe(1)
     expect((await recording()).fileEntryId).toBeTruthy()
+  })
+
+  describe('background recognition language preparation', () => {
+    const missing = (locale = 'zh-CN', modelId: string = APPLE_ASR_MODEL_ID) => ({
+      modelId,
+      language: { source: TranscriptionLanguageSource.Explicit, locale },
+      status: { status: 'not_installed', reason: 'asset_required' }
+    })
+    const preferences = { language: { source: TranscriptionLanguageSource.Interface, locale: 'zh' } } as const
+    const preparations = () => application.get('CacheService').getShared(VOICE_LOCALE_PREPARATIONS_CACHE_KEY)
+    function pendingInstall() {
+      const pending = { signals: [] as AbortSignal[], finish: () => {}, fail: (_error: Error) => {} }
+      native.install.mockImplementation(
+        (_language: string, signal: AbortSignal) =>
+          new Promise<void>((resolve, reject) => {
+            pending.signals.push(signal)
+            pending.finish = resolve
+            pending.fail = reject
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          })
+      )
+      return pending
+    }
+
+    it('installs the one missing language that recognition resolves to', async () => {
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe('preparing')
+
+      expect(native.resolveTranscription).toHaveBeenCalledWith(preferences, expect.any(AbortSignal))
+      await vi.waitFor(() => expect(native.install).toHaveBeenCalledTimes(1))
+      expect(native.install).toHaveBeenCalledWith('zh-CN', expect.any(AbortSignal))
+      await vi.waitFor(() => expect(preparations()).toEqual({}))
+    })
+
+    it.each([
+      ['a ready language', { ...missing(), status: { status: 'ready' } }, 'ready'],
+      ['a ready model chosen by Auto', { modelId: FUNASR_MODEL_ID, status: { status: 'ready' } }, 'ready'],
+      [
+        'an unsupported language',
+        { ...missing(), status: { status: 'unsupported', reason: 'unsupported' } },
+        'unavailable'
+      ],
+      ['a model without language installs', missing('zh-CN', FUNASR_MODEL_ID), 'unavailable'],
+      ['no usable model', { status: { status: 'unsupported', reason: 'unsupported' } }, 'unavailable']
+    ])('installs nothing for %s', async (_name, resolved, outcome) => {
+      native.resolveTranscription.mockResolvedValue(resolved)
+
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe(outcome)
+
+      expect(native.install).not.toHaveBeenCalled()
+      expect(preparations() ?? {}).toEqual({})
+    })
+
+    it('leaves recording and transcription admission open and survives a recording start', async () => {
+      const pending = pendingInstall()
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() => expect(pending.signals).toHaveLength(1))
+      expect(preparations()).toEqual({ [`${APPLE_ASR_MODEL_ID}:zh-cn`]: { status: 'installing' } })
+
+      const input = await recording()
+      await expect(service.transcribe(a, input)).resolves.toMatchObject({ text: 'private-transcript' })
+
+      expect(pending.signals[0].aborted).toBe(false)
+      expect(preparations()).toEqual({ [`${APPLE_ASR_MODEL_ID}:zh-cn`]: { status: 'installing' } })
+      pending.finish()
+      await vi.waitFor(() => expect(preparations()).toEqual({}))
+    })
+
+    it('runs one installation for repeated requests and a joining explicit installation', async () => {
+      const pending = pendingInstall()
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+
+      const outcomes = await Promise.all([
+        service.prepareTranscriptionLocale(a, preferences),
+        service.prepareTranscriptionLocale(a, preferences)
+      ])
+      await vi.waitFor(() => expect(pending.signals).toHaveLength(1))
+      let joined = false
+      const explicit = service
+        .installAsset(a, {
+          sessionId: randomUUID(),
+          requestId: randomUUID(),
+          modelId: APPLE_ASR_MODEL_ID,
+          language: 'zh-CN'
+        })
+        .then(() => {
+          joined = true
+        })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      expect(outcomes).toEqual(['preparing', 'preparing'])
+      expect(joined).toBe(false)
+      expect(native.install).toHaveBeenCalledTimes(1)
+      pending.finish()
+      await explicit
+      expect(native.install).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not start a second installation while an explicit one is running', async () => {
+      const pending = pendingInstall()
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      const explicit = service.installAsset(a, {
+        sessionId: randomUUID(),
+        requestId: randomUUID(),
+        modelId: APPLE_ASR_MODEL_ID,
+        language: 'zh-CN'
+      })
+      await vi.waitFor(() => expect(pending.signals).toHaveLength(1))
+
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe('preparing')
+
+      expect(native.install).toHaveBeenCalledTimes(1)
+      pending.finish()
+      await explicit
+    })
+
+    it('publishes a failed preparation with its reason and installs again on the next request', async () => {
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      native.install.mockRejectedValueOnce(new VoiceRuntimeError('timeout'))
+
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() =>
+        expect(preparations()).toEqual({ [`${APPLE_ASR_MODEL_ID}:zh-cn`]: { status: 'failed', reason: 'timeout' } })
+      )
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe('preparing')
+
+      await vi.waitFor(() => expect(native.install).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(preparations()).toEqual({}))
+    })
+
+    it('forgets a failure once the language no longer needs installing', async () => {
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      native.install.mockRejectedValueOnce(new VoiceRuntimeError('timeout'))
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() => expect(preparations()).not.toEqual({}))
+      await vi.waitFor(() => expect(Object.values(preparations()!)[0]).toMatchObject({ status: 'failed' }))
+
+      native.resolveTranscription.mockResolvedValue({ ...missing('zh-CN'), status: { status: 'ready' } })
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe('ready')
+
+      expect(preparations()).toEqual({})
+      expect(native.install).toHaveBeenCalledTimes(1)
+    })
+
+    it('aborts and forgets a running preparation when the service stops', async () => {
+      const pending = pendingInstall()
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() => expect(pending.signals).toHaveLength(1))
+
+      await service._doStop()
+
+      expect(pending.signals[0].aborted).toBe(true)
+      expect(preparations()).toEqual({})
+    })
   })
 
   it.each([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID])(

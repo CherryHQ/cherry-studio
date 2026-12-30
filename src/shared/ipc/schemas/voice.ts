@@ -375,5 +375,10 @@ export const voiceRequestSchemas = {
       language: languageTag
     }),
     output: z.void()
+  }),
+  // Starts a background install of the resolved language asset; never waits for it.
+  'ai.transcription.asset.prepare': defineRoute({
+    input: z.strictObject({ modelId: asrModelId.optional(), language: transcriptionLanguage.optional() }),
+    output: z.enum(['ready', 'preparing', 'unavailable'])
   })
 }

@@ -78,5 +78,7 @@ export const voiceHandlers: IpcHandlersFor<typeof voiceRequestSchemas> = {
   'ai.speech.voices.list': (input, { senderId }) =>
     callVoice(senderId, (service, owner) => service.voices(owner, input.modelId)),
   'ai.transcription.asset.install': (input, { senderId }) =>
-    callVoice(senderId, (service, owner) => service.installAsset(owner, input))
+    callVoice(senderId, (service, owner) => service.installAsset(owner, input)),
+  'ai.transcription.asset.prepare': (input, { senderId }) =>
+    callVoice(senderId, (service, owner) => service.prepareTranscriptionLocale(owner, input))
 }

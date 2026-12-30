@@ -4,6 +4,7 @@ import type { AgentSessionGoal } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionRuntimeControls } from '@shared/ai/agentSessionRuntimeControls'
 import type { ComposerFollowupAcceptance, ComposerFollowupQueueSnapshot } from '@shared/ai/composerFollowups'
 import type { LocalAgentPreset, LocalAgentSessionOverrides } from '@shared/ai/localAgent'
+import type { VoiceLocalePreparations } from '@shared/ai/localVoice'
 import type {
   AiUsageRecordListSortBy,
   AiUsageRecordScope,
@@ -409,6 +410,8 @@ export type SharedCacheSchema = {
   'feature.remote_access.discovery_status': 'inactive' | 'starting' | 'available' | 'unavailable'
   'feature.remote_access.relay_status': RemoteRelayState
   'feature.api_gateway.lan_running': boolean
+  // Main-owned, session-only background installs of recognition-language assets.
+  'feature.voice.recognition.locale_preparations': VoiceLocalePreparations
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
   // Refresh open model lists after a Provider Registry update.
@@ -515,6 +518,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.remote_access.discovery_status': 'inactive',
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
+  'feature.voice.recognition.locale_preparations': {},
   'local_model.statuses': {},
   'local_model.registry_revision': 0,
   'selection.agent_capsules.${displayId}': [],

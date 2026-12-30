@@ -10,7 +10,15 @@ import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 import { MediaKind } from '@main/services/mediaProtocol'
 import type { LocalTranscriptionModelId, LocalSpeechModelId } from '@shared/ai/localVoice'
-import { type LocalVoiceModelId, type VoiceSessionSource, type VoiceSessionTrigger } from '@shared/ai/localVoice'
+import {
+  type LocalVoiceModelId,
+  VOICE_LOCALE_PREPARATIONS_CACHE_KEY,
+  type VoiceLocalePreparationState,
+  voiceLocalePreparationKey,
+  VoiceResourceOperation,
+  type VoiceSessionSource,
+  type VoiceSessionTrigger
+} from '@shared/ai/localVoice'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import type { FileEntryId, InternalFileEntry } from '@shared/data/types/file'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
@@ -126,6 +134,10 @@ export class VoiceSessionService extends BaseService {
   private revision = 0
   private voiceState: VoiceSessionState = { phase: 'idle', revision: 0 }
   private readonly inspections = new Map<Promise<unknown>, AbortController>()
+  // Background language installs live outside sessions, so admission neither waits for nor aborts them.
+  private readonly localePreparations = new Map<string, { controller: AbortController; promise: Promise<void> }>()
+  private readonly localePreparationLookups = new Map<Promise<unknown>, AbortController>()
+  private readonly explicitLocaleInstalls = new Set<string>()
 
   protected override async onInit(): Promise<void> {
     const scratch = application.getPath('feature.voice.temp')
@@ -145,8 +157,15 @@ export class VoiceSessionService extends BaseService {
   protected override async onStop(): Promise<void> {
     this.accepting = false
     for (const controller of this.inspections.values()) controller.abort(new VoiceRuntimeError('aborted'))
+    for (const controller of this.localePreparationLookups.values()) controller.abort(new VoiceRuntimeError('aborted'))
+    for (const { controller } of this.localePreparations.values()) controller.abort(new VoiceRuntimeError('aborted'))
     const cleanup = [...this.sessions.values()].map((session) => this.closeSession(session, true))
-    const [results] = await Promise.all([Promise.allSettled(cleanup), Promise.allSettled(this.inspections.keys())])
+    const [results] = await Promise.all([
+      Promise.allSettled(cleanup),
+      Promise.allSettled(this.inspections.keys()),
+      Promise.allSettled(this.localePreparationLookups.keys()),
+      Promise.allSettled([...this.localePreparations.values()].map(({ promise }) => promise))
+    ])
     this.releaseLease()
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason)
     if (failures.length) throw new AggregateError(failures, 'Voice session cleanup failed')
@@ -747,16 +766,123 @@ export class VoiceSessionService extends BaseService {
   async installAsset(owner: VoiceOwner, input: InputFor<'ai.transcription.asset.install'>): Promise<void> {
     if (this.active || this.inspections.size || this.lease) throw new VoiceRuntimeError('busy')
     const session = this.createSession(owner, input.sessionId, 'install', input.source)
+    const key = voiceLocalePreparationKey(input.modelId, input.language)
     await this.run(
       session,
       input.requestId,
       input.modelId,
       'install',
       async (signal) => {
-        await installVoiceLocale(input.modelId, input.language, signal)
+        const background = this.localePreparations.get(key)
+        if (background) {
+          // Join the running background install; a second helper would download the same asset twice.
+          await this.untilAborted(background.promise, signal)
+          return
+        }
+        this.explicitLocaleInstalls.add(key)
+        try {
+          await installVoiceLocale(input.modelId, input.language, signal)
+          this.publishLocalePreparation(key, undefined)
+        } finally {
+          this.explicitLocaleInstalls.delete(key)
+        }
       },
       { log: { locale: input.language } }
     )
+  }
+
+  /** Starts a background install of the resolved recognition language and returns without waiting for it. */
+  async prepareTranscriptionLocale(
+    owner: VoiceOwner,
+    input: InputFor<'ai.transcription.asset.prepare'>
+  ): Promise<OutputFor<'ai.transcription.asset.prepare'>> {
+    this.requireAdmission()
+    this.requireOwner(owner)
+    const lookup = new AbortController()
+    const resolving = resolveTranscriptionConfiguration(input, lookup.signal)
+    this.localePreparationLookups.set(resolving, lookup)
+    let resolved: Awaited<typeof resolving>
+    try {
+      resolved = await resolving
+    } catch (error) {
+      if (lookup.signal.aborted) return 'unavailable'
+      throw error
+    } finally {
+      this.localePreparationLookups.delete(resolving)
+    }
+    if (lookup.signal.aborted || !this.accepting) return 'unavailable'
+    const { modelId, language, status } = resolved
+    if (!modelId || !language || !('locale' in language)) return status.status === 'ready' ? 'ready' : 'unavailable'
+    const key = voiceLocalePreparationKey(modelId, language.locale)
+    const running = this.localePreparations.has(key) || this.explicitLocaleInstalls.has(key)
+    const installable =
+      status.status === 'not_installed' &&
+      status.reason === 'asset_required' &&
+      describeVoiceModel(modelId).model?.resourceOperations.includes(VoiceResourceOperation.InstallLocale)
+    if (!installable) {
+      // An earlier failure no longer describes this language once it is ready or cannot be installed.
+      if (!running) this.publishLocalePreparation(key, undefined)
+      return status.status === 'ready' ? 'ready' : 'unavailable'
+    }
+    if (running) return 'preparing'
+    this.startLocalePreparation(key, modelId, language.locale)
+    return 'preparing'
+  }
+
+  private startLocalePreparation(key: string, modelId: LocalTranscriptionModelId, locale: string): void {
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    this.publishLocalePreparation(key, { status: 'installing' })
+    logger.info('Recognition language preparation started', { modelId, locale })
+    const promise = Promise.resolve()
+      .then(() => installVoiceLocale(modelId, locale, controller.signal))
+      .then(
+        () => {
+          this.publishLocalePreparation(key, undefined)
+          logger.info('Recognition language preparation finished', {
+            modelId,
+            locale,
+            durationMs: Date.now() - startedAt
+          })
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) {
+            this.publishLocalePreparation(key, undefined)
+            throw new VoiceRuntimeError('aborted')
+          }
+          const failure = error instanceof VoiceRuntimeError ? error : new VoiceRuntimeError('operation_failed')
+          this.publishLocalePreparation(key, { status: 'failed', reason: failure.reason })
+          logger.warn('Recognition language preparation failed', {
+            modelId,
+            locale,
+            reason: failure.reason,
+            durationMs: Date.now() - startedAt
+          })
+          throw failure
+        }
+      )
+      .finally(() => {
+        this.localePreparations.delete(key)
+      })
+    // Nobody may be joined, so the failure is already reported through the shared state.
+    promise.catch(() => undefined)
+    this.localePreparations.set(key, { controller, promise })
+  }
+
+  private publishLocalePreparation(key: string, state: VoiceLocalePreparationState | undefined): void {
+    const cache = application.get('CacheService')
+    const { [key]: previous, ...rest } = cache.getShared(VOICE_LOCALE_PREPARATIONS_CACHE_KEY) ?? {}
+    if (!state && !previous) return
+    cache.setShared(VOICE_LOCALE_PREPARATIONS_CACHE_KEY, state ? { ...rest, [key]: state } : rest)
+  }
+
+  private untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => reject(new VoiceRuntimeError('aborted'))
+      if (signal.aborted) return abort()
+      signal.addEventListener('abort', abort, { once: true })
+      promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
   }
 
   async abort(
