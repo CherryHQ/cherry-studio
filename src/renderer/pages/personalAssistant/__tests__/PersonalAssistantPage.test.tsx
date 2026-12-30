@@ -133,6 +133,15 @@ async function openPage({
       knownWorks.map(({ workRef }) => [`/pa/works/${workRef}/model`, { source: 'worker', model: null }])
     ),
     '/pa/scopes': scopes,
+    '/pa/settings': {
+      mcps: [],
+      knowledgeBaseIds: [],
+      disabledTools: [],
+      permissionMode: 'auto',
+      skills: [],
+      quietHours: { enabled: false, start: '23:00', end: '08:00' }
+    },
+    '/agent-channels': [],
     '/agent-workspaces': workspaces,
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {
@@ -833,10 +842,48 @@ it('routes linked worker tool approvals into WorkDetailsPanel without trapping m
   )
 })
 
-it('shows the centered empty-state welcome heading and suggestion pills when conversation is empty', async () => {
-  await openPage({ entries: [], work: [] })
+it('shows the docked virtual welcome bubble with live connector setup tiles and starter prompts when conversation is empty', async () => {
+  const user = userEvent.setup()
+  await openPage({
+    entries: [],
+    work: [],
+    extraReads: {
+      '/pa/settings': {
+        mcps: ['mcp-1'],
+        knowledgeBaseIds: ['kb-1'],
+        disabledTools: [],
+        permissionMode: 'auto',
+        skills: [],
+        quietHours: { enabled: true, start: '22:00', end: '08:00' }
+      },
+      '/agent-channels': [
+        {
+          id: 'ch-1',
+          agentId: 'pa',
+          type: 'telegram',
+          name: 'My Bot',
+          config: { bot_token: 'tok', allowed_chat_ids: [] },
+          isActive: true,
+          permissionMode: null,
+          workspace: { type: 'system' },
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z'
+        }
+      ],
+      '/pa/event-subscriptions': [],
+      '/mcp-servers': []
+    }
+  })
   expect(await screen.findByRole('heading', { name: en['personal_assistant.welcome'] })).toBeVisible()
   expect(screen.getByRole('button', { name: en['personal_assistant.suggestion.weekly_summary.label'] })).toBeVisible()
+  const channelsTile = screen.getByRole('button', {
+    name: new RegExp(en['personal_assistant.onboarding.connector.channels.title'])
+  })
+  expect(channelsTile).toBeVisible()
+  expect(channelsTile).toHaveTextContent('1')
+
+  await user.click(channelsTile)
+  expect(await screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })).toBeVisible()
 })
 
 it('renders a floating identity capsule and supports unified right-sidebar master-detail navigation', async () => {

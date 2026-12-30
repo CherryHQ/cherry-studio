@@ -6,6 +6,7 @@ import type { CallRef } from '@cherrystudio/agent-runtime-pi-durable'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { resolveWorkerApprovalRoute } from '@main/ai/agentSession/paAccess'
+import { isRegisteredUserWorkspacePath, resolveSafeProjectDirectoryPath } from '@main/ai/agentSession/projectPathGuard'
 import { Emitter } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { projectPiCanonicalToolCall } from '@main/utils/builtinToolAdapter'
@@ -161,7 +162,12 @@ function personalAssistantToolPreview(
   }
   const canonicalTool = projectPiCanonicalToolCall(name, args)
   // Resolve built-ins from the mounted server, not a third party's advertised tool name.
-  if (source === 'coordinator' && (approval.isBuiltinMcpTool?.(name) || coordinatorBuiltin(approval, name))) {
+  if (
+    source === 'coordinator' &&
+    (approval.isBuiltinMcpTool?.(name) ||
+      coordinatorBuiltin(approval, name) ||
+      (name === 'mcp__workspace__project' && approval.coordinatorTools?.has(name)))
+  ) {
     return { kind: 'tool', toolName: name, input: args, canonicalTool }
   }
   if (mcp && getAgentConfigToolKind(mcp.serverPart, mcp.toolPart)) return
@@ -358,14 +364,32 @@ export function coordinatorAccess(
   }
   const dispatch = name === 'mcp__workspace__dispatch_work' || name === 'mcp__workspace__coordinate_project'
   if (!dispatch) {
+    if (name === 'mcp__workspace__project') {
+      if (
+        input.action === 'enable' &&
+        input.workspace_id === undefined &&
+        typeof input.path === 'string' &&
+        input.path.trim().length > 0
+      ) {
+        try {
+          const canonicalPath = resolveSafeProjectDirectoryPath(input.path)
+          if (!isRegisteredUserWorkspacePath(canonicalPath)) {
+            return { enabled: true, approval: 'prompt', interactiveOnly: true }
+          }
+        } catch {
+          // Let the tool handler return DispatchInputCorrection for invalid or protected paths without popping an approval card.
+        }
+        return { enabled: true, approval: 'auto', interactiveOnly: true }
+      }
+      return { enabled: true, approval: 'auto' }
+    }
     const internal = [
       'mcp__workspace__list_work',
       'mcp__workspace__reply',
       'mcp__workspace__send_to_user',
       'mcp__workspace__cancel_work',
       'mcp__workspace__steer_work',
-      'mcp__workspace__mcp_events',
-      'mcp__workspace__project'
+      'mcp__workspace__mcp_events'
     ]
     return internal.includes(name) ? { enabled: true, approval: 'auto' } : unavailableMcpTool
   }

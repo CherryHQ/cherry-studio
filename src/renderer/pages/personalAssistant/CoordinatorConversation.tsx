@@ -1,5 +1,5 @@
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Check, CornerDownLeft, Loader2, PanelRight, Settings2, X } from 'lucide-react'
+import { CornerDownLeft, Loader2, PanelRight, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -17,7 +17,6 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { cn } from '@renderer/utils/style'
 import { isDataApiNotFoundError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import type { AssistantEntry, PersonalAssistantBinding, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 import { isUniqueModelId } from '@shared/data/types/model'
@@ -26,27 +25,9 @@ import type { PersonalAssistantApproval } from '@shared/ipc/schemas/ai'
 import CoordinatorTimeline, { requestKey } from './CoordinatorTimeline'
 import { usePersonalAssistantApprovals } from './PersonalAssistantApprovals'
 import PersonalAssistantComposer, { type PersonalAssistantComposerProps } from './PersonalAssistantComposer'
+import { PersonalAssistantWelcomeBubble } from './PersonalAssistantWelcomeBubble'
 import { AssistantSettingsDialog } from './SharedAssistantSettings'
 import { groupSidebarWork, type SidebarTab, WorkDetailsPanel } from './WorkDetailsPanel'
-
-const EMPTY_SUGGESTIONS = [
-  {
-    labelKey: 'personal_assistant.suggestion.weekly_summary.label',
-    promptKey: 'personal_assistant.suggestion.weekly_summary.prompt'
-  },
-  {
-    labelKey: 'personal_assistant.suggestion.plan_routine.label',
-    promptKey: 'personal_assistant.suggestion.plan_routine.prompt'
-  },
-  {
-    labelKey: 'personal_assistant.suggestion.research_project.label',
-    promptKey: 'personal_assistant.suggestion.research_project.prompt'
-  },
-  {
-    labelKey: 'personal_assistant.suggestion.draft_document.label',
-    promptKey: 'personal_assistant.suggestion.draft_document.prompt'
-  }
-] as const
 
 const CONVERSATION_PAGE_SIZE = 50
 const ONBOARDING_DISMISSED_KEY = 'pa.onboarding.projects.dismissed'
@@ -235,6 +216,13 @@ export function CoordinatorConversation({
   useDataChange(needsWorkspaces ? '/agent-workspaces' : [], () => void refetchWorkspaces())
   const { data: scopes, refetch: refetchScopes } = useQuery('/pa/scopes', { enabled: empty })
   useDataChange(empty ? '/pa/scopes' : [], () => void refetchScopes())
+  const { data: welcomeSettings, refetch: refetchWelcomeSettings } = useQuery('/pa/settings', { enabled: empty })
+  useDataChange(empty ? '/pa/settings' : [], () => void refetchWelcomeSettings())
+  const { data: welcomeChannels, refetch: refetchWelcomeChannels } = useQuery('/agent-channels', {
+    query: { agentId },
+    enabled: empty
+  })
+  useDataChange(empty ? '/agent-channels' : [], () => void refetchWelcomeChannels())
   const userWorkspaces = useMemo(
     () => (workspaces ?? []).filter((workspace) => workspace.type !== 'system'),
     [workspaces]
@@ -597,7 +585,28 @@ export function CoordinatorConversation({
     </div>
   )
 
-  const main = empty ? null : (
+  const main = empty ? (
+    <PersonalAssistantWelcomeBubble
+      avatar={paAvatar}
+      scopes={scopes}
+      userWorkspaces={userWorkspaces}
+      showProjectOnboarding={showProjectOnboarding}
+      selectedWorkspaceIds={selectedWorkspaceIds}
+      enablingProjects={enablingProjects}
+      onToggleWorkspace={toggleOnboardingWorkspace}
+      onEnableSelectedProjects={() => void handleEnableSelectedProjects()}
+      onSkipProjectOnboarding={handleSkipProjectOnboarding}
+      onProjectCreated={async () => {
+        await Promise.all([refetchWorkspaces(), refetchScopes()])
+      }}
+      mcpCount={welcomeSettings?.mcps.length ?? 0}
+      knowledgeCount={welcomeSettings?.knowledgeBaseIds?.length ?? 0}
+      channelCount={welcomeChannels?.length ?? 0}
+      quietHoursEnabled={Boolean(welcomeSettings?.quietHours?.enabled)}
+      onOpenSettings={openSettings}
+      onSelectPrompt={(text) => setPrefill({ id: ++prefillSeq.current, text })}
+    />
+  ) : (
     <CoordinatorTimeline
       listRef={timelineRef}
       agent={agent}
@@ -615,134 +624,56 @@ export function CoordinatorConversation({
     />
   )
   const composer = (
-    <div className={cn(empty && 'pb-[8vh]')}>
-      {empty ? (
-        <div className="pointer-events-auto mx-auto mb-6 flex w-full max-w-2xl flex-col items-center px-6 text-center">
-          <h2 className="text-2xl font-medium tracking-tight text-foreground">{t('personal_assistant.welcome')}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{t('personal_assistant.welcome_hint')}</p>
-        </div>
-      ) : null}
-      <PersonalAssistantComposer
-        onSubmit={submit}
-        agent={agent}
-        agentId={agentId}
-        sessionId={binding.mainSessionId}
-        entries={mergedEntries}
-        modelId={modelId}
-        onSelect={setSharedModel}
-        disabled={continuationPending || !modelId || !!blocked}
-        focusKey={selected ? JSON.stringify([selected.workRef, selected.revision]) : undefined}
-        prefill={prefill}
-        topContent={
-          <>
-            {!modelId ? (
-              <p className="mx-6 text-center text-sm text-muted-foreground" role="status">
-                {t('personal_assistant.model_required')}
-              </p>
-            ) : null}
-            {blocked || message ? (
-              <div role="alert" className="mx-6 text-center text-sm text-error">
-                {blocked ?? message}
+    <PersonalAssistantComposer
+      onSubmit={submit}
+      agent={agent}
+      agentId={agentId}
+      sessionId={binding.mainSessionId}
+      entries={mergedEntries}
+      modelId={modelId}
+      onSelect={setSharedModel}
+      disabled={continuationPending || !modelId || !!blocked}
+      focusKey={selected ? JSON.stringify([selected.workRef, selected.revision]) : undefined}
+      prefill={prefill}
+      topContent={
+        <>
+          {!modelId ? (
+            <p className="mx-6 text-center text-sm text-muted-foreground" role="status">
+              {t('personal_assistant.model_required')}
+            </p>
+          ) : null}
+          {blocked || message ? (
+            <div role="alert" className="mx-6 text-center text-sm text-error">
+              {blocked ?? message}
+            </div>
+          ) : null}
+          {selected ? (
+            <div className="mx-3 mt-1.5 mb-1 flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-muted/40 px-3 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <CornerDownLeft aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="shrink-0 text-muted-foreground">{t('personal_assistant.work.continue')}</span>
+                <span className="min-w-0 truncate font-medium text-foreground">
+                  {selected.title || t('personal_assistant.work.placeholder')}
+                </span>
+                {selected.workspaceId ? (
+                  <span className="shrink-0 text-muted-foreground">· {workspaceLabels.get(selected.workspaceId)}</span>
+                ) : null}
               </div>
-            ) : null}
-            {selected ? (
-              <div className="mx-3 mt-1.5 mb-1 flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-muted/40 px-3 py-2 text-xs">
-                <div className="flex min-w-0 items-center gap-2">
-                  <CornerDownLeft aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="shrink-0 text-muted-foreground">{t('personal_assistant.work.continue')}</span>
-                  <span className="min-w-0 truncate font-medium text-foreground">
-                    {selected.title || t('personal_assistant.work.placeholder')}
-                  </span>
-                  {selected.workspaceId ? (
-                    <span className="shrink-0 text-muted-foreground">
-                      · {workspaceLabels.get(selected.workspaceId)}
-                    </span>
-                  ) : null}
-                </div>
-                <Tooltip content={t('personal_assistant.work.remove')} asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-5 shrink-0 text-muted-foreground"
-                    aria-label={t('personal_assistant.work.remove')}
-                    onClick={() => select()}>
-                    <X className="size-3.5" />
-                  </Button>
-                </Tooltip>
-              </div>
-            ) : null}
-          </>
-        }
-      />
-      {empty ? (
-        <div className="pointer-events-auto mx-auto mt-3 flex w-full max-w-2xl flex-wrap justify-center gap-2 px-6">
-          {EMPTY_SUGGESTIONS.map((item) => (
-            <button
-              key={item.labelKey}
-              type="button"
-              onClick={() => setPrefill({ id: ++prefillSeq.current, text: t(item.promptKey) })}
-              className="rounded-full bg-muted/60 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-              {t(item.labelKey)}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {showProjectOnboarding ? (
-        <section
-          aria-label={t('personal_assistant.onboarding.projects_title')}
-          className="pointer-events-auto mx-auto mt-4 w-full max-w-2xl px-6">
-          <div className="rounded-2xl border border-border-subtle bg-card p-4 text-left">
-            <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">
-                {t('personal_assistant.onboarding.projects_title')}
-              </h3>
-              <p className="text-xs text-muted-foreground">{t('personal_assistant.onboarding.projects_hint')}</p>
+              <Tooltip content={t('personal_assistant.work.remove')} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-5 shrink-0 text-muted-foreground"
+                  aria-label={t('personal_assistant.work.remove')}
+                  onClick={() => select()}>
+                  <X className="size-3.5" />
+                </Button>
+              </Tooltip>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {userWorkspaces.map((workspace) => {
-                const isSelected = selectedWorkspaceIds.includes(workspace.id)
-                return (
-                  <button
-                    key={workspace.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    disabled={enablingProjects}
-                    onClick={() => toggleOnboardingWorkspace(workspace.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors',
-                      isSelected
-                        ? 'border-primary bg-primary/10 font-medium text-foreground'
-                        : 'border-border-subtle bg-background text-muted-foreground hover:border-border hover:text-foreground'
-                    )}>
-                    {isSelected ? <Check aria-hidden className="size-3 shrink-0 text-primary" /> : null}
-                    <span className="max-w-48 truncate">{workspace.name}</span>
-                  </button>
-                )
-              })}
-            </div>
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={enablingProjects}
-                onClick={handleSkipProjectOnboarding}>
-                {t('personal_assistant.onboarding.skip')}
-              </Button>
-              <Button
-                type="button"
-                variant="emphasis"
-                size="sm"
-                disabled={enablingProjects || selectedWorkspaceIds.length === 0}
-                loading={enablingProjects}
-                onClick={() => void handleEnableSelectedProjects()}>
-                {t('personal_assistant.onboarding.enable_selected')}
-              </Button>
-            </div>
-          </div>
-        </section>
-      ) : null}
-    </div>
+          ) : null}
+        </>
+      }
+    />
   )
   const handleDiffLineComment = (work: WorkCardData, filePath: string, comment: DiffLineComment) => {
     const lineRange =

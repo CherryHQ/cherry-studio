@@ -55,6 +55,7 @@ import {
 } from '@main/ai/agentSession/coordinatorReply'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { inspectProjectOnboarding } from '@main/ai/agentSession/projectOnboardingRecon'
+import { resolveSafeProjectDirectoryPath, UnsafeProjectPathError } from '@main/ai/agentSession/projectPathGuard'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
 import { DataApiErrorFactory, ErrorCode, isDataApiError, isDataApiNotFoundError } from '@shared/data/api/errors'
@@ -660,13 +661,26 @@ const projectListSchema = z.strictObject({
   action: z.literal('list'),
   input_id
 })
-const projectEnableSchema = z.strictObject({
-  action: z.literal('enable'),
-  input_id,
-  workspace_id: id.describe('Workspace ID to enable as a Personal Assistant project.'),
-  instructions: z.string().optional().describe('Optional initial project instructions.'),
-  policy_override: ProjectPolicyOverrideSchema.nullable().optional()
-})
+const projectEnableSchema = z
+  .strictObject({
+    action: z.literal('enable'),
+    input_id,
+    workspace_id: id.optional().describe('Workspace ID from project(action="list") to enable.'),
+    path: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'Absolute local folder path to register (with user approval on first use) and enable as a Personal Assistant project.'
+      ),
+    name: AgentWorkspaceNameSchema.optional().describe('Optional display name when registering a new local path.'),
+    instructions: z.string().optional().describe('Optional initial project instructions.'),
+    policy_override: ProjectPolicyOverrideSchema.nullable().optional()
+  })
+  .refine(({ workspace_id, path }) => (workspace_id !== undefined) !== (path !== undefined), {
+    message: 'Provide exactly one of workspace_id or path for action="enable".'
+  })
 const projectCreateManagedSchema = z.strictObject({
   action: z.literal('create_managed'),
   input_id,
@@ -718,6 +732,12 @@ const projectParameters = z.strictObject({
   action: z.enum(['list', 'enable', 'create_managed', 'update', 'pause', 'resume', 'archive', 'resolve_proposal']),
   input_id,
   workspace_id: id.optional(),
+  path: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Absolute local folder path for action="enable" when the directory is not yet registered.'),
   name: AgentWorkspaceNameSchema.optional(),
   instructions: z.string().optional(),
   policy_override: ProjectPolicyOverrideSchema.nullable().optional(),
@@ -763,7 +783,7 @@ function mapProjectMutationError(error: unknown): never {
 function createCoordinatorProjectTool() {
   return tool(
     'project',
-    'Inspect or manage Personal Assistant projects. Use action="list" to inspect projects and available workspaces; on interactive Global PA turns, use enable (returns project and onboarding recon), create_managed, update, pause, resume, archive, or resolve_proposal.',
+    'Inspect or manage Personal Assistant projects. Use action="list" to inspect projects and available workspaces; on interactive Global PA turns, use enable (accepts workspace_id or an absolute local folder path; returns project and onboarding recon), create_managed, update, pause, resume, archive, or resolve_proposal.',
     projectCommandSchema,
     async (origin, input) => {
       if (input.action === 'list') {
@@ -786,15 +806,34 @@ function createCoordinatorProjectTool() {
       try {
         switch (input.action) {
           case 'enable': {
-            let project = personalAssistantService.enableProject({ workspaceId: input.workspace_id })
+            let workspaceId = input.workspace_id
+            if (input.path !== undefined) {
+              let canonicalPath: string
+              try {
+                canonicalPath = resolveSafeProjectDirectoryPath(input.path)
+              } catch (error) {
+                if (error instanceof UnsafeProjectPathError) {
+                  throw new DispatchInputCorrection(error.message)
+                }
+                throw error
+              }
+              const workspace = application
+                .get('AgentWorkspaceStorageService')
+                .registerWorkspace(canonicalPath, input.name ? { name: input.name } : {})
+              workspaceId = workspace.id
+            }
+            if (!workspaceId) {
+              throw new DispatchInputCorrection('Provide exactly one of workspace_id or path for action="enable".')
+            }
+            let project = personalAssistantService.enableProject({ workspaceId })
             if (input.instructions !== undefined || input.policy_override !== undefined) {
-              project = personalAssistantService.updateProject(input.workspace_id, {
+              project = personalAssistantService.updateProject(workspaceId, {
                 expectedRevision: project.revision,
                 ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
                 ...(input.policy_override !== undefined ? { policyOverride: input.policy_override } : {})
               })
             }
-            const recon = await inspectProjectOnboarding(input.workspace_id)
+            const recon = await inspectProjectOnboarding(workspaceId)
             return { project, recon }
           }
           case 'create_managed': {

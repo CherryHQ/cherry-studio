@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -245,5 +245,90 @@ describe('coordinator project tool', () => {
     expect(def.instructions).toContain('delivery: "conditional"')
     expect(def.instructions).toContain('execution: "coordinate"')
     expect(def.instructions).toContain('no_change')
+  })
+
+  it('requires user approval for first-time local path onboarding, registers and enables it, and blocks unsafe paths', async () => {
+    const newFolder = path.join(root, 'finance-docs')
+    await mkdir(newFolder, { recursive: true })
+    await writeFile(path.join(newFolder, 'TODO.md'), '- [ ] Reconcile Q4 invoices\n')
+
+    const ctx = { coordinatorTools: new Set(['mcp__workspace__project']) } as unknown as PiApprovalContext
+    const interactive = { currentTurn: 'interactive' as const, userResponse: 'stream' as const }
+
+    // Unregistered local path requires prompt approval on first use
+    expect(
+      coordinatorAccess(
+        ctx,
+        { tool: 'mcp__workspace__project', nested: false },
+        { action: 'enable', path: newFolder },
+        interactive,
+        false
+      )
+    ).toEqual({ enabled: true, approval: 'prompt', interactiveOnly: true })
+
+    const host = seedCoordinatorTurn(dbh.db)
+    const turn = host.next('turn-path-1', 'Add my finance folder')
+    const enabled = await callProject(turn, {
+      action: 'enable',
+      path: newFolder,
+      name: 'Finance Docs',
+      instructions: 'Compare invoice totals neutrally.'
+    })
+    expect(enabled.isError, enabled.output).toBeFalsy()
+    const parsed = JSON.parse(enabled.output)
+    expect(parsed.project).toMatchObject({
+      name: 'Finance Docs',
+      state: 'active',
+      instructions: 'Compare invoice totals neutrally.'
+    })
+    expect(parsed.recon.openTodos).toEqual(['Reconcile Q4 invoices'])
+
+    // Once registered as a user workspace, the same path no longer requires first-time registration prompt
+    expect(
+      coordinatorAccess(
+        ctx,
+        { tool: 'mcp__workspace__project', nested: false },
+        { action: 'enable', path: newFolder },
+        interactive,
+        false
+      )
+    ).toEqual({ enabled: true, approval: 'auto', interactiveOnly: true })
+
+    // Unsafe roots, protected credential folders, and missing directories are rejected with DispatchInputCorrection
+    const fakeHome = path.join(root, 'fake-home')
+    const fakeSsh = path.join(fakeHome, '.ssh')
+    await mkdir(fakeSsh, { recursive: true })
+    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(fakeHome)
+    try {
+      const homeBlocked = await callProject(turn, { action: 'enable', path: fakeHome })
+      expect(homeBlocked.isError).toBe(true)
+      expect(homeBlocked.output).toContain('home directory')
+
+      const sshBlocked = await callProject(turn, { action: 'enable', path: fakeSsh })
+      expect(sshBlocked.isError).toBe(true)
+      expect(sshBlocked.output).toContain('protected credential')
+
+      const rootBlocked = await callProject(turn, { action: 'enable', path: path.parse(root).root })
+      expect(rootBlocked.isError).toBe(true)
+
+      const missingBlocked = await callProject(turn, { action: 'enable', path: path.join(root, 'does-not-exist') })
+      expect(missingBlocked.isError).toBe(true)
+
+      const bothBlocked = await callProject(turn, {
+        action: 'enable',
+        workspace_id: parsed.project.workspaceId,
+        path: newFolder
+      })
+      expect(bothBlocked.isError).toBe(true)
+
+      // Symlink pointing to home or ~/.ssh cannot bypass the guard
+      const trickyLink = path.join(root, 'innocent-link')
+      await symlink(fakeSsh, trickyLink)
+      const symlinkBlocked = await callProject(turn, { action: 'enable', path: trickyLink })
+      expect(symlinkBlocked.isError).toBe(true)
+      expect(symlinkBlocked.output).toContain('protected credential')
+    } finally {
+      homedirSpy.mockRestore()
+    }
   })
 })
