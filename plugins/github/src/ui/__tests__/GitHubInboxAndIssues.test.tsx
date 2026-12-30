@@ -57,6 +57,8 @@ const mockIssuesComment = vi.fn<(input: Record<string, unknown>) => Promise<{ ok
 
 const mockRpcClient = {
   list: {
+    prefetch: vi.fn(async () => null),
+    release: vi.fn(async () => null),
     view: vi.fn(async ({ view }: { view: unknown }) => {
       mockPage.data = { ...mockPage.data, view }
     })

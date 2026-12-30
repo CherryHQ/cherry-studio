@@ -6,7 +6,7 @@ import { type Disposable, toDisposable, assertValidPluginId } from '@cherrystudi
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { pluginCommandHost } from '@renderer/services/command'
-import type { ExtensionPoint } from '@renderer/types/plugin'
+import type { ExtensionPoint, PluginBarrierSnapshot } from '@renderer/types/plugin'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
@@ -25,16 +25,6 @@ import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
-
-export interface PluginBarrierSnapshot {
-  readonly registered: boolean
-  readonly active: boolean
-  readonly generation: number
-  /** Renderer-local monotonic invalidation barrier (advances on local disable/disposal and clears). */
-  readonly cacheEpoch: number
-  /** Authoritative Main-process cache epoch mirrored strictly from Main messages (never bumped locally). */
-  readonly mainCacheEpoch: number
-}
 
 const logger = loggerService.withContext('UiPluginRegistry')
 const FALLBACK_LOCALE = 'en-US'

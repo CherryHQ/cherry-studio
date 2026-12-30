@@ -8,7 +8,7 @@ Status: implemented
 
 [Git 官方包决策](../architecture/2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
-[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划通过 `ctx.query` 共享 Git 分支、状态、工作树文件的读取和 GitHub 查询，用 `ctx.cache` 保存可清除的回合快照、仓库预览和列表偏好。评审会话关联仍存放在 `ctx.storage`，清缓存时保留。工作树归属、写入前的实时检查、评审进度和用户交互仍由本文约定。
+[服务端查询契约](../architecture/2026-12-30-github-server-queries.md)为 Git 和 GitHub 各提供一个 `ctx.query` 客户端。Git 包发布操作入口，负责查询和写入。渲染进程的原生控件保留提交草稿、已选文件和差异导航。回合快照、仓库预览和列表偏好存入 `ctx.cache`。清缓存后，评审会话关联仍保存在 `ctx.storage`。本文继续约定工作树安全、写入前的实时检查和评审进度。
 
 ## Problem
 
@@ -82,7 +82,7 @@ Git 和 GitHub 在 Server 的 `setup` 中调用 `ctx.registerSurfaces` 注册扩
 | --- | --- | --- |
 | Worktree 与目标分支状态 | **`agent_workspace_environment.provisioner_state_json`**（宿主行）与 **`ctx.storage.entity`**（`'session'` 上的 `plugin_entity_state`，`namespace: 'worktree'`，`key: repoKey`，及可选 `'workspace_environment'` 注解） | 托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`）保存在宿主行 `agent_workspace_environment.provisioner_state_json`（随环境创建原子写入、跨 `Clear Data` 保留并在写入 `released_at` 时清空）；可选环境注解通过 `PluginEntityWriteIntent`（`'created-environment'`）写入；用户选择的 `targetBranch` 覆盖值以及非 worktree Git 绑定保存在会话级 `ctx.storage.entity` 中，并在永久删除会话时自动级联清理。 |
 | 代码托管账号元数据与令牌 | **`ctx.storage.kv`**（`plugin_kv`，键 `account:<providerId>:<host>`）+ **`ctx.secrets`**（`plugin_secret`，键 `token:<providerId>:<host>`） | 不可丢失的登录元数据（`{ authSource: 'gh-cli' | 'oauth-device' | 'pat', login, avatarUrl }`）存 `plugin_kv`，OAuth/PAT 令牌存仅主进程可见的 `plugin_secret`（对齐 Cherry 统一主进程 SQLite 凭据约定，不按表单独用 `safeStorage`）。`gh-cli` 模式按需调用 `gh auth token` 不落库；原始令牌绝不出主进程，也不进日志。 |
-| `TurnVcsSnapshot` | 主进程 `ctx.persistCache`，按工作目录隔离，按会话筛选 | 保存助手消息 ID、回合前后树对象的 OID、状态、时间及变更统计。Git 可能回收未被引用的树对象。清除缓存时移除快照，保留工作树和会话绑定。 |
+| `TurnVcsSnapshot` | 主进程 `ctx.cache.namespace("turn-snapshots", { persist: true })`，按工作目录隔离，按会话筛选 | 保存助手消息 ID、回合前后树对象的 OID、状态、时间及变更统计。Git 可能回收未被引用的树对象。清除缓存时移除快照，保留工作树和会话绑定。 |
 | `ChangeReviewState` | **渲染层/主进程持久 `Cache`**（`usePersistCache`，LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, scopeKey, filePath)` | 可丢失的 UI 审阅进度：`{ reviewedFingerprint, reviewedAt }`。跨刷新/重启保留，零 SQLite 迁移开销；后续编辑导致指纹失配时自动重置未审。 |
 | PR / CI / Timeline 投影 | **内存 `Cache`**（不建 SQLite 表）；键 `(repoRef, headBranch)` | 远端权威数据投影，主进程缓存，按需或在 PR 面板可见时刷新。 |
 
@@ -214,7 +214,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 
 - AC1 — `packages/plugin-sdk/package.json`、`packages/plugin-sdk/tests/boundary/dependencies.test.ts`、`packages/plugin-sdk/tests/unit/sdk.test.ts`、`plugins/vcs/src/contract/index.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`、`oxlint.config.mts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 验证了宿主侧 SDK 边界、仅限 `./contract` 的跨插件导入与 oRPC 传输。
 - AC2 — `plugins/vcs/src/server/worktreeProvisioner.ts`、`plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 与 `plugins/vcs/src/server/__tests__/targetBranchRef.test.ts` 覆盖了规范仓库校验、托管 worktree 环境绑定、会话目标分支持久化、detached HEAD 处理及移入回收站不删 worktree。
-- AC3 — `plugins/vcs/src/server/turnSnapshots.ts`、`plugins/vcs/src/server/snapshot.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` 验证了基于临时索引存入 `ctx.persistCache` 的每回合树快照、`incomplete` 基线标记以及清缓存不触碰 worktree。
+- AC3 — `plugins/vcs/src/server/turnSnapshots.ts`、`plugins/vcs/src/server/snapshot.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` 验证了基于临时索引存入 `ctx.cache.namespace("turn-snapshots", { persist: true })` 的每回合树快照、`incomplete` 基线标记以及清缓存不触碰 worktree。
 - AC4 — `src/renderer/components/plugins/versionControl/vcsDiffSource.ts`、`src/renderer/components/plugins/versionControl/__tests__/vcsDiffSource.test.ts`、`src/renderer/components/plugins/versionControl/VcsChangesSection.tsx`、`src/renderer/components/plugins/versionControl/__tests__/VcsChangesSection.test.tsx`、`src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 覆盖了经由 `agentDiffSourcePoint` 接入宿主 Changes 面板的 VCS diff 作用域。
 - AC5 — `src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 验证了按指纹持久化已审状态、计数、隐藏已审、标记已审并跳下一个及再次修改后的自动失效。
 - AC6 — `plugins/vcs/src/server/git.ts`、`plugins/vcs/src/server/vcsProvider.ts`、`plugins/vcs/src/server/__tests__/git.test.ts`、`plugins/vcs/src/server/__tests__/vcsProvider.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`、`src/renderer/components/plugins/versionControl/VcsDiffHeaderActions.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/VcsDiffHeaderActions.test.tsx` 覆盖了参数数组 Git 操作、目标分支切换与冲突提示。

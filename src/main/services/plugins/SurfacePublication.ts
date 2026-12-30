@@ -8,6 +8,7 @@ import type {
   SurfaceAction,
   SurfaceEventTarget,
   SurfaceProvider,
+  SurfaceReader,
   SurfaceScope,
   SurfacePageRequest
 } from '@cherrystudio/plugin-sdk/server'
@@ -36,6 +37,7 @@ interface Owner {
 interface View {
   controller: AbortController
   pending?: AbortController
+  subscription?: AbortController
   owner: Owner
   scope: SurfaceScope
   revision: number
@@ -62,7 +64,8 @@ export class SurfacePublication {
     private readonly provider: SurfaceProvider,
     private readonly pageHtml?: string,
     private readonly onReset: (documentsOnly?: boolean) => void = () => {},
-    private readonly allows?: (operation: string) => boolean
+    private readonly allows?: (operation: string) => boolean,
+    private readonly onChange?: (owner: Owner) => void
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
@@ -156,13 +159,33 @@ export class SurfacePublication {
     this.views.set(instance, view)
     // A refresh supersedes the previous request, but the displayed revision is still interactive.
     view.pending?.abort()
+    view.subscription?.abort()
     const request = new AbortController()
     view.pending = request
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
     try {
       await this.identify(signal, view)
       signal.throwIfAborted()
-      const result = await this.provider.read(view.scope, signal)
+      const subscription = new AbortController()
+      view.subscription = subscription
+      const visible = AbortSignal.any([
+        this.lifetime.signal,
+        view.controller.signal,
+        subscription.signal,
+        this.accountLifetime.signal
+      ])
+      let queued = false
+      const result = await this.provider.read(view.scope, signal, {
+        signal: visible,
+        changed: () => {
+          if (visible.aborted || queued) return
+          queued = true
+          queueMicrotask(() => {
+            queued = false
+            if (!visible.aborted) this.onChange?.(owner)
+          })
+        }
+      })
       await this.identify(signal)
       signal.throwIfAborted()
       const { actions, viewProps, ...reading } = parseSurfaceSnapshot(this.declaration, result)
@@ -294,12 +317,12 @@ export class SurfacePublication {
       request = { route: source.route, locale: source.locale, target: {} }
     }
     const lifetime = AbortSignal.any([this.lifetime.signal, this.accountLifetime.signal])
-    const read = async (signal: AbortSignal, query?: string, retry = false) => {
+    const read = async (signal: AbortSignal, query?: string, retry = false, reader?: SurfaceReader) => {
       signal = AbortSignal.any([signal, lifetime])
       await this.identify(signal)
       signal.throwIfAborted()
-      if (retry) this.provider.refreshPage?.(request)
-      const data = await this.provider.readPage?.({ ...request, ...(query && { query }) }, signal)
+      if (retry) await this.provider.refreshPage?.(request)
+      const data = await this.provider.readPage?.({ ...request, ...(query && { query }) }, signal, reader)
       await this.identify(signal)
       signal.throwIfAborted()
       return data
@@ -321,11 +344,11 @@ export class SurfacePublication {
       }
       return action
     }
-    const query = async (model: unknown, input: unknown, operation: AbortSignal) => {
+    const query = async (model: unknown, input: unknown, operation: AbortSignal, reader?: SurfaceReader) => {
       if (!this.provider.queryPage) throw new Error('Unsupported page query')
       const signal = AbortSignal.any([operation, lifetime])
       await revalidate(signal)
-      const data = await this.provider.queryPage(request, model, input, signal)
+      const data = await this.provider.queryPage(request, model, input, signal, reader)
       await revalidate(signal)
       return data
     }

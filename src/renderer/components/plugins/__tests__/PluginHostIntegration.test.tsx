@@ -547,7 +547,12 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('ctx-val')).toHaveTextContent('undefined')
   })
 
-  it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async () => {
+  it('invokes plugin.rpc.call via oRPC Proxy client and propagates domain PluginError codes', async ({
+    onTestFinished
+  }) => {
+    const registry = new UiPluginRegistry()
+    const registration = registry.registerPlugin(defineUiPlugin({ id: 'fixture.alpha', setup() {} }))
+    onTestFinished(() => registration.dispose())
     const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route: any, input: any) => {
       if (route === 'plugin.rpc.call' && input.path.join('.') === 'status.get') {
         return { ok: true, data: { label: 'ready' } }
@@ -593,7 +598,7 @@ describe('Renderer plugin host bridges', () => {
 
     render(
       <CommandContextKeyProvider>
-        <CherryPluginUiHostProvider>
+        <CherryPluginUiHostProvider registry={registry}>
           <PluginScopeProvider pluginId="fixture.alpha">
             <RpcConsumer />
           </PluginScopeProvider>
@@ -1639,7 +1644,7 @@ describe('Renderer plugin host bridges', () => {
     view.unmount()
   })
 
-  it('shares one action status across native slots and refreshes only on the published workspace event', async () => {
+  it('refreshes both native slots only on the published workspace event', async () => {
     const registry = new UiPluginRegistry()
     const { id } = versionControlPlugin
     const event = 'other.workspace.changed'
@@ -1712,22 +1717,22 @@ describe('Renderer plugin host bridges', () => {
       )
       await screen.findByTitle('a.txt')
       await waitFor(() => expect(screen.getAllByRole('button', { name: 'Record revision' })).toHaveLength(2))
-      expect(current).toHaveBeenCalledTimes(1)
+      current.mockClear()
+      files.mockClear()
       const emit = async (workspacePath: string, name = event) =>
         act(async () => {
           for (const listener of listeners) listener({ pluginId: id, event: name, payload: { workspacePath } })
         })
       await emit('/elsewhere')
       await emit('/repo', 'unrelated')
-      expect(current).toHaveBeenCalledTimes(1)
-      expect(files).toHaveBeenCalledTimes(1)
+      expect(current).not.toHaveBeenCalled()
+      expect(files).not.toHaveBeenCalled()
       files.mockReturnValue({ scopeId: 'opaque', files: [] })
       current.mockReturnValue({ target: 'ref', label: 'ref', dirtyCount: 0, actions: [] })
       await emit('/repo')
       await waitFor(() => expect(screen.queryByTitle('a.txt')).toBeNull())
       await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Record revision' })).toHaveLength(0))
-      expect(current).toHaveBeenCalledTimes(2)
-      expect(files).toHaveBeenCalledTimes(2)
+      expect(files).toHaveBeenCalledOnce()
     } finally {
       view.unmount()
     }

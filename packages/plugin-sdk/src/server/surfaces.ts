@@ -147,6 +147,12 @@ export type SurfaceEventTarget =
   | SurfacePageRequest
   | { readonly scope: SurfaceScope; readonly actions?: readonly SurfaceAction[] }
 
+/** A mounted view's lifetime is independent of any one read. Only a revision crosses to the view. */
+export interface SurfaceReader {
+  readonly signal: AbortSignal
+  changed(): void
+}
+
 export interface SurfaceProvider<PageModel = unknown> {
   readonly workspace?: SurfaceWorkspaceSource
   /** Match changes in the Server. An in-flight slot read has no settled actions yet. */
@@ -166,13 +172,19 @@ export interface SurfaceProvider<PageModel = unknown> {
     signal: AbortSignal
   ): Promise<SurfacePageAction>
   /** Independent reads within the current model. A read cannot replace a pending decision. */
-  queryPage?(request: SurfacePageRequest, model: PageModel, input: unknown, signal: AbortSignal): Promise<unknown>
+  queryPage?(
+    request: SurfacePageRequest,
+    model: PageModel,
+    input: unknown,
+    signal: AbortSignal,
+    reader?: SurfaceReader
+  ): Promise<unknown>
   /** Resolve the guest's focus against issued items. A host retry after a closed guest has no current model. */
-  refreshPage?(request: SurfacePageRequest, model?: PageModel, focus?: string): void
+  refreshPage?(request: SurfacePageRequest, model?: PageModel, focus?: string): void | Promise<void>
   /** Read a page model without issuing a write. Reopening a page repeats this call. */
-  readPage?(request: SurfacePageRequest, signal: AbortSignal): Promise<PageModel>
+  readPage?(request: SurfacePageRequest, signal: AbortSignal, reader?: SurfaceReader): Promise<PageModel>
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal, refresh?: boolean): Promise<string>
-  read(scope: SurfaceScope, signal: AbortSignal): Promise<SurfaceSnapshot>
+  read(scope: SurfaceScope, signal: AbortSignal, reader?: SurfaceReader): Promise<SurfaceSnapshot>
 }

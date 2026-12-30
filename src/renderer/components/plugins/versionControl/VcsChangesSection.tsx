@@ -6,10 +6,10 @@ import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-sess
 import type { DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
 import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
 import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
-import { usePluginQuery, usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
+import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 
 import { useVcsActions } from './useVcsActions'
-import { type ChangeEvent, workspaceChanges } from './vcsChangesEvents'
+import { type ChangeEvent, useVcsChanges } from './vcsChangesEvents'
 
 const noFiles: readonly DiffFileSummary[] = []
 
@@ -38,24 +38,20 @@ export function VcsChangesSection({
   const workspacePath = scope.workspacePath
 
   const { status, busy, error, run, message, setMessage, reset } = useVcsActions(workspacePath, changeEvent)
-  const { data: snapshot, error: loadError } = usePluginQuery({
-    key: 'version-control:files:' + workspacePath,
-    enabled: !!workspacePath,
-    staleTimeMs: 0,
-    fetcher: ({ signal }) => rpc.changes.working({ workspacePath: workspacePath! }, { signal }),
-    events: workspaceChanges(changeEvent, workspacePath)
-  })
+  const snapshot = useVcsChanges(workspacePath, changeEvent, (path, signal) =>
+    rpc.changes.working({ workspacePath: path }, { signal })
+  )
   const files = snapshot?.files ?? noFiles
   const scopeId = snapshot?.scopeId
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set())
   useEffect(() => {
-    if (!snapshot || loadError) return
+    if (!snapshot) return
     setExcluded((previous) => {
       if (!previous.size) return previous
       const remaining = new Set(snapshot.files.map((file) => file.path).filter((path) => previous.has(path)))
       return remaining.size === previous.size ? previous : remaining
     })
-  }, [snapshot, loadError])
+  }, [snapshot])
 
   const submissions = status?.actions.filter((item) => item.kind === 'message') ?? []
   const includedFiles = useMemo(() => files.filter((file) => !excluded.has(file.path)), [excluded, files])
@@ -76,7 +72,7 @@ export function VcsChangesSection({
     })
   }
 
-  if (loadError || !workspacePath || !scopeId || files.length === 0) return null
+  if (!workspacePath || !scopeId || files.length === 0) return null
 
   const body = (
     <div className="space-y-2">

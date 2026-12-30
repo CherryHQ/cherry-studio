@@ -14,6 +14,7 @@ import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
 import { createGhCliGitHubAdapter, type GitHubAdapter } from './githubAdapter'
+import type { GitHubReader } from './githubQueries'
 import { githubRpcContract, type GitHubItemTarget } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
@@ -34,13 +35,14 @@ export const definition = {
       getSettings,
       cache: ctx.cache,
       events: ctx.events,
-      memoryCache: ctx.memoryCache,
-      persistCache: ctx.persistCache,
+      query: ctx.query,
       dataDir: ctx.paths.data,
       reposDir: ctx.paths.userAssets
     })
 
-    const os = implement(githubRpcContract).$context<Pick<CallContext, 'signal'> & { review?: GitHubItemTarget }>()
+    const os = implement(githubRpcContract).$context<
+      Pick<CallContext, 'signal'> & { review?: GitHubItemTarget; reader?: GitHubReader }
+    >()
     const router = os.router({
       auth: {
         status: os.auth.status.handler(({ context }) => adapter.getAuthStatus(context.signal))
@@ -65,7 +67,9 @@ export const definition = {
         artifactCredential: os.pr.artifactCredential.handler(({ input, context }) =>
           adapter.getPrArtifactCredential(input.host, context.signal)
         ),
-        artifacts: os.pr.artifacts.handler(({ input, context }) => adapter.listPrArtifacts(input, context.signal)),
+        artifacts: os.pr.artifacts.handler(({ input, context }) =>
+          adapter.listPrArtifacts(input, context.signal, context.reader)
+        ),
         checkLog: os.pr.checkLog.handler(({ input, context }) =>
           adapter.getCheckLog(
             input.workspacePath,
@@ -183,9 +187,19 @@ export const definition = {
         })
       },
       inbox: {
-        list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
+        list: os.inbox.list.handler(({ input, context }) =>
+          adapter.listAccountPullRequests(input, context.signal, context.reader)
+        ),
         detail: os.inbox.detail.handler(({ input, context }) =>
-          adapter.getRepoPullRequestDetail(input.owner, input.repo, input.number, context.signal, undefined, input.host)
+          adapter.getRepoPullRequestDetail(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            input.host,
+            context.reader
+          )
         ),
         diff: os.inbox.diff.handler(({ input, context }) =>
           adapter.getRepoPullRequestDiff(
@@ -456,9 +470,11 @@ export const definition = {
         })
       },
       issues: {
-        list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
+        list: os.issues.list.handler(({ input, context }) =>
+          adapter.listAccountIssues(input, context.signal, context.reader)
+        ),
         detail: os.issues.detail.handler(({ input, context }) =>
-          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal)
+          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, undefined, context.reader)
         ),
         comment: os.issues.comment.handler(async ({ input, context }) => {
           await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)

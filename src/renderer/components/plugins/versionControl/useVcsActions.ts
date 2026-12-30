@@ -2,31 +2,21 @@ import { useState } from 'react'
 
 import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
 import type { VcsAction, VcsActionStatus } from '@cherrystudio/protocol/domain/version-control'
-import {
-  usePluginQuery,
-  usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
-} from '@renderer/hooks/plugins/pluginScope'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
 
 import { vcsActionErrorMessage } from './vcsActionErrorMessage'
-import { type ChangeEvent, workspaceChanges } from './vcsChangesEvents'
+import { type ChangeEvent, useVcsChanges } from './vcsChangesEvents'
 
 export function useVcsActions(workspacePath: string | null, changeEvent?: ChangeEvent) {
   const rpc = usePluginRpcClient<VersionControlContract>()
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
-  const { data, error: loadError } = usePluginQuery<VcsActionStatus>({
-    key: 'version-control:status:' + workspacePath,
-    enabled: !!workspacePath,
-    staleTimeMs: 0,
-    fetcher: ({ signal }) => rpc.changes.status({ workspacePath: workspacePath! }, { signal }),
-    events: workspaceChanges(changeEvent, workspacePath)
-  })
+  const status = useVcsChanges(workspacePath, changeEvent, (path, signal) =>
+    rpc.changes.status({ workspacePath: path }, { signal })
+  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<{ text: string; status: VcsActionStatus }>()
-  const status = loadError ? undefined : data
   const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
     try {
       windowApi?.notify(input)

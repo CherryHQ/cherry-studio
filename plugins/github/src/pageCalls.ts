@@ -11,6 +11,8 @@ const issueWrite = command('issues')
 const access = {
   'auth.status': read('issues', 'inbox', 'detail'),
   'list.view': read('issues', 'inbox'),
+  'list.prefetch': read('issues', 'inbox'),
+  'list.release': read('issues', 'inbox', 'detail'),
   'window.openUrl': command('issues', 'inbox', 'detail'),
   'pr.checkLog': reviewRead,
   'pr.artifactCredential': reviewRead,

@@ -61,23 +61,43 @@ export async function readPage<T>(signal?: AbortSignal) {
   let current = model.cacheVersion
   let changes: EventSource | undefined
 
-  /** Each document shares one invalidation stream. Reads still use the authorized page model. */
+  function disconnect() {
+    changes?.close()
+    changes = undefined
+  }
+
+  function connect() {
+    if (typeof document !== 'undefined' && document.hidden) return disconnect()
+    if (changes || !listeners.size) return
+    const source = new EventSource('/changes')
+    changes = source
+    source.onmessage = ({ data }) => {
+      const next = Number(data)
+      if (source !== changes || !Number.isSafeInteger(next) || next <= current) return
+      current = next
+      for (const notify of listeners) notify()
+    }
+  }
+
+  function reconnect() {
+    disconnect()
+    connect()
+  }
+
+  /** One stream for a visible document. Closing it releases the Server's active reads. */
   function onInvalidate(listener: () => void) {
     listeners.add(listener)
-    if (!changes) {
-      changes = new EventSource('/changes')
-      changes.onmessage = ({ data }) => {
-        const next = Number(data)
-        if (!Number.isSafeInteger(next) || next <= current) return
-        current = next
-        for (const notify of listeners) notify()
-      }
+    if (listeners.size === 1) {
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', connect)
+      if (typeof window !== 'undefined') window.addEventListener('online', reconnect)
+      connect()
     }
     return () => {
       listeners.delete(listener)
       if (!listeners.size) {
-        changes?.close()
-        changes = undefined
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', connect)
+        if (typeof window !== 'undefined') window.removeEventListener('online', reconnect)
+        disconnect()
       }
     }
   }

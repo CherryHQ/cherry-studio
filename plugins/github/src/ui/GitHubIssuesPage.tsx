@@ -338,7 +338,7 @@ export function GitHubIssuesPage() {
   const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
     const identityKey = activeIdentityRef.current
     if (!identityKey || accountKey !== identityKey) return
-    void client.issues.detail({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
+    void client.list.prefetch({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
   }, 150)
 
   const activeTabIndex = useMemo(() => openTabs.findIndex((tab) => tab.key === activeKey), [activeKey, openTabs])
@@ -365,7 +365,11 @@ export function GitHubIssuesPage() {
   useEffect(() => {
     if (!activeTab) return
     void loadDetail(activeTab)
-  }, [activeTab, loadDetail])
+    return () => {
+      const { owner, repo, number } = activeTab
+      void client.list.release({ part: 'detail', owner, repo, number }).catch(() => {})
+    }
+  }, [activeTab, client, loadDetail])
 
   const selectIssue = (item: AccountIssueItem) => {
     const identityKey = activeIdentityRef.current

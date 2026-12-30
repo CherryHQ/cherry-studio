@@ -162,6 +162,36 @@ it('refreshes one shared reading after a server mutation and ignores a pre-mutat
   expect(events.size).toBe(0)
 })
 
+it('releases hidden slots and picks up the current result after returning without a background poll', async () => {
+  vi.useFakeTimers()
+  using hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  request.mockImplementation(async (name: string) => (name === 'plugin.surface.read' ? reading(3, 1) : undefined))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const visible = { ...scope, environmentId: null, locale: 'en-us' }
+  const off = views.subscribe(visible, vi.fn())
+  await vi.advanceTimersByTimeAsync(0)
+  const first = views.current(visible)!
+  expect(first.badge?.label).toBe('3')
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(request).toHaveBeenLastCalledWith('plugin.surface.release', first.owner)
+  request.mockClear()
+  window.dispatchEvent(new Event('focus'))
+  window.dispatchEvent(new Event('online'))
+  await vi.advanceTimersByTimeAsync(180_000)
+  expect(request).not.toHaveBeenCalled()
+  request.mockResolvedValueOnce(reading(5, 1))
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(request).toHaveBeenCalledOnce()
+  expect(views.current(visible)?.owner.instance).not.toBe(first.owner.instance)
+  expect(views.current(visible)?.badge?.label).toBe('5')
+  off()
+  views.dispose()
+})
+
 it('polls shared slots once per minute and replaces a reset owner even with a read in flight', async () => {
   vi.useFakeTimers()
   const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()

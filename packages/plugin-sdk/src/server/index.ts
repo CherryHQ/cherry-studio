@@ -10,6 +10,7 @@ import {
   type as rpcType
 } from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
+import type { QueryClient } from '@tanstack/query-core'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
@@ -31,22 +32,10 @@ import {
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
-import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { PluginCache } from './cache'
 import type { SurfaceProvider } from './surfaces'
 
-export {
-  createPluginCache,
-  call,
-  defineEvent,
-  defineEvents,
-  defineProvider,
-  eventIterator,
-  implement,
-  oc,
-  rpcType,
-  ORPCError,
-  os
-}
+export { call, defineEvent, defineEvents, defineProvider, eventIterator, implement, oc, rpcType, ORPCError, os }
 export type {
   AnyContractRouter,
   AnyRouter,
@@ -56,16 +45,8 @@ export type {
   PluginEventToken,
   ProviderToken
 }
-export type {
-  PluginCacheFactory,
-  PluginCacheFlightContext,
-  PluginCacheHandle,
-  PluginCacheHandles,
-  PluginCacheNamespace,
-  PluginCacheNamespaceOptions,
-  PluginCacheReadOptions,
-  PluginCacheReadResult
-} from './cache'
+export { CancelledError, type QueryClient, QueryObserver } from '@tanstack/query-core'
+export type { PluginCache, PluginCacheNamespace, PluginCacheNamespaceOptions } from './cache'
 export type {
   SurfaceAction,
   SurfaceDeclaration,
@@ -74,6 +55,7 @@ export type {
   SurfacePageAction,
   SurfacePageRequest,
   SurfaceProvider,
+  SurfaceReader,
   SurfaceScope,
   SurfaceSnapshot,
   SurfaceWorkspaceChoice,
@@ -234,9 +216,10 @@ export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
-  readonly memoryCache: PluginCacheHandle
-  readonly persistCache: PluginCacheHandle
-  readonly cache: PluginCacheFactory
+  /** Share current reads from local or remote sources within this activation. Observe live views and invalidate after writes. */
+  readonly query: QueryClient
+  /** Explicit disposable values such as turn snapshots. Use query for loads, storage for durable state and secrets for credentials. */
+  readonly cache: PluginCache
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {

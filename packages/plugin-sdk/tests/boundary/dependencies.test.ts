@@ -38,8 +38,7 @@ const rendererModules = [
   '../../../../src/renderer/utils/agentPluginSlots.ts',
   '../../../../src/renderer/hooks/plugins/pluginScope.ts',
   '../../../../src/renderer/hooks/plugins/agentScope.ts',
-  '../../../../src/renderer/types/plugin.ts',
-  '../../../../src/renderer/types/pluginQuery.ts'
+  '../../../../src/renderer/types/plugin.ts'
 ]
 const lockfile = read('../../../../pnpm-lock.yaml')
 const apiFiles = readdirSync(new URL('../../src/api/', import.meta.url), { recursive: true })
@@ -110,14 +109,15 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     return specifiers
   }
 
-  it('allows only protocol, oRPC, and Standard Schema dependencies', () => {
+  it('limits runtime dependencies to contracts, transport and Server queries', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
       '@cherrystudio/gen-ui-protocol',
       '@cherrystudio/protocol',
       '@orpc/client',
       '@orpc/contract',
       '@orpc/server',
-      '@standard-schema/spec'
+      '@standard-schema/spec',
+      '@tanstack/query-core'
     ])
     expect(Object.keys(manifest.peerDependencies ?? {}).sort()).toEqual(['react', 'react-dom', 'react-reconciler'])
     for (const name of Object.keys(manifest.peerDependencies ?? {})) {

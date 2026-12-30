@@ -655,7 +655,7 @@ export function GitHubPrInboxPage() {
   const prefetchPr = useIntentPrefetch<PrRefTarget>((item) => {
     const identityKey = activeIdentityRef.current
     if (!identityKey || accountKey !== identityKey) return
-    void client.inbox.detail({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
+    void client.list.prefetch({ owner: item.owner, repo: item.repo, number: item.number }).catch(() => {})
   }, 150)
 
   const openPrRef = (item: PrRefTarget) => {
@@ -727,7 +727,11 @@ export function GitHubPrInboxPage() {
   useEffect(() => {
     if (!activeTab) return
     void loadDetail(activeTab)
-  }, [activeTab, loadDetail])
+    return () => {
+      const { owner, repo, number } = activeTab
+      void client.list.release({ part: 'detail', owner, repo, number }).catch(() => {})
+    }
+  }, [activeTab, client, loadDetail])
 
   activeTabRef.current = activeTab
 

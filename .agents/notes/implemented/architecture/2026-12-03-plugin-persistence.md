@@ -6,7 +6,7 @@ English | [中文](2026-12-03-plugin-persistence.zh.md)
 
 ## Problem
 
-Cherry Studio's plugin foundation ([2026-12-02-plugin-module-boundaries.md](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md), PR #26301) provides ephemeral `memoryCache` and disposable `persistCache` for plugins, but no durable SQLite persistence or isolated credential storage. Without a host-managed persistence substrate:
+Cherry Studio's plugin foundation ([2026-12-02-plugin-module-boundaries.md](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md), PR #26301) originally provided ephemeral `memoryCache` and disposable `persistCache` for plugins, but no durable SQLite persistence or isolated credential storage. Without a host-managed persistence substrate:
 
 1. **First-party plugins are forced into per-plugin host tables**: adding dedicated SQLite tables and Drizzle migrations under `src/main/data/db/schemas/` per plugin couples core DB migrations to plugins and violates the Second-Plugin Test.
 2. **Third-party plugins have no durable entity-attached storage**: external plugins cannot edit Cherry Studio's source code or run DDL against the main SQLite database, yet need durable global settings, entity-attached metadata (on `session`, `workspace`, `agent`, `topic`, `assistant`, `knowledge`, `model`), and isolated secrets.
@@ -141,7 +141,7 @@ Keeping `ctx.storage` and `ctx.secrets` asynchronous over `@cherrystudio/sandbox
 
 ### 4. Host `PluginStorageService`, cascade purge, migrations, and lifecycle semantics
 
-Under the [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md), Clear Cache would cover live queries and disposable key-value entries. The host would keep the raw memory and disk handles private. The retention rules for business state, credentials and protected paths below stay unchanged.
+The [Server query contract](2026-12-30-github-server-queries.md) covers live reads and disposable snapshots. Review session links determine which PR can open or delete a session, so they live in `ctx.storage` and survive Clear Cache. The retention rules for business state, credentials and protected paths below still apply.
 
 Implement `src/main/data/services/PluginStorageService.ts` as a direct-import singleton (matching [PinService.ts](../../../../src/main/data/services/PinService.ts) and [TagService.ts](../../../../src/main/data/services/TagService.ts)), chunking `inArray` queries at 500 IDs:
 
@@ -150,7 +150,7 @@ Implement `src/main/data/services/PluginStorageService.ts` as a direct-import si
 - **Plugin self-migration**: plugins version their own records via `schemaVersion` inside `value_json` and/or `__schema_version` in `plugin_kv`, using read-time upcasting for small shape tweaks and activation-time `ctx.storage.batch([assertKvRevision, ...])` for multi-key upgrades.
 - **Four-tier lifecycle data retention**:
   - **Disable**: bump `generation` fence and dispose runtime; preserve `plugin_kv`, `plugin_entity_state`, and `plugin_secret`.
-  - **Clear Cache** (`plugin.clear_cache`): clear `memoryCache` and `persistCache` only; never touch SQLite tables.
+  - **Clear Cache** (`plugin.clear_cache`) resets live queries and discards memory entries and persistent snapshots. It preserves SQLite records and credentials.
   - **Clear Data** (`plugin.clear_data`): purge `plugin_kv`, `plugin_entity_state`, and caches for that `pluginId`; keep `plugin_secret` by default unless `includeSecrets: true` is explicitly requested. Host-owned lifecycle state on `agent_workspace_environment.provisioner_state_json` and any host-registered protected paths under `feature.plugins.data` (such as active or `keepFiles`-retained workspace environments) survive `Clear Data`.
   - **Uninstall** (external plugins): Quiesce (`generation` bump) -> dispose runtime -> purge `plugin_secret`, `plugin_kv`, `plugin_entity_state`, caches, and any Tier 3 private directory (`feature.plugins.data/<pluginId>`).
 - **Tier 3 private directory**: register `'feature.plugins.data'` in [pathRegistry.ts](../../../../src/main/core/paths/pathRegistry.ts) (in `NO_ENSURE`) for future heavy plugins requiring standalone SQLite or vector indexes, without exposing raw filesystem access on `ServerPluginContext` until a real Tier 3 consumer lands.
@@ -189,6 +189,6 @@ Persistence invariants are mechanically enforced across four layers rather than 
 
 ## Consequences
 
-- **Oversized JSON payloads in `plugin_kv` / `plugin_entity_state`**: plugins misusing SQLite KV for multi-megabyte blobs or caches could bloat the main DB. Mitigate with strict per-value byte limits (256 KiB), per-batch op caps (100 ops), and documenting `memoryCache` / `persistCache` for disposable data and Tier 3 private files for large indexes.
+- **Oversized JSON payloads in `plugin_kv` / `plugin_entity_state`**: plugins misusing SQLite KV for multi-megabyte blobs or caches could bloat the main DB. Mitigate with strict per-value byte limits (256 KiB), per-batch op caps (100 ops), and documenting `ctx.cache` for disposable data and Tier 3 private files for large indexes.
 - **Missing cascade purge on future entity types**: adding a new value to `EntityType` requires wiring `pluginStorageService.purgeForEntity(ies)Tx` in that entity's delete path (identical to `PinService` and `TagService`). Mitigate mechanically via the compile-time exhaustive `Record<EntityType, ...>` map in the `setupTestDatabase()` cascade test suite (so adding an `EntityType` fails `typecheck` until its permanent-delete cascade test is wired), alongside clear service JSDoc.
 - **Unencrypted SQLite secrets until unified encryption lands**: `plugin_secret` follows Cherry's current unified Main-process SQLite credential convention (matching `userProvider.authConfig`, without per-table `safeStorage`). Isolating secrets in a dedicated table ensures the future unified encryption upgrade covers all plugins automatically.

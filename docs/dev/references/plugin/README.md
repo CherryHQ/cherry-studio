@@ -32,7 +32,7 @@ sources:
   - src/renderer/hooks/plugins/pluginScope.ts
   - src/renderer/hooks/plugins/agentScope.ts
   - src/renderer/types/plugin.ts
-  - src/renderer/types/pluginQuery.ts
+  - src/main/services/plugins/pluginCache.ts
   - packages/plugin-sdk/src/server/cache.ts
   - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -44,7 +44,7 @@ sources:
   - plugins/vcs/plugin.json
   - plugins/vcs/src/server/surfaces.ts
   - plugins/vcs/vite.config.ts
-  - src/renderer/services/plugins/pluginUiQuery.ts
+  - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
   - src/main/features/plugins/package/community.ts
   - scripts/official-plugins/trial.sh
@@ -96,7 +96,9 @@ Server TSX shares one snapshot across badge, header and summary. Cherry themes i
 
 WebViews share a [typed contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to the current model. The [Server](../../../../plugins/github/src/server/pages.ts) verifies method, input, route and target before reading or requesting approval.
 
-Windows and WebViews share [Server](../../../../plugins/github/src/server/index.ts) cache entries and in-flight reads. Invalidate before emitting typed events. [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) targets revision notifications. Bind refresh buttons to `usePageInvalidation` for one refresh per user action. Clearing cache preserves drafts and selections. Clearing data resets session views.
+The [Server](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots) shares live reads through `ctx.query` for one activation. [GitHub](../../../../plugins/github/src/server/githubQueries.ts) invalidates affected queries after writes. Active readers receive a revision and reread the result. Bind refresh buttons to `usePageInvalidation` for one refresh per gesture. Reserve [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) for independent events. Native Git controls keep drafts and selection in the renderer while [Git](../../../../plugins/vcs/src/server/index.ts) owns the queries.
+
+Use `ctx.cache` for disposable snapshots. Clear Cache removes them and refreshes live queries. It preserves drafts, selections and the account and PR links in `ctx.storage` that authorize [review sessions](../../../../plugins/github/src/server/pageAgent.ts). Clear Data resets plugin state.
 
 Official manifests reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
 
@@ -131,8 +133,8 @@ Use the [packaged trial](publishing.md#run-the-packaged-github-trial) on macOS a
 - `INV-PLUGIN-05` — Community and official plugin packaging channels stay strictly isolated: `--community` rejects reserved `cherry.*`, `builtin.*`, and `@cherrystudio/*` namespaces while official verification rejects community tarballs, both without executing package code. (Enforced by: `scripts/official-plugins/community.test.ts`)
 - `INV-PLUGIN-06` — Community registry pinning rejects byte modifications to an already-pinned version, retains identity bindings across unlisting without triggering emergency revocation, and keeps host community previews read-only without native execution. (Enforced by: `scripts/official-plugins/registry.test.ts`)
 - `INV-PLUGIN-07` — Host-managed plugin UI caches (`useSharedCache`, `usePersistCache`) isolate state per `(pluginId, key)`, keep `useSharedCache` mounts read-only via host `CacheService`, enforce exact UTF-8 disk byte quotas on main `persist-cache.json`, and fence writes behind host `(generation, cacheEpoch)` barriers. (Enforced by: `src/renderer/components/plugins/__tests__/PluginCacheBridges.test.tsx`, `src/main/services/plugins/__tests__/pluginPersistCache.test.ts`)
-- `INV-PLUGIN-08` — Server-side `ctx.cache` shares a single out-of-band host `cacheEpoch` across singleton namespaces per plugin, maintains L1/L2 memory-and-persist coherence, and fences pre-clear or stale in-flight commits without storing epoch sentinels inside bounded cache maps. (Enforced by: `packages/plugin-sdk/tests/unit/cache.test.ts`, `plugins/github/src/server/__tests__/githubAdapter.test.ts`)
-- `INV-PLUGIN-09` — Schema-typed plugin events (`defineEvents`) validate payloads once per boundary with O(N) structured-cloneability checks and deliver host `usePluginQuery` revalidations backed by the host SWR runtime with bounded per-plugin LRU eviction and barrier-driven aborts. (Enforced by: `packages/plugin-sdk/tests/unit/events.test.ts`, `src/renderer/components/plugins/__tests__/PluginQuery.test.tsx`)
+- `INV-PLUGIN-08` — Each activation has an isolated `ctx.query`. Clear Cache fences in-flight work, resets active queries and retires `ctx.cache` handles without deleting durable state. (Enforced by: `src/main/services/plugins/__tests__/PluginRegistryService.test.ts`, `plugins/github/src/server/__tests__/surfaces.test.ts`)
+- `INV-PLUGIN-09` — Typed events validate payloads at the boundary. Git invalidates a checkout before emitting its change event. GitHub observers notify the affected views without a second event-driven fetch. (Enforced by: `packages/plugin-sdk/tests/unit/events.test.ts`, `plugins/vcs/src/server/__tests__/refs.test.ts`, `plugins/github/src/server/__tests__/githubAdapter.test.ts`)
 
 ## Deprecated & Anti-patterns
 

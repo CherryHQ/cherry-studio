@@ -328,7 +328,7 @@ Track package version, API compatibility, runtime-specific compatibility and plu
 
 #### Proposed SDK API shapes (draft, non-frozen)
 
-The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would replace the two raw cache handles in this Server context sketch with `ctx.query` and a key-value-only `ctx.cache`. Both stay local to the Server. The RPC and authorization boundaries below still apply.
+The [Server query contract](2026-12-30-github-server-queries.md) keeps the query client and disposable namespaces inside the Server. The host owns their lifetime. Neither crosses the RPC boundary or grants access.
 
 The host supplies clients. Every third-party call still requires authorization. An SDK import grants no permissions.
 
@@ -409,8 +409,8 @@ export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
-  readonly memoryCache: PluginCacheHandle
-  readonly persistCache: PluginCacheHandle
+  readonly query: QueryClient
+  readonly cache: PluginCache
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, target?: { sessionId?: string }): void
   }

@@ -6,12 +6,7 @@ import path from 'node:path'
 import * as z from 'zod'
 
 import { PluginError, PluginErrorCode, type PluginEventEmitter } from '@cherrystudio/plugin-sdk'
-import {
-  createPluginCache,
-  type PluginCacheFactory,
-  type PluginCacheHandle,
-  type PluginCacheNamespaceOptions
-} from '@cherrystudio/plugin-sdk/server'
+import type { PluginCache, QueryClient } from '@cherrystudio/plugin-sdk/server'
 import {
   type CloneProgressUpdate,
   createCloneProgressStream,
@@ -24,8 +19,17 @@ import {
 
 import { githubEvents } from '../events'
 import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
-import { summarizePrChecks } from '../review'
+import { repositoryName, summarizePrChecks } from '../review'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
+import {
+  affectsItem,
+  type ChangeTarget,
+  type GitHubReader,
+  invalidate,
+  readGitHub,
+  trim,
+  type Resource
+} from './githubQueries'
 import type {
   AccountIssueDetail,
   AccountIssueItem,
@@ -133,16 +137,15 @@ export interface WorkspaceStatusQueryOptions {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly force?: boolean
-  /** Authorize each actual remote before reading its PR. Such reads cannot share a cached workspace result. */
+  readonly reader?: GitHubReader
   readonly authForHost?: (host: string) => Promise<GhAuthStatus>
+  readonly agent?: { freshMs: number; staleMs: number }
 }
 
 export interface GitHubAdapter {
-  /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
-  getCacheIdentity(): string
   invalidatePullRequest(target: GitHubItemTarget): void
   invalidateIssue(target: GitHubItemTarget): void
-  invalidateList(kind: 'pr' | 'issue'): void
+  invalidateList(kind: 'pr' | 'issue', host: string): void
   invalidateArtifacts(target: PrArtifactsInput): void
   getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspacePullRequest(
@@ -160,13 +163,14 @@ export interface GitHubAdapter {
     signal?: AbortSignal,
     opts?: { readonly sessionId?: string; readonly expectedRepo?: ExpectedGitHubRepo; readonly force?: boolean }
   ): Promise<PullRequestDetail | null>
-  listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal): Promise<AccountIssueList>
+  listAccountIssues(input: AccountIssuesQuery, signal?: AbortSignal, reader?: GitHubReader): Promise<AccountIssueList>
   getRepoIssueDetail(
     owner: string,
     repo: string,
     number: number,
     signal?: AbortSignal,
-    force?: boolean
+    force?: boolean,
+    reader?: GitHubReader
   ): Promise<AccountIssueDetail | null>
   addRepoIssueComment(owner: string, repo: string, number: number, body: string, signal?: AbortSignal): Promise<void>
   setRepoIssueState(
@@ -193,14 +197,19 @@ export interface GitHubAdapter {
     added: boolean,
     signal?: AbortSignal
   ): Promise<void>
-  listAccountPullRequests(input: AccountInboxQuery, signal?: AbortSignal): Promise<AccountPullRequestInbox>
+  listAccountPullRequests(
+    input: AccountInboxQuery,
+    signal?: AbortSignal,
+    reader?: GitHubReader
+  ): Promise<AccountPullRequestInbox>
   getRepoPullRequestDetail(
     owner: string,
     repo: string,
     number: number,
     signal?: AbortSignal,
     force?: boolean,
-    explicitHost?: string
+    explicitHost?: string,
+    reader?: GitHubReader
   ): Promise<AccountPullRequestDetail | null>
   getRepoPullRequestDiff(
     owner: string,
@@ -385,7 +394,7 @@ export interface GitHubAdapter {
     signal?: AbortSignal
   ): Promise<AccountRepoList>
   getPrArtifactCredential(host: string, signal?: AbortSignal): Promise<string>
-  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal): Promise<PrArtifactsResult>
+  listPrArtifacts(target: PrArtifactsInput, signal?: AbortSignal, reader?: GitHubReader): Promise<PrArtifactsResult>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -1508,7 +1517,6 @@ function normalizeCloneDirKey(targetDir: string): string {
 const DEFAULT_ACCOUNT_REPOS_LIMIT = 50
 const REPO_LIST_MEMORY_TTL_MS = 300_000
 const REPO_LIST_PERSIST_TTL_MS = 86_400_000
-const PERSIST_REPO_LIST_KEY_PREFIX = 'repoList:v1:'
 
 const ACCOUNT_REPOS_QUERY = `
 query($limit: Int!, $cursor: String) {
@@ -2317,36 +2325,6 @@ function buildFeatureBranchName(slugSource: string, branchPrefix?: string): stri
 const AUTH_CACHE_TTL_MS = 30_000
 const WORKSPACE_STATUS_CACHE_TTL_MS = 30_000
 
-function createInMemoryCacheHandle(): PluginCacheHandle {
-  const store = new Map<string, { value: unknown; expiresAt?: number }>()
-  return {
-    get<T>(key: string): T | undefined {
-      const entry = store.get(key)
-      if (!entry) return undefined
-      if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
-        store.delete(key)
-        return undefined
-      }
-      return entry.value as T
-    },
-    set<T>(key: string, value: T, opts?: { ttlMs?: number }): void {
-      const expiresAt = opts?.ttlMs !== undefined ? Date.now() + opts.ttlMs : undefined
-      store.set(key, { value, expiresAt })
-    },
-    delete(key: string): void {
-      store.delete(key)
-    },
-    clear(): void {
-      store.clear()
-    },
-    deletePrefix(prefix: string): void {
-      for (const key of [...store.keys()]) {
-        if (key.startsWith(prefix)) store.delete(key)
-      }
-    }
-  }
-}
-
 function parseRemoteBranchRef(
   ref: string | null,
   remotes: readonly VcsRemoteInfo[]
@@ -2659,219 +2637,40 @@ export function createGhCliGitHubAdapter(
   opts: {
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
-    readonly cache?: PluginCacheFactory
+    readonly query: QueryClient
+    readonly cache: PluginCache
     readonly events?: PluginEventEmitter
-    readonly memoryCache?: PluginCacheHandle
-    readonly persistCache?: PluginCacheHandle
     readonly dataDir?: string
     readonly reposDir?: string
   }
 ): GitHubAdapter {
-  // When standalone callers pass raw handles without ctx.cache, observe external clear() out-of-band
-  // while keeping internal invalidateBefore() clears separate from external host Clear Cache bumps.
-  let fallbackEpoch = 0
-  let internalMemoryCache = opts.memoryCache
-  if (!opts.cache && opts.memoryCache) {
-    const rawMemory = opts.memoryCache
-    const originalClear = rawMemory.clear.bind(rawMemory)
-    internalMemoryCache = {
-      get: <T>(key: string) => rawMemory.get<T>(key),
-      set: <T>(key: string, value: T, setOpts?: { ttlMs?: number }) => rawMemory.set(key, value, setOpts),
-      delete: (key: string) => rawMemory.delete(key),
-      clear: () => originalClear(),
-      ...(rawMemory.deletePrefix ? { deletePrefix: (prefix: string) => rawMemory.deletePrefix!(prefix) } : {})
-    }
-    try {
-      rawMemory.clear = () => {
-        fallbackEpoch += 1
-        originalClear()
-      }
-    } catch {
-      // Ignore frozen test handles.
-    }
-  }
-  const pluginCache: PluginCacheFactory =
-    opts.cache ??
-    createPluginCache({
-      memoryCache: internalMemoryCache ?? createInMemoryCacheHandle(),
-      persistCache: opts.persistCache,
-      getEpoch: () => fallbackEpoch
-    })
-
-  let cacheInvalidationSeq = 0
-  let lastObservedEpoch = pluginCache.getEpoch()
-  const lastAuthIdentityByHost = new Map<string, { readonly identity: string; readonly seq: number }>()
+  const { query: client } = opts
   const activeCloneDirs = new Set<string>()
-
-  interface ManagedFlightContext {
-    readonly seq: number
-    readonly isCurrent: () => boolean
-    readonly invalidate: () => void
-    readonly syncAuthIdentity: (host: string, username: string | null | undefined, authenticated: boolean) => boolean
+  // A login can change without changing the account name. Only the opaque lifetime enters a resource key.
+  const viewers = new Map<string, { id: string; login?: string | null }>()
+  const viewer = (host: string): { id: string; login?: string | null } => {
+    const current = viewers.get(host)
+    if (current) return current
+    const initial = { id: randomUUID(), login: undefined }
+    viewers.set(host, initial)
+    return initial
   }
-
-  interface ManagedReadOptions<T> {
-    readonly shouldCache?: (value: T) => boolean
-    readonly shouldPersist?: (value: T) => boolean
-    readonly shouldUsePersisted?: (value: T) => boolean
-    readonly persistKey?: string
-    readonly persistTtlMs?: number
-    readonly onCommit?: (value: T, flight: ManagedFlightContext) => void
-    readonly onError?: (error: unknown, flight: ManagedFlightContext) => void
-    readonly overrideSeq?: number
-  }
-
-  interface ManagedCacheNamespace<T> {
-    readonly getEntry: (key: string) => T | undefined
-    readonly setEntry: (key: string, value: T, ttlMs: number) => void
-    readonly delete: (
-      key: string,
-      beforeSeq?: number,
-      deleteOpts?: { readonly persist?: boolean; readonly persistKey?: string }
-    ) => void
-    readonly clear: () => void
-    readonly clearPersist: () => void
-    readonly read: (
-      key: string,
-      ttlMs: number,
-      force: boolean | undefined,
-      signal: AbortSignal | undefined,
-      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
-      opts?: ManagedReadOptions<T>
-    ) => Promise<T>
-    readonly readWithSource: (
-      key: string,
-      ttlMs: number,
-      force: boolean | undefined,
-      signal: AbortSignal | undefined,
-      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
-      opts?: ManagedReadOptions<T>
-    ) => Promise<{ readonly value: T; readonly source: 'memory' | 'persist' | 'loader' }>
-  }
-
-  const persistedOriginRepoListKeys = new Set<string>()
-
-  const syncEpochBoundary = (): number => {
-    const epoch = pluginCache.getEpoch()
-    if (epoch !== lastObservedEpoch) {
-      lastObservedEpoch = epoch
-      cacheInvalidationSeq += 1
-      lastAuthIdentityByHost.clear()
-      persistedOriginRepoListKeys.clear()
-    }
-    return epoch
-  }
-
-  const invalidateCaches = (): void => {
-    syncEpochBoundary()
-    cacheInvalidationSeq += 1
-    pluginCache.invalidateAll({ persist: false })
-    // Align lastObservedEpoch with our own local invalidation so lastAuthIdentityByHost
-    // is cleared only on out-of-band host Clear Cache (which also clears persisted disk snapshots).
-    lastObservedEpoch = pluginCache.getEpoch()
-  }
-
-  // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
-  const invalidateCachesBefore = (beforeSeq: number): void => {
-    syncEpochBoundary()
-    cacheInvalidationSeq += 1
-    pluginCache.invalidateBefore(beforeSeq)
-  }
-
-  function createManagedCacheNamespace<T>(
-    namespace: string,
-    maxEntries: number,
-    nsOptions?: Omit<PluginCacheNamespaceOptions, 'maxEntries'> & { readonly coalesceForced?: boolean }
-  ): ManagedCacheNamespace<T> {
-    const { coalesceForced, ...cacheNsOptions } = nsOptions ?? {}
-    const ns = pluginCache.namespace<T>(namespace, { maxEntries, ...cacheNsOptions })
-    const wrapFlight = (rawFlight: {
-      readonly seq: number
-      isCurrent(): boolean
-      invalidate(): void
-    }): ManagedFlightContext => ({
-      seq: rawFlight.seq,
-      isCurrent: () => rawFlight.isCurrent(),
-      invalidate: () => rawFlight.invalidate(),
-      syncAuthIdentity: (host, username, authenticated) =>
-        syncAuthIdentityForSeq(host, username, authenticated, rawFlight.seq, () => {
-          rawFlight.invalidate()
-        })
-    })
-
-    const readWithSource: ManagedCacheNamespace<T>['readWithSource'] = async (
-      key,
-      ttlMs,
-      force,
-      signal,
-      loader,
-      readOpts
-    ) => {
-      syncEpochBoundary()
-      // Coalesce equivalent concurrent forced reads when opted in (e.g. auth status fan-out across windows),
-      // while preserving distinct forced flights for account-switch / explicit refresh ordering elsewhere.
-      const overrideSeq = readOpts?.overrideSeq ?? (force && !coalesceForced ? pluginCache.allocateSeq() : undefined)
-      return ns.read(key, (loadSignal, rawFlight) => loader(loadSignal, wrapFlight(rawFlight)), {
-        ttlMs,
-        force,
-        signal,
-        overrideSeq,
-        persistKey: readOpts?.persistKey,
-        persistTtlMs: readOpts?.persistTtlMs,
-        shouldCache: readOpts?.shouldCache,
-        shouldPersist: readOpts?.shouldPersist,
-        shouldUsePersisted: readOpts?.shouldUsePersisted,
-        onCommit: readOpts?.onCommit
-          ? (value, rawFlight) => readOpts.onCommit!(value, wrapFlight(rawFlight))
-          : undefined,
-        onError: readOpts?.onError ? (err, rawFlight) => readOpts.onError!(err, wrapFlight(rawFlight)) : undefined
-      })
-    }
-
+  const resource = (
+    kind: Resource['kind'],
+    hostname: string,
+    owner?: string,
+    repo?: string,
+    number?: number
+  ): Resource => {
+    const host = normalizeGitHubHost(hostname)
     return {
-      getEntry: (key) => {
-        syncEpochBoundary()
-        return ns.get(key)
-      },
-      setEntry: (key, value, ttlMs) => {
-        syncEpochBoundary()
-        ns.set(key, value, { ttlMs })
-      },
-      delete: (key, beforeSeq, deleteOpts) => {
-        syncEpochBoundary()
-        ns.delete(key, {
-          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
-          ...(deleteOpts?.persist !== undefined ? { persist: deleteOpts.persist } : {}),
-          ...(deleteOpts?.persistKey !== undefined ? { persistKey: deleteOpts.persistKey } : {})
-        })
-      },
-      clear: () => {
-        syncEpochBoundary()
-        ns.clear()
-      },
-      clearPersist: () => {
-        syncEpochBoundary()
-        ns.clearPersist()
-      },
-      read: async (key, ttlMs, force, signal, loader, readOpts) => {
-        const result = await readWithSource(key, ttlMs, force, signal, loader, readOpts)
-        return result.value
-      },
-      readWithSource
+      kind,
+      host,
+      identity: viewer(host).id,
+      repository: owner && repo ? repositoryName(owner, repo) : undefined,
+      number
     }
   }
-
-  const authStatusCache = createManagedCacheNamespace<GhAuthStatus>('auth', 20, { coalesceForced: true })
-  const workspaceStatusCache = createManagedCacheNamespace<WorkspaceGitHubStatus>('workspace', 30)
-  const prInboxCache = createManagedCacheNamespace<AccountPullRequestInbox>('prInbox', 20)
-  const prDetailCache = createManagedCacheNamespace<AccountPullRequestDetail | null>('prDetail', 50)
-  const prArtifactsCache = createManagedCacheNamespace<PrArtifactsResult>('prArtifacts', 10)
-  const prDiffCache = createManagedCacheNamespace<{
-    readonly diff: string
-    readonly truncated: boolean
-    readonly commitOid?: string
-  }>('prDiff', 30)
-  const issueListCache = createManagedCacheNamespace<AccountIssueList>('issueList', 20)
   interface CachedRepoListEntry {
     readonly viewerLogin: string | null
     readonly host: string
@@ -2881,12 +2680,12 @@ export function createGhCliGitHubAdapter(
     readonly endCursor: string | null
   }
 
-  const repoListCache = createManagedCacheNamespace<CachedRepoListEntry>('repoList', 10, {
-    persist: true,
-    persistTtlMs: REPO_LIST_PERSIST_TTL_MS,
-    persistKeyPrefix: 'repoList:v1:'
-  })
-  const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
+  const previews = (host: string) =>
+    opts.cache.namespace<CachedRepoListEntry>('repositories.' + host, {
+      persist: true,
+      ttlMs: REPO_LIST_PERSIST_TTL_MS,
+      maxEntries: 10
+    })
 
   const isValidPersistedRepoItem = (item: unknown): item is Omit<AccountRepoItem, 'isCloned'> => {
     if (!item || typeof item !== 'object') return false
@@ -2928,18 +2727,6 @@ export function createGhCliGitHubAdapter(
     return candidate.items.every((item) => isValidPersistedRepoItem(item))
   }
 
-  const clearPersistedRepoLists = (): void => {
-    persistedOriginRepoListKeys.clear()
-    repoListCache.clearPersist()
-    if (!opts.cache && opts.persistCache && !opts.persistCache.deletePrefix) {
-      try {
-        opts.persistCache.clear()
-      } catch {
-        // Ignore persist cache clear failures.
-      }
-    }
-  }
-
   const resolveReposTargetRoot = (): string => {
     const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
     if (!reposRoot) {
@@ -2953,87 +2740,56 @@ export function createGhCliGitHubAdapter(
     }
     return reposRoot
   }
-  const prNodeCache = createManagedCacheNamespace<{ readonly id: string; readonly headRefOid: string }>('prNode', 100)
-  const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
-  const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
-
-  const itemKey = ({ host, owner, repo, number }: GitHubItemTarget) =>
-    `${normalizeGitHubHost(host)}:${owner.toLowerCase()}/${repo.toLowerCase()}#${number}`
-
-  const artifactKey = ({ host, credential, owner, repo, number, headRefOid }: PrArtifactsInput) =>
-    JSON.stringify([resolveNormalizedGitHubHost(host), credential, owner, repo, number, headRefOid])
-
-  const invalidateWorkspace = () => {
-    workspaceStatusCache.clear()
-    cacheInvalidationSeq += 1
+  const invalidatePullRequest = (target: ChangeTarget) => {
+    void invalidate(client, (key, data) => affectsItem(key, data, 'pr', target))
+  }
+  const invalidateIssue = (target: GitHubItemTarget) => {
+    void invalidate(client, (key, data) => affectsItem(key, data, 'issue', target))
+  }
+  function revoke(host: string, login?: string | null) {
+    for (const query of client.getQueryCache().getAll()) {
+      const key = query.queryKey[0] as Resource
+      if (key.host !== host && !key.candidates?.some((candidate) => candidate.host === host)) continue
+      if (key.kind === 'auth' || key.kind === 'credential' || key.kind === 'checkout') continue
+      for (const observer of [...query.observers]) observer.destroy()
+      client.getQueryCache().remove(query)
+    }
+    viewers.set(host, { id: randomUUID(), login })
+    previews(host).clear()
+    artifactCredentials.delete(host)
   }
 
-  const invalidatePullRequest = (target?: GitHubItemTarget) => {
-    invalidateWorkspace()
-    prInboxCache.clear()
-    // Direct node-only commands may lack a verified PR. Limit that fallback to PR data.
-    if (!target) {
-      prDetailCache.clear()
-      prNodeCache.clear()
-      prDiffCache.clear()
+  function observeLogin(host: string, username: string | null | undefined, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const login = username?.trim().toLowerCase() || null
+    const previous = viewer(host)
+    if (previous.login === login) return
+    if (previous.login === undefined && login) {
+      previous.login = login
       return
     }
-    const key = itemKey(target)
-    prDetailCache.delete(key)
-    prNodeCache.delete(key)
-    prDiffCache.delete(key + '@all')
-  }
-
-  const invalidateIssue = (target: GitHubItemTarget) => {
-    issueListCache.clear()
-    issueDetailCache.delete(itemKey(target))
-  }
-
-  const hydrateAuthIdentity = (host: string, username: string): void => {
-    const normalizedHost = normalizeGitHubHost(host)
-    const normalizedUser = username.trim().toLowerCase()
-    if (!normalizedUser || lastAuthIdentityByHost.has(normalizedHost)) return
-    lastAuthIdentityByHost.set(normalizedHost, { identity: normalizedUser, seq: 0 })
-  }
-
-  const syncAuthIdentityForSeq = (
-    host: string,
-    username: string | null | undefined,
-    authenticated: boolean,
-    sourceSeq: number,
-    invalidateSelf?: () => void
-  ): boolean => {
-    const normalizedHost = normalizeGitHubHost(host)
-    const nextIdentity = authenticated && username?.trim() ? username.trim().toLowerCase() : '__unauthenticated__'
-    const prev = lastAuthIdentityByHost.get(normalizedHost)
-    if (prev !== undefined && sourceSeq < prev.seq) {
-      if (prev.identity !== nextIdentity) {
-        invalidateSelf?.()
-        return false
-      }
-      return true
-    }
-    const identityChanged = prev !== undefined && prev.identity !== nextIdentity
-    if (identityChanged || (!authenticated && prev?.identity !== nextIdentity)) {
-      invalidateCachesBefore(sourceSeq)
-    }
-    if (!authenticated || identityChanged) {
-      clearPersistedRepoLists()
-    }
-    lastAuthIdentityByHost.set(normalizedHost, { identity: nextIdentity, seq: sourceSeq })
-    if (opts.events && (identityChanged || (!authenticated && prev?.identity !== nextIdentity))) {
+    revoke(host, login)
+    if (opts.events)
       githubEvents.emit(
         opts.events,
         'github.auth.changed',
         {
-          host: normalizedHost,
-          authenticated,
-          username: authenticated ? (username?.trim() ?? null) : null
+          host,
+          authenticated: !!login,
+          username: username?.trim() || null
         },
         { source: 'poll' }
       )
+  }
+
+  function checkViewer(host: string, username: string | null | undefined, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (!username) return
+    if (viewer(host).login !== undefined && viewer(host).login !== username.trim().toLowerCase()) {
+      client.removeQueries({ queryKey: [{ kind: 'auth', host }] })
     }
-    return true
+    observeLogin(host, username, signal)
+    signal.throwIfAborted()
   }
 
   const runGhWithRetry = async (
@@ -3073,13 +2829,25 @@ export function createGhCliGitHubAdapter(
   // Keep the last observed credential per host. The renderer receives only its opaque ID.
   const artifactCredentials = new Map<string, { token: string; id: string }>()
   function forgetCredential(host: string) {
-    if (!artifactCredentials.delete(host)) return
-    // A new token can carry different repository access even for the same login.
-    invalidateCaches()
-    clearPersistedRepoLists()
+    if (!artifactCredentials.has(host)) return
+    revoke(host)
+    client.removeQueries({ queryKey: [{ kind: 'auth', host }] })
   }
 
   async function readArtifactCredential(host: string, signal?: AbortSignal) {
+    const id = await readGitHub(
+      client,
+      { kind: 'credential', host },
+      async (operation) => (await probeCredential(host, operation)).id,
+      { signal, staleTime: 0, gcTime: 0 }
+    )
+    const credential = artifactCredentials.get(host)
+    if (!credential || credential.id !== id)
+      throw new PluginError(PR_ARTIFACT_CREDENTIAL_CHANGED, 'The active GitHub CLI credential changed.')
+    return credential
+  }
+
+  async function probeCredential(host: string, signal: AbortSignal) {
     let token: string
     try {
       const { stdout } = await cli.runGh(['auth', 'token', '--hostname', host], { host, signal })
@@ -3121,37 +2889,39 @@ export function createGhCliGitHubAdapter(
     host: string,
     signal?: AbortSignal
   ): Promise<{ readonly id: string; readonly headRefOid: string }> {
-    const key = itemKey({ host, owner, repo, number })
-    const known = prNodeCache.getEntry(key)
-    if (known) return known
-    const res = await runGhWithRetry(
-      [
-        'api',
-        'graphql',
-        '-f',
-        `query=${PR_NODE_QUERY}`,
-        '-f',
-        `owner=${owner}`,
-        '-f',
-        `name=${repo}`,
-        '-F',
-        `number=${number}`
-      ],
-      { host, signal }
+    return readGitHub(
+      client,
+      resource('node', host, owner, repo, number),
+      async (loadSignal) => {
+        const res = await runGhWithRetry(
+          [
+            'api',
+            'graphql',
+            '-f',
+            `query=${PR_NODE_QUERY}`,
+            '-f',
+            `owner=${owner}`,
+            '-f',
+            `name=${repo}`,
+            '-F',
+            `number=${number}`
+          ],
+          { host, signal: loadSignal }
+        )
+        const pr = (
+          JSON.parse(res.stdout) as {
+            data?: { repository?: { pullRequest?: { id?: string; headRefOid?: string } | null } | null }
+          }
+        ).data?.repository?.pullRequest
+        if (!pr?.id) {
+          throw new PluginError(PluginErrorCode.NOT_FOUND, `Pull request #${number} not found in ${owner}/${repo}`, {
+            outcome: 'response-received'
+          })
+        }
+        return { id: pr.id, headRefOid: pr.headRefOid ?? '' }
+      },
+      { signal, staleTime: 300_000 }
     )
-    const pr = (
-      JSON.parse(res.stdout) as {
-        data?: { repository?: { pullRequest?: { id?: string; headRefOid?: string } | null } | null }
-      }
-    ).data?.repository?.pullRequest
-    if (!pr?.id) {
-      throw new PluginError(PluginErrorCode.NOT_FOUND, `Pull request #${number} not found in ${owner}/${repo}`, {
-        outcome: 'response-received'
-      })
-    }
-    const node = { id: pr.id, headRefOid: pr.headRefOid ?? '' }
-    prNodeCache.setEntry(key, node, 300_000)
-    return node
   }
 
   async function mutateIssueOrPrLabel(
@@ -3390,28 +3160,25 @@ export function createGhCliGitHubAdapter(
   }
 
   function cachedReadAuthStatus(
-    host: string,
+    hostname: string,
     ghExecutablePath: string,
     signal?: AbortSignal,
-    force?: boolean,
-    parentFlight?: { readonly seq: number; readonly invalidate: () => void }
+    refresh = false
   ): Promise<GhAuthStatus> {
-    const normalizedHost = normalizeGitHubHost(host)
-    const cacheKey = `${normalizedHost}\0${ghExecutablePath.trim()}`
-    return authStatusCache.read(
-      cacheKey,
-      AUTH_CACHE_TTL_MS,
-      force,
-      signal,
-      (loadSignal) => readAuthStatus(normalizedHost, loadSignal),
-      {
-        overrideSeq: parentFlight?.seq,
-        onCommit: (status, flight) => {
-          if (!flight.syncAuthIdentity(normalizedHost, status.username, status.authenticated)) {
-            parentFlight?.invalidate()
-          }
-        }
-      }
+    const host = normalizeGitHubHost(hostname)
+    return readGitHub(
+      client,
+      { kind: 'auth', host, params: ghExecutablePath.trim() },
+      async (loadSignal) => {
+        const status = await readAuthStatus(host, loadSignal)
+        loadSignal.throwIfAborted()
+        // Pre-login reads cannot claim a viewer discovered by a later identity check.
+        if (viewer(host).login === undefined && status.authenticated)
+          client.removeQueries({ queryKey: [{ host, identity: viewer(host).id }] })
+        observeLogin(host, status.authenticated ? status.username : null, loadSignal)
+        return status
+      },
+      { signal, refresh, staleTime: AUTH_CACHE_TTL_MS }
     )
   }
 
@@ -3578,15 +3345,10 @@ export function createGhCliGitHubAdapter(
   }
 
   async function computeWorkspaceStatus(
-    workspacePath: string,
-    configuredHost: string,
-    ghExecutablePath: string,
-    opts?: WorkspaceStatusQueryOptions & {
-      readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
-    }
+    repo: DetectedRepoContext | null,
+    signal: AbortSignal,
+    authenticate: (host: string) => Promise<GhAuthStatus>
   ): Promise<WorkspaceGitHubStatus> {
-    const signal = opts?.signal
-    const repo = await detectRepoContext(workspacePath, configuredHost, signal, opts?.sessionId)
     if (!repo) {
       return {
         isGitRepo: false,
@@ -3629,11 +3391,8 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const authenticate =
-      opts?.authForHost ??
-      ((host: string) => cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight))
-    const auth = await authenticate(host)
     let effectiveRemote = remote
+    const auth = await authenticate(host)
     let effectiveAuth = auth
 
     let pr: PullRequestSummary | null = null
@@ -3746,18 +3505,21 @@ export function createGhCliGitHubAdapter(
   }
 
   return {
-    getCacheIdentity() {
-      return `epoch-${syncEpochBoundary()}:${cacheInvalidationSeq}`
-    },
-
     invalidatePullRequest,
     invalidateIssue,
-    invalidateList(kind) {
-      if (kind === 'pr') prInboxCache.clear()
-      else issueListCache.clear()
+    invalidateList(kind, host) {
+      void invalidate(client, (key) => key.kind === (kind === 'pr' ? 'inbox' : 'issues') && key.host === host)
     },
     invalidateArtifacts(target) {
-      prArtifactsCache.delete(artifactKey(target))
+      void invalidate(
+        client,
+        (key) =>
+          key.kind === 'reports' &&
+          key.host === target.host &&
+          key.repository === repositoryName(target.owner, target.repo) &&
+          key.number === target.number &&
+          key.revision === target.headRefOid
+      )
     },
 
     async getAuthStatus(signal, force, host) {
@@ -3772,34 +3534,74 @@ export function createGhCliGitHubAdapter(
       const { signal, sessionId, force } = queryOpts
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const settings = await getSettings()
-      const cacheKey = `${workspacePath}\0${sessionId ?? ''}\0${settings.githubHost}\0${settings.ghExecutablePath.trim()}`
-      const withSettingDefaults = (status: WorkspaceGitHubStatus): WorkspaceGitHubStatus => ({
-        ...status,
+      const host = normalizeGitHubHost(settings.githubHost)
+      const repo = await readGitHub(
+        client,
+        { kind: 'checkout', host, checkout: workspacePath, session: sessionId },
+        (loadSignal) => detectRepoContext(workspacePath, host, loadSignal, sessionId),
+        { signal, staleTime: 0, gcTime: 0 }
+      )
+      const remote = repo?.remote
+      const auth =
+        remote &&
+        (queryOpts.authForHost
+          ? await queryOpts.authForHost(remote.host)
+          : await cachedReadAuthStatus(remote.host, settings.ghExecutablePath, signal))
+      const key: Resource = {
+        ...resource('workspace', remote?.host ?? host, remote?.owner, remote?.repo),
+        checkout: repo?.root ?? workspacePath,
+        session: sessionId,
+        branch: repo?.headBranch ?? repo?.branch,
+        candidates:
+          repo?.isLinkedWorktree && !repo.provisionedPr && extractPrNumberFromBranch(repo.branch)
+            ? repo.githubRemotes.map(({ info }) => ({
+                host: info.host,
+                repository: repositoryName(info.owner, info.repo),
+                identity: viewer(info.host).id
+              }))
+            : undefined,
+        params: [
+          settings.ghExecutablePath.trim(),
+          repo?.headOwner,
+          repo?.branch,
+          repo?.targetBranch,
+          repo?.provisionedPr,
+          repo?.ahead,
+          repo?.behind,
+          repo?.dirtyCount,
+          repo?.hasConflicts,
+          repo?.hasUpstream
+        ]
+      }
+      const { agent } = queryOpts
+      const state = agent && client.getQueryState<WorkspaceGitHubStatus>([key])
+      const status = readGitHub(
+        client,
+        key,
+        async (loadSignal) => {
+          const result = await computeWorkspaceStatus(repo, loadSignal, (hostname) =>
+            auth && hostname === auth.host
+              ? Promise.resolve(auth)
+              : cachedReadAuthStatus(hostname, settings.ghExecutablePath, loadSignal)
+          )
+          return result
+        },
+        {
+          signal,
+          reader: queryOpts.reader,
+          refresh: force,
+          staleTime: agent?.freshMs ?? WORKSPACE_STATUS_CACHE_TTL_MS,
+          gcTime: 600_000,
+          complete: (result) => !result.prError
+        }
+      )
+      const stale = agent && state?.data && Date.now() - state.dataUpdatedAt <= agent.staleMs ? state.data : undefined
+      if (stale) void status.catch(() => {})
+      return {
+        ...(stale ?? (await status)),
         prDefaultDraft: settings.prDefaultDraft,
         prDefaultMergeMethod: settings.prDefaultMergeMethod
-      })
-
-      if (queryOpts.authForHost) {
-        return withSettingDefaults(
-          await computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, queryOpts)
-        )
       }
-      const status = await workspaceStatusCache.read(
-        cacheKey,
-        WORKSPACE_STATUS_CACHE_TTL_MS,
-        force,
-        signal,
-        (loadSignal, flight) =>
-          computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, {
-            signal: loadSignal,
-            sessionId,
-            parentFlight: {
-              seq: flight.seq,
-              invalidate: () => flight.invalidate()
-            }
-          })
-      )
-      return withSettingDefaults(status)
     },
 
     async getWorkspacePullRequest(workspacePath, number, signal) {
@@ -3815,39 +3617,50 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const host = resolveNormalizedGitHubHost(remote.host)
       const credential = await readArtifactCredential(host, signal)
-      const account = await readAuthStatus(host, signal)
+      const account = await this.getAuthStatus(signal, true, host)
       if (!account.authenticated || !account.username || account.host !== host)
         throw new Error('GitHub account unavailable')
 
-      // The query and its viewer use one credential, independent of concurrent workspace or page reads.
-      const { stdout } = await runGhWithRetry(
-        [
-          'api',
-          'graphql',
-          '-f',
-          `query=${PR_SUMMARY_QUERY}`,
-          '-f',
-          `owner=${owner}`,
-          '-f',
-          `name=${repo}`,
-          '-F',
-          `number=${number}`
-        ],
-        { host, signal, env: { GH_TOKEN: credential.token, GH_ENTERPRISE_TOKEN: credential.token } }
+      const summary = await readGitHub(
+        client,
+        { ...resource('summary', host, owner, repo, number), params: credential.id },
+        async (loadSignal) => {
+          // The query and its viewer use one credential, independent of concurrent workspace or page reads.
+          const { stdout } = await runGhWithRetry(
+            [
+              'api',
+              'graphql',
+              '-f',
+              `query=${PR_SUMMARY_QUERY}`,
+              '-f',
+              `owner=${owner}`,
+              '-f',
+              `name=${repo}`,
+              '-F',
+              `number=${number}`
+            ],
+            { host, signal: loadSignal, env: { GH_TOKEN: credential.token, GH_ENTERPRISE_TOKEN: credential.token } }
+          )
+          const response = JSON.parse(stdout)
+          if (response.errors?.length) throw new Error('GitHub request failed')
+          const { viewer, repository } = prSummaryResult.parse(response.data)
+          if (
+            viewer.login !== account.username ||
+            repository.nameWithOwner.toLowerCase() !== `${owner}/${repo}`.toLowerCase() ||
+            repository.pullRequest.number !== number
+          )
+            throw new Error('GitHub review scope changed')
+          return repository.pullRequest
+        },
+        { signal }
       )
-      const response = JSON.parse(stdout)
-      if (response.errors?.length) throw new Error('GitHub request failed')
-      const { viewer, repository } = prSummaryResult.parse(response.data)
-      if (
-        viewer.login !== account.username ||
-        repository.nameWithOwner.toLowerCase() !== `${owner}/${repo}`.toLowerCase() ||
-        repository.pullRequest.number !== number
-      )
-        throw new Error('GitHub review scope changed')
       assertExpectedRepo(await resolveRemote(), remote)
-      if ((await readArtifactCredential(host, signal)).id !== credential.id)
+      if (
+        (await readArtifactCredential(host, signal)).id !== credential.id ||
+        (await this.getAuthStatus(signal, true, host)).username !== account.username
+      )
         throw new Error('GitHub credential changed')
-      return repository.pullRequest
+      return summary
     },
 
     async getPullRequestDetail(workspacePath, number, signal, detailOpts) {
@@ -4043,7 +3856,7 @@ export function createGhCliGitHubAdapter(
       return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
     },
 
-    async listPrArtifacts(target, signal) {
+    async listPrArtifacts(target, signal, reader) {
       const { host, owner, repo, number, headRefOid, credential } = target
       assertValidOwnerRepo(owner, repo)
       const hostname = resolveNormalizedGitHubHost(host)
@@ -4105,9 +3918,12 @@ export function createGhCliGitHubAdapter(
         }
       }
       if (!headRefOid) return readReports(signal)
-      return prArtifactsCache.read(artifactKey(target), 120_000, false, signal, readReports, {
-        shouldCache: (result) => !result.failedQuery
-      })
+      return readGitHub(
+        client,
+        { ...resource('reports', hostname, owner, repo, number), revision: headRefOid, params: credential },
+        readReports,
+        { signal, reader, staleTime: 120_000, complete: (result) => !result.failedQuery }
+      )
     },
 
     async getCheckLog(workspacePath, runId, opts, signal) {
@@ -4391,7 +4207,9 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to run Git/GitHub action')
       } finally {
-        invalidatePullRequest(repo.remote && prNumber ? { ...repo.remote, number: prNumber } : undefined)
+        if (repo.remote && input.action !== 'commit')
+          invalidatePullRequest({ ...repo.remote, number: prNumber, branch: currentBranch })
+        else void invalidate(client, (key) => key.kind === 'workspace' && key.checkout === repo.root)
       }
     },
 
@@ -4411,7 +4229,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to pull current branch')
       } finally {
-        invalidateWorkspace()
+        void invalidate(client, (key) => key.kind === 'workspace' && key.checkout === repo.root)
       }
     },
 
@@ -4506,7 +4324,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update review thread status')
       } finally {
-        invalidatePullRequest()
+        invalidatePullRequest(repo.remote)
       }
     },
 
@@ -4631,7 +4449,7 @@ export function createGhCliGitHubAdapter(
       }
     },
 
-    async listAccountPullRequests(input, signal): Promise<AccountPullRequestInbox> {
+    async listAccountPullRequests(input, signal, reader): Promise<AccountPullRequestInbox> {
       const settings = await getSettings()
       const host = settings.githubHost
       const state: AccountPrStateFilter = input.state ?? 'OPEN'
@@ -4656,27 +4474,25 @@ export function createGhCliGitHubAdapter(
       const cursor = input.cursor?.trim() || undefined
       const canPaginate = filter !== 'all' || Boolean(scopedRepo)
       const activeCursor = canPaginate ? cursor : undefined
-      const cacheKey = JSON.stringify([
-        host,
-        filter,
-        state,
-        sort,
-        limit,
-        activeCursor ?? '',
-        queryText,
-        scopedRepo ?? '',
-        scopedAuthor ?? '',
-        scopedLabels ?? [],
-        draftFilter,
-        reviewFilter,
-        checksFilter
-      ])
-
-      return prInboxCache.read(
-        cacheKey,
-        30_000,
-        input.force,
-        signal,
+      return readGitHub<AccountPullRequestInbox>(
+        client,
+        {
+          ...resource('inbox', host),
+          repository: scopedRepo?.toLowerCase(),
+          params: {
+            filter,
+            state,
+            sort,
+            limit,
+            cursor: activeCursor,
+            queryText,
+            scopedAuthor,
+            scopedLabels,
+            draftFilter,
+            reviewFilter,
+            checksFilter
+          }
+        },
         async (loadSignal) => {
           const involvementBuckets: ReadonlyArray<{ readonly cat: AccountPrCategory; readonly qualifier: string }> = [
             { cat: 'review_requested', qualifier: 'review-requested:@me' },
@@ -4910,8 +4726,10 @@ export function createGhCliGitHubAdapter(
             const filteredItems =
               filter === 'all' ? sortedItems : sortedItems.filter((item) => item.categories.includes(filter))
 
+            const viewerLogin = viewer?.login ?? null
+            checkViewer(host, viewerLogin, loadSignal)
             return {
-              viewerLogin: viewer?.login ?? null,
+              viewerLogin,
               viewerAvatarUrl: viewer?.avatarUrl ?? null,
               repositories: [...repoSet],
               items: filteredItems,
@@ -4925,14 +4743,7 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, 'Failed to load GitHub pull request inbox')
           }
         },
-        {
-          shouldCache: (val) => !val.partialFailures?.length,
-          onCommit: (val, flight) => {
-            if (val.viewerLogin) {
-              flight.syncAuthIdentity(host, val.viewerLogin, true)
-            }
-          }
-        }
+        { signal, reader, refresh: input.force, complete: (val) => !val.partialFailures?.length }
       )
     },
 
@@ -4942,19 +4753,16 @@ export function createGhCliGitHubAdapter(
       number,
       signal,
       force,
-      explicitHost
+      explicitHost,
+      reader
     ): Promise<AccountPullRequestDetail | null> {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
-      const cacheKey = itemKey({ host, owner, repo, number })
-
-      return prDetailCache.read(
-        cacheKey,
-        30_000,
-        force,
-        signal,
-        async (loadSignal, flight) => {
+      return readGitHub<AccountPullRequestDetail | null>(
+        client,
+        resource('pr', host, owner, repo, number),
+        async (loadSignal) => {
           try {
             const res = await runGhWithRetry(
               [
@@ -5049,12 +4857,11 @@ export function createGhCliGitHubAdapter(
             }
             const viewerLogin = payload.data?.viewer?.login?.trim() || null
             // Record viewer identity before check pagination so a later page failure still purges prior-account caches.
-            if (viewerLogin && flight.isCurrent()) {
-              flight.syncAuthIdentity(host, viewerLogin, true)
-            }
+            checkViewer(host, viewerLogin, loadSignal)
             const repository = payload.data?.repository
             const pr = repository?.pullRequest
             if (!pr?.number) return null
+            if (pr.number !== number) throw new Error('Unexpected pull request')
 
             const fileNodes = [...(pr.files?.nodes ?? [])]
             let filePage = pr.files?.pageInfo
@@ -5255,6 +5062,14 @@ export function createGhCliGitHubAdapter(
             ]
             const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
 
+            loadSignal.throwIfAborted()
+            if (pr.id) {
+              client.setQueryData([resource('node', host, owner, repo, number)], {
+                id: pr.id,
+                headRefOid: pr.headRefOid ?? ''
+              })
+              trim(client, 'node')
+            }
             return {
               host,
               owner,
@@ -5315,17 +5130,7 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
           }
         },
-        {
-          onCommit: (detail, flight) => {
-            if (!detail) return
-            if (detail.viewerLogin && !flight.syncAuthIdentity(host, detail.viewerLogin, true)) {
-              return
-            }
-            if (detail.id) {
-              prNodeCache.setEntry(cacheKey, { id: detail.id, headRefOid: detail.headRefOid }, 300_000)
-            }
-          }
-        }
+        { signal, reader, refresh: force }
       )
     },
 
@@ -5341,13 +5146,9 @@ export function createGhCliGitHubAdapter(
       if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
-      const cacheKey = `${itemKey({ host, owner, repo, number })}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
-
-      return prDiffCache.read(
-        cacheKey,
-        60_000,
-        force,
-        signal,
+      return readGitHub(
+        client,
+        { ...resource('files', host, owner, repo, number), revision: cacheRevision, params: revision?.pinnedHost },
         async (loadSignal) => {
           try {
             let resolvedCommitOid: string | undefined
@@ -5373,7 +5174,7 @@ export function createGhCliGitHubAdapter(
               } catch (compareErr) {
                 if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
                   throw compareErr
-                prNodeCache.delete(itemKey({ host, owner, repo, number }))
+                client.removeQueries({ queryKey: [resource('node', host, owner, repo, number)] })
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined
                 res = await cli.runGh(['pr', 'diff', String(number), '-R', `${owner}/${repo}`], {
@@ -5403,7 +5204,12 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, `Failed to load diff for pull request #${number} in ${owner}/${repo}`)
           }
         },
-        { shouldCache: (val) => !(pinnedBase && pinnedHead) || val.commitOid === pinnedHead }
+        {
+          signal,
+          refresh: force,
+          staleTime: 60_000,
+          complete: (val) => !(pinnedBase && pinnedHead) || val.commitOid === pinnedHead
+        }
       )
     },
 
@@ -5523,7 +5329,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update review thread status')
       } finally {
-        invalidatePullRequest(review)
+        invalidatePullRequest(review ?? { host })
       }
     },
 
@@ -5768,11 +5574,9 @@ export function createGhCliGitHubAdapter(
       const settings = await getSettings()
       const host = settings.githubHost
       const q = (query ?? '').replace(/[\r\n]+/g, ' ').trim()
-      return reviewerCandidateCache.read(
-        `${host}:${owner}/${repo}?${q}`,
-        300_000,
-        false,
-        signal,
+      return readGitHub(
+        client,
+        { ...resource('reviewers', host, owner, repo), params: q },
         async (loadSignal) => {
           try {
             const args = ['api', 'graphql', '-f', `query=${REVIEWER_CANDIDATES_QUERY}`, '-f', `owner=${owner}`]
@@ -5793,7 +5597,8 @@ export function createGhCliGitHubAdapter(
           } catch (err) {
             mapAdapterError(err, `Failed to load reviewers for ${owner}/${repo}`)
           }
-        }
+        },
+        { signal, staleTime: 300_000 }
       )
     },
 
@@ -5801,25 +5606,30 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = settings.githubHost
-      return labelCandidateCache.read(`${host}:${owner}/${repo}`, 300_000, false, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            ['api', 'graphql', '-f', `query=${LABEL_CANDIDATES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${repo}`],
-            { host, signal: loadSignal }
-          )
-          const nodes = (
-            JSON.parse(res.stdout) as { data?: { repository?: { labels?: { nodes?: unknown[] } } | null } }
-          ).data?.repository?.labels?.nodes
-          return (Array.isArray(nodes) ? nodes : [])
-            .map((entry) => {
-              const l = (entry ?? {}) as { name?: string; color?: string; description?: string | null }
-              return l.name ? { name: l.name, color: l.color ?? '6b7280', description: l.description ?? null } : null
-            })
-            .filter((l): l is PrLabelCandidate => l !== null)
-        } catch (err) {
-          mapAdapterError(err, `Failed to load labels for ${owner}/${repo}`)
-        }
-      })
+      return readGitHub(
+        client,
+        resource('labels', host, owner, repo),
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
+              ['api', 'graphql', '-f', `query=${LABEL_CANDIDATES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${repo}`],
+              { host, signal: loadSignal }
+            )
+            const nodes = (
+              JSON.parse(res.stdout) as { data?: { repository?: { labels?: { nodes?: unknown[] } } | null } }
+            ).data?.repository?.labels?.nodes
+            return (Array.isArray(nodes) ? nodes : [])
+              .map((entry) => {
+                const l = (entry ?? {}) as { name?: string; color?: string; description?: string | null }
+                return l.name ? { name: l.name, color: l.color ?? '6b7280', description: l.description ?? null } : null
+              })
+              .filter((l): l is PrLabelCandidate => l !== null)
+          } catch (err) {
+            mapAdapterError(err, `Failed to load labels for ${owner}/${repo}`)
+          }
+        },
+        { signal, staleTime: 300_000 }
+      )
     },
 
     async updateRepoPullRequestBranch(owner, repo, number, method, signal) {
@@ -5878,7 +5688,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to delete branch')
       } finally {
-        invalidatePullRequest(review)
+        invalidatePullRequest(review ?? { host: settings.githubHost, owner, repo, branch: headRefName })
       }
     },
 
@@ -5894,7 +5704,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to edit comment')
       } finally {
-        invalidatePullRequest(review)
+        invalidatePullRequest(review ?? { host: settings.githubHost })
       }
     },
 
@@ -5910,7 +5720,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update reaction')
       } finally {
-        invalidatePullRequest(review)
+        invalidatePullRequest(review ?? { host: settings.githubHost })
       }
     },
 
@@ -5929,8 +5739,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update file viewed state')
       } finally {
-        prInboxCache.clear()
-        prDetailCache.delete(itemKey({ host, owner, repo, number }))
+        void invalidate(
+          client,
+          (key, data) =>
+            (key.kind === 'pr' || key.kind === 'inbox') && affectsItem(key, data, 'pr', { host, owner, repo, number })
+        )
       }
     },
 
@@ -6213,8 +6026,11 @@ export function createGhCliGitHubAdapter(
       const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
       const limit = Math.min(Math.max(input.limit ?? DEFAULT_ACCOUNT_REPOS_LIMIT, 1), 100)
       const cursor = input.cursor?.trim() || undefined
-      const cacheKey = JSON.stringify([targetHost, reposRoot, limit, cursor ?? null])
-      const persistKey = `${PERSIST_REPO_LIST_KEY_PREFIX}${targetHost}:${reposRoot}:${limit}`
+      const snapshots = previews(targetHost)
+      const auth = await cachedReadAuthStatus(targetHost, settings.ghExecutablePath, signal, input.force)
+      const login = auth.authenticated ? auth.username?.trim().toLowerCase() : undefined
+      const key: Resource = { ...resource('repositories', targetHost), params: [reposRoot, limit, cursor] }
+      const persistKey = JSON.stringify([login, reposRoot, limit])
 
       const formatRepoListResponse = (entry: CachedRepoListEntry, stale: boolean): AccountRepoList => {
         const q = input.query?.trim().toLowerCase() ?? ''
@@ -6241,11 +6057,17 @@ export function createGhCliGitHubAdapter(
         }
       }
 
-      const { value: cached, source } = await repoListCache.readWithSource(
-        cacheKey,
-        REPO_LIST_MEMORY_TTL_MS,
-        input.force,
-        signal,
+      if (login && !cursor && !input.force && !client.getQueryData([key])) {
+        const preview = snapshots.get(persistKey)
+        if (
+          isValidPersistedRepoListSnapshot(preview, targetHost, reposRoot) &&
+          preview.viewerLogin?.trim().toLowerCase() === login
+        )
+          return formatRepoListResponse(preview, true)
+      }
+      const cached = await readGitHub(
+        client,
+        key,
         async (loadSignal) => {
           try {
             const ghArgs = ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`]
@@ -6311,58 +6133,37 @@ export function createGhCliGitHubAdapter(
               endCursor: viewer?.repositories?.pageInfo?.endCursor?.trim() || null
             }
 
+            checkViewer(targetHost, viewerLogin, loadSignal)
+            if (!cursor && viewerLogin)
+              snapshots.set(JSON.stringify([viewerLogin.toLowerCase(), reposRoot, limit]), entry)
             return entry
           } catch (err) {
-            mapAdapterError(err, 'Failed to load GitHub repositories')
+            loadSignal.throwIfAborted()
+            try {
+              mapAdapterError(err, 'Failed to load GitHub repositories')
+            } catch (error) {
+              if (
+                error instanceof PluginError &&
+                (error.code === 'GH_UNAUTHENTICATED' || error.code === 'GH_NOT_INSTALLED')
+              )
+                observeLogin(targetHost, null, loadSignal)
+              throw error
+            }
           }
         },
-        {
-          persistKey: !cursor ? persistKey : undefined,
-          persistTtlMs: !cursor ? REPO_LIST_PERSIST_TTL_MS : undefined,
-          shouldUsePersisted: (raw) => !cursor && isValidPersistedRepoListSnapshot(raw, targetHost, reposRoot),
-          shouldPersist: () => !cursor,
-          onCommit: (entry, flight) => {
-            if (entry.viewerLogin && !flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)) {
-              return
-            }
-            persistedOriginRepoListKeys.delete(cacheKey)
-          },
-          onError: (err, flight) => {
-            const code = err instanceof PluginError ? err.code : undefined
-            if (code === 'GH_UNAUTHENTICATED') {
-              if (!flight.syncAuthIdentity(targetHost, null, false)) return
-              repoListCache.delete(cacheKey, flight.seq, { persist: true, persistKey })
-            } else if (code === 'GH_NOT_INSTALLED') {
-              const latestIdentity = lastAuthIdentityByHost.get(targetHost)
-              if (latestIdentity && latestIdentity.seq > flight.seq) return
-              repoListCache.delete(cacheKey, flight.seq, { persist: true, persistKey })
-            }
-          }
-        }
+        { signal, refresh: input.force, staleTime: REPO_LIST_MEMORY_TTL_MS }
       )
-
-      if (source === 'persist') {
-        persistedOriginRepoListKeys.add(cacheKey)
-        if (!lastAuthIdentityByHost.has(targetHost) && cached.viewerLogin) {
-          hydrateAuthIdentity(targetHost, cached.viewerLogin)
-        }
-      }
-
-      return formatRepoListResponse(cached, source === 'persist' || persistedOriginRepoListKeys.has(cacheKey))
+      return formatRepoListResponse(cached, false)
     },
 
-    async listAccountIssues(input, signal): Promise<AccountIssueList> {
+    async listAccountIssues(input, signal, reader): Promise<AccountIssueList> {
       const settings = await getSettings()
       const host = settings.githubHost
       const limit = Math.min(Math.max(input.limit ?? 30, 1), 50)
       const q = buildIssueSearchString(input)
-      const cacheKey = JSON.stringify([host, limit, q])
-
-      return issueListCache.read(
-        cacheKey,
-        30_000,
-        input.force,
-        signal,
+      return readGitHub<AccountIssueList>(
+        client,
+        { ...resource('issues', host), repository: input.repo?.trim().toLowerCase() || undefined, params: [limit, q] },
         async (loadSignal) => {
           try {
             const res = await runGhWithRetry(
@@ -6425,8 +6226,10 @@ export function createGhCliGitHubAdapter(
               })
             }
 
+            const viewerLogin = viewer?.login ?? null
+            checkViewer(host, viewerLogin, loadSignal)
             return {
-              viewerLogin: viewer?.login ?? null,
+              viewerLogin,
               viewerAvatarUrl: viewer?.avatarUrl ?? null,
               repositories,
               totalCount: payload.data?.issues?.issueCount ?? items.length,
@@ -6436,104 +6239,101 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, 'Failed to load GitHub issues')
           }
         },
-        {
-          onCommit: (list, flight) => {
-            if (list.viewerLogin) {
-              flight.syncAuthIdentity(host, list.viewerLogin, true)
-            }
-          }
-        }
+        { signal, reader, refresh: input.force }
       )
     },
 
-    async getRepoIssueDetail(owner, repo, number, signal, force): Promise<AccountIssueDetail | null> {
+    async getRepoIssueDetail(owner, repo, number, signal, force, reader): Promise<AccountIssueDetail | null> {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = settings.githubHost
-      const cacheKey = itemKey({ host, owner, repo, number })
-
-      return issueDetailCache.read(cacheKey, 30_000, force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            [
-              'api',
-              'graphql',
-              '-f',
-              `query=${REPO_ISSUE_DETAIL_QUERY}`,
-              '-f',
-              `owner=${owner}`,
-              '-f',
-              `name=${repo}`,
-              '-F',
-              `number=${number}`
-            ],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              repository?: {
-                nameWithOwner?: string
-                issue?: {
-                  number?: number
-                  title?: string
-                  body?: string
-                  url?: string
-                  state?: string
-                  stateReason?: string | null
-                  createdAt?: string
-                  updatedAt?: string
-                  author?: { login?: string; avatarUrl?: string | null } | null
-                  assignees?: { nodes?: unknown[] }
-                  labels?: { nodes?: unknown[] }
-                  comments?: { nodes?: unknown[] }
+      return readGitHub<AccountIssueDetail | null>(
+        client,
+        resource('issue', host, owner, repo, number),
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
+              [
+                'api',
+                'graphql',
+                '-f',
+                `query=${REPO_ISSUE_DETAIL_QUERY}`,
+                '-f',
+                `owner=${owner}`,
+                '-f',
+                `name=${repo}`,
+                '-F',
+                `number=${number}`
+              ],
+              { host, signal: loadSignal, timeoutMs: 30_000 }
+            )
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                repository?: {
+                  nameWithOwner?: string
+                  issue?: {
+                    number?: number
+                    title?: string
+                    body?: string
+                    url?: string
+                    state?: string
+                    stateReason?: string | null
+                    createdAt?: string
+                    updatedAt?: string
+                    author?: { login?: string; avatarUrl?: string | null } | null
+                    assignees?: { nodes?: unknown[] }
+                    labels?: { nodes?: unknown[] }
+                    comments?: { nodes?: unknown[] }
+                  } | null
                 } | null
-              } | null
+              }
             }
-          }
-          const issue = payload.data?.repository?.issue
-          if (!issue?.number) return null
+            const issue = payload.data?.repository?.issue
+            if (!issue?.number) return null
 
-          const comments: IssueComment[] = (issue.comments?.nodes ?? []).map((entry, idx) => {
-            const c = (entry ?? {}) as {
-              id?: string
-              body?: string
-              createdAt?: string
-              url?: string
-              author?: { login?: string; avatarUrl?: string | null } | null
-            }
+            const comments: IssueComment[] = (issue.comments?.nodes ?? []).map((entry, idx) => {
+              const c = (entry ?? {}) as {
+                id?: string
+                body?: string
+                createdAt?: string
+                url?: string
+                author?: { login?: string; avatarUrl?: string | null } | null
+              }
+              return {
+                id: c.id ?? `issue-comment-${idx}`,
+                author: c.author?.login ?? 'ghost',
+                authorAvatarUrl: c.author?.avatarUrl ?? null,
+                body: c.body ?? '',
+                createdAt: c.createdAt ?? '',
+                url: c.url
+              }
+            })
+
             return {
-              id: c.id ?? `issue-comment-${idx}`,
-              author: c.author?.login ?? 'ghost',
-              authorAvatarUrl: c.author?.avatarUrl ?? null,
-              body: c.body ?? '',
-              createdAt: c.createdAt ?? '',
-              url: c.url
+              owner,
+              repo,
+              nameWithOwner: payload.data?.repository?.nameWithOwner ?? `${owner}/${repo}`,
+              number: issue.number,
+              title: issue.title ?? '',
+              body: issue.body ?? '',
+              url: issue.url ?? '',
+              state: issue.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+              stateReason: issue.stateReason ?? null,
+              createdAt: issue.createdAt ?? '',
+              updatedAt: issue.updatedAt ?? '',
+              author: issue.author?.login ?? 'ghost',
+              authorAvatarUrl: issue.author?.avatarUrl ?? null,
+              assignees: mapIssueAssignees(issue.assignees?.nodes),
+              labels: mapRawLabels(issue.labels?.nodes),
+              comments
             }
-          })
-
-          return {
-            owner,
-            repo,
-            nameWithOwner: payload.data?.repository?.nameWithOwner ?? `${owner}/${repo}`,
-            number: issue.number,
-            title: issue.title ?? '',
-            body: issue.body ?? '',
-            url: issue.url ?? '',
-            state: issue.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
-            stateReason: issue.stateReason ?? null,
-            createdAt: issue.createdAt ?? '',
-            updatedAt: issue.updatedAt ?? '',
-            author: issue.author?.login ?? 'ghost',
-            authorAvatarUrl: issue.author?.avatarUrl ?? null,
-            assignees: mapIssueAssignees(issue.assignees?.nodes),
-            labels: mapRawLabels(issue.labels?.nodes),
-            comments
+          } catch (err) {
+            if (isNoPrFoundError(err)) return null
+            mapAdapterError(err, `Failed to load issue #${number} in ${owner}/${repo}`)
           }
-        } catch (err) {
-          if (isNoPrFoundError(err)) return null
-          mapAdapterError(err, `Failed to load issue #${number} in ${owner}/${repo}`)
-        }
-      })
+        },
+        { signal, reader, refresh: force }
+      )
     },
 
     async addRepoIssueComment(owner, repo, number, body, signal) {

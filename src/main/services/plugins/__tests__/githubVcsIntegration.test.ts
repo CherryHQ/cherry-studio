@@ -5,12 +5,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { pluginServerFixture } from '@test-helpers/pluginServer'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import {
   type CallContext,
-  createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
   type ServerPluginModule,
@@ -220,16 +220,12 @@ describe('Official GitHub + official Git real-Git integration', () => {
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
     const makeCtx = (pluginId: string): ServerPluginContext => {
-      const memoryCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
-      const persistCache = { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} }
       return {
         pluginId,
         api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
         version: '0.0.1',
         logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
-        memoryCache,
-        persistCache,
-        cache: createPluginCache({ memoryCache, persistCache }),
+        ...pluginServerFixture(),
         storage: {
           kv: {
             get: async () => undefined,
@@ -303,7 +299,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
     }
   }
 
-  it('matches packaged review notifications by repository, route and Git session across cloned worktrees', async () => {
+  it('keeps Git and session-link events scoped without waking a second time for remote writes', async () => {
     const { surfaces } = await setupPlugins(process.env)
     const scope = { sessionId: 's', workspacePath: '/repo', environmentId: null, workspaceId: 'work', locale: 'en-us' }
     const target = { host: 'github.com', owner: 'Trial', repo: 'Widgets', number: 42 }
@@ -337,16 +333,8 @@ describe('Official GitHub + official Git real-Git integration', () => {
         vi.fn()
       )
     updated('github.pr.updated')
-    expect(review).toHaveBeenCalledOnce()
-    expect(inbox).toHaveBeenCalledOnce()
-    expect(other).not.toHaveBeenCalled()
-    expect(enterprise).not.toHaveBeenCalled()
-    expect(issues).not.toHaveBeenCalled()
     updated('github.issue.updated')
-    expect(issues).toHaveBeenCalledOnce()
-    expect(review).toHaveBeenCalledOnce()
-    expect(inbox).toHaveBeenCalledOnce()
-    create.mockClear()
+    for (const notify of [review, other, enterprise, inbox, issues, create]) expect(notify).not.toHaveBeenCalled()
     const branch = { sessionId: 's', workspacePath: '/repo' }
     surfaces.onEvent(
       {
@@ -360,12 +348,10 @@ describe('Official GitHub + official Git real-Git integration', () => {
       vi.fn()
     )
     expect(create).toHaveBeenCalledOnce()
-    expect(review).toHaveBeenCalledOnce()
-    expect(inbox).toHaveBeenCalledOnce()
+    expect(inbox).not.toHaveBeenCalled()
     updated('github.pr.sessions.changed')
-    expect(inbox).toHaveBeenCalledTimes(2)
-    expect(review).toHaveBeenCalledOnce()
-    expect(issues).toHaveBeenCalledOnce()
+    expect(inbox).toHaveBeenCalledOnce()
+    for (const notify of [review, other, enterprise, issues]) expect(notify).not.toHaveBeenCalled()
     expect(create).toHaveBeenCalledOnce()
     surfaces.dispose()
   })
@@ -617,6 +603,11 @@ describe('Official GitHub + official Git real-Git integration', () => {
       expect(sh(expectedClonePath, cloneEnv, 'rev-parse', '--is-inside-work-tree')).toBe('true')
 
       mockGhState.handler = (args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.80.0' }
+        if (args[0] === 'auth' && args[1] === 'status')
+          return {
+            stdout: 'github.com\n  ✓ Logged in to github.com account octocat (keyring)\n  - Active account: true'
+          }
         if (args[0] === 'api' && args.includes('graphql')) {
           return {
             stdout: JSON.stringify({
