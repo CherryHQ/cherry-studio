@@ -43,7 +43,7 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
   const draft: Draft = { ...readSaved(provider), ...edits }
 
   const save = useCallback(async () => {
-    if (!provider || Object.keys(edits).length === 0) return
+    if (!provider) return
     const next = { ...readSaved(provider), ...edits }
     await updateProvider({
       endpointConfigs: {
@@ -68,6 +68,7 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
   }, [edits, provider, updateProvider])
 
   const handleBlur = async () => {
+    if (Object.keys(edits).length === 0) return
     try {
       await save()
     } catch (error) {
@@ -115,6 +116,7 @@ const OpenAiOidcSettings: FC<Props> = ({ providerId }) => {
         i18nNs="oidc"
         showAccountId
         signInDisabled={!draft.apiHost.trim() || !draft.issuer.trim() || !draft.clientId.trim()}
+        // Always saved, so sign-in uses the connection shown here even if another window changed it.
         onBeforeSignIn={save}
         onSigningInChange={setSigningIn}
       />

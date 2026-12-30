@@ -95,6 +95,26 @@ describe('OpenAiOidcSettings', () => {
     })
   })
 
+  // Another window can change the saved connection while this one still shows the previous one.
+  it('signs in to the connection it shows even when nothing was typed since the last save', async () => {
+    mockProvider(false)
+    const shown = { 'openai-chat-completions': { baseUrl: 'https://shown.example.com' } }
+    const oidc = { issuer: 'https://auth.example.com', clientId: 'cherry-studio', scope: '' }
+    provider = { ...provider, endpointConfigs: shown, settings: { oidc } }
+    const user = userEvent.setup()
+    render(<OpenAiOidcSettings providerId="openai-oidc" />)
+
+    await user.click(await screen.findByRole('button', { name: 'settings.provider.oidc.sign_in_button' }))
+
+    await waitFor(() => expect(calls).toContain('oauth.sign_in'))
+    expect(calls.indexOf('patch')).toBeGreaterThan(-1)
+    expect(calls.indexOf('patch')).toBeLessThan(calls.indexOf('oauth.sign_in'))
+    expect(patchMock).toHaveBeenLastCalledWith({
+      params: { providerId: 'openai-oidc' },
+      body: { endpointConfigs: shown, providerSettings: { oidc } }
+    })
+  })
+
   it('does not start sign-in when the connection cannot be saved', async () => {
     mockProvider(false)
     patchMock.mockRejectedValue(new Error('disk full'))
