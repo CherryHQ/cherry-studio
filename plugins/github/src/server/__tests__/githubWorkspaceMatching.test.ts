@@ -108,6 +108,11 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       '/ws/enterprise'
     ])
     expect(publicMatches).toEqual([{ path: '/ws/public', remoteName: 'origin' }])
+
+    // An Agent drawer may still be showing an enterprise PR when the default changes.
+    await expect(
+      adapter.matchLocalWorkspaces('org', 'app', ['/ws/public', '/ws/enterprise'], undefined, 'ghe.corp.internal')
+    ).resolves.toEqual(enterpriseMatches)
   })
 
   it('isolates enterprise clones under host-scoped paths and never reuses a different host clone', async () => {

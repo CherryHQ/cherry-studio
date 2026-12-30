@@ -46,6 +46,22 @@ for id in cherry.git cherry.github; do
 done
 ```
 
+### 试跑打包后的 GitHub 插件
+
+在 macOS arm64 上从仓库根目录运行以下命令。如果 Electron 缺失或无法打开内存 SQLite 数据库，脚本会运行 `pnpm rebuild:electron`，再检查一次。
+
+```sh
+pnpm install
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh --verify
+```
+
+[试跑构建](../../../../scripts/official-plugins/trial.config.ts)检查宿主产物中是否误打包 Git 或 GitHub 的实现。[回放脚本](../../../../scripts/official-plugins/trialCheck.mjs)先安装 GitHub，在未安装 Git 时验证远程读取，再安装 Git。两个包都要经过取消下载预览、确认安装、从停用状态单独启用的流程。脚本使用本地仓库、模拟的 `gh` 与本地模型服务。崩溃恢复和重启后，已批准的命令总共只写入一条测试记录。
+
+试跑和正式发布共用 `build` 和[清单](../../../../plugins/github/plugin.json)。回放用键盘和鼠标切换筛选，检查焦点是否保留、读取和选择次数是否不变。运行 `bash scripts/official-plugins/trial.sh --static` 可对同一个包暂不签发 Worker 审批。
+
+脚本检查超长 Git 日志、并行取消和登录变更，等待一次后台刷新，再验证设置、启动台、徽标、摘要、代码引用、智能体回合、创建 PR、离线重启和停用。重启后检查分支切换和差异，确认清除数据和卸载后工作树仍保留。截图位于输出的试跑目录下的 `captures/`。省略 `--verify` 可用输出的 `start` 命令手动启动。关闭后可删除 `.context/official-plugins/` 下对应的试跑目录。
+
 ## 发布顺序
 
 发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录安装两个已评审的版本。每个插件分别执行第 2、3 步。用户可单独安装任意一个包。
@@ -74,6 +90,6 @@ done
 
 启动时若无法刷新目录，即使上次签名的目录已过期，宿主也可以恢复原先已启用的版本。宿主会重新验证本地安装包、已知的撤销记录和最低安全版本。安装、重新启用和更新都需要有效的目录。如果宿主用过期目录离线恢复了原版本，已批准的更新会留到后续重启时再尝试。
 
-完成[打包试跑准备](README.md#run-the-packaged-github-trial)后，运行 `bash scripts/official-plugins/trial.sh --updates`，在同一桌面版本中回放本地签名的测试包。两个窗口会跳过不兼容的版本，等审查页关闭或克隆任务结束后一起切换页面和 Worker。最后一次更新需重启，摘要保持静态，直到匹配的审批到达。整个过程中，Git 始终使用原版本。
+完成[打包试跑准备](publishing.md#run-the-packaged-github-trial)后，运行 `bash scripts/official-plugins/trial.sh --updates`，在同一桌面版本中回放本地签名的测试包。两个窗口会跳过不兼容的版本，等审查页关闭或克隆任务结束后一起切换页面和 Worker。最后一次更新需重启，摘要保持静态，直到匹配的审批到达。整个过程中，Git 始终使用原版本。
 
 同一次试跑还为一个 Agent 挂载 GitHub 的 `review` 服务器，在未打开插件页的情况下读取 PR 42。试跑让一次读取保持进行中，检查更新是否等待。切换后，原有挂载发现的工具从 `get_pull_request` 变为 `read_pull_request`。重启后，恢复原名的 `get_pull_request` 仍处于停用状态，测试记录中没有重放请求。工具改名仅用于签名测试包。

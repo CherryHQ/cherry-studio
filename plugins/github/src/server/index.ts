@@ -1,4 +1,5 @@
 import {
+  type AnyRouter,
   type CallContext,
   defineServerPlugin,
   implement,
@@ -20,7 +21,7 @@ export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const definition = {
   ...pluginIdentity,
-  setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter) => void) {
+  setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter, router: AnyRouter) => void) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({
       findExecutable: ctx.system.findExecutable,
@@ -39,7 +40,7 @@ export const definition = {
       reposDir: ctx.paths.userAssets
     })
 
-    const os = implement(githubRpcContract).$context<CallContext>()
+    const os = implement(githubRpcContract).$context<Pick<CallContext, 'signal'>>()
     const router = os.router({
       auth: {
         status: os.auth.status.handler(({ input, context }) => adapter.getAuthStatus(context.signal, input.force))
@@ -520,7 +521,7 @@ export const definition = {
       }
     })
 
-    publish?.(adapter)
+    publish?.(adapter, router)
     ctx.registerRpcRouter(router)
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }

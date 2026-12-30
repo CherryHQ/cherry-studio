@@ -22,6 +22,18 @@ The desktop advertises the host SDK version. The private workspace package has i
 Official Git and GitHub packages target SDK `^1.0.0` on desktop builds with the official installer. Each declares
 `native.server`. Use GenUI for slots and packaged HTML for isolated detail pages.
 
+## Build an isolated page
+
+Declare `page` in [the Vite config](../../plugins/github/vite.config.ts). The CLI bundles the page and its styles into one HTML file. A [React entry](../../plugins/github/src/ui/main.tsx) mounts the app with `mountPage` from `@cherrystudio/plugin-sdk/page/react`. Use `definePage(setup)` for model loading, refresh, theme and cancellation. Pages without React can call `readPage` from `@cherrystudio/plugin-sdk/page`.
+
+1. Share a [model and RPC contract](../../plugins/github/src/server/pageContract.ts) between `SurfaceProvider<Model>` and the page. Import the contract as a type in the WebView.
+2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
+3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before preparing the preview. Run only the validated command after confirmation. The client’s choice of transport grants no authority.
+
+Use `ctx.cache` on the Server to share data across slots and WebViews. After invalidating a changed resource, emit a typed event with a source. A [page](../../plugins/github/src/ui/GitHubPrInboxPage.tsx) calls `usePageInvalidation` from `definePage` (or `page.onInvalidate` without React) and rereads its current query. Pass `false` to the model's refresh callback on notification so concurrent views can share the read. Reserve a forced refresh for a user request. Keep drafts, filters and selection in the view.
+
+The desktop owns window actions and the Agent composer. The WebView owns its own React tree. Use public `@cherrystudio/ui` styles and `@cherrystudio/ui/diff` for review annotations.
+
 ## Register an official MCP server
 
 Use one stable key per server during `setup(ctx)`. The [GitHub entry](../../plugins/github/src/server/official.ts) shares its adapter with the review page, but the tool works without a window.

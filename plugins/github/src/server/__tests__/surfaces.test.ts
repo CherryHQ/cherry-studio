@@ -1,11 +1,15 @@
 import { expect, it, vi } from 'vitest'
 
-import type { SurfaceScope } from '@cherrystudio/plugin-sdk/server'
+import { implement, type ServerPluginContext, type SurfaceScope } from '@cherrystudio/plugin-sdk/server'
 
 import en from '../../locales/en-us.json'
 import zh from '../../locales/zh-cn.json'
+import { makePrDetail } from '../../ui/__tests__/reviewModel'
 import type { GitHubAdapter } from '../githubAdapter'
+import { pageAgent } from '../pageAgent'
+import { githubPages } from '../pages'
 import { reviewFiles } from '../reviewDraft'
+import { githubRpcContract } from '../rpcContract'
 import { createReviewSurfaces, type ReviewTarget } from '../surfaces'
 
 const repo = { host: 'github.com', owner: 'CherryHQ', repo: 'studio' }
@@ -184,14 +188,17 @@ it('reads only the selected pull request and rejects a different repository, hea
   const { surfaces, getRepoPullRequestDetail, getRepoPullRequestDiff, file, detail } = fixture()
   const page = () => surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected }, signal)
   expect(await page()).toMatchObject({ number: 42, headRefOid: detail.headRefOid, files: [] })
-  expect(getRepoPullRequestDetail).toHaveBeenCalledWith('CherryHQ', 'studio', 42, signal, true, 'github.com')
+  expect(getRepoPullRequestDetail).toHaveBeenCalledWith('CherryHQ', 'studio', 42, signal, false, 'github.com')
   expect(getRepoPullRequestDiff).toHaveBeenCalledWith('CherryHQ', 'studio', 42, undefined, signal, false, {
     baseRefOid: detail.baseRefOid,
     headRefOid: detail.headRefOid,
     pinnedHost: 'github.com'
   })
   file.commitOid = 'b'.repeat(40)
-  await expect(page()).rejects.toThrow()
+  await expect(
+    surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected, force: true }, signal)
+  ).rejects.toThrow()
+  expect(getRepoPullRequestDetail).toHaveBeenLastCalledWith('CherryHQ', 'studio', 42, signal, true, 'github.com')
   detail.repo = 'other'
   await expect(page()).rejects.toThrow()
   expect(getRepoPullRequestDiff).toHaveBeenCalledTimes(2)
@@ -233,6 +240,18 @@ it('merges only the current account’s session bindings and keeps action refere
   expect(remote.actions[1]).toEqual(branch.actions[0])
 })
 
+it('shows a failed saved review without inventing a count for checks outside the visible page', async () => {
+  const { bound, surfaces, detail } = fixture()
+  bound.mockResolvedValue([{ ...repo, number: 42 }])
+  Object.assign(detail, {
+    checks: [{ normalizedState: 'SUCCESS' }],
+    checksSummary: { total: 1001, passed: 1, failed: 0, pending: 0, truncated: true, state: 'FAILURE' }
+  })
+  const reading = await surfaces.read({ ...scope, workspacePath: null }, signal)
+  expect(reading.badge).toMatchObject({ tone: 'error', label: '#42 · Failed' })
+  expect(reading.viewProps?.summary).toMatchObject({ items: [{ failed: true }] })
+})
+
 it('keeps a failed rollup visible when every fetched check on a saved PR passed', async () => {
   const { bound, surfaces, detail } = fixture()
   bound.mockResolvedValue([{ ...repo, number: 42 }])
@@ -250,7 +269,7 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
     en['pr.checks.state.failure']
   )
   const page = await surfaces.readPage!({ route: 'detail', scope, target: selected, locale: 'en-us' }, signal)
-  expect(page).toMatchObject({ checksSummary: { state: 'FAILURE', total: 1001, truncated: true } })
+  expect(page).toMatchObject({ pullRequest: { checksSummary: { state: 'FAILURE', total: 1001, truncated: true } } })
 })
 it('keeps the current review actionable when a saved PR disappears, but rejects a complete outage', async () => {
   const { surfaces, bound, getRepoPullRequestDetail } = fixture()
@@ -421,9 +440,7 @@ it('only prepares PR creation for the branch and repository previously issued', 
     signal
   )
   await expect(surfaces.preparePageAction!(request, model, { ...intent, branch: 'main' }, signal)).rejects.toThrow()
-  await expect(
-    surfaces.preparePageAction!(request, { ...(model as object), ready: false }, intent, signal)
-  ).rejects.toThrow()
+  await expect(surfaces.preparePageAction!(request, { ...model, ready: false }, intent, signal)).rejects.toThrow()
 })
 
 it('lists only current account repositories and pins preflight and clone to the chosen repository', async () => {
@@ -486,4 +503,120 @@ it('distinguishes installation, login and temporary failures without exposing CL
   expect(JSON.stringify(login.content)).toContain('gh auth login')
   Object.assign(auth, { error: 'CLI timed out: private diagnostics' })
   await expect(status()).rejects.toThrow('GitHub CLI unavailable')
+})
+
+it('uses the manifest Worker ID as the summary contribution ID', async () => {
+  vi.resetModules()
+  vi.doMock('../../../plugin.json', () => ({
+    default: { extensions: { 'com.cherryai.studio': { workers: { summary: { id: 'review-fixture' } } } } }
+  }))
+  try {
+    const { githubSlots } = await import('../../slots')
+    expect(githubSlots.summary.id).toBe('review-fixture')
+  } finally {
+    vi.doUnmock('../../../plugin.json')
+    vi.resetModules()
+  }
+})
+
+it('validates the exact page contract before requesting approval and runs the reviewed input only once approved', async () => {
+  const { adapter, surfaces } = fixture()
+  const comment = vi.fn(async (_input: unknown) => ({ ok: true }))
+  const server = implement(githubRpcContract)
+  const router = { inbox: { comment: server.inbox.comment.handler(({ input }) => comment(input)) } }
+  const ctx = {
+    storage: { list: async () => [] },
+    persistCache: { get: () => undefined }
+  } as unknown as ServerPluginContext
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
+  const model = await pages.readPage(request, signal)
+  const propose = (method: string, input: unknown) => pages.preparePageAction(request, model, { method, input }, signal)
+  const target = { ...repo, number: 42 }
+  const input = { ...target, body: '  ok  ' }
+  await expect(propose('inbox.comment', { ...target, body: 12 })).rejects.toThrow()
+  await expect(propose('inbox.comment', { ...target, body: '   ' })).rejects.toThrow()
+  await expect(propose('inbox.comment', { ...input, number: 43 })).rejects.toThrow()
+  await expect(propose('inbox.comment', { ...input, host: 'other.example' })).rejects.toThrow()
+  await expect(propose('issues.comment', input)).rejects.toThrow()
+  await expect(propose('inbox.cloneRepo', target)).rejects.toThrow()
+  await expect(propose('__proto__.comment', input)).rejects.toThrow()
+  await expect(pages.queryPage(request, model, { method: 'inbox.comment', input }, signal)).rejects.toThrow()
+  const action = await propose('inbox.comment', input)
+  expect(action.kind).toBe('command')
+  if (action.kind !== 'command') throw new Error('No confirmation')
+  expect(action.preview).toContain('body · ok')
+  expect(comment).not.toHaveBeenCalled()
+  input.body = 'changed'
+  await action.run(signal)
+  expect(comment).toHaveBeenCalledExactlyOnceWith({ ...target, body: 'ok' })
+})
+
+it('keeps PR links after clearing the cache without sharing them across accounts or repositories', async () => {
+  const { adapter } = fixture()
+  const storage = new Map<string, unknown>()
+  const cache = new Map()
+  const emit = vi.fn()
+  const ctx = {
+    events: { emit },
+    persistCache: cache,
+    storage: {
+      kv: {
+        get: async (key: string) => (storage.has(key) ? { value: storage.get(key) } : undefined),
+        list: async (prefix: string) =>
+          [...storage]
+            .filter(([key]) => key.startsWith(prefix))
+            .map(([key, value]) => ({ key, record: { value, updatedAt: 1 } }))
+      },
+      entity: { set: vi.fn() },
+      async batch(ops: Array<{ op: string; key: string; value: unknown }>) {
+        for (const op of ops) if (op.op === 'setKv') storage.set(op.key, op.value)
+      }
+    },
+    api: {
+      agent: {
+        list: async () => [{ id: 'a', name: 'Alice' }],
+        sessions: { create: async () => ({ id: 's' }), get: async (id: string) => ({ id }) }
+      },
+      workspace: { list: async () => [{ id: 'w', path: '/repo' }] }
+    }
+  } as unknown as ServerPluginContext
+  const account = selected.account
+  const pr = makePrDetail(42, repo)
+  const target = { owner: repo.owner, repo: repo.repo, number: 42 }
+  const create = await pageAgent(ctx, adapter).prepare(
+    account,
+    repo.host,
+    pr,
+    { method: 'agent.create', input: { ...target, agentId: 'a', workspaceId: 'w', worktree: false } },
+    en,
+    undefined,
+    signal
+  )
+  if (create.kind !== 'command') throw new Error('Expected a command')
+  await create.run(signal)
+  cache.clear()
+  const after = pageAgent(ctx, adapter)
+  expect(await after.sessions(account, pr)).toEqual(['s'])
+  const query = { method: 'agent.session', input: { ...target, id: 's' } } as const
+  await expect(after.query(account, pr, query)).resolves.toEqual({ id: 's' })
+  await expect(after.query('github.com::bob', pr, query)).rejects.toThrow()
+  await expect(after.query(account, { ...pr, repo: 'other' }, query)).rejects.toThrow()
+  expect(emit).toHaveBeenCalledOnce()
+})
+
+it.each(['inbox', 'issues'])('allows only the CLI setup link while signed out on %s', async (route) => {
+  const { adapter, surfaces, auth } = fixture()
+  Object.assign(auth, { installed: false, authenticated: false, username: null })
+  const pages = githubPages(surfaces, {}, adapter, { storage: {} } as ServerPluginContext)
+  const request = { route, locale: 'en-us', target: {} }
+  const model = await pages.readPage(request, signal)
+  const open = (url: string) =>
+    pages.preparePageAction(request, model, { method: 'window.openUrl', input: { url } }, signal)
+  await expect(open('https://cli.github.com.evil.invalid/')).rejects.toThrow()
+  await expect(open('https://cli.github.com/other')).rejects.toThrow()
+  const action = await open('https://cli.github.com/')
+  expect(action.preview).toBe('https://cli.github.com/')
+  if (action.kind !== 'command') throw new Error('Expected confirmation')
+  await expect(action.run(signal)).resolves.toMatchObject({ window: { kind: 'link', url: action.preview } })
 })

@@ -105,7 +105,6 @@
     "packages/plugin-sdk/src/shared/**/*",
     "packages/plugin-sdk/src/api/**/*",
     "packages/plugin-sdk/src/host/**/*",
-    "packages/plugin-sdk/src/ui/**/*",
-    "plugins/*/src/ui/**/*"
+    "packages/plugin-sdk/src/ui/**/*"
   ]
 }

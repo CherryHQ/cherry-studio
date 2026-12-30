@@ -1,13 +1,13 @@
 import { ChevronRight, ExternalLink, GitCommitHorizontal, Info, RefreshCw } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
 import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
-import type { GitHubRpcContract, PrArtifact, PrArtifactsResult, PullRequestDetail } from '../server/rpcContract'
-import { getGitHubPrResetGeneration, prArtifactsCache, prRevisionCacheKey } from './githubDataCache'
+import type { PrArtifact, PrArtifactsResult, PullRequestDetail } from '../server/rpcContract'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
+import { useGitHubClient, usePageInvalidation, usePluginTranslation } from './pageApi'
+import { revisionKey } from './reviewView'
 
 // Untrusted reports can use inline styles and embedded images, but no scripts, network or local files.
 const staticPreviewPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`
@@ -120,12 +120,13 @@ export function GitHubPrArtifactsTab(props: ArtifactsTabProps) {
 
 function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const { t } = usePluginTranslation()
-  const client = usePluginRpcClient<GitHubRpcContract>()
+  const client = useGitHubClient()
   const [snapshot, setSnapshot] = useState<{ key: string; result: PrArtifactsResult }>()
   const [verifiedKey, setVerifiedKey] = useState<string>()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reload, setReload] = useState(0)
   const refreshRequested = useRef(false)
+  usePageInvalidation(() => setReload((value) => value + 1))
   const [selected, setSelected] = useState<number | null>()
   const { host, owner, repo, number } = detail
   const headRefOid = detail.headRefOid || undefined
@@ -143,37 +144,20 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       return
     }
     setStatus('loading')
-    const generation = getGitHubPrResetGeneration()
     const controller = new AbortController()
     const { signal } = controller
     const load = async () => {
       const credential = await client.pr.artifactCredential({ host }, { signal })
-      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
-      const key = prRevisionCacheKey(`${host}:\0${credential}`, owner, repo, number, headRefOid ?? '')
-      const viewKey = `${generation}:${key}`
-      if (refreshRequested.current && headRefOid) prArtifactsCache.markStale(key)
+      if (signal.aborted) return
+      const viewKey = revisionKey(credential, owner, repo, number, headRefOid ?? '')
+      const force = refreshRequested.current
       refreshRequested.current = false
-      const cached = headRefOid ? prArtifactsCache.get(key) : null
-      if (cached) {
-        setSnapshot((previous) =>
-          cached.isStale && previous?.key === viewKey ? previous : { key: viewKey, result: cached.value }
-        )
-      }
       setVerifiedKey(viewKey)
-      if (cached && !cached.isStale) {
-        setStatus('ready')
-        return
-      }
-
-      const fetchReports = () =>
-        client.pr.artifacts(
-          { host, owner, repo, number, headRefOid, credential },
-          { signal: headRefOid ? undefined : signal }
-        )
-      const response = await (headRefOid
-        ? prArtifactsCache.fetch(key, fetchReports, { shouldCache: (value) => !value.failedQuery })
-        : fetchReports())
-      if (signal.aborted || generation !== getGitHubPrResetGeneration()) return
+      const response = await client.pr.artifacts(
+        { host, owner, repo, number, headRefOid, credential, ...(force && { force }) },
+        { signal }
+      )
+      if (signal.aborted) return
       setSnapshot((previous) => ({
         key: viewKey,
         result:
