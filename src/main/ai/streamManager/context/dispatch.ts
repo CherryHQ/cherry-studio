@@ -13,6 +13,7 @@ import type { ServiceTierSelection } from '@shared/data/types/model'
 import type { WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
+import type { CoordinatorAdmission } from '../../agentSession/CoordinatorService'
 import { isAgentSessionWorkspaceError } from '../../runtime/agentSessionWorkspace'
 import type { AiStreamManager } from '../AiStreamManager'
 import type { StreamListener } from '../types'
@@ -88,7 +89,8 @@ const providers: readonly ChatContextProvider[] = [
 export async function dispatchStreamRequest(
   manager: AiStreamManager,
   subscriber: StreamListener,
-  req: MainDispatchRequest
+  req: MainDispatchRequest,
+  coordinatorInput?: CoordinatorAdmission
 ): Promise<AiStreamOpenResponse> {
   const provider = providers.find((p) => p.canHandle(req.topicId))
   if (!provider) {
@@ -115,7 +117,15 @@ export async function dispatchStreamRequest(
       topicId: req.topicId
     })
   }
-  const prepared = await provider.prepareDispatch(subscriber, req, { hasLiveStream }).catch((error: unknown) => {
+  const preparation = coordinatorInput
+    ? agentChatContextProvider.prepareAgentSessionDispatch(
+        subscriber,
+        req,
+        { coordinatorInput },
+        { hasLiveStream, requireIdle: coordinatorInput.recover }
+      )
+    : provider.prepareDispatch(subscriber, req, { hasLiveStream })
+  const prepared = await preparation.catch((error: unknown) => {
     if (isAgentSessionWorkspaceError(error)) {
       return {
         blocked: {
@@ -209,6 +219,7 @@ export async function dispatchStreamRequest(
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,
     lifecycle: prepared.lifecycle,
+    ...(coordinatorInput && { privateConversationTurn: true }),
     isPersistentConversation: provider.isPersistentConversation
   })
 

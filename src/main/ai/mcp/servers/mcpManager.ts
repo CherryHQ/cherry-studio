@@ -1,16 +1,20 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
+import type { PaExtensionSettings } from './extensionsServer'
+
 const logger = loggerService.withContext('McpServer:McpManager')
 
 const INSTALL_TOOL_DESCRIPTION =
-  'Install a user-requested MCP server from their config, reusing an existing matching definition when available and attaching it to this agent. Never invent one; stdio commands run with env secrets. Reused definitions share activation, trust, and server settings across agents.'
+  'Install a user-requested MCP server from their config, reusing an existing matching definition when available and attaching it to this agent. Personal Assistant installations apply to all its coordinators. Never invent one; stdio commands run with env secrets. Reused definitions share activation, trust, and server settings across agents.'
 
 const fields = CreateMcpServerSchema.shape
 
@@ -54,7 +58,7 @@ const InstallMcpServerInputSchema = z
  *
  * The agent supplies a connection config as JSON — the same shape the renderer's MCP forms build —
  * and this reuses an existing definition with the same effective connection config when one exists —
- * otherwise creates one — and then binds it to the CURRENT agent via `AgentService.updateAgent({ mcps })`. The update fires `onAgentUpdated`,
+ * otherwise creates one — and then attaches it to the configuration owner. The attachment fires `onAgentUpdated`,
  * which the session runtime subscribes to and reconciles live connections against, so the new server's
  * tools surface on the next re-list without a restart.
  *
@@ -69,17 +73,26 @@ const InstallMcpServerInputSchema = z
  * Settings → MCP, matching the posture of protocol-triggered installs. Installs are tagged
  * `installSource: 'ai_assisted'` so users can tell them apart from manual ones.
  *
- * create+updateAgent are not one transaction (the junction write only exists inside
- * `AgentService.updateAgent`'s own tx), so a bind failure deletes the created row as a
+ * Creating and attaching a server are separate transactions, so a bind failure deletes the created row as a
  * best-effort rollback instead of leaving an active, unbound orphan. Lookup, creation, and binding
  * run in the same synchronous execution segment without an await.
  */
-export function registerMcpManager(server: McpServer, agentId: string): void {
+export function registerMcpManager(server: McpServer, actorId: string, readSettings?: PaExtensionSettings): void {
   server.registerTool(
     'install_mcp_server',
     { title: 'Install MCP server', description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
       const type = config.type ?? 'stdio'
+      const source = readSettings?.('install_mcp_server')
+      const agentId = source ? (source.agentId ?? personalAssistantService.ensureGlobal().agentId) : actorId
+      const scope = source ? 'all Personal Assistant coordinators' : 'this agent'
+      const attach = (serverId: string) => {
+        if (source && readSettings?.('install_mcp_server')?.agentId !== agentId)
+          throw new Error('Personal Assistant binding changed')
+        if (!agentService.attachMcpServerForInstall(agentId, serverId))
+          throw new Error(`Failed to bind MCP server to agent: ${agentId}`)
+        if (source) notifyDataApiDataChange([{ endpoint: '/pa/settings' }])
+      }
 
       // Fail before creating anything when the agent is gone — otherwise the row would
       // need a rollback delete below.
@@ -91,8 +104,7 @@ export function registerMcpManager(server: McpServer, agentId: string): void {
         const alreadyBound = (agent.mcps ?? []).includes(existing.id)
         if (!alreadyBound) {
           try {
-            if (!agentService.updateAgent(agentId, { mcps: [...(agent.mcps ?? []), existing.id] }))
-              throw new Error('Agent update failed')
+            attach(existing.id)
           } catch (error) {
             logger.error('Failed to bind existing MCP server', { agentId, serverId: existing.id, error })
             return {
@@ -123,7 +135,7 @@ export function registerMcpManager(server: McpServer, agentId: string): void {
               content: [
                 {
                   type: 'text',
-                  text: `Existing MCP server ${existing.id} is registered for this agent, but enabling it failed. The existing definition and agent attachment were kept; no server was deleted. The requested activation was not confirmed. Review it in Settings → MCP.`
+                  text: `Existing MCP server ${existing.id} is registered for ${scope}, but enabling it failed. The existing definition and agent attachment were kept; no server was deleted. The requested activation was not confirmed. Review it in Settings → MCP.`
                 }
               ]
             }
@@ -138,8 +150,8 @@ export function registerMcpManager(server: McpServer, agentId: string): void {
         }
         const effectiveType = final.type ?? (final.baseUrl ? 'sse' : 'stdio')
         const attachment = alreadyBound
-          ? 'Existing MCP server reused; it was already registered for this agent. No new server or duplicate attachment was created.'
-          : 'Existing MCP server reused and registered for this agent; no new server was created.'
+          ? `Existing MCP server reused; it was already registered for ${scope}. No new server or duplicate attachment was created.`
+          : `Existing MCP server reused and registered for ${scope}; no new server was created.`
         const status = final.isActive
           ? 'It is active now. Tool availability follows the existing runtime refresh and tool policies.'
           : 'It is registered but NOT yet active — the user must enable it in Settings → MCP before its tools can run.'
@@ -177,13 +189,10 @@ export function registerMcpManager(server: McpServer, agentId: string): void {
         installedAt: now
       })
 
-      // Bind to the current agent. updateAgent replaces the full mcps set, so append the new id to the
-      // live list; it fires `onAgentUpdated({ mcps })` which reconciles live session connections.
-      // If the bind fails, roll back the created row so no active, unbound orphan server is left behind.
-      const nextMcps = [...(agent.mcps ?? []), created.id]
+      // Attachment reconciles live connections through onAgentUpdated. A failed bind rolls back
+      // the created row so no active, unbound orphan server is left behind.
       try {
-        const updated = agentService.updateAgent(agentId, { mcps: nextMcps })
-        if (!updated) throw new Error(`Failed to bind MCP server to agent: ${agentId}`)
+        attach(created.id)
       } catch (error) {
         try {
           mcpServerService.delete(created.id)
@@ -212,7 +221,7 @@ export function registerMcpManager(server: McpServer, agentId: string): void {
         content: [
           {
             type: 'text',
-            text: `MCP server ${activate ? 'installed and enabled' : 'registered'} for this agent:\n  Name: ${created.name}\n  Type: ${type}\n  Launch: ${type === 'stdio' ? (created.command ?? 'N/A') : (created.baseUrl ?? 'N/A')}\n  ID: ${created.id}\n\n${status} Review or disable it anytime in Settings → MCP.`
+            text: `MCP server ${activate ? 'installed and enabled' : 'registered'} for ${scope}:\n  Name: ${created.name}\n  Type: ${type}\n  Launch: ${type === 'stdio' ? (created.command ?? 'N/A') : (created.baseUrl ?? 'N/A')}\n  ID: ${created.id}\n\n${status} Review or disable it anytime in Settings → MCP.`
           }
         ]
       }

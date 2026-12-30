@@ -108,6 +108,9 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   getExecutionId(agent: AgentEntity): `runtime:${string}` | undefined {
     return agent.localRuntime?.enabled ? `runtime:${agent.id}` : undefined
   }
+  canReadDelegatedAttachments(_sessionId: string, agent: AgentEntity): boolean {
+    return Boolean(agent.localRuntime?.enabled)
+  }
   readonly type = 'local'
   readonly capabilities = ['agent-session'] as const
   validateSession(session: AgentSessionEntity) {

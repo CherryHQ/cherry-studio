@@ -1,4 +1,5 @@
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { workspaceAssistantReferences } from '@data/services/assistantWorkspacePlans'
 import { toDataApiError } from '@shared/data/api/errors'
 import { OrderBatchRequestSchema, OrderRequestSchema } from '@shared/data/api/schemas/_endpointHelpers'
 import { type AgentWorkspaceSchemas, UpdateAgentWorkspaceSchema } from '@shared/data/api/schemas/agentWorkspaces'
@@ -24,7 +25,9 @@ export const agentWorkspaceHandlers: HandlersFor<AgentWorkspaceSchemas> = {
 
   '/agent-workspaces/:workspaceId/references': {
     GET: async ({ params }) => {
-      return agentWorkspaceService.getReferences(params.workspaceId)
+      const references = agentWorkspaceService.getReferences(params.workspaceId)
+      const assistant = workspaceAssistantReferences(params.workspaceId)
+      return assistant.personalAssistant ? { ...references, ...assistant } : references
     }
   },
 

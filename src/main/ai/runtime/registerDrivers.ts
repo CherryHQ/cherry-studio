@@ -14,6 +14,7 @@ import { AgentSessionForkError, type RuntimeForkInput, type RuntimeForkResult } 
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import {
+  canReadClaudeDelegatedAttachments,
   ClaudeForkCheckpointSchema,
   claudeWorkspaceRelocation,
   createClaudeCodeRuntimeDriver,
@@ -62,6 +63,7 @@ function extractClaudeSessionToken(entry: Dirent): string | null {
 class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   readonly workspaceRelocation = claudeWorkspaceRelocation
   readonly type = 'claude-code'
+  readonly canReadDelegatedAttachments = canReadClaudeDelegatedAttachments
   commands() {
     return application.get('ClaudeCodeBinaryService').getStatus().phase === 'ready' ? claudeCommandCatalog : {}
   }
@@ -255,9 +257,16 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 }
 
+type ProductionSessionRuntimeDriver = AgentSessionRuntimeDriver &
+  Required<Pick<AgentSessionRuntimeDriver, 'canReadDelegatedAttachments'>>
+
+function registerProductionDriver(driver: ProductionSessionRuntimeDriver): void {
+  runtimeDriverRegistry.register(driver)
+}
+
 /** Register every built-in runtime at the AgentSessionRuntimeService lifecycle boundary. */
 export function registerRuntimeDrivers(): void {
-  runtimeDriverRegistry.register(new LocalRuntimeDriver())
-  runtimeDriverRegistry.register(new LazyClaudeCodeRuntimeDriver())
-  runtimeDriverRegistry.register(new PiDurableRuntimeDriver())
+  registerProductionDriver(new LocalRuntimeDriver())
+  registerProductionDriver(new LazyClaudeCodeRuntimeDriver())
+  registerProductionDriver(new PiDurableRuntimeDriver())
 }

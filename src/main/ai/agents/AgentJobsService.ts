@@ -27,9 +27,11 @@ import {
   AgentSessionWorkspaceSourceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { triggersEqual, type UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
+import { isPaPlanMetadata, type PlanCardData, type PlanInput } from '@shared/data/api/schemas/paSchedules'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 import { KeyedMutex } from '@shared/utils/async'
 
+import type { TrustedTurn } from '../agentSession/paAccess'
 import { agentArchiveWorkspaceJobHandler } from './agentArchiveWorkspaceJobHandler'
 import { agentTaskJobHandler, runManualFire } from './agentTaskJobHandler'
 import {
@@ -38,6 +40,10 @@ import {
   deleteRunSession
 } from './agentTaskRunRetentionJobHandler'
 import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
+import { listPaPlans } from './paScheduleManagement'
+import { savePaPlan } from './paSchedulePlans'
+import { reconcilePaHandoffs, syncRecoveredProjectPlans, updateProjectPlanTimersTx } from './paScheduleRecovery'
+import { readManagedScheduleTx, requireScheduledScopeTx } from './paScheduleRuns'
 
 const logger = loggerService.withContext('AgentJobsService')
 
@@ -132,8 +138,17 @@ export class AgentJobsService extends BaseService {
   }
 
   protected override onAllReady(): void {
+    this.watchManagedPlans()
     this.reconcileRunAudit()
     this.registerRunRetention()
+  }
+
+  private watchManagedPlans(): void {
+    const power = application.getExisting('PowerService')
+    if (power?.onSuspend)
+      this.registerDisposable(power.onSuspend(() => application.get('JobManager').setOwnedSchedulePowerSuspended(true)))
+    if (power?.onResume)
+      this.registerDisposable(power.onResume(() => application.get('JobManager').setOwnedSchedulePowerSuspended(false)))
   }
 
   /** Repair audit records whose writes were lost to a crash, and backfill runs from before the audit. */
@@ -141,6 +156,7 @@ export class AgentJobsService extends BaseService {
     try {
       const changed = application.get('DbService').withWriteTx((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
       if (changed > 0) logger.info('Reconciled task run audit records', { changed })
+      reconcilePaHandoffs()
     } catch (error) {
       logger.warn('Task run audit reconciliation failed', { error })
     }
@@ -178,6 +194,21 @@ export class AgentJobsService extends BaseService {
     this.isShuttingDown = true
     const settled = await this.inFlightWork.drain()
     if (!settled) logger.warn('Stopped with schedule work still in flight past the drain deadline')
+  }
+
+  readonly readManagedScheduleTx = readManagedScheduleTx
+  readonly requireScheduledScopeTx = requireScheduledScopeTx
+  readonly updateProjectPlanTimersTx = updateProjectPlanTimersTx
+  readonly syncRecoveredProjectPlans = syncRecoveredProjectPlans
+
+  listPaPlans(workspaceId?: string): PlanCardData[] {
+    return listPaPlans(workspaceId)
+  }
+
+  savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData {
+    if (this.isShuttingDown || application.get('JobManager').isQuiesced)
+      throw new Error('Agent jobs are temporarily paused')
+    return savePaPlan(origin, input)
   }
 
   createTask(agentId: string, form: AgentTaskForm): ScheduledTaskEntity {
@@ -439,7 +470,7 @@ export class AgentJobsService extends BaseService {
     if (!agentService.agentExists(params.agentId)) return false
     const bound = application.get('DbService').withWriteTx((tx) => {
       const snapshot = jobScheduleService.getByIdTx(tx, params.scheduleId)
-      if (!snapshot || snapshot.type !== AGENT_TASK_TYPE) return false
+      if (!snapshot || snapshot.type !== AGENT_TASK_TYPE || isPaPlanMetadata(snapshot.metadata)) return false
       const template = readAgentTaskJobInputTemplate(snapshot.jobInputTemplate)
       const reuse = readTaskSessionReuse(snapshot.metadata)
       if (

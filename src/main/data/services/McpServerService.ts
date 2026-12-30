@@ -240,10 +240,10 @@ export class McpServerService {
    * Get an MCP server by ID
    */
   getById(id: string): McpServer {
-    return this.readById(this.db, id)
+    return this.getByIdTx(this.db, id)
   }
 
-  private readById(db: DbOrTx, id: string): McpServer {
+  getByIdTx(db: DbOrTx, id: string): McpServer {
     const [row] = this.selectWithComponent(db, eq(mcpServerTable.id, id)).limit(1).all()
 
     if (!row) {
@@ -408,7 +408,7 @@ export class McpServerService {
       .returning({ id: mcpServerTable.id })
       .get()
     if (toolSettings) mcpToolService.replaceTx(tx, row.id, toolSettings)
-    return this.readById(tx, row.id)
+    return this.getByIdTx(tx, row.id)
   }
 
   installPreset({ name, activate }: InstallMcpServerPresetDto): McpServer {
@@ -428,7 +428,7 @@ export class McpServerService {
       if (existing) {
         if (activate && !existing.isActive)
           tx.update(mcpServerTable).set({ isActive: true }).where(eq(mcpServerTable.id, existing.id)).run()
-        return this.readById(tx, existing.id)
+        return this.getByIdTx(tx, existing.id)
       }
 
       return this.insertTx(tx, { ...preset, toolSettings: undefined, isActive: activate || preset.isActive })
@@ -446,10 +446,10 @@ export class McpServerService {
 
   updateToolAccess(id: string, change: Extract<ComponentChange, { kind: 'tool' }>) {
     const result = application.get('DbService').withWriteTx((tx) => {
-      const server = this.readById(tx, id)
+      const server = this.getByIdTx(tx, id)
       if (server.name !== change.server) throw DataApiErrorFactory.invalidOperation('MCP access', 'Server name changed')
       mcpToolService.patchExternalTx(tx, server, change)
-      return this.readById(tx, id)
+      return this.getByIdTx(tx, id)
     })
     this.notifyAvailabilityChanged([id], 'updated')
     return result
@@ -460,7 +460,7 @@ export class McpServerService {
    */
   update(id: string, dto: UpdateMcpServerDto): McpServer {
     const result = application.get('DbService').withWriteTx((tx) => {
-      const existing = this.readById(tx, id)
+      const existing = this.getByIdTx(tx, id)
       this.validateName(dto.name ?? existing.name)
       const { toolSettings, isActive, ...fields } = sanitizeClientServerDto(dto)
       const managed = isActive !== undefined && pluginComponentService.setEnabledByTargetTx(tx, 'mcp', id, isActive)
@@ -469,7 +469,7 @@ export class McpServerService {
         .where(eq(mcpServerTable.id, id))
         .run()
       if (toolSettings) mcpToolService.replaceTx(tx, id, toolSettings)
-      return this.readById(tx, id)
+      return this.getByIdTx(tx, id)
     })
 
     this.notifyAvailabilityChanged([id], 'updated')
@@ -504,7 +504,7 @@ export class McpServerService {
       })
       .returning()
       .all()
-    return this.readById(tx, row.id)
+    return this.getByIdTx(tx, row.id)
   }
 
   /** Replace all package-managed fields explicitly (setting omitted ones to NULL) while keeping user settings. */
@@ -536,7 +536,7 @@ export class McpServerService {
     if (!row) {
       throw DataApiErrorFactory.notFound('McpServer', id)
     }
-    return this.readById(tx, id)
+    return this.getByIdTx(tx, id)
   }
 
   deleteTx(tx: DbOrTx, id: string): string[] {

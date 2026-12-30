@@ -112,10 +112,10 @@ async function readPersistedRange(output: PersistedToolOutput, cursor: number): 
 }
 
 export async function readToolResult(request: AiToolResultRequest): Promise<AiToolResultResponse> {
-  const { topicId, toolCallId } = request
+  const { toolCallId } = request
   const resolved = resolveToolResultRead(request)
   if (!resolved) return { status: 'unavailable' }
-  const { live, messageId } = resolved
+  const { live, messageId, topicId } = resolved
   if (!live.found && request.purpose === 'text-range' && isAgentSessionTopic(topicId)) {
     const range = agentSessionMessageService.getSessionToolOutputRange(
       extractAgentSessionId(topicId),

@@ -6,11 +6,12 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { type AgentRow, agentTable as agentsTable, type InsertAgentRow } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, visibleConversationFilter } from '@data/db/schemas/agentSession'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -23,12 +24,17 @@ import {
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
-import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
+import type { BuiltinAgentDefaults, EnsureBuiltinAgentInput } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { promptService } from '@data/services/PromptService'
+import {
+  globalCoordinatorAgent,
+  isCoordinatorAgentTx,
+  notCoordinatorAgent
+} from '@data/services/utils/coordinatorAgent'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { clearSingleFileRefTx, insertSingleFileRefTx } from '@data/services/utils/singleFileRef'
@@ -86,11 +92,6 @@ type AgentCreateInput = Omit<AgentBase, 'model'> & {
   skillIds?: string[]
   channels?: AgentChannelDraft[]
   localRuntime?: CreateLocalAgentBindingDto & { encryptedEnv?: string | null }
-}
-
-interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
-  builtinRole: BuiltinAgentRole
-  preferredModelId: UniqueModelId | null
 }
 
 export interface EnsureBuiltinAgentResult {
@@ -525,19 +526,30 @@ export class AgentService {
   /**
    * Find a built-in Agent by its server-owned capability identity.
    *
-   * Seeders use `includeDeleted` so a prior user deletion remains durable, while
-   * runtime restore flows look only for an active row.
+   * A Personal Assistant role lookup resolves the global binding. Projects
+   * resolve their own bindings before creating or reusing an identity.
    */
   findBuiltinAgentByRoleTx(
     tx: DbOrTx,
     builtinRole: string,
     options: { includeDeleted?: boolean } = {}
   ): AgentRow | null {
-    const roleCondition = builtinRolePredicate(builtinRole)
+    let scope: SQL | undefined
+    if (builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT) scope = globalCoordinatorAgent(tx)
+    if (builtinRole === BUILTIN_AGENT_ROLE.ASSISTANT || builtinRole === BUILTIN_AGENT_ROLE.DOCTOR) {
+      scope = notCoordinatorAgent(tx)
+    }
+
     const [agent] = tx
       .select()
       .from(agentsTable)
-      .where(options.includeDeleted ? roleCondition : and(isNull(agentsTable.deletedAt), roleCondition))
+      .where(
+        and(
+          builtinRolePredicate(builtinRole),
+          scope,
+          options.includeDeleted ? undefined : isNull(agentsTable.deletedAt)
+        )
+      )
       .limit(1)
       .all()
     return agent ?? null
@@ -618,7 +630,15 @@ export class AgentService {
    * read-before-write transaction makes repeated or concurrent ensure commands
    * converge on one active system Agent.
    */
-  ensureBuiltinAgentTx(tx: DbOrTx, input: EnsureBuiltinAgentInput): EnsureBuiltinAgentResult {
+  ensureBuiltinAgentTx(
+    tx: DbOrTx,
+    input: EnsureBuiltinAgentInput,
+    options?: { createScopedIdentity: true }
+  ): EnsureBuiltinAgentResult {
+    const scoped = input.builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
+    if (scoped && !options?.createScopedIdentity) {
+      throw DataApiErrorFactory.invalidOperation('ensure built-in Agent', 'Personal Assistant requires a scope binding')
+    }
     let restored = false
     if (input.builtinRole === BUILTIN_AGENT_ROLE.SUPPORT) {
       this.clearUntrustedBuiltinSupportRolesTx(tx)
@@ -633,7 +653,8 @@ export class AgentService {
       this.claimBuiltinSupportIdentityTx(tx, { restoreDeleted: true })
       restored = preClaim?.deletedAt != null
     }
-    const existing = this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
+    // The caller owns Personal Assistant's binding and checks it before creating a scoped identity.
+    const existing = scoped ? null : this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
 
     if (existing) {
       const mcps = fetchMcpsForAgents(tx, [existing.id]).get(existing.id) ?? []
@@ -701,7 +722,7 @@ export class AgentService {
     const row = tx
       .select()
       .from(agentsTable)
-      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt), notCoordinatorAgent(tx)))
       .get()
     if (!row || !supportsHistoryImport(row.type)) throw new Error('target_changed')
     return row
@@ -715,13 +736,7 @@ export class AgentService {
     const [sessions] = database
       .select({ count: count() })
       .from(agentSessionTable)
-      .where(
-        and(
-          eq(agentSessionTable.agentId, id),
-          eq(agentSessionTable.type, 'conversation'),
-          isNull(agentSessionTable.deletedAt)
-        )
-      )
+      .where(and(eq(agentSessionTable.agentId, id), visibleConversationFilter, isNull(agentSessionTable.deletedAt)))
       .all()
     const [taskRuns] = database
       .select({ count: count() })
@@ -777,7 +792,8 @@ export class AgentService {
     // fallback is part of the predicate, so pagination and full-library search stay authoritative.
     const conditions: SQL[] = [
       options.inTrash === true ? isNotNull(agentsTable.deletedAt) : isNull(agentsTable.deletedAt),
-      notDoctorAgent
+      notDoctorAgent,
+      notCoordinatorAgent(database)
     ]
     if (options.ids) conditions.push(inArray(agentsTable.id, options.ids))
     if (options.builtinRole) conditions.push(builtinRolePredicate(options.builtinRole))
@@ -864,7 +880,12 @@ export class AgentService {
 
   search(options: { q: string; limit: number; updatedAtFrom?: number }): AgentEntitySearchItem[] {
     const database = application.get('DbService').getDb()
-    const conditions: SQL[] = [isNull(agentsTable.deletedAt), notDoctorAgent, buildAgentSearchPredicate(options.q)]
+    const conditions: SQL[] = [
+      isNull(agentsTable.deletedAt),
+      notDoctorAgent,
+      notCoordinatorAgent(database),
+      buildAgentSearchPredicate(options.q)
+    ]
     if (options.updatedAtFrom !== undefined) {
       conditions.push(gte(agentsTable.updatedAt, options.updatedAtFrom))
     }
@@ -925,7 +946,6 @@ export class AgentService {
       localAccount !== undefined ||
       encryptedLocalEnv !== undefined ||
       expectedLocalProvider !== undefined
-
     if (newSkillUpdates !== undefined) {
       this.assertSkillsExist(newSkillUpdates.map((update) => update.skillId))
     }
@@ -939,7 +959,7 @@ export class AgentService {
           const [current] = tx
             .select()
             .from(agentsTable)
-            .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+            .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt), notCoordinatorAgent(tx)))
             .limit(1)
             .all()
           if (!current) throw DataApiErrorFactory.notFound('Agent', id)
@@ -1077,14 +1097,7 @@ export class AgentService {
             agentSessionService.updateTx(tx, session.id, { model: updates.model })
           }
           // Replace MCP associations if provided
-          if (newMcps !== undefined) {
-            tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
-            if (newMcps.length > 0) {
-              tx.insert(agentMcpServerTable)
-                .values(newMcps.map((mcpId) => ({ agentId: id, mcpServerId: mcpId })))
-                .run()
-            }
-          }
+          if (newMcps !== undefined) this.replaceMcpsTx(tx, id, newMcps)
           // Replace knowledge base associations if provided
           if (newKnowledgeBaseIds !== undefined) {
             tx.delete(agentKnowledgeBaseTable).where(eq(agentKnowledgeBaseTable.agentId, id)).run()
@@ -1114,6 +1127,19 @@ export class AgentService {
     if (clearedLocalModelSessionIds.length > 0) {
       agentSessionService.notifyReadModelChange(clearedLocalModelSessionIds, 'projection')
     }
+    return this.notifyAgentUpdated(id, updates, taskScheduleIds)
+  }
+
+  replaceMcpsTx(tx: DbOrTx, id: string, mcps: readonly string[]): void {
+    tx.delete(agentMcpServerTable).where(eq(agentMcpServerTable.agentId, id)).run()
+    if (mcps.length > 0) {
+      tx.insert(agentMcpServerTable)
+        .values(mcps.map((mcpServerId) => ({ agentId: id, mcpServerId })))
+        .run()
+    }
+  }
+
+  notifyAgentUpdated(id: string, updates: UpdateAgentDto, taskScheduleIds: string[] = []): AgentEntity | null {
     const updated = this.getAgent(id)
     if (updated) {
       this.notifyReadModelChange([id], 'projection')
@@ -1128,6 +1154,51 @@ export class AgentService {
     return updated
   }
 
+  /** Append one server for the current Agent of the internal MCP installation tool. */
+  attachMcpServerForInstall(id: string, mcpServerId: string): boolean {
+    const changed = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const current = tx
+            .select({ type: agentsTable.type, updatedAt: agentsTable.updatedAt })
+            .from(agentsTable)
+            .where(
+              and(
+                eq(agentsTable.id, id),
+                isNull(agentsTable.deletedAt),
+                or(
+                  notCoordinatorAgent(tx),
+                  and(eq(agentsTable.type, 'pi-durable'), builtinRolePredicate(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT))
+                )
+              )
+            )
+            .get()
+          if (!current) return undefined
+          if (current.type === 'local') {
+            throw DataApiErrorFactory.invalidOperation(
+              'update local agent',
+              'Local agents own their model and resources'
+            )
+          }
+          const inserted = tx
+            .insert(agentMcpServerTable)
+            .values({ agentId: id, mcpServerId })
+            .onConflictDoNothing({ target: [agentMcpServerTable.agentId, agentMcpServerTable.mcpServerId] })
+            .run()
+          if (!inserted.changes) return false
+          this.updateAgentTx(tx, id, { updatedAt: Math.max(Date.now(), current.updatedAt + 1) })
+          return true
+        }),
+      defaultHandlersFor('Agent', id)
+    )
+    if (changed === undefined) return false
+    if (changed) {
+      this.notifyReadModelChange([id], 'projection')
+      this.emitAgentUpdatedForIds([id], 'mcps')
+    }
+    return true
+  }
+
   updateAgentTx(tx: DbOrTx, id: string, updateData: Partial<AgentRow>): void {
     tx.update(agentsTable).set(updateData).where(eq(agentsTable.id, id)).run()
   }
@@ -1139,6 +1210,24 @@ export class AgentService {
       deleted: impact.deleted,
       ...(impact.deletedSessionIds ? { deletedSessionIds: impact.deletedSessionIds } : {})
     }
+  }
+
+  assertAgentNotBound(agentId: string): void {
+    this.assertAgentNotBoundTx(application.get('DbService').getDb(), agentId)
+  }
+
+  private assertAgentNotBoundTx(tx: DbOrTx, agentId: string): void {
+    const binding = tx
+      .select({ agentId: personalAssistantTable.agentId })
+      .from(personalAssistantTable)
+      .where(eq(personalAssistantTable.agentId, agentId))
+      .get()
+    const projectBinding = tx
+      .select({ agentId: assistantProjectTable.agentId })
+      .from(assistantProjectTable)
+      .where(eq(assistantProjectTable.agentId, agentId))
+      .get()
+    if (binding || projectBinding) throw DataApiErrorFactory.notFound('Agent', agentId)
   }
 
   deleteAgentStateTx(
@@ -1163,6 +1252,8 @@ export class AgentService {
     purgedSystemWorkspacePaths: string[]
     touchedRunReports?: boolean
   } {
+    this.assertAgentNotBoundTx(tx, id)
+    agentSessionService.assertUnmanagedSessionsTx(tx, agentSessionService.listIdsByAgentTx(tx, id))
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
     const affectedChannelIds = permanent
@@ -1315,7 +1406,7 @@ export class AgentService {
         updatedAt: agentsTable.updatedAt
       })
       .from(agentsTable)
-      .where(and(eq(agentsTable.id, id), isNotNull(agentsTable.deletedAt)))
+      .where(and(eq(agentsTable.id, id), isNotNull(agentsTable.deletedAt), notCoordinatorAgent(tx)))
       .limit(1)
       .all()
     if (!target || target.deletedAt === null) throw DataApiErrorFactory.notFound('Agent', id)
@@ -1358,7 +1449,7 @@ export class AgentService {
     const rows = tx
       .select({ id: agentsTable.id })
       .from(agentsTable)
-      .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
+      .where(and(notCoordinatorAgent(tx), isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
       .limit(limit)
       .all()
     const purgedIds = rows.map((row) => row.id)
@@ -1402,12 +1493,11 @@ export class AgentService {
   }
 
   listExpiredTrashIds(cutoffMs: number, limit: number): string[] {
-    return application
-      .get('DbService')
-      .getDb()
+    const db = application.get('DbService').getDb()
+    return db
       .select({ id: agentsTable.id })
       .from(agentsTable)
-      .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
+      .where(and(notCoordinatorAgent(db), isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
       .limit(limit)
       .all()
       .map((row) => row.id)
@@ -1419,8 +1509,7 @@ export class AgentService {
   }
 
   /**
-   * Move a single agent to a new position in the ordered list. Agents share a
-   * single global scope, so no scope predicate is passed to `applyMoves`.
+   * Move an agent within the public ordered list.
    */
   reorder(id: string, anchor: OrderRequest): void {
     application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
@@ -1428,14 +1517,16 @@ export class AgentService {
   }
 
   reorderTx(tx: DbOrTx, id: string, anchor: OrderRequest): void {
+    const scope = notCoordinatorAgent(tx)
     const [target] = tx
       .select({ id: agentsTable.id })
       .from(agentsTable)
-      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt), scope))
       .limit(1)
       .all()
     if (!target) throw DataApiErrorFactory.notFound('Agent', id)
 
+    this.assertPublicReorderAnchorTx(tx, anchor)
     applyMoves(tx, agentsTable, [{ id, anchor }], { pkColumn: agentsTable.id })
   }
 
@@ -1446,10 +1537,11 @@ export class AgentService {
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {
     const ids = moves.map((m) => m.id)
+    const scope = notCoordinatorAgent(tx)
     const targets = tx
       .select({ id: agentsTable.id })
       .from(agentsTable)
-      .where(and(inArray(agentsTable.id, ids), isNull(agentsTable.deletedAt)))
+      .where(and(inArray(agentsTable.id, ids), isNull(agentsTable.deletedAt), scope))
       .all()
     if (targets.length !== ids.length) {
       const found = new Set(targets.map((t) => t.id))
@@ -1457,7 +1549,14 @@ export class AgentService {
       throw DataApiErrorFactory.notFound('Agent', missing)
     }
 
+    for (const { anchor } of moves) this.assertPublicReorderAnchorTx(tx, anchor)
     applyMoves(tx, agentsTable, moves, { pkColumn: agentsTable.id })
+  }
+
+  private assertPublicReorderAnchorTx(tx: DbOrTx, anchor: OrderRequest): void {
+    if ('position' in anchor) return
+    const anchorId = 'before' in anchor ? anchor.before : anchor.after
+    if (isCoordinatorAgentTx(tx, anchorId)) throw DataApiErrorFactory.notFound('Agent', anchorId)
   }
 
   /**

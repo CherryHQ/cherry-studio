@@ -2,29 +2,44 @@ import { isToolUIPart } from 'ai'
 
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { resolveWorkTool } from '@data/services/assistantWorkProcess'
+import { isCoordinatedMessage } from '@data/services/coordinatedMessageVisibility'
 import { fileEntryService } from '@data/services/FileEntryService'
 import { messageService } from '@data/services/MessageService'
+import { isWorkProcessTopic } from '@data/services/workProcessTopic'
 import { loggerService } from '@logger'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { inflateEntities, isToolOutputBlobEntry, reconstructOutput } from '@main/ai/contextBuild/toolOutputStore'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolResultRef, PersistedToolOutput, PersistedToolOutputBlobRef } from '@shared/ai/transport'
 import { blobRefsOf, isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
 const logger = loggerService.withContext('ai:persistedToolOutput')
 
 /** Resolve the live value first, then locate the archive row by stable part identity. */
 export function resolveToolResultRead({ topicId, messageId, toolCallId, partId }: DeferredToolResultRef) {
+  if (isWorkProcessTopic(topicId)) return resolveWorkTool({ topicId, messageId, toolCallId, partId })
+  const sessionId = isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : undefined
+  if (sessionId) {
+    try {
+      agentSessionService.getById(sessionId, { ordinaryOnly: true })
+    } catch (error) {
+      if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return undefined
+      throw error
+    }
+    if (isCoordinatedMessage(sessionId, messageId)) return undefined
+  }
   const manager = application.get('AiStreamManager')
   const live = partId
     ? manager.getDeferredToolOutput(topicId, toolCallId, messageId, partId)
     : manager.getDeferredToolOutput(topicId, toolCallId, messageId)
-  if (live.found || !partId || !isAgentSessionTopic(topicId)) return { live, messageId }
-  const sessionId = extractAgentSessionId(topicId)
+  if (live.found || !partId || !sessionId) return { live, messageId, topicId }
   const child = childTimelines.toolResult(sessionId, partId, toolCallId)
-  if (child) return { live: child, messageId }
+  if (child) return { live: child, messageId, topicId }
   const owner = agentSessionMessageService.resolveToolResultMessageId(sessionId, partId, toolCallId)
-  return owner ? { live, messageId: owner } : undefined
+  return owner && !isCoordinatedMessage(sessionId, owner) ? { live, messageId: owner, topicId } : undefined
 }
 
 export async function findPersistedToolOutput(

@@ -30,9 +30,9 @@ function archiveView(
   rows: readonly CherryUIMessage[],
   composition: Composition,
   canSubmit: boolean,
-  diagnostic?: string
+  diagnostic?: string,
+  topicId = buildAgentSessionTopicId(context.sessionId)
 ): AgentChildView {
-  const topicId = buildAgentSessionTopicId(context.sessionId)
   return {
     kind: 'child',
     contextId: context.id,
@@ -46,13 +46,17 @@ function archiveView(
   }
 }
 
-export function readChildPage(context: NonNullable<ReturnType<typeof contexts.childArchive>>, cursor?: string) {
+export function readChildPage(
+  context: NonNullable<ReturnType<typeof contexts.childArchive>>,
+  cursor?: string,
+  topicId?: string
+) {
   const page = messages.readChildPage(context.sessionId, cursor)
   const { diagnostic, composition } = contexts.childPageMetadata(
     context.id,
     page.items.map((row) => row.id)
   )
-  const view = archiveView(context, page.items, composition, context.canSubmit, diagnostic)
+  const view = archiveView(context, page.items, composition, context.canSubmit, diagnostic, topicId)
   return {
     ...view,
     messages: view.messages.map((message) => {
