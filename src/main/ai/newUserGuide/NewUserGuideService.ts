@@ -67,8 +67,8 @@ const REPLIES: Record<Exclude<NewUserGuideStepChoice, 'leave' | 'dismiss'>, () =
   something_else: () => t('new_user_guide.reply.something_else')
 }
 
-/** Off until the release gate of the guide has passed. */
-const isGuideEnabled = () => process.env.CS_NEW_USER_GUIDE === '1'
+/** On by default. `CS_NEW_USER_GUIDE=0` keeps the guide from starting. */
+const isGuideEnabled = () => process.env.CS_NEW_USER_GUIDE !== '0'
 
 // PDF conversion is not available on Windows on ARM.
 const offeredTasks = (): NewUserGuideTask[] => NEW_USER_GUIDE_TASKS.filter((task) => task !== 'invoices' || !isWinArm64)

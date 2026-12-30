@@ -63,7 +63,8 @@ describe('NewUserGuideService', () => {
   let becomeIdle: () => void
 
   beforeEach(async () => {
-    vi.stubEnv('CS_NEW_USER_GUIDE', '1')
+    // Nothing has to be set for the guide to start.
+    vi.stubEnv('CS_NEW_USER_GUIDE', undefined)
     BaseService.resetInstances()
     MockApplicationUtils.setService('AiStreamManager', {
       withDispatchLock: (_topicId: string, run: () => Promise<unknown>) => run()
@@ -155,8 +156,8 @@ describe('NewUserGuideService', () => {
       expect(await choose('invoices')).toBe(false)
     })
 
-    it('stays away when the switch is off', () => {
-      vi.stubEnv('CS_NEW_USER_GUIDE', '')
+    it('stays away when it is turned off', () => {
+      vi.stubEnv('CS_NEW_USER_GUIDE', '0')
       service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
