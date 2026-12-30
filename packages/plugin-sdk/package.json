@@ -60,7 +60,8 @@
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
     "@orpc/server": "1.17.3",
-    "@standard-schema/spec": "1.1.0"
+    "@standard-schema/spec": "1.1.0",
+    "@tanstack/query-core": "5.109.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.6.0",

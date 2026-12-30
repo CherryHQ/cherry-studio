@@ -35,6 +35,7 @@ import {
   writeWorkspaceDefaultMode
 } from './projectSettings'
 import { switchBranch, formatRefDisplayName } from './refs'
+import { normalizeWorkspaceKeyPath } from './repo'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
@@ -57,7 +58,7 @@ export default defineServerPlugin({
       lifetime.abort()
       activeCloneDirs.clear()
     })
-    const refs = createGitRefReader(git, ctx.memoryCache, lifetime.signal)
+    const refs = createGitRefReader(git, ctx.query, lifetime.signal)
     const provider = createGitVcsProvider(git, {
       tempDir: path.join(ctx.paths.data, 'tmp'),
       storage: ctx.storage
@@ -108,7 +109,7 @@ export default defineServerPlugin({
 
     const turnSnapshots = createTurnSnapshotManager({
       provider,
-      cache: ctx.persistCache,
+      cache: ctx.cache,
       logger: ctx.logger,
       onSnapshotSaved: (payload) => {
         ctx.events.emit(versionControlEvents.turn, payload, {
@@ -126,8 +127,26 @@ export default defineServerPlugin({
       } finally {
         // A failed push or checkout can still leave committed changes on disk.
         refs.invalidate()
+        ctx.query.removeQueries({ queryKey: ['changes', normalizeWorkspaceKeyPath(workspacePath)] })
         ctx.events.emit(versionControlEvents.changes, { workspacePath }, { workspacePath }, { source: 'mutation' })
       }
+    }
+
+    async function readChanges<T>(
+      path: string,
+      projection: 'working' | 'status',
+      call: CallContext,
+      read: (signal: AbortSignal) => Promise<T>
+    ) {
+      call.signal?.throwIfAborted()
+      const result = await ctx.query.query({
+        queryKey: ['changes', normalizeWorkspaceKeyPath(path), projection],
+        // A remount or focus may follow edits made outside Cherry. Share only concurrent reads.
+        staleTime: 0,
+        queryFn: ({ signal }) => read(signal)
+      })
+      call.signal?.throwIfAborted()
+      return result
     }
 
     const diff = createDiffScopes(provider, refs, turnSnapshots)
@@ -252,7 +271,9 @@ export default defineServerPlugin({
         },
         changes: {
           status: osContract.changes.status.handler(({ input, context }) =>
-            provider.getStatus(input.workspacePath, { signal: context.signal }).then(quickActions)
+            readChanges(input.workspacePath, 'status', context, (signal) =>
+              provider.getStatus(input.workspacePath, { signal }).then(quickActions)
+            )
           ),
           turns: osContract.changes.turns.handler(({ input }) =>
             turnSnapshots.listTurns(input.workspacePath, { sessionId: input.sessionId, limit: input.limit })
@@ -281,10 +302,12 @@ export default defineServerPlugin({
               label: formatRefDisplayName(target.ref)
             }
           }),
-          working: osContract.changes.working.handler(async ({ input, context }) => ({
-            scopeId: VCS_WORKING_SCOPE_ID,
-            files: await diff.files(input.workspacePath, VCS_WORKING_SCOPE_ID, context.signal)
-          })),
+          working: osContract.changes.working.handler(({ input, context }) =>
+            readChanges(input.workspacePath, 'working', context, async (signal) => ({
+              scopeId: VCS_WORKING_SCOPE_ID,
+              files: await diff.files(input.workspacePath, VCS_WORKING_SCOPE_ID, signal)
+            }))
+          ),
           summary: osContract.changes.summary.handler(({ input, context }) =>
             diff.files(input.workspacePath, input.scopeId, context.signal)
           ),

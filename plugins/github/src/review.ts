@@ -56,6 +56,14 @@ export function summarizePrChecks(
   }
 }
 
+export function repositoryName(owner: string, repo: string) {
+  return (owner + '/' + repo).toLowerCase()
+}
+
+export function reviewKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return identityKey + '\0' + repositoryName(owner, repo) + '#' + number
+}
+
 export function sessionOverviewPrKey(entry: {
   readonly host?: string
   readonly owner?: string

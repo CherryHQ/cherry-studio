@@ -48,6 +48,33 @@ function fixture(header?: SurfaceDeclaration['header']) {
   }
 }
 
+it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
+  const { provider, read } = fixture()
+  const changed = vi.fn()
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, changed)
+  await publication.read(windowA, scope, signal)
+  const first = read.mock.calls[0][2]!
+  first.changed()
+  first.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledExactlyOnceWith(windowA)
+  await publication.read(windowA, scope, signal)
+  expect(first.signal.aborted).toBe(true)
+  const second = read.mock.calls[1][2]!
+  second.changed()
+  publication.releaseWindow(windowA.windowId)
+  await Promise.resolve()
+  expect(second.signal.aborted).toBe(true)
+  expect(changed).toHaveBeenCalledOnce()
+  await publication.read(windowB, scope, signal)
+  const last = read.mock.calls[2][2]!
+  publication.dispose()
+  expect(last.signal.aborted).toBe(true)
+  last.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledOnce()
+})
+
 it('binds one revision to the actual window and instance and never addresses a row by its position', async () => {
   const { publication, read } = fixture()
   const first = await publication.read(windowA, scope, signal)

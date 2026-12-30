@@ -6,7 +6,7 @@ English | [中文](2026-12-26-github-pr-artifacts.zh.md)
 
 The [current tab](../../../../plugins/github/src/ui/GitHubPrArtifactsTab.tsx) runs in the isolated GitHub WebView. The [page contract](../../../../plugins/github/src/server/pageContract.ts) exposes artifact reads. Credentials stay on the Server.
 
-The [SDK query proposal](../../proposed/architecture/2026-12-30-github-server-queries.md) would move complete report lists from `ctx.cache` to `ctx.query` once verified. The credential and revision checks, lazy loading, retention limits and partial failure behavior below still apply.
+The [Server query contract](../architecture/2026-12-30-github-server-queries.md) shares complete report lists across views. This note governs credential and revision checks, lazy loading, retention and partial failures.
 
 ## Problem
 
@@ -18,7 +18,7 @@ Both GitHub.com views load reports only while the Artifacts tab is active. The G
 
 Render Markdown like PR comments. Preview HTML in a scriptless sandbox with a restrictive content security policy. Offer source and a link to the report on GitHub.
 
-The plugin Server caches up to ten complete report lists, including empty results, in `ctx.cache`. Isolated pages share these results and in-flight reads. Partial failures stay out of the cache. Both views check the active GitHub CLI credential locally before showing any cached reports. The cache is scoped to that credential, host, repository, PR number and head SHA. The credential stays on the server. Returning within two minutes reuses the list or joins a pending request. After two minutes the Server reads again. A mounted tab can keep its visible snapshot for the same credential and revision. Refresh checks immediately because reports can be published without a new commit. Unknown revisions bypass the cache.
+The plugin Server caches up to ten complete report lists, including empty results, in `ctx.query`. Isolated pages share these results and in-flight reads. Partial failures stay out of the cache. Both views check the active GitHub CLI credential locally before showing any cached reports. The cache is scoped to that credential, host, repository, PR number and head SHA. The credential stays on the server. Returning within two minutes reuses the list or joins a pending request. After two minutes the Server reads again. A mounted tab can keep its visible snapshot for the same credential and revision. Refresh checks immediately because reports can be published without a new commit. Unknown revisions bypass the cache.
 
 ## Alternatives considered
 

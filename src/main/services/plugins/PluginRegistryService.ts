@@ -27,9 +27,7 @@ import {
 import {
   type CallContext,
   type AnyRouter,
-  createPluginCache,
   isDefinedServerPlugin,
-  type PluginCacheHandle,
   invokePluginRpc,
   type PluginSecretsHandle,
   type PluginStorageHandle,
@@ -53,12 +51,9 @@ import { createHostApiDispatcher } from './host/hostApi'
 import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
 import type { HostApiCallResponse } from './host/runtime'
 import { HostedMcpServer } from './HostedMcpServer'
+import { createPluginQueries, createServerCache } from './pluginCache'
 import { pluginPaths } from './pluginPaths'
-import {
-  PLUGIN_MEMORY_CACHE_MAX_ENTRIES,
-  PLUGIN_PERSIST_CACHE_FILE,
-  PluginPersistCacheStore
-} from './pluginPersistCache'
+import { PLUGIN_PERSIST_CACHE_FILE, PluginPersistCacheStore } from './pluginPersistCache'
 import { createServerPluginApi } from './serverPluginApi'
 import { SurfacePublication } from './SurfacePublication'
 
@@ -68,12 +63,9 @@ function toLogError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
 
-interface MemoryCacheEntry {
-  value: unknown
-  expiresAt?: number
-}
-
 interface ActivationSession {
+  readonly query: ServerPluginContext['query']
+  clearMemory?(): void
   readonly generation: number
   readonly store: DisposableStore
   readonly asyncCleanups: Array<() => void | Promise<void>>
@@ -114,7 +106,6 @@ interface PluginRecord {
   lastError?: string
   activeSession: ActivationSession | null
   drainingPromise: Promise<void> | null
-  readonly memoryCache: Map<string, MemoryCacheEntry>
 }
 
 /**
@@ -218,8 +209,7 @@ export class PluginRegistryService extends BaseService {
       runtimeState: 'dormant',
       generation: 0,
       activeSession: null,
-      drainingPromise: null,
-      memoryCache: new Map()
+      drainingPromise: null
     }
     this.plugins.set(mod.id, record)
     return record
@@ -377,10 +367,16 @@ export class PluginRegistryService extends BaseService {
   /** Clears disposable memory/persisted/shared caches and advances the out-of-band cacheEpoch barrier. */
   clearPluginCacheStorage(pluginId: string): number {
     this.ensureSharedCacheWriteFence()
-    this.plugins.get(pluginId)?.memoryCache.clear()
+    const epoch = this.bumpPluginCacheEpoch(pluginId)
+    const session = this.plugins.get(pluginId)?.activeSession
+    session?.clearMemory?.()
     this.clearPersistedPluginCache(pluginId)
     this.clearSharedPluginCache(pluginId)
-    return this.bumpPluginCacheEpoch(pluginId)
+    if (session) {
+      session.query.removeQueries({ type: 'inactive' })
+      void session.query.resetQueries()
+    }
+    return epoch
   }
 
   private clearSharedPluginCache(pluginId: string): void {
@@ -747,13 +743,15 @@ export class PluginRegistryService extends BaseService {
 
     record.generation += 1
     const generation = record.generation
+    const lifetime = new AbortController()
     const session: ActivationSession = {
+      query: createPluginQueries(lifetime.signal),
       generation,
       store: new DisposableStore(),
       asyncCleanups: [],
       inFlightOperations: new Set(),
       mcp: new Map(),
-      lifetime: new AbortController(),
+      lifetime,
       disposed: false
     }
     record.activeSession = session
@@ -861,14 +859,9 @@ export class PluginRegistryService extends BaseService {
     const isStale = () => session.disposed || record.activeSession !== session || record.generation !== generation
     // Hide published providers immediately, but keep compensation handles valid until tracked work drains.
     const unavailable = () => isStale() || (record.staged && !session.inFlightOperations.size)
-    const memoryCache = this.createMemoryCacheHandle(record, unavailable)
-    const persistCache = this.createPersistCacheHandle(pluginId, unavailable)
-    const cache = createPluginCache({
-      memoryCache,
-      persistCache,
-      getEpoch: () => this.getPluginCacheEpoch(pluginId),
-      isActive: () => !unavailable()
-    })
+    const lifetime = session.lifetime.signal
+    const memory = application.get('CacheService').createMemoryScope(lifetime, 500)
+    session.clearMemory = () => memory.clear()
 
     return {
       pluginId,
@@ -891,9 +884,14 @@ export class PluginRegistryService extends BaseService {
           else pluginLogger.error(msg)
         }
       },
-      memoryCache,
-      persistCache,
-      cache,
+      query: session.query,
+      cache: createServerCache(
+        pluginId,
+        memory,
+        this.persistCacheStore,
+        () => this.getPluginCacheEpoch(pluginId),
+        () => lifetime.aborted || unavailable()
+      ),
       storage: this.createStorageHandle(pluginId, unavailable),
       secrets: this.createSecretsHandle(pluginId, unavailable),
       paths: pluginPaths(pluginId),
@@ -1028,7 +1026,13 @@ export class PluginRegistryService extends BaseService {
                   .get('IpcApiService')
                   .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
             },
-            record.access?.allows.bind(record.access)
+            record.access?.allows.bind(record.access),
+            ({ windowId, instance }) => {
+              if (this.getSurfaces(pluginId, generation) === surfaces)
+                application
+                  .get('IpcApiService')
+                  .send(windowId, 'plugin.surface.invalidate', { pluginId, generation, instance })
+            }
           )
         } catch (error) {
           session.registrationError = toLogError(error)
@@ -1168,67 +1172,6 @@ export class PluginRegistryService extends BaseService {
       delete: (key) => runFenced(() => pluginStorageService.deleteSecret(pluginId, key)),
       has: (key) => runFenced(() => pluginStorageService.hasSecret(pluginId, key)),
       listKeys: () => runFenced(() => pluginStorageService.listSecretKeys(pluginId))
-    }
-  }
-
-  private createMemoryCacheHandle(record: PluginRecord, isStale: () => boolean): PluginCacheHandle {
-    return {
-      get: <T>(key: string): T | undefined => {
-        const entry = record.memoryCache.get(key)
-        if (!entry) return undefined
-        if (entry.expiresAt !== undefined && entry.expiresAt <= Date.now()) {
-          record.memoryCache.delete(key)
-          return undefined
-        }
-        return entry.value as T
-      },
-      set: (key, value, opts) => {
-        if (isStale()) return
-        if (record.memoryCache.size >= PLUGIN_MEMORY_CACHE_MAX_ENTRIES && !record.memoryCache.has(key)) {
-          const oldest = record.memoryCache.keys().next().value
-          if (oldest !== undefined) record.memoryCache.delete(oldest)
-        }
-        record.memoryCache.set(key, {
-          value,
-          ...(opts?.ttlMs !== undefined ? { expiresAt: Date.now() + opts.ttlMs } : {})
-        })
-      },
-      delete: (key) => {
-        if (isStale()) return
-        record.memoryCache.delete(key)
-      },
-      clear: () => {
-        if (isStale()) return
-        record.memoryCache.clear()
-      },
-      deletePrefix: (prefix) => {
-        if (isStale()) return
-        for (const key of [...record.memoryCache.keys()]) {
-          if (key.startsWith(prefix)) record.memoryCache.delete(key)
-        }
-      }
-    }
-  }
-
-  private createPersistCacheHandle(pluginId: string, isStale: () => boolean): PluginCacheHandle {
-    return {
-      get: <T>(key: string): T | undefined => this.persistCacheStore.get<T>(pluginId, key),
-      set: (key, value, opts) => {
-        if (isStale()) return false
-        return this.persistCacheStore.set(pluginId, key, value, opts)
-      },
-      delete: (key) => {
-        if (isStale()) return
-        this.persistCacheStore.delete(pluginId, key)
-      },
-      clear: () => {
-        if (isStale()) return
-        this.clearPersistedPluginCache(pluginId)
-      },
-      deletePrefix: (prefix) => {
-        if (isStale()) return
-        this.persistCacheStore.deletePrefix(pluginId, prefix)
-      }
     }
   }
 

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
+import { reviewKey } from '../review'
+export { reviewKey }
+
 export function useLoadGitHubListOnEntry<T>(
   requestSequence: { current: number },
   load: (revalidate: boolean, displayed?: T) => Promise<void>,
@@ -52,10 +55,6 @@ export function inboxQueryKey(params: {
     params.limit,
     params.query
   ])
-}
-
-export function reviewKey(identityKey: string, owner: string, repo: string, number: number): string {
-  return `${identityKey}\0${owner}/${repo}#${number}`
 }
 
 export function revisionKey(

@@ -47,6 +47,9 @@ export class PageActions {
   private revision = 0
   private cacheVersion = 0
   private sendVersion?: () => void
+  private closeStream?: () => void
+  private subscription?: AbortController
+  private queued = false
 
   constructor(
     private readonly page: Page,
@@ -56,12 +59,41 @@ export class PageActions {
 
   readonly invalidate = () => {
     this.cacheVersion++
-    this.sendVersion?.()
+    if (this.queued) return
+    this.queued = true
+    queueMicrotask(() => {
+      this.queued = false
+      this.sendVersion?.()
+    })
+  }
+
+  private reader() {
+    if (!this.subscription) return
+    const signal = this.subscription.signal
+    return {
+      signal,
+      changed: () => {
+        if (!signal.aborted) this.invalidate()
+      }
+    }
+  }
+
+  dispose() {
+    this.closeStream?.()
+    this.subscription?.abort()
+    this.model = undefined
+    this.cancel()
   }
 
   // The guest gets no event names, payloads, credentials or other pages' model identifiers.
   changes(signal: AbortSignal) {
     if (this.sendVersion || signal.aborted) return new Response(null, { status: 409 })
+    if (this.subscription?.signal.aborted) {
+      this.subscription = new AbortController()
+      // The page must re-read its visible queries after reconnecting, even if no event was queued.
+      this.cacheVersion++
+    }
+    const subscription = this.subscription
     let detach: () => void
     let sent = -1
     const stream = new ReadableStream<Uint8Array>({
@@ -76,9 +108,16 @@ export class PageActions {
           detach()
           controller.close()
         }
+        this.closeStream = close
+        const timer = setInterval(this.invalidate, 60_000)
         detach = () => {
+          clearInterval(timer)
           signal.removeEventListener('abort', close)
-          if (this.sendVersion === send) this.sendVersion = undefined
+          if (this.sendVersion === send) {
+            this.sendVersion = undefined
+            this.closeStream = undefined
+            subscription?.abort()
+          }
         }
         signal.addEventListener('abort', close, { once: true })
         send()
@@ -107,7 +146,15 @@ export class PageActions {
     this.model = undefined
     this.cancel()
     const cacheVersion = this.cacheVersion
-    const data = await this.page.read(signal, query, revision === 1 && this.refreshOnOpen)
+    this.subscription?.abort()
+    const subscription = new AbortController()
+    this.subscription = subscription
+    const data = await this.page
+      .read(signal, query, revision === 1 && this.refreshOnOpen, this.reader())
+      .catch((error) => {
+        subscription.abort()
+        throw error
+      })
     if (this.revision !== revision) throw new Error('Superseded model')
     const modelId = randomUUID()
     this.model = { id: modelId, data }
@@ -119,7 +166,7 @@ export class PageActions {
     const model = this.model
     if (!model || model.id !== modelId) throw new Error('Stale model')
     return async (signal: AbortSignal) => {
-      const data = await this.page.query(model.data, intent, signal)
+      const data = await this.page.query(model.data, intent, signal, this.reader())
       if (this.model !== model) throw new Error('Superseded model')
       return data
     }
@@ -132,8 +179,8 @@ export class PageActions {
     await this.page.revalidate(signal)
     if (this.model?.id !== modelId || this.pending || this.active) throw new Error('Stale model')
     const version = this.cacheVersion
-    this.page.refresh(this.model.data, intent ?? undefined)
-    // A semantic event can already have reached this page, along with the other consumers.
+    await this.page.refresh(this.model.data, intent ?? undefined)
+    // An observed refresh may already have delivered the changed result.
     if (version === this.cacheVersion) this.invalidate()
   }
 

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ButtonHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineEvent } from '@cherrystudio/plugin-sdk'
 import type { VcsActionStatus } from '@cherrystudio/protocol/domain/version-control'
 
 import { VcsChangesSection } from '../VcsChangesSection'
@@ -13,16 +14,17 @@ const mockCommit = vi.fn()
 const mockNotify = vi.fn()
 const mockOpenDiffReview = vi.fn()
 
+const subscribe = vi.fn()
 const mockRpcClient = {
   changes: {
-    status: () => status,
-    working: () => ({ scopeId: 'scope-from-server', files: mockSummary() }),
+    status: async () => status,
+    working: async () => ({ scopeId: 'scope-from-server', files: mockSummary() }),
     execute: (...args: unknown[]) => mockCommit(...args)
   }
 }
 
 vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
-  usePluginQuery: ({ fetcher }: { fetcher: (input: object) => unknown }) => ({ data: fetcher({}) }),
+  usePluginEventSubscriber: () => subscribe,
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string) => key })
@@ -146,30 +148,69 @@ describe('VcsChangesSection', () => {
     })
   })
 
-  it('only offers file actions enabled by this provider', () => {
+  it('only offers file actions enabled by this provider', async () => {
     status.actions = [{ kind: 'message', id: 'submit', labelKey: 'Record changes', titleKey: 'Submit', disabled: true }]
     render(<VcsChangesSection scope={sessionScope} />)
-    expect(screen.getByRole('button', { name: 'Record changes' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Record changes' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'changes.commit.submit_push' })).toBeNull()
   })
 
-  it('drops only exclusions absent from the latest working snapshot', () => {
+  it('drops only exclusions absent from the latest working snapshot', async () => {
     const files = [...mockSummary(), { ...mockSummary()[0], path: 'src/keep.ts' }]
     mockSummary.mockReturnValue(files)
-    const view = render(<VcsChangesSection scope={sessionScope} />)
-    fireEvent.click(screen.getByLabelText('src/app.ts'))
+    render(<VcsChangesSection scope={sessionScope} />)
+    fireEvent.click(await screen.findByLabelText('src/app.ts'))
     fireEvent.click(screen.getByLabelText('src/keep.ts'))
     mockSummary.mockReturnValue(files.slice(1))
-    view.rerender(<VcsChangesSection scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     mockSummary.mockReturnValue(files)
-    view.rerender(<VcsChangesSection scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     expect(screen.getByLabelText('src/keep.ts')).not.toBeChecked()
     expect(screen.getByLabelText('src/app.ts')).toBeChecked()
     mockSummary.mockReturnValue([])
-    view.rerender(<VcsChangesSection scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     mockSummary.mockReturnValue(files)
-    view.rerender(<VcsChangesSection scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     expect(screen.getByLabelText('src/keep.ts')).toBeChecked()
+  })
+
+  it('subscribes before reading, ignores unrelated checkouts and preserves draft and exclusions on refresh', async () => {
+    const event = defineEvent<{ workspacePath: string }>('fixture.vcs', 'changes')
+    const listeners = new Set<(event: { workspacePath: string }) => void>()
+    subscribe.mockImplementation((_, listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    })
+    const view = render(<VcsChangesSection scope={sessionScope} changeEvent={event} />)
+    const message = await screen.findByPlaceholderText('changes.commit.placeholder')
+    expect(subscribe.mock.invocationCallOrder.at(-1)).toBeLessThan(mockSummary.mock.invocationCallOrder[0])
+    fireEvent.change(message, { target: { value: 'pending' } })
+    fireEvent.click(screen.getByLabelText('src/app.ts'))
+    const notify = (workspacePath: string) =>
+      act(async () => {
+        for (const listener of listeners) listener({ workspacePath })
+      })
+    await notify('/other')
+    expect(mockSummary).toHaveBeenCalledTimes(1)
+    mockSummary.mockReturnValue([
+      { path: 'src/app.ts', additions: 7, deletions: 0 },
+      { path: 'new.ts', additions: 1, deletions: 0 }
+    ])
+    await notify('/repo')
+    expect(mockSummary).toHaveBeenCalledTimes(2)
+    expect(screen.getByLabelText('src/app.ts')).not.toBeChecked()
+    expect(screen.getByLabelText('new.ts')).toBeChecked()
+    expect(message).toHaveValue('pending')
+    view.unmount()
+    expect(listeners.size).toBe(0)
   })
 
   it('submits only the checked row and leaves rename handling to its provider', async () => {
@@ -213,11 +254,13 @@ describe('VcsChangesSection', () => {
   })
 
   it('binds a replacement inline draft to the newly displayed target after the user clears it', async () => {
-    const view = render(<VcsChangesSection scope={sessionScope} />)
-    const message = screen.getByPlaceholderText('changes.commit.placeholder')
+    render(<VcsChangesSection scope={sessionScope} />)
+    const message = await screen.findByPlaceholderText('changes.commit.placeholder')
     fireEvent.change(message, { target: { value: 'first draft' } })
     status = { ...status, target: 'next' }
-    view.rerender(<VcsChangesSection scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     expect(message).toHaveValue('first draft')
     fireEvent.change(message, { target: { value: '' } })
     fireEvent.change(message, { target: { value: 'replacement' } })

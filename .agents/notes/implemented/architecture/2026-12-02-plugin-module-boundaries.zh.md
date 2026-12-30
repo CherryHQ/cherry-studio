@@ -328,7 +328,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 
 #### 拟议 SDK API 形状（草案，未冻结）
 
-[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划用 `ctx.query` 和仅提供键值操作的 `ctx.cache` 替换下方服务端上下文草案中的两个底层缓存句柄。两者都只供插件服务端使用。下文的 RPC 与授权边界继续适用。
+[服务端查询契约](2026-12-30-github-server-queries.md)将查询客户端和可清除的键值命名空间限定在插件服务端。宿主管理它们的生命周期。两者都不跨越 RPC 边界，也不授予访问权限。
 
 业务客户端通过宿主注入。第三方调用仍需逐次授权，不能凭导入 SDK 获得权限。
 
@@ -409,8 +409,8 @@ export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
-  readonly memoryCache: PluginCacheHandle
-  readonly persistCache: PluginCacheHandle
+  readonly query: QueryClient
+  readonly cache: PluginCache
   readonly events: {
     emit<TPayload>(event: string, payload: TPayload, target?: { sessionId?: string }): void
   }

@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-Cherry Studio 的插件底座（[2026-12-02-plugin-module-boundaries.md](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)，PR #26301）已提供临时 `memoryCache` 与可丢失的 `persistCache`，但尚无不可丢失的 SQLite 持久化与隔离凭据能力。缺少宿主托管的持久化底座会带来三个问题：
+Cherry Studio 的插件底座（[2026-12-02-plugin-module-boundaries.md](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)，PR #26301）最初只提供了临时 `memoryCache` 与可丢失的 `persistCache`，但尚无不可丢失的 SQLite 持久化与隔离凭据能力。缺少宿主托管的持久化底座会带来三个问题：
 
 1. **第一方插件被迫在宿主建专表**：每写一个插件就在 `src/main/data/db/schemas/` 新增业务表和 Drizzle 迁移，既让主库迁移链与具体插件耦合，也违背 Second-Plugin Test。
 2. **第三方插件无法持久化并关联宿主业务实体**：外部插件既不能改 Cherry 源码，也不能对主 SQLite 执行 DDL，却同样需要全局持久化状态、挂载在核心实体（`session`、`workspace`、`agent`、`topic`、`assistant`、`knowledge`、`model`）上的持久元数据以及安全凭据存储。
@@ -141,7 +141,7 @@ export interface PluginEntityWriteIntent {
 
 ### 4. 宿主 `PluginStorageService`、级联清理、迁移与生命周期语义
 
-[SDK 查询提案](../../proposed/architecture/2026-12-30-github-server-queries.md)计划将实时查询与可清除的键值条目都纳入清缓存范围，内存和磁盘的底层句柄仅供宿主内部使用。下文对业务状态、凭据和受保护路径的保留规则保持不变。
+[服务端查询契约](2026-12-30-github-server-queries.md)规定了实时读取和可清除快照的归属。评审会话关联决定用户能从哪个 PR 打开或删除会话，因此保存在 `ctx.storage` 中，清缓存后仍然有效。下文对业务状态、凭据和受保护路径的保留规则继续适用。
 
 在 `src/main/data/services/PluginStorageService.ts` 实现直接导入单例（对齐 [PinService.ts](../../../../src/main/data/services/PinService.ts) 与 [TagService.ts](../../../../src/main/data/services/TagService.ts)），`inArray` 查询统一按 500 分片：
 
@@ -150,7 +150,7 @@ export interface PluginEntityWriteIntent {
 - **插件自身 Schema 迁移**：插件通过 `value_json` 内的 `schemaVersion` 及 `plugin_kv` 中的 `__schema_version` 自管版本；小字段变更做读时懒升级，涉及多键重组的升级在 `setup(ctx)` 激活期用 `ctx.storage.batch([assertKvRevision, ...])` 原子完成。
 - **四档生命周期数据留存语义**：
   - **Disable（停用）**：推进 `generation` 围栏并释放运行态，完整保留 `plugin_kv`、`plugin_entity_state` 与 `plugin_secret`。
-  - **Clear Cache（清缓存，`plugin.clear_cache`）**：仅清空 `memoryCache` 与 `persistCache`，绝不触碰三张 SQLite 持久表。
+  - **清缓存**（`plugin.clear_cache`）重置实时查询，清除内存条目和持久快照，保留 SQLite 业务记录和凭据。
   - **Clear Data（清数据，`plugin.clear_data`）**：清空该 `pluginId` 的 `plugin_kv`、`plugin_entity_state` 与缓存；默认保留 `plugin_secret`（仅显式传 `includeSecrets: true` 时一并清除）。宿主持有的 `agent_workspace_environment.provisioner_state_json` 生命周期状态以及 `feature.plugins.data` 下经宿主注册的受保护路径（如活跃或以 `keepFiles` 保留的工作区环境目录）跨 `Clear Data` 保留。
   - **Uninstall（卸载，仅外部插件）**：Quiesce（推进 `generation`） -> 释放运行态 -> 原子清除 `plugin_secret`、`plugin_kv`、`plugin_entity_state`、缓存与第 3 层私有目录（`feature.plugins.data/<pluginId>`）。
 - **第 3 层私有目录**：在 [pathRegistry.ts](../../../../src/main/core/paths/pathRegistry.ts) 注册 `'feature.plugins.data'`（放入 `NO_ENSURE`）预留给未来需自建 SQLite 或向量索引的重型插件；在真实消费者出现前暂不向 `ServerPluginContext` 暴露原始目录路径。
@@ -189,6 +189,6 @@ export interface PluginEntityWriteIntent {
 
 ## Consequences
 
-- **超大 JSON 载荷写入 `plugin_kv` / `plugin_entity_state`**：若插件滥用 SQLite KV 存数 MB 二进制或缓存会撑大主库。通过严格单值字节上限（256 KiB）、单批条数上限（100 条）以及文档明确区分可丢失 `Cache` 与第 3 层独立目录来缓解。
+- **超大 JSON 载荷写入 `plugin_kv` / `plugin_entity_state`**：若插件滥用 SQLite KV 存数 MB 二进制或缓存会撑大主库。通过严格单值字节上限（256 KiB）、单批条数上限（100 条）以及文档明确区分保存可丢失数据的 `ctx.cache` 与第 3 层独立目录来缓解。
 - **未来新增 `EntityType` 漏接级联清理**：扩展 `EntityType` 时需同步在对应实体的删除事务中接入 `pluginStorageService.purgeForEntity(ies)Tx`（与 `PinService` / `TagService` 一致）。通过 `setupTestDatabase()` 级联单测中的编译期穷尽映射 `Record<EntityType, ...>` 机械兜底（新增 `EntityType` 未补齐真实永久删除级联用例前直接 `typecheck` 失败），辅以清晰的服务 JSDoc。
 - **统一加密落地前的 SQLite 凭据存放**：`plugin_secret` 沿用 Cherry 现有主进程 SQLite 凭据约定（对齐 `userProvider.authConfig`，不单独走 `safeStorage`）；独立成表后，未来统一加密层上线时可一次性覆盖全部插件凭据。

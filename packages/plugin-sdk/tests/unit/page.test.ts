@@ -37,6 +37,45 @@ it('recovers invalidations missed during a read without replaying a revision on 
   expect(close).toHaveBeenCalledOnce()
 })
 
+it('suspends the revision stream when hidden and ignores late messages from retired streams', async () => {
+  const document = Object.assign(new EventTarget(), { hidden: true })
+  const window = new EventTarget()
+  const streams: Array<{ close: ReturnType<typeof vi.fn>; onmessage?: (message: { data: string }) => void }> = []
+  vi.stubGlobal('document', document)
+  vi.stubGlobal('window', window)
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      close = vi.fn()
+      constructor() {
+        streams.push(this)
+      }
+    }
+  )
+  vi.stubGlobal('fetch', async () => Response.json({ modelId: 'model', data: [], cacheVersion: 0 }))
+  const notify = vi.fn()
+  const page = await readPage()
+  const off = page.onInvalidate(notify)
+  expect(streams).toHaveLength(0)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  streams[0].onmessage?.({ data: '1' })
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(streams[0].close).toHaveBeenCalledOnce()
+  window.dispatchEvent(new Event('online'))
+  expect(streams).toHaveLength(1)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  streams[0].onmessage?.({ data: '3' })
+  streams[1].onmessage?.({ data: '2' })
+  expect(notify).toHaveBeenCalledTimes(2)
+  off()
+  window.dispatchEvent(new Event('online'))
+  expect(streams[1].close).toHaveBeenCalledOnce()
+  expect(streams).toHaveLength(2)
+})
+
 it('keeps RPC calls on the model that rendered them, even after another read', async () => {
   const rpc = { items: { list: oc, update: oc } }
   const request = vi

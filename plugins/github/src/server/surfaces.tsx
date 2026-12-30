@@ -5,13 +5,14 @@ import { genUi, ui } from '@cherrystudio/plugin-sdk/gen-ui'
 import type {
   ServerPluginContext,
   SurfaceAction,
+  SurfaceReader,
   SurfaceProvider,
   SurfaceDeclaration,
   SurfaceSnapshot
 } from '@cherrystudio/plugin-sdk/server'
 import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
 
-import { githubEvents, type GitHubPrUpdatedPayload } from '../events'
+import { githubEvents } from '../events'
 import {
   summarizePrChecks,
   getGitHubIdentityKey,
@@ -213,10 +214,17 @@ export function createReviewSurfaces(
     else logins.delete(status.host)
     return status
   }
-  const workspace = async (path: string, sessionId: string, signal: AbortSignal, configured: GhAuthStatus) => {
+  const workspace = async (
+    path: string,
+    sessionId: string,
+    signal: AbortSignal,
+    configured: GhAuthStatus,
+    reader?: SurfaceReader
+  ) => {
     const status = await adapter.getWorkspaceStatus(path, {
       sessionId,
       signal,
+      reader,
       authForHost: async (host) => (host === configured.host ? configured : observe(signal, host))
     })
     const account =
@@ -225,9 +233,9 @@ export function createReviewSurfaces(
         : getGitHubIdentityKey(configured)
     return { status, account }
   }
-  const detail = async (target: GitHubItemTarget, account: string, signal: AbortSignal) => {
+  const detail = async (target: GitHubItemTarget, account: string, signal: AbortSignal, reader?: SurfaceReader) => {
     const { owner, repo, number, host } = target
-    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host)
+    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host, reader)
     if (
       !result ||
       (result.viewerLogin && gitHubViewerKey(host, result.viewerLogin) !== account) ||
@@ -243,33 +251,13 @@ export function createReviewSurfaces(
       const { tokens } = githubEvents
       if (matches(tokens['github.auth.changed'])) return true
       const page = 'route' in view ? view : undefined
-      if (page?.route === 'issues') return matches(tokens['github.issue.updated'])
-      if ((!page || page.route === 'create') && view.scope?.workspacePath && matches(vcsTargetBranchChangedEvent))
-        return true
-      const affected = (change: GitHubPrUpdatedPayload) => {
-        const host = change.host ?? configuredHost
-        if (page?.route === 'inbox')
-          return !host || !configuredHost || host.toLowerCase() === configuredHost.toLowerCase()
-        // A remote PR is shared across clones. Workspace-only changes stay on their originating path.
-        if (
-          (!change.owner || !change.repo) &&
-          change.workspacePath &&
-          change.workspacePath !== view.scope?.workspacePath
+      // Session ownership is durable storage, independent of the remote PR result.
+      if (page?.route === 'inbox')
+        return matches(
+          tokens['github.pr.sessions.changed'],
+          (change) => !configuredHost || change.host.toLowerCase() === configuredHost.toLowerCase()
         )
-          return false
-        const includes = ({ target }: Pick<SurfaceAction, 'target'>) =>
-          (!host || !target.host || host.toLowerCase() === String(target.host).toLowerCase()) &&
-          (!change.owner || change.owner.toLowerCase() === String(target.owner).toLowerCase()) &&
-          (!change.repo || change.repo.toLowerCase() === String(target.repo).toLowerCase()) &&
-          (change.number === undefined || target.number === undefined || change.number === target.number)
-        if ('route' in view) return includes(view)
-        return view.actions === undefined || view.actions.some(includes)
-      }
-      return (
-        matches(tokens['github.pr.updated'], affected) ||
-        matches(tokens['github.pr.merged'], affected) ||
-        (page?.route === 'inbox' && matches(tokens['github.pr.sessions.changed'], affected))
-      )
+      return (!page || page.route === 'create') && !!view.scope?.workspacePath && matches(vcsTargetBranchChangedEvent)
     },
     async readStatus(locale, signal) {
       const labels = language(locale)
@@ -349,14 +337,14 @@ export function createReviewSurfaces(
       await Promise.all(others.map((host) => observe(signal, host)))
       return JSON.stringify([configured.host, getGitHubIdentityKey(configured), generation])
     },
-    async read(scope, signal) {
+    async read(scope, signal, reader) {
       const configured = await adapter.getAuthStatus(signal)
       let account = getGitHubIdentityKey(configured)
       const rows: Row[] = []
       let repository: ExpectedGitHubRepo | undefined
       const { workspacePath, sessionId } = scope
       if (workspacePath) {
-        const current = await workspace(workspacePath, sessionId, signal, configured)
+        const current = await workspace(workspacePath, sessionId, signal, configured, reader)
         const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo } = current.status
         account = current.account ?? null
         if (account && isGitHubRepo && ghAuthenticated && owner && repo && host) {
@@ -372,7 +360,7 @@ export function createReviewSurfaces(
         if (!account.startsWith(target.host + '::') || seen.has(key)) continue
         seen.add(key)
         try {
-          const result = await detail(target, account, signal)
+          const result = await detail(target, account, signal, reader)
           rows.push({
             ...target,
             title: result.title,
@@ -389,13 +377,19 @@ export function createReviewSurfaces(
       if (!rows.length && unavailable) throw unavailable
       return snapshot(rows, language(scope.locale), account, repository)
     },
-    async readPage({ route, scope, target, locale }, signal) {
+    async readPage({ route, scope, target, locale }, signal, reader) {
       const configured = await adapter.getAuthStatus(signal, true)
       const account = getGitHubIdentityKey(configured)
       const labels = language(locale)
       if (route === 'inbox' || route === 'issues') return { labels, account, host: configured.host }
       if (route === 'create' && scope?.workspacePath) {
-        const { status, account: viewer } = await workspace(scope.workspacePath, scope.sessionId, signal, configured)
+        const { status, account: viewer } = await workspace(
+          scope.workspacePath,
+          scope.sessionId,
+          signal,
+          configured,
+          reader
+        )
         if (!status.isGitHubRepo || !status.host || !status.owner || !status.repo || !status.ghAuthenticated || !viewer)
           throw new Error('No GitHub repository')
         const { host, owner, repo, branch, prDefaultDraft, pr } = status
@@ -427,7 +421,7 @@ export function createReviewSurfaces(
       const viewer = selected.host === configured.host ? account : logins.get(selected.host)?.account
       if (route !== 'detail' || viewer !== issued) throw new Error('Invalid page')
       const { host, owner, repo, number } = selected
-      const pullRequest = await detail(selected, issued, signal)
+      const pullRequest = await detail(selected, issued, signal, reader)
       const { baseRefOid, headRefOid } = pullRequest
       if (!headRefOid || !baseRefOid) throw new Error('Missing comparison')
       const { commitOid, diff, truncated } = await adapter.getRepoPullRequestDiff(

@@ -879,6 +879,9 @@ importers:
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+      '@tanstack/query-core':
+        specifier: 5.109.0
+        version: 5.109.0
       '@tanstack/react-router':
         specifier: ^1.170.18
         version: 1.170.33(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2886,6 +2889,9 @@ importers:
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
+      '@tanstack/query-core':
+        specifier: 5.109.0
+        version: 5.109.0
     devDependencies:
       '@modelcontextprotocol/server':
         specifier: 2.6.0
@@ -9467,6 +9473,9 @@ packages:
   '@tanstack/history@1.162.2':
     resolution: {integrity: sha512-Lemp3DJbzNqcin/nZpWxycDaEqySDbnIshDbyHJMMCapD4ZQMe57szRpBXOfzfP6fyWAtHNrLrcBUyANJ6Vlow==}
     engines: {node: '>=20.19'}
+
+  '@tanstack/query-core@5.109.0':
+    resolution: {integrity: sha512-D4HU6uqb2+PQfew0sr2nPJNrN3r10DNohrrlRoqaPXu8UznIt0VlIpfVRAlihfnmt3J0clIc/inD5qja5c2Weg==}
 
   '@tanstack/react-router@1.170.33':
     resolution: {integrity: sha512-iNnI98vH3kO/V4dy6YM0CInhqwWBddU0G5wZK5jiMvr3HsK2avDQSRx3RY/y6v+6zQAqb2kD6hUPHIenrJBTSw==}
@@ -24264,6 +24273,8 @@ snapshots:
       vite: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
 
   '@tanstack/history@1.162.2': {}
+
+  '@tanstack/query-core@5.109.0': {}
 
   '@tanstack/react-router@1.170.33(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:

@@ -26,7 +26,40 @@ exports a React entry. The GitHub Worker bundles React and imports `./gen-ui/wor
 
 Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub summary](../../plugins/github/src/worker/ReviewSummary.tsx) uses `ui.Button` from `./gen-ui/worker`. The [host](../../src/renderer/components/plugins/PluginSurface.tsx) renders its document with the workspace build of `@cherrystudio/ui/gen-ui`. [Git](../../plugins/vcs/src/server/surfaces.ts) requests [version control components](../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) that the desktop already implements.
 
-The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls share status through the host's scoped query cache.
+The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls use typed RPC. The [Git Server](../../plugins/vcs/src/server/index.ts) shares concurrent status reads and invalidates the affected checkout before notifying its controls, even after a partial write. The host owns file selection, the commit draft and navigation to the diff.
+
+## Share reads and save snapshots
+
+Use `ctx.query` to read current data, whether it comes from a local command or a remote service. Use `ctx.cache` to keep an explicit disposable value, such as the count at startup. The [example](tests/boundary/query.consumer.ts) requires the `workspace.list` permission. The observer and the startup read share one request.
+
+```ts
+import { defineServerPlugin, QueryObserver } from '@cherrystudio/plugin-sdk/server'
+
+export default defineServerPlugin({
+  id: 'cherry.workspace-count',
+  async setup(ctx) {
+    const options = {
+      queryKey: ['workspace-count'],
+      queryFn: async () => (await ctx.api.workspace.list()).length
+    }
+    const history = ctx.cache.namespace<number>('history', { persist: true })
+    const previous = history.get('at-startup')
+    const stop = new QueryObserver(ctx.query, options).subscribe(({ data }) => {
+      if (data !== undefined) ctx.logger.debug('Current workspace count', { count: data })
+    })
+    ctx.onDispose(stop)
+    const count = await ctx.query.query(options)
+    ctx.logger.debug('Workspace count at startup', { previous, count })
+    history.set('at-startup', count)
+  }
+})
+```
+
+Cherry supplies one TanStack Query client per Server activation. Import `QueryObserver` and the `QueryClient` type from `@cherrystudio/plugin-sdk/server`. The host defaults to 30 seconds of freshness, five minutes of idle retention and no automatic retries. Local commands work offline. Keep query keys and clients on the Server. Include the verified account, repository, filters and revision when they change the answer. Recheck access before serving a warm result.
+
+After an approved write, invalidate the affected queries with `ctx.query.invalidateQueries`. Keep writes out of query functions. For a [live view](../../plugins/github/src/server/githubQueries.ts), attach its observer before reading, use the query function’s signal for shared work, and unsubscribe on `reader.signal`. The request signal cancels only that caller. Notify `reader.changed()` when the visible answer changes. A one-time read needs no lasting observer.
+
+`ctx.cache.namespace<T>(name, options)` offers synchronous `get`, `set`, `delete` and `clear`. Entries live in memory unless you set `persist: true` for JSON snapshots. Use `ttlMs` for expiration and `maxEntries` to cap the namespace. A zero TTL expires immediately. Obtain the handle before each capture. Clear Cache retires old handles, so check the boolean returned by `set` before reporting a save. Use `ctx.storage` for durable records such as review session ownership and `ctx.secrets` for credentials.
 
 ## Build an isolated page
 
@@ -36,9 +69,9 @@ Declare `page` in [the Vite config](../../plugins/github/vite.config.ts). The CL
 2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
 3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before preparing the preview. Run only the validated command after confirmation. The client’s choice of transport grants no authority.
 
-Use `ctx.cache` on the Server to share entries and in-flight reads across slots and WebViews. Invalidate changed entries before emitting a typed event. Use [`shouldRefresh`](../../plugins/github/src/server/surfaces.tsx) to match events to visible slots and pages. Only the Server sees event payloads for this decision. The page receives a revision and rereads its current query. Keep drafts, filters and selection in the view.
+The page receives a revision and rereads its current query. Keep drafts, filters and selection in the view. Use [`shouldRefresh`](../../plugins/github/src/server/surfaces.tsx) for independent events such as a session changing its target branch. An observed query already notifies its readers after a write.
 
-For a [React page](../../plugins/github/src/ui/GitHubPrInboxPage.tsx), bind the handler returned by `usePageInvalidation(reload, focus)` to the refresh button. Without React, subscribe with `page.onInvalidate(reload)` and call `page.onRefreshClick(focus)` from the button. Normal reads take no cache override. The host accepts one refresh per recent guest interaction. In [`refreshPage`](../../plugins/github/src/server/pages.ts), check the optional focus against items issued to that model, invalidate the matching entries and emit a typed event with `source: 'manual'` for other views. On a host retry after the guest closed, only the route and its original target are available.
+For a [React page](../../plugins/github/src/ui/GitHubPrInboxPage.tsx), bind the handler returned by `usePageInvalidation(reload, focus)` to the refresh button. Without React, subscribe with `page.onInvalidate(reload)` and call `page.onRefreshClick(focus)` from the button. Normal reads take no cache override. The host accepts one refresh per recent guest interaction. In [`refreshPage`](../../plugins/github/src/server/pages.ts), check the optional focus against items issued to that model, refresh only the matching queries and let their observers notify other views. On a host retry after the guest closed, only the route and its original target are available.
 
 The desktop owns window actions and the Agent composer. The WebView owns its own React tree. Use public `@cherrystudio/ui` styles and `@cherrystudio/ui/diff` for review annotations.
 

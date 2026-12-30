@@ -245,7 +245,7 @@ export class PluginPageService extends BaseService {
     const close = () => {
       if (!this.views.delete(id)) return
       clearTimeout(timer)
-      actions.cancel()
+      actions.dispose()
       controller.abort()
       owner.removeListener('did-attach-webview', attach)
       owner.removeListener('destroyed', close)
@@ -272,6 +272,7 @@ export class PluginPageService extends BaseService {
       owner.removeListener('did-attach-webview', attach)
       guest.setWindowOpenHandler(() => ({ action: 'deny' }))
       guest.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
+      guest.on('focus', actions.invalidate)
       guest.on('will-navigate', deny)
       guest.on('will-frame-navigate', deny)
       guest.on('will-redirect', deny)

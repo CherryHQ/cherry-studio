@@ -339,7 +339,7 @@ function SessionDiffReviewPanel({
     const merged: DiffSourceEntry[] = [
       ...pluginSources.map((entry) => ({
         pluginId: entry.pluginId,
-        generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+        generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
         contribution: entry.contribution
       })),
       { contribution: builtInSource }
@@ -720,7 +720,7 @@ function SessionDiffReviewPanel({
     const unsubscribers: Array<() => void> = []
     const entries: DiffSourceEntry[] = pluginSources.map((entry) => ({
       pluginId: entry.pluginId,
-      generation: pluginHostBridge?.getGeneration?.(entry.pluginId),
+      generation: pluginHostBridge?.getBarrier?.(entry.pluginId).generation || undefined,
       contribution: entry.contribution
     }))
     if (builtInSubscription) entries.push({ contribution: builtInSubscription })

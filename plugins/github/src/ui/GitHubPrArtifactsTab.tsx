@@ -133,6 +133,12 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
     sessionOverviewPrKey({ owner, repo, number })
   )
   const headRefOid = detail.headRefOid || undefined
+  useLayoutEffect(
+    () => () => {
+      if (owner && repo) void client.list.release({ part: 'reports', owner, repo, number }).catch(() => {})
+    },
+    [client, owner, repo, number]
+  )
 
   useLayoutEffect(() => {
     // Activity can resume the view after the active CLI credential changed.

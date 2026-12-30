@@ -342,8 +342,7 @@ const baseRendererImportPatterns = [
 ]
 const rendererImports = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
 const pluginBridgeIsolation = {
-  regex:
-    '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/plugins(?:/|$)|.*/(?:pluginUi|agentPluginSlots|pluginQuery)(?:[.]ts)?$)',
+  regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/plugins(?:/|$)|.*/(?:pluginUi|agentPluginSlots)(?:[.]ts)?$)',
   message: 'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
 }
 const commandWriter = {

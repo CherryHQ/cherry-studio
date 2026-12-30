@@ -32,7 +32,7 @@ sources:
   - src/renderer/hooks/plugins/pluginScope.ts
   - src/renderer/hooks/plugins/agentScope.ts
   - src/renderer/types/plugin.ts
-  - src/renderer/types/pluginQuery.ts
+  - src/main/services/plugins/pluginCache.ts
   - packages/plugin-sdk/src/server/cache.ts
   - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -44,7 +44,7 @@ sources:
   - plugins/vcs/plugin.json
   - plugins/vcs/src/server/surfaces.ts
   - plugins/vcs/vite.config.ts
-  - src/renderer/services/plugins/pluginUiQuery.ts
+  - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
   - src/main/features/plugins/package/community.ts
   - scripts/official-plugins/trial.sh
@@ -96,7 +96,9 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
 
-窗口和 WebView 共用[服务端](../../../../plugins/github/src/server/index.ts)的缓存和进行中的请求。先让缓存项失效，再发送类型化事件。用 [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) 指定哪些视图收到版本更新通知。把 `usePageInvalidation` 返回的处理函数绑定到刷新按钮，每次用户操作最多刷新一次。清除缓存保留草稿和选中项。清除数据会重置会话视图。
+[插件服务端](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots)通过 `ctx.query` 在一次激活期间共享实时查询。[GitHub](../../../../plugins/github/src/server/githubQueries.ts) 写入后只让受影响的查询失效。活跃视图收到版本号后重新读取结果。刷新按钮绑定 `usePageInvalidation`，每次用户操作只刷新一次。[`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) 只处理独立事件。Git 原生控件在渲染进程保留草稿和文件选择，由 [Git 插件](../../../../plugins/vcs/src/server/index.ts)管理查询。
+
+用 `ctx.cache` 保存可丢弃的快照。清除缓存会删除快照并刷新活跃查询，保留草稿、选择和 `ctx.storage` 中用于校验[评审会话](../../../../plugins/github/src/server/pageAgent.ts)访问权限的账号与 PR 关联。清除数据会重置插件状态。
 
 官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
@@ -131,8 +133,8 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 - `INV-PLUGIN-05` — 社区与官方插件打包渠道保持严格隔离：`--community` 拒绝保留的 `cherry.*`、`builtin.*` 与 `@cherrystudio/*` 命名空间，官方校验拒绝社区压缩包，且两者均不执行包内代码。（执行保障：`scripts/official-plugins/community.test.ts`）
 - `INV-PLUGIN-06` — 社区目录锁定拒绝修改已锁定版本的字节，在下架时保留身份绑定而不触发紧急撤销，并将宿主侧社区预览限制为只读、不启用原生执行。（执行保障：`scripts/official-plugins/registry.test.ts`）
 - `INV-PLUGIN-07` — 宿主托管的插件 UI 缓存（`useSharedCache`、`usePersistCache`）按 `(pluginId, key)` 隔离状态，通过宿主 `CacheService` 保持 `useSharedCache` 挂载只读，在主进程 `persist-cache.json` 上执行精确 UTF-8 字节上限，并将写入置于宿主 `(generation, cacheEpoch)` 屏障保护之下。（执行保障：`src/renderer/components/plugins/__tests__/PluginCacheBridges.test.tsx`、`src/main/services/plugins/__tests__/pluginPersistCache.test.ts`）
-- `INV-PLUGIN-08` — 服务端 `ctx.cache` 在同一插件的所有单例命名空间之间共享单一带外宿主 `cacheEpoch`，维护 L1/L2 内存与持久化一致性，并在不向有界缓存表写入哨兵键的前提下拦截清理前或陈旧的在途提交。（执行保障：`packages/plugin-sdk/tests/unit/cache.test.ts`、`plugins/github/src/server/__tests__/githubAdapter.test.ts`）
-- `INV-PLUGIN-09` — 带 Schema 的插件事件（`defineEvents`）在每个边界只执行一次校验并附带 O(N) 结构化可克隆性检查，并驱动由宿主 SWR 运行时承载的 `usePluginQuery` 重新验证，同时具备按插件分区的有界 LRU 淘汰与屏障触发中止。（执行保障：`packages/plugin-sdk/tests/unit/events.test.ts`、`src/renderer/components/plugins/__tests__/PluginQuery.test.tsx`）
+- `INV-PLUGIN-08` — 每次激活都有独立的 `ctx.query`。清除缓存会拦截仍在执行的旧请求，重置活跃查询，令旧的 `ctx.cache` 句柄失效，并保留持久业务数据。（执行保障：`src/main/services/plugins/__tests__/PluginRegistryService.test.ts`、`plugins/github/src/server/__tests__/surfaces.test.ts`）
+- `INV-PLUGIN-09` — 类型化事件在边界校验载荷。Git 先让对应工作区的查询失效，再发出变更事件。GitHub 由查询订阅通知受影响的视图，避免事件再次触发读取。（执行保障：`packages/plugin-sdk/tests/unit/events.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`、`plugins/github/src/server/__tests__/githubAdapter.test.ts`）
 
 ## 已废弃与反模式（Deprecated & Anti-patterns）
 

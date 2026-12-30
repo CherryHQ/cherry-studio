@@ -6,8 +6,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import type { VcsProvider } from '../../contract'
 import type { VcsTurnSnapshotsUpdatedPayload } from '../../contract/events'
 import { createDiffScopes } from '../diffScopes'
@@ -34,22 +34,9 @@ const git = createGit({
   findExecutable: async (name) => (name === 'git' ? gitPath : null)
 })
 
-function createMemoryPersistCache(): PluginCacheHandle {
-  const store = new Map<string, unknown>()
-  return {
-    get<T>(key: string) {
-      return store.get(key) as T | undefined
-    },
-    set<T>(key: string, value: T) {
-      store.set(key, value)
-    },
-    delete(key: string) {
-      store.delete(key)
-    },
-    clear() {
-      store.clear()
-    }
-  }
+function createMemoryPersistCache() {
+  const { cache, clearCache } = pluginServerFixture()
+  return { ...cache, clear: clearCache }
 }
 
 describe('createTurnSnapshotManager', () => {
@@ -122,7 +109,6 @@ describe('createTurnSnapshotManager', () => {
     })
     expect(diff.map((f) => f.path).sort()).toEqual(['a.txt', 'new.txt'])
 
-    // C8: clearing plugin persistCache removes disposable turn snapshots immediately.
     cache.clear()
     expect(await manager.listTurns(repo, { sessionId: 'sess-1' })).toEqual([])
   })
@@ -149,15 +135,32 @@ describe('createTurnSnapshotManager', () => {
     expect(history.some((scope) => scope.kind === 'turn')).toBe(false)
   })
 
+  it('fences a turn that straddles Clear Cache and lets the next turn save normally', async () => {
+    const { cache, clearCache } = pluginServerFixture()
+    const onSnapshotSaved = vi.fn()
+    const manager = createTurnSnapshotManager({ provider, cache, onSnapshotSaved })
+    for (const assistantMessageId of ['old', 'new']) {
+      const turn = { sessionId: 'session', workspacePath: repo, assistantMessageId }
+      await manager.onTurnBefore({ ...turn, timing: 'before-send' })
+      await writeFile(path.join(repo, 'tracked.txt'), assistantMessageId)
+      if (assistantMessageId === 'old') clearCache()
+      await manager.onTurnAfter({ ...turn, status: 'completed' })
+    }
+    expect(onSnapshotSaved).toHaveBeenCalledOnce()
+    const reopened = createTurnSnapshotManager({ provider, cache })
+    expect(await reopened.listTurns(repo, { sessionId: 'session' })).toMatchObject([{ assistantMessageId: 'new' }])
+    expect(sh(repo, 'status', '--short')).toContain('tracked.txt')
+  })
+
   it('does not notify panel when persisting snapshot fails', async () => {
     const onSnapshotSaved = vi.fn()
-    const failingCache: PluginCacheHandle = {
-      get: () => undefined,
-      set: () => {
-        throw new Error('disk full')
-      },
-      delete: () => {},
-      clear: () => {}
+    const failingCache = {
+      namespace: () => ({
+        get: () => undefined,
+        set: () => false,
+        delete: () => {},
+        clear: () => {}
+      })
     }
     const manager = createTurnSnapshotManager({ provider, cache: failingCache, onSnapshotSaved })
 

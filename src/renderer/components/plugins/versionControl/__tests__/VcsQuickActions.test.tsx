@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,10 +12,11 @@ import { VcsQuickActions } from '../VcsQuickActions'
 let status: VcsActionStatus
 const execute = vi.fn()
 const mockNotify = vi.fn()
-const mockRpcClient = { changes: { status: () => status, execute: (input: unknown) => execute(input) } }
+const subscribe = vi.fn()
+const mockRpcClient = { changes: { status: async () => status, execute: (input: unknown) => execute(input) } }
 
 vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
-  usePluginQuery: ({ fetcher }: { fetcher: (input: object) => unknown }) => ({ data: fetcher({}) }),
+  usePluginEventSubscriber: () => subscribe,
   useWindow: () => ({ notify: mockNotify }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
@@ -81,9 +82,10 @@ describe('VcsQuickActions', () => {
 
   afterEach(() => cleanup())
 
-  it('hides when the provider publishes no summary or actions', () => {
+  it('hides when the provider publishes no summary or actions', async () => {
     status = { ...status, dirtyCount: 0, summary: undefined, actions: [] }
     render(<VcsQuickActions scope={sessionScope} />)
+    await act(async () => {})
     expect(screen.queryByTestId('vcs-quick-actions')).toBeNull()
   })
 
@@ -93,8 +95,8 @@ describe('VcsQuickActions', () => {
       const user = userEvent.setup()
       execute.mockResolvedValue({ kind: 'success', labelKey: 'Revision saved', values: { revision: 'abcdef1' } })
       render(<VcsQuickActions scope={sessionScope} />)
-      expect(screen.getByText('changes.file_count:{"count":1}')).toBeTruthy()
-      await user.click(screen.getByRole('button', { name: action.labelKey }))
+      expect(await screen.findByText('changes.file_count:{"count":1}')).toBeTruthy()
+      await user.click(await screen.findByRole('button', { name: action.labelKey }))
       expect(screen.getByRole('heading', { name: action.titleKey })).toBeTruthy()
       await user.type(screen.getByPlaceholderText('changes.commit.placeholder'), '  a message  ')
       await user.click(screen.getByTestId('vcs-quick-dialog-submit'))
@@ -112,14 +114,16 @@ describe('VcsQuickActions', () => {
   it('keeps the original target while a message dialog is open and retains a rejected draft', async () => {
     const user = userEvent.setup()
     status = { ...status, label: 'My workspace' }
-    const view = render(<VcsQuickActions scope={sessionScope} />)
-    await user.click(screen.getByRole('button', { name: 'Save locally' }))
+    render(<VcsQuickActions scope={sessionScope} />)
+    await user.click(await screen.findByRole('button', { name: 'Save locally' }))
     await user.type(screen.getByPlaceholderText('changes.commit.placeholder'), 'pending')
     execute.mockRejectedValue(
       new PluginError(PluginErrorCode.CONFLICT, 'stale', { data: { labelKey: 'target.changed' } })
     )
     status = { ...status, target: 'other', label: 'New workspace', dirtyCount: 3 }
-    view.rerender(<VcsQuickActions scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     expect(screen.getByTestId('mock-dialog')).toHaveTextContent('changes.file_count:{"count":1} · My workspace')
     await user.click(screen.getByTestId('vcs-quick-dialog-submit'))
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ target: 'feat/quick' }))
@@ -133,7 +137,7 @@ describe('VcsQuickActions', () => {
       new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'fallback', { data: { labelKey: 'changes.push.local_target' } })
     )
     render(<VcsQuickActions scope={sessionScope} />)
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Publish branch' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Publish branch' }))
     expect(mockNotify).toHaveBeenCalledWith({
       level: 'error',
       title: 'changes.toast.action_failed',
@@ -147,7 +151,7 @@ describe('VcsQuickActions', () => {
       status.actions = [action]
       execute.mockResolvedValue({ kind: 'success', labelKey: 'Synced' })
       render(<VcsQuickActions scope={sessionScope} />)
-      await userEvent.setup().click(screen.getByRole('button', { name: action.labelKey }))
+      await userEvent.setup().click(await screen.findByRole('button', { name: action.labelKey }))
       expect(execute).toHaveBeenCalledExactlyOnceWith({
         workspacePath: '/repo',
         target: 'feat/quick',
@@ -157,28 +161,30 @@ describe('VcsQuickActions', () => {
     }
   )
 
-  it('shows conflicts without synthesizing additional buttons', () => {
+  it('shows conflicts without synthesizing additional buttons', async () => {
     status = { ...status, summary: 'changes.commit.conflicts', actions: [] }
     render(<VcsQuickActions scope={sessionScope} />)
-    expect(screen.getByText(/^changes.commit.conflicts/)).toBeTruthy()
+    expect(await screen.findByText(/^changes.commit.conflicts/)).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('honors disabled actions and closes the draft after partial success', async () => {
     const user = userEvent.setup()
     status.actions = [save, { ...publish, disabled: true }]
-    const view = render(<VcsQuickActions scope={sessionScope} />)
-    expect(screen.getByRole('button', { name: 'Publish now' })).toBeDisabled()
+    render(<VcsQuickActions scope={sessionScope} />)
+    expect(await screen.findByRole('button', { name: 'Publish now' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save locally' })).toBeEnabled()
     status.actions = [save, publish]
-    view.rerender(<VcsQuickActions scope={sessionScope} />)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
     execute.mockResolvedValue({
       kind: 'partial',
       revision: 'abcdef1',
       labelKey: 'changes.push.branch_changed',
       message: 'changed'
     })
-    await user.click(screen.getByRole('button', { name: 'Publish now' }))
+    await user.click(await screen.findByRole('button', { name: 'Publish now' }))
     await user.type(screen.getByPlaceholderText('changes.commit.placeholder'), 'send once')
     await user.click(screen.getByTestId('vcs-quick-dialog-submit'))
     expect(screen.getByText('changes.push.branch_changed')).toBeTruthy()

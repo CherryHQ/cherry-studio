@@ -59,7 +59,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
   const destroyed = new Emitter<{ id: string }>()
   const reset = new Emitter<{ id: string }>()
   const send = vi.fn()
-  const readPage = vi.fn(async () => ({ count: 42 }))
+  const readPage = vi.fn<NonNullable<SurfaceProvider['readPage']>>(async () => ({ count: 42 }))
   const allows = vi.fn((_key: string) => true)
   const publication = new SurfacePublication(
     {
@@ -190,7 +190,11 @@ it('allows a host retry once and ignores guest cache bypass headers', async () =
   const target = { route: 'list', locale: 'en-us', target: {} }
   for (const headers of [undefined, { 'X-Plugin-Refresh': '1' }]) {
     expect((await serve(new Request(page.src + 'model', { headers }))).status).toBe(200)
-    expect(readPage).toHaveBeenLastCalledWith(target, expect.any(AbortSignal))
+    expect(readPage).toHaveBeenLastCalledWith(
+      target,
+      expect.any(AbortSignal),
+      expect.objectContaining({ signal: expect.any(AbortSignal), changed: expect.any(Function) })
+    )
     expect(refreshPage).toHaveBeenCalledExactlyOnceWith(target)
   }
 })
@@ -205,7 +209,8 @@ it('forwards a bounded launchpad search without letting the guest select a diffe
   expect(search.status).toBe(200)
   expect(readPage).toHaveBeenCalledWith(
     { route: 'list', locale: 'en-us', target: {}, query: 'a+b & #🐈' },
-    expect.any(AbortSignal)
+    expect.any(AbortSignal),
+    expect.objectContaining({ signal: expect.any(AbortSignal), changed: expect.any(Function) })
   )
 })
 
@@ -382,6 +387,30 @@ it('requires a fresh interaction in this guest for each refresh and keeps approv
   await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
 })
 
+it('checks visible pages once a minute, releases suspended readers and rebinds on resume', async () => {
+  const { serve, page, guest, readPage } = await pageActions()
+  vi.useFakeTimers()
+  try {
+    const subscribe = async () => (await serve(new Request(page.src + 'changes'))).body!.getReader()
+    const initial = await subscribe()
+    const first = readPage.mock.calls[0][2]!
+    const data = (value?: Uint8Array) => new TextDecoder().decode(value)
+    expect(data((await initial.read()).value)).toBe('data: 0\n\n')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(data((await initial.read()).value)).toBe('data: 1\n\n')
+    await initial.cancel()
+    expect(first.signal.aborted).toBe(true)
+    first.changed()
+    await vi.advanceTimersByTimeAsync(180_000)
+    const resumed = await subscribe()
+    expect(data((await resumed.read()).value)).toBe('data: 2\n\n')
+    guest.emit('destroyed')
+    expect((await resumed.read()).done).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('streams only the current cache revision to its guest without cancelling a pending decision', async () => {
   const { serve, page, propose, send, publication, guest } = await pageActions()
   const changes = () => serve(new Request(page.src + 'changes'))
@@ -399,7 +428,7 @@ it('streams only the current cache revision to its guest without cancelling a pe
   expect(await next()).toBe('data: 2\n\n')
   await reader.cancel()
   const reconnected = (await changes()).body!.getReader()
-  expect(new TextDecoder().decode((await reconnected.read()).value)).toBe('data: 2\n\n')
+  expect(new TextDecoder().decode((await reconnected.read()).value)).toBe('data: 3\n\n')
   guest.emit('destroyed')
   expect((await reconnected.read()).done).toBe(true)
 })

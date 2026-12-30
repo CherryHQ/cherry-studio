@@ -20,6 +20,7 @@ const mockNotify = vi.fn()
 const refresh = vi.fn(async () => {})
 const mockRpcClient = {
   inbox: { review: vi.fn(), comment: vi.fn(), merge: mockMerge, replyThread: vi.fn(), resolveThread: vi.fn() },
+  list: { release: vi.fn(async () => null) },
   pr: { artifacts: vi.fn(), artifactCredential: vi.fn(), checkLog: vi.fn() },
   agent: { autofix: vi.fn(), address: vi.fn() }
 }
@@ -191,7 +192,10 @@ describe('GitHubPrRightPanel', () => {
 
     async function openArtifacts(detail: Partial<AccountPullRequestDetail> = {}) {
       const view = render(panel({ ...target, ...detail }))
-      fireEvent.click(await screen.findByText('pr.tabs.artifacts'))
+      const tab = await screen.findByText('pr.tabs.artifacts')
+      await act(async () => {
+        fireEvent.click(tab)
+      })
       return view
     }
     it('retires the previous account report when the model switches viewer', async () => {

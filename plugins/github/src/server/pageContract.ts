@@ -64,7 +64,11 @@ export const pageContract = {
       .output(AccountPullRequestDetailSchema.extend({ linkedSessionIds: z.array(id) }).nullable())
   },
   pr: { checkLog: pr.checkLog, artifacts: pr.artifacts, artifactCredential: pr.artifactCredential },
-  list: { view: oc.input(z.strictObject({ revision: z.int().positive(), view: listViewSchema })).output(z.null()) },
+  list: {
+    view: oc.input(z.strictObject({ revision: z.int().positive(), view: listViewSchema })).output(z.null()),
+    prefetch: oc.input(target).output(z.null()),
+    release: oc.input(target.extend({ part: z.enum(['detail', 'reports']) })).output(z.null())
+  },
   window: { openUrl: oc.input(z.strictObject({ url: z.url() })).output(z.null()) },
   agent: {
     list: oc.input(target).output(rpcType<readonly AgentSummary[]>()),

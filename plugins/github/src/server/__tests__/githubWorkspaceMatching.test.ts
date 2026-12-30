@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { VcsProvider, VcsRepository } from '@cherrystudio/plugin-vcs/contract'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import type { CliRunOptions, GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
 import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
@@ -88,6 +89,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
 
     let settings: GitHubPluginSettings = { ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' }
     const adapter = createGhCliGitHubAdapter(runner, {
+      ...pluginServerFixture(),
       getVcsProvider: () => vcs,
       getSettings: async () => settings
     })
@@ -133,6 +135,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const { runner, calls } = createMockGh()
 
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' })
@@ -171,6 +174,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const vcs = createMockVcs({})
       const { runner, calls } = createMockGh()
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: '../evil/host' })

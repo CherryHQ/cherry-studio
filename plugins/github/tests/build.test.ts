@@ -10,7 +10,6 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
-  createPluginCache,
   invokePluginRpc,
   isDefinedServerPlugin,
   type ServerPluginContext,
@@ -18,7 +17,9 @@ import {
 } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 
+import { pluginServerFixture } from '../../../tests/helpers/pluginServer'
 import type { ReviewSummaryProps } from '../src/reviewSummary'
+import { createMockVcs } from '../src/server/__tests__/mockVcs'
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -71,6 +72,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   expect(new Set(artwork.map((file) => readFileSync(join(root, 'assets', file), 'utf8'))).size).toBe(3)
   const server = readFileSync(join(root, 'server/index.mjs'), 'utf8')
   expect(server).not.toContain('builtin.github')
+  expect(server).not.toMatch(/@tanstack\/query-core|class QueryClient|class QueryObserver/)
   expect(server).toContain(name)
   expect(server).toContain(version)
   expect(server).toContain('vcs.repository')
@@ -82,6 +84,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   await (
     await load()
   ).setup({
+    ...pluginServerFixture(),
     system: {},
     paths: {},
     storage: {},
@@ -132,7 +135,9 @@ it('scopes the packaged review tool to one repository and credential per call wi
     ['/ambiguous', [remote('widgets'), { ...remote('fork'), name: 'upstream' }]]
   ])
   const vcs = { id: 'cherry.git', detectRepository: async (path: string) => ({ remotes: remotes.get(path) ?? [] }) }
+  const host = pluginServerFixture()
   await plugin.setup({
+    ...host,
     system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: {},
     storage: { kv: { list: async () => [{ key: 'settings.github.host', record: { value: 'trial.ghe.com' } }] } },
@@ -213,6 +218,16 @@ it('scopes the packaged review tool to one repository and credential per call wi
   expect(JSON.parse(b.content[0].text)).toEqual({ number: 42, title: 'tools', state: 'OPEN' })
 
   pending.clear()
+  await expect(call(one)).resolves.toEqual(a)
+  expect(pending.size).toBe(0)
+  remotes.set('/one', [remote('widgets'), { ...remote('fork'), name: 'fork' }])
+  await expect(call(one)).resolves.toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining('Cannot verify') }]
+  })
+  remotes.set('/one', [remote('widgets')])
+  await expect(call(one, AbortSignal.abort())).rejects.toThrow()
+  host.clearCache()
   const abort = new AbortController()
   const cancelled = call(one, abort.signal)
   const other = call(two)
@@ -222,6 +237,7 @@ it('scopes the packaged review tool to one repository and credential per call wi
   await expect(cancelled).rejects.toThrow()
   await expect(other).resolves.toEqual(b)
   for (const change of ['login', 'viewer', 'repository']) {
+    host.clearCache()
     pending.clear()
     const stale = call(one)
     await vi.waitFor(() => expect(pending.has('widgets')).toBe(true))
@@ -298,23 +314,19 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   const server = await load()
   expect(isDefinedServerPlugin(server)).toBe(true)
   const registerRpcRouter = vi.fn()
-  const getProviders = vi.fn(() => [])
+  const getProviders = vi.fn((): unknown[] => [])
   const tap = vi.fn()
   let inject = true
-  const status = {
-    isGitHubRepo: true,
-    pr: { state: 'OPEN', number: 42, title: 'Archive test', headRefName: 'feature', baseRefName: 'main' }
-  }
-  const cache = createPluginCache({ memoryCache: new Map() })
+  const host = pluginServerFixture()
   await server.setup({
-    system: {},
+    ...host,
+    system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: { data: output, userAssets: output },
     getProviders,
     registerRpcRouter,
     registerSurfaces: vi.fn(),
     registerMcpServer: vi.fn(),
     hooks: { tap },
-    cache,
     storage: { kv: { list: async () => [{ key: 'settings.agent.injectContext', record: { value: inject } }] } }
   })
   expect(resolveRouterProcedure(registerRpcRouter.mock.calls[0][0], ['pr', 'merge'])).toBeDefined()
@@ -328,9 +340,30 @@ it('preserves GitHub actions and Agent context preferences in the built server',
   expect(result).toMatchObject({ ok: false, error: { code: 'VCS_UNAVAILABLE' } })
   const [hook, provide] = tap.mock.calls[0]
   expect(hook).toBe(agentContextProviderHook)
-  cache.namespace('workspace').set([output, '', 'github.com', ''].join('\0'), status)
+  getProviders.mockReturnValue([createMockVcs().provider])
+  let loads = 0
+  vi.mocked(execFile).mockImplementation((_file, args, _options, done: any) => {
+    if (args[0] === '--version') done(null, 'gh version 2.80.0', '')
+    else if (args[0] === 'auth') done(null, 'Logged in to github.com account alice', '')
+    else {
+      loads++
+      const pr = {
+        number: 42,
+        title: 'Archive test',
+        state: 'OPEN',
+        url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+        headRefName: 'feat/test-pr',
+        baseRefName: 'main',
+        headRepositoryOwner: { login: 'CherryHQ' }
+      }
+      done(null, JSON.stringify({ data: { repository: { pullRequests: { nodes: [pr] } } } }), '')
+    }
+    return {} as ReturnType<typeof execFile>
+  })
   const context = () => provide({ workspacePath: output }, { signal: new AbortController().signal })
   expect(await context()).toMatchObject({ id: 'github.pr', content: expect.stringContaining('#42') })
+  expect(await context()).toMatchObject({ id: 'github.pr' })
+  expect(loads).toBe(1)
   inject = false
   expect(await context()).toBeNull()
 })
@@ -340,36 +373,39 @@ it('restores a validated review only for the account that selected it in the ses
   const registerSurfaces = vi.fn()
   const target = { host: 'tenant.ghe.com', owner: 'CherryHQ', repo: 'studio', number: 42 }
   const account = 'tenant.ghe.com::alice'
-  const cache = createPluginCache({ memoryCache: new Map() })
+  const host = pluginServerFixture()
   const set = vi.fn()
   const get = vi.fn(async () => ({ value: set.mock.calls[0][4] }))
   await server.setup({
-    system: {},
+    ...host,
+    system: { findExecutable: async () => 'fixture-gh', shellEnv: async () => ({}) },
     paths: {},
     storage: {
       kv: { list: async () => [{ key: 'settings.github.host', record: { value: target.host } }] },
       entity: { get, set }
     },
-    cache,
     registerRpcRouter: vi.fn(),
     registerSurfaces,
     registerMcpServer: vi.fn(),
     hooks: { tap: vi.fn() }
   })
   const { rememberSelection, read } = registerSurfaces.mock.calls[0][0]
-  const signIn = (username: string) =>
-    cache
-      .namespace('auth')
-      .set(target.host + '\0', { host: target.host, installed: true, authenticated: true, username })
-  signIn('alice')
-  const details = cache.namespace('prDetail')
-  details.set(`${target.host}:${target.owner}/${target.repo}#${target.number}`.toLowerCase(), {
-    ...target,
-    viewerLogin: 'alice',
-    title: 'Saved review',
-    checks: []
+  let username = 'alice'
+  let detailLoads = 0
+  vi.mocked(execFile).mockImplementation((_file, args, _options, done: any) => {
+    if (args[0] === '--version') done(null, 'gh version 2.80.0', '')
+    else if (args[0] === 'auth')
+      done(null, args[1] === 'token' ? username : 'Logged in to ' + target.host + ' account ' + username, '')
+    else {
+      detailLoads++
+      const data = {
+        viewer: { login: username },
+        repository: { pullRequest: { number: 42, title: 'Saved review', state: 'OPEN' } }
+      }
+      done(null, JSON.stringify({ data }), '')
+    }
+    return {} as ReturnType<typeof execFile>
   })
-  const readDetail = vi.spyOn(details, 'read')
   const action = { route: 'detail', target: { ...target, account } }
   const signal = new AbortController().signal
   await rememberSelection('s', action, signal)
@@ -384,9 +420,10 @@ it('restores a validated review only for the account that selected it in the ses
     { label: expect.stringContaining('Saved review'), openRef: snapshot.actions[0].ref }
   ])
   expect(get).toHaveBeenCalledWith('session', 's', 'review', 'last')
-  signIn('bob')
+  username = 'bob'
+  await registerSurfaces.mock.calls[0][0].identity(signal)
   expect((await read(scope, signal)).actions).toEqual([])
-  expect(readDetail).toHaveBeenCalledOnce()
+  expect(detailLoads).toBe(1)
   await expect(
     rememberSelection('s', { route: 'detail', target: { ...target, account, number: -1 } }, signal)
   ).rejects.toThrow()

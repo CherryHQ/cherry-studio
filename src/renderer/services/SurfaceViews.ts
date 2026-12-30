@@ -36,7 +36,27 @@ export class SurfaceViews {
     const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
     })
+    const resume = () => void this.refresh()
+    const visibility = () => {
+      if (document.hidden) {
+        this.stop()
+        for (const source of this.sources.values()) {
+          source.loading = undefined
+          void this.release(source.owner)
+          source.owner = { ...source.owner, instance: crypto.randomUUID() }
+        }
+      } else {
+        this.start()
+        resume()
+      }
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
     this.off = () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
       offReset()
       offChange()
     }
@@ -92,7 +112,7 @@ export class SurfaceViews {
       source = { owner, scope, listeners: new Set() }
       this.sources.set(key, source)
       void this.load(source)
-      this.timer ??= setInterval(this.refresh, 60_000)
+      this.start()
     }
     source.listeners.add(listener)
     return () => {
@@ -102,6 +122,10 @@ export class SurfaceViews {
         if (!this.sources.size) this.stop()
       }
     }
+  }
+
+  private start() {
+    if (this.sources.size && !document.hidden) this.timer ??= setInterval(this.refresh, 60_000)
   }
 
   private stop() {
@@ -118,12 +142,17 @@ export class SurfaceViews {
   }
 
   private load(source: Source, invalidate = false) {
+    if (this.retired || document.hidden) return Promise.resolve()
     if (!invalidate && source.loading) return source.loading
     const { owner, scope } = source
     const loading = ipcApi
       .request('plugin.surface.read', { ...owner, scope })
       .then(async (reading) => {
-        if (source.loading !== loading || (source.reading && reading.revision <= source.reading.revision)) return
+        if (
+          source.loading !== loading ||
+          (source.reading?.owner === owner && reading.revision <= source.reading.revision)
+        )
+          return
         // A signed approval may arrive after this window mounted the static document.
         if (reading.viewProps && !this.workers) {
           const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)

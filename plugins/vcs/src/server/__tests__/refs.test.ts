@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import { type VcsProvider, vcsProviderToken } from '../../contract'
 import { REF_LIST_LIMIT } from '../../contract/refList'
 import { executeAction } from '../actions'
@@ -323,13 +324,13 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     await expect(listWorktrees(legacyGit, repo)).rejects.toBe(failure)
   })
 
-  async function setupPlugin() {
+  async function setupPlugin(extraEnv: Record<string, string> = {}) {
     const emit = vi.fn()
     const records = new Map<string, unknown>()
     let router!: Parameters<typeof invokePluginRpc>[0]
     let provider!: VcsProvider
     await vcsServerPlugin.setup!({
-      system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
+      system: { shellEnv: async () => ({ ...cleanShellEnv, ...extraEnv }), findExecutable: async () => gitPath },
       paths: { data: tmp, userAssets: tmp, repositories: tmp },
       registerSurfaces: () => {},
       events: { emit },
@@ -341,8 +342,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
             records.set(JSON.stringify([entity, id, ns, key]), value)
         }
       },
-      persistCache: new Map(),
-      memoryCache: new Map<string, unknown>(),
+      ...pluginServerFixture(),
       registerProvider: (token: typeof vcsProviderToken, value: VcsProvider) => {
         if (token === vcsProviderToken) provider = value
       },
@@ -389,6 +389,53 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
       { workspacePath: repo },
       { source: 'mutation' }
     )
+  })
+
+  it('shares native reads across windows and refreshes both projections after a commit whose push fails', async () => {
+    const trace = path.join(tmp, 'commands.jsonl')
+    const { call, emit } = await setupPlugin({ GIT_TRACE2_EVENT: trace })
+    const checkout = { workspacePath: repo }
+    const readControls = () =>
+      Promise.all(
+        ['status', 'status', 'working', 'status', 'working'].map((projection) =>
+          call(['changes', projection], checkout)
+        )
+      )
+    const counts = async () => {
+      const commands = (await readFile(trace, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .filter((entry) => entry.event === 'start')
+        .map((entry) => entry.argv as string[])
+      return {
+        status: commands.filter((args) => args.includes('--porcelain=v1')).length,
+        working: commands.filter((args) => args.includes('--numstat')).length
+      }
+    }
+    sh(repo, 'remote', 'set-url', '--push', 'origin', path.join(tmp, 'missing.git'))
+    await writeFile(path.join(repo, 'a.txt'), 'edited')
+    const before = await readControls()
+    expect(before[0]).toMatchObject({ dirtyCount: 1 })
+    expect(before[2]).toMatchObject({ files: [{ path: 'a.txt' }] })
+    expect(await counts()).toEqual({ status: 1, working: 1 })
+    await expect(
+      call(['changes', 'execute'], {
+        ...checkout,
+        target: 'feat/current',
+        actionId: 'commit-push',
+        paths: ['a.txt'],
+        message: 'saved'
+      })
+    ).resolves.toMatchObject({ kind: 'partial' })
+    expect(emit).toHaveBeenCalledExactlyOnceWith('vcs.changes.updated', checkout, checkout, { source: 'mutation' })
+    await writeFile(trace, '')
+    const after = await readControls()
+    expect(after[0]).toMatchObject({ dirtyCount: 0 })
+    expect(after[2]).toMatchObject({ files: [] })
+    expect(await counts()).toEqual({ status: 1, working: 1 })
+    await writeFile(path.join(repo, 'a.txt'), 'outside Cherry')
+    expect(await call(['changes', 'status'], checkout)).toMatchObject({ dirtyCount: 1 })
   })
 
   it('publishes a complete native control model for a clean, detached and blocked checkout', async () => {

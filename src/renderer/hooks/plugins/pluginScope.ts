@@ -20,12 +20,13 @@ import {
 } from '@cherrystudio/plugin-sdk'
 import type { PluginApi, WindowApi } from '@cherrystudio/plugin-sdk/api'
 import { createRpcClient } from '@cherrystudio/plugin-sdk/page'
-import type { PluginQueryOptions, PluginQueryResult } from '@renderer/types/pluginQuery'
+import type { PluginBarrierSnapshot } from '@renderer/types/plugin'
 
 export interface PluginUiHostBridge {
   getApi?(pluginId: string): PluginApi | undefined
   subscribeApi?(listener: () => void): () => void
-  getGeneration?(pluginId: string): number | undefined
+  getBarrier?(pluginId: string): PluginBarrierSnapshot
+  subscribeBarrier?(pluginId: string, listener: () => void): () => void
   invokeRpc(
     pluginId: string,
     path: readonly string[],
@@ -41,14 +42,8 @@ export interface PluginUiHostBridge {
   ): () => void
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useSharedCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
-  useQuery<T>(
-    pluginId: string,
-    options: PluginQueryOptions<T>,
-    subscribeEvent: BoundPluginScope['subscribeEvent']
-  ): PluginQueryResult<T>
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
-  readonly wrapScope?: (children: ReactNode) => ReactNode
 }
 
 export interface BoundPluginScope {
@@ -69,7 +64,6 @@ export interface BoundPluginScope {
   }
   usePersistCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useSharedCache<T>(key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
-  useQuery<T>(options: PluginQueryOptions<T>): PluginQueryResult<T>
   useContextKey(key: string, value: boolean | number | string | undefined): void
   useTranslation(): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
 }
@@ -112,12 +106,12 @@ export function PluginScopeProvider({
   readonly children: ReactNode
 }): ReactNode {
   const bridge = use(HostBridgeContext)
-  const readGeneration = () => bridge?.getGeneration?.(pluginId)
-  const generation = useSyncExternalStore(
-    bridge?.subscribeApi ?? (() => noopUnsubscribe),
-    readGeneration,
-    readGeneration
+  const subscribe = useCallback(
+    (listener: () => void) => bridge?.subscribeBarrier?.(pluginId, listener) ?? noopUnsubscribe,
+    [bridge, pluginId]
   )
+  const read = () => bridge?.getBarrier?.(pluginId)
+  const barrier = useSyncExternalStore(subscribe, read, read)
   // Bind `pluginId` in closure so plugin components only receive frozen, capability-scoped handles.
   const scope = useMemo<BoundPluginScope>(() => {
     const requireBridge = (): PluginUiHostBridge => {
@@ -178,6 +172,12 @@ export function PluginScopeProvider({
       },
       invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal) {
         const host = requireBridge()
+        if (barrier && !barrier.active) {
+          return Promise.reject(
+            new PluginError(PluginErrorCode.UNAVAILABLE, 'Plugin is inactive', { outcome: 'not-dispatched' })
+          )
+        }
+        const generation = barrier?.generation || undefined
         return generation === undefined
           ? host.invokeRpc(pluginId, path, input, signal)
           : host.invokeRpc(pluginId, path, input, signal, generation)
@@ -189,9 +189,6 @@ export function PluginScopeProvider({
       useSharedCache<T>(key: string, initialValue: T) {
         return requireBridge().useSharedCache(pluginId, key, initialValue)
       },
-      useQuery<T>(options: PluginQueryOptions<T>) {
-        return requireBridge().useQuery(pluginId, options, subscribeEvent)
-      },
       useContextKey(key: string, value: boolean | number | string | undefined) {
         requireBridge().useContextKey(getPluginContextKey(pluginId, key), value)
       },
@@ -199,10 +196,9 @@ export function PluginScopeProvider({
         return requireBridge().useTranslation(pluginId)
       }
     })
-  }, [bridge, pluginId, generation])
+  }, [bridge, pluginId, barrier])
 
-  const content = createElement(BoundPluginScopeContext, { value: scope }, children)
-  return bridge?.wrapScope ? bridge.wrapScope(content) : content
+  return createElement(BoundPluginScopeContext, { value: scope }, children)
 }
 
 export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
@@ -317,12 +313,4 @@ export function usePluginTranslation(): {
   readonly t: (key: string, vars?: Record<string, unknown>) => string
 } {
   return useRequiredPluginScope().useTranslation()
-}
-
-/**
- * Host-managed query hook backed by the host renderer's SWR runtime and per-plugin
- * bounded cache provider, automatically fenced by `(generation, cacheEpoch)` barriers.
- */
-export function usePluginQuery<T>(options: PluginQueryOptions<T>): PluginQueryResult<T> {
-  return useRequiredPluginScope().useQuery(options)
 }

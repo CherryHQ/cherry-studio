@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { cherryPlugin, definePluginConfig } from '@cherrystudio/plugin-cli/vite'
 import { allowedImports } from '@cherrystudio/plugin-sdk/build'
+import type { ServerPluginContext, ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
+
+import { pluginServerFixture } from '../../../tests/helpers/pluginServer'
 
 function tempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-build-'))
@@ -101,6 +104,51 @@ it('keeps only the server host imports external', async () => {
   const [bundle] = [await compile(names)].flat()
   if (!('output' in bundle)) throw new Error('Expected a Vite bundle')
   expect(new Set(bundle.output[0].imports)).toEqual(new Set(names))
+})
+
+it('runs the SDK query example with one host import and keeps the startup snapshot after a live refresh', async () => {
+  const { build } = await import('vite')
+  const { linkPluginEntry, serverHostModules } =
+    await import('../../../src/main/features/plugins/package/official/link')
+  const { instantiatePluginModule } = await import('../../../src/shared/utils/officialPluginModule')
+  const root = tempDir()
+  const entry = join(root, 'index.ts')
+  writeFileSync(join(root, 'package.json'), '{}')
+  writeFileSync(entry, readFileSync(new URL('../../plugin-sdk/tests/boundary/query.consumer.ts', import.meta.url)))
+  const [bundle] = [
+    await build({
+      root,
+      mode: 'server',
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [cherryPlugin()],
+      build: { write: false, lib: { entry, formats: ['es'], fileName: 'example' } }
+    })
+  ].flat()
+  if (!('output' in bundle)) throw new Error('Expected a Vite bundle')
+  expect(bundle.output[0].imports).toEqual(['@cherrystudio/plugin-sdk/server'])
+  const linked = linkPluginEntry(bundle.output[0].code)
+  const plugin = instantiatePluginModule(linked, new Map(Object.entries(serverHostModules))) as ServerPluginModule
+  const server = pluginServerFixture()
+  onTestFinished(server.dispose)
+  const list = vi.fn().mockResolvedValueOnce([{}]).mockResolvedValue([{}, {}])
+  const debug = vi.fn()
+  let stop!: () => void
+  await plugin.setup!({
+    ...server,
+    logger: { debug },
+    api: { workspace: { list } },
+    onDispose(cleanup: () => void) {
+      stop = cleanup
+    }
+  } as unknown as ServerPluginContext)
+  expect(list).toHaveBeenCalledOnce()
+  await server.query.invalidateQueries()
+  expect(debug).toHaveBeenLastCalledWith('Current workspace count', { count: 2 })
+  expect(server.cache.namespace('history', { persist: true }).get('at-startup')).toBe(1)
+  stop()
+  await server.query.invalidateQueries()
+  expect(list).toHaveBeenCalledTimes(2)
 })
 
 it('builds a TSX server producer that links and runs without React or a compiler service', async () => {
