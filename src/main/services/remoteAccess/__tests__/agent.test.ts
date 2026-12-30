@@ -9,6 +9,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockFileIntakeUtils } from '@test-mocks/main/FileIntakeService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import type { UIMessageChunk } from 'ai'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -92,7 +93,7 @@ import { readCherryMeta } from '@shared/data/types/uiParts'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 
 import { COALESCE_WINDOW_MS, RemoteAgentHub } from '../agentJournal'
-import { inputDigest, sha256, sliceContent, toMessageModel } from '../agentQueries'
+import { inputDigest, sha256, sliceContent, toMessageModel, wireToolCallId, wireToolPartId } from '../agentQueries'
 import { AttachmentPresenceService } from '../AttachmentPresenceService'
 import { buildLocalAgentAvatarAssets } from '../localAgentAvatarAssets'
 import * as localAgentAvatars from '../localAgentAvatars'
@@ -4231,5 +4232,178 @@ describe('remote agent access', () => {
       expect(relisted.items.map((item: { modelId: string }) => item.modelId)).toContain('gpt-5.4-codex')
       expect(relisted.items.map((item: { modelId: string }) => item.modelId)).not.toContain('gpt-5.3-codex')
     })
+  })
+
+  it('normalizes oversized Gemini/LiteLLM toolCallId values consistently across live chunks, v0.1.0 replay, approvals, and persisted reload', async () => {
+    mockMainLoggerService.error.mockClear()
+    const cases = [
+      { rawId: 'toolu_01ClaudeShort', approvalId: 'ap-short' },
+      { rawId: 'b'.repeat(240) },
+      { rawId: 'g'.repeat(257) },
+      { rawId: 's'.repeat(3811), approvalId: 'ap-3811' },
+      { rawId: 't'.repeat(18120) }
+    ]
+    const answerId = randomUUID()
+    const journal = hub.journal(sessionId)
+    const initialEpoch = journal.epoch
+    await journal.startRun('run tools', 'agent-1', () => {})
+
+    const checkpoint = journal.capture()
+    const currentBase = installAgentCheckpoint(checkpoint.descriptor, checkpoint.pages, {}, integrity)
+    if (!currentBase.ok) throw new Error(currentBase.reason)
+    const legacyBase = installLegacyCheckpoint(
+      JSON.parse(JSON.stringify(checkpoint.descriptor)),
+      checkpoint.pages.map((page) => legacyPageSchema.parse(JSON.parse(JSON.stringify(page)))),
+      Object.fromEntries(checkpoint.content),
+      integrity
+    )
+    if (!legacyBase.ok) throw new Error(legacyBase.reason)
+
+    const liveListeners = fake.streams.get(`agent-session:${sessionId}`) ?? []
+    expect(liveListeners.length).toBeGreaterThan(0)
+    for (const item of cases) {
+      emit({ type: 'tool-input-start', toolCallId: item.rawId, toolName: 'search' }, answerId)
+      emit({ type: 'tool-input-delta', toolCallId: item.rawId, inputTextDelta: '{"q":' }, answerId)
+      emit({ type: 'tool-input-delta', toolCallId: item.rawId, inputTextDelta: '"hi"}' }, answerId)
+      emit({ type: 'tool-input-available', toolCallId: item.rawId, toolName: 'search', input: { q: 'hi' } }, answerId)
+      if (item.approvalId) {
+        emit({ type: 'tool-approval-request', approvalId: item.approvalId, toolCallId: item.rawId }, answerId)
+        expect(journal.projection.interactions[item.approvalId]).toMatchObject({
+          status: 'pending',
+          toolCallId: wireToolCallId(item.rawId)
+        })
+        for (const listener of liveListeners) listener.onApprovalResolved?.(item.approvalId, item.rawId, true)
+        expect(journal.projection.interactions[item.approvalId]).toMatchObject({
+          status: 'approved',
+          toolCallId: wireToolCallId(item.rawId)
+        })
+      }
+      emit({ type: 'tool-output-available', toolCallId: item.rawId, output: { ok: true } }, answerId)
+    }
+    await settleDeltas()
+
+    expect(journal.epoch).toBe(initialEpoch)
+    const rejectionLogs = mockMainLoggerService.error.mock.calls.filter(
+      (call) => call[0] === 'Remote journal rejected its own event; starting a new epoch'
+    )
+    expect(rejectionLogs).toEqual([])
+
+    let currentProjection = currentBase.projection
+    let legacyProjection = legacyBase.projection
+    while (Number(currentProjection.cursor.seq) < Number(journal.cursor.seq)) {
+      const events = journal.eventsAfter(Number(currentProjection.cursor.seq), 12_000)
+      expect(events.length).toBeGreaterThan(0)
+      const batch: AgentEventBatch = {
+        subscriptionId: 'test',
+        sessionId,
+        streamEpoch: journal.epoch,
+        events
+      }
+      const appliedCurrent = applyAgentEvents(currentProjection, batch, {}, integrity)
+      if (!appliedCurrent.ok) throw new Error(`Current reducer rejected batch: ${appliedCurrent.reason}`)
+      currentProjection = appliedCurrent.projection
+
+      const legacyBatch = legacyBatchSchema.parse(JSON.parse(JSON.stringify(batch)))
+      const appliedLegacy = applyLegacyEvents(legacyProjection, legacyBatch, {}, integrity)
+      if (!appliedLegacy.ok) throw new Error(`Legacy reducer rejected batch: ${appliedLegacy.reason}`)
+      legacyProjection = appliedLegacy.projection
+    }
+
+    for (const item of cases) {
+      const expectedCallId = wireToolCallId(item.rawId)
+      const inputPart = currentProjection.parts[wireToolPartId(answerId, item.rawId, 'in')]
+      const outputPart = currentProjection.parts[wireToolPartId(answerId, item.rawId, 'out')]
+      expect(inputPart).toMatchObject({ kind: 'tool-input', toolCallId: expectedCallId })
+      expect(outputPart).toMatchObject({ kind: 'tool-output', toolCallId: expectedCallId })
+      if (item.approvalId) {
+        expect(currentProjection.interactions[item.approvalId]).toMatchObject({
+          status: 'approved',
+          toolCallId: expectedCallId
+        })
+      }
+    }
+
+    await finish(
+      answerId,
+      cases.map((item) => ({
+        type: 'dynamic-tool',
+        toolName: 'search',
+        toolCallId: item.rawId,
+        state: 'output-available',
+        input: { q: 'hi' },
+        output: { ok: true },
+        ...(item.approvalId ? { approval: { id: item.approvalId, approved: true } } : {})
+      }))
+    )
+    await settleDeltas()
+
+    // Reload from a fresh journal/epoch to verify persisted queries and cross-epoch stability.
+    hub.evictSession(sessionId)
+    const { session } = await call('agent.sessions.get', { sessionId })
+    const messagesPage = await call('agent.messages.list', {
+      sessionId,
+      historyRevision: session.historyRevision
+    })
+    const persistedMessage = messagesPage.items.find((item: { messageId: string }) => item.messageId === answerId)
+    expect(persistedMessage).toBeDefined()
+
+    const partsPage = await call('agent.parts.list', {
+      sessionId,
+      messageId: answerId,
+      messageRevision: persistedMessage.revision
+    })
+    for (const item of cases) {
+      const expectedCallId = wireToolCallId(item.rawId)
+      const matching = partsPage.items.filter(
+        (part: { kind: string; toolCallId?: string }) => part.toolCallId === expectedCallId
+      )
+      expect(matching.map((part: { kind: string }) => part.kind).sort()).toEqual(['tool-input', 'tool-output'])
+    }
+    expect(partsPage.items.some((part: { toolCallId?: string }) => part.toolCallId === 'toolu_01ClaudeShort')).toBe(
+      true
+    )
+
+    const interactionsPage = await call('agent.interactions.list', { sessionId })
+    for (const item of cases.filter((entry) => entry.approvalId)) {
+      expect(
+        interactionsPage.items.find(
+          (interaction: { interactionId: string }) => interaction.interactionId === item.approvalId
+        )
+      ).toMatchObject({
+        interactionId: item.approvalId,
+        toolCallId: wireToolCallId(item.rawId),
+        status: 'approved'
+      })
+    }
+  })
+
+  it('logs the JSON-RPC method name and error cause when a RemoteConnection RPC handler throws unexpectedly', async () => {
+    mockMainLoggerService.warn.mockClear()
+    const cause = new Error('unexpected parts failure')
+    const spy = vi.spyOn(agentSessionMessageService, 'getSessionMessage').mockImplementationOnce(() => {
+      throw cause
+    })
+    try {
+      const response = (await connection.rpc.receive(
+        {
+          jsonrpc: '2.0',
+          id: randomUUID(),
+          method: 'agent.parts.list',
+          params: { sessionId, messageId: 'missing-message', messageRevision: '1' }
+        },
+        undefined
+      )) as { error?: { code: number; message: string } }
+      expect(response.error).toMatchObject({ code: -32603, message: 'Internal error' })
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Remote RPC handler failed',
+        expect.objectContaining({
+          method: 'agent.parts.list',
+          detail: expect.stringContaining('agent.parts.list'),
+          error: cause
+        })
+      )
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

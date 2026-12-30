@@ -22,6 +22,7 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { type CherryReasoningMeta, readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
@@ -114,9 +115,13 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const featureMenusRef = useRef<FeatureMenusRef>(null)
 
   const { quickModel: quickApiModel } = useDefaultModel()
-  const { assistant: chosenAssistant, model: chosenApiModel } = useAssistant(quickAssistantId ?? '')
-  const isAssistantMode = Boolean(quickAssistantId)
-  const currentAssistant = chosenAssistant
+  const {
+    assistant: chosenAssistant,
+    model: chosenApiModel,
+    error: assistantError
+  } = useAssistant(quickAssistantId ?? '')
+  const isAssistantMode = Boolean(quickAssistantId) && !isDataApiResourceNotFoundError(assistantError, 'Assistant')
+  const currentAssistant = isAssistantMode ? chosenAssistant : undefined
   const currentModel = isAssistantMode ? chosenApiModel : quickApiModel
 
   // Lease a temporary topic for the quick-assistant conversation.
@@ -125,7 +130,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     topicId: temporaryTopicId,
     ready: isTopicReady,
     reset: resetTemporaryTopic
-  } = useTemporaryTopic({ enabled: true, assistantId: chosenAssistant?.id })
+  } = useTemporaryTopic({ enabled: !isAssistantMode || !!currentAssistant, assistantId: currentAssistant?.id })
 
   const requestText = useMemo(() => {
     const trimmedUserInput = userInputText.trim()
@@ -560,9 +565,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       return t('quickAssistant.input.placeholder.title')
     }
     return t('quickAssistant.input.placeholder.empty', {
-      model: quickAssistantId ? (currentAssistant?.name ?? '') : (currentModel?.name ?? '')
+      model: currentAssistant?.name ?? currentModel?.name ?? ''
     })
-  }, [clipboardText, route, t, quickAssistantId, currentAssistant, currentModel])
+  }, [clipboardText, route, t, currentAssistant, currentModel])
 
   const baseFooterProps = useMemo(
     () => ({

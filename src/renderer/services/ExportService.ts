@@ -423,9 +423,12 @@ const convertMessageToMarkdown = async (
     attributeModel,
     footnotePrefix
   )
+  // Without blank lines the first source joins the answer's last block, and the `---` after a
+  // message turns the last source into a heading.
+  const citationSection = citation && `\n${citation}\n`
   return exportReasoning
-    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-    : [titleSection, '', contentSection, citation].join('\n')
+    ? [titleSection, '', reasoningSection, contentSection, citationSection].join('\n')
+    : [titleSection, '', contentSection, citationSection].join('\n')
 }
 
 export const messageToMarkdown = async (

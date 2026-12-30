@@ -16,17 +16,12 @@ import {
   Spinner
 } from '@cherrystudio/ui'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
+import { type BackupFile, useBackupFiles } from '@renderer/hooks/useBackupFiles'
 import { restoreFromWebdav } from '@renderer/services/BackupService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getLocalizedBackupErrorMessage, retainListedBackupKeys } from '@renderer/utils/backup'
+import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { formatFileSize } from '@renderer/utils/file'
-
-interface BackupFile {
-  fileName: string
-  modifiedTime: string
-  size: number
-}
 
 interface WebdavBackupManagerProps {
   visible: boolean
@@ -60,51 +55,40 @@ export function WebdavBackupManager({
   tlsCertificateHint = false
 }: WebdavBackupManagerProps) {
   const { t } = useTranslation()
-  const [backupFiles, setBackupFiles] = useState<BackupFile[]>([])
-  const [loading, setLoading] = useState(false)
-  const [selectedRowKeys, setSelectedRowKeys] = useState<Key[]>([])
   const [deleting, setDeleting] = useState(false)
   const [restoring, setRestoring] = useState(false)
-  const [currentPage, setCurrentPage] = useState(1)
 
-  const { webdavHost } = webdavConfig
+  const { webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls } = webdavConfig
 
-  const fetchBackupFiles = useCallback(async () => {
-    if (!webdavHost) {
+  // Invalidate pending lists on location changes even though Main resolves the saved credentials.
+  const location = useMemo(
+    () => ({ webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls }),
+    [webdavHost, webdavUser, webdavPass, webdavPath, allowSelfSignedTls]
+  )
+  const listFiles = useCallback(async () => {
+    if (!location.webdavHost) {
       toast.error(t('message.error.invalid.webdav'))
-      return
+      return []
     }
 
-    setLoading(true)
-    try {
-      const files = await window.api.backup.listWebdavFiles({ webdavHost })
-      setBackupFiles(files)
-      setSelectedRowKeys((keys) => retainListedBackupKeys(keys, files))
-    } catch (error) {
+    return window.api.backup.listWebdavFiles({ webdavHost: location.webdavHost })
+  }, [location, t])
+
+  const { backupFiles, loading, selectedRowKeys, setSelectedRowKeys, currentPage, setCurrentPage, fetchBackupFiles } =
+    useBackupFiles(visible, listFiles, (error) =>
       toast.error(
         getLocalizedBackupErrorMessage(error, 'settings.data.webdav.backup.manager.fetch.error', {
           tlsCertificateHint
         })
       )
-    } finally {
-      setLoading(false)
-    }
-  }, [webdavHost, tlsCertificateHint, t])
-
-  useEffect(() => {
-    if (visible) {
-      void fetchBackupFiles()
-      setSelectedRowKeys([])
-      setCurrentPage(1)
-    }
-  }, [visible, fetchBackupFiles])
+    )
 
   const totalPages = Math.max(1, Math.ceil(backupFiles.length / PAGE_SIZE))
   const safeCurrentPage = Math.min(currentPage, totalPages)
 
   useEffect(() => {
     setCurrentPage((page) => Math.min(page, totalPages))
-  }, [totalPages])
+  }, [totalPages, setCurrentPage])
 
   const paginatedBackupFiles = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE
@@ -123,7 +107,7 @@ export function WebdavBackupManager({
         return Array.from(new Set([...preservedKeys, ...nextSelectedRowKeys]))
       })
     },
-    [currentPageKeys]
+    [currentPageKeys, setSelectedRowKeys]
   )
 
   const handleDeleteSelected = async () => {

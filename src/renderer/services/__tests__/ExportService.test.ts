@@ -1287,6 +1287,42 @@ describe('ExportService', () => {
       }
     })
 
+    // Catches plain `[1]` sources continuing the answer's last block, or becoming a setext heading.
+    it('keeps plain source lines apart from the answer and the message separator', async () => {
+      const createAnswer = (text: string) =>
+        createExportView([
+          {
+            type: 'text',
+            text,
+            providerMetadata: {
+              cherry: {
+                references: [{ category: 'citation', number: 1, title: 'Prices', url: 'https://example.com/prices' }]
+              }
+            }
+          }
+        ])
+      await preferenceService.set('data.export.markdown.standardize_citations', false)
+      try {
+        const markdown = await messagesToMarkdown([
+          createAnswer('Tea costs 10 [1].'),
+          createAnswer('| Item | Price |\n| --- | --- |\n| Tea | 10 [1] |')
+        ])
+        const { children } = unified().use(remarkParse).use(remarkGfm).parse(markdown)
+
+        expect(children.map((node) => node.type)).toEqual([
+          'heading',
+          'paragraph',
+          'paragraph',
+          'thematicBreak',
+          'heading',
+          'table',
+          'paragraph'
+        ])
+      } finally {
+        await preferenceService.set('data.export.markdown.standardize_citations', true)
+      }
+    })
+
     it('preserves legacy citation numbering when exporting one message', async () => {
       const message = createExportView([
         {
