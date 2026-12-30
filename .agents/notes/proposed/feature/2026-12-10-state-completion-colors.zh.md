@@ -12,7 +12,7 @@ Status: proposed
 
 在当前 main(`30d312e4c2`)上,仍有四处存在该问题:
 
-1. **设置 → 依赖,工具卡片**:已安装工具的图标底色是 `bg-primary/10 text-primary`(`EnvironmentDependencies.tsx`),品牌图标被染成樱桃色,衬在淡粉色底上。该图标底色只在 MCP 安装路由(`/settings/mcp/install`)渲染的网格布局中使用 primary 分支;默认的列表布局保持柔和色,不受影响。
+1. **设置 → 依赖,工具卡片**:已安装工具的图标底色是 `bg-primary/10 text-primary`(`EnvironmentDependencies.tsx`),品牌图标被染成樱桃色,衬在淡粉色底上。该图标底色只在 MCP 安装路由(`/settings/mcp/mcp-install`)渲染的网格布局中使用 primary 分支;默认的列表布局保持柔和色,不受影响。
 2. **Agent 会话,AskUserQuestion 卡片**:已回答框是 `border-primary/30 bg-primary/10`,图标和答案文字是 `text-primary`(`AskUserQuestionCard.tsx`),与 `SetupErrorMessage` 等错误提示结构相同。
 3. **Workflow 工具,脚本复制按钮**:已复制的对勾是 `Button` 内的 `text-primary`(`WorkflowTool.tsx`)。
 4. **MCP npx 搜索结果**:已安装的对勾是 `Button` 内的 `text-primary`(`NpxSearch.tsx`)。
@@ -45,7 +45,7 @@ issue 提到的第五处 **设置 → 本地模型** 已不再使用 `primary`:�
 
 ## Acceptance criteria
 
-- AC1 — 在 MCP 安装网格(`/settings/mcp/install`,网格布局)中,已安装工具的图标底色渲染为 success 色族(`bg-success-subtle text-success`),未安装工具为 `bg-muted text-muted-foreground`,浅色与深色主题均如此;默认列表布局保持不变(verification: renderer)
+- AC1 — 在 MCP 安装网格(`/settings/mcp/mcp-install`,网格布局)中,已安装工具的图标底色渲染为 success 色族(`bg-success-subtle text-success`),未安装工具为 `bg-muted text-muted-foreground`,浅色与深色主题均如此;默认列表布局保持不变(verification: renderer)
 - AC2 — AskUserQuestion 已回答框渲染 `border-success-border bg-success-subtle`,图标为 `text-success`、答案文字为 `text-success-subtle-foreground`,且已回答框上不再保留任何 `primary` 类;答案文字在浅色与深色主题下对 `bg-success-subtle` 的对比度均需达到 4.5:1 以上(verification: unit,加对比度检查)
 - AC3 — Workflow 复制按钮的已复制对勾与 npx 搜索的已安装对勾在 `Button` 内渲染为 `text-success`;通过计算样式探针确认该类压过按钮的图标规则(verification: renderer)
 - AC4 — `LocalModelsSection.tsx` 中就绪状态不包含任何 `primary` 引用(verification: unit)

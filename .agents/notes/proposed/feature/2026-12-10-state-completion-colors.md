@@ -12,7 +12,7 @@ The issue's captures were taken with the Muted Cherry brand palette selected as 
 
 On current main (`30d312e4c2`), four places still carry the problem:
 
-1. **Settings → Dependencies, tool cards**: an installed tool's icon tile is `bg-primary/10 text-primary` (`EnvironmentDependencies.tsx`), pale pink behind cherry-recolored brand marks. The tile uses the primary branch only in the grid layout that the MCP install route (`/settings/mcp/install`) renders; the default list layout stays muted and is not affected.
+1. **Settings → Dependencies, tool cards**: an installed tool's icon tile is `bg-primary/10 text-primary` (`EnvironmentDependencies.tsx`), pale pink behind cherry-recolored brand marks. The tile uses the primary branch only in the grid layout that the MCP install route (`/settings/mcp/mcp-install`) renders; the default list layout stays muted and is not affected.
 2. **Agent transcript, AskUserQuestion card**: the answered box is `border-primary/30 bg-primary/10` with `text-primary` icon and answer (`AskUserQuestionCard.tsx`), structurally identical to error alerts such as `SetupErrorMessage`.
 3. **Workflow tool, script copy button**: the copied check is `text-primary` inside a `Button` (`WorkflowTool.tsx`).
 4. **MCP npx search results**: the installed check is `text-primary` inside a `Button` (`NpxSearch.tsx`).
@@ -45,7 +45,7 @@ State colors decouple from the brand color: a user-chosen `--app-user-font-famil
 
 ## Acceptance criteria
 
-- AC1 — On the MCP install grid (`/settings/mcp/install`, grid layout), an installed tool's tile renders in the success family (`bg-success-subtle text-success`) and a not-installed tool in `bg-muted text-muted-foreground`, in light and dark themes; the default list layout is unchanged (verification: renderer)
+- AC1 — On the MCP install grid (`/settings/mcp/mcp-install`, grid layout), an installed tool's tile renders in the success family (`bg-success-subtle text-success`) and a not-installed tool in `bg-muted text-muted-foreground`, in light and dark themes; the default list layout is unchanged (verification: renderer)
 - AC2 — The AskUserQuestion answered box renders `border-success-border bg-success-subtle` with a `text-success` icon and `text-success-subtle-foreground` answer text, and no `primary` class remains on the answered box; the answer text contrast is checked at 4.5:1 or higher against `bg-success-subtle` in both light and dark themes (verification: unit, plus contrast check)
 - AC3 — The Workflow copy button's copied check and the npx search installed check render `text-success` inside `Button`; a probe of the computed style confirms the class wins over the button's icon rule (verification: renderer)
 - AC4 — `LocalModelsSection.tsx` contains no `primary` reference for the ready state (verification: unit)
