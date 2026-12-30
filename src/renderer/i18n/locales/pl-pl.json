@@ -3647,6 +3647,7 @@
   "message.download.failed": "Pobieranie nie powiodło się",
   "message.download.success": "Pobrano pomyślnie",
   "message.empty_url": "Nie udało się pobrać obrazu, prawdopodobnie dlatego, że prompt zawiera treści poufne lub zabronione słowa",
+  "message.error.agent_session_message_protected": "Ta wiadomość jest chroniona, aby zachować historię sesji lub oczekującą odpowiedź. Wybierz Nowe zadanie, aby rozpocząć nową sesję, lub użyj opcji Rozgałęź przy wcześniejszej ukończonej odpowiedzi, jeśli jest dostępna. Obie opcje zachowują oryginalną sesję i tę wiadomość.",
   "message.error.avatar_image_too_large": "Obraz jest zbyt duży (maks. {{limit}})",
   "message.error.dimension_too_large": "Rozmiar zawartości jest zbyt duży",
   "message.error.dismiss_failed": "Nie udało się zamknąć komunikatu o błędzie",

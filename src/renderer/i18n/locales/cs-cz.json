@@ -3607,6 +3607,7 @@
   "message.download.failed": "Stažení se nezdařilo",
   "message.download.success": "Staženo",
   "message.empty_url": "Obrázek nelze stáhnout; prompt pravděpodobně obsahuje citlivý obsah nebo zakázaná slova",
+  "message.error.agent_session_message_protected": "Tato zpráva je chráněna, aby se zachovala historie relace nebo čekající odpověď. Vyberte Nová úloha pro spuštění nové relace, nebo u dřívější dokončené odpovědi použijte Rozvětvit, pokud je tato možnost dostupná. Obě možnosti zachovají původní relaci i tuto zprávu.",
   "message.error.avatar_image_too_large": "Obrázek je příliš velký (maximum {{limit}})",
   "message.error.dimension_too_large": "Velikost obsahu je příliš velká",
   "message.error.dismiss_failed": "Chybovou zprávu se nepodařilo zavřít",
