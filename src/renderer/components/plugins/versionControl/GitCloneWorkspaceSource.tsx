@@ -2,9 +2,9 @@ import { FolderGit2, GitBranch, Link2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { usePluginEventSubscriber, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Input, Label } from '@cherrystudio/ui'
+import { usePluginEventSubscriber, usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
+import type { AgentWorkspaceSourceProps } from '@renderer/utils/agentPluginSlots'
 
 import {
   VCS_CLONE_PROGRESS_EVENT,
@@ -298,7 +298,7 @@ export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor={urlInputId} className="text-foreground text-xs font-medium">
+        <Label htmlFor={urlInputId} className="text-xs font-medium text-foreground">
           {t('workspace.source.git_clone.url_label')}
         </Label>
         <div className="relative flex items-center">
@@ -314,11 +314,11 @@ export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange 
             className="pl-8 font-mono text-xs"
           />
         </div>
-        {urlInvalid ? <p className="text-error text-xs">{t('workspace.source.git_clone.invalid_url')}</p> : null}
+        {urlInvalid ? <p className="text-xs text-error">{t('workspace.source.git_clone.invalid_url')}</p> : null}
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor={branchInputId} className="text-foreground text-xs font-medium">
+        <Label htmlFor={branchInputId} className="text-xs font-medium text-foreground">
           {t('workspace.source.git_clone.branch_label')}
         </Label>
         <div className="relative flex items-center">
@@ -336,10 +336,10 @@ export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange 
             className="pl-8 font-mono text-xs"
           />
         </div>
-        {branchInvalid ? <p className="text-error text-xs">{t('workspace.source.git_clone.invalid_branch')}</p> : null}
+        {branchInvalid ? <p className="text-xs text-error">{t('workspace.source.git_clone.invalid_branch')}</p> : null}
       </div>
 
-      <div className="flex items-center gap-1.5 px-0.5 text-muted-foreground text-xs">
+      <div className="flex items-center gap-1.5 px-0.5 text-xs text-muted-foreground">
         <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />
         <span
           title={targetPathPreview ?? reposRoot ?? '~/.cherrystudio/repos'}

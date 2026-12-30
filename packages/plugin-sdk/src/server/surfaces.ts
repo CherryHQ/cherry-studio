@@ -1,4 +1,4 @@
-import type { GenUiIconName, GenUiInput } from '@cherrystudio/gen-ui-protocol'
+import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import type {
   LabeledSlot,
   LaunchpadSlot,
@@ -14,6 +14,8 @@ export interface SurfaceScope {
   readonly sessionId: string
   readonly workspaceId: string | null
   readonly environmentId: string | null
+  /** Display metadata is available only to the plugin that provisioned the environment. */
+  readonly environment?: { readonly provisionerId: string; readonly label: string }
   readonly workspacePath: string | null
   readonly locale: string
 }
@@ -21,7 +23,8 @@ export interface SurfaceScope {
 interface Artwork {
   /** A filename in the verified package's assets directory. Defaults to icon.svg. */
   readonly artwork?: string
-  readonly icon?: GenUiIconName
+  /** A semantic name or local icon hint. The host falls back to the plugin icon. */
+  readonly icon?: string
 }
 
 type Contribution = LabeledSlot & Artwork & { readonly labelKey: string }
@@ -35,7 +38,6 @@ interface VersionControlSlots {
   readonly clone?: WorkspaceSourceSlot
   readonly projectSettings?: SlotContributionBase
   readonly options?: SlotContributionBase & { readonly provisionerId: string }
-  readonly badge?: LabeledSlot & { readonly labelKey: string; readonly provisionerId: string }
   readonly diff?: SlotContributionBase
   readonly statusTitleKey?: string
 }

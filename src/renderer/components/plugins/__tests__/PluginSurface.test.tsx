@@ -191,6 +191,7 @@ it('polls shared slots once per minute and replaces a reset owner even with a re
   expect(request).toHaveBeenCalledTimes(1)
   const { instance, scope: source } = request.mock.calls[0][1]
   expect(source.environmentId).toBe('env')
+  expect(source.environment).toBeUndefined()
   await act(async () => vi.advanceTimersByTimeAsync(1))
   expect(request).toHaveBeenCalledTimes(2)
   expect(request.mock.calls[1][1].instance).toBe(instance)
@@ -258,5 +259,29 @@ it('refreshes translated readings while keeping only the latest selection for th
   expect(views.target({ ...en, environmentId: 'other' })).toBeUndefined()
   offEn()
   offZh()
+  views.dispose()
+})
+
+it('projects the environment label only to its owner and refreshes it on rename', async () => {
+  const environment = {
+    id: 'env',
+    name: 'repo (feat/one)',
+    path: '/other',
+    pluginId: 'cherry.owner',
+    provisionerId: 'tree'
+  }
+  const views = new SurfaceViews('cherry.owner', 1)
+  request.mockImplementation(async (method, input) => {
+    if (method !== 'plugin.surface.read') return
+    return { ...reading(1, 1), badge: { label: input.scope.environment?.label ?? 'unknown', tone: 'neutral' } }
+  })
+  const live = render(<SurfaceBadge views={views} scope={{ ...scope, environment }} />)
+  const pane = within(live.container)
+  expect(await pane.findByText('feat/one')).toBeTruthy()
+  expect(request.mock.calls[0][1].scope.environment).toEqual({ provisionerId: 'tree', label: 'feat/one' })
+  live.rerender(<SurfaceBadge views={views} scope={{ ...scope, environment: { ...environment, name: 'feat/two' } }} />)
+  expect(await pane.findByText('feat/two')).toBeTruthy()
+  expect(pane.queryByText('feat/one')).toBeNull()
+  live.unmount()
   views.dispose()
 })

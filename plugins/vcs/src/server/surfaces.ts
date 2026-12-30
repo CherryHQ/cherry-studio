@@ -8,6 +8,13 @@ export const surfaces: SurfaceDeclaration = {
   i18n: Object.fromEntries(
     Object.entries(catalogs).map(([path, labels]) => [path.slice(path.lastIndexOf('/') + 1, -5), labels])
   ),
+  badge: {
+    id: 'worktree',
+    order: 10,
+    labelKey: 'sidebar.badge.worktree.label',
+    defaultVisible: false,
+    icon: 'git-branch'
+  },
   versionControl: {
     version: 1,
     header: { id: 'git-quick-actions', order: 10, labelKey: 'changes.quick.title' },
@@ -16,13 +23,6 @@ export const surfaces: SurfaceDeclaration = {
     options: { id: 'worktree-options', provisionerId: gitWorktreeId },
     projectSettings: { id: 'worktree-project-settings' },
     clone: { id: 'git-clone', order: 10, labelKey: 'workspace.source.git_clone.label' },
-    badge: {
-      id: 'worktree',
-      order: 10,
-      labelKey: 'sidebar.badge.worktree.label',
-      defaultVisible: false,
-      provisionerId: gitWorktreeId
-    },
     diff: { id: 'vcs.changes', order: 10 },
     statusTitleKey: 'settings.status.title'
   },

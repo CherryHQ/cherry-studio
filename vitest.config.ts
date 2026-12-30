@@ -269,18 +269,6 @@ export default defineConfig({
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts')
             },
             {
-              find: '@cherrystudio/plugin-sdk/ui/agent',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/agent/index.ts')
-            },
-            {
-              find: '@cherrystudio/plugin-sdk/ui',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
-            },
-            {
-              find: '@cherrystudio/plugin-sdk/host',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/host/index.ts')
-            },
-            {
               find: '@cherrystudio/plugin-sdk/page/react',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/page/react.ts')
             },

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { AgentDiffSourceContext, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentDiffSourceContext } from '@renderer/utils/agentPluginSlots'
 
 import {
   notifyVcsChangesUpdated,

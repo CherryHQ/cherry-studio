@@ -23,7 +23,7 @@ const changes = {
 const rpc = { worktree, changes }
 vi.unmock('@cherrystudio/ui')
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
   useWindow: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
   usePluginEvent: vi.fn(),
   usePluginRpcClient: () => rpc,

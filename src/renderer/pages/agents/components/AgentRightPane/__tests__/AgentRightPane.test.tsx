@@ -15,17 +15,8 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  agentRightPanelSlot,
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
-  type AgentSessionScope,
-  type DiffReviewTarget,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -41,10 +32,23 @@ import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffVi
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as CommandHooks from '@renderer/hooks/command'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import {
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@renderer/hooks/plugins/pluginScope'
 import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { FileLocation } from '@renderer/types/fileLocation'
+import {
+  agentDiffSourcePoint,
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'

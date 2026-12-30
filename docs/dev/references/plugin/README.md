@@ -12,6 +12,7 @@ sources:
   - plugins/github/src/ui/main.tsx
   - plugins/github/src/server/pageContract.ts
   - plugins/github/src/server/pages.ts
+  - plugins/vcs/src/server/worktreeBadge.tsx
   - packages/plugin-sdk/src/page/index.ts
   - packages/plugin-sdk/src/page/react.ts
   - packages/ui/src/diff.tsx
@@ -24,8 +25,14 @@ sources:
   - src/shared/utils/pluginWorkerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
-  - packages/plugin-sdk/src/ui/scope.ts
-  - packages/plugin-sdk/src/ui/query.ts
+  - packages/plugin-sdk/package.json
+  - src/renderer/components/plugins/PluginSurface.tsx
+  - src/renderer/utils/pluginUi.ts
+  - src/renderer/utils/agentPluginSlots.ts
+  - src/renderer/hooks/plugins/pluginScope.ts
+  - src/renderer/hooks/plugins/agentScope.ts
+  - src/renderer/types/plugin.ts
+  - src/renderer/types/pluginQuery.ts
   - packages/plugin-sdk/src/server/cache.ts
   - packages/plugin-sdk/src/worker/index.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -54,10 +61,10 @@ When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub]
 
 ## Ownership & ACL
 
-- **Plugin SDK contract (`packages/plugin-sdk`)**: Owns the sealed host-facing subpath exports and React plugin scope (`packages/plugin-sdk/src/ui/scope.ts`), keeping `src/shared`, `src/ui`, and `src/server` isolated from forbidden runtime or host imports.
-- **Version control slots** — [Git](../../../../plugins/vcs/src/server/surfaces.ts) selects the controls, labels, order and settings. The [renderer](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds each control to the publishing plugin’s RPC client. Disabling the plugin withdraws its contributions.
+- **Plugin SDK** — [Public entries](../../../../packages/plugin-sdk/package.json) cover Server registration, domain clients, GenUI, the Worker runtime and isolated pages. Desktop React providers stay inside the renderer.
+- **Version control** — [Git](../../../../plugins/vcs/src/server/surfaces.ts) publishes its [worktree badge](../../../../plugins/vcs/src/server/worktreeBadge.tsx) as GenUI and chooses controls, labels, order and settings. The [renderer](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds shared controls to the publishing plugin’s RPC client. Disabling the plugin withdraws its contributions.
 - **External package & skill manager (`src/main/features/plugins/PluginManagerService.ts`)**: Owns `plugin.json` discovery, preview/consent binding (sender, access digest, commit, TTL), package containment checks, official plugin activation, and MCP/skill projection (`src/main/features/plugins/projection/`).
-- **Host-shared UI context (`packages/ui/src/components/primitives/portal-container.tsx`)**: Supplies shared React portal and UI contexts via required `peerDependencies` rather than per-plugin bundled copies.
+- **Host renderer** — The [slot adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) binds Server contributions to [Agent slots](../../../../src/renderer/utils/agentPluginSlots.ts) and a [plugin scope](../../../../src/renderer/hooks/plugins/pluginScope.ts). Git and GitHub export no React entry.
 
 ## Choose a dependency field
 
@@ -117,8 +124,8 @@ Use the [packaged trial](publishing.md#run-the-packaged-github-trial) on macOS a
 
 ## Invariants
 
-- `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` exposes only its sealed host-owned subpath exports, keeps `src/shared`, `src/ui`, and `src/server` isolated from forbidden runtime or host imports, and keeps direct dependencies aligned with `pnpm-lock.yaml`. (Enforced by: `packages/plugin-sdk/tests/boundary/dependencies.test.ts`)
-- `INV-PLUGIN-02` — Workspace packages (`plugins/vcs`, `plugins/github`) type-check each server and any optional UI separately with no host path aliases, no DOM globals on server entries, and no Node globals on UI entries. (Enforced by: `plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`, `plugins/github/src/server/__tests__/moduleBoundaries.test.ts`)
+- `INV-PLUGIN-01` — `@cherrystudio/plugin-sdk` exposes only its sealed host-owned subpath exports, keeps `src/shared`, `src/worker`, and `src/server` isolated from forbidden runtime or host imports, and keeps direct dependencies aligned with `pnpm-lock.yaml`. (Enforced by: `packages/plugin-sdk/tests/boundary/dependencies.test.ts`)
+- `INV-PLUGIN-02` — Git and GitHub type-check their Servers separately from the GitHub Worker. Neither environment can import host path aliases. Servers have no DOM globals. The Worker has neither `window` nor Node globals. (Enforced by: `plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`, `plugins/github/src/server/__tests__/moduleBoundaries.test.ts`)
 - `INV-PLUGIN-03` — `PluginManagerService` binds official plugin install consent to a single sender, access digest, and commit, rejects expired or revoked previews, and refuses to overwrite conflicting archive bytes on disk. (Enforced by: `src/main/features/plugins/__tests__/PluginManagerService.test.ts`)
 - `INV-PLUGIN-04` — Plugin-managed MCP servers project read-only `sourcePluginEnabled` from their owning plugin, disable UI activation toggles while the parent plugin is disabled, and strip the read-only field from outgoing DTOs and service writes. (Enforced by: `src/main/data/services/__tests__/McpServerService.test.ts`)
 - `INV-PLUGIN-05` — Community and official plugin packaging channels stay strictly isolated: `--community` rejects reserved `cherry.*`, `builtin.*`, and `@cherrystudio/*` namespaces while official verification rejects community tarballs, both without executing package code. (Enforced by: `scripts/official-plugins/community.test.ts`)

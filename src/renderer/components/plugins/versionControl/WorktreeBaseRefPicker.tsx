@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Selector, Switch } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
+import type { AgentWorkspaceProvisionerOptionsProps } from '@renderer/utils/agentPluginSlots'
 
 import type { GitRefItem, VcsRpcContract } from './contract'
 import { GitRefPicker, useGitRefPicker } from './GitRefPickerPopover'

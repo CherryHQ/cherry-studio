@@ -5,11 +5,11 @@ import i18n from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { ipcApi } from '@renderer/ipc'
 import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { workspaceCreationTaskService } from '@renderer/services/WorkspaceCreationTaskService'
+import { agentWorkspaceSourceSlot } from '@renderer/utils/agentPluginSlots'
 
 import { WorkspaceCreateDialog } from '../WorkspaceCreateDialog'
 

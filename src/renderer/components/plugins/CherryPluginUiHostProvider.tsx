@@ -9,13 +9,15 @@ import {
   PluginErrorCode,
   type PluginEventMeta
 } from '@cherrystudio/plugin-sdk'
-import { type BoundPluginScope, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import type { PluginQueryOptions, PluginQueryResult, UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
-import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
+import {
+  type BoundPluginScope,
+  type PluginUiHostBridge,
+  PluginUiHostProvider
+} from '@renderer/hooks/plugins/pluginScope'
 import { useHostPluginQuery } from '@renderer/hooks/plugins/useHostPluginQuery'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
@@ -39,6 +41,8 @@ import {
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { PluginQueryOptions, PluginQueryResult } from '@renderer/types/pluginQuery'
+import type { UiPluginModule } from '@renderer/utils/pluginUi'
 
 import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
@@ -253,8 +257,7 @@ export function CherryPluginUiHostProvider({
       useQuery,
       useContextKey: usePluginContextKeyBridge,
       useTranslation: usePluginTranslationBridge,
-      wrapScope: (scopeChildren) => <SWRConfig value={swrConfigValue}>{scopeChildren}</SWRConfig>,
-      DiffViewComponent: LazyPluginDiffView
+      wrapScope: (scopeChildren) => <SWRConfig value={swrConfigValue}>{scopeChildren}</SWRConfig>
     }
   }, [queryManager, registry, swrConfigValue])
 

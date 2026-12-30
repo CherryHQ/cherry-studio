@@ -6,7 +6,7 @@ import type { InputHTMLAttributes, LabelHTMLAttributes } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentWorkspaceSourceDraft } from '@renderer/utils/agentPluginSlots'
 
 import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../contract'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
@@ -26,7 +26,7 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
   usePluginRpcClient: () => mockRpcClient,
   usePluginEventSubscriber: () => (event: string, handler: (payload: unknown) => void) => {
     const bucket = eventListeners.get(event) ?? new Set()

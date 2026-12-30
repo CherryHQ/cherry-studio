@@ -88,7 +88,7 @@ A GitHub glyph in GenUI would leave ordering and settings broken. Mapping built-
 
 ### Share the existing slot contract
 
-Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../packages/plugin-sdk/src/ui/agent/index.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
+Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
 
 The server registers one group. The window attaches host-owned renderers to existing tokens. Only data crosses IPC. The following subset uses the package logo by default.
 

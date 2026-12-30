@@ -13,7 +13,6 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   ScrollArea,
@@ -45,6 +44,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { matchesSearchText } from '@renderer/utils/pinyin'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { cn } from '@renderer/utils/style'
@@ -562,7 +562,7 @@ export function LaunchpadContent({
   const renderMiniAppItem = (app: MiniAppType) => (
     <div
       key={app.appId}
-      className={`${itemClassName} flex justify-center rounded-[8px] px-0 py-2 transition-transform duration-200 motion-reduce:transition-none hover:scale-105 active:scale-95`}>
+      className={`${itemClassName} flex justify-center rounded-[8px] px-0 py-2 transition-transform duration-200 hover:scale-105 active:scale-95 motion-reduce:transition-none`}>
       <App
         app={app}
         size={56}

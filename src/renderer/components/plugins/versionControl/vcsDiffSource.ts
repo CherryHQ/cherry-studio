@@ -1,10 +1,6 @@
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type {
-  AgentDiffSourceContribution,
-  DiffFileContent,
-  DiffFileSummary,
-  DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileContent, DiffFileSummary, DiffScopeDescriptor } from '@cherrystudio/protocol/ui/diff'
+import type { AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 
 import type { VcsCommitDto, VcsDiffScopeDto, VcsRpcContract, VcsStatusDto, VcsTurnSnapshotDto } from './contract'
 import { formatRefDisplayName } from './groupGitRefs'

@@ -4,19 +4,15 @@ import i18n from 'i18next'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  type AgentDiffSourceContribution,
-  type AgentSessionScope,
-  type DiffFileSummary,
-  type DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffFileSummary, DiffScopeDescriptor } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import en from '@renderer/i18n/locales/en-us.json'
 import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceSettingsProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
+import type { AgentWorkspaceSettingsProps } from '@renderer/utils/agentPluginSlots'
 
 import type { VcsRpcContract } from './contract'
 

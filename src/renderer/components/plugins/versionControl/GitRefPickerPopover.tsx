@@ -3,7 +3,6 @@ import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, us
 import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   DropdownMenu,
@@ -14,6 +13,7 @@ import {
   Selector,
   useSelectorOption
 } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 
 import {
   type BranchPage,

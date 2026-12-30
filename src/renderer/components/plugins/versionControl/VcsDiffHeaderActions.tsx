@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { usePluginEvent, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentDiffHeaderActionProps } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  usePluginEvent,
+  usePluginRpcClient,
+  usePluginTranslation,
+  useWindow
+} from '@renderer/hooks/plugins/pluginScope'
+import type { AgentDiffHeaderActionProps } from '@renderer/utils/agentPluginSlots'
 
 import {
   VCS_TURN_SNAPSHOTS_UPDATED_EVENT,

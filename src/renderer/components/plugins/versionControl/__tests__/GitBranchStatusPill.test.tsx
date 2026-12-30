@@ -25,7 +25,7 @@ const mockRpcClient = {
 
 vi.unmock('@cherrystudio/ui')
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })

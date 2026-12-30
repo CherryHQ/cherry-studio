@@ -2,21 +2,21 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentWorkspaceSourceSlot,
-  agentSessionSidebarBadgeSlot,
-  agentSessionHeaderSlot,
-  agentSessionDetailsSlot,
-  agentRightPanelSlot
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
 import type * as ipc from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   translatePluginNamespaceKey,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentWorkspaceSourceSlot,
+  agentSessionSidebarBadgeSlot,
+  agentSessionHeaderSlot,
+  agentSessionDetailsSlot,
+  agentRightPanelSlot
+} from '@renderer/utils/agentPluginSlots'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
