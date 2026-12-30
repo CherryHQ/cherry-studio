@@ -204,7 +204,7 @@ describe('resolveNativeFileSupport', () => {
     expect(dashscope.imageMimeTypes).toBe(DASHSCOPE_NATIVE_IMAGE_MIME_TYPES)
     expect(dashscope.imageMimeTypes?.has('image/bmp')).toBe(true)
     expect(dashscope.imageMimeTypes?.has('image/heic')).toBe(true)
-    expect(dashscope.imageMimeTypes?.has('image/heif')).toBe(true)
+    expect(dashscope.imageMimeTypes?.has('image/heif')).toBe(false)
 
     const clonedDashscope = resolveNativeFileSupport(
       makeProvider({ id: 'custom-dashscope', presetProviderId: 'dashscope' }),

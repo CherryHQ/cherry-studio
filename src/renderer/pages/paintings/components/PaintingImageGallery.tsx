@@ -14,6 +14,8 @@ import {
 import { useComposerToolDispatch, useComposerToolState } from '@renderer/components/composer/ComposerToolRuntime'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import ImageViewer from '@renderer/components/ImageViewer'
+import { toast } from '@renderer/services/toast'
+import { isSupportedExtension } from '@renderer/utils/file'
 import { toComposerAttachments } from '@renderer/utils/message/composerAttachment'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import { toSafeFileUrl } from '@shared/utils/file'
@@ -57,9 +59,15 @@ export const PaintingImageAddButton: FC = () => {
     try {
       const imported = await downloadImages([source], { showProxyWarning: true })
       if (imported.length) {
-        setFiles((current) => [...current, ...toComposerAttachments(imported)])
-        setUrl('')
-        setOpen(false)
+        const supported = imported.filter((file) => isSupportedExtension(file.ext, extensions))
+        if (supported.length > 0) {
+          setFiles((current) => [...current, ...toComposerAttachments(supported)])
+          setUrl('')
+          setOpen(false)
+        }
+        if (supported.length < imported.length) {
+          toast.info(t('chat.input.file_not_supported_count', { count: imported.length - supported.length }))
+        }
       }
     } finally {
       setSelecting(false)

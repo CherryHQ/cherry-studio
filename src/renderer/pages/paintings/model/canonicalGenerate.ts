@@ -5,13 +5,13 @@ import { normalizeImageSize } from '@shared/ai/imageSize'
 import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
-import { FILE_TYPE } from '@shared/types/file'
-import { createFileEntryHandle, getFileTypeByExt } from '@shared/utils/file'
+import { createFileEntryHandle } from '@shared/utils/file'
 
 import { isOptionsConfigItem } from '../form/baseConfigItem'
 import { imageGenerationToFields } from '../form/imageGenerationToFields'
 import { SIZE_PREVIEW_KEYS } from '../form/paintingSize'
 import { checkProviderEnabled } from '../utils/checkProviderEnabled'
+import { isPaintingImageExt } from '../utils/paintingImageFormats'
 import { supportsMaskedEditing } from '../utils/paintingMask'
 import { validateSeedreamPaintingParams } from '../utils/validateSeedreamPaintingParams'
 import { validateSeedreamPaintingProvider } from '../utils/validateSeedreamPaintingProvider'
@@ -93,11 +93,9 @@ export async function canonicalGenerate<T extends PaintingData>(
   // the generic MISSING_REQUIRED_FIELDS / PROMPT_REQUIRED throws below.
   options.preValidate?.(painting)
 
-  // Only image files count as inputs — the composer can also carry non-image
-  // attachments (e.g. a pasted-text `.txt`), which must never be treated/sent as an image.
-  const inputImageFiles = (painting.inputFiles ?? []).filter(
-    (entry) => getFileTypeByExt(entry.ext ?? '') === FILE_TYPE.IMAGE
-  )
+  // Only painting-supported image formats count as inputs — URL imports or non-image
+  // attachments (`.txt`, `.heic`, `.tiff`) must never reach image generation.
+  const inputImageFiles = (painting.inputFiles ?? []).filter((entry) => isPaintingImageExt(entry.ext))
   const mode = options.mode ?? (inputImageFiles.length > 0 ? 'edit' : 'generate')
   const maxInputImages = options.support?.modes?.[mode]?.maxInputImages
   if (maxInputImages !== undefined && inputImageFiles.length > maxInputImages) {

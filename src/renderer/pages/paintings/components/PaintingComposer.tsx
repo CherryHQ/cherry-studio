@@ -56,6 +56,7 @@ import type { PaintingData } from '../model/types/paintingData'
 import { computeImageNaturalSize } from '../utils/computeImageNaturalSize'
 import { computeModeSwitchPatch } from '../utils/computeModelFieldReset'
 import { supportsImageRequestTimeout } from '../utils/imageGenerationTimeout'
+import { isPaintingImageExt, PAINTING_IMAGE_EXTS } from '../utils/paintingImageFormats'
 import { supportsMaskedEditing } from '../utils/paintingMask'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 import { PaintingImageAddButton, PaintingImageGallery } from './PaintingImageGallery'
@@ -69,8 +70,6 @@ const PAINTING_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = ['fi
 // pills, so the composer manages no tokens then (empty set = no doc token reconcile).
 const PAINTING_NO_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = []
 const EMPTY_TOKENS: readonly ComposerDraftToken[] = []
-// Keep painting reference inputs on broadly accepted image formats instead of widening to HEIC/TIFF/ICO.
-const PAINTING_IMAGE_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
 const PAINTING_SCOPE = 'painting' as const
 
 /** The composer's own mode switch: text/reference generation vs direct upscaling. */
@@ -187,7 +186,7 @@ const PaintingParamsButton: FC<{
 }> = ({ painting, iconOnly, upscale8kDisabled, onConfigChange, onGenerateRandomSeed }) => {
   const { t } = useTranslation()
   const { files } = useComposerToolState()
-  const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE).length
+  const imageCount = files.filter((file) => file.type === FILE_TYPE.IMAGE && isPaintingImageExt(file.ext)).length
   const registrySupport = useImageGenerationSupport(painting.providerId, painting.model)
   const configItems = useMemo(
     () => imageGenerationToFields(registrySupport, { mode: tabToImageGenerationMode(painting.mode, imageCount) }),
@@ -303,7 +302,10 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // (edit-only send stuck disabled forever) and would keep the gate open after the last
   // chip is removed. `canonicalGenerate` re-checks `EDIT_IMAGE_REQUIRED` on the
   // materialized entries, so this gate only has to match what the user can see.
-  const draftImages = useMemo(() => files.filter((file) => file.type === FILE_TYPE.IMAGE), [files])
+  const draftImages = useMemo(
+    () => files.filter((file) => file.type === FILE_TYPE.IMAGE && isPaintingImageExt(file.ext)),
+    [files]
+  )
   const draftImageCount = draftImages.length
   const missingRequiredImage = (imageRequired || upscaleActive) && draftImageCount === 0
   const imageSources =

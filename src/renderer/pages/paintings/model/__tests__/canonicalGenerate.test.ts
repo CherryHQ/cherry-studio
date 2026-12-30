@@ -238,6 +238,23 @@ describe('canonicalGenerate', () => {
     expect(generatePaintingMock).not.toHaveBeenCalled()
   })
 
+  it('ignores non-painting image extensions such as heic and tiff in inputFiles', async () => {
+    const readImage = vi.fn()
+    stubImageRead(readImage)
+    const inputFiles = [
+      { id: 'file-heic', ext: 'heic' },
+      { id: 'file-tiff', ext: 'tiff' }
+    ] as unknown as FileEntry[]
+
+    await expect(canonicalGenerate(makeInput({}, { inputFiles }), { mode: 'edit' })).rejects.toMatchObject({
+      name: 'PaintingGenerateError',
+      code: 'EDIT_IMAGE_REQUIRED'
+    })
+
+    expect(readImage).not.toHaveBeenCalled()
+    expect(generatePaintingMock).not.toHaveBeenCalled()
+  })
+
   it('accepts multiple Qwen edit references when the registry does not declare a limit', async () => {
     const support = ModelListSchema.parse(modelCatalog).models.find(
       (model) => model.id === 'qwen-image-edit'
