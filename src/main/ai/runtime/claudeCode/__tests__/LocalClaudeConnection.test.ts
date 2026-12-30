@@ -24,6 +24,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
 import { executeCommand } from '@main/utils/processRunner'
 import type * as ProcessRunnerModule from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -285,6 +286,49 @@ async function startLocalClaude(
 }
 
 describe('LocalClaudeConnection', () => {
+  function mockCapability(name: string) {
+    const dispose = vi.fn(async () => {})
+    vi.mocked(acquireLocalAgentCapabilityLeases).mockResolvedValueOnce({
+      leases: [{ name, url: 'http://127.0.0.1:4100/tools', token: 'test', headers: {}, dispose }],
+      dispose
+    })
+    return dispose
+  }
+
+  it.each([
+    { version: '2.1.325', headless: false },
+    { version: 'unknown', headless: true }
+  ])(
+    'keeps native Claude usable without automatic MCP tools on $version (headless=$headless)',
+    async ({ version, headless }) => {
+      const dispose = mockCapability('extensions')
+      vi.mocked(executeCommand).mockResolvedValueOnce(version)
+      const { createdConfig } = await startLocalClaude(
+        'sonnet',
+        headless,
+        headless ? { sessionType: 'background', linkedToTaskRun: true } : {}
+      )
+      expect(createdConfig.mcpServers).toBeUndefined()
+      expect(createdConfig.mcpServersDelivery).toBeUndefined()
+      expect(dispose).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('delivers automatic tools at the minimum supported native Claude version', async () => {
+    mockCapability('extensions')
+    vi.mocked(executeCommand).mockResolvedValueOnce('2.1.326 (Claude Code)')
+    const { createdConfig } = await startLocalClaude('sonnet')
+    expect(createdConfig.mcpServers.extensions.url).toBe('http://127.0.0.1:4100/tools')
+  })
+
+  it('does not silently drop explicitly attached MCP servers on old Claude versions', async () => {
+    mockCapability('cherry_github')
+    vi.mocked(executeCommand).mockResolvedValueOnce('2.1.325')
+    await expect(startLocalClaude('sonnet')).rejects.toThrow(
+      t('local_agent.runtime_required', { runtime: 'Claude Code', version: '2.1.326' })
+    )
+  })
+
   it('keeps the shared Cherry skill mirror out of no-project sessions while retaining native user skills', async () => {
     const managed = await startLocalClaude(undefined, false, { systemWorkspace: true })
     const project = await startLocalClaude()

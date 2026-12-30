@@ -33,6 +33,7 @@ import { executeCommand } from '@main/utils/processRunner'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
+import { isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
 import {
@@ -273,28 +274,13 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       await this.disposeSettings()
       signal.throwIfAborted()
     }
-    const injectedMcpServers: Record<string, { type: 'http'; url: string; headers: Record<string, string> }> = {}
-    if (this.browserLease) {
-      injectedMcpServers[LOCAL_AGENT_AUTOMATION_SERVER_NAME] = {
-        type: 'http',
-        url: this.browserLease.url,
-        headers: { ...this.browserLease.headers }
-      }
-    }
-    for (const lease of this.capabilityLeases.leases) {
-      injectedMcpServers[lease.name] = {
-        type: 'http',
-        url: lease.url,
-        headers: { ...lease.headers }
-      }
-    }
     const systemPromptText =
       typeof this.input.systemPrompt === 'string' ? this.input.systemPrompt : this.input.systemPrompt?.text
     const localSkillPlugin =
       this.input.localSkillMount?.mode === 'claude-plugin' ? this.input.localSkillMount.pluginPath : undefined
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const settingsEnv = launch.modelBinding?.settingsEnv
-    if (settingsEnv || Object.keys(injectedMcpServers).length > 0) {
+    if (settingsEnv || this.browserLease || this.capabilityLeases.leases.length > 0) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'
       const version = await executeCommand(launch.installation.path, ['--version'], {
@@ -307,7 +293,33 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       )
       signal.throwIfAborted()
       if (!version || lt(version, minimum)) {
-        throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
+        // Automatic built-ins must not raise the CLI minimum for existing native sessions.
+        if (
+          settingsEnv ||
+          this.browserLease ||
+          this.input.knowledgeBaseIds?.length ||
+          this.capabilityLeases.leases.some(({ name }) => !isCherryMcpServer(name))
+        ) {
+          throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
+        }
+        await this.capabilityLeases.dispose()
+        this.capabilityLeases = undefined
+        signal.throwIfAborted()
+      }
+    }
+    const injectedMcpServers: Record<string, { type: 'http'; url: string; headers: Record<string, string> }> = {}
+    if (this.browserLease) {
+      injectedMcpServers[LOCAL_AGENT_AUTOMATION_SERVER_NAME] = {
+        type: 'http',
+        url: this.browserLease.url,
+        headers: { ...this.browserLease.headers }
+      }
+    }
+    for (const lease of this.capabilityLeases?.leases ?? []) {
+      injectedMcpServers[lease.name] = {
+        type: 'http',
+        url: lease.url,
+        headers: { ...lease.headers }
       }
     }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
