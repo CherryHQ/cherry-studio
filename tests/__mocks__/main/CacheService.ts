@@ -11,6 +11,8 @@ import type {
 } from '@shared/data/cache/cacheSchemas'
 import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 
+import { MemoryCache } from '../../../src/main/data/MemoryCache'
+
 /**
  * Mock CacheService for main process testing
  * Simulates the complete main process CacheService functionality
@@ -34,6 +36,12 @@ const mockBroadcastCalls: Array<{ message: CacheSyncMessage; senderWindowId?: nu
 export class MockMainCacheService {
   private static instance: MockMainCacheService
   private initialized = false
+
+  createMemoryScope(signal: AbortSignal, capacity: number) {
+    const scope = new MemoryCache('at', capacity)
+    signal.addEventListener('abort', () => scope.clear(), { once: true })
+    return scope
+  }
 
   private constructor() {}
 

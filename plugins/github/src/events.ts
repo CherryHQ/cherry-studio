@@ -53,6 +53,9 @@ export type GitHubIssueUpdatedPayload = z.infer<typeof GitHubIssueUpdatedPayload
 
 /** Schema-validated semantic events emitted after server cache mutations complete. */
 export const githubEvents = defineEvents(pluginIdentity.id, {
+  'github.pr.sessions.changed': {
+    schema: GitHubPrUpdatedPayloadSchema.pick({ host: true, owner: true, repo: true, number: true }).required()
+  },
   'github.pr.updated': { schema: GitHubPrUpdatedPayloadSchema },
   'github.pr.merged': { schema: GitHubPrMergedPayloadSchema },
   'github.auth.changed': { schema: GitHubAuthChangedPayloadSchema },

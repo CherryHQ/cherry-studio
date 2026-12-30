@@ -25,8 +25,8 @@ Status: implemented
 | 把原有的工作区来源 `order`、徽标 `defaultVisible`、设置 `descriptionKey` 或独立面板交给[发布声明校验](../../../../src/shared/utils/pluginSurfaces.ts)。 | 四项均被拒绝。[适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)默认开启徽标，还根据 `summary ?? header` 推导面板。面板丢失独立标题、工作区条件和概览快捷入口。 |
 | 比较 Git（10）和 GitHub（20）在打包丢失 GitHub 顺序后的排列。 | [注册时](../../../../src/renderer/services/plugins/pluginActivation.ts)缺省值为 100。[向导](../../../../src/renderer/components/resourceCatalog/dialogs/workspace/WorkspaceCreateDialog.tsx)又按缺省值 0 排了一次。 |
 | 检查普通包和 Worker 包，再试着用 `routes: []` 注册徽标。 | 两种[构建](../../../../plugins/github/vite.config.ts)都没打入 SVG。翻译过滤规则还丢掉了 `plugin.description` 和 `setup.*`。空路由无法通过校验。临时凑一条路由，[SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) 又会要求对应的 HTML 文件。 |
-| 分别在未安装 CLI 和未登录时打开选择器。 | 两者都返回同一种失败。[WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) 只提供“重试”。打包版设置表单也丢失了[状态卡](../../../../plugins/github/src/ui/GitHubSettingsCard.tsx)。 |
-| 对照[内置选择器](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx)和[徽标](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx)，查看私有仓库和 PR 状态。 | 打包版仓库选项丢失了所有者头像、私有标识和建议项目图标。徽标只剩状态文本和色调。 |
+| 分别在未安装 CLI 和未登录时打开选择器。 | 两者都返回同一种失败。[WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) 只提供“重试”。打包版设置表单也丢失了[状态卡](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubSettingsCard.tsx)。 |
+| 对照[内置选择器](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx)和[徽标](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubPrSidebarBadge.tsx)，查看私有仓库和 PR 状态。 | 打包版仓库选项丢失了所有者头像、私有标识和建议项目图标。徽标只剩状态文本和色调。 |
 
 ## 限界上下文与领域模型
 
@@ -88,7 +88,7 @@ flowchart TD
 
 ### 复用现有插槽契约
 
-内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
+内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
 
 服务端一次注册一组贡献，窗口把宿主组件接到已有插槽令牌。只有数据跨 IPC 传递。以下示例节选默认使用包内图标。
 

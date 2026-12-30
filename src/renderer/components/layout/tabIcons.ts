@@ -19,13 +19,13 @@ import {
   Sparkles
 } from 'lucide-react'
 
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import { SIDEBAR_ICON_COMPONENTS } from '@renderer/components/app/sidebarIcons'
 import { createPluginIconComponent } from '@renderer/components/plugins/PluginIcon'
 import { parsePluginPagePathname } from '@renderer/components/plugins/pluginPageRoute'
 import type { Tab } from '@renderer/hooks/tab'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 export type IconComponent = React.FC<{ size?: number; strokeWidth?: number; className?: string }>
 

@@ -30,9 +30,42 @@ export class SurfaceViews {
     readonly generation: number,
     public workers?: SurfaceWorkers
   ) {
-    this.off = ipcApi.on('plugin.surface.reset', (event) => {
+    const offReset = ipcApi.on('plugin.surface.reset', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
     })
+    const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
+      if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
+    })
+    const resume = () => void this.refresh()
+    const visibility = () => {
+      if (document.hidden) {
+        this.stop()
+        for (const source of this.sources.values()) {
+          source.loading = undefined
+          void this.release(source.owner)
+          source.owner = { ...source.owner, instance: crypto.randomUUID() }
+        }
+      } else {
+        this.start()
+        resume()
+      }
+    }
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', resume)
+    window.addEventListener('online', resume)
+    this.off = () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', resume)
+      window.removeEventListener('online', resume)
+      offReset()
+      offChange()
+    }
+  }
+
+  invalidate(instance?: string) {
+    for (const source of this.sources.values()) {
+      if (instance === undefined || instance === source.owner.instance) void this.load(source, true)
+    }
   }
 
   readonly onNavigation = (listener: () => void) => {
@@ -79,7 +112,7 @@ export class SurfaceViews {
       source = { owner, scope, listeners: new Set() }
       this.sources.set(key, source)
       void this.load(source)
-      this.timer ??= setInterval(this.refresh, 60_000)
+      this.start()
     }
     source.listeners.add(listener)
     return () => {
@@ -89,6 +122,10 @@ export class SurfaceViews {
         if (!this.sources.size) this.stop()
       }
     }
+  }
+
+  private start() {
+    if (this.sources.size && !document.hidden) this.timer ??= setInterval(this.refresh, 60_000)
   }
 
   private stop() {
@@ -104,31 +141,38 @@ export class SurfaceViews {
     }
   }
 
-  private load(source: Source) {
+  private load(source: Source, invalidate = false) {
+    if (this.retired || document.hidden) return Promise.resolve()
+    if (!invalidate && source.loading) return source.loading
     const { owner, scope } = source
-    source.loading ??= ipcApi
+    const loading = ipcApi
       .request('plugin.surface.read', { ...owner, scope })
       .then(async (reading) => {
-        if (source.owner !== owner || (source.reading && reading.revision <= source.reading.revision)) return
+        if (
+          source.loading !== loading ||
+          (source.reading?.owner === owner && reading.revision <= source.reading.revision)
+        )
+          return
         // A signed approval may arrive after this window mounted the static document.
         if (reading.viewProps && !this.workers) {
           const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)
-          if (source.owner !== owner || this.sources.get(JSON.stringify(scope)) !== source) return
+          if (source.loading !== loading || this.sources.get(JSON.stringify(scope)) !== source) return
           const { data } = publishedSurfaces.safeParse(manifest)
           if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
         }
         source.reading = { ...reading, owner }
       })
       .catch(() => {
-        if (source.owner === owner && source.reading)
+        if (source.loading === loading && source.reading)
           source.reading = { ...source.reading, failed: true, refs: [], viewProps: undefined }
       })
       .finally(() => {
-        if (source.owner !== owner) return
+        if (source.loading !== loading) return
         source.loading = undefined
         for (const notify of source.listeners) notify()
       })
-    return source.loading
+    source.loading = loading
+    return loading
   }
 
   retry(scope: Scope, reading: SurfaceReading) {
