@@ -21,7 +21,7 @@ async function build() {
     env: { ...process.env, CHERRY_PLUGIN_OUT_DIR: dir },
     stdio: 'inherit'
   })
-  const packed = await packageDirectory(dir, mkdtempSync(join(work, 'pack-')))
+  const packed = await packageDirectory(dir, mkdtempSync(join(work, 'pack-')), 'official', target.directory)
   target.check(packed.inventory)
   return packed
 }

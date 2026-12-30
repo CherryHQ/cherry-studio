@@ -17,6 +17,12 @@ function isDirectChildPath(parentDir: string, candidatePath: string): boolean {
   )
 }
 
+/** Folder scans create nested raw paths. Older migrations used the file's ID as a placeholder. */
+export function isIndependentDirectoryDocument(item: KnowledgeItem): boolean {
+  if (item.type !== 'file') return item.type !== 'directory'
+  return item.data.relativePath !== item.id && !item.data.relativePath.includes('/')
+}
+
 /** Filesystem scans cannot recreate independently added documents. Never purge them as expansion. */
 export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: KnowledgeItem[]): void {
   if (root.type !== 'directory') return
@@ -29,7 +35,7 @@ export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: Kno
   }
   const independent = descendants.find((item) => {
     if (item.id === root.id) return false
-    if (item.type !== 'file' && item.type !== 'directory') return true
+    if (isIndependentDirectoryDocument(item)) return true
     const resolvedSource = path.resolve(item.data.source)
     const relative = path.relative(sourceRoot, resolvedSource)
     if (
@@ -45,11 +51,7 @@ export function assertDirectoryRebuildSafe(root: KnowledgeItem, descendants: Kno
     }
     // A directory scan recreates each entry directly under the folder matching its on-disk parent.
     const parentSource = item.groupId ? directorySources.get(item.groupId) : undefined
-    if (!parentSource || !isDirectChildPath(parentSource, resolvedSource)) return true
-
-    // Scans store files under raw/<folder>/, while individual additions reserve a name directly in raw/.
-    // Older migrations used the item ID as a virtual path for scanned children.
-    return item.type === 'file' && item.data.relativePath !== item.id && !item.data.relativePath.includes('/')
+    return !parentSource || !isDirectChildPath(parentSource, resolvedSource)
   })
   if (independent) {
     throw new DirectoryRebuildBlockedError(

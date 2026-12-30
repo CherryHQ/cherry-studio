@@ -20,10 +20,10 @@ import { useTranslation } from 'react-i18next'
 
 import type { DiffLineAnnotation, DiffLineRange } from '@cherrystudio/protocol/ui/diff'
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS, excerptGutterCSS, SPLIT_WRAP_CSS } from '@cherrystudio/ui/diff'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { DiffLane, heavyEdits } from '@renderer/services/agentDiff'
-import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS, excerptGutterCSS } from '@renderer/utils/pierreCodeTheme'
 import { cn } from '@renderer/utils/style'
 
 import { buildFileDiffItems, type StyledDiffSource, type BuiltDiffItem } from './diffParser'
@@ -46,8 +46,6 @@ const EMPTY_ITEMS: BuiltDiffItem[] = []
 
 // Pierre treats undefined lineAnnotations as "keep prior annotations", so always pass an empty array when idle.
 const EMPTY_LINE_ANNOTATIONS: never[] = []
-const SPLIT_WRAP_CSS =
-  '[data-diff-type="split"][data-overflow="wrap"]{--diffs-code-grid:var(--diffs-grid-number-column-width) minmax(0,1fr)}'
 
 export type DiffLineComment =
   | {
@@ -85,6 +83,7 @@ export interface StyledDiffViewProps<TAnnotation = unknown> {
   renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
   onGutterAction?: (range: DiffLineRange) => void
   onLineComment?: (comment: DiffLineComment) => void
+  onCommentDraftOpenChange?: (open: boolean) => void
   emptyMessage?: string
   className?: string
   fontSize?: number
@@ -303,6 +302,7 @@ export function StyledDiffView<TAnnotation = unknown>({
   renderAnnotation,
   onGutterAction,
   onLineComment,
+  onCommentDraftOpenChange,
   emptyMessage,
   className,
   fontSize,
@@ -408,6 +408,10 @@ export function StyledDiffView<TAnnotation = unknown>({
   useEffect(() => {
     setCommentDraft(null)
   }, [diffItems])
+
+  useEffect(() => {
+    onCommentDraftOpenChange?.(commentDraft !== null)
+  }, [commentDraft, onCommentDraftOpenChange])
 
   const openCommentDraft = useCallback((hunkIndex: number, range: SelectedLineRange) => {
     const side: AnnotationSide = range.endSide ?? range.side ?? 'additions'
@@ -542,7 +546,7 @@ export function StyledDiffView<TAnnotation = unknown>({
               className={cn('overflow-hidden rounded-md border border-border-subtle', index > 0 && 'mt-2.5')}>
               <div
                 data-testid="styled-diff-hunk-header"
-                className="border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 font-code text-[11px] text-muted-foreground select-none">
+                className="font-code border-b border-border-subtle bg-background-subtle/70 px-2.5 py-1 text-[11px] text-muted-foreground select-none">
                 {t('agent.diff.hunk_section_label', { index: index + 1, total: diffItems.length })}
               </div>
               {item}

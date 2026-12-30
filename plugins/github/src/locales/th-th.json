@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "เผยแพร่สาขา",
   "header.quick.pull": "พูล",
   "header.quick.push": "พุช",
-  "header.quick.view_pr": "ดู PR",
   "header.status.conflicts": "แก้ไขข้อขัดแย้งก่อน commit หรือ pull",
   "header.status.dirty_count": "{{count}} การเปลี่ยนแปลง",
   "header.status.synced": "อัปเดตล่าสุด",

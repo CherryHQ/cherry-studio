@@ -1080,24 +1080,32 @@ describe('ComposerToken', () => {
     expect(screen.queryByTestId('composer-token-tooltip')).toBeNull()
   })
 
-  it('shows the truncated quoted text inline and unwraps it for the tooltip fallback', () => {
-    const { container } = render(
-      <ComposerToken
-        token={{
-          id: 'quote:1',
-          kind: 'quote',
-          label: 'Quote',
-          promptText: '<blockquote>\n\nSelected message text\n</blockquote>'
-        }}
-      />
-    )
+  it('truncates quoted text in both editable and read-only tokens while unwrapping it for the tooltip fallback', () => {
+    const token = {
+      id: 'quote:1',
+      kind: 'quote' as const,
+      label: 'Quote',
+      promptText: '<blockquote>\n\nSelected message text\n</blockquote>'
+    }
+    const { container, rerender } = render(<ComposerToken token={token} />)
 
-    const preview = container.querySelector('[data-composer-token-preview="quote"]')
-    expect(preview).toHaveTextContent('Selected message text')
-    expect(preview).toHaveClass('truncate')
+    // Regression: a long quote rendered in full and pushed the user's own text below it.
+    const expectTruncatedQuoteChip = () => {
+      const chip = container.querySelector('[data-composer-token-kind="quote"]')
+      const preview = container.querySelector('[data-composer-token-preview="quote"]')
+      expect(chip).toHaveClass('inline-flex')
+      expect(preview).toHaveTextContent('Selected message text')
+      // Message prose makes descendants inherit white-space, so truncation needs the important variant.
+      expect(preview).toHaveClass('max-w-[20em]', 'min-w-0', 'truncate', 'whitespace-nowrap!')
+    }
+
+    expectTruncatedQuoteChip()
     expect(container).not.toHaveTextContent('Quote')
     expect(screen.getByTestId('composer-token-tooltip-content')).toHaveTextContent('Selected message text')
     expect(screen.getByTestId('composer-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
+
+    rerender(<ComposerToken token={token} readOnly />)
+    expectTruncatedQuoteChip()
   })
 
   it('renders skill tokens without a popover and exposes inline remove on the icon', () => {
@@ -1561,11 +1569,18 @@ describe('ComposerToken', () => {
     })
 
     const chip = container.querySelector('[data-composer-token-kind="reply"]') as HTMLElement
+    const previewText = chip.querySelector('[data-composer-token-preview="reply"]')
     expect(chip).not.toHaveTextContent('Reply')
     expect(chip).not.toHaveTextContent('Selected message text')
+    // Regression: reply chips and their PopoverAnchor wrapper previously used inline-flex + truncate,
+    // preventing long reply text from wrapping across lines inside the composer.
+    expect(chip).toHaveClass('inline')
+    expect(chip).not.toHaveClass('inline-flex')
+    expect(chip.closest('[data-composer-token-node]')?.querySelector('.inline-flex[class*="max-w-full"]')).toBeNull()
     expect(chip.querySelector('[data-composer-token-preview="quote"]')).toBeNull()
-    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveTextContent('First reply')
-    expect(chip.querySelector('[data-composer-token-preview="reply"]')).toHaveClass('truncate')
+    expect(previewText).toHaveTextContent('First reply')
+    expect(previewText).toHaveClass('wrap-anywhere', 'whitespace-normal')
+    expect(previewText).not.toHaveClass('truncate')
     expect(screen.getByTestId('composer-token-tooltip')).toHaveAttribute(
       'data-content-class-name',
       expect.stringContaining('bg-popover')
@@ -1587,6 +1602,30 @@ describe('ComposerToken', () => {
       )
     )
     expect(screen.queryByRole('textbox', { name: 'chat.message.reply' })).not.toBeInTheDocument()
+  })
+
+  it('wraps reply preview text inline in read-only messages', () => {
+    const { container } = render(
+      <ComposerToken
+        readOnly
+        token={{
+          id: 'reply:readonly',
+          kind: 'reply',
+          label: 'Reply',
+          description: 'Selected message text',
+          sourceMessageId: 'source-message',
+          promptText: '<blockquote>\n\nSelected message text\n</blockquote>\nA long read-only reply'
+        }}
+      />
+    )
+
+    const chip = container.querySelector('[data-composer-token-kind="reply"]')
+    const preview = container.querySelector('[data-composer-token-preview="reply"]')
+    expect(chip).toHaveClass('inline')
+    expect(chip).not.toHaveClass('inline-flex')
+    expect(preview).toHaveTextContent('A long read-only reply')
+    expect(preview).toHaveClass('wrap-anywhere', 'whitespace-normal')
+    expect(preview).not.toHaveClass('truncate')
   })
 
   it('removes a quote token with Backspace when the cursor is after the token', async () => {

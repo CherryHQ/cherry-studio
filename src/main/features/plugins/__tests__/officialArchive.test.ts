@@ -8,6 +8,7 @@ import { capabilityDigest } from '../package/official/trust'
 import { npmFixture, packFixture } from './npmFixture'
 
 const prefix = 'com.cherryai.studio/'
+const server = prefix + 'server/index.mjs'
 const ui = prefix + 'ui/index.mjs'
 const source = Buffer.from('throw new Error("must not run")')
 const manifest = Buffer.from(
@@ -22,7 +23,7 @@ const manifest = Buffer.from(
             'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
           engines: { sdk: '^1', cherry: '^2' },
           hostAccess: [],
-          native: { ui: './' + ui }
+          native: { server: './' + server }
         }
       }
     },
@@ -31,7 +32,7 @@ const manifest = Buffer.from(
   )
 )
 const files = new Map([
-  [ui, source],
+  [server, source],
   ['plugin.json', manifest],
   [prefix + 'locales/en-us.json', Buffer.from('{}')]
 ])
@@ -60,10 +61,10 @@ describe('official npm package', () => {
 
   it('requires declared modules and rejects undeclared code and binary files', () => {
     const missing = new Map(files)
-    missing.delete(ui)
+    missing.delete(server)
     expect(() => packFixture(missing)).toThrow('Missing declared entry')
-    expect(() => packFixture(new Map(files).set(prefix + 'server/index.mjs', source))).toThrow('Undeclared entry')
-    expect(() => packFixture(new Map(files).set(ui, Buffer.from([0, 1])))).toThrow('Binary payload')
+    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Undeclared entry')
+    expect(() => packFixture(new Map(files).set(server, Buffer.from([0, 1])))).toThrow('Binary payload')
   })
 
   it('rejects unsafe paths and unsupported records in the encoded tarball', () => {
@@ -94,13 +95,12 @@ describe('official npm package', () => {
 })
 
 describe('official Worker package', () => {
-  const server = prefix + 'server/index.mjs'
   const worker = prefix + 'workers/summary.mjs'
   const entry = { id: 'list', entry: './' + worker }
   const extension = {
     $schema:
-      'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.1.0/extension.schema.json',
-    engines: { sdk: '^1.1.0', cherry: '^2' },
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json',
+    engines: { sdk: '^1.0.0', cherry: '^2' },
     hostAccess: ['ui.worker'],
     native: { server: './' + server },
     workers: { protocol: 1, summary: entry }
@@ -118,11 +118,24 @@ describe('official Worker package', () => {
     ])
   }
 
-  it('binds the new capability to the declared slot and a compatible host without changing the legacy contract', () => {
+  it('preserves the signed v1 access digest regardless of Worker declaration order', () => {
+    const path = prefix + 'workers/header.mjs'
+    const header = { id: 'status', entry: './' + path }
+    for (const workers of [
+      { header, summary: entry, protocol: 1 },
+      { protocol: 1, summary: entry, header }
+    ]) {
+      const pkg = readOfficialArchive(npmFixture(archive({ workers }).set(path, source)))
+      expect(pkg.files[path]).toEqual(source)
+      expect(capabilityDigest(pkg)).toBe('9ae7ef89948e8a1330d9b8ab88746d3566a870356ced1f4006df539872f075b8')
+    }
+  })
+
+  it('binds an optional Worker to its declared slot on the same SDK as static packages', () => {
     const bytes = npmFixture(archive())
-    const pkg = readOfficialArchive(bytes, { target: { sdk: '1.1.0', cherry: '2.1.0' } })
+    const pkg = readOfficialArchive(bytes, { target: { sdk: '1.0.0', cherry: '2.1.0' } })
     expect(pkg.files[worker]).toEqual(source)
-    expect(() => readOfficialArchive(bytes, { target: { sdk: '1.0.0', cherry: '2.1.0' } })).toThrow(/compatibility/)
+    expect(() => readOfficialArchive(bytes, { target: { sdk: '2.0.0', cherry: '2.1.0' } })).toThrow(/compatibility/)
     const renamed = readOfficialArchive(
       npmFixture(archive({ workers: { protocol: 1, summary: { ...entry, id: 'other' } } }))
     )
@@ -133,13 +146,15 @@ describe('official Worker package', () => {
     })
     expect(() => readCommunityArchive(community)).toThrow(/extension/)
     for (const change of [
-      { engines: { sdk: '^1', cherry: '^2' } },
+      { workers: undefined },
       { hostAccess: [] },
       { native: { ...extension.native, ui: './' + ui } },
       { workers: { protocol: 1 } },
       { workers: { protocol: 2, summary: entry } },
+      { workers: { protocol: 1, header: entry } },
+      { workers: { protocol: 1, summary: entry, badge: entry } },
       { workers: { protocol: 1, summary: { ...entry, entry: 'https://example.com/worker.mjs' } } },
-      { $schema: JSON.parse(manifest.toString()).extensions['com.cherryai.studio'].$schema }
+      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v2.0.0') }
     ])
       expect(() => readOfficialArchive(npmFixture(archive(change)))).toThrow(/extension|compatibility/)
   })

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import postcss, { type Declaration } from 'postcss'
 import { describe, expect, it } from 'vitest'
 
-const fontStyles = readFileSync('src/renderer/assets/styles/font.css', 'utf8')
+const fontStyles = readFileSync('packages/ui/src/styles/typography.css', 'utf8')
 
 describe('serif font styles', () => {
   it('requests the configured global font before the generic serif fallback', () => {

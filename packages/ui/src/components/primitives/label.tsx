@@ -1,4 +1,4 @@
-import * as LabelPrimitive from '@radix-ui/react-label'
+import * as LabelPrimitive from 'radix-ui/label'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

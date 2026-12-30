@@ -373,6 +373,30 @@ describe('PersistentChatContextProvider — durable compaction integration', () 
     expect(messages.map((m) => m.id)).toEqual(['u2', 'a2', 'u3'])
   })
 
+  it('does not refill a raw history window with excluded attachments after omitting an empty pause', async () => {
+    const older = fakeMsg('old-question', 'user', 'An earlier request outside the window')
+    ;(older.data as { parts: unknown[] }).parts.push({
+      type: 'file',
+      mediaType: 'text/plain',
+      url: 'file:///tmp/old-context.txt',
+      filename: 'old-context.txt',
+      providerMetadata: { cherry: { fileEntryId: 'excluded-file' } }
+    })
+    mockGetPathToNode.mockReturnValue([
+      older,
+      fakeMsg('old-answer', 'assistant', 'An earlier answer'),
+      fakeMsg('stopped-question', 'user', 'Describe twenty road-trip stops'),
+      { ...fakeMsg('stopped-answer', 'assistant', ''), status: 'paused', data: { parts: [] } },
+      fakeMsg('greeting', 'user', 'Say hello')
+    ])
+    maxMessagesOn(3)
+
+    const { messages, prepared } = await makeHistory('greeting')
+
+    expect(messages.map((message) => message.id)).toEqual(['greeting'])
+    expect(prepared.models[0].request.retainedContext?.fileAttachments).toEqual([])
+  })
+
   it('1c. maxMessages=1 serves only the current user message (stateless assistant)', async () => {
     const path = [
       fakeMsg('u1', 'user', 'hello'),

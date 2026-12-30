@@ -1,12 +1,16 @@
-import { Clock3, PinIcon } from 'lucide-react'
+import { Clock3 } from 'lucide-react'
 import type { MouseEvent } from 'react'
-import { memo, useCallback, useEffect, useMemo } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { AgentSessionScope, AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
-import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
+import {
+  CONVERSATION_ROW_MENU_CLASS_NAME,
+  ConversationRowPopupMenu,
+  ResourceListActionContextMenu
+} from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
   SessionCustomGroupTarget,
@@ -37,6 +41,7 @@ import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import type { AgentSessionSidebarBadgeSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
@@ -159,6 +164,7 @@ const SessionItem = ({
   const { i18n, t } = useTranslation()
   const actions = useResourceListActions()
   const rowState = useResourceListRowState(session.id)
+  const [menuOpen, setMenuOpen] = useState(false)
   const topicId = useMemo(() => buildAgentSessionTopicId(session.id), [session.id])
   const { isRenaming, isNewlyRenamed } = useTopicRenameState(topicId)
   const {
@@ -191,7 +197,7 @@ const SessionItem = ({
         })}
       </span>
       {workspacePath && (
-        <span className="text-muted-foreground flex items-center gap-1">
+        <span className="flex items-center gap-1 text-muted-foreground">
           <WorkspaceIcon icon={session.workspace.icon} size={12} />
           <span className="truncate">{session.workspace.name || workspacePath}</span>
         </span>
@@ -231,7 +237,6 @@ const SessionItem = ({
   const showTaskStatus =
     !shortcutHint && !!taskConversations?.length && (conversationRowStatus === null || conversationRowStatus === 'done')
   const showStreamIndicator = !shortcutHint && !showTaskStatus && conversationRowStatus !== null && !showAttention
-  const showPinAction = !rowState.renaming && !!onTogglePin
   const showInlineStatus = showStreamIndicator || showAttention
   const showStatusCluster = showInlineStatus || showBackgroundClock
   const canAnimateAvatar =
@@ -311,9 +316,6 @@ const SessionItem = ({
     }
   }, [hasPluginBadges, isStreamPending, isSystemSession, session])
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
-  const handleTogglePin = useCallback(() => {
-    void onTogglePin?.(session.id)
-  }, [onTogglePin, session.id])
   const handleOpenInNewTab = useCallback(() => {
     onOpenInNewTab?.(session)
   }, [onOpenInNewTab, session])
@@ -430,14 +432,6 @@ const SessionItem = ({
     [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
   )
 
-  const handleTogglePinClick = useCallback(
-    (event: MouseEvent) => {
-      event.stopPropagation()
-      handleTogglePin()
-    },
-    [handleTogglePin]
-  )
-
   useEffect(() => {
     if (!isActive || !isStreamFulfilled) return
     markSeen()
@@ -477,6 +471,10 @@ const SessionItem = ({
   ) : showSlotStreamStatus ? (
     <ConversationRowStatus inline status={conversationRowStatus} testId="agent-session-stream-indicator" />
   ) : null
+
+  const menuBinding = menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
+    'row.selected': isActive
+  })
 
   const row = (
     <ResourceList.Item
@@ -572,22 +570,20 @@ const SessionItem = ({
 
           {!rowState.renaming && (
             <ResourceList.ItemTrailingSlot
+              active={menuOpen}
               baseHoverPriority={Boolean(agentIcon || showSlotBackgroundClock)}
               hint={
-                shortcutHint ? (
+                !menuOpen && shortcutHint ? (
                   <Kbd className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{shortcutHint}</Kbd>
                 ) : undefined
               }
               actions={
-                showPinAction ? (
-                  <ResourceList.ItemAction
-                    aria-label={pinned ? t('agent.session.unpin.title') : t('agent.session.pin.title')}
-                    aria-pressed={pinned}
-                    className={cn(pinned && 'text-foreground')}
-                    onClick={handleTogglePinClick}>
-                    <PinIcon size={14} className={cn('size-3.5!', pinned && 'fill-current')} />
-                  </ResourceList.ItemAction>
-                ) : undefined
+                <ConversationRowPopupMenu
+                  binding={menuBinding}
+                  itemId={session.id}
+                  active={menuOpen}
+                  onOpenChange={setMenuOpen}
+                />
               }>
               {slotBase}
             </ResourceList.ItemTrailingSlot>
@@ -602,7 +598,7 @@ const SessionItem = ({
               <span
                 data-testid="agent-session-meta-project"
                 title={session.workspace.name || session.workspace.path}
-                className="inline-flex min-w-0 max-w-28 shrink items-center gap-1">
+                className="inline-flex max-w-28 min-w-0 shrink items-center gap-1">
                 <WorkspaceIcon icon={session.workspace.icon} size={11} className="shrink-0" />
                 <span className="truncate">
                   {session.workspace.name || getWorkspacePathLabel(session.workspace.path)}
@@ -623,7 +619,7 @@ const SessionItem = ({
             )}
             {showModelChip && modelLabel && (
               <OverflowTitle title={modelLabel}>
-                <span data-testid="agent-session-meta-model" className="min-w-0 max-w-28 shrink truncate">
+                <span data-testid="agent-session-meta-model" className="max-w-28 min-w-0 shrink truncate">
                   {modelLabel}
                 </span>
               </OverflowTitle>
@@ -640,9 +636,9 @@ const SessionItem = ({
   return (
     <ResourceListActionContextMenu
       item={session}
-      binding={menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
-        'row.selected': isActive
-      })}>
+      binding={menuBinding}
+      contentClassName={CONVERSATION_ROW_MENU_CLASS_NAME}
+      onOpenChange={setMenuOpen}>
       {row}
     </ResourceListActionContextMenu>
   )

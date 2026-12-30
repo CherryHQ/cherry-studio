@@ -10,7 +10,8 @@
     }
   },
   "dependencies": {
-    "@cherrystudio/plugin-sdk": "workspace:*"
+    "@cherrystudio/plugin-sdk": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3"
   },
   "devDependencies": {
     "@types/node": "24.10.4",

@@ -1101,31 +1101,27 @@ it('marks live synthetic refusal frames as API error messages without inferring 
   const normalBase = assistantMessage(sessionId, [{ type: 'text', text: refusalText, citations: null }], {
     uuid: normalUuid
   })
+  const refusalMessage: SDKAssistantMessage = {
+    ...refusalBase,
+    message: {
+      ...refusalBase.message,
+      model: '<synthetic>',
+      stop_reason: 'refusal'
+    }
+  }
+  const normalMessage: SDKAssistantMessage = {
+    ...normalBase,
+    message: {
+      ...normalBase.message,
+      model: 'claude-sonnet-4-6',
+      stop_reason: 'end_turn'
+    }
+  }
   feed.publish(
     [],
     [
-      {
-        source: 'live',
-        message: {
-          ...refusalBase,
-          message: {
-            ...refusalBase.message,
-            model: '<synthetic>',
-            stop_reason: 'refusal'
-          }
-        }
-      },
-      {
-        source: 'live',
-        message: {
-          ...normalBase,
-          message: {
-            ...normalBase.message,
-            model: 'claude-sonnet-4-6',
-            stop_reason: 'end_turn'
-          }
-        }
-      }
+      { source: 'live', message: refusalMessage },
+      { source: 'live', message: normalMessage }
     ]
   )
   await observed.drain()

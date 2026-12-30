@@ -1,7 +1,9 @@
 import fs from 'fs/promises'
+import { utimesSync, writeFileSync } from 'node:fs'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -127,7 +129,17 @@ describe('filesystem MCP glob results', () => {
   })
 })
 
-describe('filesystem MCP read size limit', () => {
+describe('filesystem MCP read', () => {
+  it.each(['utf16-le', 'utf16-be', 'gbk'])('decodes %s before selecting lines', async (encoding) => {
+    const root = await createTempDir('read-encoding-')
+    const error = 'ERROR: 备份失败，请检查目标目录是否存在。'
+    const bytes = iconv.encode(`start\r\n${error}\r\nretry=1`, encoding, { addBOM: encoding !== 'gbk' })
+    await fs.writeFile(path.join(root, 'report.log'), bytes)
+
+    const result = await readTool({ file_path: 'report.log', offset: 2, limit: 1 }, root)
+    expect(toolText(result)).toContain(`2\t${error}`)
+  })
+
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
     const hugeFile = path.join(workspace, 'huge.log')
@@ -463,6 +475,82 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('rejects stale whitespace inside the edit range (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-spacing-')
+      const target = path.join(root, 'release.py')
+      const old = 'report_dir = "Release  Reports"\ndry_run = True'
+      const current = old.replace('  ', ' ')
+      await fs.writeFile(target, old)
+      expect(toolText(await readTool({ file_path: 'release.py' }, root))).toContain('Release  Reports')
+      await fs.writeFile(target, current)
+
+      await expect(
+        editTool(
+          {
+            file_path: 'release.py',
+            old_string: old,
+            new_string: old.replace('True', 'False'),
+            replace_all: replaceAll
+          },
+          root
+        )
+      ).rejects.toThrow('old_string not found')
+      expect(await fs.readFile(target, 'utf8')).toBe(current)
+    })
+
+    it('preserves CRLF and changes outside a matching block', async () => {
+      const root = await createTempDir('edit-crlf-')
+      const target = path.join(root, 'config.ini')
+      await fs.writeFile(target, 'owner=Sam\r\n[deploy]\r\nport=3000\r\n')
+      await editTool(
+        { file_path: 'config.ini', old_string: '[deploy]\nport=3000', new_string: '[deploy]\nport=4000' },
+        root
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\r\n[deploy]\r\nport=4000\r\n')
+    })
+
+    it('keeps a same-size save made after edit reads the file', async () => {
+      const root = await createTempDir('edit-race-')
+      const target = path.join(root, 'config.txt')
+      await fs.writeFile(target, 'owner=Ann\nport=3000')
+      const timestamp = new Date('2026-01-01T00:00:00Z')
+      await fs.utimes(target, timestamp, timestamp)
+      const replace = types.replaceWithFuzzyMatch
+      vi.spyOn(types, 'replaceWithFuzzyMatch').mockImplementationOnce((...args) => {
+        writeFileSync(target, 'owner=Sam\nport=3000')
+        utimesSync(target, timestamp, timestamp)
+        return replace(...args)
+      })
+
+      await expect(editTool({ file_path: 'config.txt', old_string: '3000', new_string: '4000' }, root)).rejects.toThrow(
+        'changed'
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\nport=3000')
+      expect(await fs.readdir(root)).toEqual(['config.txt'])
+    })
+
+    it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-stale-')
+      const target = path.join(root, 'release.md')
+      const current = '## Plan\n- Build\n- Review\n## Owners\n'
+      await fs.writeFile(target, current)
+
+      for (const oldString of ['## Plan\n- Build\n## Owners', '## Plan\n- Build\n- Publish\n## Owners']) {
+        await expect(
+          editTool(
+            {
+              file_path: 'release.md',
+              old_string: oldString,
+              new_string: '## Plan\n- Done\n## Owners',
+              replace_all: replaceAll
+            },
+            root
+          )
+        ).rejects.toThrow('old_string not found')
+        expect(await fs.readFile(target, 'utf8')).toBe(current)
+      }
+    })
+
     it.each([
       ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
       ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],

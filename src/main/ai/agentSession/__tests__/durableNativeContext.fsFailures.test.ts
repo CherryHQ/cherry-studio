@@ -111,7 +111,7 @@ describe('durable publication and recovery filesystem handling', () => {
   function dropMetadata() {
     const db = new DatabaseSync(target)
     try {
-      expect(db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get()).toMatchObject({ version: 2 })
+      expect(db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get()).toMatchObject({ version: 3 })
       db.exec('DROP TABLE durable_metadata')
     } finally {
       db.close()
@@ -142,7 +142,7 @@ describe('durable publication and recovery filesystem handling', () => {
         path: target,
         diagnostics: expect.objectContaining({
           journalMode: 'wal',
-          schemaVersion: 2,
+          schemaVersion: 3,
           tables: expect.arrayContaining(['durable_schema', 'tasks']),
           files: expect.objectContaining({ database: expect.any(Number) })
         })
@@ -217,7 +217,7 @@ describe('durable publication and recovery filesystem handling', () => {
         path: target,
         diagnostics: expect.objectContaining({
           journalMode: 'wal',
-          schemaVersion: 2,
+          schemaVersion: 3,
           tables: expect.arrayContaining(['durable_schema', 'tasks']),
           files: expect.objectContaining({ database: expect.any(Number) })
         })
@@ -402,7 +402,7 @@ describe('durable publication and recovery filesystem handling', () => {
     try {
       const doc = raw
         .prepare("SELECT id FROM documents WHERE kind = ? AND scope_kind = 'session'")
-        .get(JSON.stringify('cherry.runtime-backend')) as { id: number } | undefined
+        .get('cherry.runtime-backend') as { id: number } | undefined
       expect(doc?.id).toBeTruthy()
       const base = raw
         .prepare("SELECT seq FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1")
@@ -547,6 +547,50 @@ describe('durable publication and recovery filesystem handling', () => {
     expect(isDurableStoreDefect(new Error('Fork source document 42 cannot be read'))).toBe(true)
     expect(isDurableStoreDefect(new Error('unrelated internal error'))).toBe(false)
   })
+
+  it.each(['ro', 'rw'] as const)(
+    'migrates a legacy schema v2 store with JSON-quoted indexed strings on %s open',
+    async (mode) => {
+      await createDurableBackend(backend.id)
+      const raw = new DatabaseSync(target)
+      try {
+        raw.exec(`
+          UPDATE tasks SET kind = json_quote(kind);
+          UPDATE submissions SET request_id = json_quote(request_id) WHERE request_id IS NOT NULL;
+          UPDATE documents SET kind = json_quote(kind), key_value = json_quote(key_value);
+          UPDATE durable_schema SET version = 2 WHERE singleton = 1;
+        `)
+      } finally {
+        raw.close()
+      }
+
+      const storage = await openDurableStorage(contexts.durableStore(backend.id), mode)
+      try {
+        const marker = await storage.findDocument(
+          { kind: 'cherry.runtime-backend', scope: { kind: 'session' } },
+          'current',
+          BACKGROUND_CONTEXT
+        )
+        expect(marker?.id).toBeTruthy()
+      } finally {
+        await storage.close(BACKGROUND_CONTEXT)
+      }
+
+      const check = new DatabaseSync(target, { readOnly: true })
+      try {
+        expect(check.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get()).toMatchObject({
+          version: 3
+        })
+        expect(
+          check
+            .prepare("SELECT kind FROM documents WHERE kind = 'cherry.runtime-backend' AND scope_kind = 'session'")
+            .get()
+        ).toMatchObject({ kind: 'cherry.runtime-backend' })
+      } finally {
+        check.close()
+      }
+    }
+  )
 
   it('distinguishes missing, non-file, present, and inaccessible states in probeDurableStoreFile', () => {
     expect(probeDurableStoreFile(backend)).toBe('missing')

@@ -108,7 +108,12 @@ export function probeClaudeModels(launch: LocalClaudeLaunch, abortController: Ab
     const { models } = await stream.initializationResult()
     return models.map((model): RuntimeModelOption => {
       const options = claudeEffortOptions(model)
-      return { id: model.value, name: model.displayName, ...(options.length && { effort: { options } }) }
+      return {
+        id: model.value,
+        name: model.displayName,
+        ...(model.resolvedModel && { resolvedModel: model.resolvedModel }),
+        ...(options.length && { effort: { id: 'claude-effort', options } })
+      }
     })
   })
 }

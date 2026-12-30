@@ -1,10 +1,14 @@
-# Agent Note: Git 与 GitHub 内置插件
+# Agent Note: Git 与 GitHub 插件
 
 Status: implemented
 
 [English](2026-12-03-git-github-plugins.md) | 中文
 
-[宿主扩展决策](../architecture/2026-12-28-plugin-host-extensions.md)替换最初的内置 GitHub 注册方式。Git 仍为内置插件，继续负责仓库操作和工作树。
+[宿主扩展决策](../architecture/2026-12-28-plugin-host-extensions.md)将 GitHub 从内置注册改为由安装的服务端、宿主插槽和隔离页面提供。
+
+[Git 官方包决策](../architecture/2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
+
+[服务端查询契约](../architecture/2026-12-30-github-server-queries.md)为 Git 和 GitHub 各提供一个 `ctx.query` 客户端。Git 包发布操作入口，负责查询和写入。渲染进程的原生控件保留提交草稿、已选文件和差异导航。回合快照、仓库预览和列表偏好存入 `ctx.cache`。清缓存后，评审会话关联仍保存在 `ctx.storage`。本文继续约定工作树安全、写入前的实时检查和评审进度。
 
 ## Problem
 
@@ -14,50 +18,52 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 本提案在 Cherry 托管 worktree 会话场景下部分替代 [会话 worktree 指示器](../../implemented/feature/2026-11-13-session-worktree-indicator.md) 的仅被动关联限制，同时完整保留其规范 Git 校验、detached HEAD 兼容、外部失效检测与会话移入回收站不误删 worktree 的安全约束。是否附加 GitHub Skill 或 MCP Server 保持解耦，不纳入 v1 范围。
 
-宿主拥有[共享差异渲染](../architecture/2026-12-15-host-diff-surface.md)。插件可以通过 `agentDiffSourcePoint` 贡献数据，也可以在自定义面板内复用 `PluginDiffView`。Git 保留分支、暂存、提交和回合操作。
+宿主维护[变更面板](../architecture/2026-12-15-host-diff-surface.md)。Git 提供差异数据与操作、分支控件和工作树徽标。GitHub WebView 在自己的评审布局中使用 `@cherrystudio/ui/diff` 渲染补丁。
 
 ## Decision
 
-[官方插件提案](../../implemented/architecture/2026-12-18-official-plugin-distribution-and-server.md)调整 GitHub 分发方式，持久保存用于自动化的评审关联。Git 保持内置。下文的领域与工作树安全规则继续适用。
+两个插件的安装、包校验和离线激活都遵循[分发契约](../architecture/2026-12-18-official-plugin-distribution-and-server.md)。
 
 ### 1. 插件包目录、进程边界与 IPC 传输
 
-第一方内置插件放在 `plugins/*`（写入 `pnpm-workspace.yaml`，对齐 VS Code `extensions/*`），实行物理隔离，**严禁导入 `@main/*` 或 `@renderer/*`**。**不新建**混合 Command/Menu/QuickPanel 的大杂烩 `packages/ui-slots` 包，Command、Menu 与 QuickPanel 继续留在 `src/renderer/` 既有位置。
+官方插件放在 `plugins/*`（写入 `pnpm-workspace.yaml`，对齐 VS Code `extensions/*`），实行物理隔离，**严禁导入 `@main/*` 或 `@renderer/*`**。**不新建**混合 Command/Menu/QuickPanel 的大杂烩 `packages/ui-slots` 包，Command、Menu 与 QuickPanel 继续留在 `src/renderer/` 既有位置。
 
 ```text
 packages/
-  plugin-sdk/          # Host SDK entries: ., /api, /server, /server/agent, /ui, /ui/agent
+  plugin-sdk/          # Public entries include /api, /server, /page, /page/react and /gen-ui
 
 plugins/
-  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
-    src/contract/      # VCS types, provider token and Git worktree request builder
-    src/server/rpcContract.ts  # IPC-free oRPC schemas, imported by UI for types only
-    src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — VCS diff source (agentDiffSourcePoint), Worktree/TargetBranch UI, VCS settings
-  github/              # @cherrystudio/plugin-github (exports: ./server, ./ui)
-    src/server/        # Main entry: defineServerPlugin — built-in GitHub adapter, dual auth, oRPC router, PR prompt context
-    src/ui/            # Renderer entry: defineUiPlugin — GitHub PR panel, Agent handoff, Code Hosting settings
+  vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./controls)
+    src/contract/      # Provider contract, worktree requests, control types and pure helpers
+    src/server/        # cherry.git: Git adapter, worktree and snapshot hooks, settings, slots, RPC
+  github/
+    src/server/        # cherry.github: GitHub adapter, review queries, settings, slots, RPC
+    src/worker/        # Interactive GenUI summary
+    src/assets/        # Plugin and launchpad icons
+    src/ui/GitHubApp.tsx  # Isolated WebView root
+src/renderer/components/plugins/
+  versionControl/      # Host controls in the publishing plugin scope
 ```
 
 - **主进程宿主与领域插件分工（`src/main/` 零业务领域服务）**：
   - `PluginRegistryService`（宿主）：最小领域中立宿主，加载 `plugins/*` 的 `server` 入口（基于 `ProviderToken` 的 `registerProvider`/`getProviders`、强类型 `HookRegistry` 与 oRPC `PluginRpcRouterRegistry`）。宿主侧**不承载** `VcsService`、`CodeHostingService` 及 `vcs.*`/`code_hosting.*` 专属 IPC 路由表。
-  - `plugins/vcs`（`server/`，内置 Git 适配器位于 `providers/git/`）：通过 `execFile` 参数数组执行 Git（优先系统 `PATH`，Windows 回退内置 MinGit；统一 `--` 路径分隔、`GIT_TERMINAL_PROMPT=0`、只读命令附加 `--no-optional-locks`、写操作按 `repoCommonDir` 串行排队），管理 worktree 与持久缓存回合快照，注册 `vcsProviderToken` 并通过自有 oRPC router 经 `agentDiffSourcePoint` 向宿主 `Changes` 面板提供 VCS diff 作用域与操作。后续新 VCS 插件（如 `plugins/jj`）导入 `@cherrystudio/plugin-vcs/contract` 即可注册新 `VcsProvider` 复用同一套贡献契约。
+  - `plugins/vcs`（`server/`，官方 Git 适配器）：通过 `execFile` 参数数组执行 Git（优先系统 `PATH`，Windows 回退内置 MinGit；统一 `--` 路径分隔、`GIT_TERMINAL_PROMPT=0`、只读命令附加 `--no-optional-locks`、写操作按 `repoCommonDir` 串行排队），管理 worktree 与持久缓存回合快照，注册 `vcsProviderToken` 并通过自有 oRPC router 经 `agentDiffSourcePoint` 向宿主 `Changes` 面板提供 VCS diff 作用域与操作。后续新 VCS 插件（如 `plugins/jj`）导入 `@cherrystudio/plugin-vcs/contract` 即可注册新 `VcsProvider` 复用同一套贡献契约。
   - `plugins/github` 处理远端识别、身份验证、PR 查询与评审操作。
 - **IPC 传输（不新增原生 Electron 通道，不改动 `src/preload/ipc.ts`）**：
   - **统一插件 RPC 漏斗（基于 `IpcApi` 的 oRPC）**：在 [IpcApiService.ts](../../../../src/main/ipc/IpcApiService.ts) 注册 `plugin.rpc.call`、`plugin.rpc.cancel` 与 `plugin.event` 承载 oRPC `IpcApiLink` / `RPCHandler`，各插件在 `shared/` 用 `@orpc/contract` 声明契约（配合 `@standard-schema/spec` 校验）、在 `server/` 注册实现、在 `ui/` 通过仅 `import type` 的 oRPC Proxy 客户端（`usePluginRpcClient` / `usePluginEvent`，零 Zod 运行时入 Renderer 包）调用，不自造 RPC 框架，也无需按业务域膨胀宿主 IPC 路由表。
   - GitHub 仅通过 `@cherrystudio/plugin-vcs/contract` 访问 Git 的公开能力。
 
-### 2. 前端插件契约（`@cherrystudio/plugin-sdk/ui`）、设置页 Slot、Context 与 Hooks
+### 2. 宿主渲染进程的插槽、设置、上下文和 Hook
 
-由于物理隔离的 `plugins/*` UI 禁止导入 `@renderer/*`，仅靠裸 `SlotRegistry` 无法工作。各项能力按**运行进程**与**阶段**清晰拆分：
+Git 和 GitHub 在 Server 的 `setup` 中调用 `ctx.registerSurfaces` 注册扩展。下表中的 React 注册和 Hook 均由[桌面端适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)负责。Worker 编排 GenUI 文档，详情页运行在独立 WebView 中。
 
 | 能力 | 运行进程与阶段 | 暴露形态 | Cherry 宿主桥接点 |
 | --- | --- | --- | --- |
 | `VcsProvider` | Main | `vcsProviderToken` · `ctx.registerProvider` · `ctx.getProviders` | `PluginRegistryService` |
 | 回合观察者 | 主进程（插件激活） | 通过 `ctx.hooks.tap` 订阅 `agentTurnBeforeHook` 和 `agentTurnAfterHook` | [AgentSessionRuntimeService.ts](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) |
 | Agent Prompt Context 注入（`agentContextProviderHook`） | Main（启动注册） | 收集型 Hook Token，经 `ctx.hooks.tap(agentContextProviderHook, fn)` 注入 | `AgentChatContextProvider`（注入分支/目标分支/worktree/冲突状态与可选 PR 摘要） |
-| 强类型 UI Slot（`agentRightPanelSlot`、`agentDiffSourcePoint`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、`DiffReviewPanel.tsx`、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
-| UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.builtin.vcs.isRepo`、`plugin.builtin.github.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
+| 强类型 UI Slot（`agentRightPanelSlot`、`agentDiffSourcePoint`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`src/renderer/utils/agentPluginSlots.ts`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、`DiffReviewPanel.tsx`、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
+| UI Context Keys（渲染进程） | 渲染进程（组件渲染） | 在测试插件 `fixture.alpha` 的作用域内，`usePluginContextKey('hasItems', active)` 设置 `plugin.fixture.alpha.hasItems`，组件卸载时释放。 | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx)。安装版 Git 和 GitHub 使用宿主插槽，未注册这类键。 |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
 | 会话与界面绑定 | 渲染进程（组件渲染） | `usePluginApi` 提供领域命令，`useAgentSessionScope` 访问已挂载的工作台，`useAgent` 提交回合，`useWindow` 提供界面提示与外链跳转，`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` 提供插件服务 | `PluginUiHostProvider` 和 `AgentSessionPluginProvider` |
 
@@ -76,16 +82,16 @@ plugins/
 | --- | --- | --- |
 | Worktree 与目标分支状态 | **`agent_workspace_environment.provisioner_state_json`**（宿主行）与 **`ctx.storage.entity`**（`'session'` 上的 `plugin_entity_state`，`namespace: 'worktree'`，`key: repoKey`，及可选 `'workspace_environment'` 注解） | 托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`）保存在宿主行 `agent_workspace_environment.provisioner_state_json`（随环境创建原子写入、跨 `Clear Data` 保留并在写入 `released_at` 时清空）；可选环境注解通过 `PluginEntityWriteIntent`（`'created-environment'`）写入；用户选择的 `targetBranch` 覆盖值以及非 worktree Git 绑定保存在会话级 `ctx.storage.entity` 中，并在永久删除会话时自动级联清理。 |
 | 代码托管账号元数据与令牌 | **`ctx.storage.kv`**（`plugin_kv`，键 `account:<providerId>:<host>`）+ **`ctx.secrets`**（`plugin_secret`，键 `token:<providerId>:<host>`） | 不可丢失的登录元数据（`{ authSource: 'gh-cli' | 'oauth-device' | 'pat', login, avatarUrl }`）存 `plugin_kv`，OAuth/PAT 令牌存仅主进程可见的 `plugin_secret`（对齐 Cherry 统一主进程 SQLite 凭据约定，不按表单独用 `safeStorage`）。`gh-cli` 模式按需调用 `gh auth token` 不落库；原始令牌绝不出主进程，也不进日志。 |
-| `TurnVcsSnapshot` | 主进程 `ctx.persistCache`，按工作目录隔离，按会话筛选 | 保存助手消息 ID、回合前后树对象的 OID、状态、时间及变更统计。Git 可能回收未被引用的树对象。清除缓存时移除快照，保留工作树和会话绑定。 |
+| `TurnVcsSnapshot` | 主进程 `ctx.cache.namespace("turn-snapshots", { persist: true })`，按工作目录隔离，按会话筛选 | 保存助手消息 ID、回合前后树对象的 OID、状态、时间及变更统计。Git 可能回收未被引用的树对象。清除缓存时移除快照，保留工作树和会话绑定。 |
 | `ChangeReviewState` | **渲染层/主进程持久 `Cache`**（`usePersistCache`，LRU 有界，不建 SQLite 表）；键 `(sessionId, repoKey, scopeKey, filePath)` | 可丢失的 UI 审阅进度：`{ reviewedFingerprint, reviewedAt }`。跨刷新/重启保留，零 SQLite 迁移开销；后续编辑导致指纹失配时自动重置未审。 |
 | PR / CI / Timeline 投影 | **内存 `Cache`**（不建 SQLite 表）；键 `(repoRef, headBranch)` | 远端权威数据投影，主进程缓存，按需或在 PR 面板可见时刷新。 |
 
-#### 内置插件生命周期（`Enable`、`Disable`、`Clear Cache`、`Sign Out`）
+#### 已安装插件的生命周期
 
-作为第一方内置领域插件，`plugins/vcs` 与 `plugins/github` 提供 **启用 / 停用**、**清除缓存** 以及显式领域操作（**登出账号**、**移除 Worktree**），**不提供卸载**（通用外部插件的卸载与清理顺序定义在 [模块边界与统一插件系统](../../implemented/architecture/2026-12-02-plugin-module-boundaries.md)）：
+用户可对两个包分别执行启用、停用、清除数据或卸载。退出登录和删除工作树是独立操作。清理全程按[归属规则](../architecture/2026-12-02-plugin-module-boundaries.md)保护用户资产。
 
-- **停用 `plugins/vcs`**：立即释放其 `DisposableStore`（卸载其通过 `agentDiffSourcePoint` 提供的 diff 作用域、顶栏/文件操作与订阅，以及顶栏分支胶囊、侧栏 worktree 徽标、`worktree` provisioner、`plugin.builtin.vcs.*` Context Keys、`agent.turn.*` 快照钩子、`agent.context.provide` 与 `vcsProviderToken` 提供者，同时保持宿主自有的 `Changes` 面板及内置非 VCS 回合/工具 diff 完整可用），但**完整保留**用户的 Git 仓库、磁盘上的 worktree 目录与 `agent_workspace_environment` / `plugin_entity_state` 绑定记录，重新启用后无缝恢复。
-- **停用 `plugins/github`**：立即释放 `PR` 右侧面板、停止后台 PR/CI 轮询、移除 `plugin.builtin.github.*` Context Keys、PR 上下文注入，但**保留** `plugin_kv` 账号元数据与 `plugin_secret` 凭据（仅在用户显式点击 **登出（Sign Out）** 时删除该 host 的凭据）。
+- **停用 Git** 会移除分支选择器、工作树徽标、差异范围、操作和订阅，并注销工作树提供方、回合快照钩子、提示词上下文和 `vcsProviderToken` 提供方。宿主的 Changes 面板和非 Git 差异仍然可用。重新启用时，仓库、工作树目录及其 `agent_workspace_environment` 和 `plugin_entity_state` 绑定仍在。
+- **停用 GitHub** 会关闭 PR 面板，停止 PR 和 CI 轮询，移除 PR 提示词上下文。系统保留 `plugin_kv` 账号元数据和 `plugin_secret` 凭据。用户主动登出时才会删除所选主机的凭据。
 - **清除缓存（Clear Cache）**：仅清空可丢失的 `TurnVcsSnapshot`、`ChangeReviewState` 与 PR/CI/Timeline 缓存，绝不触碰用户 worktree、`plugin_entity_state`、`plugin_kv` 或 `plugin_secret`。
 
 ### 4. 业务逻辑：Git Worktree 与 Target Branch
@@ -160,16 +166,18 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 为保证 `packages/plugin-sdk`、`plugins/vcs`、`plugins/github` 与 Cherry 宿主代码长期保持清晰隔离：
 
 - **编译期与类型系统边界**：
-  - SDK 与 VCS 各自通过独立的 TypeScript 项目验证服务端与 UI 环境。GitHub 的服务端和 UI 目前分别由根目录的 `tsconfig.node.json` 和 `tsconfig.web.json` 检查。插件通过 `package.json` 的 `exports` 公开入口。跨插件只能引用公开契约，UI 到同插件服务端 RPC 模块的依赖限于类型。
+  - Git 和 GitHub 分别检查各自的服务端代码。GitHub 用独立的 TypeScript 项目检查 Worker。`package.json` 的 `exports` 定义公开入口，跨插件导入只使用公开契约。
   - 使用判别联合（`VcsHead` 区分 `branch` 与 `detached`、`TurnVcsSnapshot` 区分 `complete` 与 `incomplete`、`CodeHostingAuthStatus` 采用厂商中立的 `'cli'` 来源且 UI DTO 物理不含 `token`）、克制的领域类型区分（保持宿主 `string` ID 不强行加 Brand，待统一现有 `MiniAppId`/`RuntimeId`，仅对易混淆值如 `TreeOid` 与 `CommitSha` 做区分）、对齐 [IpcError](../../../../src/shared/ipc/errors/IpcError.ts) 的开放 `PluginErrorCode`、最小宿主校验 `CallContext`、统一按领域分治的强类型 Token（`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders(token)`）、分离的 `ServerPluginContext` / 启动注册期 `UiPluginContext` / 渲染期 React Hooks、`@orpc/contract` 路由加 `@standard-schema/spec` 校验（零 Zod 进 Renderer），以及宿主托管的 `DisposableStore` 清理。
 - **[oxlint.config.mts](../../../../oxlint.config.mts) `overrides` 强制规则（`oxlint --deny-warnings`）**：
   - `plugins/**/*.{ts,tsx}`：禁止宿主路径别名、`electron`、`better-sqlite3`、`drizzle-orm/**`、相对路径导入 `src/{main,renderer,shared,preload}/**`、`window.api` 与 `window.electron`。
   - `plugins/*/**/*.{ts,tsx}`：禁止跨插件实现导入（`@cherrystudio/plugin-*` 根路径与 `./server`/`./ui`/`./shared`，以及相对路径越界 `plugins/`），**仅允许**导入纯契约子路径 `@cherrystudio/plugin-*/contract`。
-  - `plugins/*/src/{contract,shared,server,ui}/**` 与 `packages/plugin-sdk/src/**`：强制跨端隔离，在 `plugins/*/src/server/**` 中禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组），并将 `plugins/*/src/ui/**` 纳入 Cherry 渲染层 UI lint 规则。
-  - `src/main/**` 与 `src/renderer/**`（仅白名单豁免 `src/main/services/plugins/registerBuiltinPlugins.ts` 与 `src/renderer/services/plugins/registerBuiltinUiPlugins.ts`）：禁止导入 `@cherrystudio/plugin-*`、`(?:^|\.\./)plugins/` 及 `@cherrystudio/plugin-sdk/{src,dist}/**`，确保 `AgentRightPane.tsx`、`SettingsPage.tsx` 与宿主服务永远无法直接导入具体插件。
+  - `plugins/*/src/{contract,shared,server,worker}/**` 与 `packages/plugin-sdk/src/**`：强制跨端隔离，在 `plugins/*/src/server/**` 中禁止 `child_process` 的 `exec`/`execSync`（强制 `execFile` 参数数组），并将 `plugins/*/src/ui/**` 纳入 Cherry 渲染层 UI lint 规则。
+  - `src/main/**` 和 `src/renderer/**` 禁止导入插件实现或 SDK 内部模块。版本控制使用 `@cherrystudio/protocol/domain/version-control` 中的共享类型和 SDK 的 RPC 与事件契约。Git 在插件服务端校验输入。
 - **边界与防泄漏单测**：为 `packages/plugin-sdk`、`plugins/vcs`、`plugins/github` 增加 `tests/boundary/dependencies.test.ts`（对齐 [Pi Durable 边界测试](../../../../packages/agent-runtime-pi-durable/tests/boundary/dependencies.test.ts)），校验封闭 `exports`、运行期 `dependencies` 白名单、lockfile 一致性、`./contract` 零运行期依赖以及 Second-Plugin Test（`packages/plugin-sdk` 与宿主核心管道中零具体插件或业务领域术语泄漏）。
 
-### 9. 垂直交付拆分（叠层 PR）
+### 9. 最初的交付顺序
+
+下表记录最初的内置版本交付过程。当前分发归属与入口以上文的包布局为准。
 
 | 层级 | 范围 | 验证边界 |
 | --- | --- | --- |
@@ -187,7 +195,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 - **预先拆分通用接口和厂商适配器**会增加空壳包和开关依赖。等第二个实现验证共享语义后再拆分。
 
 - **把 Git 与 GitHub 直接写进 `src/renderer/features/` 或 `AgentRightPane.tsx`**：不采用，因为 `AgentRightPane.tsx` 已近 2000 行，且代码留在 `src/renderer/` 内会直接依赖渲染层内部模块，无法真正检验插件隔离边界。
-- **新造混合 Command、Menu、QuickPanel 与 Slots 的 `packages/ui-slots` 包**：不采用，属于大杂烩包；Command、Menu 与 QuickPanel 在 `src/renderer/` 已有清晰归属，客户端插件四件套契约直接收敛在 `@cherrystudio/plugin-sdk/ui` 更易维护。
+- **新造混合 Command、Menu、QuickPanel 与 Slots 的 `packages/ui-slots` 包**：不采用，属于大杂烩包；Command、Menu 与 QuickPanel 在 `src/renderer/` 已有清晰归属，客户端插件四件套契约直接收敛在 `src/renderer/utils/pluginUi.ts` 更易维护。
 - **沿用 [2026-11-13-session-worktree-indicator.md](../../implemented/feature/2026-11-13-session-worktree-indicator.md) 仅做被动 worktree 指示器而不切换会话 `workspaceId`**：在 Cherry 托管 worktree 场景下不采用，因为原生运行时 cwd 与文件树留在主仓库会造成编辑目录割裂。
 - **仅依据智能体文件编辑工具调用汇总 per-turn 变更**：不采用，因为 shell 命令和外部 CLI 运行时会绕过内置文件工具；临时 `GIT_INDEX_FILE` 加 `git write-tree` 能在所有运行时下无侵入获取真实 diff。
 - **把 `TurnVcsSnapshot` 与 `ChangeReviewState` 建成 SQLite 表**：不采用，属过度设计。无引用松散 Git tree 对象本身受 `git gc` 生命周期限制，而文件已审勾选属可丢失的 UI 审阅进度，两者放进 Cherry 持久 `Cache` 即可支持重启保留且零建表与迁移开销。
@@ -206,12 +214,12 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 
 - AC1 — `packages/plugin-sdk/package.json`、`packages/plugin-sdk/tests/boundary/dependencies.test.ts`、`packages/plugin-sdk/tests/unit/sdk.test.ts`、`plugins/vcs/src/contract/index.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`、`oxlint.config.mts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 验证了宿主侧 SDK 边界、仅限 `./contract` 的跨插件导入与 oRPC 传输。
 - AC2 — `plugins/vcs/src/server/worktreeProvisioner.ts`、`plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 与 `plugins/vcs/src/server/__tests__/targetBranchRef.test.ts` 覆盖了规范仓库校验、托管 worktree 环境绑定、会话目标分支持久化、detached HEAD 处理及移入回收站不删 worktree。
-- AC3 — `plugins/vcs/src/server/turnSnapshots.ts`、`plugins/vcs/src/server/snapshot.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` 验证了基于临时索引存入 `ctx.persistCache` 的每回合树快照、`incomplete` 基线标记以及清缓存不触碰 worktree。
-- AC4 — `plugins/vcs/src/ui/vcsDiffSource.ts`、`plugins/vcs/src/ui/__tests__/vcsDiffSource.test.ts`、`plugins/vcs/src/ui/GitChangesSection.tsx`、`plugins/vcs/src/ui/__tests__/GitChangesSection.test.tsx`、`src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 覆盖了经由 `agentDiffSourcePoint` 接入宿主 Changes 面板的 VCS diff 作用域。
+- AC3 — `plugins/vcs/src/server/turnSnapshots.ts`、`plugins/vcs/src/server/snapshot.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` 验证了基于临时索引存入 `ctx.cache.namespace("turn-snapshots", { persist: true })` 的每回合树快照、`incomplete` 基线标记以及清缓存不触碰 worktree。
+- AC4 — `src/renderer/components/plugins/versionControl/vcsDiffSource.ts`、`src/renderer/components/plugins/versionControl/__tests__/vcsDiffSource.test.ts`、`src/renderer/components/plugins/versionControl/VcsChangesSection.tsx`、`src/renderer/components/plugins/versionControl/__tests__/VcsChangesSection.test.tsx`、`src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 覆盖了经由 `agentDiffSourcePoint` 接入宿主 Changes 面板的 VCS diff 作用域。
 - AC5 — `src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 验证了按指纹持久化已审状态、计数、隐藏已审、标记已审并跳下一个及再次修改后的自动失效。
-- AC6 — `plugins/vcs/src/server/git.ts`、`plugins/vcs/src/server/vcsProvider.ts`、`plugins/vcs/src/server/__tests__/git.test.ts`、`plugins/vcs/src/server/__tests__/vcsProvider.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`、`plugins/vcs/src/ui/VcsDiffHeaderActions.tsx` 与 `plugins/vcs/src/ui/__tests__/VcsDiffHeaderActions.test.tsx` 覆盖了参数数组 Git 操作、目标分支切换与冲突提示。
+- AC6 — `plugins/vcs/src/server/git.ts`、`plugins/vcs/src/server/vcsProvider.ts`、`plugins/vcs/src/server/__tests__/git.test.ts`、`plugins/vcs/src/server/__tests__/vcsProvider.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`、`src/renderer/components/plugins/versionControl/VcsDiffHeaderActions.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/VcsDiffHeaderActions.test.tsx` 覆盖了参数数组 Git 操作、目标分支切换与冲突提示。
 - AC7 — `plugins/github/src/server/githubAdapter.ts`、`plugins/github/src/server/cli.ts`、`plugins/github/src/server/__tests__/githubAdapter.test.ts`、`plugins/github/src/server/__tests__/cli.test.ts` 与 `plugins/github/src/server/__tests__/cli.stdin.test.ts` 覆盖了 `gh` CLI 探测、Device Flow 与 PAT 存入 `ctx.storage.kv` / `ctx.secrets` 以及令牌隔离。
-- AC8 — `plugins/github/src/ui/GitHubPrRightPanel.tsx`、`plugins/github/src/ui/__tests__/GitHubPrRightPanel.test.tsx`、`plugins/github/src/ui/GitHubPrChecksPopover.tsx`、`plugins/github/src/ui/GitHubPrConversation.tsx`、`plugins/github/src/ui/GitHubPrActionsMenu.tsx` 与 `plugins/github/src/server/__tests__/prIdentityAndTarget.test.ts` 覆盖了 PR 发现/创建、CI 检查、评审线程、时间线、合并控制及 Git 同步操作。
-- AC9 — `plugins/github/src/ui/GitHubPrAgentDrawer.tsx`、`plugins/github/src/ui/__tests__/GitHubPrAgentDrawer.test.tsx`、`plugins/github/src/ui/gitActionsLogic.ts`、`plugins/github/src/ui/__tests__/gitActionsLogic.test.ts`、`plugins/github/src/ui/prReviewLogic.ts` 与 `plugins/github/src/ui/__tests__/prReviewLogic.test.ts` 验证了 Autofix、Resolve Conflict 与 Address with Agent 经由标准回合提交交接给智能体。
-- AC10 — `plugins/github/src/server/__tests__/githubWorkspaceMatching.test.ts`、`plugins/vcs/src/ui/__tests__/GitBranchStatusPill.test.tsx` 与 `plugins/github/src/ui/__tests__/GitHubHeaderControl.test.tsx` 验证了非 Git 工作区与非 GitHub 远端的平滑降级，且未捆绑 GitHub Skill 或 MCP 服务。
-- AC11 — `plugins/vcs/src/ui/VcsSettingsCard.tsx`、`plugins/github/src/ui/GitHubSettingsCard.tsx`、`plugins/github/src/ui/__tests__/GitHubSettingsCard.test.tsx`、`plugins/vcs/src/server/agentContext.ts`、`plugins/github/src/server/agentContext.ts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖了插件设置页、提示词上下文注入与隔离的 UI Context Keys。
+- AC8 — [原内置评审界面](https://github.com/CherryHQ/cherry-studio/tree/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui)覆盖 PR 创建、检查、讨论、时间线、合并与同步。官方包通过 `plugins/github/tests/listPage.test.ts`、`reviewPage.test.ts` 与 `src/server/__tests__/surfaces.test.ts` 验证列表、创建、检查与差异。
+- AC9 — [原内置抽屉测试](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui/__tests__/GitHubPrAgentDrawer.test.tsx)覆盖 Autofix、Resolve Conflict 和 Address with Agent 的交接流程。官方包由 `PluginPage.test.tsx` 验证引用确认和输入框绑定。
+- AC10 — `plugins/github/src/server/__tests__/githubWorkspaceMatching.test.ts` 和 `src/renderer/components/plugins/versionControl/__tests__/GitBranchStatusPill.test.tsx` 验证非 Git 工作区和非 GitHub 远端的降级行为。
+- AC11 — `VcsSettingsCard.tsx` 和 GitHub 打包试跑覆盖设置界面。Git 和 GitHub 的 `server/agentContext.ts` 模块提供提示词上下文。[PluginHostIntegration.test.tsx](../../../../src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx) 用 `fixture.alpha` 验证 Context Key 的作用域与清理，另行验证停用版本控制提供方后移除其控件。

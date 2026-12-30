@@ -3,7 +3,6 @@ import { ChevronRight } from 'lucide-react'
 import { type KeyboardEvent, memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, type PluginIconDescriptor } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button, EmptyState, ScrollArea, Switch } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
@@ -27,6 +26,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { getPluginI18nNamespace, type PluginIconDescriptor } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
@@ -64,6 +64,7 @@ interface PluginCatalogRowProps {
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
+  readonly updateBadgeLabel?: string
   readonly skillsBadgeLabel?: string
   readonly mcpBadgeLabel?: string
   readonly onOpenDetail: (pluginId: string) => void
@@ -78,6 +79,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   buttonLabel,
   pending,
   builtinBadgeLabel,
+  updateBadgeLabel,
   skillsBadgeLabel,
   mcpBadgeLabel,
   onOpenDetail,
@@ -132,6 +134,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                     {builtinBadgeLabel}
                   </Badge>
                 )}
+                {updateBadgeLabel && <Badge variant="secondary">{updateBadgeLabel}</Badge>}
                 {skillsBadgeLabel && (
                   <Badge
                     variant="secondary"
@@ -309,6 +312,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
+            updateBadgeLabel={
+              entry.item.official?.pending &&
+              t('extensions.install.official.update.pending', { version: entry.item.official.pending.version })
+            }
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
             }

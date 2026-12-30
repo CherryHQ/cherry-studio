@@ -132,6 +132,21 @@ export function getCreatedAtFromMs(createdAtFrom: string | undefined): number | 
   return Number.isFinite(value) ? value : undefined
 }
 
+function matchesRegex(regex: RegExp, text: string): boolean {
+  regex.lastIndex = 0
+  return regex.test(text)
+}
+
+function matchesSearchTerms(searchableText: string, regexes: readonly RegExp[]): boolean {
+  let plainText: string | undefined
+  for (const regex of regexes) {
+    if (matchesRegex(regex, searchableText)) continue
+    plainText ??= stripMarkdownFormatting(searchableText)
+    if (!matchesRegex(regex, plainText)) return false
+  }
+  return true
+}
+
 export function searchWithCursor<Row, PublicItem>({
   q,
   limit = DEFAULT_FTS_SEARCH_LIMIT,
@@ -188,12 +203,7 @@ export function searchWithCursor<Row, PublicItem>({
       const searchableText = getSearchableText(row)
       if (!searchableText) continue
 
-      const plainText = stripMarkdownFormatting(searchableText)
-      const matches = regexes.every((regex) => {
-        regex.lastIndex = 0
-        return regex.test(plainText)
-      })
-      if (!matches) continue
+      if (!matchesSearchTerms(searchableText, regexes)) continue
 
       results.push(
         mapRow(row, {

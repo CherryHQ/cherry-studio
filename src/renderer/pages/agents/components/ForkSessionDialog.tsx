@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Dialog,
@@ -27,6 +26,7 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
+import { agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'

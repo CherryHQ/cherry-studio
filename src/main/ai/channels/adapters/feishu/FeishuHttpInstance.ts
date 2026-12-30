@@ -3,6 +3,10 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 import type * as Lark from '@larksuiteoapi/node-sdk'
 
+import { ChannelAuthError } from '../../ChannelAdapter'
+
+const INVALID_APP_CREDENTIAL_CODES = new Set([10014, 10015, 20002, 50003, 99991543])
+
 export type CreateFeishuHttpInstanceOptions = {
   signal?: AbortSignal
 }
@@ -93,6 +97,14 @@ export function createFeishuHttpInstance(options?: CreateFeishuHttpInstanceOptio
           }
         })
     const responseHeaders = Object.fromEntries(res.headers.entries())
+
+    // The SDK discards the structured error code when a token request fails with HTTP 200.
+    if (
+      fetchUrl.pathname === '/open-apis/auth/v3/tenant_access_token/internal' &&
+      INVALID_APP_CREDENTIAL_CODES.has(responseData?.code)
+    ) {
+      throw new ChannelAuthError(`Feishu ${responseData.code}: ${responseData.msg ?? res.statusText}`)
+    }
 
     if (!res.ok) {
       const detail =

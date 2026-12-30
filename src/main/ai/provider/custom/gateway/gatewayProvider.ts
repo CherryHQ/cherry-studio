@@ -7,18 +7,30 @@ import { createGateway, type GatewayProvider, type GatewayProviderSettings } fro
 import { wrapImageModel } from 'ai'
 import { isPlainObject } from 'es-toolkit'
 
-import { withoutTrailingSlash } from '@shared/utils/api'
-
 import { createGatewayGeminiImageModel, isGatewayGeminiImageModel } from './gatewayImageModel'
 
 export type { GatewayProviderSettings }
 
+function isLegacyOfficialGatewayBaseURL(baseURL: string | undefined): boolean {
+  if (!baseURL) return false
+  const parsed = URL.parse(baseURL.trim())
+  return (
+    parsed !== null &&
+    parsed.protocol === 'https:' &&
+    parsed.hostname === 'ai-gateway.vercel.sh' &&
+    !parsed.port &&
+    !parsed.username &&
+    !parsed.password &&
+    !parsed.search &&
+    !parsed.hash &&
+    parsed.pathname.replace(/\/+$/, '') === '/v1/ai'
+  )
+}
+
 export function createGatewayWithImageModel(settings: GatewayProviderSettings = {}): GatewayProvider {
   // Saved copies of the former preset override the registry. Let the SDK pick its native endpoint.
   const provider = createGateway(
-    withoutTrailingSlash(settings.baseURL ?? '') === 'https://ai-gateway.vercel.sh/v1/ai'
-      ? { ...settings, baseURL: undefined }
-      : settings
+    isLegacyOfficialGatewayBaseURL(settings.baseURL) ? { ...settings, baseURL: undefined } : settings
   )
   const baseImageModel = provider.imageModel.bind(provider)
 

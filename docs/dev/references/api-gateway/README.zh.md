@@ -13,6 +13,8 @@ sources:
   - src/renderer/routes/settings/device-connections.tsx
   - src/renderer/pages/phoneRemote
   - src/renderer/routes/app/phone-remote.tsx
+  - packages/remote-protocol
+  - src/main/services/remoteAccess
 ---
 
 # 统一网关参考
@@ -63,6 +65,7 @@ type GatewayInputFormat = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
 - **禁止状态/配置拉取 IPC**：绝不新增查询网关运行态或配置的 IPC 处理器；请读取 Shared Cache（`useSharedCacheValue`）与 Preference（`useApiGateway`）。
 - **禁止扁平 v1 用量字段**：绝不在 `GatewayUsageMetadata` 上读取 `promptTokens` / `completionTokens` / `thoughtsTokens`；见[网关方言边界指南](../../guidelines/api-gateway-dialects.md)。
 - **禁止执行客户端工具或空参数替代**：网关内部绝不执行客户端工具，也不将格式错误的工具参数替换为 `{}`。
+- **禁止按功能拆分 `connection.hello.*Version` 标志**：绝不为增量远程 RPC 方法、可选 DTO 字段或可选订阅新增扁平的 `connection.hello.*Version` 或布尔能力键；依赖响应字段存在性与 JSON-RPC `METHOD_NOT_FOUND`，并将 hello 协商严格保留给线级分帧或既有通道语义变更。
 
 ## 文档地图
 

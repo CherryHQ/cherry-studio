@@ -7,30 +7,24 @@ import {
   COMMAND_REPLACEMENT_SETTING,
   toDisposable
 } from '@cherrystudio/plugin-sdk'
+import { ipcApi } from '@renderer/ipc'
+import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
+import type { SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { PluginExtension } from '@renderer/types/plugin'
 import {
   getPluginI18nNamespace,
   type UiCommandSet,
   type UiPluginModule,
   type UiPluginContext,
   type PluginSettingsContribution,
-  type UiPluginI18nConfig,
-  type CommandTarget
-} from '@cherrystudio/plugin-sdk/ui'
-import { loggerService } from '@logger'
-import { ipcApi } from '@renderer/ipc'
-import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
-import type { SurfaceViews } from '@renderer/services/SurfaceViews'
-import type { PluginExtension } from '@renderer/types/plugin'
+  type UiPluginI18nConfig
+} from '@renderer/utils/pluginUi'
 
 import type { parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
-export type Activate = (event: string) => Promise<{
-  run(command: string, target: CommandTarget, args?: unknown, signal?: AbortSignal): Promise<void>
-  dispose(): void
-}>
 type Manifest = ReturnType<typeof parseUiManifest>
-export type UiModule = UiPluginModule | (Manifest & { activate?: Activate; views?: SurfaceViews })
+export type UiModule = UiPluginModule | (Manifest & { views?: SurfaceViews; usesWindowApi?: boolean })
 export interface SlotEntry extends PluginExtension {
   readonly pluginId: string
   readonly sequence: number
@@ -43,7 +37,6 @@ export type Contribution =
   | { settings: PluginSettingsContribution }
   | { locale: UiPluginI18nConfig }
 
-const logger = loggerService.withContext('PluginActivation')
 const localId = /^[A-Za-z0-9_-]{1,128}$/
 function commandId(pluginId: string, local: string) {
   if (!localId.test(local)) throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid local command')
@@ -103,44 +96,6 @@ function compileActions(pluginId: string, batch: UiCommandSet, enabled: () => bo
     def.replaces ? [{ builtin: def.replaces, command: commandId(pluginId, def.id), enabled }] : []
   )
   return { pluginId, commands, menus, bindings, replacements }
-}
-
-/** A single worker belongs to this activation, including when it resolves after unload. */
-function workerActions(
-  actions: NonNullable<Manifest['actions']>,
-  activate: Activate,
-  store: DisposableStore
-): UiCommandSet {
-  let activation: ReturnType<Activate> | undefined
-  store.addCleanup(() => {
-    void activation
-      ?.then(
-        (worker) => worker.dispose(),
-        () => {}
-      )
-      .catch((error) => logger.warn('Worker disposal failed', error))
-  })
-  return {
-    ...actions,
-    commands: actions.commands.map((command) => ({
-      ...command,
-      async activate(event) {
-        if (store.isDisposed) throw new PluginError(PluginErrorCode.UNAVAILABLE)
-        activation ??= activate(event).catch((error) => {
-          activation = undefined
-          throw error
-        })
-        await activation
-      },
-      async run(target, args, signal) {
-        const worker = await activation
-        if (!worker || store.isDisposed) throw new PluginError(PluginErrorCode.UNAVAILABLE)
-        signal?.throwIfAborted()
-        if (signal) await worker.run(command.id, target, args, signal)
-        else await worker.run(command.id, target, args)
-      }
-    }))
-  }
 }
 
 export function activateUiPlugin(
@@ -215,12 +170,12 @@ export function activateUiPlugin(
       })
     } else {
       if (mod.views) {
+        if (mod.usesWindowApi) api = activatePluginApi(pluginId, generation, store, windowOverrides)
         const { views } = mod
         store.addCleanup(() => views.dispose())
-        cacheClearListeners.add(() => views.reset())
+        cacheClearListeners.add((scope) => (scope === 'data' ? views.reset() : views.invalidate()))
       }
       for (const { point, contribution } of mod.extensions) contribute(point, contribution)
-      if (mod.actions && mod.activate) registerAll(workerActions(mod.actions, mod.activate, store))
     }
     published = true
     return { entries, store, cacheClearListeners, api, generation }

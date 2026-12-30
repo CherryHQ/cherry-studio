@@ -453,7 +453,8 @@ export const AskUserQuestionOptionSchema = z.object({
   id: z.string().optional(),
   label: z.string(),
   description: z.string().optional(),
-  preview: z.string().optional()
+  preview: z.string().optional(),
+  recommended: z.boolean().optional()
 })
 
 export const AskUserQuestionItemSchema = z.object({
@@ -484,6 +485,7 @@ type SDKAskUserQuestionOption = SDKAskUserQuestionItem['options'][number]
 export type AskUserQuestionOption = Omit<SDKAskUserQuestionOption, 'description'> & {
   id?: string
   description?: string
+  recommended?: boolean
 }
 export type AskUserQuestionItem = Omit<SDKAskUserQuestionItem, 'options'> & {
   id?: string

@@ -337,7 +337,7 @@ function runSpawnStreaming(
       if (!text) return
       stderr += text
       if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+        stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
       }
       opts.onStderrChunk?.(text)
     })
@@ -370,7 +370,7 @@ function runSpawnStreaming(
       if (remainingStderr) {
         stderr += remainingStderr
         if (stderr.length > MAX_STREAM_STDERR_BYTES * 2) {
-          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES)
+          stderr = stderr.slice(-MAX_STREAM_STDERR_BYTES).replace(/^[\uDC00-\uDFFF]/, '')
         }
         opts.onStderrChunk?.(remainingStderr)
       }

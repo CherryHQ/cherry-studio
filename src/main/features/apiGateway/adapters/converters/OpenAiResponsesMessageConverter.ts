@@ -22,6 +22,7 @@ import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { openAiOutput } from './openAiOutput'
 import type { ReasoningEffort } from './providerOptionsMapper'
 import { mapReasoningEffortToProviderOptions } from './providerOptionsMapper'
+import { ReplayToolIds } from './replayToolIds'
 import { isBlankToolName } from './toolName'
 
 const logger = loggerService.withContext('OpenAiResponsesMessageConverter')
@@ -235,6 +236,7 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
     const inputArray = params.input
 
     // function_call items (callId → name + raw arguments) and their outputs.
+    const ids = new ReplayToolIds()
     const functionCalls = new Map<string, { name: string; input: unknown }>()
     const functionOutputs = new Map<string, FunctionOutputConversion>()
     for (const item of inputArray) {
@@ -253,9 +255,10 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
         } catch {
           input = { raw: funcCall.arguments }
         }
-        functionCalls.set(funcCall.call_id, { name: resolvedName, input })
+        functionCalls.set(ids.call(item, funcCall.call_id), { name: resolvedName, input })
       } else if ('type' in item && item.type === 'function_call_output') {
-        functionOutputs.set(item.call_id, functionOutputToConversion(item.call_id, item.output))
+        const id = ids.result(item, item.call_id)
+        functionOutputs.set(id, functionOutputToConversion(id, item.output))
       }
     }
 
@@ -306,11 +309,11 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       }
       // function_call → assistant dynamic-tool part (pair with output if present)
       if ('type' in item && item.type === 'function_call' && 'call_id' in item) {
-        const funcCall = item
-        const call = functionCalls.get(funcCall.call_id)
+        const toolCallId = ids.get(item)
+        const call = functionCalls.get(toolCallId)
         if (!call) continue
-        const result = functionOutputs.get(funcCall.call_id)
-        const base = { type: 'dynamic-tool' as const, toolName: call.name, toolCallId: funcCall.call_id }
+        const result = functionOutputs.get(toolCallId)
+        const base = { type: 'dynamic-tool' as const, toolName: call.name, toolCallId }
         const part: DynamicToolUIPart = result
           ? { ...base, state: 'output-available', input: call.input, output: result.output }
           : { ...base, state: 'input-available', input: call.input }
@@ -324,7 +327,7 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
       // function_call_output: the string output is folded into its function_call
       // above; relocated tool-output media surface here as a user message.
       if ('type' in item && item.type === 'function_call_output') {
-        const relocatedParts = functionOutputs.get(item.call_id)?.relocatedParts
+        const relocatedParts = functionOutputs.get(ids.get(item))?.relocatedParts
         if (relocatedParts?.length) {
           messages.push({ id: nextUIMessageId(), role: 'user', parts: [...relocatedParts] })
         }
