@@ -9,8 +9,9 @@ import type {
   SurfaceDeclaration,
   SurfaceSnapshot
 } from '@cherrystudio/plugin-sdk/server'
+import { vcsTargetBranchChangedEvent } from '@cherrystudio/plugin-vcs/contract'
 
-import { githubEvents } from '../events'
+import { githubEvents, type GitHubPrUpdatedPayload } from '../events'
 import {
   summarizePrChecks,
   getGitHubIdentityKey,
@@ -23,13 +24,18 @@ import { githubSlots } from '../slots'
 import type { GitHubAdapter } from './githubAdapter'
 import type { GitHubModel } from './pageContract'
 import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
-import { ExpectedGitHubRepoSchema, type GhAuthStatus, type PullRequestSummary } from './rpcContract'
+import {
+  type ExpectedGitHubRepo,
+  ExpectedGitHubRepoSchema,
+  GitHubItemTargetSchema,
+  type GitHubItemTarget,
+  type GhAuthStatus,
+  type PullRequestSummary
+} from './rpcContract'
 
-export const reviewTarget = ExpectedGitHubRepoSchema.extend({ number: z.int().positive() })
-export const reviewSelection = reviewTarget
-  .extend({ account: z.string().min(1) })
-  .refine(({ host, account }) => account.startsWith(host + '::') && account.length > host.length + 2)
-export type ReviewTarget = z.infer<typeof reviewTarget>
+export const reviewSelection = GitHubItemTargetSchema.extend({ account: z.string().min(1) }).refine(
+  ({ host, account }) => account.startsWith(host + '::') && account.length > host.length + 2
+)
 const createInput = z.strictObject({
   title: z.string().trim().min(1).max(256),
   body: z.string().max(6000),
@@ -40,12 +46,12 @@ const publishedBranch = ExpectedGitHubRepoSchema.extend({
   targetBranch: z.string().min(1),
   ready: z.literal(true)
 })
-type Row = ReviewTarget & { current?: boolean } & Pick<
+type Row = GitHubItemTarget & { current?: boolean } & Pick<
     PullRequestSummary,
     'title' | 'isDraft' | 'state' | 'reviewDecision' | 'checksState' | 'checksFailed' | 'checksPending' | 'checksPassed'
   >
 type Language = Readonly<Record<string, string>>
-type Bindings = (sessionId: string, account: string) => Promise<readonly ReviewTarget[]>
+type Bindings = (sessionId: string, account: string) => Promise<readonly GitHubItemTarget[]>
 
 function reviewTone(row: Row) {
   if (row.state === 'MERGED') return 'info'
@@ -65,7 +71,7 @@ function rowLabel(row: Row, checks: string, labels: Language) {
   return [`#${row.number} ${row.title}`, state, checks].filter(Boolean).join(' · ')
 }
 
-function snapshot(rows: Row[], labels: Language, account: string, hasRepository: boolean): SurfaceSnapshot {
+function snapshot(rows: Row[], labels: Language, account: string, repository?: ExpectedGitHubRepo): SurfaceSnapshot {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
     const target = { host, owner, repo, number, account }
@@ -96,9 +102,9 @@ function snapshot(rows: Row[], labels: Language, account: string, hasRepository:
         </ui.Button>
       </ui.Stack>
     )
-  } else if (hasRepository) {
+  } else if (repository) {
     const create = labels['header.quick.create_pr']
-    actions.push({ ref: 'create', route: 'create', target: {} })
+    actions.push({ ref: 'create', route: 'create', target: repository })
     header = genUi(
       <ui.Button id="create" label={create} size="sm" width="fill" actionRef="create">
         <ui.Icon id="create-icon" name="plus" symbol="create-pull-request" size="sm" />
@@ -219,9 +225,9 @@ export function createReviewSurfaces(
         : getGitHubIdentityKey(configured)
     return { status, account }
   }
-  const detail = async (target: ReviewTarget, account: string, signal: AbortSignal, force: boolean) => {
+  const detail = async (target: GitHubItemTarget, account: string, signal: AbortSignal) => {
     const { owner, repo, number, host } = target
-    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, force, host)
+    const result = await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host)
     if (
       !result ||
       (result.viewerLogin && gitHubViewerKey(host, result.viewerLogin) !== account) ||
@@ -233,6 +239,38 @@ export function createReviewSurfaces(
   }
   return {
     declaration,
+    shouldRefresh(view, matches) {
+      const { tokens } = githubEvents
+      if (matches(tokens['github.auth.changed'])) return true
+      const page = 'route' in view ? view : undefined
+      if (page?.route === 'issues') return matches(tokens['github.issue.updated'])
+      if ((!page || page.route === 'create') && view.scope?.workspacePath && matches(vcsTargetBranchChangedEvent))
+        return true
+      const affected = (change: GitHubPrUpdatedPayload) => {
+        const host = change.host ?? configuredHost
+        if (page?.route === 'inbox')
+          return !host || !configuredHost || host.toLowerCase() === configuredHost.toLowerCase()
+        // A remote PR is shared across clones. Workspace-only changes stay on their originating path.
+        if (
+          (!change.owner || !change.repo) &&
+          change.workspacePath &&
+          change.workspacePath !== view.scope?.workspacePath
+        )
+          return false
+        const includes = ({ target }: Pick<SurfaceAction, 'target'>) =>
+          (!host || !target.host || host.toLowerCase() === String(target.host).toLowerCase()) &&
+          (!change.owner || change.owner.toLowerCase() === String(target.owner).toLowerCase()) &&
+          (!change.repo || change.repo.toLowerCase() === String(target.repo).toLowerCase()) &&
+          (change.number === undefined || target.number === undefined || change.number === target.number)
+        if ('route' in view) return includes(view)
+        return view.actions === undefined || view.actions.some(includes)
+      }
+      return (
+        matches(tokens['github.pr.updated'], affected) ||
+        matches(tokens['github.pr.merged'], affected) ||
+        (page?.route === 'inbox' && matches(tokens['github.pr.sessions.changed'], affected))
+      )
+    },
     async readStatus(locale, signal) {
       const labels = language(locale)
       const status = await adapter.getAuthStatus(signal)
@@ -315,14 +353,14 @@ export function createReviewSurfaces(
       const configured = await adapter.getAuthStatus(signal)
       let account = getGitHubIdentityKey(configured)
       const rows: Row[] = []
-      let hasRepository = false
+      let repository: ExpectedGitHubRepo | undefined
       const { workspacePath, sessionId } = scope
       if (workspacePath) {
         const current = await workspace(workspacePath, sessionId, signal, configured)
         const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo } = current.status
         account = current.account ?? null
         if (account && isGitHubRepo && ghAuthenticated && owner && repo && host) {
-          hasRepository = true
+          repository = { host, owner, repo }
           if (pr) rows.push({ ...pr, host, owner, repo, current: true })
         }
       }
@@ -334,7 +372,7 @@ export function createReviewSurfaces(
         if (!account.startsWith(target.host + '::') || seen.has(key)) continue
         seen.add(key)
         try {
-          const result = await detail(target, account, signal, false)
+          const result = await detail(target, account, signal)
           rows.push({
             ...target,
             title: result.title,
@@ -349,9 +387,9 @@ export function createReviewSurfaces(
         }
       }
       if (!rows.length && unavailable) throw unavailable
-      return snapshot(rows, language(scope.locale), account, hasRepository)
+      return snapshot(rows, language(scope.locale), account, repository)
     },
-    async readPage({ route, scope, target, locale, force = false }, signal) {
+    async readPage({ route, scope, target, locale }, signal) {
       const configured = await adapter.getAuthStatus(signal, true)
       const account = getGitHubIdentityKey(configured)
       const labels = language(locale)
@@ -389,7 +427,7 @@ export function createReviewSurfaces(
       const viewer = selected.host === configured.host ? account : logins.get(selected.host)?.account
       if (route !== 'detail' || viewer !== issued) throw new Error('Invalid page')
       const { host, owner, repo, number } = selected
-      const pullRequest = await detail(selected, issued, signal, force)
+      const pullRequest = await detail(selected, issued, signal)
       const { baseRefOid, headRefOid } = pullRequest
       if (!headRefOid || !baseRefOid) throw new Error('Missing comparison')
       const { commitOid, diff, truncated } = await adapter.getRepoPullRequestDiff(
@@ -415,7 +453,7 @@ export function createReviewSurfaces(
       }
     },
     async preparePageAction({ route, target, scope, locale }, model, intent) {
-      if (route === 'detail' && scope) return quoteReview(reviewTarget.parse(target), model, intent)
+      if (route === 'detail' && scope) return quoteReview(GitHubItemTargetSchema.parse(target), model, intent)
       if (route !== 'create' || !scope?.workspacePath) throw new Error('Not a create page')
       const { title, body, draft } = createInput.parse(intent)
       const { host, owner, repo, branch, targetBranch } = publishedBranch.parse(model)

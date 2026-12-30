@@ -14,6 +14,9 @@ export const ExpectedGitHubRepoSchema = z.object({
 })
 export type ExpectedGitHubRepo = z.infer<typeof ExpectedGitHubRepoSchema>
 
+export const GitHubItemTargetSchema = ExpectedGitHubRepoSchema.extend({ number: z.int().positive() })
+export type GitHubItemTarget = z.infer<typeof GitHubItemTargetSchema>
+
 export const GhAuthStatusSchema = z.object({
   installed: z.boolean(),
   authenticated: z.boolean(),
@@ -203,9 +206,9 @@ export const PullRequestReviewThreadSchema = z.object({
 })
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
-const PrArtifactsInputSchema = ExpectedGitHubRepoSchema.extend({
+const PrArtifactsInputSchema = z.strictObject({
+  ...ExpectedGitHubRepoSchema.shape,
   credential: z.string().min(1),
-  force: z.boolean().optional(),
   number: z.number().int().positive(),
   headRefOid: z
     .string()
@@ -512,17 +515,16 @@ export const StackedActionOutputSchema = z.object({
 })
 export type StackedActionOutput = z.infer<typeof StackedActionOutputSchema>
 
-export const inboxDetailInput = z.object({
+export const inboxDetailInput = z.strictObject({
   host: z.string().min(1).optional(),
   owner: z.string().min(1),
   repo: z.string().min(1),
-  number: z.number().int().positive(),
-  force: z.boolean().optional()
+  number: z.number().int().positive()
 })
 
 export const githubRpcContract = {
   auth: {
-    status: oc.input(z.object({ force: z.boolean().optional() })).output(GhAuthStatusSchema)
+    status: oc.input(z.strictObject({})).output(GhAuthStatusSchema)
   },
   workspace: {
     status: oc
@@ -657,7 +659,7 @@ export const githubRpcContract = {
   inbox: {
     list: oc
       .input(
-        z.object({
+        z.strictObject({
           query: z.string().optional(),
           filter: AccountPrFilterSchema.optional(),
           state: AccountPrStateFilterSchema.optional(),
@@ -669,15 +671,14 @@ export const githubRpcContract = {
           review: AccountPrReviewFilterSchema.optional(),
           checks: AccountPrChecksFilterSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
-          cursor: z.string().optional(),
-          force: z.boolean().optional()
+          cursor: z.string().optional()
         })
       )
       .output(AccountPullRequestInboxSchema),
     detail: oc.input(inboxDetailInput).output(AccountPullRequestDetailSchema.nullable()),
     diff: oc
       .input(
-        z.object({
+        z.strictObject({
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -692,8 +693,7 @@ export const githubRpcContract = {
           headRefOid: z
             .string()
             .regex(/^[0-9a-f]{40}$/i)
-            .optional(),
-          force: z.boolean().optional()
+            .optional()
         })
       )
       .output(
@@ -952,7 +952,7 @@ export const githubRpcContract = {
   issues: {
     list: oc
       .input(
-        z.object({
+        z.strictObject({
           query: z.string().optional(),
           scope: AccountIssueScopeSchema.optional(),
           repo: z.string().optional(),
@@ -960,18 +960,16 @@ export const githubRpcContract = {
           sort: AccountIssueSortSchema.optional(),
           label: z.string().optional(),
           limit: z.number().int().min(1).max(50).optional(),
-          cursor: z.string().optional(),
-          force: z.boolean().optional()
+          cursor: z.string().optional()
         })
       )
       .output(AccountIssueListSchema),
     detail: oc
       .input(
-        z.object({
+        z.strictObject({
           owner: z.string().min(1),
           repo: z.string().min(1),
-          number: z.number().int().positive(),
-          force: z.boolean().optional()
+          number: z.number().int().positive()
         })
       )
       .output(AccountIssueDetailSchema.nullable()),

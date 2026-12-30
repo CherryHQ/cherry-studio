@@ -98,7 +98,7 @@ export class PageActions {
     this.notify(null)
   }
 
-  async read(signal: AbortSignal, query?: string, force = false) {
+  async read(signal: AbortSignal, query?: string) {
     const revision = ++this.revision
     // A refresh can withdraw a preview, but an approved command may have already reached the remote.
     if (this.active) await this.active.settled
@@ -107,7 +107,7 @@ export class PageActions {
     this.model = undefined
     this.cancel()
     const cacheVersion = this.cacheVersion
-    const data = await this.page.read(signal, query, force || (revision === 1 && this.refreshOnOpen))
+    const data = await this.page.read(signal, query, revision === 1 && this.refreshOnOpen)
     if (this.revision !== revision) throw new Error('Superseded model')
     const modelId = randomUUID()
     this.model = { id: modelId, data }
@@ -123,6 +123,18 @@ export class PageActions {
       if (this.model !== model) throw new Error('Superseded model')
       return data
     }
+  }
+
+  async refresh(request: Request, signal: AbortSignal) {
+    const { modelId, intent } = await readIntent(request)
+    if (intent !== null && typeof intent !== 'string') throw new Error('Invalid page focus')
+    if (this.model?.id !== modelId || this.pending || this.active) throw new Error('Stale model')
+    await this.page.revalidate(signal)
+    if (this.model?.id !== modelId || this.pending || this.active) throw new Error('Stale model')
+    const version = this.cacheVersion
+    this.page.refresh(this.model.data, intent ?? undefined)
+    // A semantic event can already have reached this page, along with the other consumers.
+    if (version === this.cacheVersion) this.invalidate()
   }
 
   async propose(request: Request, signal: AbortSignal) {

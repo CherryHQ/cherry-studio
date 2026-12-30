@@ -24,7 +24,7 @@ const mockRpcClient = {
   agent: { autofix: vi.fn(), address: vi.fn() }
 }
 vi.mock('../pageApi', () => ({
-  usePageInvalidation: () => {},
+  usePageInvalidation: (reload: () => void) => reload,
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
   useGitHubPage: () => ({ previewLimit: 8192, propose: vi.fn() }),
   useGitHubClient: () => mockRpcClient,
@@ -354,7 +354,7 @@ describe('GitHubPrRightPanel', () => {
         title: expect.stringContaining('toast.pr_merge_queued')
       })
     )
-    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledExactlyOnceWith()
   })
 
   it('lets an admin choose an allowed merge method for a blocked force merge after confirmation', async () => {

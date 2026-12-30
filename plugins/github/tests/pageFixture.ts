@@ -18,6 +18,10 @@ export function openPage(
 ) {
   let cacheVersion = 0
   const subscriptions = new Set<{ onmessage?: (event: MessageEvent) => void }>()
+  function invalidate() {
+    const event = new MessageEvent('message', { data: String(++cacheVersion) })
+    for (const subscription of subscriptions) subscription.onmessage?.(event)
+  }
   vi.stubGlobal(
     'EventSource',
     class {
@@ -54,14 +58,12 @@ export function openPage(
         })
       const { modelId, intent } = JSON.parse(String(init.body))
       if (modelId !== 'current') throw new Error('Unexpected page model')
+      if (url === '/refresh' && (intent === null || typeof intent === 'string')) {
+        invalidate()
+        return new Response(null, { status: 204 })
+      }
       return Response.json(await request(url, intent))
     })
   )
-  return {
-    ...render(createElement(GitHubApp)),
-    invalidate() {
-      const event = new MessageEvent('message', { data: String(++cacheVersion) })
-      for (const subscription of subscriptions) subscription.onmessage?.(event)
-    }
-  }
+  return { ...render(createElement(GitHubApp)), invalidate }
 }

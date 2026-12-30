@@ -43,6 +43,7 @@ import type {
   AccountRepoItem,
   AccountRepoList,
   ExpectedGitHubRepo,
+  GitHubItemTarget,
   GhAuthStatus,
   IssueAssignee,
   IssueComment,
@@ -139,6 +140,10 @@ export interface WorkspaceStatusQueryOptions {
 export interface GitHubAdapter {
   /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
   getCacheIdentity(): string
+  invalidatePullRequest(target: GitHubItemTarget): void
+  invalidateIssue(target: GitHubItemTarget): void
+  invalidateList(kind: 'pr' | 'issue'): void
+  invalidateArtifacts(target: PrArtifactsInput): void
   getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspacePullRequest(
     workspacePath: string,
@@ -237,7 +242,8 @@ export interface GitHubAdapter {
     threadId: string,
     resolved: boolean,
     signal?: AbortSignal,
-    explicitHost?: string
+    explicitHost?: string,
+    review?: GitHubItemTarget
   ): Promise<void>
   mergeRepoPullRequest(
     owner: string,
@@ -324,9 +330,27 @@ export interface GitHubAdapter {
     number: number,
     signal?: AbortSignal
   ): Promise<{ readonly number: number; readonly url: string }>
-  deleteRepoBranch(owner: string, repo: string, headRefName: string, signal?: AbortSignal): Promise<void>
-  editRepoComment(commentId: string, kind: 'issue' | 'review', body: string, signal?: AbortSignal): Promise<void>
-  setReaction(subjectId: string, content: PrReactionContent, add: boolean, signal?: AbortSignal): Promise<void>
+  deleteRepoBranch(
+    owner: string,
+    repo: string,
+    headRefName: string,
+    signal?: AbortSignal,
+    review?: GitHubItemTarget
+  ): Promise<void>
+  editRepoComment(
+    commentId: string,
+    kind: 'issue' | 'review',
+    body: string,
+    signal?: AbortSignal,
+    review?: GitHubItemTarget
+  ): Promise<void>
+  setReaction(
+    subjectId: string,
+    content: PrReactionContent,
+    add: boolean,
+    signal?: AbortSignal,
+    review?: GitHubItemTarget
+  ): Promise<void>
   setRepoFileViewed(
     owner: string,
     repo: string,
@@ -2933,6 +2957,38 @@ export function createGhCliGitHubAdapter(
   const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
   const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
 
+  const itemKey = ({ host, owner, repo, number }: GitHubItemTarget) =>
+    `${normalizeGitHubHost(host)}:${owner.toLowerCase()}/${repo.toLowerCase()}#${number}`
+
+  const artifactKey = ({ host, credential, owner, repo, number, headRefOid }: PrArtifactsInput) =>
+    JSON.stringify([resolveNormalizedGitHubHost(host), credential, owner, repo, number, headRefOid])
+
+  const invalidateWorkspace = () => {
+    workspaceStatusCache.clear()
+    cacheInvalidationSeq += 1
+  }
+
+  const invalidatePullRequest = (target?: GitHubItemTarget) => {
+    invalidateWorkspace()
+    prInboxCache.clear()
+    // Direct node-only commands may lack a verified PR. Limit that fallback to PR data.
+    if (!target) {
+      prDetailCache.clear()
+      prNodeCache.clear()
+      prDiffCache.clear()
+      return
+    }
+    const key = itemKey(target)
+    prDetailCache.delete(key)
+    prNodeCache.delete(key)
+    prDiffCache.delete(key + '@all')
+  }
+
+  const invalidateIssue = (target: GitHubItemTarget) => {
+    issueListCache.clear()
+    issueDetailCache.delete(itemKey(target))
+  }
+
   const hydrateAuthIdentity = (host: string, username: string): void => {
     const normalizedHost = normalizeGitHubHost(host)
     const normalizedUser = username.trim().toLowerCase()
@@ -3065,7 +3121,7 @@ export function createGhCliGitHubAdapter(
     host: string,
     signal?: AbortSignal
   ): Promise<{ readonly id: string; readonly headRefOid: string }> {
-    const key = `${host}:${owner}/${repo}#${number}`
+    const key = itemKey({ host, owner, repo, number })
     const known = prNodeCache.getEntry(key)
     if (known) return known
     const res = await runGhWithRetry(
@@ -3099,6 +3155,7 @@ export function createGhCliGitHubAdapter(
   }
 
   async function mutateIssueOrPrLabel(
+    invalidate: (item: GitHubItemTarget) => void,
     owner: string,
     repo: string,
     number: number,
@@ -3127,7 +3184,7 @@ export function createGhCliGitHubAdapter(
     } catch (err) {
       mapAdapterError(err, errorMessage)
     } finally {
-      invalidateCaches()
+      invalidate({ host, owner, repo, number })
     }
   }
 
@@ -3693,6 +3750,16 @@ export function createGhCliGitHubAdapter(
       return `epoch-${syncEpochBoundary()}:${cacheInvalidationSeq}`
     },
 
+    invalidatePullRequest,
+    invalidateIssue,
+    invalidateList(kind) {
+      if (kind === 'pr') prInboxCache.clear()
+      else issueListCache.clear()
+    },
+    invalidateArtifacts(target) {
+      prArtifactsCache.delete(artifactKey(target))
+    },
+
     async getAuthStatus(signal, force, host) {
       const settings = await getSettings()
       if (host && !isAcceptedGitHubHost(host, settings.githubHost)) throw new Error('Unknown GitHub host')
@@ -3976,7 +4043,8 @@ export function createGhCliGitHubAdapter(
       return (await readArtifactCredential(resolveNormalizedGitHubHost(host), signal)).id
     },
 
-    async listPrArtifacts({ host, owner, repo, number, headRefOid, credential, force }, signal) {
+    async listPrArtifacts(target, signal) {
+      const { host, owner, repo, number, headRefOid, credential } = target
       assertValidOwnerRepo(owner, repo)
       const hostname = resolveNormalizedGitHubHost(host)
       const active = await readArtifactCredential(hostname, signal)
@@ -4037,8 +4105,7 @@ export function createGhCliGitHubAdapter(
         }
       }
       if (!headRefOid) return readReports(signal)
-      const key = JSON.stringify([hostname, credential, owner, repo, number, headRefOid])
-      return prArtifactsCache.read(key, 120_000, force, signal, readReports, {
+      return prArtifactsCache.read(artifactKey(target), 120_000, false, signal, readReports, {
         shouldCache: (result) => !result.failedQuery
       })
     },
@@ -4179,6 +4246,7 @@ export function createGhCliGitHubAdapter(
 
       let currentBranch = repo.branch ?? ''
       let createdBranch: string | undefined
+      let prNumber: number | undefined
 
       try {
         if (input.featureBranch) {
@@ -4229,7 +4297,6 @@ export function createGhCliGitHubAdapter(
         }
 
         let prUrl: string | undefined
-        let prNumber: number | undefined
         if (input.action === 'commit_push_pr' || input.action === 'create_pr') {
           const remote = repo.remote
           if (!remote) {
@@ -4324,7 +4391,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to run Git/GitHub action')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest(repo.remote && prNumber ? { ...repo.remote, number: prNumber } : undefined)
       }
     },
 
@@ -4344,7 +4411,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to pull current branch')
       } finally {
-        invalidateCaches()
+        invalidateWorkspace()
       }
     },
 
@@ -4363,7 +4430,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to submit pull request review')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...repo.remote, number })
       }
     },
 
@@ -4383,11 +4450,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to post pull request comment')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...repo.remote, number })
       }
     },
 
-    async replyReviewThread(workspacePath, _number, threadId, body, signal, expectedRepo) {
+    async replyReviewThread(workspacePath, number, threadId, body, signal, expectedRepo) {
       const settings = await getSettings()
       const repo = await detectRepoContext(workspacePath, settings.githubHost, signal, undefined, expectedRepo)
       if (!repo?.remote) {
@@ -4414,7 +4481,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to reply to review thread')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...repo.remote, number })
       }
     },
 
@@ -4439,7 +4506,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update review thread status')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest()
       }
     },
 
@@ -4490,7 +4557,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...repo.remote, number })
       }
 
       let mergeStatus: MergePullRequestOutput['status'] = 'accepted'
@@ -4880,7 +4947,7 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
-      const cacheKey = `${host}:${owner}/${repo}#${number}`
+      const cacheKey = itemKey({ host, owner, repo, number })
 
       return prDetailCache.read(
         cacheKey,
@@ -5274,7 +5341,7 @@ export function createGhCliGitHubAdapter(
       if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
         throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
-      const cacheKey = `${host}:${owner}/${repo}#${number}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
+      const cacheKey = `${itemKey({ host, owner, repo, number })}@${cacheRevision}${revision?.pinnedHost ? ':exact' : ''}`
 
       return prDiffCache.read(
         cacheKey,
@@ -5306,7 +5373,7 @@ export function createGhCliGitHubAdapter(
               } catch (compareErr) {
                 if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
                   throw compareErr
-                prNodeCache.delete(`${host}:${owner}/${repo}#${number}`)
+                prNodeCache.delete(itemKey({ host, owner, repo, number }))
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined
                 res = await cli.runGh(['pr', 'diff', String(number), '-R', `${owner}/${repo}`], {
@@ -5391,7 +5458,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to submit pull request review')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
     },
 
@@ -5410,11 +5477,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to post pull request comment')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
     },
 
-    async replyRepoReviewThread(owner, repo, _number, threadId, body, signal, explicitHost) {
+    async replyRepoReviewThread(owner, repo, number, threadId, body, signal, explicitHost) {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
@@ -5437,11 +5504,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to reply to review thread')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
     },
 
-    async setRepoReviewThreadResolved(threadId, resolved, signal, explicitHost) {
+    async setRepoReviewThreadResolved(threadId, resolved, signal, explicitHost, review) {
       const settings = await getSettings()
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
       const mutation = resolved ? RESOLVE_THREAD_MUTATION : UNRESOLVE_THREAD_MUTATION
@@ -5456,7 +5523,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update review thread status')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest(review)
       }
     },
 
@@ -5540,7 +5607,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to merge pull request')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
 
       let mergeStatus: MergePullRequestOutput['status'] = 'accepted'
@@ -5624,7 +5691,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, draft ? 'Failed to convert pull request to draft' : 'Failed to mark pull request ready')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host: settings.githubHost, owner, repo, number })
       }
     },
 
@@ -5641,7 +5708,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, state === 'CLOSED' ? 'Failed to close pull request' : 'Failed to reopen pull request')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host: settings.githubHost, owner, repo, number })
       }
     },
 
@@ -5657,7 +5724,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update pull request')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...input, host: settings.githubHost })
       }
     },
 
@@ -5679,12 +5746,13 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update pull request reviewers')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ ...input, host: settings.githubHost })
       }
     },
 
     async setRepoPullRequestLabel(input, signal) {
       await mutateIssueOrPrLabel(
+        invalidatePullRequest,
         input.owner,
         input.repo,
         input.number,
@@ -5764,8 +5832,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update pull request branch')
       } finally {
-        prNodeCache.clear()
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
     },
 
@@ -5780,7 +5847,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, enabled ? 'Failed to enable auto-merge' : 'Failed to disable auto-merge')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host: settings.githubHost, owner, repo, number })
       }
     },
 
@@ -5799,11 +5866,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to revert pull request')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest({ host, owner, repo, number })
       }
     },
 
-    async deleteRepoBranch(owner, repo, headRefName, signal) {
+    async deleteRepoBranch(owner, repo, headRefName, signal, review) {
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       try {
@@ -5811,11 +5878,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to delete branch')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest(review)
       }
     },
 
-    async editRepoComment(commentId, kind, body, signal) {
+    async editRepoComment(commentId, kind, body, signal, review) {
       const settings = await getSettings()
       try {
         await runGraphqlMutation(
@@ -5827,11 +5894,11 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to edit comment')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest(review)
       }
     },
 
-    async setReaction(subjectId, content, add, signal) {
+    async setReaction(subjectId, content, add, signal, review) {
       const settings = await getSettings()
       try {
         await runGraphqlMutation(
@@ -5843,7 +5910,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update reaction')
       } finally {
-        invalidateCaches()
+        invalidatePullRequest(review)
       }
     },
 
@@ -5863,7 +5930,7 @@ export function createGhCliGitHubAdapter(
         mapAdapterError(err, 'Failed to update file viewed state')
       } finally {
         prInboxCache.clear()
-        prDetailCache.delete(`${host}:${owner}/${repo}#${number}`)
+        prDetailCache.delete(itemKey({ host, owner, repo, number }))
       }
     },
 
@@ -6383,7 +6450,7 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const host = settings.githubHost
-      const cacheKey = `${host}:${owner}/${repo}#${number}`
+      const cacheKey = itemKey({ host, owner, repo, number })
 
       return issueDetailCache.read(cacheKey, 30_000, force, signal, async (loadSignal) => {
         try {
@@ -6480,7 +6547,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to post issue comment')
       } finally {
-        invalidateCaches()
+        invalidateIssue({ host: settings.githubHost, owner, repo, number })
       }
     },
 
@@ -6504,7 +6571,7 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update issue state')
       } finally {
-        invalidateCaches()
+        invalidateIssue({ host: settings.githubHost, owner, repo, number })
       }
     },
 
@@ -6521,12 +6588,21 @@ export function createGhCliGitHubAdapter(
       } catch (err) {
         mapAdapterError(err, 'Failed to update issue assignee')
       } finally {
-        invalidateCaches()
+        invalidateIssue({ host: settings.githubHost, owner, repo, number })
       }
     },
 
     async toggleRepoIssueLabel(owner, repo, number, label, added, signal) {
-      await mutateIssueOrPrLabel(owner, repo, number, label, added, 'Failed to update issue label', signal)
+      await mutateIssueOrPrLabel(
+        invalidateIssue,
+        owner,
+        repo,
+        number,
+        label,
+        added,
+        'Failed to update issue label',
+        signal
+      )
     }
   }
 }

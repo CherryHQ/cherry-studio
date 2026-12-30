@@ -1,9 +1,10 @@
 import { ChevronRight, ExternalLink, GitCommitHorizontal, Info, RefreshCw } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 
 import { PR_ARTIFACT_CREDENTIAL_CHANGED, selectPrArtifacts } from '../prArtifacts'
+import { sessionOverviewPrKey } from '../review'
 import type { PrArtifact, PrArtifactsResult, PullRequestDetail } from '../server/rpcContract'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { useGitHubClient, usePageInvalidation, usePluginTranslation } from './pageApi'
@@ -125,16 +126,13 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
   const [verifiedKey, setVerifiedKey] = useState<string>()
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [reload, setReload] = useState(0)
-  const refreshRequested = useRef(false)
-  usePageInvalidation(() => setReload((value) => value + 1))
   const [selected, setSelected] = useState<number | null>()
   const { host, owner, repo, number } = detail
+  const onRefreshClick = usePageInvalidation(
+    () => setReload((value) => value + 1),
+    sessionOverviewPrKey({ owner, repo, number })
+  )
   const headRefOid = detail.headRefOid || undefined
-
-  function refresh() {
-    refreshRequested.current = true
-    setReload((value) => value + 1)
-  }
 
   useLayoutEffect(() => {
     // Activity can resume the view after the active CLI credential changed.
@@ -150,13 +148,8 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       const credential = await client.pr.artifactCredential({ host }, { signal })
       if (signal.aborted) return
       const viewKey = revisionKey(credential, owner, repo, number, headRefOid ?? '')
-      const force = refreshRequested.current
-      refreshRequested.current = false
       setVerifiedKey(viewKey)
-      const response = await client.pr.artifacts(
-        { host, owner, repo, number, headRefOid, credential, ...(force && { force }) },
-        { signal }
-      )
+      const response = await client.pr.artifacts({ host, owner, repo, number, headRefOid, credential }, { signal })
       if (signal.aborted) return
       setSnapshot((previous) => ({
         key: viewKey,
@@ -230,7 +223,7 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
                 className="text-muted-foreground"
                 aria-label={t('pr.artifacts.refresh')}
                 disabled={loading}
-                onClick={refresh}>
+                onClick={onRefreshClick}>
                 <RefreshCw className={loading ? 'size-3.5 motion-safe:animate-spin' : 'size-3.5'} />
               </Button>
             </Tooltip>
@@ -240,7 +233,7 @@ function RevisionArtifacts({ detail, onOpenUrl }: ArtifactsTabProps) {
       {warning && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <p role="status">{t(status === 'error' ? 'pr.artifacts.error' : 'pr.artifacts.partial')}</p>
-          <Button size="sm" variant="outline" onClick={refresh}>
+          <Button size="sm" variant="outline" onClick={onRefreshClick}>
             {t('common.retry')}
           </Button>
           {!reports && (

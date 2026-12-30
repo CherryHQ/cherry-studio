@@ -132,6 +132,32 @@ it('keeps the displayed action live until a valid replacement arrives, never aft
   expect((await switching).refs).toEqual(['pr-7'])
 })
 
+it('revokes stale actions after a failed refresh but keeps the mounted slot subscribed until release', async () => {
+  const { publication, read } = fixture()
+  const first = await publication.read(windowA, scope, signal)
+  read.mockRejectedValueOnce(new Error('offline'))
+  await expect(publication.read(windowA, scope, signal)).rejects.toThrow('offline')
+  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  const reload = vi.fn()
+  const change = () =>
+    publication.onEvent(
+      {
+        pluginId: 'cherry.reviews',
+        event: 'review.updated',
+        visibility: 'private',
+        source: 'mutation',
+        payload: {}
+      },
+      true,
+      reload
+    )
+  change()
+  expect(reload).toHaveBeenCalledExactlyOnceWith(windowA)
+  publication.release(windowA)
+  change()
+  expect(reload).toHaveBeenCalledOnce()
+})
+
 it('does not let a superseded read replace or retire a newer binding', async () => {
   const { publication, read } = fixture()
   const late = Promise.withResolvers<SurfaceSnapshot>()

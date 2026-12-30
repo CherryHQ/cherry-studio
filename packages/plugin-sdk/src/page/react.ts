@@ -26,10 +26,12 @@ export function definePage<T, Bindings>(setup: (page: PluginPage<T>) => Bindings
     return value
   }
 
-  function usePageInvalidation(reload: () => void) {
-    const { onInvalidate } = usePage()
+  /** Bind the returned handler to a refresh control. The Server verifies the optional displayed item. */
+  function usePageInvalidation(reload: () => void, focus?: string) {
+    const { onInvalidate, onRefreshClick } = usePage()
     const run = useEffectEvent(reload)
     useEffect(() => onInvalidate(run), [onInvalidate])
+    return () => onRefreshClick(focus)
   }
 
   function Page({
@@ -37,7 +39,7 @@ export function definePage<T, Bindings>(setup: (page: PluginPage<T>) => Bindings
     pending,
     failed
   }: {
-    children: (page: Value, refresh: (force?: boolean) => Promise<void>, loading: boolean) => ReactNode
+    children: (page: Value, refresh: () => Promise<void>, loading: boolean) => ReactNode
     pending: ReactNode
     failed: (retry: () => Promise<void>) => ReactNode
   }) {
@@ -46,13 +48,13 @@ export function definePage<T, Bindings>(setup: (page: PluginPage<T>) => Bindings
     const [error, setError] = useState(false)
     const request = useRef<AbortController | null>(null)
 
-    const refresh = useCallback(async (force = true) => {
+    const refresh = useCallback(async () => {
       request.current?.abort()
       const controller = new AbortController()
       request.current = controller
       setLoading(true)
       try {
-        const page = await readPage<T>(controller.signal, force)
+        const page = await readPage<T>(controller.signal)
         controller.signal.throwIfAborted()
         const bindings = await setup(page)
         controller.signal.throwIfAborted()
@@ -68,7 +70,7 @@ export function definePage<T, Bindings>(setup: (page: PluginPage<T>) => Bindings
     }, [])
 
     useEffect(() => {
-      void refresh(false)
+      void refresh()
       return () => request.current?.abort()
     }, [refresh])
 

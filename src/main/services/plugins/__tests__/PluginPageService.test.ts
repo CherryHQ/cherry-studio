@@ -52,6 +52,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     model,
     input
   }))
+  const refreshPage = vi.fn()
   const primary = owner()
   const secondary = owner()
   const release = new Emitter<{ id: string }>()
@@ -72,6 +73,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
         launchpad: [{ id: 'list', route: 'list', titleKey: 'List' }]
       },
       identity,
+      refreshPage,
       preparePageAction,
       queryPage,
       read: async () => ({ actions: [] }),
@@ -131,6 +133,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     guest,
     send,
     publication,
+    refreshPage,
     allows,
     readPage,
     release,
@@ -181,20 +184,14 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   })
   await expect(pluginHandlers['plugin.page.open']({ ...input, generation: 3 }, caller)).rejects.toThrow()
 })
-it('bypasses a stale model on explicit retry and resumes sharing subsequent reads', async () => {
-  const { page, attach, serve, readPage } = await fixture(undefined, undefined, true)
+it('allows a host retry once and ignores guest cache bypass headers', async () => {
+  const { page, attach, serve, readPage, refreshPage } = await fixture(undefined, undefined, true)
   attach()
-  for (const [manual, force] of [
-    [false, true],
-    [false, false],
-    [true, true]
-  ]) {
-    const headers = manual ? { 'X-Plugin-Refresh': '1' } : undefined
+  const target = { route: 'list', locale: 'en-us', target: {} }
+  for (const headers of [undefined, { 'X-Plugin-Refresh': '1' }]) {
     expect((await serve(new Request(page.src + 'model', { headers }))).status).toBe(200)
-    expect(readPage).toHaveBeenLastCalledWith(
-      { route: 'list', locale: 'en-us', target: {}, ...(force && { force }) },
-      expect.any(AbortSignal)
-    )
+    expect(readPage).toHaveBeenLastCalledWith(target, expect.any(AbortSignal))
+    expect(refreshPage).toHaveBeenCalledExactlyOnceWith(target)
   }
 })
 
@@ -334,6 +331,56 @@ async function pageActions(route?: PageRoute) {
     )
   return { ...f, read, propose }
 }
+
+it('requires a fresh interaction in this guest for each refresh and keeps approvals intact', async () => {
+  const { guest, read, page, serve, refreshPage, propose, send } = await pageActions()
+  const modelId = await read()
+  const refresh = (id = modelId) =>
+    serve(
+      new Request(page.src + 'refresh', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ modelId: id, intent: null })
+      })
+    )
+  const click = () => guest.emit('before-mouse-event', {}, { type: 'mouseUp', button: 'left' })
+  expect((await refresh()).status).toBe(403)
+  click()
+  expect((await Promise.all([refresh(), refresh()])).map((r) => r.status)).toEqual([204, 403])
+  expect(refreshPage).toHaveBeenCalledExactlyOnceWith(
+    { route: 'list', locale: 'en-us', target: {} },
+    { count: 42 },
+    undefined
+  )
+  const stream = (await serve(new Request(page.src + 'changes'))).body!.getReader()
+  expect(new TextDecoder().decode((await stream.read()).value)).toBe('data: 1\n\n')
+  await stream.cancel()
+  const next = await read()
+  click()
+  expect((await refresh()).status).toBe(403)
+  guest.emit('before-input-event', {}, { type: 'keyDown', key: 'Enter' })
+  expect((await refresh(next)).status).toBe(204)
+  guest.emit('before-input-event', {}, { type: 'keyUp', key: 'Enter' })
+  expect((await refresh(next)).status).toBe(403)
+  guest.emit('before-input-event', {}, { type: 'keyDown', key: ' ' })
+  expect((await refresh(next)).status).toBe(403)
+  guest.emit('before-input-event', {}, { type: 'keyUp', key: ' ' })
+  expect((await refresh(next)).status).toBe(204)
+  guest.emit('before-input-event', {}, { type: 'keyDown', key: 'Enter', isAutoRepeat: true })
+  expect((await refresh(next)).status).toBe(403)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1)
+  click()
+  clock.mockReturnValue(2001)
+  expect((await refresh(next)).status).toBe(403)
+  clock.mockRestore()
+  const pending = await propose(next)
+  const token = send.mock.calls.at(-1)![2].action.token
+  click()
+  expect((await refresh(next)).status).toBe(403)
+  expect(refreshPage).toHaveBeenCalledTimes(3)
+  await pluginHandlers['plugin.page.decide']({ id: page.id, token, accept: false }, caller)
+  await expect(pending.json()).resolves.toEqual({ status: 'cancelled' })
+})
 
 it('streams only the current cache revision to its guest without cancelling a pending decision', async () => {
   const { serve, page, propose, send, publication, guest } = await pageActions()

@@ -96,7 +96,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
 
-窗口和 WebView 共用[服务端](../../../../plugins/github/src/server/index.ts)的缓存和进行中的请求。先让旧数据失效，再发送带来源的类型化事件。WebView 只收到版本号，按原有权限和筛选条件重新查询。清除缓存保留选中项和草稿。清除数据会重置会话视图。
+窗口和 WebView 共用[服务端](../../../../plugins/github/src/server/index.ts)的缓存和进行中的请求。先让缓存项失效，再发送类型化事件。用 [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) 指定哪些视图收到版本更新通知。把 `usePageInvalidation` 返回的处理函数绑定到刷新按钮，每次用户操作最多刷新一次。清除缓存保留草稿和选中项。清除数据会重置会话视图。
 
 官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 

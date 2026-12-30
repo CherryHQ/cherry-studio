@@ -36,7 +36,7 @@ const OID_OLD = '9'.repeat(40)
 const mockNotify = vi.fn()
 const mockOpenExternalUrl = vi.fn(async () => {})
 
-const mockAuthStatus = vi.fn<(input?: { force?: boolean }) => Promise<GhAuthStatus>>()
+const mockAuthStatus = vi.fn<() => Promise<GhAuthStatus>>()
 const mockInboxList = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestInbox>>()
 const mockInboxDetail = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestDetail | null>>()
 const mockInboxDiff =
@@ -63,7 +63,7 @@ const mockRpcClient = {
   },
   pr: { artifacts: vi.fn(), artifactCredential: vi.fn().mockResolvedValue('mock-credential') },
   auth: {
-    status: (input?: { force?: boolean }) => mockAuthStatus(input)
+    status: mockAuthStatus
   },
   inbox: {
     list: (input: Record<string, unknown>) => mockInboxList(input),
@@ -107,7 +107,7 @@ const mockTranslation = {
   t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
 }
 vi.mock('../pageApi', () => ({
-  usePageInvalidation: () => {},
+  usePageInvalidation: (reload: () => void) => reload,
   useGitHubPage: () => mockPage,
   useWindow: () => mockPageWindow,
   useGitHubClient: () => mockRpcClient,
@@ -574,9 +574,9 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     version = 'Updated'
     rerender(view('hidden'))
     rerender(view('visible'))
-    await waitFor(() =>
-      expect(mockInboxList).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'cursor', force: true }))
-    )
+    await waitFor(() => expect(mockInboxList).toHaveBeenCalledTimes(4))
+    expect(mockInboxList.mock.lastCall?.[0].cursor).toBe('cursor')
+    expect(mockInboxList.mock.lastCall?.[0]).not.toHaveProperty('force')
     expect(screen.getByRole('button', { name: /Cached PR 2/ })).toBeTruthy()
     nextPage.resolve()
     await screen.findByRole('button', { name: /Updated PR 2/ })
@@ -1247,7 +1247,7 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     otherHost.unmount()
     mockIssuesList.mockClear()
     const bobAuth = { ...aliceAuth, username: 'bob' }
-    mockAuthStatus.mockImplementation(async (input) => (input?.force ? bobAuth : aliceAuth))
+    mockAuthStatus.mockResolvedValue(bobAuth)
     mockIssuesList.mockResolvedValue({
       viewerLogin: 'bob',
       viewerAvatarUrl: null,
@@ -1425,7 +1425,8 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await waitFor(() => expect(screen.getByText('Detail body v2')).toBeTruthy())
     await waitFor(() => expect(screen.getByRole('button', { name: /Page 1 PR v2/ })).toBeTruthy())
     expect(screen.getByRole('button', { name: /Page 2 PR/ })).toBeTruthy()
-    expect(mockInboxDetail).toHaveBeenCalledWith(expect.objectContaining({ number: 201, force: true }))
+    expect(mockInboxDetail.mock.lastCall?.[0].number).toBe(201)
+    expect(mockInboxDetail.mock.lastCall?.[0]).not.toHaveProperty('force')
   })
 
   it('fences out-of-order overlapping PR detail refreshes', async () => {

@@ -56,12 +56,14 @@ describe('PluginRegistryService', () => {
   let service: PluginRegistryService
   let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   let broadcastSpy: ReturnType<typeof vi.fn>
+  let send: ReturnType<typeof vi.fn>
   let tempRoot: string
 
   beforeEach(() => {
     BaseService.resetInstances()
     persistStore = {}
     broadcastSpy = vi.fn()
+    send = vi.fn()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-registry-test-'))
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
@@ -76,7 +78,7 @@ describe('PluginRegistryService', () => {
       if (name === 'PreferenceService') return { get: () => [] } as never
       if (name === 'PluginRegistryService') return service
       if (name === 'IpcApiService') {
-        return { broadcast: broadcastSpy } as any
+        return { broadcast: broadcastSpy, send } as any
       }
       return container.get(name)
     })
@@ -197,8 +199,9 @@ describe('PluginRegistryService', () => {
     const first = new AbortController()
     const notify1 = vi.fn()
     const notify2 = vi.fn()
-    publication.trackPage(first.signal, notify1)
-    publication.trackPage(life.signal, notify2)
+    const page = { route: 'list', locale: 'en-us', target: {} }
+    publication.trackPage(first.signal, notify1, page)
+    publication.trackPage(life.signal, notify2, page)
     ctx.events.emit('progress', { percent: 25 })
     expect(notify1).not.toHaveBeenCalled()
     events.emit(ctx.events, 'item.updated', { id: 'entry' })
@@ -208,6 +211,93 @@ describe('PluginRegistryService', () => {
     service.clearPluginCache(id)
     expect(notify1).toHaveBeenCalledOnce()
     expect(notify2).toHaveBeenCalledTimes(2)
+    await stage.dispose()
+  })
+
+  it('routes a mutation to the matching document without exposing its target or refreshing a sibling', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.reviews'
+    const events = defineEvents(id, { updated: { schema: z.object({ number: z.number() }) } })
+    let ctx!: ServerPluginContext
+    const mod = defineServerPlugin({
+      id,
+      setup(context) {
+        ctx = context
+        ctx.registerSurfaces({
+          declaration: { summary: { id: 'reviews', labelKey: 'Reviews' }, panel: { id: 'review', titleKey: 'Review' } },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] }),
+          shouldRefresh: (view, matches) =>
+            'route' in view && matches(events.tokens.updated, ({ number }) => number === view.target.number)
+        })
+      }
+    })
+    const life = new AbortController()
+    const stage = await service.preparePlugin(mod, 1, life.signal, 'test')
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const changed = vi.fn()
+    const other = vi.fn()
+    publication.trackPage(life.signal, changed, { route: 'review', locale: 'en-us', target: { number: 42 } })
+    publication.trackPage(new AbortController().signal, other, {
+      route: 'review',
+      locale: 'en-us',
+      target: { number: 43 }
+    })
+    events.emit(ctx.events, 'updated', { number: 42 })
+    expect(changed).toHaveBeenCalledExactlyOnceWith()
+    expect(other).not.toHaveBeenCalled()
+    service.clearPluginCache(id)
+    expect(other).toHaveBeenCalledExactlyOnceWith()
+    await stage.dispose()
+  })
+
+  it('refreshes only the subscribed session on a public branch change, never a private event or retired view', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.reviews'
+    const owner = 'cherry.git'
+    const change = defineEvent(owner, 'branch.changed', { visibility: 'public' })
+    const foreign = defineEvent(owner, 'branch.changed')
+    let git!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: owner,
+        setup(ctx) {
+          git = ctx
+        }
+      })
+    )
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { badge: { id: 'review', labelKey: 'Review' } },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] }),
+          shouldRefresh: (_, matches) => matches(change)
+        })
+      }
+    })
+    const signal = new AbortController().signal
+    const stage = await service.preparePlugin(mod, 1, signal)
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const scope = { workspaceId: 'w', workspacePath: '/repo', environmentId: null, locale: 'en-us' }
+    const first = { windowId: 'left', instance: 'first' }
+    await publication.read(first, { ...scope, sessionId: 'a' }, signal)
+    await publication.read({ windowId: 'right', instance: 'second' }, { ...scope, sessionId: 'b' }, signal)
+    const scopeA = { sessionId: 'a', workspacePath: '/repo' }
+    git.events.emit(foreign, {}, scopeA, { source: 'mutation' })
+    expect(send).not.toHaveBeenCalled()
+    git.events.emit(change, {}, scopeA)
+    expect(send).toHaveBeenCalledExactlyOnceWith('left', 'plugin.surface.invalidate', {
+      pluginId: id,
+      generation: 1,
+      instance: first.instance
+    })
+    publication.release(first)
+    git.events.emit(change, {}, scopeA)
+    expect(send).toHaveBeenCalledOnce()
     await stage.dispose()
   })
 

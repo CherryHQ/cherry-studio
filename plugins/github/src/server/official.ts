@@ -5,14 +5,15 @@ import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { definition } from './index'
 import { githubPages } from './pages'
 import { createReviewServer } from './reviewMcp'
-import { createReviewSurfaces, reviewSelection, reviewTarget } from './surfaces'
+import { GitHubItemTargetSchema } from './rpcContract'
+import { createReviewSurfaces, reviewSelection } from './surfaces'
 
 const catalogs = import.meta.glob<Record<string, string>>('../locales/*.json', { eager: true, import: 'default' })
 const languages = Object.fromEntries(
   Object.entries(catalogs).map(([file, labels]) => [file.slice(file.lastIndexOf('/') + 1, -5), labels])
 )
 
-const savedReview = z.object({ account: z.string(), target: reviewTarget })
+const savedReview = z.object({ account: z.string(), target: GitHubItemTargetSchema })
 
 export default defineServerPlugin({
   ...definition,

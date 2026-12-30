@@ -447,16 +447,32 @@ async function sharedReview(p, { open, api }) {
   await fillGuest(p, 'textarea[name="review"]', draft)
   for (const [i, mode, title] of [
     [1, 'refreshed', 'Updated in both windows'],
-    [2, 'more-checks', 'Restore the widget label']
+    [2, 'manual', 'Refreshed from the inbox'],
+    [3, 'more-checks', 'Restore the widget label']
   ]) {
     state(mode)
-    await api('plugin.clear_cache', { pluginId: 'cherry.github' })
+    if (mode === 'refreshed') {
+      const { generation } = await githubState(api)
+      const result = await api('plugin.rpc.call', {
+        pluginId: 'cherry.github',
+        generation,
+        path: ['inbox', 'comment'],
+        input: { owner: 'trial', repo: 'widgets', number: 42, body: 'Trial refresh' }
+      })
+      assert.ok(result.ok, JSON.stringify(result.error))
+    } else if (mode === 'manual') {
+      await inbox.bringToFront()
+      await clickGuest(inbox, '[aria-label="Refresh"]')
+    } else {
+      await api('plugin.clear_cache', { pluginId: 'cherry.github' })
+    }
     await view(p, title)
     await expect(
-      p.getByRole('img', { name: mode === 'refreshed' ? '#42 · 2 checks failed' : '#42 · Failed', exact: true })
+      p.getByRole('img', { name: mode === 'more-checks' ? '#42 · Failed' : '#42 · 2 checks failed', exact: true })
     ).toBeVisible()
     await expect.poll(() => guest(inbox, "document.querySelector('h2')?.innerText")).toBe(title)
     assert.equal(reads(), before + i, 'Both windows must share a single new detail read')
+    if (mode !== 'more-checks') await snap(inbox, 'shared-' + mode)
     assert.equal(await guest(p, "document.querySelector('textarea[name=review]')?.value"), draft)
     assert.equal(
       await guest(
@@ -470,7 +486,7 @@ async function sharedReview(p, { open, api }) {
   await expect.poll(() => guest(p, "document.querySelector('textarea[name=review]') === null")).toBe(true)
   await inbox.close()
   await p.bringToFront()
-  console.log('Shared review refresh and private page draft passed')
+  console.log('Shared review refresh after comment, user click and cache clear, and private page draft passed')
 }
 
 async function review(p, model, host, sessionId) {
