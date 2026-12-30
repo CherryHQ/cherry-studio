@@ -1046,6 +1046,7 @@ export async function readHistoryForDirective(
   options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>,
   includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
+  if (directive.kind === 'none') return undefined
   const result = await readHistoryForDirectiveWithManifest(
     sessionId,
     beforeMessageId,
