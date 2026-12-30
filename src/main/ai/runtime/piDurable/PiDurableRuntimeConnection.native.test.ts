@@ -1727,8 +1727,8 @@ describe('desktop Pi Durable connection', () => {
         })
         .run()
       const user = message('Prepare two independent reports')
-      const first = { title: 'Figures', message: 'Prepare the figures' }
-      const second = { title: 'Labels', message: 'Check the labels' }
+      const first = { title: 'Figures', message: 'Prepare the figures', attachments: [] }
+      const second = { title: 'Labels', message: 'Check the labels', attachments: [] }
       setScript([
         assistantReply(
           [toolCallPart('partial', dispatch, { items: [first, { ...second, attachments: ['f99'] }] })],
@@ -1822,7 +1822,8 @@ describe('desktop Pi Durable connection', () => {
           work_id: workRef,
           revision: 1,
           session_id: sessionId,
-          delivery_id: deliveryId
+          delivery_id: deliveryId,
+          guidance: expect.any(String)
         })
         expect(onDelivery).toHaveBeenCalledExactlyOnceWith(sessionId)
         expect(personalAssistantService.getPurpose(sessionId)).toBe('worker')
@@ -2067,11 +2068,16 @@ describe('desktop Pi Durable connection', () => {
             work_id: work.workRef,
             session_id: work.sessionId,
             revision: 1,
-            delivery_id: work.deliveryId
+            delivery_id: work.deliveryId,
+            guidance: expect.any(String)
           }
           expect(JSON.parse(messageText(findToolOutput('checkout')!))).toEqual(output)
           expect(result.finalMessage?.parts).toContainEqual(
-            expect.objectContaining({ toolCallId: 'checkout-replay', state: 'output-available', output })
+            expect.objectContaining({
+              toolCallId: 'checkout-replay',
+              state: 'output-available',
+              output: expect.objectContaining(output)
+            })
           )
           expect(provision).toHaveBeenCalledTimes(1)
           expect(onDelivery).toHaveBeenCalledExactlyOnceWith(work.sessionId)

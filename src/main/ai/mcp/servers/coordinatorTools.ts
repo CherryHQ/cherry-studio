@@ -351,7 +351,7 @@ function delegationTool<S extends typeof dispatch | typeof projectRequest, Input
           !registry.getProvider(agentWorkspaceProvisionerToken, 'worktree', 'builtin.vcs')
         ) {
           throw new DispatchInputCorrection(
-            'Work was not dispatched. The Git worktree provider is unavailable. Ask the user to enable VCS in Extensions before retrying.'
+            'Work was not dispatched. The Git worktree provider is unavailable. Ask the user to enable Git (VCS) in Extensions before retrying.'
           )
         }
       }
@@ -734,7 +734,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
     ),
     tool(
       'send_to_user',
-      'Send user-visible text in Personal Assistant. On a receipt wakeup, pass that receipt as input_id (set covered_delivery_ids when combining co-ready results; omit it when replying to that receipt alone). When answering on a user input that already has completed results, set covered_delivery_ids. Never wait or poll in the dispatching turn for pending workers—end the turn and deliver on the receipt wakeup. Use answer for a response, progress for a durable update, or notice for an MCP event wakeup notification. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
+      'Send user-visible text in Personal Assistant. On a receipt wakeup, pass that receipt as input_id (set covered_delivery_ids when combining multiple results from that same request; omit it when replying to that receipt alone or on any ordinary user input). Never wait or poll in the dispatching turn for pending workers—end the turn and deliver on the receipt wakeup. Use answer for a response, progress for a durable update, or notice for an MCP event wakeup notification. Use report_artifacts for files and render_ui for visual content. This never contacts third parties.',
       z.strictObject({
         input_id,
         message: z.string().trim().min(1),
@@ -751,7 +751,7 @@ export function createCoordinatorTools(projectRoot = false): CoordinatorTool[] {
           .max(MAX_WORK_ITEMS)
           .optional()
           .describe(
-            'Name every successful delivery_id this answer covers when combining co-ready results on a receipt wakeup (including the current receipt) or when summarizing already-completed results on a later user input. Replying to the current receipt alone needs no list.'
+            'On a receipt wakeup only, name every successful delivery_id from the same original request that this combined answer settles (including the current receipt). Omit when replying to the current receipt alone or on any ordinary user input.'
           ),
         ...workVersion
       }),

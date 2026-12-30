@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTargetModel, seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -12,6 +13,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import {
   AgentSessionDeliveryRoutingError,
@@ -36,7 +38,9 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionMessageEntity } from '@shared/data/types/agent'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, listWorkTargets, steerWork, type WorkReceipt } from '../coordinatorDispatch'
+import { declareUserText } from '../coordinatorPublication'
 import { readCoordinatorFacts } from '../paAccess'
 
 describe('local harness threadInput.steer on headless turns', () => {
@@ -594,6 +598,257 @@ describe('PA SOTA L2 coordinator facts, listWorkTargets, steerWork, and policyOv
       revision: one.revision,
       deliveryId: one.deliveryId,
       status: 'completed'
+    })
+  })
+
+  it('tracks staggered multi-worker siblings across active and consumed-undelivered turns, then clears once delivered', async () => {
+    const turn = host.next('staggered-req', 'Combine two staggered reports')
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef)
+    const one = await dispatchWork(turn, { title: 'Fast task', message: 'Finish first' })
+    const two = await dispatchWork(turn, { title: 'Slow task', message: 'Finish later' })
+
+    // 1st wakeup: task 1 finished while task 2 is still active -> emits active_work for task 2.
+    const { result: receipt1 } = finishWork(one)
+    const facts1 = readCoordinatorFacts(host.sessionId, receipt1.id)
+    expect(facts1[0]).toMatchObject({ kind: 'result', workId: one.workRef, deliveryId: one.deliveryId })
+    expect(facts1).toContainEqual({
+      kind: 'active_work',
+      workId: two.workRef,
+      revision: two.revision,
+      deliveryId: two.deliveryId,
+      status: 'accepted'
+    })
+
+    // Coordinator consumes receipt 1 silently without calling send_to_user.
+    const silentReply = messages.saveMessage({
+      sessionId: host.sessionId,
+      parentId: receipt1.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [] } }
+    })
+    messages.linkReply(host.sessionId, [receipt1.id], silentReply.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, host.sessionId, receipt1.id, silentReply.id))
+    messages.finalizeSessionDelivery({
+      requestSessionId: host.sessionId,
+      requestMessageId: receipt1.id,
+      assistantMessageId: silentReply.id,
+      outcome: 'success'
+    })
+
+    // 2nd wakeup: task 2 finishes after task 1 was already consumed -> emits sibling_result for undelivered task 1.
+    const { result: receipt2 } = finishWork(two)
+    const facts2 = readCoordinatorFacts(host.sessionId, receipt2.id)
+    expect(facts2[0]).toMatchObject({ kind: 'result', workId: two.workRef, deliveryId: two.deliveryId })
+    expect(facts2).toContainEqual({
+      kind: 'sibling_result',
+      workId: one.workRef,
+      revision: one.revision,
+      deliveryId: one.deliveryId,
+      status: 'completed'
+    })
+
+    // Once combined and delivered via send_to_user (covered_delivery_ids), receipt 2 settles both works.
+    const receipt2Turn = host.receive(receipt2.id)
+    const combined = declareUserText(receipt2Turn, {
+      message: 'Combined report',
+      covered_delivery_ids: [one.deliveryId, two.deliveryId]
+    })
+    const combinedReply = messages.saveMessage({
+      sessionId: host.sessionId,
+      parentId: receipt2.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolCallId: 'pub-combined',
+              toolName: 'mcp__workspace__send_to_user',
+              state: 'output-available',
+              input: { message: 'Combined report' },
+              output: combined,
+              preliminary: false
+            }
+          ]
+        }
+      }
+    })
+    messages.linkReply(host.sessionId, [receipt2.id], combinedReply.id)
+
+    // Consumed & already-delivered sibling 1 is no longer re-emitted as sibling_result.
+    expect(readCoordinatorFacts(host.sessionId, receipt2.id).filter((f) => f.kind === 'sibling_result')).toEqual([])
+  })
+
+  it('does not lose post-compaction <active_work> when an mcp-events wake or receipt lands first', async () => {
+    const firstTurn = host.next('cmp-req-1', 'Start unrelated background work')
+    const backgroundWork = await dispatchWork(firstTurn, { message: 'Long background job' })
+    const siblingTurn = host.next('cmp-req-2', 'Run quick check')
+    const quickWork = await dispatchWork(siblingTurn, { message: 'Quick check' })
+
+    const baseTime = Date.now() + 100
+    // Compaction completes on an assistant message.
+    insertAgentSessionMessages(dbh.db, [
+      {
+        id: 'cmp-anchor-msg',
+        sessionId: host.sessionId,
+        parentId: 'cmp-req-2-reply',
+        role: 'assistant',
+        status: 'success',
+        contextId: 'native-context',
+        data: {
+          parts: [
+            { type: 'data-compaction-anchor', id: 'cmp-anchor-2', data: { status: 'done', phase: 'agent-session' } },
+            { type: 'text', text: 'Compacted summary' }
+          ]
+        },
+        createdAt: baseTime
+      },
+      // Intermediate mcp-events wakeup (ineligible for coordinator user facts) arrives before next user message.
+      {
+        id: 'cmp-event-wake',
+        sessionId: host.sessionId,
+        parentId: 'cmp-anchor-msg',
+        role: 'user',
+        status: 'success',
+        inputContextId: 'native-context',
+        data: { wakeupKind: 'mcp-events', parts: [{ type: 'text', text: 'Event wake' }] },
+        createdAt: baseTime + 10
+      },
+      {
+        id: 'cmp-event-reply',
+        sessionId: host.sessionId,
+        parentId: 'cmp-event-wake',
+        role: 'assistant',
+        status: 'success',
+        contextId: 'native-context',
+        data: { parts: [{ type: 'text', text: '' }] },
+        createdAt: baseTime + 15
+      },
+      {
+        id: 'cmp-user-after-event',
+        sessionId: host.sessionId,
+        parentId: 'cmp-event-reply',
+        role: 'user',
+        status: 'success',
+        inputContextId: 'native-context',
+        data: { parts: [{ type: 'text', text: 'Any updates?' }] },
+        createdAt: baseTime + 20
+      }
+    ])
+    expect(readCoordinatorFacts(host.sessionId, 'cmp-event-wake')).toEqual([])
+    expect(readCoordinatorFacts(host.sessionId, 'cmp-user-after-event')).toContainEqual({
+      kind: 'active_work',
+      workId: backgroundWork.workRef,
+      revision: backgroundWork.revision,
+      deliveryId: backgroundWork.deliveryId,
+      status: 'accepted'
+    })
+
+    // Second compaction followed directly by a receipt wakeup rebuilds unrelated active_work on the receipt turn.
+    insertAgentSessionMessages(dbh.db, [
+      {
+        id: 'cmp-anchor-msg-2',
+        sessionId: host.sessionId,
+        parentId: 'cmp-user-after-event',
+        role: 'assistant',
+        status: 'success',
+        contextId: 'native-context',
+        data: {
+          parts: [
+            { type: 'data-compaction-anchor', id: 'cmp-anchor-3', data: { status: 'done', phase: 'agent-session' } },
+            { type: 'text', text: 'Second summary' }
+          ]
+        },
+        createdAt: baseTime + 30
+      }
+    ])
+    const { result: quickReceipt } = finishWork(quickWork)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: 'native-context', createdAt: baseTime + 40 })
+      .where(eq(agentSessionMessageTable.id, quickReceipt.id))
+      .run()
+    expect(readCoordinatorFacts(host.sessionId, quickReceipt.id)).toContainEqual({
+      kind: 'active_work',
+      workId: backgroundWork.workRef,
+      revision: backgroundWork.revision,
+      deliveryId: backgroundWork.deliveryId,
+      status: 'accepted'
+    })
+  })
+
+  it('rebuilds child <active_work> under an open project assignment after compaction without leaking to direct inputs', async () => {
+    const project = pa.enableProject({ workspaceId: 'ws-active-a' })
+    const globalTurn = host.next('proj-req', 'Coordinate two subtasks')
+    publications.recordInputTx(dbh.db, globalTurn.sessionId, globalTurn.sourceRef)
+    const assignment = await coordinateProject(globalTurn, {
+      project: project.workspaceId,
+      title: 'Project rollout',
+      acceptance: 'Finish both subtasks'
+    })
+
+    const projectHost = seedCoordinatorTurn(dbh.db, project.workspaceId)
+    const startTurn = projectHost.receive(assignment.deliveryId)
+    const childOne = await dispatchWork(startTurn, { title: 'Child 1', message: 'Run child 1' })
+    const childTwo = await dispatchWork(startTurn, { title: 'Child 2', message: 'Run child 2' })
+
+    const baseTime = Date.now() + 200
+    insertAgentSessionMessages(dbh.db, [
+      {
+        id: 'proj-cmp-assistant',
+        sessionId: projectHost.sessionId,
+        parentId: assignment.deliveryId,
+        role: 'assistant',
+        status: 'success',
+        contextId: 'native-context',
+        data: {
+          parts: [
+            { type: 'data-compaction-anchor', id: 'proj-cmp-1', data: { status: 'done', phase: 'agent-session' } },
+            { type: 'text', text: 'Project summary' }
+          ]
+        },
+        createdAt: baseTime
+      },
+      {
+        id: 'proj-direct-after-cmp',
+        sessionId: projectHost.sessionId,
+        parentId: 'proj-cmp-assistant',
+        role: 'user',
+        status: 'success',
+        inputContextId: 'native-context',
+        data: { parts: [{ type: 'text', text: 'Direct question' }] },
+        createdAt: baseTime + 10
+      }
+    ])
+    publications.recordInputTx(dbh.db, projectHost.sessionId, 'proj-direct-after-cmp')
+
+    // Direct user input lane must NOT leak parent-assigned child workers.
+    expect(
+      readCoordinatorFacts(projectHost.sessionId, 'proj-direct-after-cmp').filter((f) => f.kind === 'active_work')
+    ).toEqual([])
+
+    // Child 1 completion receipt in the assignment lane rebuilds <assignment> and sibling child 2 <active_work>.
+    const { result: childReceipt } = finishWork(childOne)
+    dbh.db
+      .update(agentSessionMessageTable)
+      .set({ inputContextId: 'native-context', createdAt: baseTime + 20 })
+      .where(eq(agentSessionMessageTable.id, childReceipt.id))
+      .run()
+
+    const childFacts = readCoordinatorFacts(projectHost.sessionId, childReceipt.id)
+    expect(childFacts).toContainEqual({
+      kind: 'assignment',
+      inputId: childReceipt.id,
+      assignmentId: assignment.deliveryId,
+      workId: assignment.workRef,
+      revision: assignment.revision
+    })
+    expect(childFacts).toContainEqual({
+      kind: 'active_work',
+      workId: childTwo.workRef,
+      revision: childTwo.revision,
+      deliveryId: childTwo.deliveryId,
+      status: 'accepted'
     })
   })
 

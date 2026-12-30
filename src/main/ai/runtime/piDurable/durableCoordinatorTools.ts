@@ -48,11 +48,11 @@ export const coordinatorToolServer = (name: string) =>
 export const coordinatorToolRuntimeName = (name: string) => buildPiMcpToolName(coordinatorToolServer(name), name)
 
 const DELEGATION_ACCEPTED_GUIDANCE =
-  'Work accepted and running in the background. The runtime will automatically resume you in a new turn when results arrive. Do not wait, run shell sleep, poll list_work for progress, or redo delegated work. Finish any independent immediate actions, then end this turn (ending this turn yields execution without finalizing or abandoning pending work).'
+  'Work accepted and running in the background. The runtime will automatically resume you in a new turn when results arrive. Do not wait, run shell sleep, poll list_work for progress, or redo delegated work; finish independent immediate actions and end this turn.'
 const DELEGATION_PARTIAL_GUIDANCE =
-  'Accepted items are already running in the background and will resume you automatically when finished. Handle only the items with accepted: false, then end this turn without sleeping or polling.'
+  'Accepted items are running in the background and will resume you automatically when finished. Handle only items with accepted: false, then end this turn without sleeping or polling.'
 
-/** Append turn-yield guidance to model-facing delegation receipts without altering structured tool outputs. */
+/** Embed turn-yield guidance inside the structured JSON receipt so wire and persisted outputs remain valid JSON. */
 export function formatCoordinatorDelegationOutput(rawOutput: string, isError: boolean): string {
   let parsed: unknown
   try {
@@ -60,15 +60,16 @@ export function formatCoordinatorDelegationOutput(rawOutput: string, isError: bo
   } catch {
     return rawOutput
   }
-  if (!isError) return `${rawOutput}\n\n${DELEGATION_ACCEPTED_GUIDANCE}`
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return rawOutput
+  if (!isError) {
+    return JSON.stringify({ ...(parsed as Record<string, unknown>), guidance: DELEGATION_ACCEPTED_GUIDANCE })
+  }
   if (
-    parsed &&
-    typeof parsed === 'object' &&
     'items' in parsed &&
     Array.isArray(parsed.items) &&
     parsed.items.some((item) => item && typeof item === 'object' && 'accepted' in item && item.accepted === true)
   ) {
-    return `${rawOutput}\n\n${DELEGATION_PARTIAL_GUIDANCE}`
+    return JSON.stringify({ ...(parsed as Record<string, unknown>), guidance: DELEGATION_PARTIAL_GUIDANCE })
   }
   return rawOutput
 }
