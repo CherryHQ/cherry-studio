@@ -152,7 +152,7 @@ Providers that need no key can be used even after you add keys. Some free tiers 
     *   **API Key:** Paste your OakLM API key.
     *   **Endpoint settings → OpenAI:** `https://api.oaklm.com/v1`
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
-3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-flash-4.1-cyber`, `deepseek-v4.1-flash-1214`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
 ## Tips and Tricks
 

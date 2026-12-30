@@ -156,7 +156,7 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **API 密钥：** 填入您的 OakLM API Key。
    * **端点设置 → OpenAI：** `https://api.oaklm.com/v1`
    * **端点设置 → Anthropic：** `https://api.oaklm.com/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
-3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-flash-4.1-cyber`、`deepseek-v4.1-flash-1214`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
 
 ## 提示与技巧
 
