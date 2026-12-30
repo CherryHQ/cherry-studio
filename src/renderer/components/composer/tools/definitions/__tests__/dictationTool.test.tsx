@@ -11,7 +11,11 @@ import { getComposerToolbarManifestsForScope } from '@renderer/components/compos
 import { type ComposerToolScope, TopicType } from '@renderer/components/composer/tools/types'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUS from '@renderer/i18n/locales/en-us.json'
+
+vi.unmock('@cherrystudio/ui')
 
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(async () => {}),
@@ -106,6 +110,19 @@ function renderRuntime(scope: ComposerToolScope = TopicType.Chat) {
   return { launchers, registerLaunchers }
 }
 
+function renderMinimalDictationButton() {
+  return render(
+    <MinimalModeContext value={{ enabled: true, homeTabId: 'agent' }}>
+      <TabIdContext value="agent">
+        <QuickPanelProvider>
+          <ComposerDictationButton />
+          <button type="button">Next control</button>
+        </QuickPanelProvider>
+      </TabIdContext>
+    </MinimalModeContext>
+  )
+}
+
 function latestLauncher(rendered: ReturnType<typeof renderRuntime>) {
   return rendered.launchers.at(-1)?.[0]
 }
@@ -186,6 +203,46 @@ describe('dictationTool', () => {
 
     launcher.submenu?.find((item) => item.id === 'dictation:cancel')?.action?.({} as never)
     expect(mocks.cancel).toHaveBeenCalledOnce()
+  })
+
+  it('closes the previous tooltip at recording start and shows only the stop label after a fresh hover', async () => {
+    const user = userEvent.setup()
+    renderMinimalDictationButton()
+    await user.hover(screen.getByRole('button', { name: 'Start dictation' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Start dictation$/)
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+    const stop = screen.getByRole('button', { name: 'Stop recording' })
+    await user.unhover(stop)
+    await user.hover(stop)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Stop recording$/)
+  })
+
+  it('does not reopen the tooltip on keyboard activation, but allows a new keyboard focus to show it', async () => {
+    const user = userEvent.setup()
+    mocks.startScoped.mockImplementationOnce(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
+      mocks.listener?.()
+      return { result: Promise.resolve() }
+    })
+    renderMinimalDictationButton()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Start dictation' })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Start dictation$/)
+
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Stop recording' })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Next control' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Stop recording$/)
   })
 
   it('returns to the inactive microphone after no speech instead of leaving an empty recording capsule', async () => {
@@ -311,7 +368,8 @@ describe('dictationTool', () => {
       const launcher = latestLauncher(rendered)!
       expect(launcher.description).toBe(enUS['settings.voice.status.model_required'])
       expect(launcher.disabled).toBe(false)
-      expect(screen.getByRole('status')).toHaveTextContent(enUS['settings.voice.status.model_required'])
+      await userEvent.setup().hover(screen.getByRole('button', { name: 'Start dictation' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(enUS['settings.voice.status.model_required'])
       const recovery = launcher.submenu?.find((item) => item.id === 'dictation:open-settings')
       expect(recovery?.label).toBe(enUS['settings.dependencies.localModels.title'])
       recovery?.action?.({} as never)

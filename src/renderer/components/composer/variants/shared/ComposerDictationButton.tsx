@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BarVisualizer, Button, Tooltip } from '@cherrystudio/ui'
@@ -149,20 +149,45 @@ export function ComposerDictationButton({
   const quickPanel = useQuickPanel()
   const { launcher, snapshot, capturing, discardLauncher } = useComposerDictation()
   const { label } = launcher
+  const { phase } = snapshot
   const primaryAction = minimalHome && !launcher.active
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+  const tooltipIntent = useRef(false)
+
+  // A new action needs a fresh hover or focus, not an open request left by the previous action.
+  useLayoutEffect(() => {
+    if (!minimalHome) return
+    tooltipIntent.current = false
+    setTooltipOpen(false)
+  }, [minimalHome, phase])
+
+  const armTooltip = () => {
+    tooltipIntent.current = true
+  }
+  const dismissTooltip = () => {
+    tooltipIntent.current = false
+    setTooltipOpen(false)
+  }
 
   if (launcher.hidden || (!capturing && idleAction != null)) return idleAction ?? null
 
   const action = (
     <Tooltip
+      isOpen={minimalHome ? tooltipOpen : undefined}
+      onOpenChange={minimalHome ? (open) => setTooltipOpen(open && tooltipIntent.current) : undefined}
+      className={minimalHome && capturing ? 'data-[state=closed]:hidden' : undefined}
       content={
-        <>
-          {label}
-          {launcher.description ? <div role="status">{launcher.description}</div> : null}
-          {minimalHome && idleAction != null && snapshot.transcript && (
-            <DictationTranscript transcript={snapshot.transcript} className="block max-w-64" />
-          )}
-        </>
+        minimalHome && phase === 'recording' ? (
+          label
+        ) : (
+          <>
+            {label}
+            {launcher.description ? <div role="status">{launcher.description}</div> : null}
+            {minimalHome && idleAction != null && snapshot.transcript && (
+              <DictationTranscript transcript={snapshot.transcript} className="block max-w-64" />
+            )}
+          </>
+        )
       }>
       <Button
         type="button"
@@ -176,7 +201,14 @@ export function ComposerDictationButton({
         aria-label={typeof label === 'string' ? label : undefined}
         data-active={launcher.active || undefined}
         disabled={launcher.disabled}
-        onClick={() => launcher.action?.({ quickPanel, source: 'root-panel', inputAdapter })}>
+        onPointerEnter={minimalHome ? armTooltip : undefined}
+        onPointerLeave={minimalHome ? dismissTooltip : undefined}
+        onFocus={minimalHome ? armTooltip : undefined}
+        onBlur={minimalHome ? dismissTooltip : undefined}
+        onClick={() => {
+          if (minimalHome) dismissTooltip()
+          launcher.action?.({ quickPanel, source: 'root-panel', inputAdapter })
+        }}>
         {launcher.icon}
       </Button>
     </Tooltip>
