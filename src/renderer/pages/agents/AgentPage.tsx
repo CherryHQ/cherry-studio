@@ -450,6 +450,49 @@ const AgentPage = () => {
     [closeConversationTabs, invalidateCache, reuseOrCreateSession]
   )
 
+  const hadNoAgentsRef = useRef(false)
+  const openSessionForAvailableAgent = useEffectEvent(async (agentId: string) => {
+    const requestId = ++ownerFallbackRequestIdRef.current
+    try {
+      // Pending defaults mean the user already asked for a new session.
+      const latestSession = pendingSessionDefaults ? null : await loadLatestSession(agentId)
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      const session = latestSession ?? (await resolveEmptySession(agentId, pendingSessionDefaults?.workspace))
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      activateSession(session, agentId)
+    } catch (err) {
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      hadNoAgentsRef.current = false
+      logger.error('Failed to open a session for the newly available agent', err as Error, { agentId })
+      toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
+    }
+  })
+  // Nothing re-enters the route when a kept-alive tab is shown again, so the page leaves the selection
+  // that having no Agents forced. A selection opened while Agents exist stays.
+  const firstAgentId = agents[0]?.id
+  useEffect(() => {
+    if (isAgentsLoading) return
+    if (!firstAgentId) {
+      hadNoAgentsRef.current = true
+      return
+    }
+    if (activeSessionId || !missingAgentSelection) {
+      hadNoAgentsRef.current = false
+      return
+    }
+    if (!hadNoAgentsRef.current || routeAgentExists || agentCreateOpen || historyRecordsActive) return
+    if (isCreatingEmptySessionRef.current) return
+    void openSessionForAvailableAgent(firstAgentId)
+  }, [
+    activeSessionId,
+    agentCreateOpen,
+    firstAgentId,
+    historyRecordsActive,
+    isAgentsLoading,
+    missingAgentSelection,
+    routeAgentExists
+  ])
+
   const activateEnvironmentSession = useCallback(
     (session: AgentSessionEntity) => {
       void invalidateCache(['/agent-sessions', `/agent-sessions/${session.id}`]).catch((err) => {
