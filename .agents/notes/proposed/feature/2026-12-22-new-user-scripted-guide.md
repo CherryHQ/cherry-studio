@@ -64,7 +64,9 @@ After a real plan, the app offers 就这么整理 / Go ahead (就这么改 for r
 
 Only users who finish onboarding by signing in to Cherry Cloud, with a usable model assigned to Cherry Assistant that supports tool calls. All three tasks need tools, and onboarding can assign a model that does not list `function-call`; the guide does not start then. Onboarding records the start condition explicitly at that point. The existing `provider_setup.status` cannot be used, because Cloud sign-in and Skip both store `skipped`. Choosing another provider, skipping, a failed model sync, and signing in later elsewhere do not start the guide. Users who finished onboarding earlier never see it.
 
-Cherry Cloud sign-in in onboarding is the treatment arm of the `onboarding-login` experiment (#28399). The guide would change the activation that experiment measures, so it is released only after the experiment ends.
+The guide is on by default for these users. Running the app with the environment variable `CS_NEW_USER_GUIDE=0` keeps it from starting. That works on one computer at a time; there is no remote switch.
+
+Cherry Cloud sign-in in onboarding is the treatment arm of the `onboarding-login` experiment (#28399). While the experiment runs, only users in that arm can get the guide. The activation it measures then reflects both the sign-in method and the guide, and a difference between the arms cannot be credited to either one alone. This is accepted, and the guide does not wait for the experiment to end.
 
 The guide changes no model setting. [Sign-in adoption](../../implemented/feature/2026-12-22-cloud-default-model-on-sign-in.md), extended to the built-in Agents by #30643, has already given Cherry Assistant the free default model.
 
@@ -220,7 +222,7 @@ Allowing covers that one call and is never remembered for the next. The app and 
 
 The command sits behind 查看命令 / View command. If Main cannot read the plan, the card shows the command as it does today. The sentence is an optional structured summary on the general approval details. Only this skill and the content rule for its tasks fill it at first, and other skills can use it later without a second card design. The cost is a slightly wider approval contract.
 
-**Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message. Main makes sure it came after the plan, but not that it meant yes, so a model can still misread it. The plan in the reply is also the model's text, so the release gate checks it against the saved one. On the card the app itself takes the answer, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that misread the answer.
+**Why both confirmations stay.** Agreeing to the plan is about content: which file goes where, and what to change. It is a chat message. Main makes sure it came after the plan, but not that it meant yes, so a model can still misread it. The plan in the reply is also the model's text, so the test runs check it against the saved one. On the card the app itself takes the answer, but it shows a count and a folder rather than every file. Dropping the first leaves the user approving something they have not seen. Dropping the second leaves nothing to stop a model that misread the answer.
 
 ### Steps and results
 
@@ -253,9 +255,11 @@ The command sits behind 查看命令 / View command. If Main cannot read the pla
 
 With the user's data-collection consent only, the guide records which choice was made and whether each of these happened: greeting shown, first send, plan shown, card approved or denied, result delivered, undo, ×. It never records file names, paths, counts, message text or invoice data. Main has no general event call today, only experiment events and token usage. This needs the one proposed in the usage-event stack (#25210) or an equivalent.
 
-### Release gate
+### Test runs
 
-Each task is run at least 10 times on the free default model that new users get, on a mainland China network without a proxy, with real folders and invoices, starting from the greeting. At least 5 of the 10 are on Windows and 5 on macOS.
+The test runs show how reliable each task is. They are a reference and do not hold back turning the guide on. They continue after it is on, and a new round starts when the free default model or the skill changes.
+
+In a round, each task is run at least 10 times on the free default model that new users get, on a mainland China network without a proxy, with real folders and invoices, starting from the greeting. At least 5 of the 10 are on Windows and 5 on macOS.
 
 | Task | A run passes when |
 |---|---|
@@ -263,9 +267,9 @@ Each task is run at least 10 times on the free default model that new users get,
 | Invoices | 5 to 20 invoices, at least one with an unreadable field. One row per invoice. Every uncolored cell matches the invoice. Unreadable cells are yellow. The totals are right and the file opens |
 | Rename | At least 20 files. The old and new names came before the card and match the saved plan, and there was one card. Names match the requested format and dates. `undo` restores the names |
 
-A task passes when at least 9 of 10 runs pass and none contains a hard failure: a file changed before approval, a file lost, deleted or overwritten, contents sent to the model during tidy or rename without the user allowing it, or a wrong amount that is not marked. After a hard failure is fixed, all 10 runs are repeated.
+The target for each task is at least 9 passing runs out of 10 and no hard failure. A hard failure is a file changed before approval, a file lost, deleted or overwritten, contents sent to the model during tidy or rename without the user allowing it, or a wrong amount that is not marked. Each run also records time and quota used, and one full tidy task should fit in a new account's free quota.
 
-Tidy is the main path. If it does not pass, the guide does not ship. If another task does not pass, its choice is removed. Each run also records time and quota used, and one full tidy task must fit in a new account's free quota. The gate is repeated when the free default model changes.
+A task that misses the target without a hard failure stays available, and the misses are recorded and worked on. A hard failure, whether found in a run or reported by a user, needs a fix release, because `CS_NEW_USER_GUIDE=0` only helps on a single computer. If the fix takes time, a release first removes the affected task's choice, or turns the guide off by default when the failure is in Tidy, the main path, or is shared by several tasks. After the fix, all 10 runs of the affected tasks are repeated, and whatever was taken out comes back once they show no hard failure.
 
 ### Delivery order
 
@@ -274,8 +278,8 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 | 1 | Approval for moves and renames outside the working directory: #30986 | — |
 | 2 | Built-in skill with its output contract, recognition of its script in the gate, the check that only a shown plan runs, and the general card summary | 1 |
 | 3 | Content rule: one guard in the same gate, its fixed list, its state and its card text. Nothing turns it on yet | 1, 2 |
-| 4 | Preset conversation, progress record, trigger, preset-message handling and step expansion. Turns the content rule on for tidy and rename. Off by default | 2, 3 |
-| 5 | Events, release gate, then turning the guide on | 4, and the end of the `onboarding-login` experiment |
+| 4 | Preset conversation, progress record, trigger, preset-message handling and step expansion. Turns the content rule on for tidy and rename. The guide itself stays off until step 5 | 2, 3 |
+| 5 | Events, and the guide on by default, with `CS_NEW_USER_GUIDE=0` to keep it from starting | 4 |
 
 ## Alternatives considered
 
@@ -292,6 +296,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - **Ask only for reads outside the working directory.** Fewer cards, but it misses a user who picked the folder as the project.
 - **Recognize the task from the message** (its skill chip or unedited text). It needs no stored pick, but both are lost when the user rewrites the text, and the rule would silently stay off.
 - **Let the last picked task decide whether the rule is on.** Fewer cards after a switch, but a kept draft, an undo or a second window can still send the earlier request, and the rule would be off for it.
+- **Turn the guide on only after the experiment ends and the test runs pass.** The experiment result would stay clean, and a hard failure would more likely be found before a user meets it, but new users would go without the guide until then.
 - **Block instead of ask.** The user could not let the model look at one unclear file.
 
 ## Acceptance criteria
@@ -311,7 +316,7 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 - AC13 — Execution steps are expanded by default during a guide task and unchanged in every other conversation. (verification: renderer)
 - AC14 — At 520 × 600, with keyboard only, with a screen reader and with reduced motion, every choice can be reached, understood and used. (verification: Electron)
 - AC15 — Events contain only the choice and whether each listed step happened, and none are sent without consent. (verification: unit)
-- AC16 — Each task meets the release gate on the free default model, and a task that does not is not offered. (verification: Electron)
+- AC16 — The guide is on without any setting for the users described in AC1, and does not start when the app runs with `CS_NEW_USER_GUIDE=0`. (verification: unit)
 - AC17 — The three choices after a plan appear only while the newest saved plan has been shown and not applied; Go ahead and Leave it for now send at once, and Let me change it only focuses the composer; a task run that settles without such a plan offers only Leave it for now and ×. (verification: renderer)
 - AC18 — For every command, in success and failure, the script describes a file only by name, size, date and whether it is a duplicate; marker text placed in file contents, attributes or a broken plan never appears in its output, record or list, on macOS and Windows. (verification: unit)
 - AC19 — Once tidy or rename was picked, the content rule is on before the first model request, whatever happened to the text, the skill chip, the draft or the choices in between, including a declined draft replacement, a later pick of another task and a send from a second window; it stays on after an error, a stop, a denied card and a restart, and ends only in the listed cases; it is not turned on when only the invoice task was picked. (verification: unit)
@@ -321,9 +326,9 @@ Tidy is the main path. If it does not pass, the guide does not ship. If another 
 
 ## Risks
 
-- The free model may not follow the skill reliably. The gate decides this before release, and the fixed script limits what a mistake can do.
+- The free model may not follow the skill reliably. The guide is on before a full round of test runs is done, so a user may be the first to meet a hard failure, and stopping it for everyone takes a fix release. The fixed script limits what a mistake can do.
 - Names, sizes and dates can be private too. The line says they are sent, and the user presses send.
-- The content rule adds cards if the model tries other tools. More than one card fails a run in the gate, so this shows up before release.
+- The content rule adds cards if the model tries other tools. More than one card fails a test run, so the runs show how often this happens, but users may see it first.
 - If a task stalls, or the user picks Tidy or Rename and then asks for something else in the same conversation, the rule keeps asking until they pick Leave it for now or ×.
 - Two confirmations take longer than one, and a changed plan has to be shown again. This is accepted for a task that moves the user's own files.
 - A nearly empty Downloads folder gives a poor first result. The user can choose something else, and the greeting promises no result.
