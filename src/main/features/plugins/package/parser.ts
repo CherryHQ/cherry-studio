@@ -3,6 +3,7 @@ import * as path from 'node:path'
 
 import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@main/utils/markdownParser'
 import { applyPlatformOverrides, buildResolvedEnv, validateCommand } from '@main/utils/mcpPackageManifest'
+import { pluginManifestPreviewSchema } from '@shared/ipc/schemas/plugin'
 
 import {
   deriveDeterministicPluginId,
@@ -281,13 +282,7 @@ async function loadContainedLogoDataUrl(
   return undefined
 }
 
-async function buildDisplayMetadata(
-  packageRoot: string,
-  pluginId: string,
-  primary: JsonObject,
-  enrichmentManifests: readonly JsonObject[],
-  diagnostics: PluginPackageDiagnostic[]
-): Promise<PluginDisplayMetadata> {
+function manifestMetadata(pluginId: string, primary: JsonObject, enrichmentManifests: readonly JsonObject[] = []) {
   const cherryExt =
     isRecord(primary.extensions) && isRecord(primary.extensions['com.cherryai.studio'])
       ? primary.extensions['com.cherryai.studio']
@@ -360,7 +355,6 @@ async function buildDisplayMetadata(
       if (val && !logoCandidates.includes(val)) logoCandidates.push(val)
     }
   }
-  const logoDataUrl = await loadContainedLogoDataUrl(packageRoot, logoCandidates, diagnostics)
 
   const rawBrandColor = pickString('brandColor')
   const brandColor = rawBrandColor && HEX_COLOR_RE.test(rawBrandColor) ? rawBrandColor : undefined
@@ -387,7 +381,7 @@ async function buildDisplayMetadata(
   const longDescription = pickString('longDescription', 'description')
   const developerName = pickString('developerName') ?? author?.name
 
-  return {
+  const display: PluginDisplayMetadata = {
     displayName,
     ...(shortDescription ? { shortDescription } : {}),
     ...(longDescription ? { longDescription } : {}),
@@ -405,13 +399,39 @@ async function buildDisplayMetadata(
       : {}),
     ...(starterPrompts ? { starterPrompts } : {}),
     ...(brandColor ? { brandColor } : {}),
-    ...(logoDataUrl ? { logoDataUrl } : {}),
     ...(author ? { author } : {}),
     ...(pickUrl('homepage') ? { homepage: pickUrl('homepage') } : {}),
     ...(rawRepository ? { repository: rawRepository } : {}),
     ...(pickString('license') ? { license: pickString('license') } : {}),
     ...(keywords ? { keywords } : {})
   }
+  return { display, logoCandidates, cherryExt }
+}
+
+/** Read display fields without resolving local paths, admitting a package or running its entry. */
+export function previewPluginManifest(value: unknown) {
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim()) return
+  const { display, cherryExt } = manifestMetadata(value.name, value)
+  const preview = pluginManifestPreviewSchema.safeParse({
+    name: value.name,
+    version: value.version,
+    display,
+    engines: cherryExt?.engines,
+    hostAccess: cherryExt?.hostAccess
+  })
+  return preview.data
+}
+
+async function buildDisplayMetadata(
+  packageRoot: string,
+  pluginId: string,
+  primary: JsonObject,
+  enrichmentManifests: readonly JsonObject[],
+  diagnostics: PluginPackageDiagnostic[]
+): Promise<PluginDisplayMetadata> {
+  const { display, logoCandidates } = manifestMetadata(pluginId, primary, enrichmentManifests)
+  const logoDataUrl = await loadContainedLogoDataUrl(packageRoot, logoCandidates, diagnostics)
+  return logoDataUrl ? { ...display, logoDataUrl } : display
 }
 
 async function discoverSkills(

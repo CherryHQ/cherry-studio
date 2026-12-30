@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "发布分支",
   "header.quick.pull": "拉取",
   "header.quick.push": "推送",
-  "header.quick.view_pr": "查看 PR",
   "header.status.conflicts": "请先解决合并冲突再提交或拉取",
   "header.status.dirty_count": "{{count}} 个变更",
   "header.status.synced": "已同步",

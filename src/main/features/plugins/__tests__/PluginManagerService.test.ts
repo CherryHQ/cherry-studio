@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { McpServer as SdkServer, Server } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
@@ -34,12 +34,8 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
-import { createAgent } from '@main/ai/agents/createAgent'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
-import { resolveLocalLaunch } from '@main/ai/agentSession/localContext'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
-import { acquireLocalAgentCapabilityLeases } from '@main/ai/mcp/localAgentCapabilityBridge'
-import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { registerRemoteMcpSkills } from '@main/ai/mcp/servers/skills'
@@ -47,7 +43,6 @@ import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
 import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
-import { LocalConnection } from '@main/ai/runtime/LocalConnection'
 import { createDurableMcp } from '@main/ai/runtime/piDurable/durableMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { createClaudeGate } from '@main/ai/toolApproval/claudeGate'
@@ -209,8 +204,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (name === 'AgentSessionRuntimeService')
         return {
           getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
-          getMcpInteractionHost: () => undefined,
-          getTurnTrustedNotifyChannels: () => undefined
+          getMcpInteractionHost: () => undefined
         }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
@@ -300,6 +294,140 @@ describe('PluginManagerService (SQLite integration)', () => {
       await manager._doStop()
       await manager._doDestroy()
     }
+  })
+
+  it('reads only the selected release documents on discovery and keeps installed listings readable', async () => {
+    const { client, id, assets, releases, publish, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[1]
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/1.1.0'
+    const path = release.sourceSha + '/plugins/independent/'
+    const readme = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'README.zh.md'
+    const icon = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'src/assets/icon.svg'
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="3" /></svg>')
+    assets.set(icon, svg)
+    const blob = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: release.version,
+          dist: { integrity: release.integrity },
+          cherrySource: release.sourceSha,
+          repository: { directory: 'plugins/independent' }
+        })
+      )
+    )
+    assets.set(readme, Buffer.from('# 示例插件\r\n\r\n浏览评审。\r\n\r\n## 如何使用'))
+    const sourceManifest = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'plugin.json'
+    const metadata = { name: id, version: release.version, displayName: 'Demo', author: { name: 'CherryHQ' } }
+    assets.set(sourceManifest, Buffer.from(JSON.stringify(metadata)))
+    const listing = {
+      manifest: {
+        name: id,
+        version: release.version,
+        display: { displayName: 'Demo', developerName: 'CherryHQ' }
+      },
+      pluginId: id,
+      version: release.version,
+      tarballLength: release.tarballLength,
+      logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64'),
+      introduction: {
+        title: '示例插件',
+        summary: '浏览评审。',
+        readme: blob + 'README.zh.md',
+        changelog: blob + 'CHANGELOG.zh.md'
+      }
+    }
+    expect(await browse()).toEqual([listing])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      approvalsUrl,
+      registry,
+      readme,
+      icon,
+      sourceManifest
+    ])
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const preview = await manager.previewOfficialInstall(id, release.version, 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    fetch.mockClear()
+    expect(await browse()).toEqual([{ ...listing, managed: true }])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      approvalsUrl,
+      registry,
+      readme,
+      icon,
+      sourceManifest
+    ])
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
+  it('keeps the signed offer when metadata disagrees or a README is unavailable and never follows registry URLs', async () => {
+    const { client, id, releases, assets, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + release.version
+    const metadata = {
+      name: '@cherrystudio/official-github',
+      version: release.version,
+      dist: { integrity: release.integrity },
+      cherrySource: release.sourceSha,
+      repository: { directory: 'plugins/sample', url: 'https://example.org' }
+    }
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'en' }, { senderId: 'first' })
+    const offer = { pluginId: id, version: release.version, tarballLength: release.tarballLength }
+    for (const mismatch of [
+      { name: '@other/plugin' },
+      { version: '9.0.0' },
+      { dist: { integrity: releases[0].integrity } },
+      { cherrySource: 'a'.repeat(40) },
+      { repository: { directory: 'plugins/../root' } }
+    ]) {
+      assets.set(registry, Buffer.from(JSON.stringify({ ...metadata, ...mismatch })))
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl, registry])
+    }
+    assets.set(registry, Buffer.from(JSON.stringify(metadata)))
+    const readme =
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + release.sourceSha + '/plugins/sample/README.md'
+    const icon = readme.replace('README.md', 'src/assets/icon.svg')
+    const sourceManifest = readme.replace('README.md', 'plugin.json')
+    for (const identity of [
+      { name: 'someone.else', version: release.version },
+      { name: id, version: '0.1.0' }
+    ]) {
+      assets.set(sourceManifest, Buffer.from(JSON.stringify(identity)))
+      expect(await browse()).toEqual([offer])
+    }
+    assets.set(sourceManifest, Buffer.from('{'))
+    for (const raw of [undefined, Buffer.from('# Title only'), Buffer.alloc(32769, 65)]) {
+      if (raw) assets.set(readme, raw)
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        catalogUrl,
+        approvalsUrl,
+        registry,
+        readme,
+        icon,
+        sourceManifest
+      ])
+    }
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
+    assets.set(icon, svg)
+    expect(await browse()).toEqual([{ ...offer, logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64') }])
+    assets.set(readme, Buffer.from('# Sample\n\nA short introduction.'))
+    assets.set(icon, Buffer.alloc(32 * 1024 + 1))
+    const [entry] = await browse()
+    expect(entry.introduction?.title).toBe('Sample')
+    expect(entry.logoDataUrl).toBeUndefined()
   })
 
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
@@ -1914,102 +2042,6 @@ describe('PluginManagerService (SQLite integration)', () => {
     } finally {
       release.resolve()
       await discovery.catch(() => undefined)
-      await manager.setEnabled(id, false)
-    }
-  })
-
-  it('serves selected plugin tools over local Agent HTTP leases only for the owning session and mount', async () => {
-    const { id, server, a, catalog, fetch } = await hostedBridge()
-    fetch.mockRestore()
-    const base = await createAgent({
-      type: 'local',
-      name: 'Codex',
-      model: null,
-      localRuntime: { presetId: 'codex', enabled: true }
-    })
-    const agent = await createAgent({
-      type: 'local',
-      name: 'Local reviewer',
-      model: null,
-      localRuntime: { providerId: base.localRuntime!.providerId, presetId: 'codex', enabled: true },
-      configuration: { local_profile: true },
-      mcps: [server.id]
-    })
-    dbh.db
-      .insert(agentSessionTable)
-      .values({
-        id: 'local',
-        name: 'Review',
-        agentId: agent.id,
-        workspaceId: 'two',
-        orderKey: 'local'
-      })
-      .run()
-    const name = 'get_pull_request'
-    mcpServerService.update(server.id, { toolSettings: { [name]: { enabled: true, autoApprove: false } } })
-    await catalog.refreshTools(server.id)
-    const bridge = new LocalAgentMcpBridgeService()
-    await bridge._doInit()
-    const present = vi.fn()
-    MockApplicationUtils.setService('LocalAgentMcpBridgeService', bridge)
-    MockApplicationUtils.setService('McpCatalogService', catalog)
-    MockApplicationUtils.setService('AgentSessionRuntimeService', {
-      ...application.get('AgentSessionRuntimeService'),
-      presentLocalToolApproval: present
-    })
-    const acquire = (sessionId: string) =>
-      acquireLocalAgentCapabilityLeases({
-        sessionId,
-        agentId: agent.id,
-        headless: false,
-        signal: new AbortController().signal,
-        includeSkillBridge: false
-      })
-    const client = new Client({ name: 'local-reviewer', version: '1' })
-    try {
-      class Connection extends LocalConnection {
-        async send(): Promise<void> {}
-        protected async stop(): Promise<void> {}
-      }
-      const { config, target } = resolveLocalLaunch('local', agent.id)!
-      const connect = () => new Connection('local', agent.id, config, target)
-      const active = connect()
-      const { leases } = await acquire('local')
-      const lease = leases.find((item) => item.name.endsWith('review'))!
-      expect(lease).toBeDefined()
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL(lease.url), { requestInit: { headers: { ...lease.headers } } })
-      )
-      const list = async () => (await client.listTools({}, { cacheMode: 'refresh' })).tools.map((tool) => tool.name)
-      expect(await list()).toEqual([name])
-      const reading = client.callTool({ name, arguments: { number: 42 } })
-      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(1))
-      const [sessionId, request] = present.mock.lastCall!
-      expect(sessionId).toBe('local')
-      toolApprovalRegistry.dispatch(request.approvalId, { approved: true })
-      expect(await reading).toMatchObject({
-        structuredContent: { pluginId: id, uri: pathToFileURL(path.join(tempRoot, 'two')).href, number: 42 }
-      })
-      agentService.updateAgent(a, { mcps: [server.id] })
-      expect((await acquire('one')).leases.map((item) => item.name)).not.toContain(lease.name)
-      const pending = client.callTool({ name, arguments: { number: 43 } })
-      await vi.waitFor(() => expect(present).toHaveBeenCalledTimes(2))
-      expect(await active.reconcile()).toBe('current')
-      agentService.updateAgent(agent.id, { mcps: [] })
-      agentService.updateAgent(agent.id, { mcps: [server.id] })
-      toolApprovalRegistry.dispatch(present.mock.lastCall![1].approvalId, { approved: true })
-      await expect(pending).rejects.toThrow()
-      expect(await list()).toEqual([])
-      expect(await active.reconcile()).toBe('rebuild')
-      const restored = connect()
-      expect(await restored.reconcile()).toBe('current')
-      await manager.setEnabled(id, false)
-      await manager.setEnabled(id, true)
-      expect(await restored.reconcile()).toBe('rebuild')
-    } finally {
-      await client.close()
-      await bridge._doStop()
-      MockApplicationUtils.resetServices()
       await manager.setEnabled(id, false)
     }
   })

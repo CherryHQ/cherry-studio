@@ -65,7 +65,6 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
-import { isBaseLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
@@ -274,11 +273,10 @@ export function LocalAgentDirectory({
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
   })
-  const allAgents = [
+  const localAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ]
-  const localAgents = allAgents.filter((a) => isBaseLocalAgent(a))
+  ].filter((a) => a.type === 'local')
   const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
     !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
       ? 2
@@ -307,13 +305,7 @@ export function LocalAgentDirectory({
   )
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
-  const selectedAgent = allAgents.find((a) => a.id === selected)
-  const baseOwner =
-    selectedAgent && !isBaseLocalAgent(selectedAgent)
-      ? resolveBaseLocalRuntimeAgent(localAgents, selectedAgent.localRuntime)
-      : undefined
-  const effectiveSelected = baseOwner?.localRuntime?.presetId ?? baseOwner?.id ?? selected
-  const entry = entries.find((e) => e.id === effectiveSelected || e.agent?.id === effectiveSelected)
+  const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
   const sharedInstallEntry =
     entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
       ? sharedInstallingAgents?.[entry.preset.id]
@@ -1302,7 +1294,7 @@ export function LocalAgentDetails({
                           <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(0, splitIndex)}
                           </span>
-                          <span className="shrink-0 max-w-full overflow-hidden text-ellipsis whitespace-pre">
+                          <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
                             {executablePath.slice(splitIndex)}
                           </span>
                         </span>

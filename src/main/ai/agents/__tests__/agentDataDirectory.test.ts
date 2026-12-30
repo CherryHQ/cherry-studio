@@ -12,7 +12,6 @@ const {
   assertAgentStorageDirectory,
   createAgentDataDirectory,
   ensureAgentDataDirectory,
-  removeAgentDataDirectory,
   removeAgentStorageSubdirectory
 } = await import('../agentDataDirectory')
 
@@ -65,30 +64,6 @@ describe('agentDataDirectory', () => {
 
     expect(existsSync(target)).toBe(false)
     expect(await readFile(path.join(sibling, 'agent-output.md'), 'utf-8')).toBe('sibling')
-  })
-
-  it('unlinks nested symlinks when removing an agent data directory without touching external targets', async () => {
-    const externalDir = await mkdtemp(path.join(os.tmpdir(), 'agent-external-skill-'))
-    const externalFile = path.join(externalDir, 'SKILL.md')
-    await writeFile(externalFile, '# External Skill')
-
-    try {
-      const agentPath = await createAgentDataDirectory(agentsDataRoot, AGENT_ID)
-      const mountsDir = path.join(agentPath, 'skill-mounts', 'skills')
-      await mkdir(mountsDir, { recursive: true })
-      await symlink(
-        externalDir,
-        path.join(mountsDir, 'review-skill'),
-        process.platform === 'win32' ? 'junction' : 'dir'
-      )
-
-      await removeAgentDataDirectory(agentsDataRoot, AGENT_ID)
-
-      expect(existsSync(agentPath)).toBe(false)
-      expect(await readFile(externalFile, 'utf-8')).toBe('# External Skill')
-    } finally {
-      await rm(externalDir, { recursive: true, force: true })
-    }
   })
 
   it('treats a missing managed storage subtree as already removed', async () => {

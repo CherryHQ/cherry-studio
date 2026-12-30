@@ -129,7 +129,6 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -1755,7 +1754,7 @@ const Sessions = ({
           {canManageAgentGroup && agentGroupId && (
             <AgentGroupMoreMenu
               agentId={agentGroupId}
-              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
+              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
               deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
@@ -1996,7 +1995,7 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
-          isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
+          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
           deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
@@ -2260,7 +2259,7 @@ const Sessions = ({
         />
       </SessionHoverPreviewGroup>
       {(historyLoading || isLoadingMore || hasMore) && visibleGroupedSessions.length > 0 && (
-        <div className="text-foreground-tertiary shrink-0 px-3 py-2 text-center text-[11px]">{t('common.loading')}</div>
+        <div className="shrink-0 px-3 py-2 text-center text-[11px] text-foreground-tertiary">{t('common.loading')}</div>
       )}
       <EditNameDialog
         open={!!renamingSession}

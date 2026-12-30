@@ -96,9 +96,7 @@ export const AgentConfigurationSchema = z
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
     subagent_context: AgentSubagentContextSchema.optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
-    prompt_overrides: AgentPromptOverridesSchema.optional(),
-    /** Marks a user-created Agent profile backed by a shared local runtime provider. */
-    local_profile: z.boolean().optional()
+    prompt_overrides: AgentPromptOverridesSchema.optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must

@@ -1,9 +1,8 @@
-import { type UseFormReturn, useWatch } from 'react-hook-form'
+import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { SkillCatalogPicker } from '@renderer/components/resourceCatalog/dialogs/skill'
 import { useInstalledSkills, useReconcileSkillsOnOpen } from '@renderer/hooks/useSkills'
-import { filterWizardSkillsForAgent } from '@renderer/utils/resourceCatalog'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 
@@ -25,35 +24,19 @@ type CapabilityStepProps = {
  */
 export function CapabilityStep({ form, portalContainer }: CapabilityStepProps) {
   const { t } = useTranslation()
-  const [skillIds, agentType, disabledTools, localPresetId, localBrowserControl] = useWatch({
-    control: form.control,
-    name: ['skillIds', 'agentType', 'disabledTools', 'localPresetId', 'localBrowserControl']
-  })
+  const skillIds = form.watch('skillIds')
   useReconcileSkillsOnOpen(true)
   const { skills, loading } = useInstalledSkills()
-  const visibleSkills = filterWizardSkillsForAgent(
-    skills,
-    agentType,
-    disabledTools ?? [],
-    agentType === 'local' ? { presetId: localPresetId, browserControl: localBrowserControl } : null
-  )
 
   return (
-    <div className="flex flex-col gap-3">
-      {agentType === 'local' ? (
-        <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
-          {t('library.config.dialogs.create.local.skills_inherit_hint')}
-        </div>
-      ) : null}
-      <SkillCatalogPicker
-        mode="create"
-        skills={visibleSkills}
-        loading={loading}
-        selectedIds={skillIds}
-        onSelectedIdsChange={(ids) => form.setValue('skillIds', ids, { shouldDirty: true })}
-        emptyLabel={t('library.config.dialogs.create.capability.no_skills')}
-        portalContainer={portalContainer}
-      />
-    </div>
+    <SkillCatalogPicker
+      mode="create"
+      skills={skills}
+      loading={loading}
+      selectedIds={skillIds}
+      onSelectedIdsChange={(ids) => form.setValue('skillIds', ids, { shouldDirty: true })}
+      emptyLabel={t('library.config.dialogs.create.capability.no_skills')}
+      portalContainer={portalContainer}
+    />
   )
 }

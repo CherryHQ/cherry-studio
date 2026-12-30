@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
 import { lt, valid } from 'semver'
@@ -28,36 +27,19 @@ import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
-import { isSameOrInside } from '@main/utils/file'
 import { executeCommand } from '@main/utils/processRunner'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
-import { isCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
-import {
-  computeLocalAgentProfileSignature,
-  localBindingMatches,
-  localContext,
-  type LocalLaunchTarget
-} from '../../agentSession/localContext'
+import { localBindingMatches, localContext, type LocalLaunchTarget } from '../../agentSession/localContext'
 import {
   acquireLocalAgentBrowserLease,
   isHostBrowserControlAllowed,
   LOCAL_AGENT_AUTOMATION_SERVER_NAME
 } from '../../mcp/localAgentBrowserBridge'
-import {
-  acquireLocalAgentCapabilityLeases,
-  type LocalAgentCapabilityLeases
-} from '../../mcp/localAgentCapabilityBridge'
 import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
-import {
-  expandCustomLocalSkillPrompt,
-  isLocalAgentSystemWorkspace,
-  localAgentSkillMountRoot,
-  mountedSkillsDirectory
-} from '../localAgentSkillMount'
 import type {
   AgentRuntimeCommand,
   AgentRuntimeEvent,
@@ -135,7 +117,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return this.permissionModeSource ? selectedPermissionMode(this.localSessionInfo.mode) : undefined
   }
   private browserLease?: LocalAgentBrowserLease
-  private capabilityLeases?: LocalAgentCapabilityLeases
   private modelBinding?: { dispose(): Promise<void> }
   private readonly sessionAllowedTools = new Set<string>()
   private unattendedDenial = false
@@ -144,7 +125,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   private provisionalNativeConfirmed = false
   private promptSuggestionsEnabled = false
   private taskRunResult = false
-  private readonly profileSignature: string
 
   get localRuntime(): LocalAgentRuntime {
     return this.config
@@ -159,7 +139,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     private readonly config: LocalAgentRuntime
   ) {
     super(input, 'claude')
-    this.profileSignature = input.profileSignature ?? computeLocalAgentProfileSignature(input.agentId)
   }
 
   protected override prepareContext(
@@ -256,31 +235,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       signal,
       permissionMode: () => this.effectivePermissionMode
     })
-    if (signal.aborted) {
-      await this.disposeSettings()
-      signal.throwIfAborted()
-    }
-    this.capabilityLeases = await acquireLocalAgentCapabilityLeases({
-      sessionId,
-      agentId,
-      headless,
-      signal,
-      selectedKnowledgeBaseIds: this.input.knowledgeBaseIds,
-      permissionMode: () => this.effectivePermissionMode,
-      attachedSkills: this.input.attachedSkills,
-      includeSkillBridge: Boolean(this.input.useSkillBridge)
-    })
-    if (signal.aborted) {
-      await this.disposeSettings()
-      signal.throwIfAborted()
-    }
-    const systemPromptText =
-      typeof this.input.systemPrompt === 'string' ? this.input.systemPrompt : this.input.systemPrompt?.text
-    const localSkillPlugin =
-      this.input.localSkillMount?.mode === 'claude-plugin' ? this.input.localSkillMount.pluginPath : undefined
+    signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const settingsEnv = launch.modelBinding?.settingsEnv
-    if (settingsEnv || this.browserLease || this.capabilityLeases.leases.length > 0) {
+    if (settingsEnv || this.browserLease) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'
       const version = await executeCommand(launch.installation.path, ['--version'], {
@@ -293,33 +251,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       )
       signal.throwIfAborted()
       if (!version || lt(version, minimum)) {
-        // Automatic built-ins must not raise the CLI minimum for existing native sessions.
-        if (
-          settingsEnv ||
-          this.browserLease ||
-          this.input.knowledgeBaseIds?.length ||
-          this.capabilityLeases.leases.some(({ name }) => !isCherryMcpServer(name))
-        ) {
-          throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
-        }
-        await this.capabilityLeases.dispose()
-        this.capabilityLeases = undefined
-        signal.throwIfAborted()
-      }
-    }
-    const injectedMcpServers: Record<string, { type: 'http'; url: string; headers: Record<string, string> }> = {}
-    if (this.browserLease) {
-      injectedMcpServers[LOCAL_AGENT_AUTOMATION_SERVER_NAME] = {
-        type: 'http',
-        url: this.browserLease.url,
-        headers: { ...this.browserLease.headers }
-      }
-    }
-    for (const lease of this.capabilityLeases?.leases ?? []) {
-      injectedMcpServers[lease.name] = {
-        type: 'http',
-        url: lease.url,
-        headers: { ...lease.headers }
+        throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
       }
     }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
@@ -337,7 +269,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       ...localClaudeOptions(launch, this.abortController, createSpawnClaudeCodeProcess(this.processDiagnostics)),
       model,
       promptSuggestions,
-      settingSources: headless ? [] : isLocalAgentSystemWorkspace(cwd) ? ['user'] : ['user', 'project', 'local'],
+      settingSources: headless ? [] : ['user', 'project', 'local'],
       ...(headless
         ? { permissionMode: 'dontAsk', tools: ['Read', 'Glob', 'Grep'], strictMcpConfig: true }
         : { allowDangerouslySkipPermissions: true }),
@@ -349,19 +281,21 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
       }),
       ...(settingsEnv && { settings: { env: settingsEnv }, settingsDelivery: 'initialize' }),
-      // A resumed Claude thread otherwise reuses the first prompt even after a profile edit.
-      ...(systemPromptText?.trim() && {
-        systemPrompt:
-          typeof this.input.systemPrompt === 'object' && this.input.systemPrompt.mode === 'override'
-            ? { type: 'custom' as const, prompt: systemPromptText, snapshot: false }
-            : { type: 'preset' as const, preset: 'claude_code' as const, append: systemPromptText, snapshot: false }
-      }),
-      ...(localSkillPlugin && { plugins: [{ type: 'local' as const, path: localSkillPlugin }] }),
-      ...(Object.keys(injectedMcpServers).length > 0 && {
+      ...(this.browserLease && {
         mcpServersDelivery: 'initialize',
-        mcpServers: injectedMcpServers
+        mcpServers: {
+          [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
+            type: 'http',
+            url: this.browserLease.url,
+            headers: { ...this.browserLease.headers }
+          }
+        }
       }),
       canUseTool: async (name, input, options) => {
+        if (this.input.headless) {
+          this.unattendedDenial = true
+          return { behavior: 'deny', message: 'Scheduled tasks cannot request approval or user input' }
+        }
         if (
           this.browserLease &&
           (name === `mcp__${LOCAL_AGENT_AUTOMATION_SERVER_NAME}__js` ||
@@ -371,14 +305,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
             ? { behavior: 'allow' as const, updatedInput: input }
             : { behavior: 'deny' as const, message: 'Built-in browser control is disabled' }
         }
-        if (this.capabilityLeases?.leases.some((lease) => name.startsWith(`mcp__${lease.name}__`))) {
-          // Cherry's leased HTTP MCP endpoint enforces interactive approval, plan mode, and headless read-only gates.
-          return { behavior: 'allow' as const, updatedInput: input }
-        }
-        if (this.input.headless) {
-          this.unattendedDenial = true
-          return { behavior: 'deny', message: 'Scheduled tasks cannot request approval or user input' }
-        }
         if (name === 'AskUserQuestion') {
           const answer = await this.approve(options.toolUseID, name, input, options.signal)
           return answer.approved
@@ -386,16 +312,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
             : { behavior: 'deny' as const, message: answer.reason ?? 'Denied by user' }
         }
 
-        // Resumed turns may request approval to read a plugin path from an earlier skill selection.
-        if (name === 'Read' && typeof input.file_path === 'string') {
-          const file = path.resolve(cwd, input.file_path)
-          if (
-            isSameOrInside(file, localAgentSkillMountRoot(agentId)) &&
-            (!localSkillPlugin || !isSameOrInside(file, localSkillPlugin))
-          ) {
-            return { behavior: 'deny', message: 'This skill is no longer mounted for the current task.' }
-          }
-        }
         const effectiveMode = this.effectivePermissionMode
         if (effectiveMode === 'bypassPermissions' || this.sessionAllowedTools.has(name)) {
           return { behavior: 'allow' as const, updatedInput: input }
@@ -460,38 +376,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return this.promptSuggestionsEnabled ? super.predictPrompt(signal) : Promise.resolve('')
   }
 
-  override get threadInput() {
-    const base = super.threadInput
-    if (!base?.steer || !this.input.attachedSkills?.length) return base
-    const baseSteer = base.steer
-    return {
-      ...base,
-      steer: {
-        ...baseSteer,
-        submit: async (draft: Parameters<typeof baseSteer.submit>[0]) => {
-          const message = await expandCustomLocalSkillPrompt(
-            draft.message,
-            this.input.attachedSkills,
-            Boolean(this.input.useSkillBridge),
-            mountedSkillsDirectory(this.input.localSkillMount)
-          )
-          return baseSteer.submit({ ...draft, message })
-        }
-      }
-    }
-  }
-
   override send(input: AgentRuntimeCommand) {
     this.unattendedDenial = false
     if (this.target.kind === 'new' && !this.claimLocalContext(input.message.id))
       throw new Error('Local agent binding changed before input was admitted')
-    if (!this.input.attachedSkills?.length) return super.send(input)
-    return expandCustomLocalSkillPrompt(
-      input.message,
-      this.input.attachedSkills,
-      Boolean(this.input.useSkillBridge),
-      mountedSkillsDirectory(this.input.localSkillMount)
-    ).then((message) => super.send({ ...input, message }))
+    return super.send(input)
   }
 
   override runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
@@ -689,7 +578,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
-    if (computeLocalAgentProfileSignature(this.input.agentId) !== this.profileSignature) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,
@@ -706,7 +594,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
 
   protected async disposeSettings() {
     this.abortController.abort()
-    await Promise.all([this.browserLease?.dispose(), this.capabilityLeases?.dispose(), this.releaseModelBinding()])
+    await Promise.all([this.browserLease?.dispose(), this.releaseModelBinding()])
   }
 
   private releaseModelBinding() {

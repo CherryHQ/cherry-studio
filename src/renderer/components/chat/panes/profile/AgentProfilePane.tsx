@@ -6,7 +6,6 @@ import { AgentAvatarPicker } from '@renderer/components/resourceCatalog/dialogs/
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { Model } from '@shared/data/types/model'
 
 import { AgentProfileActivity, type AgentProfileWorkspace } from './AgentProfileActivity'
@@ -43,7 +42,7 @@ export function AgentProfilePane({
     <ProfilePaneFrame>
       <ProfilePaneHeader
         avatar={
-          isBaseLocalAgent(agent) ? (
+          agent.type === 'local' ? (
             <LocalAgentIcon presetId={agent.localRuntime?.presetId} size={84} variant="card" />
           ) : (
             <AgentAvatarPicker

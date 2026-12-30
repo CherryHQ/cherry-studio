@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
+import { fileErrorCodes } from '@shared/ipc/errors/file'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import type { PhysicalFileMetadata } from '@shared/types/file'
 
@@ -324,6 +325,92 @@ describe('ClickableFilePath', () => {
     await user.click(screen.getByRole('menuitem', { name: label }))
     expect(window.api.ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', { kind: 'path', path })
     expect(mockOpenArtifactFile).not.toHaveBeenCalled()
+  })
+
+  it('reveals a workspace-relative path without notifying an error when the target exists', async () => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\control-doc.md'
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/control-doc.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: screen.getByRole('link', { name: 'references/control-doc.md' })
+    })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('file.show_in_folder', {
+        kind: 'path',
+        path: resolvedPath
+      })
+    })
+    expect(mockNotifyError).not.toHaveBeenCalled()
+  })
+
+  it('shows a file-not-found error when revealing a missing resolved relative path', async () => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\lcsc-workflows.md'
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'file.show_in_folder') {
+        return {
+          ok: false,
+          error: {
+            code: fileErrorCodes.OPEN_TARGET_UNAVAILABLE,
+            message: 'unavailable',
+            data: { path: resolvedPath, reason: 'missing' }
+          }
+        }
+      }
+      return { ok: true, data: route === 'file.get_metadata' ? metadata : { content: bytes } }
+    })
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/lcsc-workflows.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: screen.getByRole('link', { name: 'references/lcsc-workflows.md' })
+    })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(`File not found: ${resolvedPath}`)
+    })
+  })
+
+  it.each([
+    { code: fileErrorCodes.OPEN_TARGET_UNAVAILABLE, message: 'unavailable', data: { reason: 'inaccessible' } },
+    { code: 'INTERNAL', message: 'unexpected error' }
+  ])('shows the generic open error when revealing fails with $code', async (errorPayload) => {
+    mockPlatform.value = 'win32'
+    const resolvedPath = 'C:\\qa\\ws31188\\references\\locked.md'
+    vi.mocked(window.api.ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'file.show_in_folder') {
+        return { ok: false, error: errorPayload }
+      }
+      return { ok: true, data: route === 'file.get_metadata' ? metadata : { content: bytes } }
+    })
+    const user = userEvent.setup()
+    renderWithProvider(<ClickableFilePath path="references/locked.md" />, {
+      openArtifactFile: mockOpenArtifactFile,
+      resolvePath: () => resolvedPath,
+      notifyError: mockNotifyError
+    })
+
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('link', { name: 'references/locked.md' }) })
+    await user.click(screen.getByRole('menuitem', { name: 'Show in File Explorer' }))
+
+    await waitFor(() => {
+      expect(mockNotifyError).toHaveBeenCalledWith(`Failed to open file: ${resolvedPath}`)
+    })
   })
 
   it('copies the resolved absolute path', async () => {

@@ -85,7 +85,7 @@ Declare build dependencies in `package.json` and entry points and permissions in
 
 Git and GitHub install separately from the [signed catalog](publishing.md) with the official installer and host SDK `^1.0.0`. Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks with the same checks when Git activates. Reconfigure Git after installation.
 
-The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) offers compatible packages under **Plugins → Install Plugin → Official** and **Check for updates**. Review permissions before confirming. Installations start disabled. See [update recovery](publishing.md#verify-an-update).
+**Discover → Plugins** lists [compatible releases](../../../../src/main/features/plugins/PluginManagerService.ts). Select a plugin for its author, license, permission summary, **README** and **Release history**. Unknown permissions stay visible. Expand **Technical details** for version requirements and permission IDs. Verify the downloaded plugin’s ID and permissions before installation. New installations start disabled. In settings, select **Check for updates**. See [update recovery](publishing.md#verify-an-update).
 
 The [build](../../../../plugins/github/vite.config.ts) bundles private dependencies. Cherry supplies the SDK and GenUI JSX runtime. GitHub's sole [Server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and summaries.
 
@@ -113,7 +113,7 @@ One connection serves Tools, Events, Skills, Tasks, Resources and Prompts. Main 
 
 ### Interactive plugin slots
 
-For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/vite.config.ts) bundles TSX, React, its matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Cherry draws business buttons from the document and requires matching IDs, labels and `actionRef` values.
+For local filtering, return the document with `viewProps.summary` or `viewProps.header`. The [GitHub build](../../../../plugins/github/vite.config.ts) bundles TSX, React, matching `react-reconciler` and the [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot). Local `onClick` affects one mount. Business buttons must match the server ID, label and `actionRef`. Omit children to reuse the [server layout](../../../../packages/plugin-sdk/README.md#author-a-genui-document). Regrouping must preserve every fact and its order.
 
 `pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 

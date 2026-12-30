@@ -34,6 +34,7 @@ import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcp
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import type {
+  OfficialPluginBrowse,
   OfficialUpdateBase,
   PluginCatalogItem,
   PluginInstallPreview,
@@ -683,9 +684,13 @@ export class PluginManagerService extends BaseService {
     )
   }
 
-  async listOfficialPlugins() {
+  async listOfficialPlugins(browse?: OfficialPluginBrowse, signal?: AbortSignal) {
     const releases = await this.refreshOfficialCatalog()
-    return officialOffers(releases, new Set(availableBuiltins().map((mod) => mod.id)))
+    return officialOffers(
+      releases,
+      new Set(availableBuiltins().map((mod) => mod.id)),
+      browse && { ...browse, client: this.officialClient(), signal }
+    )
   }
 
   async pendingOfficialVersion(id: string) {

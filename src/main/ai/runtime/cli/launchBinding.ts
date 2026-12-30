@@ -27,8 +27,6 @@ import { formatGatewayModelId, GROK_SESSION_SUMMARY_PATH } from '@shared/utils/a
 import { isGatewayRoutableModel } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
 
-import type { OverlayLink } from './launchOverlay'
-
 const GATEWAY_PATHS = ['/v1/chat/completions', '/v1/responses', '/v1/messages']
 const GROK_SUMMARY_PATH = `/v1${GROK_SESSION_SUMMARY_PATH}/chat/completions`
 export const CODEX_PROVIDER = 'cherry-studio'
@@ -61,8 +59,6 @@ export interface LaunchModelBinding {
   files: Partial<Record<CliConfigTarget, string>>
   /** Claude Code flag settings; they outrank the user's settings files. */
   settingsEnv?: Record<string, string>
-  /** True when `overlayHomeLinks` were merged into this binding's single overlay home. */
-  mergedOverlayLinks?: boolean
   dispose(): Promise<void>
 }
 
@@ -171,8 +167,7 @@ async function renderDrafts(
 async function bindOverlayHome(
   variable: string,
   drafts: CliConfigFileDraft[],
-  env: Record<string, string>,
-  links: readonly OverlayLink[] = []
+  env: Record<string, string>
 ): Promise<{ env: Record<string, string>; dispose(): Promise<void> }> {
   const targets = drafts.map((draft) => draft.target)
   const probe = path.join(application.getPath('feature.agents.launch_overlays'), 'probe', 'home')
@@ -193,7 +188,7 @@ async function bindOverlayHome(
     realHome = home
     return { relativePath, content: draft.content }
   })
-  const overlay = await application.get('LocalAgentOverlayService').create(realHome, files, links)
+  const overlay = await application.get('LocalAgentOverlayService').create(realHome, files)
   return { env: { [variable]: overlay.home }, dispose: overlay.dispose }
 }
 
@@ -208,7 +203,6 @@ async function applyBinding(
     env: Record<string, string>
     terminal: boolean
     launchHook?: LaunchHook
-    overlayHomeLinks?: { envVar: string; links: readonly OverlayLink[] }
   }
 ): Promise<Omit<LaunchModelBinding, 'model' | 'contextWindow'>> {
   const { config, sourceModelId, credential, address, model, env } = input
@@ -266,15 +260,8 @@ async function applyBinding(
     input.launchHook(files, hookEnv)
     return { env: hookEnv, args: [], files, dispose: noop }
   }
-  const mergeLinks = input.overlayHomeLinks?.envVar === binding.variable ? input.overlayHomeLinks.links : undefined
-  const overlay = await bindOverlayHome(binding.variable, drafts, env, mergeLinks)
-  return {
-    env: overlay.env,
-    args: [],
-    files,
-    ...(mergeLinks?.length ? { mergedOverlayLinks: true } : {}),
-    dispose: overlay.dispose
-  }
+  const overlay = await bindOverlayHome(binding.variable, drafts, env)
+  return { env: overlay.env, args: [], files, dispose: overlay.dispose }
 }
 
 /**
@@ -285,12 +272,7 @@ async function applyBinding(
 export async function bindLaunchModel(
   config: LocalAgentConfiguration,
   env: Record<string, string>,
-  options: {
-    sessionId?: string
-    terminal: boolean
-    launchHook?: LaunchHook
-    overlayHomeLinks?: { envVar: string; links: readonly OverlayLink[] }
-  }
+  options: { sessionId?: string; terminal: boolean; launchHook?: LaunchHook }
 ): Promise<LaunchModelBinding | undefined> {
   const { sourceModelId } = config
   if (!config.sourceModelViaGateway || !sourceModelId) return undefined
@@ -311,8 +293,7 @@ export async function bindLaunchModel(
       model,
       env,
       terminal: options.terminal,
-      launchHook: options.launchHook,
-      overlayHomeLinks: options.overlayHomeLinks
+      launchHook: options.launchHook
     })
     return {
       ...applied,

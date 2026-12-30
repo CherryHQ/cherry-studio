@@ -14,12 +14,10 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
-import { filterWizardSkillsForAgent } from '@renderer/utils/resourceCatalog'
-import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import { getLocalAgentPreset } from '@shared/ai/localAgent'
+import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
-import { useAgentBuiltinToolsSummary } from '../components/BuiltinToolsField'
+import { getAgentBuiltinTools } from '../components/builtinTools'
 import type { ResourceCreateWizardFormValues, ResourceCreateWizardKind, ResourceCreateWizardValues } from './types'
 
 export type CreatedResource = {
@@ -63,7 +61,7 @@ function ResultAvatar({
           }
         />
       </div>
-      <div className="mt-1 max-w-full truncate font-semibold text-foreground text-lg leading-tight">{name}</div>
+      <div className="mt-1 max-w-full truncate text-lg leading-tight font-semibold text-foreground">{name}</div>
       {description ? <div className="max-w-full text-[13px] text-muted-foreground">{description}</div> : null}
     </div>
   )
@@ -136,13 +134,13 @@ function WorkingStep({
   children?: ReactNode
 }) {
   return (
-    <div className="fade-in-0 slide-in-from-top-1 flex animate-in flex-col gap-1.5 py-0.5 duration-300 motion-reduce:animate-none">
+    <div className="flex animate-in flex-col gap-1.5 py-0.5 duration-300 fade-in-0 slide-in-from-top-1 motion-reduce:animate-none">
       <div className="flex min-h-7 items-center gap-2.5 text-[13px]">
         <span className="flex size-4 shrink-0 items-center justify-center">
           {state === 'done' ? (
             <Check
               aria-hidden="true"
-              className="zoom-in-50 fade-in-0 size-3.5 animate-in text-success duration-200 motion-reduce:animate-none"
+              className="size-3.5 animate-in text-success duration-200 fade-in-0 zoom-in-50 motion-reduce:animate-none"
               strokeWidth={2.5}
             />
           ) : (
@@ -153,7 +151,7 @@ function WorkingStep({
           )}
         </span>
         <span className={state === 'done' ? 'text-muted-foreground' : 'text-foreground'}>{label}</span>
-        {aside ? <span className="ml-auto text-foreground-tertiary text-xs tabular-nums">{aside}</span> : null}
+        {aside ? <span className="ml-auto text-xs text-foreground-tertiary tabular-nums">{aside}</span> : null}
       </div>
       {children}
     </div>
@@ -167,7 +165,7 @@ function WorkingPicks({ picks }: { picks: string[] }) {
       {picks.map((pick) => (
         <span
           key={pick}
-          className="zoom-in-90 fade-in-0 animate-in rounded-md border border-border-subtle bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground leading-4 duration-200 motion-reduce:animate-none">
+          className="animate-in rounded-md border border-border-subtle bg-background px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground duration-200 fade-in-0 zoom-in-90 motion-reduce:animate-none">
           {pick}
         </span>
       ))}
@@ -238,7 +236,7 @@ export function ResourceCreateWorkingView({
           }>
           {!promptDone && !!prompt ? (
             // The newest lines of the prompt as it is written; older ones scroll away above.
-            <div className="mb-1 ml-[26px] flex h-15 flex-col justify-end overflow-hidden rounded-md bg-muted/50 px-2.5 py-1.5 text-muted-foreground text-xs leading-5">
+            <div className="mb-1 ml-[26px] flex h-15 flex-col justify-end overflow-hidden rounded-md bg-muted/50 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">
               <StreamText source={prompt} live settings={letters}>
                 {(shown) => {
                   const promptLines = shown.split('\n').filter((line) => line.trim())
@@ -294,24 +292,10 @@ export function ResourceCreateResultView({
   const { t } = useTranslation()
   const { values, generated } = created
   const isAgent = kind === 'agent'
-  const isLocalAgent = isAgent && values.agentType === 'local'
-  const localCaps = isLocalAgent ? resolveEffectiveLocalRuntimeCapabilities(values.localRuntime) : undefined
-  const supportsSessionMcp = !isLocalAgent || (localCaps?.supportsSessionMcp ?? true)
-  const localRuntimeLabel =
-    getLocalAgentPreset(values.localRuntime?.presetId)?.name ?? values.localRuntime?.presetId ?? t('local_agents.badge')
   const { model } = useModelById(values.modelId)
-  const { skills: rawSkills } = useInstalledSkills(isAgent ? created.id : undefined, { enabled: isAgent })
-  const skills = isAgent
-    ? filterWizardSkillsForAgent(rawSkills, values.agentType, values.disabledTools ?? [], values.localRuntime)
-    : rawSkills
+  const { skills } = useInstalledSkills(undefined, { enabled: isAgent })
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
-  const toolsSummary = useAgentBuiltinToolsSummary(
-    values.agentType,
-    values.knowledgeBaseIds.length > 0,
-    values.disabledTools ?? [],
-    isLocalAgent ? values.localRuntime : undefined
-  )
 
   const namesOf = (items: readonly { id: string; name: string }[], ids: readonly string[], empty: string) => {
     const selected = new Set(ids)
@@ -327,10 +311,15 @@ export function ResourceCreateResultView({
       ? t('library.config.dialogs.create.result.prompt_generated')
       : t('library.config.dialogs.create.result.prompt_filled')
   const permissionCard = permissionModeCards.find((card) => card.mode === values.permissionMode)
-  const skillIds =
-    isAgent && skills.some((skill) => 'isEnabled' in skill && typeof skill.isEnabled === 'boolean')
-      ? skills.filter((skill) => skill.isEnabled).map((skill) => skill.id)
-      : [...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id), ...values.skillIds]
+  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0).filter(
+    (tool) => tool.kind !== 'group'
+  )
+  const disabledTools = new Set(values.disabledTools)
+  // Builtin skills are always enabled for a new Agent, whatever was picked.
+  const skillIds = [
+    ...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id),
+    ...values.skillIds
+  ]
 
   return (
     <>
@@ -343,47 +332,39 @@ export function ResourceCreateResultView({
         />
         <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">
           <SummaryRow label={t('library.config.prompt.label')}>{promptState}</SummaryRow>
-          {isLocalAgent ? (
-            <SummaryRow label={t('library.config.dialogs.create.runtime.label')}>{localRuntimeLabel}</SummaryRow>
-          ) : (
-            <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
-          )}
-          {!isLocalAgent && isAgent && permissionCard ? (
+          <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
+          {isAgent && permissionCard ? (
             <SummaryRow label={t('library.config.agent.section.permission.title')}>
               {t(permissionCard.titleKey, permissionCard.titleFallback)}
             </SummaryRow>
           ) : null}
-          {supportsSessionMcp ? (
-            <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
-              {isAgent
-                ? t('library.config.dialogs.create.result.tools_enabled', {
-                    enabled: toolsSummary.enabled,
-                    total: toolsSummary.total
-                  })
-                : values.enableWebSearch
-                  ? t('library.config.dialogs.create.result.web_search')
-                  : t('library.config.dialogs.create.result.empty.not_enabled')}
-            </SummaryRow>
-          ) : null}
-          {isAgent && supportsSessionMcp ? (
+          <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
+            {isAgent
+              ? t('library.config.dialogs.create.result.tools_enabled', {
+                  enabled: builtinTools.filter(
+                    (tool) => !disabledTools.has(tool.id) && !isAgentMcpToolDisabled(tool.id, disabledTools)
+                  ).length,
+                  total: builtinTools.length
+                })
+              : values.enableWebSearch
+                ? t('library.config.dialogs.create.result.web_search')
+                : t('library.config.dialogs.create.result.empty.not_enabled')}
+          </SummaryRow>
+          {isAgent ? (
             <SummaryRow label={t('library.config.agent.section.tools.tab.skills')}>
               {namesOf(skills, skillIds, notAdded)}
             </SummaryRow>
           ) : null}
-          {supportsSessionMcp ? (
-            <SummaryRow label={t('library.config.agent.section.tools.tab.mcp')}>
-              {namesOf(
-                mcpServers,
-                values.mcpServerIds ?? [],
-                isAgent ? t('library.config.dialogs.create.result.empty.not_bound') : notAdded
-              )}
-            </SummaryRow>
-          ) : null}
-          {supportsSessionMcp ? (
-            <SummaryRow label={t('library.config.dialogs.create.step.knowledge')}>
-              {namesOf(bases, values.knowledgeBaseIds, t('library.config.dialogs.create.result.empty.not_linked'))}
-            </SummaryRow>
-          ) : null}
+          <SummaryRow label={t('library.config.agent.section.tools.tab.mcp')}>
+            {namesOf(
+              mcpServers,
+              values.mcpServerIds ?? [],
+              isAgent ? t('library.config.dialogs.create.result.empty.not_bound') : notAdded
+            )}
+          </SummaryRow>
+          <SummaryRow label={t('library.config.dialogs.create.step.knowledge')}>
+            {namesOf(bases, values.knowledgeBaseIds, t('library.config.dialogs.create.result.empty.not_linked'))}
+          </SummaryRow>
           {isAgent ? (
             <SummaryRow label={t('settings.channels.title')}>
               <ChannelsSummary agentId={created.id} />

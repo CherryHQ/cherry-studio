@@ -318,10 +318,16 @@ const resolveWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
   if (!expandedPath) return null
   const isAlreadyAbsolute = AbsoluteFilePathSchema.safeParse(expandedPath).success
 
-  const candidate =
-    !workspacePath || isAlreadyAbsolute
-      ? expandedPath
-      : `${workspacePath.replace(/[\\/]+$/g, '')}/${expandedPath.replace(/^\.?[\\/]+/g, '')}`
+  let candidate: string
+  if (!workspacePath || isAlreadyAbsolute) {
+    candidate = expandedPath
+  } else {
+    const isWindowsWorkspace = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspacePath) && workspacePath.includes('\\')
+    const separator = isWindowsWorkspace ? '\\' : '/'
+    const trimmedWorkspace = workspacePath.replace(/[\\/]+$/g, '')
+    const relativePath = expandedPath.replace(/^\.?[\\/]+/g, '')
+    candidate = `${trimmedWorkspace}${separator}${isWindowsWorkspace ? relativePath.replace(/\//g, '\\') : relativePath}`
+  }
 
   return AbsoluteFilePathSchema.safeParse(candidate).data ?? null
 }
