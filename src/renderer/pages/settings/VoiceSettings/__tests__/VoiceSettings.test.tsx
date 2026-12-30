@@ -1041,6 +1041,30 @@ describe('VoiceSettings', () => {
     expect(voice.install).not.toHaveBeenCalled()
   })
 
+  it('names the device language limit when it stops the background download', async () => {
+    publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' })
+    render(<VoiceSettings />)
+    const row = document.getElementById('setting-voice-recognition-language')!
+    expect(await within(row).findByRole('alert')).toHaveTextContent(
+      'No more speech recognition languages can be added on this device. Choose a language that is already installed.'
+    )
+  })
+
+  it('names the device language limit when a chosen language cannot be added', async () => {
+    const user = userEvent.setup()
+    voice.install.mockImplementation(() => ({ result: Promise.reject(new VoiceDomainError('locale_limit_reached')) }))
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    await user.click(await screen.findByRole('option', { name: /Chinese.*Download/ }))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'No more speech recognition languages can be added on this device. Choose a language that is already installed.'
+      )
+    )
+  })
+
   it('reports a failed background language download and retries it on request', async () => {
     const user = userEvent.setup()
     publishLocalePreparation({ status: 'failed', reason: 'timeout' })

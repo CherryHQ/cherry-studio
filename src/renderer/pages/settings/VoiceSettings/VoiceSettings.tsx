@@ -158,6 +158,7 @@ function errorKey(error: boolean | string): string {
       'no_speech',
       'worker_crashed',
       'timeout',
+      'locale_limit_reached',
       'microphone_permission',
       'microphone_unavailable',
       'microphone_unreadable',
@@ -365,7 +366,11 @@ function VoiceSettings() {
       ? localePreparations?.[voiceLocalePreparationKey(effectiveRecognitionModel, locale)]
       : undefined
   // The background install of the language in use; main owns it and this page only shows it.
-  const localePreparation = localePreparationOf(effectiveRecognitionLanguage)?.status
+  const localePreparationState = localePreparationOf(effectiveRecognitionLanguage)
+  const localePreparation = localePreparationState?.status
+  // A retry cannot lift the device's language limit, so the row names it instead of a failed download.
+  const localeLimitReached =
+    localePreparationState?.status === 'failed' && localePreparationState.reason === 'locale_limit_reached'
   const selectedVoice = voices.find((voice) => voice.id === speechVoice)
   const effectiveSpeechLanguage = languageValue(speechLanguage) ?? defaultLanguage
   useLayoutEffect(() => {
@@ -1055,7 +1060,11 @@ function VoiceSettings() {
               </span>
             ) : localePreparation === 'failed' ? (
               <span role="alert" className="text-destructive text-xs">
-                {t('settings.voice.recognition.language_download_failed')}
+                {t(
+                  localeLimitReached
+                    ? 'settings.voice.status.locale_limit_reached'
+                    : 'settings.voice.recognition.language_download_failed'
+                )}
               </span>
             ) : null}
           </SettingRowTitle>
