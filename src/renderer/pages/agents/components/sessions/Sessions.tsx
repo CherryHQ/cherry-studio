@@ -1,4 +1,4 @@
-import { Monitor, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +10,7 @@ import {
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import {
   estimateResourceListDefaultRowSize,
+  LocalAgentBadge,
   renderAgentEntityIcon,
   ResourceList,
   type ResourceListGroup,
@@ -1891,16 +1892,9 @@ const Sessions = ({
       if (displayMode !== 'agent') return null
       const agentId = getAgentIdFromSessionGroupId(group.id)
       if (!agentId || agentById.get(agentId)?.type !== 'local') return null
-      return (
-        <Monitor
-          size={12}
-          className="shrink-0 text-foreground-tertiary"
-          role="img"
-          aria-label={t('local_agents.badge')}
-        />
-      )
+      return <LocalAgentBadge />
     },
-    [agentById, displayMode, t]
+    [agentById, displayMode]
   )
 
   const getGroupHeaderIcon = useCallback(

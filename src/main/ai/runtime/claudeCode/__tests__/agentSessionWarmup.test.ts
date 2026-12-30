@@ -202,6 +202,31 @@ describe('buildClaudeCodeQueryRequestForAgentSession resume-token precedence', (
     expect(mocks.getLastRuntimeResumeToken).not.toHaveBeenCalled()
   })
 
+  it('builds a channel session in the mode stored on the channel, not the one of its Agent', async () => {
+    mocks.getAgent.mockReturnValue({
+      id: 'agent-1',
+      model: 'provider-1::model-1',
+      configuration: { permission_mode: 'bypassPermissions' }
+    })
+
+    const request = await buildClaudeCodeQueryRequestForAgentSession(
+      'session-1',
+      null,
+      undefined,
+      'default',
+      false,
+      [],
+      'standard',
+      true,
+      'default'
+    )
+
+    expect(mocks.buildSessionSettings.mock.lastCall?.[3]).toMatchObject({
+      configuration: { permission_mode: 'default' }
+    })
+    expect(request?.connectionConfig?.live.toolPolicy.permissionMode).toBe('default')
+  })
+
   it('falls back to the persisted resume token when no explicit token is given', async () => {
     mocks.getLastRuntimeResumeToken.mockReturnValue('persisted-token')
 

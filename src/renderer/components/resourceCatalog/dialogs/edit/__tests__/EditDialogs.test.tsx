@@ -1533,6 +1533,29 @@ describe('edit dialogs', () => {
     expect(screen.queryByText(warning)).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['assistant', true],
+    ['support', false],
+    [undefined, false]
+  ] as const)('says who can have the Agent run commands in its channels (role %s: %s)', async (role, shown) => {
+    const user = userEvent.setup()
+    const baseQuery = useQueryMock.getMockImplementation()!
+    const channels = [{ id: 'c1', agentId: AGENT.id, name: 'Team bot', type: 'telegram', config: {}, isActive: false }]
+    useQueryMock.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/agent-channels'
+        ? { data: channels, isLoading: false, refetch: vi.fn(), mutate: vi.fn() }
+        : baseQuery(path, ...rest)
+    )
+    const agent = role ? { ...AGENT, configuration: { ...AGENT.configuration, builtin_role: role } } : AGENT
+    render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} />)
+
+    await openSubPage(user, 'Channels')
+    await user.click(screen.getByRole('button', { name: 'Edit Team bot' }))
+
+    expect(await screen.findByText('agent.channels.security.permissionMode')).toBeInTheDocument()
+    expect(screen.queryAllByText('agent.channels.security.assistantCommandsAnyone')).toHaveLength(shown ? 1 : 0)
+  })
+
   it('does not turn externally refreshed agent fields into stale PATCH values', async () => {
     const props = { open: true, onOpenChange: vi.fn() }
     const { rerender } = render(<AgentEditDialog {...props} resource={AGENT} />)

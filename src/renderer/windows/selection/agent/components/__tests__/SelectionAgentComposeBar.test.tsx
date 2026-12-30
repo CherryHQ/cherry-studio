@@ -1,5 +1,6 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSurfaceActions, ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
@@ -199,6 +200,21 @@ describe('SelectionAgentComposeBar', () => {
 
       await waitFor(() => expect(addBackButton()).toHaveFocus())
       expect(onSend).not.toHaveBeenCalled()
+    })
+
+    it('ignores a held Enter and adds it back on a separate press', async () => {
+      const user = userEvent.setup()
+      const { onSend } = renderBar()
+      holdDraft('Explain')
+      const sendFromEditor = () => act(() => void mocks.surface?.onSendDraft({ text: 'Explain', tokens: [] }))
+      document.body.addEventListener('keydown', sendFromEditor, { once: true })
+
+      await user.keyboard('{Enter>4/}')
+      expect(addBackButton()).toHaveFocus()
+      expect(onSend).not.toHaveBeenCalled()
+
+      await user.keyboard('{Enter}')
+      expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.anything(), { addAssistant: true })
     })
 
     it('sends normally again once another agent is bound', () => {

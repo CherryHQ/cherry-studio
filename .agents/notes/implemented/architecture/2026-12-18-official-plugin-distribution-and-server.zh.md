@@ -109,6 +109,8 @@ Calls
 
 ### 发布与信任
 
+合并版本 PR 后自动发布的[提案](../../proposed/process/2026-12-30-official-plugin-changesets.md)会调整发版触发方式、审批和 npm 回读时机。
+
 打包工具负责 npm 包布局、文件限制和完整性校验。开发者可以离线打包和验证本地构建，无需发布服务或预先安装插件。发布端为这些字节对应的目录条目签名。下载、安装和激活服务直接使用原包。宿主负责决定是否允许安装和运行。
 
 任何人都可以通过 PR 提交源码。官方插件的源码须通过评审，合入 `CherryHQ/cherry-studio` 受保护的 main 分支下的 `plugins/`，再由 `plugin-release.yml` 发布。仅提交清单、外部产物地址、npm 发布者或包名均不能获得官方身份。CI 根据批准发布的版本在 `CherryHQ/cherry-studio-plugins` 生成发现数据，无需另行手工维护发布者或插件名单。

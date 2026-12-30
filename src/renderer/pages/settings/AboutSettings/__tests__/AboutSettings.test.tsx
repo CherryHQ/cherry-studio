@@ -258,60 +258,28 @@ describe('AboutSettings repository entry', () => {
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', REPOSITORY_URL)
   })
 
-  it('uses the same Japanese Enterprise name for the adjacent edition links', async () => {
+  it('keeps the Japanese Enterprise link without a separate edition comparison', async () => {
     const previousLanguage = i18n.language
     try {
       await i18n.changeLanguage('ja-JP')
       mocks.useRealI18n = true
-      const user = userEvent.setup()
       await renderAboutSettings()
 
-      const enterprise = screen.getByRole('button', { name: 'エンタープライズ' })
-      expect(enterprise).toBeVisible()
-      const buttons = screen.getAllByRole('button')
-      const comparison = buttons[buttons.indexOf(enterprise) + 1]
-      expect(comparison).toBeVisible()
-      expect(comparison).toHaveTextContent('エンタープライズ')
-      expect(comparison).not.toHaveTextContent(/\bEnterprise\b/i)
-
-      await user.click(comparison)
-      expect(mocks.request).toHaveBeenLastCalledWith(
-        'system.shell.open_external_website',
-        'https://cherryai.com/docs/en/contact-us/editions-comparison/'
-      )
+      expect(screen.getByRole('button', { name: 'エンタープライズ' })).toBeVisible()
+      expect(screen.getAllByRole('button', { name: /エンタープライズ|Enterprise/i })).toHaveLength(1)
     } finally {
       await i18n.changeLanguage(previousLanguage)
     }
   })
 
   it.each([
-    [
-      'zh-CN',
-      'https://cherryai.com.cn',
-      'https://enterprise.cherryai.com.cn/',
-      'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
-    ],
-    [
-      'zh-TW',
-      'https://cherryai.com.cn',
-      'https://enterprise.cherryai.com.cn/',
-      'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
-    ],
-    [
-      'en-US',
-      'https://cherryai.com',
-      'https://enterprise.cherryai.com/',
-      'https://cherryai.com/docs/en/contact-us/editions-comparison/'
-    ],
-    [
-      'ja-JP',
-      'https://cherryai.com',
-      'https://enterprise.cherryai.com/',
-      'https://cherryai.com/docs/en/contact-us/editions-comparison/'
-    ]
+    ['zh-CN', 'https://cherryai.com.cn', 'https://enterprise.cherryai.com.cn/'],
+    ['zh-TW', 'https://cherryai.com.cn', 'https://enterprise.cherryai.com.cn/'],
+    ['en-US', 'https://cherryai.com', 'https://enterprise.cherryai.com/'],
+    ['ja-JP', 'https://cherryai.com', 'https://enterprise.cherryai.com/']
   ])(
     'opens the language-specific official and enterprise websites for %s',
-    async (language, officialUrl, enterpriseUrl, comparisonUrl) => {
+    async (language, officialUrl, enterpriseUrl) => {
       const previousLanguage = i18n.language
       await i18n.changeLanguage(language)
       try {
@@ -322,8 +290,6 @@ describe('AboutSettings repository entry', () => {
         expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', officialUrl)
         await user.click(screen.getByRole('button', { name: 'settings.about.enterprise.title' }))
         expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', enterpriseUrl)
-        await user.click(screen.getByRole('button', { name: 'settings.about.editions.title' }))
-        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', comparisonUrl)
       } finally {
         await i18n.changeLanguage(previousLanguage)
       }
