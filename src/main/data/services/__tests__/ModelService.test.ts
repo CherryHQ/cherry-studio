@@ -18,6 +18,7 @@ import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
@@ -2521,7 +2522,7 @@ describe('ModelService — deleting a model an agent runs on', () => {
     ['delete', () => modelService.delete('openai', 'gpt-4o')],
     ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears local session Cherry models and notifies affected sessions', async (_, deleteModel) => {
+  ])('%s clears Local Agent defaults and session overrides for the removed model', async (_, deleteModel) => {
     const otherModelId = createUniqueModelId('openai', 'gpt-5')
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db
@@ -2533,6 +2534,12 @@ describe('ModelService — deleting a model an agent runs on', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local', {
+      presetId: 'codex',
+      enabled: true,
+      sourceModelViaGateway: true,
+      sourceModelId: modelId
+    })
     await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
     await dbh.db.insert(agentSessionTable).values([
       {
@@ -2567,6 +2574,11 @@ describe('ModelService — deleting a model an agent runs on', () => {
 
     deleteModel()
 
+    expect(agentProviderService.getProjection('agent-local')).toMatchObject({
+      enabled: true,
+      sourceModelViaGateway: undefined,
+      sourceModelId: undefined
+    })
     const sessions = await dbh.db.select().from(agentSessionTable)
     const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
     expect(byId.get('session-cherry-target')).toBeNull()
