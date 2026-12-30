@@ -5,6 +5,9 @@ import type { AddressInfo, Socket } from 'node:net'
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { createFeishuAdapter } from '../feishu/FeishuAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
+
 const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), trace: vi.fn() }
 function channel(httpInstance: any) {
   return Lark.createLarkChannel({
@@ -17,6 +20,56 @@ function channel(httpInstance: any) {
 }
 
 afterEach(() => vi.useRealTimers())
+
+describe('Feishu connection errors through the installed SDK', () => {
+  function adapter(appId: string) {
+    return createFeishuAdapter({
+      channelId: 'feishu',
+      agentId: 'agent',
+      channelType: 'feishu',
+      channelConfig: { app_id: appId, app_secret: 'test', encrypt_key: '', verification_token: '', domain: 'feishu' }
+    })
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    { status: 400, code: 99991400 },
+    { status: 429, code: 99991400 },
+    { status: 400, code: 10014 },
+    { status: 403, code: undefined },
+    { status: 401, code: 99991663 }
+  ])('retries bot discovery after HTTP $status with code $code', async ({ status, code }) => {
+    vi.useFakeTimers()
+    const discover = vi.fn(() => Response.json({ code }, { status }))
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/tenant_access_token/internal')) {
+        return Response.json({ code: 0, tenant_access_token: 'temporary', expire: 7200 })
+      }
+      if (url.endsWith('/bot/v3/info')) return discover()
+      throw new Error('Unexpected Feishu request')
+    })
+    await connectWithRuntime(adapter(`cli_discovery_${status}_${code}`))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(discover).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { status: 200, code: 10014, msg: 'app id not exists' },
+    { status: 200, code: 10015 },
+    { status: 400, code: 20002 },
+    { status: 400, code: 50003 },
+    { status: 200, code: 99991543 }
+  ])('stops after app credentials are rejected with code $code', async ({ status, code, msg }) => {
+    vi.useFakeTimers()
+    const request = vi.fn(async () => Response.json({ code, msg: msg ?? 'invalid credentials' }, { status }))
+    vi.stubGlobal('fetch', request)
+    const runtime = await connectWithRuntime(adapter(`cli_rejected_${code}`))
+    runtime.retryNow()
+    await vi.advanceTimersByTimeAsync(12 * 60_000)
+    expect(request).toHaveBeenCalledOnce()
+  })
+})
 
 describe('locked Feishu SDK disposal', () => {
   it('clears safety sweepers even when bot identity discovery fails', async () => {

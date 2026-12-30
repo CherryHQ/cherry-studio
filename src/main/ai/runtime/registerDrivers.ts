@@ -27,7 +27,8 @@ import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
   AgentSessionRuntimeDriver,
-  OrphanSessionReclaimOptions
+  OrphanSessionReclaimOptions,
+  ValidateSessionOptions
 } from './types'
 import { mintVerifiedStorageReclaim, unlinkVerifiedStorage } from './verifiedStorageUnlink'
 
@@ -72,7 +73,7 @@ class LazyClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
 
   private implementationPromise: Promise<AgentSessionRuntimeDriver> | undefined
 
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): Promise<void> {
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): Promise<void> {
     return this.loadImplementation().then((driver) => driver.validateSession(session, opts))
   }
 

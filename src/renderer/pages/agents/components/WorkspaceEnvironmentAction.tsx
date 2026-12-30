@@ -2,8 +2,6 @@ import { Check, ChevronDown, Copy, Folder, X } from 'lucide-react'
 import { type ReactNode, useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Checkbox,
@@ -15,6 +13,7 @@ import {
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { SlotOutlet } from '@renderer/components/plugins/SlotOutlet'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import type { ProvisionerInfo } from '@renderer/services/agents'
 import {
@@ -28,6 +27,7 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
 import { cn } from '@renderer/utils/style'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'

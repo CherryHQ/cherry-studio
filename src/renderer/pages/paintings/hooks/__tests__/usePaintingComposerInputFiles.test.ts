@@ -43,23 +43,8 @@ describe('usePaintingComposerInputFiles', () => {
   })
 
   it('seeds composer attachments from existing input files', async () => {
-    const setFiles = vi.fn()
-
-    renderHook(() =>
-      usePaintingComposerInputFiles({
-        paintingId: 'p1',
-        inputFiles: [makeEntry('fe-1')],
-        files: [],
-        setFiles,
-        inputCapability: 'accept',
-        providerId: 'openai'
-      })
-    )
-
-    await waitFor(() => expect(setFiles).toHaveBeenCalled())
-    const seeded = setFiles.mock.calls[0][0] as ComposerAttachment[]
-    expect(seeded).toHaveLength(1)
-    expect(seeded[0].path).toBe('/p/fe-1.png')
+    const { result } = renderStatefulHarness('p1', [makeEntry('fe-1')])
+    await waitFor(() => expect(result.current.files.map((file) => file.path)).toEqual(['/p/fe-1.png']))
   })
 
   it('clears attachments when the painting has no input files', () => {
@@ -336,8 +321,8 @@ describe('usePaintingComposerInputFiles', () => {
     expect(result.current.files).toEqual([])
   })
 
-  // SEED × CLEAR race. SEED's own cleanup only fires on a painting change / unmount,
-  // so before the epoch guard a SEED still awaiting `getPhysicalPath` would resolve
+  // A same-painting model switch doesn't run SEED's cleanup. Before the epoch guard,
+  // a SEED still awaiting `getPhysicalPath` would resolve
   // after the switch and reinstate the chips, cache and unseeded carry-through that
   // CLEAR had just dropped — handing images to a model that cannot take them.
   const renderRaceHarness = (initial: SwitchProps) =>
@@ -352,7 +337,7 @@ describe('usePaintingComposerInputFiles', () => {
           inputCapability: props.inputCapability,
           providerId: props.providerId
         })
-        return { files, materializeInputs }
+        return { files, setFiles, materializeInputs }
       },
       { initialProps: initial }
     )
@@ -403,6 +388,16 @@ describe('usePaintingComposerInputFiles', () => {
     await flushMicrotasks()
 
     expect(result.current.files).toEqual([])
+  })
+
+  it('keeps images added while saved references are loading', async () => {
+    const release = deferPhysicalPath()
+    const { result } = renderRaceHarness({ inputCapability: 'accept', providerId: 'openai' })
+    await attachChip(result)
+    release()
+    await flushMicrotasks()
+    const { entries } = await result.current.materializeInputs()
+    expect(entries.map((entry) => entry.id)).toEqual(['fe-race', 'fe-x'])
   })
 
   it('still seeds normally when no switch intervenes', async () => {

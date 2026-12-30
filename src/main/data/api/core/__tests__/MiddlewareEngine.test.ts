@@ -33,4 +33,23 @@ describe('MiddlewareEngine request logging', () => {
     expect(JSON.stringify(mockMainLoggerService.debug.mock.calls)).not.toContain(apiKey)
     expect(JSON.stringify(mockMainLoggerService.debug.mock.calls)).not.toContain('parameter-secret')
   })
+
+  it.each(['/mcp-servers', '/providers/import', '/agent-channels'])(
+    'logs metadata alone for %s writes',
+    async (path) => {
+      mockMainLoggerService.debug.mockClear()
+      const body = {
+        baseUrl: 'https://example.test?key=fixture-url',
+        headers: { 'X-Custom': 'fixture-header' },
+        args: ['--token', 'fixture-token']
+      }
+      await new MiddlewareEngine().executeMiddlewares({
+        request: { id: 'req', method: 'POST', path, body },
+        response: { status: 200 }
+      } as RequestContext)
+
+      expect(mockMainLoggerService.debug).toHaveBeenCalledWith('Incoming request: POST ' + path, { id: 'req' })
+      expect(JSON.stringify(mockMainLoggerService.debug.mock.calls)).not.toContain('fixture-')
+    }
+  )
 })

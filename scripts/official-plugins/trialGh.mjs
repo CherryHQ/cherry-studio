@@ -41,12 +41,18 @@ const issue = {
 const base = 'a'.repeat(40)
 const head = (changed ? 'c' : 'b').repeat(40)
 const number = state === 'seventeen' ? 17 : 42
+const title =
+  state === 'refreshed'
+    ? 'Updated in both windows'
+    : state === 'manual'
+      ? 'Refreshed from the inbox'
+      : 'Restore the widget label'
 const pullRequest = {
   ...common,
   id: 'pr-' + number,
   commits: { nodes: [{ commit: { statusCheckRollup: rollup } }] },
   number,
-  title: state === 'seventeen' ? 'Change the widget icon' : 'Restore the widget label',
+  title: state === 'seventeen' ? 'Change the widget icon' : title,
   url: 'https://github.com/trial/widgets/pull/' + number,
   isDraft: false,
   headRepositoryOwner: repository.owner,
@@ -94,6 +100,8 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
   appendFileSync(new URL('./cloning', import.meta.url), 'started')
   await new Promise((resolve) => setTimeout(resolve, 20000))
   process.exitCode = 1
+} else if (state === 'refreshed' && command === 'pr comment 42 -R github.com/trial/widgets --body Trial refresh') {
+  console.log('https://github.com/trial/widgets/pull/42#issuecomment-1')
 } else if (args[0] === 'pr' && args[1] === 'create') {
   appendFileSync(new URL('./created.ndjson', import.meta.url), JSON.stringify(args) + '\n')
   if (state === 'create') console.log('https://github.com/trial/widgets/pull/44')
@@ -131,6 +139,15 @@ else if (state === 'cloning' && args.slice(0, 3).join(' ') === 'repo clone trial
   } else if (query.includes('pullRequests(headRefName:') && args.includes('headRefName=fix/label')) {
     respond({ repository: { pullRequests: { nodes: state === 'create' ? [] : [current] } } })
   } else if (query.includes('pullRequest(number:') && args.includes('number=' + pullRequest.number)) {
+    appendFileSync(new URL('./detail-reads', import.meta.url), '1')
+    if (query.includes('number title state')) {
+      appendFileSync(new URL('./mcp-reads', import.meta.url), '42\n')
+      const deadline = Date.now() + 18000
+      while (readState() === 'mcp-hold') {
+        if (Date.now() >= deadline) throw new Error('Trial did not release the review read')
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
     respond({ repository: { ...repository, pullRequest: { ...pullRequest, body: 'Render a label for each widget.' } } })
   } else if (query.includes('issue(number:') && args.includes('number=7')) {
     respond({ repository: { ...repository, issue: { ...issue, body: 'Show the label above the preview.' } } })

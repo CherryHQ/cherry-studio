@@ -32,13 +32,12 @@ function fixture(header?: SurfaceDeclaration['header']) {
       header,
       badge: { id: 'count', labelKey: 'Checks' },
       summary: { id: 'list', labelKey: 'Summary' },
-      routes: [{ id: 'detail' }],
       panel: { id: 'page', titleKey: 'Details' }
     },
     identity: async () => identity,
     read
   }
-  const publication = new SurfacePublication(provider, new Map([['detail', '<strong>detail</strong>']]))
+  const publication = new SurfacePublication(provider, '<strong>detail</strong>')
   return {
     provider,
     publication,
@@ -48,6 +47,33 @@ function fixture(header?: SurfaceDeclaration['header']) {
     }
   }
 }
+
+it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
+  const { provider, read } = fixture()
+  const changed = vi.fn()
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, changed)
+  await publication.read(windowA, scope, signal)
+  const first = read.mock.calls[0][2]!
+  first.changed()
+  first.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledExactlyOnceWith(windowA)
+  await publication.read(windowA, scope, signal)
+  expect(first.signal.aborted).toBe(true)
+  const second = read.mock.calls[1][2]!
+  second.changed()
+  publication.releaseWindow(windowA.windowId)
+  await Promise.resolve()
+  expect(second.signal.aborted).toBe(true)
+  expect(changed).toHaveBeenCalledOnce()
+  await publication.read(windowB, scope, signal)
+  const last = read.mock.calls[2][2]!
+  publication.dispose()
+  expect(last.signal.aborted).toBe(true)
+  last.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledOnce()
+})
 
 it('binds one revision to the actual window and instance and never addresses a row by its position', async () => {
   const { publication, read } = fixture()
@@ -133,6 +159,32 @@ it('keeps the displayed action live until a valid replacement arrives, never aft
   expect((await switching).refs).toEqual(['pr-7'])
 })
 
+it('revokes stale actions after a failed refresh but keeps the mounted slot subscribed until release', async () => {
+  const { publication, read } = fixture()
+  const first = await publication.read(windowA, scope, signal)
+  read.mockRejectedValueOnce(new Error('offline'))
+  await expect(publication.read(windowA, scope, signal)).rejects.toThrow('offline')
+  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  const reload = vi.fn()
+  const change = () =>
+    publication.onEvent(
+      {
+        pluginId: 'cherry.reviews',
+        event: 'review.updated',
+        visibility: 'private',
+        source: 'mutation',
+        payload: {}
+      },
+      true,
+      reload
+    )
+  change()
+  expect(reload).toHaveBeenCalledExactlyOnceWith(windowA)
+  publication.release(windowA)
+  change()
+  expect(reload).toHaveBeenCalledOnce()
+})
+
 it('does not let a superseded read replace or retire a newer binding', async () => {
   const { publication, read } = fixture()
   const late = Promise.withResolvers<SurfaceSnapshot>()
@@ -148,19 +200,9 @@ it('does not let a superseded read replace or retire a newer binding', async () 
 })
 
 it('refuses incomplete replacement groups and pauses actions while disconnected', async () => {
-  const { provider, publication, read } = fixture()
-  expect(
-    () =>
-      new SurfacePublication({
-        ...provider,
-        declaration: {
-          ...provider.declaration,
-          routes: [{ id: 'detail' }, { id: 'detail' }]
-        }
-      })
-  ).toThrow(/Ambiguous or missing route/)
+  const { publication, read } = fixture()
   const first = await publication.read(windowA, scope, signal)
-  read.mockResolvedValueOnce({ ...snapshot(1), actions: [{ ref: 'pr-1', route: 'unknown', target: {} }] })
+  read.mockResolvedValueOnce({ ...snapshot(1), actions: [{ ref: 'pr-1', route: '../other', target: {} }] })
   await expect(publication.read(windowA, scope, signal)).rejects.toThrow()
   await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   read.mockResolvedValueOnce(snapshot(1))
@@ -256,9 +298,34 @@ it('keeps the chosen target across unmount and reconnect, and forgets it on acco
   expect(first.lifetime.aborted).toBe(true)
 })
 
-it('refuses the entire declaration when a referenced page is missing from the verified archive', () => {
+it('uses one verified document for distinct destinations and keeps the selected target private', async () => {
+  const { provider } = fixture({ id: 'new', labelKey: 'New', route: 'create' })
+  const declaration = {
+    ...provider.declaration,
+    launchpad: [{ id: 'queue', route: 'inbox', titleKey: 'Inbox' }]
+  }
+  const html = '<main>shared</main>'
+  const publication = new SurfacePublication({ ...provider, declaration }, html)
+  const reading = await publication.read(windowA, scope, signal)
+  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  const detail = await publication.openPage('a', { kind: 'selection', scope, token }, signal)
+  const header = await publication.openPage('a', { kind: 'header', scope }, signal)
+  const inbox = await publication.openPage('a', { kind: 'launchpad', route: 'inbox', locale: 'en-us' }, signal)
+  expect([detail.html, header.html, inbox.html]).toEqual([html, html, html])
+  expect(detail.request).toEqual({ route: 'detail', target: { repo: 'demo', number: 42 }, scope, locale: 'en-us' })
+  expect(header.request).toEqual({ route: 'create', target: {}, scope, locale: 'en-us' })
+  expect(inbox.request).toEqual({ route: 'inbox', target: {}, locale: 'en-us' })
+  await expect(
+    publication.openPage('a', { kind: 'launchpad', route: 'create', locale: 'en-us' }, signal)
+  ).rejects.toThrow(/Unknown launchpad/)
+})
+
+it('refuses panels and standalone launchers without a packaged page', () => {
   const { provider } = fixture()
-  expect(() => new SurfacePublication(provider, new Map())).toThrow(/Missing packaged page/)
+  const declaration = { launchpad: [{ id: 'queue', route: 'inbox', titleKey: 'Inbox' }] }
+  expect(() => new SurfacePublication(provider)).toThrow(/Missing packaged page/)
+  expect(() => new SurfacePublication({ ...provider, declaration })).toThrow(/Missing packaged page/)
+  expect(() => new SurfacePublication({ ...provider, declaration }, '  ')).toThrow(/Missing packaged page/)
 })
 
 it('refreshes the account before saving and never saves again when reopening', async () => {
@@ -312,13 +379,13 @@ it('keeps the last selection across locale changes even if an older request fini
 
 it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
-  const pages = new Map([['detail', 'page']])
+  const html = 'page'
   const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
   const expiry = Date.now() + 60_000
-  const publication = new SurfacePublication({ ...provider, declaration }, pages)
+  const publication = new SurfacePublication({ ...provider, declaration }, html)
   publication.setWorkers(workers, expiry)
-  expect(() => new SurfacePublication(provider, pages).setWorkers(workers, expiry)).toThrow(/contribution/)
+  expect(() => new SurfacePublication(provider, html).setWorkers(workers, expiry)).toThrow(/contribution/)
   expect(() =>
     new SurfacePublication(
       {
@@ -328,7 +395,7 @@ it('limits display props to the approved contribution and requires a matching fa
           header: { ...declaration.header, route: 'detail' }
         }
       },
-      pages
+      html
     ).setWorkers(workers, expiry)
   ).toThrow(/contribution/)
   const viewProps = { header: { number: 42 }, summary: { number: 17 } }
@@ -355,9 +422,11 @@ it('limits display props to the approved contribution and requires a matching fa
 })
 
 it.each([
-  { summary: { id: 'log', label: 'Build log' }, routes: [{ id: 'detail', label: 'Detail' }] },
-  { routes: [{ id: 'detail', label: 'Detail', launchpad: true }] }
-])('rejects an implicit panel or launcher in a legacy declaration %j', (declaration) => {
+  { summary: { id: 'log', label: 'Build log' } },
+  { summary: { id: 'log', labelKey: 'Summary' }, routes: [{ id: 'detail' }] },
+  { header: { id: 'new', labelKey: 'New', route: 'create' } },
+  { panel: { id: 'page', titleKey: 'Details' } }
+])('rejects legacy fields and incomplete placements %j', (declaration) => {
   expect(surfaceDeclaration.safeParse(declaration).success).toBe(false)
 })
 
@@ -382,11 +451,10 @@ it('publishes standalone contributions without HTML and refuses navigation outsi
     ).rejects.toThrow()
     publication.dispose()
   }
-  const standalone = { summary: { id: 'log', labelKey: 'Summary' }, routes: [{ id: 'detail' }] }
-  expect(() => new SurfacePublication({ ...provider, declaration: standalone })).toThrow(/Missing packaged page/)
+  const standalone = { summary: { id: 'log', labelKey: 'Summary' } }
   const summary = new SurfacePublication(
     { ...provider, declaration: standalone, read: async () => ({ ...snapshot(42), badge: undefined }) },
-    new Map([['detail', '<p>Success</p>']])
+    '<p>Success</p>'
   )
   expect(summary.declaration.panel).toBeUndefined()
   expect(summary.declaration.launchpad).toEqual([])
@@ -439,6 +507,9 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
   const summary = { id: 'files', labelKey: 'changes' }
   for (const invalid of [
     { versionControl: { version: 1 } },
+    { versionControl: { version: 1, changeEvent: 'change' } },
+    { versionControl: { ...versionControl, changeEvent: ' invalid' } },
+    { versionControl: { ...versionControl, diff: { id: 'changes', events: [''] } } },
     { versionControl: { ...versionControl, version: 2 } },
     { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
     { versionControl: { ...versionControl, options: { id: 'options' } } },

@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-pi
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
 ## 0.2.1
 
 ### Patch Changes

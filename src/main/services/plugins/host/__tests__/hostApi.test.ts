@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -42,17 +43,16 @@ describe('Host API runtime, transports, and domain parity', () => {
   let reset: Emitter<{ id: string }>
   let dispatchCommand: ReturnType<typeof vi.fn>
   let abortAndDrain: ReturnType<typeof vi.fn>
-  let sharedCache: Map<string, unknown>
   let sentProgress: Array<{ windowId: string; event: string; payload: { callId: string; progress: unknown } }>
   let progressListeners: Set<(payload: { callId: string; progress: unknown }) => void>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempDirs = []
     destroyed = new Emitter<{ id: string }>()
     pooled = new Emitter<{ id: string }>()
     reset = new Emitter<{ id: string }>()
-    sharedCache = new Map()
     sentProgress = []
     progressListeners = new Set()
     dispatchCommand = vi.fn(async () => ({ mode: 'started' as const }))
@@ -64,12 +64,6 @@ describe('Host API runtime, transports, and domain parity', () => {
     MockApplicationUtils.setService('PluginRegistryService', registry)
     MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
     MockApplicationUtils.setService('AiStreamManager', { dispatchCommand, abortAndDrain })
-    MockApplicationUtils.setService('CacheService', {
-      getShared: (key: string) => sharedCache.get(key),
-      setShared: (key: string, value: unknown) => {
-        sharedCache.set(key, value)
-      }
-    })
     MockApplicationUtils.setService('WindowManager', {
       getWindow: (id: string) => ({ id, isDestroyed: () => false }),
       onWindowDestroyed: destroyed.event,
@@ -181,7 +175,7 @@ describe('Host API runtime, transports, and domain parity', () => {
       hook: () => 'allowed',
       allows: (operation) => granted.has(operation)
     })
-    prepared.publish()
+    prepared.publish(new Map())
     const ipc = createIpcClient('win-1', id)
     const path = makeTempDir('restricted-')
     const list = () => ipc.call(['workspace', 'list'], undefined)
@@ -392,10 +386,12 @@ describe('Host API runtime, transports, and domain parity', () => {
     expect(dispatchCommand.mock.calls[1][0]).not.toHaveProperty('headless')
 
     // turns.cancel resolves Main's live stream topic for both sides
-    sharedCache.set(
-      AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(rendererSession.id),
-      `agent-session:${rendererSession.id}/context/live`
-    )
+    application
+      .get('CacheService')
+      .setShared(
+        AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(rendererSession.id),
+        `agent-session:${rendererSession.id}/context/live`
+      )
     await rendererApi.agent.turns.cancel(rendererSession.id)
     expect(abortAndDrain).toHaveBeenCalledWith(`agent-session:${rendererSession.id}/context/live`, 'user-requested')
 

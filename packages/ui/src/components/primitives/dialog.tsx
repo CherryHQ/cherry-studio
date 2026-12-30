@@ -1,7 +1,6 @@
-import { composeEventHandlers } from '@radix-ui/primitive'
-import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { useControllableState } from '@radix-ui/react-use-controllable-state'
 import { XIcon } from 'lucide-react'
+import * as DialogPrimitive from 'radix-ui/dialog'
+import { composeEventHandlers, useControllableState } from 'radix-ui/internal'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -138,7 +137,7 @@ function DialogContent({
   )
 
   // Callers raise the dialog's z-index through className or style; tooltips opened later must follow it.
-  React.useLayoutEffect(() => {
+  React.useEffect(() => {
     if (contentElement) setContentZIndex(getComputedStyle(contentElement).zIndex)
   }, [contentElement, className, style])
 

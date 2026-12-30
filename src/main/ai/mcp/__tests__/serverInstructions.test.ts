@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { MCP_SERVER_INSTRUCTIONS_MAX_CHARS, McpServerInstructionsSchema } from '@shared/types/mcp'
+import { mcpRequestSchemas } from '@shared/ipc/schemas/mcp'
+import { MCP_SERVER_INSTRUCTIONS_MAX_CHARS } from '@shared/utils/mcp'
 
 const { getInstructions } = vi.hoisted(() => ({ getInstructions: vi.fn() }))
 vi.mock('@application', async () => {
@@ -30,7 +31,7 @@ describe('server instruction context', () => {
 
   it('bounds remote instructions and marks truncated content instead of claiming it is complete', () => {
     const result = projectServerInstructions({ id: 'docs', name: 'Documents' }, 'a'.repeat(40_000))!
-    expect(McpServerInstructionsSchema.parse(result)).toEqual(result)
+    expect(mcpRequestSchemas['mcp.server.get_instructions'].output.parse(result)).toEqual(result)
     expect(result.text.length).toBe(MCP_SERVER_INSTRUCTIONS_MAX_CHARS)
     expect(result.text.endsWith('[Server instructions truncated]')).toBe(true)
     expect(result.truncated).toBe(true)

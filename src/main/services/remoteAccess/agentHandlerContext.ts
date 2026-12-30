@@ -95,6 +95,8 @@ const DATA_API_ERROR_TO_REMOTE_REASON = {
   [ErrorCode.TIMEOUT]: 'TARGET_UNAVAILABLE',
   [ErrorCode.MIGRATION_ERROR]: 'INTERNAL',
   [ErrorCode.RESOURCE_LOCKED]: 'CONFLICT',
+  [ErrorCode.VAULT_LOCKED]: 'CONFLICT',
+  [ErrorCode.VAULT_UNAVAILABLE]: 'TARGET_UNAVAILABLE',
   [ErrorCode.CONCURRENT_MODIFICATION]: 'CONFLICT',
   [ErrorCode.DATA_INCONSISTENT]: 'INTERNAL'
 } as const satisfies Record<ErrorCode, RemoteFailure['reason']>

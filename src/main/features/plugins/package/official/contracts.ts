@@ -1,10 +1,12 @@
 import * as z from 'zod'
 
+import { namespace, nativeEntries, officialPagePath, workerEntry } from '@cherrystudio/plugin-sdk/build'
+
 import { mapWorkerSlots, workerProtocol } from '../../../../../shared/utils/pluginWorkerSlots'
 import upstream from './agentPlugins.schema.json'
 import distribution from './distribution.json'
 
-export const namespace = 'com.cherryai.studio'
+export { namespace, nativeEntries, officialPagePath }
 export const distributionRepo = distribution.repository
 const schemaRoot = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/`
 export const schemaBase = schemaRoot + distribution.schemaTag
@@ -47,11 +49,6 @@ export const releaseVersion = z
     )
   )
 
-export const nativeEntries = {
-  server: `./${namespace}/server/index.mjs`,
-  ui: `./${namespace}/ui/index.mjs`
-} as const
-
 // Community preview inspects entries and hosted declarations without loading them.
 const communityExtension = z
   .strictObject({
@@ -76,7 +73,7 @@ const communityExtension = z
     }
   })
 
-export const workerEntries = mapWorkerSlots((slot) => `./${namespace}/workers/${slot}.mjs` as const)
+export const workerEntries = mapWorkerSlots(workerEntry)
 export const maxWorkerBytes = 512 * 1024
 const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 // The tag identifies the authoring schema. Only the local contract decides what can execute.
@@ -88,7 +85,9 @@ const extension = z
     $schema: z.string().regex(extensionUrl),
     engines,
     native: z.strictObject({ server: z.literal(nativeEntries.server) }),
-    hostAccess: z.array(z.enum([...hostCapability.options, 'ui.worker'])).meta({ uniqueItems: true }),
+    hostAccess: z
+      .array(z.enum([...hostCapability.options, 'ui.worker', 'agent.list', 'agent.sessions.get', 'workspace.list']))
+      .meta({ uniqueItems: true }),
     workers: z
       .strictObject({
         protocol: z.literal(workerProtocol),

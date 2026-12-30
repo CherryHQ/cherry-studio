@@ -12,7 +12,6 @@ import {
   DialogTitle,
   Input
 } from '@cherrystudio/ui'
-import { useQuery } from '@data/hooks/useDataApi'
 import { useProviders } from '@renderer/hooks/useProvider'
 import {
   getFancyProviderName,
@@ -120,15 +119,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
   const foundProvider = providers.find((p) => p.id === finalId)
   const replace = foundProvider !== undefined && resolution === 'replace'
   const existingApiHost = getProviderHostTopology(foundProvider).primaryBaseUrl
-  const { data: apiKeysData, isLoading: apiKeysLoading } = useQuery('/providers/:providerId/api-keys', {
-    params: { providerId: finalId },
-    enabled: foundProvider !== undefined,
-    // Editing the ID swaps or disables this query's key. Retaining the previous provider's
-    // keys here (the useQuery default) would mark the imported key as a duplicate of a
-    // provider it was never checked against, stripping the credential from a
-    // separate-provider import while still reporting success.
-    swrOptions: { keepPreviousData: false }
-  })
+
   const baseProvider: ImportedProviderData =
     foundProvider && !replace
       ? {
@@ -150,9 +141,9 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
   const finalName = (editedName ?? baseProvider.name).trim()
   const nameChanged = canEditName && finalName !== (foundProvider?.name ?? baseProvider.name)
   const displayName = nameChanged ? finalName : foundProvider ? getFancyProviderName(foundProvider) : baseProvider.name
-  const existingKeys = apiKeysData?.keys?.map((k) => k.key.trim()).filter(Boolean) ?? []
+
   const trimmedNewKey = newApiKey.trim()
-  const keyAlreadyExists = existingKeys.includes(trimmedNewKey)
+
   const baseUrlChanged = replace && Boolean(baseUrl) && baseUrl !== existingApiHost
   const finalApiHost = baseUrlChanged ? baseUrl : baseProvider.apiHost
   const { destinationHosts, hiddenDestinationCount } = useMemo(() => {
@@ -184,20 +175,12 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
     }
     return { destinationHosts: [...hosts], hiddenDestinationCount: hidden }
   }, [foundProvider, replace, finalApiHost, baseUrl, type])
-  const okDisabled =
-    idInvalid ||
-    !finalName ||
-    (foundProvider !== undefined && apiKeysLoading) ||
-    (keyAlreadyExists && !baseUrlChanged && !nameChanged)
-
-  const confirmMessage = keyAlreadyExists
-    ? t('settings.models.provider_key_already_exists', { provider: displayName })
-    : t('settings.models.provider_key_add_confirm', { provider: displayName })
-
-  const okText = apiKeysLoading ? t('common.loading') : keyAlreadyExists ? t('common.confirm') : t('common.add')
+  const okDisabled = idInvalid || !finalName
+  const confirmMessage = t('settings.models.provider_key_add_confirm', { provider: displayName })
+  const okText = t('common.add')
 
   const handleOk = () => {
-    const finalApiKey = keyAlreadyExists ? '' : trimmedNewKey
+    const finalApiKey = trimmedNewKey
 
     if (!nameChanged && finalApiKey === baseProvider.apiKey && finalApiHost === baseProvider.apiHost) {
       resolve({ updatedProvider: undefined, isNew: !foundProvider, nameOnly: false, displayName })

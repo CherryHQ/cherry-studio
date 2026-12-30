@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 interface Props {
@@ -16,7 +16,7 @@ export function WebviewSurface({ anchor, guest, overlay }: Props) {
   const guestPlaneRef = useRef<HTMLDivElement>(null)
   const overlayPlaneRef = useRef<HTMLDivElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const guestPlane = guestPlaneRef.current
     const overlayPlane = overlayPlaneRef.current
     if (!guestPlane || !overlayPlane) return

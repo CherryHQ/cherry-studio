@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dataApiService } from '@data/DataApiService'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import type { CliConfigFileDraft, CliConfigTarget } from '@shared/cliConfig'
-import type { ApiKeyEntry, Provider } from '@shared/data/types/provider'
+import type { Provider } from '@shared/data/types/provider'
 import { CodeCli } from '@shared/types/codeCli'
 
 import {
@@ -31,7 +31,7 @@ function mockGet(handlers: Record<string, () => unknown>) {
   })
 }
 
-const enabledKey: ApiKeyEntry = { id: 'k1', key: 'sk-secret', isEnabled: true }
+const enabledKey = { id: 'k1', hasKey: true, maskedKey: '••••••••', isEnabled: true }
 const responsesProvider = {
   id: 'deepseek',
   name: 'DeepSeek',
@@ -153,7 +153,8 @@ describe('updateCliConfigDraftConfig', () => {
     expect(result.model).toBe('gpt-5')
     expect(result.model_provider).toBe('cherry-DeepSeek')
     expect(result.model_providers['cherry-DeepSeek'].base_url).toBe('https://api.deepseek.com/v1')
-    expect(JSON.parse(updated.find((file) => file.target === 'codex-auth')!.content).OPENAI_API_KEY).toBe('sk-secret')
+    expect(mocks.request.mock.calls.some(([route]) => route === 'vault.secret.reveal')).toBe(false)
+    expect(JSON.parse(updated.find((file) => file.target === 'codex-auth')!.content).OPENAI_API_KEY).toBe('••••••••')
   })
 
   it('clears a managed flag when it is dropped from the blob', async () => {
@@ -241,7 +242,7 @@ describe('updateCliConfigDraftConfig', () => {
 
     const config = JSON.parse(updated[0].content)
     expect(config.provider['cherry-DeepSeek'].options).toEqual({
-      apiKey: 'sk-secret',
+      apiKey: '••••••••',
       baseURL: 'https://api.deepseek.com/v1',
       headers: { 'HTTP-Referer': 'https://cherry-ai.com' }
     })

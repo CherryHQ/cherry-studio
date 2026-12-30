@@ -90,9 +90,9 @@ flowchart TD
 
 CLI、发布流程和安装器共用语义校验器。拒绝格式错误或无解的版本范围，报告出错字段的 JSON Pointer，区分目标不兼容与包本身无效。目前只用生成的 Schema 校验会放过 SDK `1.2.3.4`。首发后，依赖新增宿主 API 的插件必须提高最低版本要求。可选功能可以在已经发布的旧宿主上跳过对应注册。
 
-[首发简化提案](../../proposed/simplification/2026-12-29-plugin-contribution-declarations.md)为尚未发布的 SDK 和插件包规定一套注册契约。Hook 错误策略随处理函数一起注册，受保护的权限仍在清单中声明并在运行时检查。
+[首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)为尚未发布的 SDK 和插件包规定一套注册契约。Hook 错误策略随处理函数一起注册，受保护的权限仍在清单中声明并在运行时检查。
 
-在 `setup(ctx)` 中注册 RPC、提供方、Hook 和明确声明的插槽贡献。新增 PR 操作、修改 WebView 布局或重新组合已有 GenUI 组件，只需发布插件。新的原生插槽或宿主 API 需要宿主提供支持。[托管 MCP 提案](../../proposed/architecture/2026-12-29-official-plugin-hosted-mcp.md)将这些更新规则用于运行时注册和按智能体挂载。官方清单仍拒绝 `contributes.mcpServers`，社区包预览保持不变。
+在 `setup(ctx)` 中注册 RPC、提供方、Hook 和明确声明的插槽贡献，并通过 `ctx.registerMcpServer` 注册托管服务。新增 PR 操作、修改 WebView 布局或重新组合已有 GenUI 组件，只需发布插件。新的原生插槽或宿主 API 需要宿主提供支持。[托管 MCP 决策](./2026-12-29-official-plugin-hosted-mcp.md)将这些更新规则用于运行时注册和按智能体挂载。官方清单仍拒绝 `contributes.mcpServers`，社区包预览保持不变。
 
 ### 让已安装的插件可以更新
 

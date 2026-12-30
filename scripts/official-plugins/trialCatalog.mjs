@@ -5,6 +5,8 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import { appendFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { firstUpdate, githubVersion, incompatible, liveUpdate, restartUpdate } from './trialVersions.mjs'
+
 const [root, mode] = process.argv.slice(2)
 const folder = join(root, 'PluginTrial.app/Contents/Resources/trial')
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -22,15 +24,31 @@ function cli(name, ...args) {
 }
 let catalog = '-'
 const approvals = []
+const documents = {}
 function append(path, file) {
   const next = join(folder, file + '.json')
   const archive = join(folder, path, 'package.tgz')
   cli('release', 'append', catalog, next, archive, sha)
   catalog = next
+  const directory = path === 'git' ? 'plugins/vcs' : 'plugins/github'
+  const manifest = JSON.parse(readFileSync(join(directory, 'plugin.json'), 'utf8'))
+  const pluginId = manifest.name
+  const version = path && path !== 'git' ? path : manifest.version
+  const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
   if (path !== 'git' && mode !== '--static') {
-    const { name: pluginId, version } = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
-    const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
-    approvals.push({ pluginId, version: path || version, integrity, worker: true, live: mode === '--updates' })
+    approvals.push({ pluginId, version, integrity, worker: true, live: mode === '--updates' })
+  }
+  const name = '@cherrystudio/official-' + pluginId.slice('cherry.'.length)
+  const metadata = join(path, 'metadata.json')
+  writeFileSync(
+    join(folder, metadata),
+    JSON.stringify({ name, version, cherrySource: sha, repository: { directory }, dist: { integrity } })
+  )
+  documents['https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version] = metadata
+  for (const file of ['README.md', 'README.zh.md', 'src/assets/icon.svg', 'plugin.json']) {
+    const dest = join(pluginId, file)
+    cpSync(join(directory, file), join(folder, dest))
+    documents['https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + sha + '/' + directory + '/' + file] = dest
   }
 }
 function approve(name) {
@@ -41,29 +59,34 @@ append('', 'github')
 append('git', 'catalog')
 approve('approvals')
 if (mode === '--updates') {
-  for (const version of ['1.1.0', '1.2.0', '1.3.0', '1.4.0']) {
+  for (const version of [firstUpdate, incompatible, liveUpdate, restartUpdate]) {
     const build = join(root, 'build-' + version)
     cpSync(join(root, 'build'), build, { recursive: true })
     const manifest = join(build, 'plugin.json')
     const plugin = JSON.parse(readFileSync(manifest, 'utf8'))
-    assert.equal(plugin.version, '1.0.0')
+    assert.equal(plugin.version, githubVersion)
     plugin.version = version
     const extension = plugin.extensions['com.cherryai.studio']
-    if (version === '1.2.0') extension.engines.sdk = '^2.0.0'
+    if (version === incompatible) extension.engines.sdk = '^2.0.0'
     writeFileSync(manifest, JSON.stringify(plugin, null, 2) + '\n')
     const entry = join(build, extension.native.server)
     const source = readFileSync(entry, 'utf8')
-    assert.equal(source.split('version: "1.0.0"').length, 2)
-    writeFileSync(entry, source.replace('version: "1.0.0"', 'version: "' + version + '"'))
-    const detail = join(build, 'com.cherryai.studio/apps/detail.html')
-    writeFileSync(
-      detail,
-      readFileSync(detail, 'utf8').replace('<title>GitHub</title>', '<title>GitHub ' + version + '</title>')
-    )
+    const original = 'version: "' + githubVersion + '"'
+    assert.equal(source.split(original).length, 2)
+    let next = source.replace(original, 'version: "' + version + '"')
+    if (version === firstUpdate) {
+      // A signed replacement changes the only tool, keeping the review component and desktop unchanged.
+      assert.equal(next.split('"get_pull_request"').length, 2)
+      next = next.replace('"get_pull_request"', '"read_pull_request"')
+    }
+    writeFileSync(entry, next)
+    const page = join(build, 'com.cherryai.studio/apps/index.html')
+    writeFileSync(page, readFileSync(page, 'utf8').replace('<head>', '<head><title>GitHub ' + version + '</title>'))
     appendFileSync(join(build, extension.workers.summary.entry), '\nglobalThis.trialVersion = "' + version + '"\n')
     cli('cli', 'pack', build, join(folder, version))
     append(version, 'catalog-' + version)
     // Offer the first update only after a newer incompatible release is also in the catalog.
-    if (version !== '1.1.0') approve('approvals-' + version)
+    if (version !== firstUpdate) approve('approvals-' + version)
   }
 }
+writeFileSync(join(folder, 'documents.json'), JSON.stringify(documents))

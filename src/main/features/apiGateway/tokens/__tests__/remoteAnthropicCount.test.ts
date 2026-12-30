@@ -1,7 +1,9 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Model } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
+import { makeModel } from '@main/ai/__tests__/fixtures/model'
+import { makeProvider } from '@main/ai/__tests__/fixtures/provider'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const mocks = vi.hoisted(() => ({ countTokens: vi.fn(), providerToAiSdkConfig: vi.fn(), clientOptions: vi.fn() }))
 
@@ -23,10 +25,13 @@ import { tryRemoteAnthropicCount } from '../remoteAnthropicCount'
 const request = { messages: [{ role: 'user', content: 'hi' }] } as unknown as Parameters<
   typeof tryRemoteAnthropicCount
 >[0]
-const provider = { id: 'p' } as Provider
-const model = {} as Model
+const provider = makeProvider({ id: 'p' })
+const model = makeModel({ id: 'p::catalog-id', providerId: 'p', apiModelId: 'claude' })
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  MockMainPreferenceServiceUtils.resetMocks()
+})
 
 describe('tryRemoteAnthropicCount', () => {
   it('returns the count, reuses the provider fetch/headers, and passes the abort signal', async () => {
@@ -52,6 +57,23 @@ describe('tryRemoteAnthropicCount', () => {
         defaultHeaders: headers
       })
     )
+  })
+
+  it.each([
+    { exemption: 'provider', settings: { exemptProviderIds: [provider.id] }, baseURL: 'https://api.x/v1' },
+    { exemption: 'catalog model', settings: { exemptModelIds: [model.id] }, baseURL: 'https://api.x/v1' },
+    { exemption: 'local endpoint', settings: { exemptLocalModels: true }, baseURL: 'http://127.0.0.1:8080/v1' }
+  ])('keeps authoritative counting for an exempt $exemption', async ({ settings, baseURL }) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      enabled: true,
+      ...settings
+    })
+    mocks.providerToAiSdkConfig.mockResolvedValue({ providerSettings: { baseURL, apiKey: 'k' } })
+    mocks.countTokens.mockResolvedValue({ input_tokens: 51 })
+
+    expect(await tryRemoteAnthropicCount(request, provider, model, 'claude')).toBe(51)
+    expect(mocks.countTokens).toHaveBeenCalledWith({ model: 'claude', ...request }, { signal: undefined })
   })
 
   it('returns undefined (→ local fallback) when creds are relay-shaped / missing', async () => {

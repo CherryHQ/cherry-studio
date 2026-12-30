@@ -1,5 +1,3 @@
-import { fileTypeFromBuffer } from 'file-type'
-
 /** Target square dimension for normalized entity images (avatar / logo). */
 const ENTITY_IMAGE_DIMENSION = 128
 /** Decode-work bound: a small file can still declare huge dimensions (bomb). */
@@ -29,16 +27,19 @@ export async function transcodeToEntityWebp(bytes: Uint8Array): Promise<Buffer> 
 }
 
 /**
- * Re-encode image bytes to PNG, passing them through untouched when they already are one — for
- * consumers that only decode PNG. Throws on input sharp cannot decode (BMP, or non-image bytes).
+ * Apply EXIF orientation and any size limit in one pass before PNG encoding strips the metadata.
+ * Pass through PNGs that already have the correct orientation and dimensions.
  */
-export async function transcodeToPng(bytes: Uint8Array): Promise<Uint8Array> {
-  if ((await fileTypeFromBuffer(bytes))?.mime === 'image/png') {
-    return bytes
-  }
-
+export async function transcodeToPng(bytes: Uint8Array, maxEdge?: number): Promise<Uint8Array> {
   const sharp = (await import('sharp')).default
-  return sharp(bytes).png().toBuffer()
+  const image = sharp(bytes, { failOn: 'none' })
+  const { format, orientation, width, height } = await image.metadata()
+  const needsResize = maxEdge !== undefined && (width > maxEdge || height > maxEdge)
+  if (format === 'png' && (!orientation || orientation === 1) && !needsResize) return bytes
+
+  image.autoOrient()
+  if (needsResize) image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true })
+  return image.png().toBuffer()
 }
 
 /**

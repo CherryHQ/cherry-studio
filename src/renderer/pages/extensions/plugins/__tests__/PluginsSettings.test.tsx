@@ -6,7 +6,6 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -24,6 +23,7 @@ import {
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { McpComponentAccess, ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
@@ -694,6 +694,54 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     expect(toggle()).toBeChecked()
     expect(toggle()).toBeEnabled()
     error.mockRestore()
+  })
+
+  it('withholds auto-approval only for tools marked as requiring approval by the host', async () => {
+    const id = 'builtin.app'
+    const item = {
+      id,
+      version: '1.0.0',
+      builtin: true,
+      source: 'builtin',
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      display: { displayName: 'App' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'mcp',
+          name: 'app',
+          type: 'inMemory',
+          sourceFile: id,
+          tools: ['redaction_status', 'redaction_update', 'another_sensitive_tool']
+        }
+      ]
+    }
+    vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
+      if (route === 'plugin.get') return item
+      if (route === 'plugin.catalog') return [item]
+      if (route === 'plugin.access.get')
+        return {
+          disabledSkills: [],
+          servers: {
+            app: {
+              enabled: true,
+              toolSettings: {
+                redaction_update: { autoApprove: true, alwaysAsk: true },
+                another_sensitive_tool: { alwaysAsk: true }
+              }
+            }
+          }
+        }
+      return undefined
+    }) as typeof ipcApi.request)
+    render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
+    expect(await screen.findByRole('switch', { name: /enable.*redaction_update/i })).toBeEnabled()
+    expect(screen.queryByRole('switch', { name: /auto approve.*redaction_update/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: /auto approve.*another_sensitive_tool/i })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Approval required')).toHaveLength(2)
+    expect(screen.getByRole('switch', { name: /auto approve.*redaction_status/i })).toBeEnabled()
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {

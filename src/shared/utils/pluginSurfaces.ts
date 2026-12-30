@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -25,26 +25,34 @@ const assetName = z
 const location = {
   id,
   order,
-  icon: z.enum(GEN_UI_ICON_NAMES).optional(),
+  icon: genUiIconSymbol.optional(),
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
 const control = z.strictObject({ id, order })
-const labeledControl = control.extend({ labelKey: label })
+const labeledControl = z.strictObject({ ...location, labelKey: label })
+const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
 const versionControl = z
   .strictObject({
     version: z.literal(1),
+    changeEvent: controlEvent.optional(),
     branch: control.optional(),
     header: labeledControl.optional(),
     summary: labeledControl.optional(),
-    clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
+    clone: labeledControl
+      .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
+      .optional(),
     projectSettings: control.optional(),
     options: control.extend({ provisionerId: id }).optional(),
-    badge: labeledControl.extend({ provisionerId: id, defaultVisible: z.boolean().optional() }).optional(),
-    diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
+    diff: control
+      .extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/), events: z.array(controlEvent).max(8).optional() })
+      .optional(),
     statusTitleKey: label.optional()
   })
-  .refine(({ version: _version, ...controls }) => Object.values(controls).some(Boolean), 'No version controls')
+  .refine(
+    ({ version: _version, changeEvent: _event, ...controls }) => Object.values(controls).some(Boolean),
+    'No version controls'
+  )
 export const surfaceDeclaration = z
   .strictObject({
     i18n: pluginResources.optional(),
@@ -59,7 +67,6 @@ export const surfaceDeclaration = z
       .optional(),
     versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
-    routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
       .array(z.strictObject({ ...location, route: id, titleKey: label }))
       .max(16)
@@ -87,25 +94,21 @@ export const surfaceDeclaration = z
     header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(
-    ({ versionControl: vcs, badge, header, summary, workspace, settings, setup }) =>
+    ({ versionControl: vcs, header, summary, workspace, settings, setup }) =>
       !vcs ||
       (!(vcs.header && header) &&
         !(vcs.summary && summary) &&
-        !(vcs.badge && badge) &&
         !(vcs.clone && workspace) &&
         (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
   )
-  .refine(({ routes, header, panel, summary, launchpad }) => {
-    const ids = new Set(routes.map((route) => route.id))
-    return (
-      ids.size === routes.length &&
+  .refine(
+    ({ header, panel, summary, launchpad }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
-      launchpad.every((entry) => ids.has(entry.route)) &&
-      (!header?.route || (panel && ids.has(header.route))) &&
-      (!panel || (routes.length > 0 && !!(summary || header)))
-    )
-  }, 'Ambiguous or missing route')
+      (!header?.route || !!panel) &&
+      (!panel || !!(summary || header)),
+    'Duplicate launcher or missing panel contribution'
+  )
 
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
@@ -113,6 +116,7 @@ export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
   workspaceId: z.string().min(1).max(256).nullable(),
   environmentId: z.string().min(1).max(256).nullable(),
+  environment: z.strictObject({ provisionerId: id, label: z.string().max(4096) }).optional(),
   workspacePath: z.string().min(1).max(4096).nullable(),
   locale: z.string().min(1).max(64)
 })
