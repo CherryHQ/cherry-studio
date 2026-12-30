@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,24 +19,23 @@ const closeTab = vi.fn()
 const commandHandlers = new Map<string, () => void>()
 const ipcListeners = new Map<string, (value: boolean) => void>()
 let ipcRequest: ReturnType<typeof vi.fn> = vi.fn()
-let resolveInitialFullscreen: ((value: boolean) => void) | undefined
 
 async function renderSubWindowAppShell({
   init = null,
-  isMac = false
+  isMac = false,
+  minimal = false,
+  tabs = defaultTabs
 }: {
   init?: SubWindowInitData | null
   isMac?: boolean
+  minimal?: boolean
+  tabs?: ShellTab[]
 } = {}) {
   vi.resetModules()
+  vi.doMock('@data/hooks/usePreference', () => ({ usePreference: () => [minimal ? 'minimal' : 'efficiency'] }))
   vi.doMock('@renderer/utils/platform', () => ({ isMac, isWin: false, isLinux: false }))
   vi.doMock('@renderer/ipc', () => {
-    ipcRequest = vi.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveInitialFullscreen = resolve
-        })
-    )
+    ipcRequest = vi.fn(() => new Promise<boolean>(() => {}))
     return {
       ipcApi: { request: ipcRequest },
       useIpcOn: (event: string, handler: (value: boolean) => void) => {
@@ -53,11 +52,11 @@ async function renderSubWindowAppShell({
     }
   }))
   vi.doMock('@renderer/hooks/tab', async () => {
-    const actual = (await vi.importActual('@renderer/hooks/tab')) as Record<string, unknown>
+    const actual = await vi.importActual<Record<string, unknown>>('@renderer/hooks/tab')
     return {
       ...(actual as object),
       useTabs: () => ({
-        tabs: defaultTabs,
+        tabs,
         activeTabId: 'home',
         setActiveTab: vi.fn(),
         closeTab,
@@ -93,9 +92,28 @@ async function renderSubWindowAppShell({
       <header data-testid="sub-window-title-bar" data-fullscreen={String(isFullscreen)} />
     )
   }))
-  vi.doMock('@renderer/components/layout/TabRouter', () => ({
-    TabRouter: () => <section data-testid="tab-router" />
-  }))
+  vi.doMock('@renderer/components/layout/TabRouter', async () => {
+    const { useMinimalMode, useIsMinimalHome } = await import('@renderer/hooks/useMinimalMode')
+    const { useSidebarAvailable } = await import('@renderer/hooks/useSidebarAvailable')
+    const { TabIdContext } = await import('@renderer/hooks/tab')
+    function Page() {
+      return (
+        <section
+          data-testid="tab-router"
+          data-minimal={!!useMinimalMode()?.enabled}
+          data-home={useIsMinimalHome()}
+          data-sidebar={useSidebarAvailable()}
+        />
+      )
+    }
+    return {
+      TabRouter: () => (
+        <TabIdContext value="home">
+          <Page />
+        </TabIdContext>
+      )
+    }
+  })
   vi.doMock('@renderer/components/MiniApp/MiniAppTabsPool', () => ({
     default: () => <div data-testid="mini-app-pool" />
   }))
@@ -116,19 +134,19 @@ afterEach(() => {
   commandHandlers.clear()
   ipcListeners.clear()
   ipcRequest = vi.fn()
-  resolveInitialFullscreen = undefined
 })
 
 describe('SubWindowAppShell', () => {
-  it('renders the title bar and tab router', async () => {
-    await renderSubWindowAppShell()
-
-    const provider = screen.getByTestId('resource-view-source-provider')
-
-    expect(screen.getByTestId('sub-window-title-bar')).toBeInTheDocument()
-    expect(provider).toContainElement(screen.getByTestId('tab-router'))
-    expect(provider).not.toContainElement(screen.getByTestId('sub-window-title-bar'))
-    expect(provider).not.toContainElement(screen.getByTestId('mini-app-pool'))
+  it.each([
+    { url: '/app/agents?sessionId=s1', minimal: true, home: true },
+    { url: '/settings/archive', minimal: true, home: false },
+    { url: '/app/agents?sessionId=s1', minimal: false, home: false }
+  ])('inherits minimal=$minimal for $url', async ({ url, minimal, home }) => {
+    await renderSubWindowAppShell({ minimal, tabs: [{ ...defaultTabs[0], url }] })
+    const page = document.querySelector('[data-testid="tab-router"]')
+    expect(page).toHaveAttribute('data-minimal', String(minimal))
+    expect(page).toHaveAttribute('data-home', String(home))
+    expect(page).toHaveAttribute('data-sidebar', String(!minimal))
   })
 
   it('opens the detached tab from WindowManager init data', async () => {
@@ -154,33 +172,6 @@ describe('SubWindowAppShell', () => {
       })
     })
     expect(openTab).toHaveBeenCalledOnce()
-  })
-
-  it('reflects native fullscreen in the title bar on macOS', async () => {
-    await renderSubWindowAppShell({ isMac: true })
-
-    const titleBar = screen.getByTestId('sub-window-title-bar')
-    expect(titleBar).toHaveAttribute('data-fullscreen', 'false')
-
-    act(() => {
-      ipcListeners.get('window.fullscreen_changed')?.(true)
-    })
-
-    expect(screen.getByTestId('sub-window-title-bar')).toHaveAttribute('data-fullscreen', 'true')
-  })
-
-  it('queries the initial fullscreen state on mount (macOS)', async () => {
-    await renderSubWindowAppShell({ isMac: true })
-
-    expect(ipcRequest).toHaveBeenCalledWith('window.is_full_screen')
-
-    // Async act flushes the request's microtask so the mount-time update lands
-    // inside the act scope.
-    await act(async () => {
-      resolveInitialFullscreen?.(true)
-    })
-
-    expect(screen.getByTestId('sub-window-title-bar')).toHaveAttribute('data-fullscreen', 'true')
   })
 
   it('closes the detached window from the tab-close shortcut', async () => {

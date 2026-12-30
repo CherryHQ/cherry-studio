@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -10,7 +11,11 @@ import { getComposerToolbarManifestsForScope } from '@renderer/components/compos
 import { type ComposerToolScope, TopicType } from '@renderer/components/composer/tools/types'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUS from '@renderer/i18n/locales/en-us.json'
+
+vi.unmock('@cherrystudio/ui')
 
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(async () => {}),
@@ -105,6 +110,19 @@ function renderRuntime(scope: ComposerToolScope = TopicType.Chat) {
   return { launchers, registerLaunchers }
 }
 
+function renderMinimalDictationButton() {
+  return render(
+    <MinimalModeContext value={{ enabled: true, homeTabId: 'agent' }}>
+      <TabIdContext value="agent">
+        <QuickPanelProvider>
+          <ComposerDictationButton />
+          <button type="button">Next control</button>
+        </QuickPanelProvider>
+      </TabIdContext>
+    </MinimalModeContext>
+  )
+}
+
 function latestLauncher(rendered: ReturnType<typeof renderRuntime>) {
   return rendered.launchers.at(-1)?.[0]
 }
@@ -124,15 +142,46 @@ describe('dictationTool', () => {
     mocks.transcribeRecording.mockClear()
   })
 
+  it('hides the launcher and shared microphone while Off and restores both on On', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', 'off')
+    const rendered = renderRuntime()
+    await waitFor(() => expect(latestLauncher(rendered)?.hidden).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Start dictation' })).toBeNull()
+    act(() => {
+      MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', '')
+      mocks.snapshot = { ...mocks.snapshot }
+      mocks.listener?.()
+    })
+    await waitFor(() => expect(latestLauncher(rendered)?.hidden).toBe(false))
+    expect(screen.getByRole('button', { name: 'Start dictation' })).toBeInTheDocument()
+  })
+
   it('starts scoped dictation only after the user invokes the launcher and passes no preference overrides', async () => {
     const rendered = renderRuntime()
     await waitFor(() => expect(latestLauncher(rendered)).toBeDefined())
 
     expect(mocks.startScoped).not.toHaveBeenCalled()
+    expect(latestLauncher(rendered)?.description).toBeUndefined()
+    expect(latestLauncher(rendered)?.submenu?.some((item) => item.id === 'dictation:open-settings')).toBe(false)
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start dictation' }))
 
     expect(mocks.startScoped).toHaveBeenCalledOnce()
     expect(mocks.startScoped).toHaveBeenCalledWith()
+  })
+
+  it('lets the toolbar start dictation before any quick panel tool registers', async () => {
+    render(
+      <QuickPanelProvider>
+        <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+          <ComposerDictationButton />
+        </ComposerToolRuntimeProvider>
+      </QuickPanelProvider>
+    )
+
+    const button = screen.getByRole('button', { name: 'Start dictation' })
+    expect(button).toBeEnabled()
+    await userEvent.setup().click(button)
+    expect(mocks.startScoped).toHaveBeenCalledOnce()
   })
 
   it('exposes recording status, elapsed time, stop, and cancel through one shared launcher', async () => {
@@ -156,6 +205,46 @@ describe('dictationTool', () => {
     expect(mocks.cancel).toHaveBeenCalledOnce()
   })
 
+  it('closes the previous tooltip at recording start and shows only the stop label after a fresh hover', async () => {
+    const user = userEvent.setup()
+    renderMinimalDictationButton()
+    await user.hover(screen.getByRole('button', { name: 'Start dictation' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Start dictation$/)
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+    const stop = screen.getByRole('button', { name: 'Stop recording' })
+    await user.unhover(stop)
+    await user.hover(stop)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Stop recording$/)
+  })
+
+  it('does not reopen the tooltip on keyboard activation, but allows a new keyboard focus to show it', async () => {
+    const user = userEvent.setup()
+    mocks.startScoped.mockImplementationOnce(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
+      mocks.listener?.()
+      return { result: Promise.resolve() }
+    })
+    renderMinimalDictationButton()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Start dictation' })).toHaveFocus()
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Start dictation$/)
+
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: 'Stop recording' })).toHaveFocus()
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Next control' })).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Stop recording$/)
+  })
+
   it('returns to the inactive microphone after no speech instead of leaving an empty recording capsule', async () => {
     mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
     const rendered = renderRuntime()
@@ -171,6 +260,7 @@ describe('dictationTool', () => {
     expect(await screen.findByRole('button', { name: 'Start dictation' })).toBeEnabled()
     expect(latestLauncher(rendered)?.active).toBe(false)
     expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.status.no_speech'])
+    expect(latestLauncher(rendered)?.submenu?.some((item) => item.id === 'dictation:open-settings')).toBe(false)
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Retry transcription' })).not.toBeInTheDocument()
     expect(screen.queryByText('3 s')).not.toBeInTheDocument()
@@ -259,24 +349,51 @@ describe('dictationTool', () => {
     expect(mocks.discard).toHaveBeenCalledOnce()
   })
 
-  it('keeps configuration failures discoverable with localized detail and a Voice Settings recovery action', async () => {
+  it.each([TopicType.Chat, 'painting'] as const)(
+    'explains the missing recognition model and offers Local Models recovery in %s',
+    async (scope) => {
+      const rendered = renderRuntime(scope)
+      await waitFor(() => expect(latestLauncher(rendered)).toBeDefined())
+
+      act(() => {
+        mocks.snapshot = {
+          phase: 'failed',
+          elapsedMs: 0,
+          recoveryAvailable: false,
+          error: 'model_required'
+        }
+        mocks.listener?.()
+      })
+
+      const launcher = latestLauncher(rendered)!
+      expect(launcher.description).toBe(enUS['settings.voice.status.model_required'])
+      expect(launcher.disabled).toBe(false)
+      await userEvent.setup().hover(screen.getByRole('button', { name: 'Start dictation' }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(enUS['settings.voice.status.model_required'])
+      const recovery = launcher.submenu?.find((item) => item.id === 'dictation:open-settings')
+      expect(recovery?.label).toBe(enUS['settings.dependencies.localModels.title'])
+      recovery?.action?.({} as never)
+      expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/local-models')
+    }
+  )
+
+  it.each([
+    ['microphone_permission', 'settings.voice.microphone.denied'],
+    ['asset_required', 'settings.voice.status.asset_required']
+  ] as const)('keeps %s recovery in Voice Settings', async (error, descriptionKey) => {
     const rendered = renderRuntime()
     await waitFor(() => expect(latestLauncher(rendered)).toBeDefined())
 
     act(() => {
-      mocks.snapshot = {
-        phase: 'failed',
-        elapsedMs: 0,
-        recoveryAvailable: false,
-        error: 'model_required'
-      }
+      mocks.snapshot = { phase: 'failed', elapsedMs: 0, recoveryAvailable: false, error }
       mocks.listener?.()
     })
 
     const launcher = latestLauncher(rendered)!
-    expect(launcher.description).toBe(enUS['settings.voice.status.unconfigured'])
-    expect(launcher.disabled).toBe(false)
-    launcher.submenu?.find((item) => item.id === 'dictation:open-settings')?.action?.({} as never)
+    expect(launcher.description).toBe(enUS[descriptionKey])
+    const recovery = launcher.submenu?.find((item) => item.id === 'dictation:open-settings')
+    expect(recovery?.label).toBe(enUS['settings.voice.action.open_settings'])
+    recovery?.action?.({} as never)
     expect(mocks.openSettingsTab).toHaveBeenCalledWith('/settings/voice')
   })
 

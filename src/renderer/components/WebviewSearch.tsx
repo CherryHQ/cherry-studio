@@ -218,7 +218,7 @@ const WebviewSearch: FC<WebviewSearchProps> = ({
       const guestTarget = event.target instanceof Element && event.target.tagName === 'WEBVIEW' ? event.target : null
       if (guestTarget && guestTarget !== webviewRef.current) return
 
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
         // Only the pane that owns the shortcut opens; the others must not, or
         // one keypress opens every mounted pane's search overlay.
         if (!guestTarget && !hostShortcutEnabled) return
@@ -308,7 +308,7 @@ const WebviewSearch: FC<WebviewSearchProps> = ({
         onChange={(e) => setQuery(e.target.value)}
         spellCheck={false}
         placeholder={t('common.search')}
-        className="h-8 w-60 border-0 bg-transparent px-2 py-0 shadow-none focus-visible:border-transparent focus-visible:ring-0"
+        className="h-8 w-60 border-0 bg-transparent px-2 py-0 shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none"
       />
       <span
         className="text-muted-foreground min-w-11 text-center text-sm tabular-nums"

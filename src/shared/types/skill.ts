@@ -11,6 +11,8 @@ import * as z from 'zod'
 // ============================================================================
 
 export const SkillSearchSourceSchema = z.enum(['claude-plugins.dev', 'skills.sh', 'clawhub.ai', 'github'])
+export const RepositorySkillRegistrySchema = SkillSearchSourceSchema.extract(['skills.sh', 'claude-plugins.dev'])
+export type RepositorySkillRegistry = z.infer<typeof RepositorySkillRegistrySchema>
 export type SkillSearchSource = z.infer<typeof SkillSearchSourceSchema>
 
 // ============================================================================
@@ -56,6 +58,7 @@ export const SkillsShSearchItemSchema = z.object({
   id: z.string(), // "owner/repo/skill-name"
   skillId: z.string(),
   name: z.string(),
+  description: z.string().nullish(),
   installs: z.number(),
   source: z.string() // "owner/repo"
 })
@@ -145,6 +148,8 @@ export const InstalledSkillSchema = z.object({
   folderName: z.string(),
   source: z.string(),
   sourceUrl: z.string().nullable(),
+  sourcePluginId: z.string().nullable().optional(),
+  sourcePluginSkillPath: z.string().nullable().optional(),
   namespace: z.string().nullable(),
   author: z.string().nullable(),
   version: z.string().nullable(),
@@ -152,6 +157,8 @@ export const InstalledSkillSchema = z.object({
   contentHash: z.string(),
   isGlobalEnabled: z.boolean(),
   isEnabled: z.boolean(),
+  /** Whether the skill is projected into ~/.agents/skills for external agents. */
+  mirrorEnabled: z.boolean(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime()
 })

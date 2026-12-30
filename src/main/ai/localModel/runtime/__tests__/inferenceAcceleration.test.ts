@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isLocalInferenceHardwareAccelerationSupported, resolveLocalInferenceProfile } from '../inferenceAcceleration'
+import { resolveLocalInferenceProfile } from '../inferenceAcceleration'
 
 describe('local inference acceleration profiles', () => {
   it.each([
@@ -19,7 +19,6 @@ describe('local inference acceleration profiles', () => {
     { platform: 'win32', arch: 'x64' },
     { platform: 'win32', arch: 'arm64' }
   ] as const)('uses the DirectML-safe profile on $platform-$arch', (target) => {
-    expect(isLocalInferenceHardwareAccelerationSupported(target)).toBe(true)
     expect(resolveLocalInferenceProfile(true, target)).toEqual({
       id: 'directml',
       transformersDevice: 'dml',
@@ -34,7 +33,6 @@ describe('local inference acceleration profiles', () => {
   it('uses CoreML on Apple Silicon', () => {
     const target = { platform: 'darwin', arch: 'arm64' } as const
 
-    expect(isLocalInferenceHardwareAccelerationSupported(target)).toBe(true)
     expect(resolveLocalInferenceProfile(true, target)).toEqual({
       id: 'coreml',
       transformersDevice: 'coreml',
@@ -50,7 +48,6 @@ describe('local inference acceleration profiles', () => {
     { platform: 'linux', arch: 'arm64' },
     { platform: 'darwin', arch: 'x64' }
   ] as const)('keeps CPU and reports no hardware option on $platform-$arch', (target) => {
-    expect(isLocalInferenceHardwareAccelerationSupported(target)).toBe(false)
     expect(resolveLocalInferenceProfile(true, target).id).toBe('cpu')
   })
 })

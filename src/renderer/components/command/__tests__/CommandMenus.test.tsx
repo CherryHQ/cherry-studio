@@ -1,7 +1,10 @@
+import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { type MouseEvent as ReactMouseEvent, useEffect } from 'react'
+import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useRef, useState } from 'react'
 import type ReactType from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 
 const { loggerErrorMock, loggerWarnMock, preferenceValues, showNativePopupMenuMock } = vi.hoisted(() => ({
   loggerErrorMock: vi.fn(),
@@ -23,7 +26,7 @@ vi.mock('@logger', () => ({
 
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: (key: string) => [preferenceValues[key] ?? false, vi.fn()],
-  useMultiplePreferences: () => [preferenceValues, vi.fn()]
+  useMultiplePreferences: () => [{ ...preferenceValues }, vi.fn()]
 }))
 
 vi.mock('@renderer/utils/platform', () => ({
@@ -35,20 +38,27 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
 
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async () => {
+  const { KeyboardLayerProvider } = await import('@cherrystudio/ui/components/primitives/keyboard-layer')
   const React = require('react') as typeof ReactType
   const MenuOpenContext = React.createContext<((open: boolean) => void) | null>(null)
 
   return {
+    KeyboardLayerProvider,
     ContextMenu: ({
       children,
+      open,
       onOpenChange
     }: {
       children: React.ReactNode
+      open?: boolean
       onOpenChange?: (open: boolean) => void
     }) => (
       <MenuOpenContext value={onOpenChange ?? null}>
-        <div>{children}</div>
+        <div data-testid="context-menu-root" data-state={open ? 'open' : 'closed'}>
+          {children}
+          <button type="button" data-testid="cancel-open-menu" onClick={() => onOpenChange?.(false)} />
+        </div>
       </MenuOpenContext>
     ),
     ContextMenuTrigger: ({
@@ -60,8 +70,10 @@ vi.mock('@cherrystudio/ui', () => {
     }) => {
       const onOpenChange = React.use(MenuOpenContext)
       const handleContextMenu = (e: React.MouseEvent) => {
-        onOpenChange?.(true)
         onContextMenu?.(e)
+        if (!e.defaultPrevented) {
+          onOpenChange?.(true)
+        }
       }
       return <span onContextMenu={handleContextMenu}>{children}</span>
     },
@@ -130,13 +142,18 @@ vi.mock('@cherrystudio/ui', () => {
 
     DropdownMenu: ({
       children,
+      open,
       onOpenChange
     }: {
       children: React.ReactNode
+      open?: boolean
       onOpenChange?: (open: boolean) => void
     }) => (
       <MenuOpenContext value={onOpenChange ?? null}>
-        <div>{children}</div>
+        <div data-testid="dropdown-menu-root" data-state={open ? 'open' : 'closed'}>
+          {children}
+          <button type="button" data-testid="cancel-open-menu" onClick={() => onOpenChange?.(false)} />
+        </div>
       </MenuOpenContext>
     ),
     DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => {
@@ -193,18 +210,16 @@ vi.mock('@cherrystudio/ui', () => {
         {children}
       </span>
     ),
-    Scrollbar: ({ children, className }: React.HTMLAttributes<HTMLDivElement>) => (
-      <div data-testid="mock-scrollbar" className={className}>
-        {children}
-      </div>
-    )
+    ScrollArea: MockCherrystudioUI.ScrollArea
   }
 })
 
 import { useCommandHandler } from '@renderer/hooks/command'
+import { commandService } from '@renderer/services/command'
 
 import { CommandContextKeyProvider } from '../CommandContextKeyProvider'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '../CommandMenus'
+import { CommandFocusScope } from '../CommandFocusScope'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '../CommandMenus'
 import { CommandProvider } from '../CommandProvider'
 
 function RegisteredTopicCreate({ onExecute }: { onExecute: () => void }) {
@@ -213,20 +228,18 @@ function RegisteredTopicCreate({ onExecute }: { onExecute: () => void }) {
 }
 
 function renderMenu({
-  extraItems = [],
+  contributions = [],
   onExecute = vi.fn(),
   onOpenChange,
-  getExtraItems,
-  pendingExtraItems,
+  resolveContributions,
+  pendingContributions,
   location = 'chat.input.tools.context'
 }: {
-  extraItems?: readonly CommandContextMenuExtraItem[]
+  contributions?: readonly MenuAction[]
   onExecute?: () => void
   onOpenChange?: (open: boolean) => void
-  getExtraItems?: (
-    event: ReactMouseEvent
-  ) => readonly CommandContextMenuExtraItem[] | PromiseLike<readonly CommandContextMenuExtraItem[]>
-  pendingExtraItems?: readonly CommandContextMenuExtraItem[]
+  resolveContributions?: (event: ReactMouseEvent) => readonly MenuAction[] | PromiseLike<readonly MenuAction[]>
+  pendingContributions?: readonly MenuAction[]
   location?: Parameters<typeof CommandContextMenu>[0]['location']
 } = {}) {
   return render(
@@ -235,10 +248,10 @@ function renderMenu({
         <RegisteredTopicCreate onExecute={onExecute} />
         <CommandContextMenu
           location={location}
-          extraItems={extraItems}
-          pendingExtraItems={pendingExtraItems}
+          contributions={contributions}
+          pendingContributions={pendingContributions}
           onOpenChange={onOpenChange}
-          getExtraItems={getExtraItems}>
+          resolveContributions={resolveContributions}>
           <button type="button">trigger</button>
         </CommandContextMenu>
       </CommandProvider>
@@ -246,13 +259,91 @@ function renderMenu({
   )
 }
 
+function NativeMenuSurface({
+  name,
+  active = true,
+  popup = false,
+  resolveContributions,
+  onSelect = () => {}
+}: {
+  name: string
+  active?: boolean
+  popup?: boolean
+  resolveContributions?: Parameters<typeof CommandContextMenu>[0]['resolveContributions']
+  onSelect?: () => void
+}) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  return (
+    <CommandFocusScope rootRef={rootRef} active={active}>
+      <div ref={rootRef}>
+        <NativeMenuActions name={name} />
+        {popup ? (
+          <CommandPopupMenu
+            location="chat.input.tools.context"
+            contributions={[{ type: 'command', id: 'custom', label: 'Custom', run: onSelect }]}>
+            <button type="button">Open {name}</button>
+          </CommandPopupMenu>
+        ) : (
+          <CommandContextMenu
+            location="chat.input.tools.context"
+            resolveContributions={resolveContributions}
+            contributions={[{ type: 'command', id: 'custom', label: 'Custom', run: onSelect }]}>
+            <button type="button">Open {name}</button>
+          </CommandContextMenu>
+        )}
+      </div>
+    </CommandFocusScope>
+  )
+}
+
+function NativeMenuActions({ name }: { name: string }) {
+  const [count, setCount] = useState(0)
+  useCommandHandler('topic.create', () => setCount((value) => value + 1))
+  return <output aria-label={`${name} actions`}>{count}</output>
+}
+
+function NativeTargetActions({ target, onExecute }: { target: string; onExecute: (target: string) => void }) {
+  const execute = useCallback(() => onExecute(target), [onExecute, target])
+  useCommandHandler('topic.create', execute)
+  return null
+}
+
+function NativeTargetMenu({ target, onExecute }: { target: string; onExecute: (target: string) => void }) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  return (
+    <CommandFocusScope rootRef={rootRef}>
+      <div ref={rootRef}>
+        <NativeTargetActions target={target} onExecute={onExecute} />
+        <CommandPopupMenu location="chat.input.tools.context">
+          <button type="button">Open {target}</button>
+        </CommandPopupMenu>
+      </div>
+    </CommandFocusScope>
+  )
+}
+
+function MenuProviders({ children }: { children: ReactNode }) {
+  return (
+    <CommandContextKeyProvider>
+      <CommandProvider>{children}</CommandProvider>
+    </CommandContextKeyProvider>
+  )
+}
+
+function pressCreate(target: HTMLElement) {
+  fireEvent.keyDown(target, { key: 'n', code: 'KeyN', metaKey: true })
+}
+
 describe('CommandContextMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     preferenceValues['menu.presentation_mode'] = 'native'
     window.api = {
-      command: {
-        showNativePopupMenu: showNativePopupMenuMock
+      ipcApi: {
+        request: async (_route: string, input: any) => ({
+          ok: true,
+          data: await showNativePopupMenuMock(input.model, input.anchor)
+        })
       }
     } as never
   })
@@ -261,12 +352,407 @@ describe('CommandContextMenu', () => {
     cleanup()
   })
 
-  it('passes command and extra items to the native menu and runs the selected extra action', async () => {
+  it('rejects a native action when its resource is replaced before selection', async () => {
+    const run = vi.fn()
+    const result = Promise.withResolvers<{ type: 'custom'; id: string }>()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    const row = (resourceId: string) => (
+      <MenuProviders>
+        <CommandContextMenu
+          location="resource.context"
+          target={{ resourceId }}
+          contributions={[{ type: 'command', id: 'rename', label: 'Rename', run: () => run(resourceId) }]}>
+          <button type="button">row</button>
+        </CommandContextMenu>
+      </MenuProviders>
+    )
+    const view = render(row('a'))
+    fireEvent.contextMenu(screen.getByText('row'))
+    await waitFor(() => expect(showNativePopupMenuMock).toHaveBeenCalledOnce())
+    view.rerender(row('b'))
+    await act(async () => result.resolve({ type: 'custom', id: 'rename' }))
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('orders view, built-in and plugin commands together and dispatches through the owning view', async ({
+    onTestFinished
+  }) => {
+    onTestFinished(
+      fixture.menu('chat.input.tools.context', {
+        type: 'command',
+        command: 'plugin.demo.before',
+        label: 'First',
+        group: 'chat',
+        order: 1
+      })
+    )
+    const run = vi.fn()
+    showNativePopupMenuMock.mockResolvedValueOnce({ type: 'custom', id: 'chat.inspect' })
+    renderMenu({
+      contributions: [{ type: 'command', id: 'chat.inspect', label: 'Inspect', group: 'chat', order: 5, run }]
+    })
+    fireEvent.contextMenu(screen.getByText('trigger'))
+    await waitFor(() => expect(run).toHaveBeenCalledOnce())
+    expect(showNativePopupMenuMock.mock.calls[0][0].items).toMatchObject([
+      { type: 'custom', label: 'First' },
+      { type: 'custom', label: 'Inspect' },
+      { type: 'command', command: 'topic.create' }
+    ])
+  })
+
+  it('keeps the focused command executable when a plugin joins its Cherry menu group', async ({ onTestFinished }) => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    onTestFinished(
+      fixture.menu('chat.input.tools.context', {
+        type: 'command',
+        command: 'plugin.demo.before',
+        label: 'First',
+        group: 'chat',
+        order: 1
+      })
+    )
+    const onExecute = vi.fn()
+    renderMenu({ onExecute })
+    fireEvent.contextMenu(screen.getByText('trigger'))
+    const content = screen.getByTestId('menu-content')
+    expect(content.querySelector('button')).toHaveTextContent('First')
+    expect(content.querySelector('hr')).toBeNull()
+    fireEvent.click(screen.getByText('settings.shortcuts.new_topic'))
+    act(() => {
+      content.dispatchEvent(new CustomEvent('focusScope.autoFocusOnUnmount'))
+    })
+    await waitFor(() => expect(onExecute).toHaveBeenCalledOnce())
+  })
+
+  it('opens a lazy resource menu for a newly registered contribution, retaining content until autofocus', async () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const run = vi.fn()
+    const dispose = fixture.command('plugin.demo.copy', run)
+    renderMenu({ location: 'resource.context', resolveContributions: () => [] })
+    const remove = fixture.menu('resource.context', {
+      type: 'command',
+      command: 'plugin.demo.copy',
+      label: 'Copy item',
+      iconKey: 'copy',
+      checked: true,
+      shortcutLabel: 'Alt+C'
+    })
+    try {
+      fireEvent.contextMenu(screen.getByText('trigger'))
+      const button = screen.getByText('Copy item').closest('button')
+      expect(button?.querySelector('svg')).toBeTruthy()
+      expect(button).toHaveTextContent('Alt+C')
+      fireEvent.click(screen.getByText('Copy item'))
+      expect(screen.getByTestId('context-menu-root')).toHaveAttribute('data-state', 'closed')
+      const content = screen.getByTestId('menu-content')
+      act(() => {
+        content.dispatchEvent(new CustomEvent('focusScope.autoFocusOnUnmount'))
+      })
+      expect(screen.queryByText('Copy item')).toBeNull()
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    } finally {
+      act(() => remove())
+      dispose()
+    }
+  })
+
+  it('waits for the closing focus scope before opening a view-owned rename dialog', async () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const run = vi.fn()
+    const release = commandService.registerView('rename-row', run, ['topic.rename'])
+    try {
+      render(
+        <MenuProviders>
+          <CommandContextMenu
+            location="topic.context"
+            target={{ viewId: 'rename-row' }}
+            contributions={[{ type: 'command', command: 'topic.rename', label: 'Rename' }]}>
+            <button type="button">Topic</button>
+          </CommandContextMenu>
+        </MenuProviders>
+      )
+      fireEvent.contextMenu(screen.getByText('Topic'))
+      fireEvent.click(screen.getByText('Rename'))
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+      expect(run).not.toHaveBeenCalled()
+      const content = screen.getByTestId('menu-content')
+      act(() => {
+        content.dispatchEvent(new CustomEvent('focusScope.autoFocusOnUnmount'))
+      })
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    } finally {
+      release()
+    }
+  })
+
+  it('opens a popup with only a registered contribution and dispatches to the matching host view', async () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const run = vi.fn()
+    const dispose = commandService.registerView('topic-row', run, ['topic.rename'])
+    const remove = fixture.menu('topic.context', {
+      type: 'command',
+      command: 'topic.rename',
+      label: 'Rename topic'
+    })
+    try {
+      render(
+        <MenuProviders>
+          <CommandPopupMenu
+            location="topic.context"
+            target={{ viewId: 'topic-row', topicId: 'a' }}
+            resolveContributions={() => []}>
+            <button type="button">Show</button>
+          </CommandPopupMenu>
+        </MenuProviders>
+      )
+      fireEvent.click(screen.getByText('Show'))
+      fireEvent.click(screen.getByText('Rename topic'))
+      await waitFor(() =>
+        expect(run).toHaveBeenCalledWith('topic.rename', { viewId: 'topic-row', topicId: 'a' }, undefined)
+      )
+    } finally {
+      act(() => remove())
+      dispose()
+    }
+  })
+
+  it('projects live row overlays only while open, including commands registered after mount', async ({
+    onTestFinished
+  }) => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const run = vi.fn()
+    onTestFinished(commandService.registerView('row', run, ['inspect']))
+    const resolve = vi.fn(() => [
+      { type: 'command' as const, command: 'inspect', label: 'Inspect', when: 'row.selected', args: { tab: 2 } }
+    ])
+    render(
+      <MenuProviders>
+        <CommandPopupMenu
+          location="agent.message.footer"
+          target={{ viewId: 'row', messageId: 'row' }}
+          overlay={{ 'row.selected': true }}
+          contributions={[{ type: 'dynamic', resolve }]}>
+          <button type="button">More</button>
+        </CommandPopupMenu>
+      </MenuProviders>
+    )
+    expect(resolve).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('More'))
+    let remove = () => {}
+    act(() => {
+      remove = fixture.menu('agent.message.footer', {
+        type: 'command',
+        command: 'inspect',
+        label: 'Dynamic',
+        precondition: 'ready'
+      })
+    })
+    expect(screen.getByText('Dynamic').closest('button')).toBeDisabled()
+    act(() => remove())
+    expect(screen.queryByText('Dynamic')).toBeNull()
+    fireEvent.click(screen.getByText('Inspect'))
+    await waitFor(() => expect(run).toHaveBeenCalledWith('inspect', { viewId: 'row', messageId: 'row' }, { tab: 2 }))
+  })
+
+  it('keeps targets in the renderer while native choices sharing a command dispatch distinct arguments', async ({
+    onTestFinished
+  }) => {
+    const run = vi.fn()
+    onTestFinished(commandService.registerView('row', run, ['fork']))
+    showNativePopupMenuMock.mockImplementationOnce((model) => {
+      expect(model.location).toBe('agent.session.context')
+      expect(model.items[0].children[1]).toMatchObject({ type: 'custom', label: 'Copy' })
+      expect(JSON.stringify(model)).not.toContain('session-id')
+      return { type: 'custom', id: model.items[0].children[1].id }
+    })
+    render(
+      <MenuProviders>
+        <CommandContextMenu
+          location="agent.session.context"
+          target={{ viewId: 'row', sessionId: 'session-id' }}
+          contributions={[
+            {
+              type: 'submenu',
+              label: 'Fork',
+              submenu: 'agent.session.forkTargets',
+              children: [
+                { type: 'command', label: 'Here', command: 'fork', args: 1 },
+                { type: 'command', label: 'Copy', command: 'fork', args: 2 }
+              ]
+            }
+          ]}>
+          <button type="button">Session</button>
+        </CommandContextMenu>
+      </MenuProviders>
+    )
+    fireEvent.contextMenu(screen.getByText('Session'))
+    await waitFor(() => expect(run).toHaveBeenCalledWith('fork', { viewId: 'row', sessionId: 'session-id' }, 2))
+  })
+  it('captures the native menu owner and blocks other scopes until the menu closes', async () => {
+    const result = Promise.withResolvers<{ type: 'command'; command: 'topic.create' }>()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    render(
+      <MenuProviders>
+        <NativeMenuSurface name="A" />
+        <NativeMenuSurface name="B" />
+      </MenuProviders>
+    )
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Open A' }))
+    await waitFor(() => expect(showNativePopupMenuMock).toHaveBeenCalledOnce())
+    const second = screen.getByRole('button', { name: 'Open B' })
+    second.focus()
+    pressCreate(second)
+    expect(screen.getByLabelText('B actions')).toHaveTextContent('0')
+
+    await act(async () => result.resolve({ type: 'command', command: 'topic.create' }))
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('1')
+    expect(screen.getByLabelText('B actions')).toHaveTextContent('0')
+    pressCreate(second)
+    expect(screen.getByLabelText('B actions')).toHaveTextContent('1')
+  })
+
+  it('refuses an old native result after the origin handler changes its business target', async () => {
+    const result = Promise.withResolvers<{ type: 'command'; command: 'topic.create' }>()
+    const onExecute = vi.fn()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    const tree = (target: string) => (
+      <MenuProviders>
+        <NativeTargetMenu target={target} onExecute={onExecute} />
+      </MenuProviders>
+    )
+    const { rerender } = render(tree('A'))
+    fireEvent.click(screen.getByRole('button', { name: 'Open A' }))
+    rerender(tree('B'))
+    await act(async () => result.resolve({ type: 'command', command: 'topic.create' }))
+    expect(onExecute).not.toHaveBeenCalled()
+    pressCreate(screen.getByRole('button', { name: 'Open B' }))
+    expect(onExecute).toHaveBeenCalledWith('B')
+  })
+
+  it('keeps a captured stable callback valid through an unrelated parent rerender', async () => {
+    const result = Promise.withResolvers<{ type: 'command'; command: 'topic.create' }>()
+    const onExecute = vi.fn()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    const tree = (revision: number) => (
+      <MenuProviders>
+        <div data-revision={revision}>
+          <NativeTargetMenu target="A" onExecute={onExecute} />
+        </div>
+      </MenuProviders>
+    )
+    const { rerender } = render(tree(0))
+    fireEvent.click(screen.getByRole('button', { name: 'Open A' }))
+    rerender(tree(1))
+    await act(async () => result.resolve({ type: 'command', command: 'topic.create' }))
+    expect(onExecute).toHaveBeenCalledExactlyOnceWith('A')
+  })
+
+  it('opens its keyboard boundary before asynchronous menu actions resolve', async () => {
+    const items = Promise.withResolvers<readonly MenuAction[]>()
+    showNativePopupMenuMock.mockResolvedValueOnce(null)
+    render(
+      <MenuProviders>
+        <NativeMenuSurface name="A" resolveContributions={() => items.promise} />
+      </MenuProviders>
+    )
+    const trigger = screen.getByRole('button', { name: 'Open A' })
+    fireEvent.contextMenu(trigger)
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('0')
+    await act(async () => items.resolve([]))
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('1')
+  })
+
+  it.each(['command', 'custom'] as const)('rejects a %s result from an inactive origin', async (type) => {
+    const result = Promise.withResolvers<
+      { type: 'command'; command: 'topic.create' } | { type: 'custom'; id: 'custom' }
+    >()
+    const onSelect = vi.fn()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    const tree = (active: boolean) => (
+      <MenuProviders>
+        <NativeMenuSurface name="A" active={active} onSelect={onSelect} />
+      </MenuProviders>
+    )
+    const { rerender } = render(tree(true))
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Open A' }))
+    await waitFor(() => expect(showNativePopupMenuMock).toHaveBeenCalledOnce())
+    rerender(tree(false))
+    await act(async () =>
+      result.resolve(type === 'command' ? { type, command: 'topic.create' } : { type, id: 'custom' })
+    )
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('0')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('releases a native boundary on unmount and ignores its later result', async () => {
+    const result = Promise.withResolvers<{ type: 'custom'; id: 'custom' }>()
+    const onSelect = vi.fn()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    const tree = (showA: boolean) => (
+      <MenuProviders>
+        {showA && <NativeMenuSurface name="A" onSelect={onSelect} />}
+        <NativeMenuSurface name="B" />
+      </MenuProviders>
+    )
+    const { rerender } = render(tree(true))
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Open A' }))
+    await waitFor(() => expect(showNativePopupMenuMock).toHaveBeenCalledOnce())
+    rerender(tree(false))
+    pressCreate(screen.getByRole('button', { name: 'Open B' }))
+    expect(screen.getByLabelText('B actions')).toHaveTextContent('1')
+    await act(async () => result.resolve({ type: 'custom', id: 'custom' }))
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('supersedes native popup requests without releasing the current boundary', async () => {
+    const first = Promise.withResolvers<{ type: 'command'; command: 'topic.create' }>()
+    const second = Promise.withResolvers<{ type: 'command'; command: 'topic.create' }>()
+    showNativePopupMenuMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    render(
+      <MenuProviders>
+        <NativeMenuSurface name="A" popup />
+      </MenuProviders>
+    )
+    const trigger = screen.getByRole('button', { name: 'Open A' })
+    fireEvent.click(trigger)
+    fireEvent.click(trigger)
+    await act(async () => first.resolve({ type: 'command', command: 'topic.create' }))
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('0')
+    await act(async () => second.resolve({ type: 'command', command: 'topic.create' }))
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('1')
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('2')
+  })
+
+  it.each(['cancel', 'failure'] as const)('releases a native popup boundary after %s', async (outcome) => {
+    const result = Promise.withResolvers<null>()
+    showNativePopupMenuMock.mockReturnValueOnce(result.promise)
+    render(
+      <MenuProviders>
+        <NativeMenuSurface name="A" popup />
+      </MenuProviders>
+    )
+    const trigger = screen.getByRole('button', { name: 'Open A' })
+    fireEvent.click(trigger)
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('0')
+    await act(async () => {
+      if (outcome === 'cancel') result.resolve(null)
+      else result.reject(new Error('native popup failed'))
+    })
+    pressCreate(trigger)
+    expect(screen.getByLabelText('A actions')).toHaveTextContent('1')
+  })
+
+  it('passes command and menu actions to the native menu and runs the selected view action', async () => {
     const onSelect = vi.fn()
     showNativePopupMenuMock.mockResolvedValueOnce({ type: 'custom', id: 'tool:web-search' })
 
     renderMenu({
-      extraItems: [{ type: 'item', id: 'tool:web-search', label: 'Web Search', checked: true, onSelect }]
+      contributions: [{ type: 'command', id: 'tool:web-search', label: 'Web Search', checked: true, run: onSelect }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
@@ -288,11 +774,12 @@ describe('CommandContextMenu', () => {
   it('prevents the close focus-restore when focus is held outside the menu', () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
     renderMenu({
-      extraItems: [{ type: 'item', id: 'notes.rename', label: 'Rename', onSelect: vi.fn() }],
-      location: 'webcontents.context'
+      contributions: [{ type: 'command', id: 'notes.rename', label: 'Rename', run: vi.fn() }],
+      location: 'resource.context'
     })
+    fireEvent.contextMenu(screen.getByText('trigger'))
     render(<input aria-label="external-target" />)
-    const external = screen.getByLabelText('external-target') as HTMLInputElement
+    const external = screen.getByLabelText<HTMLInputElement>('external-target')
     external.focus()
 
     const content = screen.getByTestId('menu-content')
@@ -305,9 +792,10 @@ describe('CommandContextMenu', () => {
   it('keeps the default close focus-restore when focus stays inside the menu', () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
     renderMenu({
-      extraItems: [{ type: 'item', id: 'notes.rename', label: 'Rename', onSelect: vi.fn() }],
-      location: 'webcontents.context'
+      contributions: [{ type: 'command', id: 'notes.rename', label: 'Rename', run: vi.fn() }],
+      location: 'resource.context'
     })
+    fireEvent.contextMenu(screen.getByText('trigger'))
     screen.getByRole('button', { name: 'Rename' }).focus()
 
     const content = screen.getByTestId('menu-content')
@@ -317,17 +805,17 @@ describe('CommandContextMenu', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 
-  it('runs extra submenu actions selected from the native menu result', async () => {
+  it('runs submenu actions selected from the native menu result', async () => {
     const onSelect = vi.fn()
     showNativePopupMenuMock.mockResolvedValueOnce({ type: 'custom', id: 'topic:copy:markdown' })
 
     renderMenu({
-      extraItems: [
+      contributions: [
         {
           type: 'submenu',
           id: 'topic:copy',
           label: 'Copy',
-          children: [{ type: 'item', id: 'topic:copy:markdown', label: 'Markdown', onSelect }]
+          children: [{ type: 'command', id: 'topic:copy:markdown', label: 'Markdown', run: onSelect }]
         }
       ]
     })
@@ -367,9 +855,9 @@ describe('CommandContextMenu', () => {
     showNativePopupMenuMock.mockResolvedValueOnce(null)
 
     renderMenu({
-      location: 'webcontents.context',
+      location: 'resource.context',
       onOpenChange,
-      extraItems: [{ type: 'item', id: 'tool:branch', label: 'Branch', onSelect: vi.fn() }]
+      contributions: [{ type: 'command', id: 'tool:branch', label: 'Branch', run: vi.fn() }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
@@ -381,13 +869,13 @@ describe('CommandContextMenu', () => {
     })
   })
 
-  it('uses event-time extra items for native menus', async () => {
+  it('uses event-time menu actions for native menus', async () => {
     const onSelect = vi.fn()
     showNativePopupMenuMock.mockResolvedValueOnce({ type: 'custom', id: 'tool:fresh' })
 
     renderMenu({
-      extraItems: [{ type: 'item', id: 'tool:stale', label: 'Stale', onSelect: vi.fn() }],
-      getExtraItems: () => [{ type: 'item', id: 'tool:fresh', label: 'Fresh', onSelect }]
+      contributions: [{ type: 'command', id: 'tool:stale', label: 'Stale', run: vi.fn() }],
+      resolveContributions: () => [{ type: 'command', id: 'tool:fresh', label: 'Fresh', run: onSelect }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
@@ -402,17 +890,17 @@ describe('CommandContextMenu', () => {
     })
   })
 
-  it('resolves extra item shortcutCommand before showing native menus', async () => {
+  it('resolves action shortcutCommand before showing native menus', async () => {
     showNativePopupMenuMock.mockResolvedValueOnce(undefined)
 
     renderMenu({
-      extraItems: [
+      contributions: [
         {
-          type: 'item',
+          type: 'command',
           id: 'topic:rename',
           label: 'Rename Topic',
           shortcutCommand: 'topic.create',
-          onSelect: vi.fn()
+          run: vi.fn()
         }
       ]
     })
@@ -422,20 +910,62 @@ describe('CommandContextMenu', () => {
       expect(showNativePopupMenuMock).toHaveBeenCalledWith(
         expect.objectContaining({
           items: expect.arrayContaining([
-            expect.objectContaining({ type: 'custom', id: 'topic:rename', shortcutLabel: '⌘N' })
+            expect.objectContaining({
+              type: 'custom',
+              id: 'topic:rename',
+              shortcutLabel: '⌘N',
+              accelerator: 'CommandOrControl+N'
+            })
           ])
         }),
         expect.any(Object)
       )
     })
+
+    try {
+      preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'N'], enabled: false }
+      cleanup()
+      showNativePopupMenuMock.mockResolvedValueOnce(undefined)
+      renderMenu({
+        contributions: [
+          {
+            type: 'command',
+            id: 'topic:rename',
+            label: 'Rename Topic',
+            shortcutCommand: 'topic.create',
+            run: vi.fn()
+          }
+        ]
+      })
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
+
+      await waitFor(() => {
+        expect(showNativePopupMenuMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: expect.arrayContaining([
+              expect.objectContaining({
+                type: 'custom',
+                id: 'topic:rename',
+                shortcutLabel: undefined,
+                accelerator: undefined
+              })
+            ])
+          }),
+          expect.any(Object)
+        )
+      })
+    } finally {
+      delete preferenceValues['topic.create']
+    }
   })
 
-  it('renders and selects extra items in cherry mode', async () => {
+  it('renders and selects menu actions in cherry mode', async () => {
     const onSelect = vi.fn()
     preferenceValues['menu.presentation_mode'] = 'cherry'
 
-    renderMenu({ extraItems: [{ type: 'item', id: 'tool:web-search', label: 'Web Search', onSelect }] })
+    renderMenu({ contributions: [{ type: 'command', id: 'tool:web-search', label: 'Web Search', run: onSelect }] })
 
+    fireEvent.contextMenu(screen.getByText('trigger'))
     expect(screen.getByText('Web Search')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Web Search/ }))
 
@@ -454,7 +984,7 @@ describe('CommandContextMenu', () => {
 
     const { unmount } = renderMenu({
       onOpenChange,
-      extraItems: [{ type: 'item', id: 'tool:web-search', label: 'Web Search', onSelect }]
+      contributions: [{ type: 'command', id: 'tool:web-search', label: 'Web Search', run: onSelect }]
     })
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
@@ -482,14 +1012,14 @@ describe('CommandContextMenu', () => {
       <CommandContextKeyProvider>
         <CommandProvider>
           <CommandContextMenu
-            location="webcontents.context"
+            location="resource.context"
             onOpenChange={outerOpenChange}
-            extraItems={[{ type: 'item', id: 'outer:action', label: 'Outer Action', onSelect: vi.fn() }]}>
+            contributions={[{ type: 'command', id: 'outer:action', label: 'Outer Action', run: vi.fn() }]}>
             <div>
               <CommandContextMenu
-                location="webcontents.context"
+                location="resource.context"
                 onOpenChange={innerOpenChange}
-                extraItems={[{ type: 'item', id: 'inner:action', label: 'Inner Action', onSelect: vi.fn() }]}>
+                contributions={[{ type: 'command', id: 'inner:action', label: 'Inner Action', run: vi.fn() }]}>
                 <button type="button">inner trigger</button>
               </CommandContextMenu>
             </div>
@@ -515,8 +1045,8 @@ describe('CommandContextMenu', () => {
           <CommandProvider>
             <RegisteredTopicCreate onExecute={vi.fn()} />
             <CommandContextMenu
-              location="webcontents.context"
-              extraItems={[{ type: 'item', id: 'tool:web-search', label: 'Web Search', onSelect: vi.fn() }]}>
+              location="resource.context"
+              contributions={[{ type: 'command', id: 'tool:web-search', label: 'Web Search', run: vi.fn() }]}>
               <button type="button">trigger</button>
             </CommandContextMenu>
           </CommandProvider>
@@ -524,6 +1054,7 @@ describe('CommandContextMenu', () => {
       </div>
     )
 
+    fireEvent.contextMenu(screen.getByText('trigger'))
     const menuContent = screen.getByTestId('menu-content')
     fireEvent.pointerDown(menuContent)
     fireEvent.mouseDown(menuContent)
@@ -532,38 +1063,39 @@ describe('CommandContextMenu', () => {
     expect(onMouseDown).not.toHaveBeenCalled()
   })
 
-  it('renders extra item shortcutCommand in cherry mode', () => {
+  it('renders action shortcutCommand in cherry mode', () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
 
     renderMenu({
-      extraItems: [
+      contributions: [
         {
-          type: 'item',
+          type: 'command',
           id: 'topic:rename',
           label: 'Rename Topic',
           shortcutCommand: 'topic.create',
-          onSelect: vi.fn()
+          run: vi.fn()
         }
       ]
     })
 
+    fireEvent.contextMenu(screen.getByText('trigger'))
     expect(screen.getByRole('button', { name: /Rename Topic/ })).toHaveTextContent('⌘N')
   })
 
-  it('uses async extra items for native menus', async () => {
+  it('uses async menu actions for native menus', async () => {
     const onSelect = vi.fn()
     showNativePopupMenuMock.mockResolvedValueOnce({ type: 'custom', id: 'tool:async' })
 
     renderMenu({
-      location: 'webcontents.context',
-      getExtraItems: async () => [{ type: 'item', id: 'tool:async', label: 'Async Tool', onSelect }]
+      location: 'resource.context',
+      resolveContributions: async () => [{ type: 'command', id: 'tool:async', label: 'Async Tool', run: onSelect }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
     await waitFor(() => {
       expect(showNativePopupMenuMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          location: 'webcontents.context',
+          location: 'resource.context',
           items: [expect.objectContaining({ type: 'custom', id: 'tool:async' })]
         }),
         expect.any(Object)
@@ -572,21 +1104,21 @@ describe('CommandContextMenu', () => {
     })
   })
 
-  it('ignores stale async native extra items', async () => {
+  it('ignores stale async native menu actions', async () => {
     const firstSelect = vi.fn()
     const secondSelect = vi.fn()
-    let resolveFirst: (items: readonly CommandContextMenuExtraItem[]) => void = () => {}
+    let resolveFirst: (items: readonly MenuAction[]) => void = () => {}
     showNativePopupMenuMock.mockResolvedValue({ type: 'custom', id: 'tool:second' })
-    const getExtraItems = vi
+    const resolveContributions = vi
       .fn()
       .mockReturnValueOnce(
-        new Promise<readonly CommandContextMenuExtraItem[]>((resolve) => {
+        new Promise<readonly MenuAction[]>((resolve) => {
           resolveFirst = resolve
         })
       )
-      .mockResolvedValueOnce([{ type: 'item', id: 'tool:second', label: 'Second Tool', onSelect: secondSelect }])
+      .mockResolvedValueOnce([{ type: 'command', id: 'tool:second', label: 'Second Tool', run: secondSelect }])
 
-    renderMenu({ location: 'webcontents.context', getExtraItems })
+    renderMenu({ location: 'resource.context', resolveContributions })
     const trigger = screen.getByRole('button', { name: 'trigger' })
     fireEvent.contextMenu(trigger)
     fireEvent.contextMenu(trigger)
@@ -596,7 +1128,7 @@ describe('CommandContextMenu', () => {
       expect(secondSelect).toHaveBeenCalledOnce()
     })
 
-    resolveFirst([{ type: 'item', id: 'tool:first', label: 'First Tool', onSelect: firstSelect }])
+    resolveFirst([{ type: 'command', id: 'tool:first', label: 'First Tool', run: firstSelect }])
     await Promise.resolve()
     await Promise.resolve()
 
@@ -606,24 +1138,24 @@ describe('CommandContextMenu', () => {
 
   it('keeps lazy cherry menus mounted without rendering empty content when static items are empty', async () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
-    const getExtraItems = vi.fn().mockResolvedValue([])
+    const resolveContributions = vi.fn().mockResolvedValue([])
 
-    renderMenu({ location: 'chat.message.context', getExtraItems })
+    renderMenu({ location: 'chat.message.context', resolveContributions })
     await act(async () => {
       fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
       await Promise.resolve()
     })
 
-    expect(getExtraItems).toHaveBeenCalledOnce()
+    expect(resolveContributions).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('menu-content')).not.toBeInTheDocument()
   })
 
-  it('renders cherry menu content when a lazy resolver returns extra items', async () => {
+  it('renders cherry menu content when a lazy resolver returns menu actions', async () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
 
     renderMenu({
       location: 'chat.message.context',
-      getExtraItems: () => [{ type: 'item', id: 'tool:fresh', label: 'Fresh Tool', onSelect: vi.fn() }]
+      resolveContributions: () => [{ type: 'command', id: 'tool:fresh', label: 'Fresh Tool', run: vi.fn() }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
@@ -631,14 +1163,16 @@ describe('CommandContextMenu', () => {
     expect(screen.getByTestId('menu-content')).toBeInTheDocument()
   })
 
-  it('renders async extra items in cherry mode', async () => {
+  it('renders async menu actions in cherry mode', async () => {
     const onSelect = vi.fn()
     preferenceValues['menu.presentation_mode'] = 'cherry'
 
     renderMenu({
-      location: 'webcontents.context',
-      pendingExtraItems: [{ type: 'item', id: 'tool:pending', label: 'Loading Tool', enabled: false, onSelect }],
-      getExtraItems: async () => [{ type: 'item', id: 'tool:async', label: 'Async Tool', onSelect }]
+      location: 'resource.context',
+      pendingContributions: [
+        { type: 'command', id: 'tool:pending', label: 'Loading Tool', enabled: false, run: onSelect }
+      ],
+      resolveContributions: async () => [{ type: 'command', id: 'tool:async', label: 'Async Tool', run: onSelect }]
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
@@ -649,52 +1183,15 @@ describe('CommandContextMenu', () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledOnce())
   })
 
-  it('does not remount trigger children after selecting a cherry extra item', async () => {
-    const onSelect = vi.fn()
-    const mountCount = vi.fn()
-    const unmountCount = vi.fn()
+  it('uses menu actions as pending lazy cherry items by default', async () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
-
-    function TriggerContent() {
-      useEffect(() => {
-        mountCount()
-        return unmountCount
-      }, [])
-
-      return <button type="button">trigger</button>
-    }
-
-    render(
-      <CommandContextKeyProvider>
-        <CommandProvider>
-          <CommandContextMenu
-            location="webcontents.context"
-            extraItems={[{ type: 'item', id: 'tool:branch', label: 'Branch', onSelect }]}>
-            <TriggerContent />
-          </CommandContextMenu>
-        </CommandProvider>
-      </CommandContextKeyProvider>
-    )
-
-    await waitFor(() => expect(mountCount).toHaveBeenCalledOnce())
-
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
-    fireEvent.click(screen.getByRole('button', { name: /Branch/ }))
-
-    await waitFor(() => expect(onSelect).toHaveBeenCalledOnce())
-    expect(unmountCount).not.toHaveBeenCalled()
-    expect(mountCount).toHaveBeenCalledOnce()
-  })
-
-  it('uses extra items as pending lazy cherry items by default', async () => {
-    preferenceValues['menu.presentation_mode'] = 'cherry'
-    let resolveItems: (items: readonly CommandContextMenuExtraItem[]) => void = () => {}
+    let resolveItems: (items: readonly MenuAction[]) => void = () => {}
 
     renderMenu({
-      location: 'webcontents.context',
-      extraItems: [{ type: 'item', id: 'tool:current', label: 'Current Tool', enabled: false, onSelect: vi.fn() }],
-      getExtraItems: () =>
-        new Promise<readonly CommandContextMenuExtraItem[]>((resolve) => {
+      location: 'resource.context',
+      contributions: [{ type: 'command', id: 'tool:current', label: 'Current Tool', enabled: false, run: vi.fn() }],
+      resolveContributions: () =>
+        new Promise<readonly MenuAction[]>((resolve) => {
           resolveItems = resolve
         })
     })
@@ -703,25 +1200,25 @@ describe('CommandContextMenu', () => {
     expect(screen.getByText('Current Tool')).toBeInTheDocument()
 
     act(() => {
-      resolveItems([{ type: 'item', id: 'tool:fresh', label: 'Fresh Tool', onSelect: vi.fn() }])
+      resolveItems([{ type: 'command', id: 'tool:fresh', label: 'Fresh Tool', run: vi.fn() }])
     })
 
     expect(await screen.findByText('Fresh Tool')).toBeInTheDocument()
   })
 
-  it('falls back to empty extra items when async resolver fails', async () => {
+  it('falls back to empty menu actions when async resolver fails', async () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
 
     renderMenu({
-      location: 'webcontents.context',
-      getExtraItems: async () => {
+      location: 'resource.context',
+      resolveContributions: async () => {
         throw new Error('probe failed')
       }
     })
     fireEvent.contextMenu(screen.getByRole('button', { name: 'trigger' }))
 
     await waitFor(() => {
-      expect(loggerWarnMock).toHaveBeenCalledWith('Failed to resolve command menu extra items', expect.any(Error))
+      expect(loggerWarnMock).toHaveBeenCalledWith('Failed to load menu actions', expect.any(Error))
     })
   })
 
@@ -733,9 +1230,9 @@ describe('CommandContextMenu', () => {
       <CommandContextKeyProvider>
         <CommandProvider>
           <CommandPopupMenu
-            location="webcontents.context"
+            location="resource.context"
             onOpenChange={onOpenChange}
-            extraItems={[{ type: 'item', id: 'tool:branch', label: 'Branch', onSelect: vi.fn() }]}>
+            contributions={[{ type: 'command', id: 'tool:branch', label: 'Branch', run: vi.fn() }]}>
             <button type="button">trigger-popup</button>
           </CommandPopupMenu>
         </CommandProvider>
@@ -752,6 +1249,40 @@ describe('CommandContextMenu', () => {
     })
   })
 
+  it('runs an immediate popup item synchronously without scheduling a frame', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const onSelect = vi.fn()
+    const onOpenChange = vi.fn()
+    const frame = vi.spyOn(window, 'requestAnimationFrame')
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <CommandPopupMenu
+            location="resource.context"
+            onOpenChange={onOpenChange}
+            deferActionsUntilClosed
+            contributions={[
+              { type: 'command', id: 'instant', label: 'Instant', executeImmediately: true, run: onSelect }
+            ]}>
+            <button type="button">trigger-popup</button>
+          </CommandPopupMenu>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'trigger-popup' }))
+    frame.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Instant' }))
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onSelect.mock.invocationCallOrder[0]).toBeLessThan(onOpenChange.mock.invocationCallOrder.at(-1)!)
+    expect(frame).not.toHaveBeenCalled()
+    const close = screen.getByTestId('dropdown-menu-close-complete')
+    expect(fireEvent.click(close)).toBe(false)
+    expect(fireEvent.click(close)).toBe(true)
+    expect(frame).not.toHaveBeenCalled()
+    frame.mockRestore()
+  })
+
   it('runs deferred cherry popup actions after the close lifecycle finishes', () => {
     preferenceValues['menu.presentation_mode'] = 'cherry'
     const onOpenChange = vi.fn()
@@ -766,10 +1297,10 @@ describe('CommandContextMenu', () => {
       <CommandContextKeyProvider>
         <CommandProvider>
           <CommandPopupMenu
-            location="webcontents.context"
+            location="resource.context"
             onOpenChange={onOpenChange}
             deferActionsUntilClosed
-            extraItems={[{ type: 'item', id: 'tool:branch', label: 'Branch', onSelect }]}>
+            contributions={[{ type: 'command', id: 'tool:branch', label: 'Branch', run: onSelect }]}>
             <button type="button">trigger-popup</button>
           </CommandPopupMenu>
         </CommandProvider>
@@ -800,15 +1331,15 @@ describe('CommandContextMenu', () => {
       <CommandContextKeyProvider>
         <CommandProvider>
           <CommandPopupMenu
-            location="webcontents.context"
-            extraItems={[
+            location="resource.context"
+            contributions={[
               {
-                type: 'item',
+                type: 'command',
                 id: 'tool:branch',
                 label: 'New Branch',
                 description: 'You are already at the end of this branch.',
                 enabled: false,
-                onSelect
+                run: onSelect
               }
             ]}>
             <button type="button">trigger-popup</button>
@@ -839,9 +1370,9 @@ describe('CommandContextMenu', () => {
       <CommandContextKeyProvider>
         <CommandProvider>
           <CommandContextMenu
-            location="webcontents.context"
+            location="resource.context"
             onOpenChange={onOpenChange}
-            extraItems={[{ type: 'item', id: 'tool:branch', label: 'Branch', onSelect }]}>
+            contributions={[{ type: 'command', id: 'tool:branch', label: 'Branch', run: onSelect }]}>
             <button type="button">trigger-context</button>
           </CommandContextMenu>
         </CommandProvider>
@@ -857,5 +1388,191 @@ describe('CommandContextMenu', () => {
     await waitFor(() => {
       expect(onSelect).toHaveBeenCalledOnce()
     })
+  })
+
+  it('does not rerender closed cherry menus when shortcutPreferences changes', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    let menuRenders = 0
+
+    function CountedMenuProbe() {
+      menuRenders += 1
+      return (
+        <CommandContextMenu location="resource.context" resolveContributions={() => []}>
+          <button type="button">probe-trigger</button>
+        </CommandContextMenu>
+      )
+    }
+
+    const MemoizedProbe = (require('react') as typeof ReactType).memo(CountedMenuProbe)
+    const originalShortcutPrefs = preferenceValues['shortcut.new_topic']
+
+    const { rerender } = render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <MemoizedProbe />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(menuRenders).toBe(1)
+
+    preferenceValues['shortcut.new_topic'] = { enabled: true, shortcut: ['CommandOrControl', 'Shift', 'N'] }
+    rerender(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <MemoizedProbe />
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(menuRenders).toBe(1)
+    preferenceValues['shortcut.new_topic'] = originalShortcutPrefs
+  })
+
+  it.each(['context', 'popup'])(
+    'cancels the previous selection if a %s menu reopens before focus cleanup',
+    async (kind) => {
+      preferenceValues['menu.presentation_mode'] = 'cherry'
+      const run = vi.fn()
+      const dispose = commandService.registerView('reopened', run, ['topic.rename'])
+      const props = {
+        location: 'topic.context' as const,
+        target: { viewId: 'reopened' },
+        contributions: [{ type: 'command' as const, command: 'topic.rename', label: 'Rename' }],
+        children: <button type="button">Trigger</button>
+      }
+      try {
+        render(
+          <MenuProviders>
+            {kind === 'context' ? (
+              <CommandContextMenu {...props} />
+            ) : (
+              <CommandPopupMenu {...props} deferActionsUntilClosed />
+            )}
+          </MenuProviders>
+        )
+        const open = () =>
+          kind === 'context'
+            ? fireEvent.contextMenu(screen.getByText('Trigger'))
+            : fireEvent.click(screen.getByText('Trigger'))
+        open()
+        fireEvent.click(screen.getByText('Rename'))
+        open()
+        fireEvent.click(screen.getByTestId('cancel-open-menu'))
+        if (kind === 'context') {
+          const content = screen.getByTestId('menu-content')
+          act(() => {
+            content.dispatchEvent(new CustomEvent('focusScope.autoFocusOnUnmount'))
+          })
+        } else fireEvent.click(screen.getByTestId('dropdown-menu-close-complete'))
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+        expect(run).not.toHaveBeenCalled()
+      } finally {
+        dispose()
+      }
+    }
+  )
+
+  it('keeps lazy popup menu content mounted through close so deferred and immediate close handlers run', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const onDeferred = vi.fn()
+    const onImmediate = vi.fn()
+    const onOpenChange = vi.fn()
+    let frameCallback: FrameRequestCallback | undefined
+    const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frameCallback = callback
+      return 1
+    })
+
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <CommandPopupMenu
+            location="resource.context"
+            onOpenChange={onOpenChange}
+            deferActionsUntilClosed
+            resolveContributions={() => [
+              { type: 'command', id: 'deferred', label: 'Deferred Export', run: onDeferred },
+              {
+                type: 'submenu',
+                id: 'actions',
+                label: 'Actions',
+                children: [
+                  {
+                    type: 'command',
+                    id: 'instant',
+                    label: 'Instant Action',
+                    executeImmediately: true,
+                    run: onImmediate
+                  }
+                ]
+              }
+            ]}>
+            <button type="button">lazy-popup-trigger</button>
+          </CommandPopupMenu>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    expect(screen.queryByTestId('dropdown-menu-content')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'lazy-popup-trigger' }))
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'open')
+    fireEvent.click(screen.getByRole('button', { name: 'Deferred Export' }))
+
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(screen.getByTestId('dropdown-menu-content')).toBeInTheDocument()
+    expect(onDeferred).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('dropdown-menu-close-complete'))
+    expect(screen.queryByTestId('dropdown-menu-content')).not.toBeInTheDocument()
+    act(() => frameCallback?.(0))
+    expect(onDeferred).toHaveBeenCalledOnce()
+
+    fireEvent.click(screen.getByRole('button', { name: 'lazy-popup-trigger' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Instant Action' }))
+    expect(onImmediate).toHaveBeenCalledOnce()
+    const close = screen.getByTestId('dropdown-menu-close-complete')
+    expect(fireEvent.click(close)).toBe(false)
+
+    requestAnimationFrameSpy.mockRestore()
+  })
+
+  it('does not strand context or popup menus open when resolveContributions returns only separators or empty items', () => {
+    preferenceValues['menu.presentation_mode'] = 'cherry'
+    const onContextOpenChange = vi.fn()
+    const onPopupOpenChange = vi.fn()
+
+    render(
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <CommandContextMenu
+            location="resource.context"
+            onOpenChange={onContextOpenChange}
+            resolveContributions={() => [{ type: 'separator' }]}>
+            <button type="button">empty-context-trigger</button>
+          </CommandContextMenu>
+          <CommandPopupMenu
+            location="resource.context"
+            onOpenChange={onPopupOpenChange}
+            resolveContributions={() => [{ type: 'separator' }]}>
+            <button type="button">empty-popup-trigger</button>
+          </CommandPopupMenu>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    )
+
+    const contextTrigger = screen.getByRole('button', { name: 'empty-context-trigger' })
+    const popupTrigger = screen.getByRole('button', { name: 'empty-popup-trigger' })
+
+    fireEvent.contextMenu(contextTrigger)
+    expect(onContextOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('context-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByTestId('menu-content')).not.toBeInTheDocument()
+
+    fireEvent.click(popupTrigger)
+    expect(onPopupOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByTestId('dropdown-menu-root')).toHaveAttribute('data-state', 'closed')
+    expect(popupTrigger).toBeInTheDocument()
   })
 })

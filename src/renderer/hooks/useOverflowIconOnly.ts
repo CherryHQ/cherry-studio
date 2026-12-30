@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const OVERFLOW_RELEASE_WIDTH_BUFFER = 24
 
@@ -52,14 +52,12 @@ export function useOverflowIconOnly() {
     [container]
   )
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     update()
-  })
+  }, [iconOnly, update])
 
   useEffect(() => {
     if (!container || typeof ResizeObserver === 'undefined') return
-
-    update()
 
     const observer = new ResizeObserver((entries) => {
       const containerEntry = entries.find((entry) => entry.target === container)

@@ -10,8 +10,7 @@ vi.mock('@main/data/services/AiUsageRecordService', () => ({
   aiUsageRecordService: { recordInvocation }
 }))
 
-const { AI_USAGE_RECORD_OPERATION_COVERAGE, BILLABLE_AI_OPERATIONS, createLanguageUsageMiddleware } =
-  await import('../billingHook')
+const { createLanguageUsageMiddleware } = await import('../billingHook')
 
 const context = {
   providerId: 'provider-1',
@@ -56,19 +55,6 @@ async function getGatewayUsageNormalizeMiddleware(): Promise<LanguageModelMiddle
   if (!middleware) throw new Error('gateway usage middleware was not registered')
   return middleware
 }
-
-describe('AI usage capture coverage', () => {
-  it('assigns one capture owner to all five billable operations', () => {
-    expect(Object.keys(AI_USAGE_RECORD_OPERATION_COVERAGE)).toEqual(BILLABLE_AI_OPERATIONS)
-    expect(AI_USAGE_RECORD_OPERATION_COVERAGE).toEqual({
-      streamText: { status: 'recorded', modality: 'language', capture: 'language-middleware' },
-      generateText: { status: 'recorded', modality: 'language', capture: 'language-middleware' },
-      embedMany: { status: 'recorded', modality: 'embedding', capture: 'ai-core-handler' },
-      generateImage: { status: 'recorded', modality: 'image', capture: 'ai-core-handler' },
-      rerank: { status: 'recorded', modality: 'rerank', capture: 'ai-core-handler' }
-    })
-  })
-})
 
 describe('createLanguageUsageMiddleware', () => {
   beforeEach(() => {
@@ -145,6 +131,42 @@ describe('createLanguageUsageMiddleware', () => {
     )
     now.mockRestore()
   })
+
+  it.each([
+    { providerId: 'local-llm', delta: undefined, firstToken: undefined },
+    { providerId: 'local-llm', delta: 'text-delta', firstToken: 100 },
+    { providerId: 'local-llm', delta: 'reasoning-delta', firstToken: 100 },
+    { providerId: 'provider-1', delta: undefined, firstToken: 4187 }
+  ] as const)(
+    'records TTFT of $firstToken for $providerId tool calls with preceding delta $delta',
+    async ({ providerId, delta, firstToken }) => {
+      const middleware = createLanguageUsageMiddleware({ ...context, providerId })
+      const now = vi.spyOn(performance, 'now').mockReturnValueOnce(0)
+
+      const parts: LanguageModelV3StreamPart[] = []
+      if (delta) {
+        now.mockReturnValueOnce(100)
+        parts.push({ type: delta, id: '1', delta: 'checking' })
+      }
+      now.mockReturnValueOnce(4187).mockReturnValueOnce(4192)
+      parts.push(
+        { type: 'tool-call', toolName: 'write', toolCallId: 'write-1', input: '{}' },
+        {
+          type: 'finish',
+          finishReason: { unified: 'tool-calls', raw: undefined },
+          usage: { ...usage, outputTokens: { ...usage.outputTokens, total: 58, text: undefined } }
+        }
+      )
+      const wrapped = await middleware.wrapStream!({ doStream: async () => ({ stream: streamOf(parts) }) } as never)
+      const forwarded = await readAll(wrapped.stream)
+      now.mockRestore()
+      expect(forwarded).toEqual(parts)
+      const invocation = recordInvocation.mock.calls[0][0]
+      expect(invocation.metrics.timeFirstTokenMs).toBe(firstToken)
+      expect(invocation.metrics.timeCompletionMs).toBe(4192)
+      expect(invocation.usage.outputTokens).toBe(58)
+    }
+  )
 
   it('records each streaming step as an independent provider invocation', async () => {
     vi.mocked(crypto.randomUUID)

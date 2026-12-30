@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { Scrollbar } from '@cherrystudio/ui'
+import { ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { FilePreviewToolbarPortalHost, FilePreviewToolbarPortalProvider } from './FilePreviewToolbar'
@@ -23,24 +23,31 @@ function FilePreviewFrame({ children }: FilePreviewFrameProps) {
 function FilePreviewContent({
   children,
   composerInset = true,
+  fitViewport = false,
   scrollsInternally = false
 }: {
   children: ReactNode
   composerInset?: boolean
+  fitViewport?: boolean
   scrollsInternally?: boolean
 }) {
   const { options } = usePreviewHost()
   const reserveInset = composerInset && !(scrollsInternally && options?.bottomInset === 'content')
   return (
     // Leave room for a host's floating composer without reserving a scrollbar gutter.
-    <Scrollbar
-      data-testid="file-preview-content"
-      className={cn(
-        'min-h-0 flex-1 [scrollbar-gutter:auto]',
-        reserveInset && 'pb-[var(--file-preview-bottom-inset,0px)]'
-      )}>
+    <ScrollArea
+      className="min-h-0 flex-1"
+      viewportProps={{
+        'data-testid': 'file-preview-content'
+      }}
+      contentProps={{
+        className: cn(
+          scrollsInternally || fitViewport ? 'h-full' : 'grid min-h-full grid-cols-[minmax(0,1fr)]',
+          reserveInset && 'pb-[var(--file-preview-bottom-inset,0px)]'
+        )
+      }}>
       {children}
-    </Scrollbar>
+    </ScrollArea>
   )
 }
 
@@ -52,7 +59,7 @@ function FilePreviewShell({ children, header }: { children: ReactNode; header?: 
       <FilePreviewFrame>
         <div
           data-testid="file-preview-header"
-          className="relative flex h-11 min-h-11 shrink-0 items-center px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']">
+          className="relative flex h-11 min-h-11 shrink-0 items-center px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']">
           <div className="flex min-w-0 flex-1 items-center gap-2">{header}</div>
           <FilePreviewToolbarPortalHost />
         </div>

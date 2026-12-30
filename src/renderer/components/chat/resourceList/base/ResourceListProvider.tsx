@@ -40,10 +40,11 @@ import { ResourceListUiService } from './ResourceListUiService'
 
 const EMPTY_SORT_OPTIONS: ResourceListSortOption<ResourceListItemBase>[] = []
 const EMPTY_FILTER_OPTIONS: ResourceListFilterOption<ResourceListItemBase>[] = []
+const EMPTY_SECTION_SEEDS: readonly ResourceListSection[] = []
 const EMPTY_GROUP_SEEDS: readonly ResourceListGroupSeed[] = []
 const getDefaultItemId = (item: ResourceListItemBase) => item.id
 const getDefaultItemLabel = (item: ResourceListItemBase) => item.name
-const UNGROUPED_RESOURCE_GROUP: ResourceListGroup = { id: 'ungrouped', label: '' }
+const UNGROUPED_RESOURCE_GROUP: ResourceListGroup = { id: 'ungrouped', label: '', synthetic: true }
 const UNSECTIONED_RESOURCE_SECTION: ResourceListSection = { id: 'resource-list:section:unsectioned', label: '' }
 
 type ResourceListGroupHeaderClickBehaviorResolver =
@@ -72,6 +73,7 @@ type BuildResourceListGroupsOptions<T extends ResourceListItemBase> = {
 type BuildResourceListSectionsOptions<T extends ResourceListItemBase> = BuildResourceListGroupsOptions<T> & {
   groupSeeds?: readonly ResourceListGroupSeed[]
   sectionBy?: (item: T) => ResourceListSection | null
+  sectionSeeds?: readonly ResourceListSection[]
 }
 
 type FindRevealTargetOptions<T extends ResourceListItemBase> = {
@@ -92,7 +94,7 @@ function getResourceListGroup<T extends ResourceListItemBase>(
 }
 
 function getResourceListGroupFromSeed(group: ResourceListGroupSeed): ResourceListGroup {
-  return { id: group.id, label: group.label, count: group.count }
+  return { id: group.id, label: group.label, count: group.count, synthetic: group.synthetic }
 }
 
 function normalizeCollapsedIds(collapsedIds: readonly string[] | unknown): readonly string[] {
@@ -144,7 +146,7 @@ function buildResourceListGroups<T extends ResourceListItemBase>({
   const collapsedIdSet = new Set(collapsedIds)
 
   if (!groupBy) {
-    const group = { id: 'all', label: '' }
+    const group = { id: 'all', label: '', synthetic: true }
     return [
       {
         group,
@@ -202,13 +204,18 @@ function buildResourceListSections<T extends ResourceListItemBase>({
   groupSeeds = EMPTY_GROUP_SEEDS,
   groupVisibleCounts,
   items,
-  sectionBy
+  sectionBy,
+  sectionSeeds = EMPTY_SECTION_SEEDS
 }: BuildResourceListSectionsOptions<T>): ResourceListViewSection<T>[] {
   if (!sectionBy) return []
 
   const collapsedIdSet = new Set(collapsedIds)
   const sections = new Map<string, { section: ResourceListSection; items: T[]; groupSeeds: ResourceListGroup[] }>()
   const seededSectionOrder = new Map<string, number>()
+  for (const section of sectionSeeds) {
+    sections.set(section.id, { section, items: [], groupSeeds: [] })
+    seededSectionOrder.set(section.id, seededSectionOrder.size)
+  }
 
   for (const item of items) {
     const section = sectionBy(item) ?? UNSECTIONED_RESOURCE_SECTION
@@ -243,7 +250,7 @@ function buildResourceListSections<T extends ResourceListItemBase>({
     if (rightOrder === undefined) return 1
     return leftOrder - rightOrder
   })
-  const showSectionHeaders = sectionEntries.length > 1
+  const showSectionHeaders = sectionEntries.length > 1 || sectionSeeds.length > 0
 
   return sectionEntries.map(({ section, items, groupSeeds }) => {
     const collapsed = showSectionHeaders && Boolean(section.label) && collapsedIdSet.has(section.id)
@@ -266,6 +273,7 @@ function buildResourceListSections<T extends ResourceListItemBase>({
       : groups
 
     return {
+      showHeader: showSectionHeaders,
       section: { ...section, count: section.count ?? items.length },
       groups: visibleGroups,
       allItems: items,
@@ -330,14 +338,17 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   groupBy?: (item: T) => ResourceListGroup | null
   groupSeeds?: readonly ResourceListGroupSeed[]
   sectionBy?: (item: T) => ResourceListSection | null
+  sectionSeeds?: readonly ResourceListSection[]
   getItemId?: (item: T) => string
   getItemLabel?: (item: T) => string
   getSectionHeaderAction?: ResourceListMeta<T>['getSectionHeaderAction']
   getGroupHeaderAction?: (group: ResourceListGroup) => ReactNode
-  getGroupHeaderContextMenu?: ResourceListMeta<T>['getGroupHeaderContextMenu']
+  hasGroupHeaderContextMenu?: ResourceListMeta<T>['hasGroupHeaderContextMenu']
+  getGroupHeaderMenu?: ResourceListMeta<T>['getGroupHeaderMenu']
   getGroupHeaderLeadingAction?: ResourceListMeta<T>['getGroupHeaderLeadingAction']
   getGroupHeaderIcon?: ResourceListMeta<T>['getGroupHeaderIcon']
   isGroupHeaderIconVisible?: ResourceListMeta<T>['isGroupHeaderIconVisible']
+  getGroupHeaderLabelSuffix?: ResourceListMeta<T>['getGroupHeaderLabelSuffix']
   getGroupHeaderTooltip?: ResourceListMeta<T>['getGroupHeaderTooltip']
   groupHeaderClickBehavior?: ResourceListGroupHeaderClickBehaviorResolver
   getGroupHeaderKind?: (group: ResourceListGroup) => ResourceListGroupHeaderKind
@@ -382,6 +393,8 @@ export type ResourceListProviderProps<T extends ResourceListItemBase> = {
   onRenameItem?: (id: string, name: string) => void
   onGroupHeaderSelectItem?: (id: string) => void
   onEmptyGroupHeaderClick?: (group: ResourceListGroup) => boolean | void
+  onGroupHeaderDeletePermanently?: (group: ResourceListGroup) => void | Promise<void>
+  isGroupHeaderPermanentDeleteEligible?: (group: ResourceListGroup) => boolean
   onOpenContextMenu?: (id: string) => void
   onReorder?: (payload: ResourceListReorderPayload) => void
   onCollapsedStateChange?: (collapsedIds: string[]) => void
@@ -550,14 +563,17 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   groupBy,
   groupSeeds = EMPTY_GROUP_SEEDS,
   sectionBy,
+  sectionSeeds = EMPTY_SECTION_SEEDS,
   getItemId = getDefaultItemId,
   getItemLabel = getDefaultItemLabel,
   getSectionHeaderAction,
   getGroupHeaderAction,
-  getGroupHeaderContextMenu,
+  hasGroupHeaderContextMenu,
+  getGroupHeaderMenu,
   getGroupHeaderLeadingAction,
   getGroupHeaderIcon,
   isGroupHeaderIconVisible,
+  getGroupHeaderLabelSuffix,
   getGroupHeaderTooltip,
   groupHeaderClickBehavior = 'toggle',
   getGroupHeaderKind,
@@ -578,6 +594,8 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
   onRenameItem,
   onGroupHeaderSelectItem,
   onEmptyGroupHeaderClick,
+  onGroupHeaderDeletePermanently,
+  isGroupHeaderPermanentDeleteEligible,
   onOpenContextMenu,
   onReorder,
   onCollapsedStateChange
@@ -724,7 +742,8 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       groupSeeds,
       groupVisibleCounts: state.groupVisibleCounts,
       items: viewItems,
-      sectionBy
+      sectionBy,
+      sectionSeeds
     })
   }, [
     defaultGroupVisibleCount,
@@ -732,6 +751,7 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
     groupBy,
     groupSeeds,
     sectionBy,
+    sectionSeeds,
     state.groupVisibleCounts,
     viewItems
   ])
@@ -940,13 +960,17 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       sections: viewSections.map((section) => section.section),
       getSectionHeaderAction,
       getGroupHeaderAction,
-      getGroupHeaderContextMenu,
+      hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderLeadingAction,
       getGroupHeaderIcon,
       isGroupHeaderIconVisible,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       getGroupHeaderClickBehavior,
       getGroupHeaderKind,
+      onGroupHeaderDeletePermanently,
+      isGroupHeaderPermanentDeleteEligible,
       onEmptyGroupHeaderClick,
       sortOptions,
       filterOptions,
@@ -982,9 +1006,13 @@ export function ResourceListProvider<T extends ResourceListItemBase>({
       getGroupHeaderAction,
       getGroupHeaderClickBehavior,
       getGroupHeaderKind,
-      getGroupHeaderContextMenu,
+      onGroupHeaderDeletePermanently,
+      isGroupHeaderPermanentDeleteEligible,
+      hasGroupHeaderContextMenu,
+      getGroupHeaderMenu,
       getGroupHeaderIcon,
       getGroupHeaderLeadingAction,
+      getGroupHeaderLabelSuffix,
       getGroupHeaderTooltip,
       isGroupHeaderIconVisible,
       getItemId,

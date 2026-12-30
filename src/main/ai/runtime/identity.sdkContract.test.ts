@@ -4,23 +4,15 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { query, type McpSdkServerConfigWithInstance, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
-import {
-  createAgentSession,
-  DefaultResourceLoader,
-  ModelRuntime,
-  SessionManager,
-  SettingsManager
-} from '@earendil-works/pi-coding-agent'
 import { serveMcpTestServer } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { PromptBuilder } from '@main/ai/agents/prompt'
-import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
+import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
+import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { createClaudeCodeIdentityHooks } from './claudeCode/identityHooks'
-import { createPiIdentityExtension } from './pi/identityExtension'
 
 type Request = { system: unknown; messages: unknown; model: string; stream?: boolean }
 
@@ -104,16 +96,28 @@ describe('Identity delivered by the native SDKs', () => {
     await writeFile(path.join(root, 'memory', 'FACT.md'), `IDENTITY_FACT_${revision}`)
   }
 
+  const nativePrompt = async () =>
+    (
+      await buildAgentPrompt({
+        workspacePath: root,
+        agentDataPath: root,
+        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        nativeMcpInstructions: true,
+        pluginContext: null,
+        effectiveLanguage: null
+      })
+    ).append
+
   const lastMessages = () => JSON.stringify(requests.at(-1)?.messages)
   const lastSystem = () => JSON.stringify(requests.at(-1)?.system)
 
   it.each([false, true])('delivers MCP memory instructions only when enabled (disabled=%s)', async (disabled) => {
     await writeIdentity('MEMORY_GATE')
     const mounted = resolveMountedMcpServers(
-      { type: 'claude-code', configuration: {}, disabledTools: disabled ? ['mcp__agent-memory__memory'] : [] },
+      { type: 'claude-code', configuration: {}, disabledTools: disabled ? ['mcp__workspace__memory'] : [] },
       { channelLinked: false }
     )
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const stream = query({
       prompt: 'Say hello.',
       options: {
@@ -129,15 +133,24 @@ describe('Identity delivered by the native SDKs', () => {
           DISABLE_ERROR_REPORTING: '1'
         },
         model: 'claude-sonnet-4-5-20250929',
-        allowedTools: ['mcp__agent-memory__memory'],
-        mcpServers: mounted.has('agent-memory')
+        allowedTools: ['mcp__workspace__memory'],
+        mcpServers: mounted.has(CHERRY_MCP_SERVER.WORKSPACE)
           ? {
-              'agent-memory': {
+              [CHERRY_MCP_SERVER.WORKSPACE]: {
                 type: 'sdk',
-                name: 'agent-memory',
+                name: CHERRY_MCP_SERVER.WORKSPACE,
                 instance: {
                   connect: serveMcpTestServer(() =>
-                    createAgentMemoryServer({ agentId: 'fixture', agentDataPath: root })
+                    createWorkspaceServer({
+                      agentId: 'fixture',
+                      agentDataPath: root,
+                      sessionId: 'session-1',
+                      workspaceSource: { type: 'system' },
+                      workspacePath: root,
+                      trustedNotifyChannels: [],
+                      allowAnyOwnedNotifyChannel: false,
+                      disabledTools: disabled ? ['mcp__workspace__memory'] : []
+                    })
                   )
                 } as unknown as McpSdkServerConfigWithInstance['instance']
               }
@@ -154,7 +167,9 @@ describe('Identity delivered by the native SDKs', () => {
       for await (const message of stream) {
         if (!disabled && message.type === 'system' && message.subtype === 'init') {
           expect(message.mcp_servers).toEqual(
-            expect.arrayContaining([expect.objectContaining({ name: 'agent-memory', status: 'connected' })])
+            expect.arrayContaining([
+              expect.objectContaining({ name: CHERRY_MCP_SERVER.WORKSPACE, status: 'connected' })
+            ])
           )
         }
         if (message.type === 'result') expect(message.is_error).toBe(false)
@@ -164,14 +179,14 @@ describe('Identity delivered by the native SDKs', () => {
       const guide = 'Use the memory tool for persistent memory'
       const requestContext = lastSystem() + lastMessages()
       if (disabled) expect(requestContext).not.toContain(guide)
-      else expect(requestContext).toContain(guide)
+      else expect(requestContext.split(guide)).toHaveLength(2)
     } finally {
       stream.close()
     }
   })
 
   it('refreshes a live Claude query, rehydrates after compaction, and reloads on resume', async () => {
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const options = {
       cwd: root,
       abortController,
@@ -245,94 +260,5 @@ describe('Identity delivered by the native SDKs', () => {
     expect(lastMessages()).toContain('IDENTITY_SOUL_C')
     expect(lastMessages()).toContain('IDENTITY_USER_C')
     expect(lastMessages()).toContain('IDENTITY_FACT_C')
-  }, 30_000)
-
-  it('replaces the Pi system section, preserves it after compaction, and reloads on resume', async () => {
-    const settingsManager = SettingsManager.inMemory({
-      compaction: { enabled: false, keepRecentTokens: 1 },
-      retry: { enabled: false }
-    })
-    const modelRuntime = await ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
-      modelsPath: null,
-      refreshOnCreate: false
-    })
-    modelRuntime.registerProvider('identity-test', {
-      api: 'anthropic-messages',
-      baseUrl,
-      apiKey: 'local-test-key',
-      models: [
-        {
-          id: 'test',
-          name: 'Test',
-          reasoning: false,
-          input: ['text'],
-          contextWindow: 100000,
-          maxTokens: 1024,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-        }
-      ]
-    })
-    const resourceLoader = new DefaultResourceLoader({
-      cwd: root,
-      agentDir: root,
-      settingsManager,
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      noContextFiles: true,
-      extensionFactories: [createPiIdentityExtension(root)]
-    })
-    await resourceLoader.reload()
-    const sessionManager = SessionManager.create(root, path.join(root, 'sessions'))
-    const options = {
-      cwd: root,
-      agentDir: root,
-      modelRuntime,
-      model: modelRuntime.getModel('identity-test', 'test'),
-      settingsManager,
-      resourceLoader,
-      tools: []
-    }
-    const { session } = await createAgentSession({ ...options, sessionManager })
-    try {
-      await writeIdentity('A')
-      await session.prompt('first')
-      expect(lastSystem()).toContain('IDENTITY_SOUL_A')
-      await writeIdentity('B')
-      await session.prompt('changed')
-      for (const kind of ['SOUL', 'USER', 'FACT']) {
-        expect(lastSystem()).toContain(`IDENTITY_${kind}_B`)
-        expect(lastSystem()).not.toContain(`IDENTITY_${kind}_A`)
-      }
-      const countSystemEntries = () =>
-        sessionManager.getEntries().filter((e) => e.type === 'message' && e.message.role === 'system').length
-      const countBefore = countSystemEntries()
-      await session.prompt('unchanged')
-      expect(countSystemEntries()).toBe(countBefore)
-      await session.compact()
-      await session.prompt('after compact')
-      expect(lastSystem()).toContain('IDENTITY_SOUL_B')
-      await rm(path.join(root, 'SOUL.md'))
-      await rm(path.join(root, 'USER.md'))
-      await rm(path.join(root, 'memory', 'FACT.md'))
-      await session.prompt('after deletion')
-      expect(lastSystem()).not.toContain('IDENTITY_')
-      expect(lastSystem()).toContain('<soul>\\n\\n</soul>')
-    } finally {
-      session.dispose()
-    }
-    await writeIdentity('C')
-    const resumedManager = SessionManager.open(sessionManager.getSessionFile()!)
-    const { session: resumed } = await createAgentSession({ ...options, sessionManager: resumedManager })
-    try {
-      await resumed.prompt('after resume')
-      expect(lastSystem()).toContain('IDENTITY_SOUL_C')
-      expect(lastSystem()).toContain('IDENTITY_USER_C')
-      expect(lastSystem()).toContain('IDENTITY_FACT_C')
-    } finally {
-      resumed.dispose()
-    }
   }, 30_000)
 })

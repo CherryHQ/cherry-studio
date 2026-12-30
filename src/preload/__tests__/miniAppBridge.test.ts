@@ -233,8 +233,18 @@ describe('the guest bridge', () => {
 
     const [, payload] = invoke.mock.calls[0] as [string, { params: { title: string; body: string } }]
     expect(payload.params.title).toHaveLength(MINI_APP_GUEST_LIMITS.notificationTitleChars)
-    expect(payload.params.title.endsWith('…')).toBe(true)
     expect(payload.params.body).toHaveLength(MINI_APP_GUEST_LIMITS.notificationBodyChars)
+  })
+
+  it('keeps surrogate pairs intact when clipping notifications', async () => {
+    const emoji = '🎉'
+    await cherry.notification.show({ title: emoji.repeat(33), body: emoji.repeat(129) })
+
+    const [, payload] = invoke.mock.calls[0] as [string, { params: { title: string; body: string } }]
+    expect(payload.params.title).toBe(`${emoji.repeat(31)}…`)
+    expect(payload.params.body).toBe(`${emoji.repeat(127)}…`)
+    expect(payload.params.title.isWellFormed()).toBe(true)
+    expect(payload.params.body.isWellFormed()).toBe(true)
   })
 })
 

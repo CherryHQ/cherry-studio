@@ -12,6 +12,7 @@ import { loggerService } from '@logger'
 import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { McpServer } from '@shared/data/types/mcpServer'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 import { jsonRpcEnvelope, MCP_TRANSPORT_ERROR } from '../errors'
 import { type McpSessionStore, SessionLimitReachedError, StoreClosedError } from '../McpSessionStore'
@@ -97,7 +98,7 @@ const JSON_RPC_RESPONSE_DOC = {
 /** Resolve by id or name (v1 accepted both), 404 via the global `onError` when absent. */
 function resolveServer(idOrName: string): McpServer {
   const server = mcpServerService.findByIdOrName(idOrName)
-  if (!server) throw DataApiErrorFactory.notFound('McpServer', idOrName)
+  if (!server || isHostedMcpServer(server)) throw DataApiErrorFactory.notFound('McpServer', idOrName)
   return server
 }
 
@@ -141,15 +142,17 @@ export function createMcpRoutes(sessions: McpSessionStore) {
           const origin = new URL(request.url).origin
           const { items } = mcpServerService.list({ isActive: true })
           return {
-            servers: items.map((server) => ({
-              id: server.id,
-              name: server.name,
-              // Always `streamableHttp`: this is the transport the client speaks to *us*,
-              // regardless of how Cherry Studio reaches the server upstream.
-              type: 'streamableHttp' as const,
-              description: server.description,
-              url: `${origin}/v1/mcps/${server.id}/mcp`
-            }))
+            servers: items
+              .filter((server) => !isHostedMcpServer(server))
+              .map((server) => ({
+                id: server.id,
+                name: server.name,
+                // Always `streamableHttp`: this is the transport the client speaks to *us*,
+                // regardless of how Cherry Studio reaches the server upstream.
+                type: 'streamableHttp' as const,
+                description: server.description,
+                url: `${origin}/v1/mcps/${server.id}/mcp`
+              }))
           }
         },
         {
@@ -172,7 +175,9 @@ export function createMcpRoutes(sessions: McpSessionStore) {
             name: server.name,
             type: server.type,
             description: server.description,
-            tools: application.get('McpCatalogService').listTools(server.id)
+            tools: application
+              .get('McpCatalogService')
+              .listTools(server.id, { audience: 'all', includeDisabled: false })
           }
         },
         {
@@ -327,6 +332,25 @@ function needsWarmTools(body: unknown): boolean {
   return Array.isArray(body) ? body.some(wants) : wants(body)
 }
 
+/**
+ * Both `SessionLimitReachedError` and `StoreClosedError` mean "cannot take a new session
+ * right now", which is a retryable 503 rather than a 500 or a fault in the request.
+ */
+async function withSessionAvailability(serverId: string, run: () => Promise<Response>): Promise<Response> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof SessionLimitReachedError || error instanceof StoreClosedError) {
+      logger.warn('Refused MCP session', { serverId, error })
+      return new Response(JSON.stringify(jsonRpcEnvelope(MCP_TRANSPORT_ERROR, error.message)), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+    throw error
+  }
+}
+
 async function handleProxyPost(
   sessions: McpSessionStore,
   serverIdOrName: string,
@@ -338,7 +362,9 @@ async function handleProxyPost(
     await application.get('McpCatalogService').warmToolsCache(server.id)
   }
 
-  if (!(await isLegacyRequest(request, body))) return sessions.handleModern(server, request, body)
+  if (!(await isLegacyRequest(request, body))) {
+    return withSessionAvailability(server.id, () => sessions.handleModern(server, request, body))
+  }
 
   const session = lookupSession(sessions, request, server.id)
   if (session === null) return sessionNotFound()
@@ -347,20 +373,7 @@ async function handleProxyPost(
   if (session) return session.transport.handleRequest(request, { parsedBody: body })
 
   if (isInitialize(body)) {
-    try {
-      return await sessions.createAndHandle(server, request, body)
-    } catch (error) {
-      // Both mean "cannot take a new session right now", which is a retryable 503 rather
-      // than a fault in the request.
-      if (error instanceof SessionLimitReachedError || error instanceof StoreClosedError) {
-        logger.warn('Refused MCP session', { serverId: server.id, error })
-        return new Response(
-          JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: error.message }, id: null }),
-          { status: 503, headers: { 'Content-Type': 'application/json' } }
-        )
-      }
-      throw error
-    }
+    return withSessionAvailability(server.id, () => sessions.createAndHandle(server, request, body))
   }
 
   return handleOneShot(server, request, body)
@@ -373,7 +386,9 @@ async function handleProxySessionOnly(
   request: Request
 ): Promise<Response> {
   const server = resolveServer(serverIdOrName)
-  if (!(await isLegacyRequest(request))) return sessions.handleModern(server, request)
+  if (!(await isLegacyRequest(request))) {
+    return withSessionAvailability(server.id, () => sessions.handleModern(server, request))
+  }
   const session = lookupSession(sessions, request, server.id)
   if (session === null) return sessionNotFound()
   if (!session) return methodNotAllowed()
@@ -431,7 +446,7 @@ async function handleOneShot(server: McpServer, request: Request, body?: unknown
   })
   // No stream to push on, so the bridge must not advertise `tools.listChanged`; see
   // `McpBridgeOptions`. Clients re-list instead of waiting for a notification.
-  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false })
+  const bridge = createMcpBridgeServer(server.id, server, { listChanged: false, audience: 'all' })
   await bridge.connect(transport)
 
   try {

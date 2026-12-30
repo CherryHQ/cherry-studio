@@ -21,7 +21,7 @@ import {
 } from '@shared/data/types/aiUsageRecord'
 import { CURRENCY, type Currency, objectValues } from '@shared/data/types/model'
 
-import { uuidPrimaryKeyOrdered } from './_columnHelpers'
+import { safeJsonText, uuidPrimaryKeyOrdered } from './_columnHelpers'
 
 const sqlEnumValues = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ')
 const attributionCheckValues = sqlEnumValues(AiUsageRecordAttributionSchema.options)
@@ -34,12 +34,12 @@ const recordKindCheckValues = sqlEnumValues(AiUsageRecordKindSchema.options)
 const sourceTypeCheckValues = sqlEnumValues(AiUsageRecordSourceTypeSchema.options)
 
 /**
- * Immutable best-effort fact for one observable provider invocation.
+ * Best-effort fact with immutable amounts for one observable provider invocation.
  *
  * Historical v1 assistant-message aggregates share this table with
  * `recordKind = 'legacy-aggregate'`. All identities are request-time snapshots
  * and deliberately have no foreign keys so later rename/deletion cannot change
- * attribution.
+ * attribution. Native response correlation may fill its initially unknown message owner.
  */
 export const aiUsageRecordTable = sqliteTable(
   'ai_usage_record',
@@ -79,8 +79,8 @@ export const aiUsageRecordTable = sqliteTable(
     cost: real(),
     costCurrency: text().$type<Currency>(),
     costSource: text().$type<AiUsageRecordCostSource>(),
-    costBreakdown: text({ mode: 'json' }).$type<AiUsageCostBreakdown>(),
-    pricingSnapshot: text({ mode: 'json' }).$type<AiUsagePricingSnapshot>(),
+    costBreakdown: safeJsonText<AiUsageCostBreakdown>(),
+    pricingSnapshot: safeJsonText<AiUsagePricingSnapshot>(),
 
     timeFirstTokenMs: integer(),
     timeCompletionMs: integer(),

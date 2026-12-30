@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
   inferReasoningControls,
+  openaiResponsesSummaryWire,
   REASONING_FORMAT_PROFILES,
   type ReasoningEffort,
   type ReasoningWireProfile
@@ -70,18 +71,6 @@ describe('resolveReasoningInvocation budget constraints', () => {
     expect(result.budgetTokens).toBe(8191)
     expect(result.budgetTokens).toBeGreaterThanOrEqual(1024)
     expect(result.budgetTokens).toBeLessThan(8192)
-  })
-
-  it('encodes an audited provider budget target without serializer model branches', () => {
-    const profile: ReasoningWireProfile = {
-      effort: {
-        operations: [{ target: 'reasoning_budget', value: { source: 'budget' } }],
-        budget: { min: 1, missing: { type: 'omit-mode' } }
-      }
-    }
-    const invocation = resolveReasoningInvocation({ selection: 'high', model, profile })
-
-    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoning_budget: 51_404 })
   })
 
   it('encodes an audited nested string toggle target', () => {
@@ -195,6 +184,16 @@ describe('automatic effort against a model that does not declare it', () => {
     expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningEffort: 'medium' })
   })
 
+  it.each(['low', 'high'] as const)('turns a toggle-only model on when %s effort is requested', (selection) => {
+    const toggleOnly = makeModel({
+      reasoning: { controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'auto'] }
+    })
+    const invocation = resolveReasoningInvocation({ selection, model: toggleOnly, profile: autoWire('medium') })
+
+    expect(invocation.kind).toBe('auto')
+    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningEffort: 'medium' })
+  })
+
   // An explicit selection was already clamped to the model; its map entry is a vendor rename.
   it('leaves an explicitly selected effort untouched by the projection', () => {
     const invocation = resolveReasoningInvocation({
@@ -224,13 +223,6 @@ describe('OpenAI Responses reasoning summary', () => {
       controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
       selectableEfforts: ['low', 'medium', 'high']
     }
-  })
-
-  // Without `reasoning.summary` OpenAI returns no summary at all, so the provider default must
-  // travel even when the user never picks an effort tier.
-  it('emits the summary default on the Default selection, with no effort', () => {
-    const invocation = resolveReasoningInvocation({ selection: 'default', model: gpt5, profile: openaiWire })
-    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningSummary: 'auto' })
   })
 
   it('lets an explicit assistant selection override the default', () => {
@@ -280,5 +272,169 @@ describe('resolveReasoningInvocation logging', () => {
 
     expect(mockMainLoggerService.info).toHaveBeenCalledOnce()
     expect(mockMainLoggerService.info.mock.calls[0][0]).toContain("Reasoning 'high' not sent")
+  })
+})
+
+// Prevent catalog defaults from opting requests in, while honoring saved user choices.
+describe('per-model user reasoning default on the Gemini wire', () => {
+  const profile = REASONING_FORMAT_PROFILES.gemini.wire
+  const carbon = makeModel({
+    id: 'google::gemini-4-carbon',
+    reasoning: {
+      controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+      selectableEfforts: ['low', 'medium', 'high'],
+      defaultEffort: 'medium'
+    }
+  })
+  const encode = (model: typeof carbon, selection: 'default' | 'high' | 'low' | 'none') =>
+    encodeReasoningInvocation(resolveReasoningInvocation({ model, selection, profile }))
+  it('C1: leaves catalog-only defaults and absent defaults omitted', () => {
+    expect(encode(carbon, 'default')).toEqual({})
+    expect(encode({ ...carbon, id: 'google::gemini-4-argon' }, 'default')).toEqual({})
+    expect(encode({ ...carbon, reasoning: { ...carbon.reasoning!, defaultEffort: undefined } }, 'default')).toEqual({})
+  })
+  it('C2: emits the saved user default just like an explicit tier', () => {
+    const saved = {
+      ...carbon,
+      userDefaultReasoningEffort: 'high' as const,
+      reasoning: { ...carbon.reasoning!, defaultEffort: 'high' as const }
+    }
+    expect(encode(saved, 'default')).toEqual({ thinkingConfig: { includeThoughts: true, thinkingLevel: 'high' } })
+    expect(encode(saved, 'default')).toEqual(encode(carbon, 'high'))
+  })
+  it('C3: gives an explicit composer tier precedence', () => {
+    expect(encode({ ...carbon, userDefaultReasoningEffort: 'high' }, 'low')).toEqual({
+      thinkingConfig: { includeThoughts: true, thinkingLevel: 'low' }
+    })
+  })
+  it('C4: preserves off, unsupported models, and disabled wires', () => {
+    expect(encode({ ...carbon, userDefaultReasoningEffort: 'high' }, 'none')).toEqual({})
+    expect(
+      encode(
+        {
+          ...carbon,
+          userDefaultReasoningEffort: 'high',
+          reasoning: { ...carbon.reasoning!, selectableEfforts: ['none', 'low', 'medium', 'high'] }
+        },
+        'none'
+      )
+    ).toEqual({ thinkingConfig: { includeThoughts: false, thinkingLevel: 'minimal' } })
+    const unsupported = makeModel({ reasoning: undefined, userDefaultReasoningEffort: 'high' })
+    expect(encode(unsupported, 'default')).toEqual({})
+    expect(encode(unsupported, 'none')).toEqual({})
+    expect(
+      encodeReasoningInvocation(
+        resolveReasoningInvocation({
+          model: { ...carbon, userDefaultReasoningEffort: 'high' },
+          selection: 'default',
+          profile: { disabled: true }
+        })
+      )
+    ).toEqual({})
+  })
+})
+
+describe('adaptive always-on and between-tools default mode', () => {
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+  const alwaysOnWire = REASONING_FORMAT_PROFILES.anthropic.alwaysOnWire!
+  const betweenToolsWire = REASONING_FORMAT_PROFILES.anthropic.betweenToolsWire!
+
+  const makeAdaptiveModel = (
+    id: `${string}::${string}`,
+    defaultEffort?: ReasoningEffort,
+    userDefaultReasoningEffort?: ReasoningEffort
+  ) =>
+    makeModel({
+      id,
+      ...(userDefaultReasoningEffort !== undefined ? { userDefaultReasoningEffort } : {}),
+      reasoning: {
+        controls: [{ kind: 'effort', values: [...efforts], ...(defaultEffort ? { default: defaultEffort } : {}) }],
+        selectableEfforts: [...efforts],
+        ...(defaultEffort ? { defaultEffort } : {})
+      }
+    })
+
+  it.each([
+    ['alwaysOnWire', alwaysOnWire, 'claude-fable-5-2', 'high'],
+    ['alwaysOnWire', alwaysOnWire, 'claude-opus-5-5', 'medium'],
+    ['betweenToolsWire', betweenToolsWire, 'claude-sonnet-5-5', 'high']
+  ] as const)(
+    'emits adaptive thinking with declared defaultEffort on %s for %s',
+    (_name, profile, id, defaultEffort) => {
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: makeAdaptiveModel(`anthropic::${id}`, defaultEffort),
+        profile
+      })
+      expect(invocation.effort).toBe(defaultEffort)
+      expect(encodeReasoningInvocation(invocation)).toEqual({
+        thinking: { type: 'adaptive', display: 'summarized' },
+        effort: defaultEffort
+      })
+    }
+  )
+
+  it.each([
+    ['alwaysOnWire', alwaysOnWire],
+    ['betweenToolsWire', betweenToolsWire]
+  ] as const)('omits the entire default mode on %s when the model declares no defaultEffort', (_name, profile) => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2-fast'),
+      profile
+    })
+    expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+    expect(encodeReasoningInvocation(invocation)).toEqual({})
+  })
+
+  it.each(['low', 'high', 'max'] as const)('keeps explicit %s selection ahead of defaultEffort', (selection) => {
+    const invocation = resolveReasoningInvocation({
+      selection,
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2', 'high'),
+      profile: alwaysOnWire
+    })
+    expect(encodeReasoningInvocation(invocation)).toEqual({
+      thinking: { type: 'adaptive', display: 'summarized' },
+      effort: selection
+    })
+  })
+
+  it('honors saved userDefaultReasoningEffort over catalog defaultEffort', () => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('anthropic::claude-fable-5-2', 'high', 'low'),
+      profile: alwaysOnWire
+    })
+    expect(encodeReasoningInvocation(invocation)).toEqual({
+      thinking: { type: 'adaptive', display: 'summarized' },
+      effort: 'low'
+    })
+  })
+
+  it.each([
+    ['anthropic.wire', REASONING_FORMAT_PROFILES.anthropic.wire],
+    ['anthropic.budgetWire', REASONING_FORMAT_PROFILES.anthropic.budgetWire!],
+    ['gemini.wire', REASONING_FORMAT_PROFILES.gemini.wire]
+  ] as const)(
+    'keeps %s omitted at default selection even when defaultEffort is declared (#24476)',
+    (_name, profile) => {
+      const invocation = resolveReasoningInvocation({
+        selection: 'default',
+        model: makeAdaptiveModel('provider::model', 'high'),
+        profile
+      })
+      expect(invocation).toEqual({ kind: 'omit', selection: 'default', emissions: [] })
+      expect(encodeReasoningInvocation(invocation)).toEqual({})
+    }
+  )
+
+  it('keeps invocation.effort undefined for default modes without an effort operation', () => {
+    const invocation = resolveReasoningInvocation({
+      selection: 'default',
+      model: makeAdaptiveModel('openai::gpt-5', 'high'),
+      profile: openaiResponsesSummaryWire
+    })
+    expect(invocation.effort).toBeUndefined()
+    expect(encodeReasoningInvocation(invocation)).toEqual({ reasoningSummary: 'auto' })
   })
 })

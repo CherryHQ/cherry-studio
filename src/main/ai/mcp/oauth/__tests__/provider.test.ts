@@ -4,16 +4,30 @@ import os from 'os'
 import path from 'path'
 
 import {
+  AuthorizationServerMismatchError,
   Client,
   IssuerMismatchError,
+  OAuthError,
+  OAuthErrorCode,
   StreamableHTTPClientTransport,
   UnauthorizedError,
+  auth,
   type OAuthDiscoveryState,
   type StoredOAuthClientInformation,
   type StoredOAuthTokens
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+  DEFAULT_MCP_OAUTH_REDIRECT_URL,
+  MCP_OAUTH_CLIENT_METADATA_URL_ENV,
+  McpOAuthClientProvider
+} from '../provider'
+
+const { openMock } = vi.hoisted(() => ({ openMock: vi.fn() }))
+vi.mock('open', () => ({ default: openMock }))
 
 // The provider constructor reads application.getPath('feature.mcp.oauth'); the
 // unified mock supplies a deterministic path so construction never touches Electron.
@@ -29,8 +43,6 @@ vi.mock('electron', () => ({
     decryptString: (value: Buffer) => value.toString()
   }
 }))
-
-const { McpOAuthClientProvider } = await import('../provider')
 
 const CLIENT_INFO = { client_id: 'cid', client_secret: 'csecret' } as StoredOAuthClientInformation
 const TOKENS = { access_token: 'at', token_type: 'Bearer', refresh_token: 'rt' } as StoredOAuthTokens
@@ -421,5 +433,568 @@ describe('upgrade from credentials saved before issuer stamping', () => {
     expect(redirect).not.toHaveBeenCalled()
     expect(tokenRequests.map((params) => params.get('client_id'))).toEqual(['old-client'])
     await expect(provider.tokens({ issuer: base })).resolves.toMatchObject({ access_token: 'new-access', issuer: base })
+  })
+})
+
+describe('McpOAuthClientProvider CIMD support', () => {
+  let configDir: string
+  let previousEnvUrl: string | undefined
+  const serverUrlHash = 'cimd-hash'
+
+  beforeEach(async () => {
+    previousEnvUrl = process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oauth-cimd-test-'))
+  })
+
+  afterEach(async () => {
+    if (previousEnvUrl === undefined) delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    else process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = previousEnvUrl
+    vi.restoreAllMocks()
+    await fs.rm(configDir, { recursive: true, force: true })
+  })
+
+  describe('clientMetadataUrl resolution and validation', () => {
+    it('exposes the official default clientMetadataUrl when using the default callback URL', () => {
+      const provider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+      expect(provider.redirectUrl).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+      expect(provider.clientMetadataUrl).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+    })
+
+    it.each([
+      ['custom callbackPort', { callbackPort: 23456 }],
+      ['custom callbackPath', { callbackPath: '/custom/callback' }]
+    ])('disables the official default clientMetadataUrl when %s is set without an override', (_, override) => {
+      const provider = new McpOAuthClientProvider({ serverUrlHash, configDir, ...override })
+      expect(provider.clientMetadataUrl).toBeUndefined()
+    })
+
+    it('disables CIMD when clientMetadataUrl is null or empty string', () => {
+      process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = 'https://env.example.com/oauth/client.json'
+      expect(
+        new McpOAuthClientProvider({ serverUrlHash, configDir, clientMetadataUrl: null }).clientMetadataUrl
+      ).toBeUndefined()
+      expect(
+        new McpOAuthClientProvider({ serverUrlHash, configDir, clientMetadataUrl: '' }).clientMetadataUrl
+      ).toBeUndefined()
+      expect(
+        new McpOAuthClientProvider({ serverUrlHash, configDir, clientMetadataUrl: '   ' }).clientMetadataUrl
+      ).toBeUndefined()
+    })
+
+    it('preserves an explicit valid HTTPS clientMetadataUrl verbatim', () => {
+      const customUrl = 'https://custom.example.com/oauth/client-metadata.json?v=1'
+      const provider = new McpOAuthClientProvider({ serverUrlHash, configDir, clientMetadataUrl: customUrl })
+      expect(provider.clientMetadataUrl).toBe(customUrl)
+    })
+
+    it.each([
+      ['non-HTTPS scheme', 'http://example.com/meta.json'],
+      ['root URL without path', 'https://example.com'],
+      ['root slash path', 'https://example.com/'],
+      ['malformed URL', 'not-a-url']
+    ])(
+      'delegates validation and rejects invalid explicit clientMetadataUrl (%s) with InvalidClientMetadata',
+      (_, invalidUrl) => {
+        let caught: unknown
+        try {
+          new McpOAuthClientProvider({ serverUrlHash, configDir, clientMetadataUrl: invalidUrl })
+        } catch (error) {
+          caught = error
+        }
+        expect(caught).toBeInstanceOf(OAuthError)
+        expect((caught as OAuthError).code).toBe(OAuthErrorCode.InvalidClientMetadata)
+      }
+    )
+
+    it('supports overriding or disabling clientMetadataUrl via CHERRY_MCP_OAUTH_CLIENT_METADATA_URL', () => {
+      const envUrl = 'https://dev.example.com/oauth/client.json'
+      process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = envUrl
+      const customPortProvider = new McpOAuthClientProvider({ serverUrlHash, configDir, callbackPort: 23456 })
+      expect(customPortProvider.clientMetadataUrl).toBe(envUrl)
+
+      for (const disabledValue of ['off', 'NONE', 'False']) {
+        process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = disabledValue
+        const disabledProvider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+        expect(disabledProvider.clientMetadataUrl).toBeUndefined()
+      }
+
+      process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = 'https://example.com/'
+      const fallbackDefault = new McpOAuthClientProvider({ serverUrlHash, configDir })
+      expect(fallbackDefault.clientMetadataUrl).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+
+      const fallbackCustomPort = new McpOAuthClientProvider({ serverUrlHash, configDir, callbackPort: 23456 })
+      expect(fallbackCustomPort.clientMetadataUrl).toBeUndefined()
+    })
+  })
+
+  describe('CIMD protocol flows', () => {
+    const serverUrl = 'https://cimd-resource.example.com/mcp'
+    const resourceMetadataUrl = 'https://cimd-resource.example.com/.well-known/oauth-protected-resource/mcp'
+    const issuer = 'https://cimd-auth.example.com'
+
+    it.each([false, true])(
+      'authorizes and silently refreshes via CIMD when client_id_metadata_document_supported=true (registration_endpoint present=%s)',
+      async (includeRegistrationEndpoint) => {
+        const provider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+        const redirect = vi.spyOn(provider, 'redirectToAuthorization').mockResolvedValue()
+        const requests: string[] = []
+        const tokenRequests: Array<{ params: URLSearchParams; authHeader: string | null }> = []
+        let registerCalls = 0
+        let expectedToken = 'cimd-access-1'
+
+        const makeFetch = () => async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = input.toString()
+          requests.push(url)
+          if (url === serverUrl) {
+            if (new Headers(init?.headers).get('authorization') === `Bearer ${expectedToken}`) {
+              return Response.json({ jsonrpc: '2.0', id: 1, result: {} })
+            }
+            return new Response(null, {
+              status: 401,
+              headers: { 'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadataUrl}"` }
+            })
+          }
+          if (url === resourceMetadataUrl) {
+            return Response.json({ resource: serverUrl, authorization_servers: [issuer] })
+          }
+          if (url === `${issuer}/.well-known/oauth-authorization-server`) {
+            return Response.json({
+              issuer,
+              authorization_endpoint: `${issuer}/authorize`,
+              token_endpoint: `${issuer}/token`,
+              ...(includeRegistrationEndpoint ? { registration_endpoint: `${issuer}/register` } : {}),
+              response_types_supported: ['code'],
+              grant_types_supported: ['authorization_code', 'refresh_token'],
+              code_challenge_methods_supported: ['S256'],
+              token_endpoint_auth_methods_supported: ['none'],
+              authorization_response_iss_parameter_supported: true,
+              client_id_metadata_document_supported: true
+            })
+          }
+          if (url === `${issuer}/register`) {
+            registerCalls++
+            return Response.json({ ...provider.clientMetadata, client_id: 'dcr-should-not-run' })
+          }
+          if (url === `${issuer}/token`) {
+            const params = new URLSearchParams(String(init?.body))
+            tokenRequests.push({ params, authHeader: new Headers(init?.headers).get('authorization') })
+            if (params.get('grant_type') === 'authorization_code') {
+              return Response.json({
+                access_token: 'cimd-access-1',
+                refresh_token: 'cimd-refresh-1',
+                token_type: 'Bearer',
+                expires_in: 3600
+              })
+            }
+            if (params.get('grant_type') === 'refresh_token') {
+              return Response.json({
+                access_token: 'cimd-access-2',
+                refresh_token: 'cimd-refresh-2',
+                token_type: 'Bearer',
+                expires_in: 3600
+              })
+            }
+          }
+          throw new Error(`Unexpected OAuth request: ${url}`)
+        }
+
+        const transport = new StreamableHTTPClientTransport(new URL(serverUrl), {
+          authProvider: provider,
+          fetch: makeFetch()
+        })
+
+        await expect(
+          provider.withAuthorizationFlow(() => transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' }))
+        ).rejects.toBeInstanceOf(UnauthorizedError)
+
+        const authUrl = redirect.mock.calls[0]?.[0]
+        expect(authUrl).toBeInstanceOf(URL)
+        expect(authUrl?.searchParams.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+        expect(authUrl?.searchParams.get('redirect_uri')).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+        expect(registerCalls).toBe(0)
+
+        await provider.withAuthorizationCallback(() =>
+          transport.finishAuth(new URLSearchParams({ code: 'cimd-auth-code', iss: issuer }))
+        )
+
+        expect(tokenRequests[0]?.params.get('grant_type')).toBe('authorization_code')
+        expect(tokenRequests[0]?.params.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+        expect(tokenRequests[0]?.authHeader).toBeNull()
+        await transport.close()
+
+        // A fresh provider instance reloads persisted CIMD client_id and refreshes silently.
+        const reloadedProvider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+        const reloadedRedirect = vi.spyOn(reloadedProvider, 'redirectToAuthorization').mockResolvedValue()
+        expect(await reloadedProvider.clientInformation({ issuer })).toEqual({
+          client_id: DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+          issuer
+        })
+
+        expectedToken = 'cimd-access-2'
+        const reloadedTransport = new StreamableHTTPClientTransport(new URL(serverUrl), {
+          authProvider: reloadedProvider,
+          fetch: makeFetch()
+        })
+        await reloadedProvider.withAuthorizationFlow(() =>
+          reloadedTransport.send({ jsonrpc: '2.0', id: 2, method: 'ping' })
+        )
+
+        expect(reloadedRedirect).not.toHaveBeenCalled()
+        expect(tokenRequests[1]?.params.get('grant_type')).toBe('refresh_token')
+        expect(tokenRequests[1]?.params.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+        expect(registerCalls).toBe(0)
+        await reloadedTransport.close()
+      }
+    )
+
+    it('falls back to dynamic client registration when client_id_metadata_document_supported is absent or false', async () => {
+      const provider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+      const redirect = vi.spyOn(provider, 'redirectToAuthorization').mockResolvedValue()
+      let registerCalls = 0
+
+      const transport = new StreamableHTTPClientTransport(new URL(serverUrl), {
+        authProvider: provider,
+        fetch: async (input) => {
+          const url = input.toString()
+          if (url === serverUrl) {
+            return new Response(null, {
+              status: 401,
+              headers: { 'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadataUrl}"` }
+            })
+          }
+          if (url === resourceMetadataUrl) {
+            return Response.json({ resource: serverUrl, authorization_servers: [issuer] })
+          }
+          if (url === `${issuer}/.well-known/oauth-authorization-server`) {
+            return Response.json({
+              issuer,
+              authorization_endpoint: `${issuer}/authorize`,
+              token_endpoint: `${issuer}/token`,
+              registration_endpoint: `${issuer}/register`,
+              response_types_supported: ['code'],
+              grant_types_supported: ['authorization_code', 'refresh_token'],
+              code_challenge_methods_supported: ['S256'],
+              token_endpoint_auth_methods_supported: ['none'],
+              client_id_metadata_document_supported: false
+            })
+          }
+          if (url === `${issuer}/register`) {
+            registerCalls++
+            return Response.json({ ...provider.clientMetadata, client_id: 'dcr-fallback-client' })
+          }
+          throw new Error(`Unexpected OAuth request: ${url}`)
+        }
+      })
+
+      await expect(
+        provider.withAuthorizationFlow(() => transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' }))
+      ).rejects.toBeInstanceOf(UnauthorizedError)
+
+      expect(registerCalls).toBe(1)
+      expect(redirect.mock.calls[0]?.[0].searchParams.get('client_id')).toBe('dcr-fallback-client')
+      await transport.close()
+    })
+
+    it('recovers from invalid_client on stale DCR credentials by switching to CIMD', async () => {
+      const seed = new McpOAuthClientProvider({ serverUrlHash, configDir })
+      await seed.saveClientInformation({ client_id: 'stale-dcr-client', issuer }, { issuer })
+      await seed.saveTokens(
+        { access_token: 'stale-access', refresh_token: 'stale-refresh', token_type: 'Bearer', issuer },
+        { issuer }
+      )
+
+      const provider = new McpOAuthClientProvider({ serverUrlHash, configDir })
+      const redirect = vi.spyOn(provider, 'redirectToAuthorization').mockResolvedValue()
+      const transport = new StreamableHTTPClientTransport(new URL(serverUrl), {
+        authProvider: provider,
+        fetch: async (input, init) => {
+          const url = input.toString()
+          if (url === serverUrl) {
+            return new Response(null, {
+              status: 401,
+              headers: { 'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadataUrl}"` }
+            })
+          }
+          if (url === resourceMetadataUrl) {
+            return Response.json({ resource: serverUrl, authorization_servers: [issuer] })
+          }
+          if (url === `${issuer}/.well-known/oauth-authorization-server`) {
+            return Response.json({
+              issuer,
+              authorization_endpoint: `${issuer}/authorize`,
+              token_endpoint: `${issuer}/token`,
+              response_types_supported: ['code'],
+              grant_types_supported: ['authorization_code', 'refresh_token'],
+              code_challenge_methods_supported: ['S256'],
+              token_endpoint_auth_methods_supported: ['none'],
+              client_id_metadata_document_supported: true
+            })
+          }
+          if (url === `${issuer}/token`) {
+            const params = new URLSearchParams(String(init?.body))
+            if (params.get('client_id') === 'stale-dcr-client') {
+              return Response.json({ error: 'invalid_client' }, { status: 400 })
+            }
+          }
+          throw new Error(`Unexpected OAuth request: ${url}`)
+        }
+      })
+
+      await expect(
+        provider.withAuthorizationFlow(() => transport.send({ jsonrpc: '2.0', id: 1, method: 'ping' }))
+      ).rejects.toBeInstanceOf(UnauthorizedError)
+
+      expect(redirect.mock.calls[0]?.[0].searchParams.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+      expect(await provider.clientInformation({ issuer })).toEqual({
+        client_id: DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+        issuer
+      })
+      await transport.close()
+    })
+  })
+})
+
+describe('McpOAuthClientProvider pre-configured OAuth & manual fallback', () => {
+  let configDir: string
+
+  beforeEach(async () => {
+    openMock.mockReset()
+    configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oauth-provider-config-'))
+  })
+
+  afterEach(async () => {
+    await fs.rm(configDir, { recursive: true, force: true })
+  })
+
+  it('uses pre-configured clientId, clientSecret, callbackPort, and scopes with issuer binding and rejects cross-issuer reuse', async () => {
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-1',
+      configDir,
+      callbackPort: 8080,
+      clientId: ' preconfig-client ',
+      clientSecret: 'preconfig-secret',
+      scopes: ' read write '
+    })
+
+    expect(provider.redirectUrl).toBe('http://127.0.0.1:8080/oauth/callback')
+    expect(provider.clientMetadata).toMatchObject({
+      redirect_uris: ['http://127.0.0.1:8080/oauth/callback'],
+      token_endpoint_auth_method: 'client_secret_basic',
+      scope: 'read write'
+    })
+    // Before any issuer is bound, first use returns the configured client without stamping ctx.issuer.
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+
+    // Ignores dynamic registration info that does not match the configured clientId.
+    await provider.saveClientInformation({ client_id: 'dynamic-client', issuer: 'https://auth.example.com' })
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+
+    // Once bound to issuer A, subsequent reads match issuer A and reject issuer B without leaking secrets.
+    await provider.saveClientInformation(
+      { client_id: 'preconfig-client', issuer: 'https://auth.example.com' },
+      { issuer: 'https://auth.example.com' }
+    )
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com/' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret',
+      issuer: 'https://auth.example.com'
+    })
+    await expect(provider.clientInformation({ issuer: 'https://other-as.example.com' })).rejects.toBeInstanceOf(
+      AuthorizationServerMismatchError
+    )
+
+    // After invalidating credentials, the configured client can bind cleanly again.
+    await provider.invalidateCredentials('all')
+    expect(await provider.clientInformation({ issuer: 'https://other-as.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+  })
+
+  it('rejects advertised authorization server changes before sending pre-configured clientSecret to a new issuer', async () => {
+    const serverUrl = 'https://mcp-pinned.example.com/mcp'
+    const issuerA = 'https://auth-a.example.com'
+    const issuerB = 'https://auth-b.example.com'
+    let activeIssuer = issuerA
+    const bRequests: string[] = []
+
+    const fetchFn = async (input: RequestInfo | URL) => {
+      const url = input.toString()
+      if (url.startsWith(issuerB)) bRequests.push(url)
+      if (url.startsWith('https://mcp-pinned.example.com/.well-known/oauth-protected-resource')) {
+        return Response.json({ resource: serverUrl, authorization_servers: [activeIssuer] })
+      }
+      if (url === `${activeIssuer}/.well-known/oauth-authorization-server`) {
+        return Response.json({
+          issuer: activeIssuer,
+          authorization_endpoint: `${activeIssuer}/authorize`,
+          token_endpoint: `${activeIssuer}/token`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256'],
+          token_endpoint_auth_methods_supported: ['client_secret_basic']
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }
+
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-issuer-isolation',
+      configDir,
+      clientId: 'pinned-client',
+      clientSecret: 'super-secret'
+    })
+    provider.prepareAuthorization = async () => undefined
+    openMock.mockResolvedValue(undefined)
+
+    expect(await provider.withAuthorizationFlow(() => auth(provider, { serverUrl, fetchFn }))).toBe('REDIRECT')
+
+    activeIssuer = issuerB
+    await expect(provider.withAuthorizationFlow(() => auth(provider, { serverUrl, fetchFn }))).rejects.toBeInstanceOf(
+      AuthorizationServerMismatchError
+    )
+    expect(bRequests).toEqual([`${issuerB}/.well-known/oauth-authorization-server`])
+  })
+
+  it('prefers pre-configured clientId over default CIMD metadata URL during authorization', async () => {
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-over-cimd',
+      configDir,
+      clientId: 'static-client-id',
+      clientSecret: 'static-client-secret'
+    })
+
+    expect(provider.redirectUrl).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+    expect(provider.clientMetadataUrl).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'static-client-id',
+      client_secret: 'static-client-secret'
+    })
+  })
+
+  it('rejects non-HTTPS authServerMetadataUrl and resolves configured HTTPS metadata with callback issuer binding', async () => {
+    expect(
+      () =>
+        new McpOAuthClientProvider({
+          serverUrlHash: 'bad-meta',
+          configDir,
+          authServerMetadataUrl: 'http://insecure.example.com/.well-known/openid-configuration'
+        })
+    ).toThrow(/HTTPS/i)
+
+    const customMetadataUrl = 'https://proxy.example.com/custom-as-metadata.json'
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      expect(input.toString()).toBe(customMetadataUrl)
+      return Response.json({
+        issuer: 'https://auth.example.com',
+        authorization_endpoint: 'https://auth.example.com/authorize',
+        token_endpoint: 'https://auth.example.com/token',
+        response_types_supported: ['code'],
+        scopes_supported: ['openid', 'offline_access']
+      })
+    })
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'custom-meta',
+      configDir,
+      authServerMetadataUrl: customMetadataUrl,
+      fetchFn
+    })
+
+    await provider.withAuthorizationFlow(async () => {
+      const state = await provider.discoveryState()
+      expect(state?.authorizationServerUrl).toBe('https://auth.example.com')
+      expect(state?.authorizationServerMetadata?.token_endpoint).toBe('https://auth.example.com/token')
+      await provider.state()
+    })
+
+    const callbackReader = new McpOAuthClientProvider({
+      serverUrlHash: 'custom-meta',
+      configDir,
+      authServerMetadataUrl: customMetadataUrl,
+      fetchFn
+    })
+    await callbackReader.withAuthorizationCallback(async () => {
+      const bound = await callbackReader.discoveryState()
+      expect(bound?.authorizationServerMetadata?.issuer).toBe('https://auth.example.com')
+    })
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows authServerMetadataUrl redirects with redirect: manual and rejects non-HTTPS redirect targets', async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = []
+    const httpsRedirectFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect)
+      const url = input.toString()
+      if (url === 'https://mcp.example.com/custom-as-metadata') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://auth.example.com/.well-known/oauth-authorization-server' }
+        })
+      }
+      if (url === 'https://auth.example.com/.well-known/oauth-authorization-server') {
+        return Response.json({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: 'https://auth.example.com/authorize',
+          token_endpoint: 'https://auth.example.com/token',
+          response_types_supported: ['code']
+        })
+      }
+      throw new Error(`Unexpected URL: ${url}`)
+    })
+
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'meta-redirect-https',
+      configDir,
+      authServerMetadataUrl: 'https://mcp.example.com/custom-as-metadata',
+      fetchFn: httpsRedirectFetch
+    })
+
+    const state = await provider.discoveryState()
+    expect(state?.authorizationServerUrl).toBe('https://auth.example.com')
+    expect(seenRedirects).toEqual(['manual', 'manual'])
+
+    const downgradeFetch = vi.fn(async () => {
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://insecure.example.com/.well-known/oauth-authorization-server' }
+      })
+    })
+    const downgradeProvider = new McpOAuthClientProvider({
+      serverUrlHash: 'meta-redirect-downgrade',
+      configDir,
+      authServerMetadataUrl: 'https://mcp.example.com/custom-as-metadata',
+      fetchFn: downgradeFetch
+    })
+
+    await expect(downgradeProvider.discoveryState()).rejects.toThrow(/HTTPS/i)
+    expect(downgradeFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports authorizationUrl when open succeeds or fails while onAuthorizationUrl is registered', async () => {
+    const provider = new McpOAuthClientProvider({ serverUrlHash: 'manual-fallback', configDir })
+    provider.prepareAuthorization = async () => undefined
+    const seen: Array<{ url: string; browserOpened: boolean }> = []
+    provider.onAuthorizationUrl = (info) => seen.push(info)
+
+    openMock.mockResolvedValueOnce(undefined)
+    await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=abc'))
+    expect(seen).toEqual([{ url: 'https://auth.example.com/authorize?client_id=abc', browserOpened: true }])
+
+    openMock.mockRejectedValueOnce(new Error('No browser available'))
+    await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=def'))
+    expect(seen[1]).toEqual({ url: 'https://auth.example.com/authorize?client_id=def', browserOpened: false })
+
+    provider.onAuthorizationUrl = undefined
+    openMock.mockRejectedValueOnce(new Error('Still no browser'))
+    await expect(provider.redirectToAuthorization(new URL('https://auth.example.com/authorize'))).rejects.toThrow(
+      'Still no browser'
+    )
   })
 })

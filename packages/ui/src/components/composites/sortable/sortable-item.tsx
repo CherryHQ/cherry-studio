@@ -1,6 +1,7 @@
 import type { CollisionDetector } from '@dnd-kit/collision'
 import { useSortable } from '@dnd-kit/react/sortable'
 
+import { BUTTON_HANDLE_DRAG_SENSORS } from './drag-drop-root'
 import { ItemRenderer } from './item-renderer'
 import type { RenderItemType, SortableItemId } from './types'
 
@@ -17,7 +18,7 @@ interface SortableItemProps<T> {
   itemStyle?: React.CSSProperties
   collisionDetector?: CollisionDetector
   /** Route the drag activator to a handle (via renderItem's dragHandleProps) instead of the whole row. */
-  dragHandle?: boolean
+  dragHandle?: boolean | 'button'
 }
 
 export function SortableItem<T>({
@@ -38,6 +39,7 @@ export function SortableItem<T>({
     index,
     disabled: !disabled && dragDisabled ? { draggable: true, droppable: false } : disabled,
     collisionDetector,
+    sensors: dragHandle === 'button' ? BUTTON_HANDLE_DRAG_SENSORS : undefined,
     // Rows now shift by a Web Animation, which a CSS `transition: none` cannot turn off.
     transition: itemStyle?.transition === 'none' ? null : undefined
   })

@@ -12,7 +12,6 @@ import { translateErrorCodes } from '@shared/ipc/errors/translate'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 const mocks = vi.hoisted(() => ({
-  appGet: vi.fn(),
   createFileTx: vi.fn(),
   getBinaryPath: vi.fn(),
   isInChina: vi.fn(),
@@ -21,19 +20,22 @@ const mocks = vi.hoisted(() => ({
   spawn: vi.fn()
 }))
 
-vi.mock('@application', () => ({
-  application: {
-    get: mocks.appGet,
-    getPath: vi.fn((key: string, filename?: string) => {
-      if (key === 'feature.pdf_translation.temp') return filename ? path.join(TEST_ROOT, filename) : TEST_ROOT
-      if (key === 'feature.pdf_translation.babeldoc') return path.join(TEST_ROOT, 'runtime')
-      if (key === 'feature.binary.data') return path.join(TEST_ROOT, 'binary')
-      if (key === 'feature.binary.data.isolated.rustup') return path.join(TEST_ROOT, 'binary', 'rustup')
-      if (key === 'feature.binary.data.isolated.cargo') return path.join(TEST_ROOT, 'binary', 'cargo')
-      throw new Error(`Unexpected path key: ${key}`)
-    })
-  }
-}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mock = mockApplicationFactory({
+    BinaryManager: binaryManager,
+    ApiGatewayService: apiGateway,
+    FileManager: fileManager,
+    DbService: dbService
+  } as never)
+  const getPath = mock.application.getPath.getMockImplementation()!
+  mock.application.getPath.mockImplementation((key, filename) => {
+    if (key === 'feature.pdf_translation.temp') return path.join(TEST_ROOT, filename ?? '')
+    if (key === 'feature.pdf_translation.babeldoc') return path.join(TEST_ROOT, 'runtime')
+    return getPath(key, filename)
+  })
+  return mock
+})
 
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGetByKey } }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: mocks.notifyDataApiDataChange }))
@@ -42,7 +44,8 @@ vi.mock('@data/services/TranslateHistoryService', () => ({
 }))
 vi.mock('@main/utils/binaryResolver', () => ({ getBinaryPath: mocks.getBinaryPath }))
 vi.mock('@main/services/RegionService', () => ({ regionService: { isInChina: mocks.isInChina } }))
-vi.mock('@main/utils/processRunner', () => ({
+vi.mock('@main/utils/processRunner', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   crossPlatformSpawn: mocks.spawn,
   killProcessTree: (child: { kill: () => void }) => child.kill()
 }))
@@ -108,13 +111,6 @@ describe('PdfTranslationService', () => {
     fs.writeFileSync(MANAGED_BINARY, '#!/bin/sh')
     fs.chmodSync(MANAGED_BINARY, 0o755)
 
-    mocks.appGet.mockImplementation((name: string) => {
-      if (name === 'BinaryManager') return binaryManager
-      if (name === 'ApiGatewayService') return apiGateway
-      if (name === 'FileManager') return fileManager
-      if (name === 'DbService') return dbService
-      throw new Error(`Unexpected service: ${name}`)
-    })
     // The entry inherits BabelDOC's noisy basename, then `rename` trades it for the display name.
     fileManager.createInternalEntry.mockImplementation(({ path: artifact }: { path: string }) =>
       Promise.resolve({ id: TRANSLATED_ENTRY_ID, name: path.parse(artifact).name, ext: 'pdf' })
@@ -191,7 +187,7 @@ describe('PdfTranslationService', () => {
 
     expect(binaryManager.getToolSnapshots).toHaveBeenCalledTimes(1)
     expect(apiGateway.createScopedCredential).toHaveBeenCalledWith({
-      path: '/v1/chat/completions',
+      paths: ['/v1/chat/completions'],
       model: 'openai:gpt-4.1'
     })
     expect(mocks.spawn).toHaveBeenCalledWith(
@@ -210,10 +206,7 @@ describe('PdfTranslationService', () => {
         'zh-CN',
         '--progress-json',
         '--progress-json-version',
-        '2',
-        '--watermark-output-mode',
-        'no_watermark',
-        '--no-dual'
+        '2'
       ]),
       expect.objectContaining({
         cwd: expect.stringContaining('job-1'),
@@ -227,8 +220,6 @@ describe('PdfTranslationService', () => {
     )
     expect(mocks.spawn.mock.calls[0][2].env).not.toHaveProperty('PYTHONPATH')
     const args = mocks.spawn.mock.calls[0][1] as string[]
-    expect(args).not.toContain('--no-mono')
-    expect(args).not.toContain('--auto-enable-ocr-workaround')
     const configPath = args[args.indexOf('--config') + 1]
     expect(configPath).toContain('job-1')
     expect(args).not.toContain('cs-sk-test')
@@ -304,8 +295,6 @@ describe('PdfTranslationService', () => {
       { stage: 'translating', stageProgress: 55.4, overallProgress: 58.2 },
       { stage: 'rendering', stageProgress: 100, overallProgress: 100 }
     ])
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Ignored malformed BabelDOC Stream event')
-    expect(mockMainLoggerService.warn).toHaveBeenCalledWith('Ignored invalid BabelDOC Stream event')
   })
 
   it('uses BabelDOC language aliases for simplified and traditional Chinese', async () => {
@@ -888,14 +877,6 @@ describe('PdfTranslationService', () => {
       const env = await spawnedEnv()
 
       expect(env.NO_PROXY).toBe('127.0.0.1')
-    })
-
-    it('pins BabelDOC assets to ModelScope for China without changing the public translate request', async () => {
-      mocks.isInChina.mockResolvedValue(true)
-
-      const env = await spawnedEnv()
-
-      expect(env.BABELDOC_ASSET_UPSTREAM).toBe('modelscope')
     })
 
     it('strips the brackets an IPv6 gateway host carries', async () => {

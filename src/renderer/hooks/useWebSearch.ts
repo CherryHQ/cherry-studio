@@ -1,11 +1,7 @@
 import { useCallback, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { useQuery } from '@data/hooks/useDataApi'
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
-import { loggerService } from '@logger'
-import { toast } from '@renderer/services/toast'
-import { splitApiKeyString } from '@renderer/utils/api'
 import type {
   PreferenceDefaultScopeType,
   WebSearchCapability,
@@ -16,11 +12,9 @@ import type {
 import { PRESETS_WEB_SEARCH_PROVIDERS } from '@shared/data/presets/webSearchProviders'
 import { normalizeWebSearchCutoffLimit } from '@shared/data/types/webSearch'
 
-const logger = loggerService.withContext('useWebSearch')
-
 export type WebSearchBasicAuthPatch = {
   username?: string
-  password?: string
+  password?: string | null
 }
 
 type WebSearchPreferenceSnapshot = Pick<
@@ -99,7 +93,13 @@ export const useWebSearchProviders = () => {
 
       return {
         ...preset,
-        apiKeys: preset.id === 'zhipu' ? trimStringList(zhipuModelApiKeys?.keys.map(({ key }) => key) ?? []) : apiKeys,
+        apiKeys:
+          preset.id === 'zhipu'
+            ? trimStringList(
+                zhipuModelApiKeys?.keys.filter((item) => item.isEnabled && item.hasKey).map((item) => item.maskedKey) ??
+                  []
+              )
+            : apiKeys,
         capabilities: preset.capabilities.map((capability) => {
           const capabilityOverride = override?.capabilities?.[capability.feature]
 
@@ -176,11 +176,14 @@ export const useWebSearchProviders = () => {
       const basicAuthUsername =
         patch.username !== undefined ? trimString(patch.username) : trimString(currentOverride?.basicAuthUsername ?? '')
       const basicAuthPassword =
-        patch.password !== undefined ? trimString(patch.password) : trimString(currentOverride?.basicAuthPassword ?? '')
+        patch.password === null || !basicAuthUsername
+          ? null
+          : patch.password?.trim() ||
+            (basicAuthUsername !== currentOverride?.basicAuthUsername ? null : currentOverride?.basicAuthPassword)
 
       return updateProvider(providerId, {
         basicAuthUsername,
-        basicAuthPassword: basicAuthUsername ? basicAuthPassword : ''
+        basicAuthPassword
       })
     },
     [providerOverrides, updateProvider]
@@ -205,25 +208,6 @@ export const useWebSearchProviders = () => {
       return setDefaultFetchUrlsProviderId(provider.id)
     }
   }
-}
-
-export const useSyncZhipuWebSearchApiKeys = () => {
-  const { setApiKeys } = useWebSearchProviders()
-  const { t } = useTranslation()
-
-  return useCallback(
-    (providerId: string, apiKey: string) => {
-      if (providerId !== 'zhipu') {
-        return
-      }
-
-      void setApiKeys('zhipu', splitApiKeyString(apiKey)).catch((error) => {
-        logger.error('Failed to sync Zhipu web search API keys', error as Error)
-        toast.error(t('settings.tool.websearch.errors.zhipu_sync_failed'))
-      })
-    },
-    [setApiKeys, t]
-  )
 }
 
 export const useWebSearchSettings = (): WebSearchSettingsState & {

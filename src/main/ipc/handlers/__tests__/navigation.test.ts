@@ -23,9 +23,12 @@ const {
   }
 }))
 
+const quitService = { onMainRendererReady: vi.fn() }
+
 vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
+      if (name === 'RuntimeQuitConfirmationService') return quitService
       if (name === 'ProtocolService') return protocolServiceMock
       if (name === 'ConversationNavigationService') return conversationNavigationServiceMock
       throw new Error(`unexpected service: ${name}`)
@@ -78,6 +81,7 @@ describe('navigationHandlers', () => {
     await navigationHandlers['navigation.protocol_dispatch_ready'](undefined, ctx)
 
     expect(protocolServiceMock.onMainRendererReady).toHaveBeenCalledWith('w1')
+    expect(quitService.onMainRendererReady).toHaveBeenCalledWith('w1')
     expect(markMainRendererReadyForTabAttachMock).toHaveBeenCalledWith('w1')
   })
 
@@ -85,6 +89,7 @@ describe('navigationHandlers', () => {
     await navigationHandlers['navigation.protocol_dispatch_ready'](undefined, { senderId: null })
 
     expect(protocolServiceMock.onMainRendererReady).not.toHaveBeenCalled()
+    expect(quitService.onMainRendererReady).not.toHaveBeenCalled()
     expect(markMainRendererReadyForTabAttachMock).not.toHaveBeenCalled()
   })
 
@@ -94,12 +99,38 @@ describe('navigationHandlers', () => {
     expect(acknowledgeMainWindowNavigationMock).toHaveBeenCalledWith('w1', 7)
   })
 
+  it.each([undefined, null, 'message-1'])(
+    'delegates the %s anchor with the trusted caller window id',
+    async (messageId) => {
+      const target = { conversationType: 'assistant' as const, conversationId: 'topic-1' }
+
+      await navigationHandlers['navigation.focus_or_open_conversation'](
+        { target, title: 'Research notes', messageId },
+        ctx
+      )
+
+      expect(conversationNavigationServiceMock.focusOrOpen).toHaveBeenCalledWith(
+        target,
+        'Research notes',
+        'w1',
+        undefined,
+        messageId
+      )
+    }
+  )
   it('delegates conversation focus-or-open with the trusted caller window id', async () => {
-    const target = { conversationType: 'assistant' as const, conversationId: 'topic-1' }
+    const target = { conversationType: 'agent' as const, conversationId: 'session-1' }
+    const draft = { text: 'And the tests?', tokens: [], files: [], knowledgeBaseIds: [] }
 
-    await navigationHandlers['navigation.focus_or_open_conversation']({ target, title: 'Research notes' }, ctx)
+    await navigationHandlers['navigation.focus_or_open_conversation']({ target, title: 'Research notes', draft }, ctx)
 
-    expect(conversationNavigationServiceMock.focusOrOpen).toHaveBeenCalledWith(target, 'Research notes', 'w1')
+    expect(conversationNavigationServiceMock.focusOrOpen).toHaveBeenCalledWith(
+      target,
+      'Research notes',
+      'w1',
+      draft,
+      undefined
+    )
   })
 
   it('reports conversation ownership against the trusted caller window id', async () => {

@@ -11,9 +11,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { _electron as electron } from '@playwright/test'
-
-import { expect, test as base } from './fixtures/electron.fixture'
+import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 import { jsonEvidence, prepareStickyShell, stickyWindow, waitForStickyShell } from './utils/stickySmoke'
 import { uiLocator } from './utils/uiLocator'
 
@@ -30,12 +28,12 @@ const test = base.extend<{ notesProfile: NotesProfile }>({
     try {
       try {
         accessSync(ripgrepSource, constants.R_OK | constants.X_OK)
-      } catch {
-        test.skip(true, 'Managed ripgrep unavailable; set E2E_RIPGREP_BIN to an executable rg')
+      } catch (cause) {
+        throw new Error('Set E2E_RIPGREP_BIN to an executable rg before running Notes smoke tests', { cause })
       }
       const binaryDirectory = join(profile, '.cherrystudio', 'bin')
       mkdirSync(binaryDirectory, { recursive: true })
-      const destination = join(binaryDirectory, 'rg')
+      const destination = join(binaryDirectory, process.platform === 'win32' ? 'rg.exe' : 'rg')
       copyFileSync(ripgrepSource, destination)
       chmodSync(destination, 0o755)
       const notesPath = join(profile, 'userData', 'Data', 'Notes')
@@ -52,19 +50,17 @@ const test = base.extend<{ notesProfile: NotesProfile }>({
   electronApp: async ({ notesProfile }, use) => {
     const env = { ...process.env, CS_DEV_PROFILE_ROOT: notesProfile.profile, NODE_ENV: 'development' }
     Reflect.deleteProperty(env, 'ELECTRON_RENDERER_URL')
-    const app = await electron.launch({ args: ['.'], env, timeout: 60_000 })
+    const app = await launchSmokeElectron({ args: ['.'], env, timeout: 60_000 })
     try {
       await use(app)
     } finally {
-      await app.close()
+      await closeElectronApp(app)
     }
   },
   mainWindow: async ({ electronApp }, use) => {
     await use(await stickyWindow(electronApp))
   }
 })
-
-test.skip(!ripgrepSource, 'dev builds do not ship the managed ripgrep binary; set E2E_RIPGREP_BIN=<path to rg>')
 
 test('inline math completion preserves adjacent edits and autosaves them', async ({
   mainWindow: page,
@@ -136,7 +132,7 @@ test('inline math completion preserves adjacent edits and autosaves them', async
     }, notesProfile.notesPath)
     await page.reload()
     await waitForStickyShell(page)
-    await page.getByRole('button', { name: 'Launchpad', exact: true }).last().click()
+    await page.locator('[data-ui~="app.sidebar"]').getByRole('button', { name: 'Launchpad', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Notes', exact: true }).last().click()
     await expect(uiLocator(page, 'notes.view')).toBeVisible()

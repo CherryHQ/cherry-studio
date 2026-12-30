@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { type LocalModelCapability } from '@shared/data/presets/localModel'
+import type { ModelTask } from '@cherrystudio/provider-registry'
 import { FILE_TYPE, FileTypeSchema } from '@shared/types/file'
 import { GB, MB } from '@shared/utils/constants'
 
@@ -17,6 +17,8 @@ import {
   type FileProcessorOverrides,
   type FileProcessorType
 } from '../preference/preferenceTypes'
+
+export const MINICPM_DEFAULT_MODEL = 'minicpm-ocr'
 
 export const FileProcessorTypeSchema = z.enum(FILE_PROCESSOR_TYPES)
 
@@ -48,6 +50,8 @@ export const DocumentToMarkdownCapabilitySchema = z
     output: z.literal('markdown'),
     apiHost: z.string().optional(),
     modelId: z.string().min(1).optional(),
+    formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    mergeCrossPageForms: z.boolean().optional(),
     maxInputBytes: z.int().positive().optional(),
     maxInputPages: z.int().positive().optional()
   })
@@ -129,7 +133,9 @@ export const FileProcessorOptionsSchema: z.ZodType<FileProcessorOptions> = z
 export const FileProcessorCapabilityOverrideSchema: z.ZodType<FileProcessorCapabilityOverride> = z
   .object({
     apiHost: z.string().optional(),
-    modelId: z.string().min(1).optional()
+    modelId: z.string().min(1).optional(),
+    formulaLevel: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+    mergeCrossPageForms: z.boolean().optional()
   })
   .strict()
 
@@ -248,8 +254,22 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         output: 'markdown',
         apiHost: 'https://v2.doc2x.noedgeai.com',
         modelId: 'v3-2026',
+        formulaLevel: 0,
+        mergeCrossPageForms: false,
         maxInputBytes: GB,
         maxInputPages: 1000
+      }
+    ]
+  },
+  minicpm: {
+    type: 'api',
+    capabilities: [
+      {
+        feature: 'image_to_text',
+        inputs: ['image'],
+        output: 'text',
+        apiHost: 'http://127.0.0.1:8000/v1',
+        modelId: MINICPM_DEFAULT_MODEL
       }
     ]
   },
@@ -271,6 +291,12 @@ export const FILE_PROCESSOR_PRESET_MAP = {
         apiHost: 'https://api.mistral.ai',
         modelId: 'mistral-ocr-latest'
       }
+    ]
+  },
+  jina: {
+    type: 'api',
+    capabilities: [
+      { feature: 'document_to_markdown', inputs: ['document'], output: 'markdown', apiHost: 'https://r.jina.ai' }
     ]
   },
   'open-mineru': {
@@ -301,7 +327,7 @@ export const PRESETS_FILE_PROCESSORS: readonly FileProcessorPreset[] = FILE_PROC
  * two apart: main refuses the job with a message that says which one it is, and
  * the renderer keeps the processor selectable and offers the download.
  */
-export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, LocalModelCapability>> = {
+export const FILE_PROCESSOR_LOCAL_MODEL: Partial<Record<FileProcessorId, ModelTask>> = {
   'local-paddleocr': 'ocr',
   'local-document': 'ocr'
 }

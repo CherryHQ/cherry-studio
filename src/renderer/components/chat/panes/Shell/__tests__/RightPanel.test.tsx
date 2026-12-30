@@ -1,12 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ButtonHTMLAttributes, ErrorInfo, PropsWithChildren, ReactNode } from 'react'
-import { Activity, useLayoutEffect, useState } from 'react'
+import { Activity, memo, useLayoutEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Tooltip } from '@cherrystudio/ui'
 
-import { getRightPaneWidthPolicy } from '../../../shell/paneLayout'
 import {
   RightPanel,
   type RightPanelCapability,
@@ -21,9 +20,6 @@ import {
   useRightPanelPresentationMaximized,
   useRightPanelState
 } from '../RightPanel'
-
-const LIST_POLICY = getRightPaneWidthPolicy('navigation-list')
-const INSPECTOR_POLICY = getRightPaneWidthPolicy('inspector')
 
 const commandMock = vi.hoisted(() => ({ handler: undefined as (() => void) | undefined }))
 
@@ -116,14 +112,20 @@ vi.mock('../../../shell/RightPaneHost', () => ({
     maxWidth,
     minWidth,
     open,
-    onFullWidthPhaseChange
+    onFullWidthPhaseChange,
+    onLayoutAnimationComplete,
+    onResizingChange,
+    widthPreset
   }: PropsWithChildren<{
     cacheKey?: string
+    widthPreset?: string
     maximized?: boolean
     maxWidth?: number
     minWidth?: number
     open: boolean
     onFullWidthPhaseChange?: (active: boolean) => void
+    onLayoutAnimationComplete?: (mode: 'closed' | 'docked' | 'maximized') => void
+    onResizingChange?: (active: boolean) => void
   }>) => {
     useLayoutEffect(() => {
       if (maximized) onFullWidthPhaseChange?.(true)
@@ -133,12 +135,22 @@ vi.mock('../../../shell/RightPaneHost', () => ({
       <div
         data-testid="right-pane-host"
         data-cache-key={cacheKey}
+        data-width-preset={widthPreset}
         data-maximized={String(Boolean(maximized))}
         data-max-width={maxWidth}
         data-min-width={minWidth}
         data-open={String(open)}>
         <button type="button" onClick={() => onFullWidthPhaseChange?.(false)}>
           settle pane
+        </button>
+        <button type="button" onClick={() => onResizingChange?.(true)}>
+          start resize
+        </button>
+        <button type="button" onClick={() => onResizingChange?.(false)}>
+          stop resize
+        </button>
+        <button type="button" onClick={() => onLayoutAnimationComplete?.('maximized')}>
+          finish layout
         </button>
         {children}
       </div>
@@ -479,31 +491,6 @@ describe('RightPanel', () => {
     expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'true')
   })
 
-  it('keeps the composer lifted from the maximize click until the pane stops covering the centre', () => {
-    render(
-      <Harness defaultOpen>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    expect(screen.getByTestId('composer-elevated')).toHaveTextContent('false')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.maximize' }))
-    expect(screen.getByTestId('composer-elevated')).toHaveTextContent('true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.minimize' }))
-
-    // The restore drops the maximized presentation at the click, but the pane goes on covering the
-    // centre: dropping the composer here sinks it behind the pane for the rest of the animation.
-    expect(screen.getByTestId('presentation-maximized')).toHaveTextContent('false')
-    expect(screen.getByTestId('composer-elevated')).toHaveTextContent('true')
-
-    fireEvent.click(screen.getByRole('button', { name: 'settle pane' }))
-    expect(screen.getByTestId('composer-elevated')).toHaveTextContent('false')
-  })
-
   it('offers maximize only for capable panels and keeps the minimize control while maximized', () => {
     render(
       <Harness defaultOpen>
@@ -528,41 +515,6 @@ describe('RightPanel', () => {
     expect(screen.queryByRole('button', { name: 'common.maximize' })).toBeNull()
   })
 
-  it('lets a content-composed panel replace the shell header', () => {
-    render(
-      <Harness defaultOpen scope={{ ...readyScope, firstHeaderMode: 'content' }}>
-        <RightPanel />
-      </Harness>
-    )
-
-    expect(screen.queryByTestId('shell-tab-list')).toBeNull()
-    expect(screen.getByText('first:0')).toBeInTheDocument()
-  })
-
-  it('drops the close tooltip once the panel closes, so it cannot park at the viewport origin', () => {
-    render(
-      <Harness defaultOpen>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    const findCloseTooltip = () =>
-      screen
-        .getAllByTestId('tooltip-trigger')
-        .find((node) => node.getAttribute('data-content') === 'common.close_sidebar')
-    expect(findCloseTooltip()).not.toHaveAttribute('data-disabled')
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
-
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
-    // Re-query after the close rather than reusing the pre-close node: the
-    // tooltip wrapper may remount on state change, which would make an
-    // assertion against the stale reference flaky even when behavior is right.
-    expect(findCloseTooltip()).toHaveAttribute('data-disabled', 'true')
-  })
-
   it('drops tooltips anchored in a panel hidden by switching to another panel', () => {
     render(
       <Harness defaultOpen>
@@ -583,63 +535,47 @@ describe('RightPanel', () => {
     expect(findSecondTip()).toHaveAttribute('data-disabled', 'true')
   })
 
-  it('keeps shell controls available when a content-composed panel fails to render', () => {
+  it('keeps unified header controls available without adding a fallback title when content fails', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const scope = { ...readyScope, firstHeaderMode: 'content' as const }
-
-    const { rerender } = render(
-      <Harness defaultOpen scope={scope}>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.maximize' }))
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-maximized', 'true')
-
-    rerender(
-      <Harness defaultOpen scope={{ ...scope, firstShouldThrow: true }}>
-        <RightPanelViewport>
-          <RightPanel />
-        </RightPanelViewport>
-      </Harness>
-    )
-
-    expect(screen.getByRole('alert')).toHaveTextContent('render error')
-    expect(screen.getByTestId('shell-tab-list')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'common.minimize' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
-    expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
-
-    consoleError.mockRestore()
+    try {
+      render(
+        <Harness defaultOpen scope={{ ...readyScope, firstHeaderMode: 'content', firstShouldThrow: true }}>
+          <div role="toolbar" aria-label="Resource tabs">
+            <RightPanelHeaderControls canMaximize />
+          </div>
+          <RightPanelViewport>
+            <RightPanel />
+          </RightPanelViewport>
+        </Harness>
+      )
+      expect(screen.getByRole('alert')).toHaveTextContent('render error')
+      expect(screen.queryByTestId('shell-tab-list')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'common.maximize' }))
+      expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-maximized', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'common.close_sidebar' }))
+      expect(screen.getByTestId('right-pane-host')).toHaveAttribute('data-open', 'false')
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 
-  it('keeps inspector sizing uncapped when switching to a width-limited list and back', async () => {
-    const user = userEvent.setup()
-    render(
-      <Harness defaultOpen>
+  it('forwards a changed browser preset without closing or remounting the pane', () => {
+    const browserCapabilities = [{ ...capabilities[0], widthPreset: 'browser' as const }, capabilities[1]]
+    const view = (browser: boolean) => (
+      <RightPanelProvider capabilities={browser ? browserCapabilities : capabilities} scope={readyScope} defaultOpen>
         <RightPanelViewport>
           <RightPanel />
         </RightPanelViewport>
-      </Harness>
+      </RightPanelProvider>
     )
-
+    const { rerender } = render(view(true))
     const host = screen.getByTestId('right-pane-host')
-    expect(host).toHaveAttribute('data-cache-key', INSPECTOR_POLICY.cacheKey)
-    expect(host).not.toHaveAttribute('data-max-width')
-
-    await user.click(screen.getByRole('button', { name: 'open second' }))
-
-    expect(host).toHaveAttribute('data-cache-key', LIST_POLICY.cacheKey)
-    expect(host).toHaveAttribute('data-max-width', String(LIST_POLICY.maxWidth))
-    expect(host).toHaveAttribute('data-min-width', String(LIST_POLICY.minWidth))
-
-    await user.click(screen.getByRole('button', { name: 'open first' }))
-
-    expect(host).toHaveAttribute('data-cache-key', INSPECTOR_POLICY.cacheKey)
-    expect(host).not.toHaveAttribute('data-max-width')
+    expect(host).toHaveAttribute('data-width-preset', 'browser')
+    fireEvent.click(screen.getByRole('button', { name: 'first:0' }))
+    rerender(view(false))
+    expect(host).toHaveAttribute('data-width-preset', 'inspector')
+    expect(host).toHaveAttribute('data-open', 'true')
+    expect(screen.getByRole('button', { name: 'first:1' })).toBeInTheDocument()
   })
 
   it('rejects duplicate panel ids', () => {
@@ -653,5 +589,139 @@ describe('RightPanel', () => {
         </RightPanelProvider>
       )
     ).toThrow('Duplicate right-panel id: first')
+  })
+
+  it('exposes toggleMaximized and minimizes cleanly when active entry sets canMaximize to false', () => {
+    const toggleableCapabilities: RightPanelCapability<TestScope>[] = [
+      capabilities[0],
+      {
+        component: capabilities[0].component,
+        resolve: (scope) => ({
+          id: 'restricted',
+          instanceKey: `restricted:${scope.firstKey}`,
+          title: 'Restricted Panel',
+          readiness: 'ready',
+          canMaximize: false
+        })
+      }
+    ]
+
+    function MaxProbe() {
+      const state = useRightPanelState()
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <output data-testid="probe-maximized">{String(state.presentationMaximized)}</output>
+          <output data-testid="probe-entry-key">{actions.getEntryIdentity?.('first')?.instanceKey ?? ''}</output>
+          <button type="button" onClick={() => actions.toggleMaximized()}>
+            toggle max
+          </button>
+          <button type="button" onClick={() => actions.tryOpen('restricted')}>
+            open restricted
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={toggleableCapabilities} scope={readyScope} defaultOpen defaultPanelId="first">
+        <MaxProbe />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    expect(screen.getByTestId('probe-entry-key')).toHaveTextContent('first')
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'open restricted' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+  })
+
+  it('restores a maximized pane to docked when tryOpen passes dock: true', () => {
+    function DockProbe() {
+      const state = useRightPanelState()
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <output data-testid="dock-active">{state.activePanelId ?? ''}</output>
+          <output data-testid="dock-maximized">{String(state.presentationMaximized)}</output>
+          <button type="button" onClick={() => actions.toggleMaximized()}>
+            toggle max
+          </button>
+          <button type="button" onClick={() => actions.tryOpen('first', { userInitiated: true, dock: true })}>
+            open docked
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={capabilities} scope={readyScope} defaultOpen defaultPanelId="first">
+        <DockProbe />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    expect(screen.getByTestId('dock-maximized')).toHaveTextContent('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'open docked' }))
+    expect(screen.getByTestId('dock-maximized')).toHaveTextContent('false')
+    expect(screen.getByTestId('dock-active')).toHaveTextContent('first')
+  })
+
+  it('keeps RightPanelActions referentially stable and tracks isPresentationEnabled across panel state changes', () => {
+    const seenActions: ReturnType<typeof useRightPanelActions>[] = []
+    let consumerRenders = 0
+    let latestActions: ReturnType<typeof useRightPanelActions> | undefined
+
+    const ActionsOnlyConsumer = memo(function ActionsOnlyConsumer() {
+      const actions = useRightPanelActions()
+      consumerRenders += 1
+      seenActions.push(actions)
+      latestActions = actions
+      return (
+        <button type="button" onClick={() => actions.toggleMaximized()}>
+          toggle max
+        </button>
+      )
+    })
+
+    const view = (present: boolean) => (
+      <RightPanelProvider
+        capabilities={capabilities}
+        scope={readyScope}
+        defaultOpen
+        defaultPanelId="first"
+        present={present}>
+        <ActionsOnlyConsumer />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    const { rerender } = render(view(true))
+    expect(latestActions?.isPresentationEnabled?.()).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    fireEvent.click(screen.getByRole('button', { name: 'finish layout' }))
+    fireEvent.click(screen.getByRole('button', { name: 'start resize' }))
+    fireEvent.click(screen.getByRole('button', { name: 'stop resize' }))
+    fireEvent.click(screen.getByRole('button', { name: 'settle pane' }))
+
+    rerender(view(false))
+    expect(latestActions?.isPresentationEnabled?.()).toBe(false)
+
+    rerender(view(true))
+    expect(latestActions?.isPresentationEnabled?.()).toBe(true)
+
+    expect(consumerRenders).toBe(1)
+    expect(seenActions.every((entry) => Object.is(entry, seenActions[0]))).toBe(true)
   })
 })

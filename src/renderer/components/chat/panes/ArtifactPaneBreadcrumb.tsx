@@ -11,7 +11,7 @@ import {
   PopoverTrigger
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { CommandContextMenu, type CommandContextMenuExtraItem, type MaybePromise } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, type MaybePromise } from '@renderer/components/command'
 import { FileTree, type FileTreeNode } from '@renderer/components/FileTree'
 
 interface ArtifactPaneBreadcrumbProps {
@@ -25,9 +25,10 @@ interface ArtifactPaneBreadcrumbProps {
   /** Loads a folder's entries without expanding it in the tree. */
   onLoadFolder: (id: string) => void
   /** Right-click menu of the file segment (or the whole breadcrumb outside the workspace). */
-  fileMenuItems: readonly CommandContextMenuExtraItem[]
+  fileMenuItems: readonly MenuAction[]
+  getFileMenuItems: () => MaybePromise<readonly MenuAction[]>
   /** Right-click menu of a folder segment. */
-  getFolderMenuItems: (id: string) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+  getFolderMenuItems: (id: string) => MaybePromise<readonly MenuAction[]>
 }
 
 export function ArtifactPaneBreadcrumb({
@@ -39,6 +40,7 @@ export function ArtifactPaneBreadcrumb({
   onOpenFile,
   onLoadFolder,
   fileMenuItems,
+  getFileMenuItems,
   getFolderMenuItems
 }: ArtifactPaneBreadcrumbProps) {
   const [openIndex, setOpenIndex] = useState<number | null>(null)
@@ -46,7 +48,11 @@ export function ArtifactPaneBreadcrumb({
     return (
       <Breadcrumb className="min-w-0" title={fullPath}>
         <BreadcrumbList className="flex-nowrap">
-          <CommandContextMenu location="webcontents.context" extraItems={fileMenuItems}>
+          <CommandContextMenu
+            key={fullPath}
+            location="resource.context"
+            pendingContributions={fileMenuItems}
+            resolveContributions={getFileMenuItems}>
             <BreadcrumbItem className="min-w-0">
               <BreadcrumbPage className="truncate px-1">{fallbackTitle}</BreadcrumbPage>
             </BreadcrumbItem>
@@ -65,7 +71,7 @@ export function ArtifactPaneBreadcrumb({
           // A folder segment lists its own entries; the file segment lists its siblings.
           const folderId = segments.slice(0, isLast ? index : index + 1).join('/')
           return (
-            <Fragment key={index}>
+            <Fragment key={segments.slice(0, index + 1).join('/')}>
               <BreadcrumbItem className="min-w-0 shrink">
                 <Popover
                   open={openIndex === index}
@@ -74,10 +80,11 @@ export function ArtifactPaneBreadcrumb({
                     if (open && folderId) onLoadFolder(folderId)
                   }}>
                   <CommandContextMenu
-                    location="webcontents.context"
+                    key={fullPath}
+                    location="resource.context"
                     {...(isLast
-                      ? { extraItems: fileMenuItems }
-                      : { getExtraItems: () => getFolderMenuItems(segments.slice(0, index + 1).join('/')) })}>
+                      ? { pendingContributions: fileMenuItems, resolveContributions: getFileMenuItems }
+                      : { resolveContributions: () => getFolderMenuItems(segments.slice(0, index + 1).join('/')) })}>
                     <PopoverTrigger asChild>
                       <button
                         type="button"

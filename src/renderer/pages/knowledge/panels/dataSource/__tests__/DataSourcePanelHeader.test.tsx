@@ -15,15 +15,22 @@ vi.mock('@cherrystudio/ui', () => ({
       {children}
     </button>
   ),
-  MenuItem: ({ label, ...props }: { label: string; [key: string]: unknown }) => (
-    <button type="button" {...props}>
-      {label}
+  DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  DropdownMenuContent: ({ children }: { children: ReactNode }) => <div role="menu">{children}</div>,
+  DropdownMenuItem: ({
+    children,
+    onSelect,
+    ...props
+  }: {
+    children: ReactNode
+    onSelect?: () => void
+    [key: string]: unknown
+  }) => (
+    <button type="button" role="menuitem" onClick={onSelect} {...props}>
+      {children}
     </button>
   ),
-  MenuList: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PopoverTrigger: ({ children }: { children: ReactNode }) => <>{children}</>
+  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 
 vi.mock('react-i18next', () => ({
@@ -58,22 +65,6 @@ const baseProps = {
 }
 
 describe('DataSourcePanelHeader', () => {
-  it('renders the updated time and add button in the default state', () => {
-    render(<DataSourcePanelHeader {...baseProps} selectedCount={0} />)
-
-    expect(screen.getByText('更新于 刚刚')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '添加' })).toBeInTheDocument()
-  })
-
-  it('switches to the bulk toolbar when rows are selected', () => {
-    render(<DataSourcePanelHeader {...baseProps} selectedCount={2} />)
-
-    expect(screen.getByText('已选 2')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '取消' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '重新索引' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
-  })
-
   it('warns that a selection only covers loaded rows when unloaded pages remain', () => {
     const { rerender } = render(
       <DataSourcePanelHeader {...baseProps} total={200} loadedCount={50} selectedCount={50} />

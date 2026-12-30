@@ -1,22 +1,66 @@
-import { render } from '@testing-library/react'
-import type { PropsWithChildren } from 'react'
+import { render, screen } from '@testing-library/react'
+import type { PropsWithChildren, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import i18n from '@renderer/i18n/resolver'
+import { deriveCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import AgentSessionMessages from '../AgentSessionMessages'
 
-const useAgentMessageListProviderValueMock = vi.hoisted(() => vi.fn(() => ({ state: {}, actions: {}, meta: {} })))
+const useAgentMessageListProviderValueMock = vi.hoisted(() =>
+  vi.fn((_params: unknown) => ({ state: {}, actions: {}, meta: {} }))
+)
 const ipcRequestMock = vi.hoisted(() => vi.fn(() => Promise.resolve(undefined)))
+const ipcListenMock = vi.hoisted(() =>
+  vi.fn<
+    (
+      event: string,
+      listener: (event: { sessionId: string; info?: { resume: boolean }; restoreUnavailable?: boolean }) => void
+    ) => () => void
+  >(() => () => {})
+)
+const provisioningSnapshotMock = vi.hoisted(() => ({
+  snapshot: {
+    workspaceId: null,
+    pendingProvision: null,
+    operationId: null,
+    progress: null,
+    environmentSwitching: false
+  } as {
+    workspaceId: string | null
+    pendingProvision: null
+    operationId: string | null
+    progress: null
+    environmentSwitching: boolean
+    activity?: {
+      pluginId: string
+      text: string
+      files: string[]
+      images?: Array<{ url: string }>
+      attached?: boolean
+      logs: string[]
+      stages: []
+      status: 'running' | 'stopping' | 'failed' | 'completed' | 'switching'
+    }
+  }
+}))
 
 vi.mock('@renderer/components/chat/messages/MessageList', () => ({
   default: () => <div data-testid="message-list" />
 }))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
-  MessageListProvider: ({ children }: PropsWithChildren) => <div data-testid="message-list-provider">{children}</div>
+  MessageListProvider: ({ children }: PropsWithChildren) => <div data-testid="message-list-provider">{children}</div>,
+  useMessageRenderConfig: () => ({ messageStyle: 'plain', presentation: 'standard', userName: 'Alice' }),
+  useMessageListMeta: () => ({ userProfile: { avatar: '🙂' } })
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
   usePreference: () => ['anchor']
+}))
+
+vi.mock('@renderer/hooks/agent/useAgentWorkspaceProvisioning', () => ({
+  useAgentWorkspaceProvisioning: () => provisioningSnapshotMock.snapshot
 }))
 
 vi.mock('@renderer/hooks/agent/useSession', () => ({
@@ -35,19 +79,25 @@ vi.mock('../../messages/agentMessageListAdapter', () => ({
   useAgentMessageListProviderValue: useAgentMessageListProviderValueMock
 }))
 
-// The mount effect fires ipcApi.request('ai.agent.session.prewarm' / 'ai.agent.session.close_warm');
-// the lease test below asserts on those calls.
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: ipcRequestMock, on: vi.fn(() => () => {}) }
+  ipcApi: { request: ipcRequestMock, on: ipcListenMock }
 }))
 
 describe('AgentSessionMessages', () => {
   beforeEach(() => {
+    provisioningSnapshotMock.snapshot = {
+      workspaceId: null,
+      pendingProvision: null,
+      operationId: null,
+      progress: null,
+      environmentSwitching: false
+    }
     useAgentMessageListProviderValueMock.mockClear()
     ipcRequestMock.mockClear()
+    ipcListenMock.mockClear()
   })
 
-  it('normalizes blank agent avatars before passing the assistant profile to the message list', () => {
+  it('shows the ID-derived avatar for a blank agent avatar in the assistant profile of the message list', () => {
     render(
       <AgentSessionMessages
         agentId="agent-1"
@@ -61,10 +111,10 @@ describe('AgentSessionMessages', () => {
 
     expect(useAgentMessageListProviderValueMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        assistantProfile: {
+        assistantProfile: expect.objectContaining({
           name: 'Blank avatar agent',
-          avatar: '🤖'
-        }
+          avatar: deriveCherryIpAvatar('agent-1')
+        })
       })
     )
   })
@@ -86,7 +136,29 @@ describe('AgentSessionMessages', () => {
     )
   })
 
-  it('acquires the session warm lease on mount and releases it only on unmount', () => {
+  it('allows continuation of a local task even when the native thread cannot resume', () => {
+    const checked = vi.fn()
+    const view = render(
+      <AgentSessionMessages
+        agentId="local"
+        sessionId="session-1"
+        messages={[]}
+        partsByMessageId={{}}
+        isLoading={false}
+        onLocalRestoreChecked={checked}
+      />
+    )
+    const listener = ipcListenMock.mock.calls[0][1]
+    expect(checked).toHaveBeenLastCalledWith(false)
+    listener({ sessionId: 'session-1', info: { resume: false } })
+    expect(checked).toHaveBeenLastCalledWith(false)
+    listener({ sessionId: 'session-1', restoreUnavailable: true })
+    expect(checked).toHaveBeenLastCalledWith(true)
+    view.unmount()
+    expect(ipcRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('can mount and unmount a history view without issuing an execution command', () => {
     const view = render(
       <AgentSessionMessages
         agentId="agent-1"
@@ -97,43 +169,71 @@ describe('AgentSessionMessages', () => {
       />
     )
 
-    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.prewarm', { sessionId: 'session-1' })
-    expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.agent.session.close_warm', { sessionId: 'session-1' })
-
     view.unmount()
-    expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.session.close_warm', { sessionId: 'session-1' })
+    expect(ipcRequestMock).not.toHaveBeenCalled()
   })
-
-  it('anchors background status to the latest assistant with content instead of an empty pending placeholder', () => {
-    const settledAssistant = {
-      id: 'assistant-settled',
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'Main answer' }]
+  it('keeps the completed provisioning marker on the active first turn after edit-resend branches it', () => {
+    provisioningSnapshotMock.snapshot = {
+      ...provisioningSnapshotMock.snapshot,
+      activity: {
+        pluginId: 'vcs',
+        attached: true,
+        text: '',
+        files: [],
+        logs: [],
+        stages: [],
+        status: 'completed'
+      }
     }
-    const pendingAssistant = {
-      id: 'assistant-pending',
-      role: 'assistant',
-      parts: []
-    }
-
     render(
       <AgentSessionMessages
         agentId="agent-1"
         sessionId="session-1"
-        messages={[settledAssistant, { id: 'user-follow-up', role: 'user', parts: [] }, pendingAssistant] as any}
-        partsByMessageId={{
-          'assistant-settled': [{ type: 'text', text: 'Main answer' }] as any
-        }}
+        messages={[{ id: 'edited-user-message', role: 'user' } as any]}
+        partsByMessageId={{}}
         isLoading={false}
       />
     )
 
-    expect(useAgentMessageListProviderValueMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messageTail: expect.objectContaining({
-          messageId: 'assistant-settled'
-        })
-      })
+    const params = useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0] as
+      | { firstTurnActivity?: { messageId?: string } }
+      | undefined
+    expect(params?.firstTurnActivity?.messageId).toBe('edited-user-message')
+  })
+
+  it('does not render a duplicate preview on firstTurnActivity before reconcileSession clears preview fields', async () => {
+    await i18n.changeLanguage('en-US')
+    provisioningSnapshotMock.snapshot = {
+      ...provisioningSnapshotMock.snapshot,
+      activity: {
+        pluginId: 'vcs',
+        text: 'Duplicate preview text',
+        files: ['report.pdf'],
+        images: [{ url: 'file:///tmp/shot.png' }],
+        logs: [],
+        stages: [],
+        status: 'completed'
+      }
+    }
+    render(
+      <AgentSessionMessages
+        agentId="agent-1"
+        sessionId="session-1"
+        messages={[{ id: 'first-user-message', role: 'user' } as any]}
+        partsByMessageId={{}}
+        isLoading={false}
+      />
     )
+
+    const params = useAgentMessageListProviderValueMock.mock.calls.at(-1)?.[0] as
+      | { firstTurnActivity?: { messageId?: string; content?: ReactNode }; afterMessages?: ReactNode }
+      | undefined
+    expect(params?.firstTurnActivity?.messageId).toBe('first-user-message')
+    render(<>{params?.firstTurnActivity?.content}</>)
+    expect(screen.queryByText('Duplicate preview text')).not.toBeInTheDocument()
+    expect(screen.queryByText('report.pdf')).not.toBeInTheDocument()
+    expect(
+      screen.getByText(`${i18n.t('agent.session.derived_workspace.menu_title')} · ${i18n.t('common.completed')}`)
+    ).toBeInTheDocument()
   })
 })

@@ -10,7 +10,7 @@ const input = {
   config: { bot_id: 'bot', secret: 'secret', allowed_chat_ids: [], allowed_user_ids: [] }
 }
 describe('WeCom bot exclusivity', () => {
-  setupTestDatabase()
+  setupTestDatabase({ vault: true })
 
   it('rejects duplicate activation across create/update while preserving drafts and existing rows', () => {
     const first = agentChannelService.createChannel(input)
@@ -33,7 +33,7 @@ describe('WeCom bot exclusivity', () => {
         allowed_user_ids: [' alice ', 'alice']
       }
     })
-    expect(created.config).toEqual({
+    expect(agentChannelService.getChannelWithSecrets(created.id)?.config).toEqual({
       bot_id: 'bot',
       secret: ' secret ',
       allowed_chat_ids: ['dm:alice'],

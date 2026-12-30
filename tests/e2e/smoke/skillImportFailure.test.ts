@@ -1,10 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-import { _electron as electron } from '@playwright/test'
-import AdmZip from 'adm-zip'
+import JSZip from 'jszip'
 
-import { expect, test as base } from './fixtures/electron.fixture'
+import { builtinAssistantAgent } from '../regression/helpers/agents'
+import { closeElectronApp, expect, launchSmokeElectron, test as base } from './fixtures/electron.fixture'
 
 const test = base.extend<{ isolatedProfile: string }>({
   // oxlint-disable-next-line no-empty-pattern -- Playwright requires destructured fixture arguments.
@@ -18,7 +18,7 @@ const test = base.extend<{ isolatedProfile: string }>({
     }
   },
   electronApp: async ({ isolatedProfile }, use) => {
-    const app = await electron.launch({
+    const app = await launchSmokeElectron({
       args: ['.'],
       env: { ...process.env, CS_DEV_PROFILE_ROOT: isolatedProfile, NODE_ENV: 'development' },
       timeout: 60_000
@@ -26,7 +26,7 @@ const test = base.extend<{ isolatedProfile: string }>({
     try {
       await use(app)
     } finally {
-      await app.close()
+      await closeElectronApp(app)
     }
   }
 })
@@ -45,7 +45,12 @@ test('local skill import reports complete Chinese failures and installs valid ZI
   const fixtureRoot = testInfo.outputPath('fixtures')
   await mkdir(fixtureRoot, { recursive: true })
   const unique = `skill-import-${Date.now()}`
-  const names = { root: `${unique}-root`, nested: `${unique}-nested`, directory: `${unique}-directory` }
+  const names = {
+    root: `${unique}-root`,
+    nested: `${unique}-nested`,
+    directory: `${unique}-directory`,
+    delayedDirectory: `${unique}-delayed-directory`
+  }
   const descriptor = (name: string) =>
     Buffer.from(`---\nname: ${name}\ndescription: Local import smoke fixture ${name}\n---\n# Skill\n`)
   const archives = [
@@ -54,22 +59,23 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     { name: 'nested-skill.zip', entry: `${names.nested}/SKILL.md`, content: descriptor(names.nested) }
   ]
   for (const fixture of archives) {
-    const archive = new AdmZip()
-    archive.addFile(fixture.entry, fixture.content)
-    archive.writeZip(path.join(fixtureRoot, fixture.name))
+    const archive = new JSZip()
+    archive.file(fixture.entry, fixture.content)
+    await writeFile(path.join(fixtureRoot, fixture.name), await archive.generateAsync({ type: 'nodebuffer' }))
   }
   const directories = [
-    { name: 'empty-dir', entry: null },
-    { name: 'parent-only-dir', entry: `${unique}/SKILL.md` },
-    { name: 'valid-dir', entry: 'SKILL.md' }
+    { name: 'empty-dir', entry: null, skill: null },
+    { name: 'parent-only-dir', entry: `${unique}/SKILL.md`, skill: `${unique}-parent-only` },
+    { name: 'valid-dir', entry: 'SKILL.md', skill: names.directory },
+    { name: 'delayed-dir', entry: 'SKILL.md', skill: names.delayedDirectory }
   ]
   for (const fixture of directories) {
     const folder = path.join(fixtureRoot, fixture.name)
     await mkdir(folder, { recursive: true })
-    if (fixture.entry) {
+    if (fixture.entry && fixture.skill) {
       const file = path.join(folder, fixture.entry)
       await mkdir(path.dirname(file), { recursive: true })
-      await writeFile(file, descriptor(fixture.name === 'valid-dir' ? names.directory : `${unique}-parent-only`))
+      await writeFile(file, descriptor(fixture.skill))
     }
   }
   const manifest = testInfo.outputPath('fixtures.json')
@@ -94,15 +100,15 @@ test('local skill import reports complete Chinese failures and installs valid ZI
   const originalDialog = await electronApp.evaluateHandle(({ dialog }) => dialog.showOpenDialog)
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '导入技能', exact: true }) })
   const results = dialog.getByTestId('skill-import-results')
-  const settings = page.locator('[data-ui="settings.view"]')
+  const skills = page.getByRole('dialog', { name: '技能', exact: true })
   const screenshot = async (name: string) => {
     const file = testInfo.outputPath(`${name}.png`)
     await page.screenshot({ path: file, timeout: 15_000 })
     await testInfo.attach(name, { path: file, contentType: 'image/png' })
   }
   const openImport = async () => {
-    await settings.getByRole('button', { name: '添加技能', exact: true }).first().click({ timeout: 15_000 })
-    await page.getByRole('menuitem', { name: '本地导入', exact: true }).first().click({ timeout: 15_000 })
+    await skills.getByRole('button', { name: '添加技能', exact: true }).click({ timeout: 15_000 })
+    await skills.getByRole('menuitem', { name: '本地导入', exact: true }).click({ timeout: 15_000 })
     await expect(dialog).toBeVisible({ timeout: 15_000 })
     await expect(results).toHaveCount(0, { timeout: 15_000 })
   }
@@ -148,13 +154,13 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await expect(toast).toHaveText(message, { timeout: 15_000 })
     await screenshot(evidenceName)
     await expect(dialog).toBeHidden({ timeout: 15_000 })
+    await expect(skills.getByRole('switch', { name, exact: true })).toBeVisible()
   }
 
   try {
-    const shell = page.locator('[data-ui~="app.shell"]').first()
+    const shell = page.locator('[data-ui~="app.content"]').first()
     const onboarding = page.locator('[data-onboarding-language-select]')
     const skipOnboarding = page.getByRole('button', { name: '稍后设置', exact: true })
-    const settingsButton = shell.getByRole('button', { name: '设置', exact: true }).filter({ visible: true }).first()
 
     // Host language decides the first screen (preference is null on a fresh profile), so pin it before
     // asserting any localized text: this reaches the main-process locale as well.
@@ -171,15 +177,25 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     await expect(onboarding).toBeHidden({ timeout: 60_000 })
     await expect(shell).toBeVisible({ timeout: 60_000 })
 
-    await expect(settings.or(settingsButton).filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 })
-    if (!(await settings.isVisible())) await settingsButton.click({ timeout: 30_000 })
-    await expect(settings).toBeVisible({ timeout: 30_000 })
-    await settings
-      .locator('[data-ui="settings.navigation"] [data-slot="menu-item"]')
-      .filter({ hasText: /^技能$/ })
-      .first()
+    const assistant = await builtinAssistantAgent(page)
+    await page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/agents' }))
+    const work = page.locator('[data-ui~="agent.view"]:visible')
+    await expect(work).toBeVisible({ timeout: 30_000 })
+    const listOptions = work.getByRole('button', { name: '列表选项', exact: true })
+    const showSidebar = work.getByRole('button', { name: '显示侧边栏', exact: true })
+    await expect(listOptions.or(showSidebar).first()).toBeVisible()
+    if (!(await listOptions.isVisible())) await showSidebar.click()
+    await listOptions.click({ timeout: 15_000 })
+    await page.getByRole('menuitem', { name: '管理智能体', exact: true }).click({ timeout: 15_000 })
+    await work
+      .locator('[data-chat-app-shell-center]:visible')
+      .getByRole('button', { name: assistant.name, exact: true })
       .click({ timeout: 15_000 })
-    await expect(settings.getByRole('button', { name: '添加技能', exact: true }).first()).toBeVisible({
+    await page
+      .getByRole('dialog', { name: '编辑智能体', exact: true })
+      .getByRole('button', { name: /^技能(?::|$)/ })
+      .click({ timeout: 15_000 })
+    await expect(skills.getByRole('button', { name: '添加技能', exact: true })).toBeVisible({
       timeout: 15_000
     })
 
@@ -198,6 +214,30 @@ test('local skill import reports complete Chinese failures and installs valid ZI
 
     await pick('valid-dir', '从文件夹安装')
     await assertSuccess(names.directory, 'skill-import-success-directory-zh')
+
+    await openImport()
+    const delayedPick = await electronApp.evaluateHandle(
+      ({ dialog }, folder) => {
+        const selection = Promise.withResolvers<{ canceled: boolean; filePaths: string[] }>()
+        const opened = Promise.withResolvers<void>()
+        dialog.showOpenDialog = () => {
+          opened.resolve()
+          return selection.promise
+        }
+        return { opened: opened.promise, select: () => selection.resolve({ canceled: false, filePaths: [folder] }) }
+      },
+      path.join(fixtureRoot, 'delayed-dir')
+    )
+    try {
+      await dialog.getByRole('button', { name: '从文件夹安装', exact: true }).click()
+      await electronApp.evaluate((_, pick) => pick.opened, delayedPick)
+      await expect(dialog).toBeVisible()
+      await electronApp.evaluate((_, pick) => pick.select(), delayedPick)
+      await assertSuccess(names.delayedDirectory, 'skill-import-success-delayed-directory-zh')
+    } finally {
+      await delayedPick.dispose()
+    }
+
     for (const layout of ['root', 'nested'] as const) {
       await openImport()
       await pick(`${layout}-skill.zip`, '从 ZIP 文件安装')

@@ -6,7 +6,9 @@ icon: cherries
 
 <a id="project-introduction"></a>
 
-Find a guide for what you want to do with Cherry Studio.
+The desktop guides here cover Cherry Studio V2. Still using V1? Find the original chat, Quick Assistant and knowledge base guides in the [V1 documentation archive](https://github.com/CherryHQ/cherry-studio-docs/blob/531fe75db58abe95187fb680f4ee6094c5115d88/i18n/english/SUMMARY.md).
+
+When you're ready to upgrade, follow the [V1 to V2 migration guide](cherry-studio/installation/v1-to-v2-migration.md).
 
 <div data-cards>
 <div data-card>
@@ -46,7 +48,11 @@ Start with common issues and troubleshooting.
 
 ## Configuration & data
 
-[Connect a model provider](pre-basic/providers/README.md) · [App settings](pre-basic/settings/README.md) · [Back up and manage data](pre-basic/data-settings/README.md)
+[Connect a model provider](pre-basic/providers/README.md) · [Unified Gateway](advanced-basic/developer-tools/api-gateway.md) · [App settings](pre-basic/settings/README.md) · [Back up and manage data](pre-basic/data-settings/README.md)
+
+## Choosing & reference
+
+[Choosing and using Cherry Studio](articles/README.md) · [AI basics](question-contact/knowledge.md) · [Model reference](other/models-info/README.md) · [Model leaderboards](other/model_rank/README.md)
 
 ## Troubleshooting
 
@@ -54,7 +60,11 @@ Start with common issues and troubleshooting.
 
 ## Developers & contribution
 
-[API gateway and diagnostics](advanced-basic/developer-tools/README.md) · [Contribute code](contribution/code.md) · [Improve the documentation](contribution/docs.md)
+[Development and diagnostics](advanced-basic/developer-tools/README.md) · [Contribute code](contribution/code.md) · [Improve the documentation](contribution/docs.md)
+
+## About
+
+[Business cooperation](contact-us/questions.md)
 
 ***
 

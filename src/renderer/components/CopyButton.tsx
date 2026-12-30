@@ -9,7 +9,7 @@ import { cn } from '@renderer/utils/style'
 
 interface CopyButtonProps extends Omit<ComponentProps<'button'>, 'children'> {
   tooltip?: string
-  textToCopy: string
+  textToCopy: string | (() => string | Promise<string>)
   label?: string
   color?: string
   hoverColor?: string
@@ -39,22 +39,21 @@ const CopyButton: FC<CopyButtonProps> = ({
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false)
 
-  const handleCopy: MouseEventHandler<HTMLButtonElement> = (event) => {
+  const handleCopy: MouseEventHandler<HTMLButtonElement> = async (event) => {
     onClick?.(event)
     if (event.defaultPrevented) return
 
-    navigator.clipboard
-      .writeText(textToCopy)
-      .then(() => {
-        if (successFeedback === 'icon') {
-          setCopied(true)
-        } else {
-          toast.success(t('message.copy.success'))
-        }
-      })
-      .catch(() => {
-        toast.error(t('message.copy.failed'))
-      })
+    try {
+      const text = typeof textToCopy === 'function' ? await textToCopy() : textToCopy
+      await navigator.clipboard.writeText(text)
+      if (successFeedback === 'icon') {
+        setCopied(true)
+      } else {
+        toast.success(t('message.copy.success'))
+      }
+    } catch {
+      toast.error(t('message.copy.failed'))
+    }
   }
 
   const ariaLabel = props['aria-label'] || tooltip || t('common.copy')
@@ -68,7 +67,7 @@ const CopyButton: FC<CopyButtonProps> = ({
     <button
       type={type}
       className={cn(
-        'group flex cursor-pointer flex-row items-center gap-1 text-[var(--copy-button-color)] transition-colors hover:text-[var(--copy-button-hover-color)] disabled:cursor-not-allowed',
+        'group flex cursor-pointer flex-row items-center gap-1 text-[var(--copy-button-color)] transition-colors hover:text-[var(--copy-button-hover-color)] focus-visible:text-[var(--copy-button-hover-color)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-40',
         className
       )}
       style={buttonStyle}
@@ -76,9 +75,9 @@ const CopyButton: FC<CopyButtonProps> = ({
       aria-label={ariaLabel}
       {...props}>
       {copied ? (
-        <Check size={size} className="copy-icon shrink-0 text-success transition-colors" />
+        <Check size={size} className="lucide-custom copy-icon shrink-0 text-success transition-colors" />
       ) : (
-        <Copy size={size} className="copy-icon shrink-0 transition-colors" />
+        <Copy size={size} className="copy-icon shrink-0 text-current transition-colors" />
       )}
       {label && <span style={{ fontSize: size }}>{label}</span>}
     </button>

@@ -20,8 +20,13 @@ import * as z from 'zod'
  */
 const MessageEntry = z.looseObject({ role: z.string() })
 
-/** Message entry for token counting — `content` is named so the estimator can read it. */
-const CountTokensEntry = z.looseObject({ role: z.string(), content: z.unknown() })
+/** Anthropic message entry: `content` is required by the Messages protocol and must be a string or a block array. */
+const AnthropicMessageEntry = z.looseObject({
+  role: z.string(),
+  content: z.union([z.string(), z.array(z.unknown())], {
+    error: 'content is required and must be a string or an array of content blocks'
+  })
+})
 
 /**
  * Responses API `input` items are heterogeneous (messages, `function_call`,
@@ -46,18 +51,18 @@ export const ResponsesBodySchema = z.looseObject({
 /** `POST /v1/messages` body (Anthropic). Loose by design — the converters parse the full payload. */
 export const MessagesBodySchema = z.looseObject({
   model: z.string().min(1, 'Model is required'),
-  messages: z.array(MessageEntry).min(1, 'Messages are required'),
+  messages: z.array(AnthropicMessageEntry).min(1, 'Messages are required'),
   stream: z.boolean().optional()
 })
 
 /**
- * `POST /v1/messages/count_tokens` body. Estimation is local, EXCEPT for anthropic-dialect
- * endpoints: to return the provider's authoritative count the request (system + messages +
- * tools) is forwarded to the provider's own `/v1/messages/count_tokens` through the same
- * proxy/auth transport as a real call. Other dialects never leave the app.
+ * `POST /v1/messages/count_tokens` stays local when privacy redaction is enabled
+ * and the target is not exempt. Otherwise, Anthropic endpoints can count the system
+ * prompt, messages and tools through the same proxy/auth transport as generation.
+ * Other dialects always use local estimation.
  */
 export const CountTokensBodySchema = z.looseObject({
-  messages: z.array(CountTokensEntry).min(1, 'messages parameter is required'),
+  messages: z.array(AnthropicMessageEntry).min(1, 'messages parameter is required'),
   model: z.string().optional(),
   system: z.unknown().optional()
 })

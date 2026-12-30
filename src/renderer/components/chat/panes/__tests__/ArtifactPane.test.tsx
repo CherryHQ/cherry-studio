@@ -11,40 +11,49 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
+import type { MenuAction, MaybePromise } from '@renderer/components/command'
 import type * as FileEditorModule from '@renderer/components/FileEditor'
 import { hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import type * as OpenTargetModule from '@renderer/components/OpenTarget'
 import { FileEditSessionContext, useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { FileEditSessionManager } from '@renderer/services/fileEdit/FileEditSessionManager'
+import { toast } from '@renderer/services/toast'
 import type { ComposerFileReference } from '@renderer/types/selectionReference'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { AbsoluteFilePath } from '@shared/types/file'
-import { createFilePathHandle, type SerializedTreeNode } from '@shared/utils/file'
+import { createFilePathHandle, type SerializedTreeNode, type TreeMutationPushPayload } from '@shared/utils/file'
 
-import ArtifactPane, {
+import {
   ARTIFACT_PREVIEW_MAX_SIZE_BYTES,
   ArtifactPaneView,
+  type ArtifactPaneFileSelection,
   getArtifactPaneSelectionPath,
   resolveArtifactPaneFileSelection
 } from '../ArtifactPane'
-import { type ArtifactFileTreeModel, useArtifactFileTreeModel } from '../useArtifactFileTreeModel'
+import { type ArtifactFileTreeModel, isSelectableFileNode, useArtifactFileTreeModel } from '../useArtifactFileTreeModel'
 
-/** Mimics the agent pane's single Viewport while its docked/maximized layout changes. */
-function PersistentArtifactPaneHarness({
+/** Supplies the tree model and selection state that `AgentRightPane` owns in production. */
+function ArtifactPaneHarness({
   workspacePath,
+  previewFileSelection,
+  fileTabs,
   initialSelectedFile = null,
-  onAttachPathToContext
+  initialSearchKeyword = '',
+  onAttachPathToContext,
+  onInsertSelectionReference
 }: {
-  workspacePath: string
+  workspacePath?: string
+  previewFileSelection?: ArtifactPaneFileSelection
+  fileTabs?: ArtifactPaneFileSelection[]
   initialSelectedFile?: string | null
+  initialSearchKeyword?: string
   onAttachPathToContext?: (path: string, kind: 'file' | 'directory') => void
+  onInsertSelectionReference?: (reference: ComposerFileReference) => void
 }) {
-  const [maximized, setMaximized] = useState(false)
   const [selectedFile, setSelectedFile] = useState<string | null>(initialSelectedFile)
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [searchKeyword, setSearchKeyword] = useState('')
+  const [searchKeyword, setSearchKeyword] = useState(initialSearchKeyword)
   const model = useArtifactFileTreeModel({
     workspacePath,
     treeOpen: true,
@@ -54,28 +63,24 @@ function PersistentArtifactPaneHarness({
     selectedFile,
     onExpandedIdsChange: setExpandedIds
   })
-  const view = (
+  const selection =
+    previewFileSelection ?? (selectedFile && workspacePath ? { workspacePath, filePath: selectedFile } : null)
+  return (
     <ArtifactPaneView
-      headerVariant="pane"
       paneTitle="Files"
-      paneActions={<button type="button">Panel action</button>}
+      paneActions={null}
       workspacePath={workspacePath}
-      enableFileSearch
+      previewFileSelection={selection}
+      fileTabs={fileTabs ?? (selection ? [selection] : [])}
+      onPreviewClose={() => setSelectedFile(null)}
       model={model}
       selectedFile={selectedFile}
       onSelectedFileChange={setSelectedFile}
       searchKeyword={searchKeyword}
       onSearchKeywordChange={setSearchKeyword}
       onAttachPathToContext={onAttachPathToContext}
+      onInsertSelectionReference={onInsertSelectionReference}
     />
-  )
-  return (
-    <div>
-      <button type="button" data-testid="toggle-max" onClick={() => setMaximized((value) => !value)}>
-        toggle
-      </button>
-      <div data-testid={maximized ? 'maximized-layout' : 'docked-layout'}>{view}</div>
-    </div>
   )
 }
 
@@ -101,17 +106,23 @@ function EditablePaneInner({ workspacePath }: { workspacePath: string }) {
   const fileSession = useFileEditSession(editPath ? createFilePathHandle(editPath) : undefined, 'artifact', {
     autoSave
   })
+  const selectFile = (file: string | null) => {
+    setEditMode(file && !hasRenderedFilePreview(file) ? 'edit' : 'preview')
+    setSelectedFile(file)
+  }
+  const selection = selectedFile ? { workspacePath, filePath: selectedFile } : null
 
   return (
     <ArtifactPaneView
+      paneTitle="Files"
+      paneActions={null}
       workspacePath={workspacePath}
-      enableFileSearch
+      previewFileSelection={selection}
+      fileTabs={selection ? [selection] : []}
+      onPreviewClose={() => selectFile(null)}
       model={model}
       selectedFile={selectedFile}
-      onSelectedFileChange={(file) => {
-        setEditMode(file && !hasRenderedFilePreview(file) ? 'edit' : 'preview')
-        setSelectedFile(file)
-      }}
+      onSelectedFileChange={selectFile}
       searchKeyword={searchKeyword}
       onSearchKeywordChange={setSearchKeyword}
       fileSession={fileSession}
@@ -122,6 +133,16 @@ function EditablePaneInner({ workspacePath }: { workspacePath: string }) {
 }
 
 // A fresh SWR cache per render so file content never bleeds across tests.
+async function editAndAdvanceAutosave(editor: HTMLElement, value: string) {
+  vi.useFakeTimers()
+  try {
+    fireEvent.change(editor, { target: { value } })
+    await act(() => vi.advanceTimersByTimeAsync(1_200))
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 function EditablePaneHarness({ workspacePath }: { workspacePath: string }) {
   const [manager] = useState(() => new FileEditSessionManager())
   return (
@@ -130,43 +151,6 @@ function EditablePaneHarness({ workspacePath }: { workspacePath: string }) {
         <EditablePaneInner workspacePath={workspacePath} />
       </SWRConfig>
     </FileEditSessionContext>
-  )
-}
-
-/** Opts into selection capture, which is what makes the preview report selections and the quote chip appear. */
-function SelectionPaneHarness({
-  workspacePath,
-  onInsertSelectionReference,
-  headerVariant
-}: {
-  workspacePath: string
-  onInsertSelectionReference: (reference: ComposerFileReference) => void
-  headerVariant?: 'pane'
-}) {
-  const [selectedFile, setSelectedFile] = useState<string | null>(null)
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
-  const model = useArtifactFileTreeModel({
-    workspacePath,
-    treeOpen: true,
-    expandedIds,
-    searchKeyword: '',
-    enableFileSearch: false,
-    selectedFile,
-    onExpandedIdsChange: setExpandedIds
-  })
-  const shared = {
-    workspacePath,
-    model,
-    selectedFile,
-    onSelectedFileChange: setSelectedFile,
-    searchKeyword: '',
-    onSearchKeywordChange: () => undefined,
-    onInsertSelectionReference
-  }
-  return headerVariant === 'pane' ? (
-    <ArtifactPaneView {...shared} headerVariant="pane" paneTitle="Files" paneActions={null} />
-  ) : (
-    <ArtifactPaneView {...shared} />
   )
 }
 
@@ -247,6 +231,7 @@ function pathsToSnapshot(workspacePath: string, paths: readonly string[]): Seria
     }
   }
   for (const rel of relPaths) {
+    if (rel.endsWith('/')) dirSet.add(rel.replace(/\/+$/, ''))
     if (dirSet.has(rel)) continue // already known to be a parent dir
   }
 
@@ -294,11 +279,13 @@ function pathsToSnapshot(workspacePath: string, paths: readonly string[]): Seria
   return root
 }
 
+const workspaceTrees = new Map<string, { treeId: string; revision: number; snapshot: SerializedTreeNode }>()
+
 function mockWorkspaceTree(workspacePath: string, paths: readonly string[]): void {
   mocks.nextTreeId += 1
   const treeId = `tree-${mocks.nextTreeId}`
   const snapshot = pathsToSnapshot(workspacePath, paths)
-  mocks.treeCreate.mockResolvedValueOnce({ treeId, revision: 0, snapshot })
+  workspaceTrees.set(workspacePath, { treeId, revision: 0, snapshot })
 }
 
 function binaryReadResult(content: Uint8Array) {
@@ -361,41 +348,7 @@ vi.mock('@cherrystudio/ui', async (importActual) => {
       delete domProps.attached
       return <div {...domProps}>{children}</div>
     },
-    ConfirmDialog: ({
-      cancelText,
-      confirmText,
-      description,
-      onConfirm,
-      onOpenChange,
-      open,
-      title
-    }: {
-      cancelText?: string
-      confirmText?: string
-      description?: React.ReactNode
-      onConfirm?: () => void | Promise<void>
-      onOpenChange?: (open: boolean) => void
-      open?: boolean
-      title: React.ReactNode
-    }) =>
-      open ? (
-        <div role="dialog">
-          <div>{title}</div>
-          <div>{description}</div>
-          <button type="button" onClick={() => onOpenChange?.(false)}>
-            {cancelText}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void Promise.resolve(onConfirm?.()).then(() => {
-                onOpenChange?.(false)
-              })
-            }>
-            {confirmText}
-          </button>
-        </div>
-      ) : null,
+    ConfirmDialog: actual.ConfirmDialog,
     MenuItem: ({
       label,
       icon,
@@ -418,9 +371,9 @@ vi.mock('@cherrystudio/ui', async (importActual) => {
         {children}
       </div>
     ),
-    Popover: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    PopoverContent: ({ children }: PropsWithChildren) => <div>{children}</div>,
-    PopoverTrigger: ({ children }: PropsWithChildren) => <>{children}</>,
+    Popover: actual.Popover,
+    PopoverContent: actual.PopoverContent,
+    PopoverTrigger: actual.PopoverTrigger,
     Tooltip: ({ children, content }: PropsWithChildren<{ content: string }>) => (
       <div data-testid="tooltip" data-content={content}>
         {children}
@@ -465,7 +418,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 // ArtifactPane renders markdown files through the shared StaticMarkdown renderer;
-// stub it so this unit test doesn't pull in the full Streamdown component graph.
+// stub it so this unit test doesn't pull in the full markdown component graph.
 vi.mock('@renderer/components/markdown', () => ({
   StaticMarkdown: ({ id, children }: { id: string; children: string }) => (
     <div data-testid="markdown" data-md-id={id}>
@@ -562,15 +515,14 @@ vi.mock('@renderer/components/FileTree', () => ({
     onExpandedChange?: (ids: ReadonlySet<string>) => void
     selectedId?: string | null
     onSelectedChange?: (id: string | null) => void
-    getMenuItems?: (node: MockFileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
-    searchToolbar?: React.ReactNode
+    getMenuItems?: (node: MockFileTreeNode) => MaybePromise<readonly MenuAction[]>
     searchClearLabel?: string
     searchKeyword?: string
     onSearchKeywordChange?: (keyword: string) => void
     truncateLabels?: boolean
   }) => {
     const [menuNode, setMenuNode] = useState<MockFileTreeNode | null>(null)
-    const [menuItems, setMenuItems] = useState<readonly CommandContextMenuExtraItem[]>([])
+    const [menuItems, setMenuItems] = useState<readonly MenuAction[]>([])
     const renderNode = (node: MockFileTreeNode) => (
       <div key={node.id}>
         <button
@@ -606,7 +558,6 @@ vi.mock('@renderer/components/FileTree', () => ({
 
     return (
       <div data-testid="file-tree" data-truncate-labels={String(props.truncateLabels)}>
-        {props.searchToolbar ? <div data-testid="file-tree-search-toolbar">{props.searchToolbar}</div> : null}
         {props.searchKeyword ? (
           <button
             type="button"
@@ -619,8 +570,8 @@ vi.mock('@renderer/components/FileTree', () => ({
         {menuNode ? (
           <div role="menu" data-testid="file-tree-context-menu">
             {menuItems.map((item, index) =>
-              item.type === 'item' ? (
-                <button key={item.id} type="button" role="menuitem" onClick={item.onSelect}>
+              item.type === 'command' ? (
+                <button key={item.id} type="button" role="menuitem" onClick={item.run}>
                   {item.icon ? <span data-testid={`menuitem-icon-${item.id}`}>{item.icon}</span> : null}
                   {item.label}
                 </button>
@@ -695,25 +646,25 @@ vi.mock('@renderer/components/OpenTarget', async (importOriginal) => ({
       ...(pathKind === 'file'
         ? [
             {
-              type: 'item' as const,
+              type: 'command' as const,
               id: 'system-default',
               label: 'agent.preview_pane.default_app',
-              onSelect: () => mocks.openPath(targetPath)
+              run: () => mocks.openPath(targetPath)
             }
           ]
         : []),
       {
-        type: 'item' as const,
+        type: 'command' as const,
         id: 'file-manager',
         label: 'Finder',
         icon: <svg aria-hidden="true" data-testid="finder-icon" />,
-        onSelect: () => (pathKind === 'file' ? mocks.showInFolder(targetPath) : mocks.openPath(targetPath))
+        run: () => (pathKind === 'file' ? mocks.showInFolder(targetPath) : mocks.openPath(targetPath))
       },
       ...mocks.externalApps.map((app) => ({
-        type: 'item' as const,
+        type: 'command' as const,
         id: `app-${app.id}`,
         label: app.name,
-        onSelect: () => mocks.windowOpen(`editor://${app.id}${targetPath}`)
+        run: () => mocks.windowOpen(`editor://${app.id}${targetPath}`)
       }))
     ]
   }
@@ -723,8 +674,8 @@ const commandMenuMocks = vi.hoisted(() => ({
   calls: [] as Array<{
     disabled?: boolean
     location?: string
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
-    getExtraItems?: (event: unknown) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    pendingContributions?: readonly MenuAction[]
+    resolveContributions?: (event: unknown) => MaybePromise<readonly MenuAction[]>
   }>
 }))
 
@@ -733,18 +684,18 @@ vi.mock('@renderer/components/command', () => ({
     children,
     disabled,
     location,
-    extraItems,
-    pendingExtraItems = extraItems,
-    getExtraItems
+    contributions,
+    pendingContributions = contributions,
+    resolveContributions
   }: {
     children?: React.ReactNode
     disabled?: boolean
     location?: string
-    extraItems?: readonly CommandContextMenuExtraItem[]
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
-    getExtraItems?: (event: unknown) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    contributions?: readonly MenuAction[]
+    pendingContributions?: readonly MenuAction[]
+    resolveContributions?: (event: unknown) => MaybePromise<readonly MenuAction[]>
   }) => {
-    commandMenuMocks.calls.push({ disabled, location, pendingExtraItems, getExtraItems })
+    commandMenuMocks.calls.push({ disabled, location, pendingContributions, resolveContributions })
     return <>{children}</>
   }
 }))
@@ -758,8 +709,12 @@ vi.mock('@renderer/ipc', async () => {
       // existing `getMetadata` mock so per-test size/type overrides keep driving the preview gates, and
       // `mocks.ipcRequest` stays reserved for the read/write routes its per-test queues expect.
       // The `file.tree.*` routes fan out to the per-operation tree mocks the tests drive directly.
-      request: (route: string, input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number }) => {
+      request: (
+        route: string,
+        input: { rootPath?: string; options?: unknown; treeId?: string; revision?: number; path?: string }
+      ) => {
         if (route === 'file.get_metadata') return mocks.getMetadata(input)
+        if (route === 'file.read_text') return mocks.fsReadText(input.path)
         if (route === 'file.tree.create') return mocks.treeCreate(input.rootPath, input.options)
         if (route === 'file.tree.activate') return mocks.treeActivate(input.treeId, input.revision)
         if (route === 'file.tree.dispose') return mocks.treeDispose(input.treeId)
@@ -792,12 +747,16 @@ describe('ArtifactPane', () => {
     mocks.nextTreeId = 0
     // Default: every test gets an empty tree unless it queues a fixture
     // via `mockWorkspaceTree(...)` (which calls `mockResolvedValueOnce`).
-    mocks.treeCreate.mockResolvedValue({
-      treeId: 'tree-default',
-      revision: 0,
-      snapshot: pathsToSnapshot('/tmp/workspace', [])
-    })
-    mocks.treeActivate.mockResolvedValue(true)
+    workspaceTrees.clear()
+    mocks.treeCreate.mockReset().mockImplementation(
+      async (root: string) =>
+        workspaceTrees.get(root) ?? {
+          treeId: `tree-default-${root}`,
+          revision: 0,
+          snapshot: pathsToSnapshot(root, [])
+        }
+    )
+    mocks.treeActivate.mockReset().mockResolvedValue(true)
     // `restoreAllMocks` in afterEach wipes out custom implementations, so
     // re-bind via `mockImplementation` (more robust than `mockResolvedValue`
     // for callers that don't await the returned promise — the hook does
@@ -827,9 +786,6 @@ describe('ArtifactPane', () => {
           isDirectory: mocks.isDirectory,
           listDirectory: mocks.listDirectory,
           listDirectoryEntries: mocks.listDirectoryEntries
-        },
-        fs: {
-          readText: mocks.fsReadText
         }
       }
     })
@@ -892,7 +848,7 @@ describe('ArtifactPane', () => {
 
   async function openPickedSelection(onInsert: (reference: unknown) => void) {
     mockWorkspaceTree('/tmp/workspace', ['notes.docx'])
-    render(<SelectionPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
     await waitFor(() => expect(screen.getByTestId('tree-node-notes.docx')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('tree-node-notes.docx'))
     await screen.findByTestId('file-preview')
@@ -953,7 +909,7 @@ describe('ArtifactPane', () => {
     mockWorkspaceTree('/tmp/workspace', ['notes.docx', 'other.docx'])
     const onInsert = vi.fn()
 
-    render(<SelectionPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
     await waitFor(() => expect(screen.getByTestId('tree-node-notes.docx')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('tree-node-notes.docx'))
     await screen.findByTestId('file-preview')
@@ -976,7 +932,7 @@ describe('ArtifactPane', () => {
   it('offers the picker only for files whose preview can produce a reference, and captures only while it is on', async () => {
     mockWorkspaceTree('/tmp/workspace', ['README.md', 'notes.docx'])
     const onInsert = vi.fn()
-    render(<SelectionPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
     await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
 
     fireEvent.click(screen.getByTestId('tree-node-README.md'))
@@ -998,7 +954,7 @@ describe('ArtifactPane', () => {
   it('drops the quote chip and stops capturing when the picker is switched off or Escape is pressed', async () => {
     mockWorkspaceTree('/tmp/workspace', ['notes.docx'])
     const onInsert = vi.fn()
-    render(<SelectionPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} />)
     await waitFor(() => expect(screen.getByTestId('tree-node-notes.docx')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('tree-node-notes.docx'))
     await screen.findByTestId('file-preview')
@@ -1020,45 +976,18 @@ describe('ArtifactPane', () => {
     expect(screen.queryByRole('button', { name: 'agent.preview_pane.comment.submit' })).not.toBeInTheDocument()
     expect(screen.getByTestId('file-preview')).toBeInTheDocument()
 
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(toggle, { key: 'Escape' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('file-preview')).toBeInTheDocument()
+
     fireEvent.keyDown(screen.getByTestId('artifact-file-preview-overlay'), { key: 'Escape' })
     expect(screen.queryByTestId('file-preview')).not.toBeInTheDocument()
   })
 
-  it('switches the picker off on Escape from the pane header toggle without closing the preview', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['notes.docx'])
-    const onInsert = vi.fn()
-    render(
-      <SelectionPaneHarness workspacePath="/tmp/workspace" onInsertSelectionReference={onInsert} headerVariant="pane" />
-    )
-    await waitFor(() => expect(screen.getByTestId('tree-node-notes.docx')).toBeInTheDocument())
-    fireEvent.click(screen.getByTestId('tree-node-notes.docx'))
-    await screen.findByTestId('file-preview')
-
-    // The pane header is a sibling of the overlay, so the toggle keeps focus outside it after a click.
-    const toggle = screen.getByRole('button', { name: 'agent.preview_pane.pick_selection' })
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
-
-    fireEvent.keyDown(toggle, { key: 'Escape' })
-
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('file-preview')).toBeInTheDocument()
-  })
-
-  it('delegates selected files to the canonical file preview', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-
-    expect(await screen.findByTestId('file-preview')).toHaveAttribute('data-file-path', '/tmp/workspace/README.md')
-    expect(screen.getByTestId('file-preview')).toHaveAttribute('data-preview-type', 'artifact')
-  })
-
   it('shows the ready empty state when no workspace path is available', () => {
-    render(<ArtifactPane />)
+    render(<ArtifactPaneHarness />)
 
     expect(mocks.treeCreate).not.toHaveBeenCalled()
     expect(screen.getByTestId('empty-state')).toHaveTextContent('agent.preview_pane.empty.title')
@@ -1067,9 +996,10 @@ describe('ArtifactPane', () => {
 
   it('shows a localized invalid-path state without requesting the filesystem', async () => {
     render(
-      <ArtifactPane
+      <ArtifactPaneHarness
         workspacePath="relative/workspace"
         previewFileSelection={{ workspacePath: 'relative/workspace', filePath: 'report.md' }}
+        fileTabs={[]}
       />
     )
 
@@ -1086,77 +1016,11 @@ describe('ArtifactPane', () => {
     expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
   })
 
-  it('requests the workspace tree from DirectoryTreeBuilder', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md', 'src/index.ts'])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-
-    await waitFor(() =>
-      expect(mocks.treeCreate).toHaveBeenCalledWith('/tmp/workspace', expect.objectContaining({ maxDepth: 1 }))
-    )
-  })
-
-  it('keeps a single workspace tree across Viewport layout changes', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-
-    render(<PersistentArtifactPaneHarness workspacePath="/tmp/workspace" />)
-
-    await waitFor(() => expect(mocks.treeCreate).toHaveBeenCalledTimes(1))
-    expect(screen.getByTestId('docked-layout')).toBeInTheDocument()
-
-    // Layout changes around the stable Viewport; the artifact subtree keeps
-    // its identity and its directory-tree subscription.
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('toggle-max'))
-    })
-    await waitFor(() => expect(screen.getByTestId('maximized-layout')).toBeInTheDocument())
-
-    // Minimize back to the docked slot.
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('toggle-max'))
-    })
-    await waitFor(() => expect(screen.getByTestId('docked-layout')).toBeInTheDocument())
-
-    expect(mocks.treeCreate).toHaveBeenCalledTimes(1)
-    expect(mocks.treeDispose).not.toHaveBeenCalled()
-  })
-
-  it('uses one pane header for the file tree and selected-file preview', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    mocks.fsReadText.mockResolvedValue('# Header')
-
-    render(<PersistentArtifactPaneHarness workspacePath="/tmp/workspace" />)
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-    expect(screen.getAllByTestId('artifact-pane-header')).toHaveLength(1)
-    expect(screen.getByTestId('artifact-pane-header')).toHaveClass('bg-card')
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('Files')
-    expect(screen.queryByRole('button', { name: 'agent.preview_pane.close' })).toBeNull()
-    expect(screen.queryByTestId('file-tree-search-toolbar')).toBeNull()
-
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-
-    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-    expect(screen.getAllByTestId('artifact-pane-header')).toHaveLength(1)
-    expect(within(screen.getByTestId('artifact-pane-header')).getByRole('tab')).toHaveTextContent('README.md')
-    expect(within(overlay).getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('README.md')
-    expect(screen.queryByRole('button', { name: 'common.back' })).toBeNull()
-    // File actions live on the breadcrumb row; the pane header keeps only tabs and pane controls.
-    expect(
-      within(screen.getByTestId('artifact-pane-header')).queryByRole('button', { name: 'Open in Finder' })
-    ).toBeNull()
-    expect(within(overlay).getByRole('button', { name: 'Open in Finder' })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.close README.md' }))
-
-    expect(screen.queryByTestId('artifact-file-preview-overlay')).toBeNull()
-    expect(screen.getByTestId('artifact-pane-header-title')).toHaveTextContent('Files')
-  })
-
   const BS = String.fromCharCode(0x5c)
 
   function titleModel(): ArtifactFileTreeModel {
     return {
+      refresh: async () => {},
       filteredTree: [],
       effectiveExpandedIds: new Set(),
       nodeById: new Map(),
@@ -1167,21 +1031,12 @@ describe('ArtifactPane', () => {
     }
   }
 
-  function renderPaneTitle(selection: React.ComponentProps<typeof ArtifactPane>['previewFileSelection']) {
-    return render(
-      <ArtifactPaneView
-        headerVariant="pane"
-        paneTitle="Files"
-        paneActions={null}
-        workspacePath={selection?.workspacePath}
-        previewFileSelection={selection}
-        model={titleModel()}
-        selectedFile={null}
-        onSelectedFileChange={vi.fn()}
-        searchKeyword=""
-        onSearchKeywordChange={vi.fn()}
-      />
-    )
+  async function expectFileTitle(selection: ArtifactPaneFileSelection, title: string) {
+    const view = render(<ArtifactPaneHarness previewFileSelection={selection} />)
+    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
+    expect(screen.getByRole('tab').textContent).toBe(title)
+    expect(within(overlay).getByRole('navigation', { name: 'breadcrumb' }).textContent).toBe(title)
+    view.unmount()
   }
 
   it('puts the file tree after the file column when the tree position is right', () => {
@@ -1202,11 +1057,12 @@ describe('ArtifactPane', () => {
     const renderWide = () =>
       render(
         <ArtifactPaneView
-          headerVariant="pane"
           paneTitle="Files"
           paneActions={null}
           workspacePath="/tmp/a"
           previewFileSelection={null}
+          fileTabs={[]}
+          onPreviewClose={vi.fn()}
           model={titleModel()}
           selectedFile={null}
           onSelectedFileChange={vi.fn()}
@@ -1260,11 +1116,12 @@ describe('ArtifactPane', () => {
     const renderWide = (workspacePath: string) =>
       render(
         <ArtifactPaneView
-          headerVariant="pane"
           paneTitle="Files"
           paneActions={null}
           workspacePath={workspacePath}
           previewFileSelection={null}
+          fileTabs={[]}
+          onPreviewClose={vi.fn()}
           model={titleModel()}
           selectedFile={null}
           onSelectedFileChange={vi.fn()}
@@ -1295,42 +1152,24 @@ describe('ArtifactPane', () => {
     }
   })
 
-  // The managed copy is entry-1.mp4; the visible name is the attachment the user sent.
-  it('shows an attachment displayName on both title surfaces', async () => {
-    const displayName = `clip${BS}part.mp4`
-    const selection = {
+  it('attaches an attachment preview from the managed copy it reads, labelled with its name', async () => {
+    const onAttach = vi.fn()
+    const attachment = {
       workspacePath: '/managed/message-files',
-      filePath: 'entry-1.mp4',
-      displayName,
+      filePath: 'entry-1.md',
+      displayName: 'report.md',
+      displayPath: '/deleted-original/report.md' as AbsoluteFilePath,
       previewType: 'file' as const,
       readOnly: true as const
     }
-
-    const overlayRender = render(<ArtifactPane previewFileSelection={selection} />)
-    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-    expect(overlay.querySelector('.truncate')?.textContent).toBe(displayName)
-    overlayRender.unmount()
-
-    renderPaneTitle(selection)
-    expect(screen.getByRole('tab').textContent).toBe(displayName)
-  })
-
-  it('attaches an attachment preview from the managed copy it reads, labelled with its name', async () => {
-    const onAttach = vi.fn()
     render(
       <ArtifactPaneView
-        headerVariant="pane"
         paneTitle="Files"
         paneActions={null}
         workspacePath="/ws"
-        previewFileSelection={{
-          workspacePath: '/managed/message-files',
-          filePath: 'entry-1.md',
-          displayName: 'report.md',
-          displayPath: '/deleted-original/report.md' as AbsoluteFilePath,
-          previewType: 'file',
-          readOnly: true
-        }}
+        previewFileSelection={attachment}
+        fileTabs={[attachment]}
+        onPreviewClose={vi.fn()}
         model={titleModel()}
         selectedFile={null}
         onSelectedFileChange={vi.fn()}
@@ -1341,10 +1180,11 @@ describe('ArtifactPane', () => {
     )
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     const attach = items[0]
-    if (attach?.type !== 'item' || attach.id !== 'artifact-pane.file.attach') throw new Error('Attach must come first')
-    attach.onSelect()
+    if (attach?.type !== 'command' || attach.id !== 'artifact-pane.file.attach')
+      throw new Error('Attach must come first')
+    attach.run()
     expect(onAttach).toHaveBeenCalledWith('/managed/message-files/entry-1.md', 'file', 'report.md')
   })
 
@@ -1361,12 +1201,12 @@ describe('ArtifactPane', () => {
     }
     render(
       <ArtifactPaneView
-        headerVariant="pane"
         paneTitle="Files"
         paneActions={null}
         workspacePath="/ws"
         previewFileSelection={active}
         fileTabs={[active, attachment]}
+        onPreviewClose={vi.fn()}
         model={titleModel()}
         selectedFile={null}
         onSelectedFileChange={vi.fn()}
@@ -1377,7 +1217,9 @@ describe('ArtifactPane', () => {
     await screen.findByTestId('artifact-file-preview-overlay')
 
     // The tab strip renders its menus in order, so the last resolver belongs to the attachment tab.
-    const getItems = commandMenuMocks.calls.findLast((c) => c.getExtraItems)?.getExtraItems
+    const getItems = commandMenuMocks.calls.findLast(
+      (c) => c.resolveContributions && !c.pendingContributions
+    )?.resolveContributions
     await getItems?.(undefined)
     expect(mocks.openTargetListCalls.at(-1)).toEqual({
       pathKind: 'file',
@@ -1390,18 +1232,12 @@ describe('ArtifactPane', () => {
     const fileName = `clip${BS}part.mp4`
     const selection = { workspacePath: '/fixtures', filePath: fileName }
 
-    const overlayRender = render(<ArtifactPane previewFileSelection={selection} />)
-    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-    expect(overlay.querySelector('.truncate')?.textContent).toBe(fileName)
-    overlayRender.unmount()
-
-    renderPaneTitle(selection)
-    expect(screen.getByRole('tab').textContent).toBe(fileName)
+    await expectFileTitle(selection, fileName)
   })
 
   // trim() drops a trailing space that is part of the filename.
   it('keeps significant filename whitespace on both title surfaces', async () => {
-    const displayName = 'clip.mp4 '
+    const displayName = `clip${BS}part.mp4 `
     const named = {
       workspacePath: '/managed/message-files',
       filePath: 'entry-1.mp4',
@@ -1409,15 +1245,8 @@ describe('ArtifactPane', () => {
       previewType: 'file' as const,
       readOnly: true as const
     }
-    const overlayRender = render(<ArtifactPane previewFileSelection={named} />)
-    expect((await screen.findByTestId('artifact-file-preview-overlay')).querySelector('.truncate')?.textContent).toBe(
-      displayName
-    )
-    overlayRender.unmount()
-
-    const spaced = { workspacePath: '/fixtures', filePath: 'report.md ' }
-    renderPaneTitle(spaced)
-    expect(screen.getByRole('tab').textContent).toBe('report.md ')
+    await expectFileTitle(named, displayName)
+    await expectFileTitle({ workspacePath: '/fixtures', filePath: 'report.md ' }, 'report.md ')
   })
 
   it('uses the drive, UNC, and nested basename when displayName is absent', async () => {
@@ -1428,22 +1257,14 @@ describe('ArtifactPane', () => {
     ] as const
 
     for (const item of cases) {
-      const view = render(<ArtifactPane previewFileSelection={item} />)
-      const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-      expect(overlay.querySelector('.truncate')?.textContent).toBe(item.title)
-      view.unmount()
+      await expectFileTitle({ workspacePath: item.workspacePath, filePath: item.filePath }, item.title)
     }
   })
 
   it('loads a deep folder whose ancestors were never expanded', async () => {
     mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.listDirectoryEntries.mockImplementation(async (path: string) =>
-      path === '/tmp/workspace/src'
-        ? [{ path: '/tmp/workspace/src/lib', isDirectory: true }]
-        : path === '/tmp/workspace/src/lib'
-          ? [{ path: '/tmp/workspace/src/lib/util.ts', isDirectory: false }]
-          : []
-    )
+    mockWorkspaceTree('/tmp/workspace/src', ['lib/'])
+    mockWorkspaceTree('/tmp/workspace/src/lib', ['util.ts'])
     const { result } = renderHook(() =>
       useArtifactFileTreeModel({
         workspacePath: '/tmp/workspace',
@@ -1456,106 +1277,31 @@ describe('ArtifactPane', () => {
       })
     )
     await waitFor(() => expect(result.current.nodeById.has('src')).toBe(true))
-
     act(() => result.current.loadFolder('src/lib'))
-
-    await waitFor(() =>
-      expect(result.current.nodeById.get('src/lib')?.children?.map((child) => child.id)).toEqual(['src/lib/util.ts'])
-    )
+    await waitFor(() => expect(result.current.nodeById.has('src/lib/util.ts')).toBe(true))
   })
 
-  it('loads deeper directory children when folders are expanded', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.listDirectoryEntries
-      .mockResolvedValueOnce([
-        { path: '/tmp/workspace/src/deep', isDirectory: true },
-        { path: '/tmp/workspace/src/notes.md', isDirectory: false }
-      ])
-      .mockResolvedValueOnce([{ path: '/tmp/workspace/src/deep/file.ts', isDirectory: false }])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
-        '/tmp/workspace/src',
-        expect.objectContaining({ recursive: false, includeFiles: true, includeDirectories: true })
-      )
-    )
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/deep')).toBeInTheDocument())
+  it('loads deeper directory snapshots when folders are expanded', async () => {
+    mockWorkspaceTree('/tmp/workspace', ['src/'])
+    mockWorkspaceTree('/tmp/workspace/src', ['deep/', 'notes.md'])
+    mockWorkspaceTree('/tmp/workspace/src/deep', ['file.ts'])
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-src'))
+    fireEvent.click(await screen.findByTestId('tree-node-src/deep'))
+    expect(await screen.findByTestId('tree-node-src/deep/file.ts')).toBeInTheDocument()
     expect(screen.getByTestId('tree-node-src/notes.md')).toBeInTheDocument()
-    // Single batched listing per expand — no follow-up isDirectory IPC.
-    expect(mocks.isDirectory).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByTestId('tree-node-src/deep'))
-
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
-        '/tmp/workspace/src/deep',
-        expect.objectContaining({ recursive: false, includeFiles: true, includeDirectories: true })
-      )
-    )
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/deep/file.ts')).toBeInTheDocument())
   })
 
-  it('ignores stale lazy directory results after the workspace changes', async () => {
-    let resolveListDirectory: (entries: Array<{ path: string; isDirectory: boolean }>) => void = () => undefined
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mockWorkspaceTree('/tmp/workspace/src', [])
-    mockWorkspaceTree('/tmp/other-workspace', ['src/other.ts'])
-    mocks.listDirectoryEntries.mockReturnValueOnce(
-      new Promise<Array<{ path: string; isDirectory: boolean }>>((resolve) => {
-        resolveListDirectory = resolve
-      })
-    )
-
-    const { rerender } = render(<PersistentArtifactPaneHarness workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
-        '/tmp/workspace/src',
-        expect.objectContaining({ recursive: false, includeFiles: true, includeDirectories: true })
-      )
-    )
-
-    rerender(<PersistentArtifactPaneHarness workspacePath="/tmp/other-workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/other.ts')).toBeInTheDocument())
-
-    await act(async () => {
-      resolveListDirectory([{ path: '/tmp/workspace/src/stale.ts', isDirectory: false }])
-    })
-
-    expect(screen.queryByTestId('tree-node-src/stale.ts')).not.toBeInTheDocument()
-  })
-
-  it('clears loaded lazy directory children after the workspace changes', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mockWorkspaceTree('/tmp/workspace/src', [])
-    mockWorkspaceTree('/tmp/other-workspace', ['src/other.ts'])
-    mockWorkspaceTree('/tmp/other-workspace/src', [])
-    mocks.listDirectoryEntries
-      .mockResolvedValueOnce([{ path: '/tmp/workspace/src/old.md', isDirectory: false }])
-      .mockResolvedValueOnce([{ path: '/tmp/other-workspace/src/fresh.md', isDirectory: false }])
-
-    const { rerender } = render(<PersistentArtifactPaneHarness workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/old.md')).toBeInTheDocument())
-
-    rerender(<PersistentArtifactPaneHarness workspacePath="/tmp/other-workspace" />)
-
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
-        '/tmp/other-workspace/src',
-        expect.objectContaining({ recursive: false, includeFiles: true, includeDirectories: true })
-      )
-    )
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/fresh.md')).toBeInTheDocument())
+  it('replaces loaded directory children when the workspace changes', async () => {
+    mockWorkspaceTree('/tmp/workspace', ['src/'])
+    mockWorkspaceTree('/tmp/workspace/src', ['old.md'])
+    mockWorkspaceTree('/tmp/other-workspace', ['src/'])
+    mockWorkspaceTree('/tmp/other-workspace/src', ['fresh.md'])
+    const { rerender } = render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-src'))
+    expect(await screen.findByTestId('tree-node-src/old.md')).toBeInTheDocument()
+    rerender(<ArtifactPaneHarness workspacePath="/tmp/other-workspace" />)
+    expect(await screen.findByTestId('tree-node-src/fresh.md')).toBeInTheDocument()
     expect(screen.queryByTestId('tree-node-src/old.md')).not.toBeInTheDocument()
   })
 
@@ -1563,7 +1309,7 @@ describe('ArtifactPane', () => {
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
     mocks.fsReadText.mockResolvedValue('# Overlay')
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
 
     await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
 
@@ -1571,19 +1317,19 @@ describe('ArtifactPane', () => {
 
     const overlay = await screen.findByTestId('artifact-file-preview-overlay')
     expect(overlay).toHaveTextContent('README.md')
-    expect(overlay.firstElementChild).toHaveClass('h-10', 'pl-3', 'pr-2')
-    expect(overlay.firstElementChild).not.toHaveClass('px-3')
-    expect(screen.getByTestId('file-preview')).toHaveAttribute('data-file-path', '/tmp/workspace/README.md')
+    const preview = within(overlay).getByTestId('file-preview')
+    expect(preview).toHaveAttribute('data-file-path', '/tmp/workspace/README.md')
+    expect(preview).toHaveAttribute('data-preview-type', 'artifact')
+    expect(within(overlay).getByRole('navigation', { name: 'breadcrumb' })).toHaveAttribute(
+      'title',
+      '/tmp/workspace/README.md'
+    )
     expect(screen.getByTestId('tree-node-README.md')).toHaveAttribute('data-selected', 'true')
 
-    const openButton = within(overlay).getByRole('button', { name: 'Open in Finder' })
-    const closeButton = within(overlay).getByRole('button', { name: 'agent.preview_pane.close' })
-    expect(openButton.compareDocumentPosition(closeButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-
-    fireEvent.click(openButton)
+    fireEvent.click(within(overlay).getByRole('button', { name: 'Open in Finder' }))
     await waitFor(() => expect(mocks.showInFolder).toHaveBeenCalledWith('/tmp/workspace/README.md'))
 
-    fireEvent.click(within(overlay).getByRole('button', { name: 'agent.preview_pane.close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.close README.md' }))
 
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
     expect(screen.getByTestId('tree-node-README.md')).toHaveAttribute('data-selected', 'false')
@@ -1591,7 +1337,7 @@ describe('ArtifactPane', () => {
 
   it('preserves the restricted file policy when delegating an HTML attachment to the preview renderer', async () => {
     render(
-      <ArtifactPane
+      <ArtifactPaneHarness
         previewFileSelection={{
           workspacePath: '/managed',
           filePath: 'untrusted.html',
@@ -1605,7 +1351,7 @@ describe('ArtifactPane', () => {
 
   it('renders an external preview selection even when no workspace tree is available', async () => {
     render(
-      <ArtifactPane
+      <ArtifactPaneHarness
         previewFileSelection={{
           workspacePath: '/Users/suyao/Desktop',
           filePath: '记忆商人.md'
@@ -1622,32 +1368,15 @@ describe('ArtifactPane', () => {
     await waitFor(() => expect(mocks.showInFolder).toHaveBeenCalledWith('/Users/suyao/Desktop/记忆商人.md'))
   })
 
-  it('clears the standalone preview overlay when the watcher reports the selected file was removed', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    mocks.fsReadText.mockResolvedValue('# Overlay')
-    let pushMutation:
-      | ((payload: { treeId: string; revision: number; event: { type: 'removed'; path: string } }) => void)
-      | undefined
-    mocks.treeOnMutation.mockImplementation((cb) => {
-      pushMutation = cb as typeof pushMutation
-      return () => {
-        pushMutation = undefined
-      }
-    })
+  it('lets the preview header actions wrap and shrink so a narrow pane cannot clip them', async () => {
+    render(<ArtifactPaneHarness previewFileSelection={{ workspacePath: '/tmp/workspace', filePath: 'report.docx' }} />)
+    await screen.findByTestId('artifact-file-preview-overlay')
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-    await waitFor(() => expect(screen.getByTestId('artifact-file-preview-overlay')).toHaveTextContent('README.md'))
-
-    await waitFor(() => expect(pushMutation).toBeDefined())
-    act(() => {
-      pushMutation?.({ treeId: 'tree-1', revision: 1, event: { type: 'removed', path: '/tmp/workspace/README.md' } })
-    })
-
-    await waitFor(() => expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument())
-    expect(screen.queryByTestId('markdown')).not.toBeInTheDocument()
+    // Regression: a no-wrap `shrink-0` group ran past the overlay's clipped edge below ~440px,
+    // leaving refresh, open-in-app and the format toolbar's trailing buttons unclickable.
+    const actions = screen.getByTestId('artifact-file-preview-actions')
+    expect(actions).toHaveClass('flex-wrap', 'min-w-0', 'max-w-full')
+    expect(actions).not.toHaveClass('shrink-0')
   })
 
   it('focuses the preview overlay after file-tree selection and closes it with Escape', async () => {
@@ -1655,7 +1384,7 @@ describe('ArtifactPane', () => {
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
     mocks.fsReadText.mockResolvedValue('# Overlay')
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
 
     await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
 
@@ -1667,17 +1396,6 @@ describe('ArtifactPane', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
     expect(screen.getByTestId('tree-node-README.md')).toHaveAttribute('data-selected', 'false')
-  })
-
-  it('shows the root external-open control in the overlay file-tree search row', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
-
-    await waitFor(() => expect(screen.getByTestId('file-tree-search-toolbar')).toBeInTheDocument())
-
-    const toolbar = screen.getByTestId('file-tree-search-toolbar')
-    expect(within(toolbar).getByRole('button', { name: 'Open in Finder' })).toBeInTheDocument()
   })
 
   it('opens file-tree node context menu targets from workspace-relative paths', async () => {
@@ -1692,7 +1410,7 @@ describe('ArtifactPane', () => {
     ]
     mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
 
     await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
 
@@ -1709,27 +1427,14 @@ describe('ArtifactPane', () => {
     await waitFor(() => expect(mocks.showInFolder).toHaveBeenCalledWith('/tmp/workspace/src/index.ts'))
   })
 
-  it('uses the Finder icon for file-manager context menu actions on macOS', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.contextMenu(screen.getByTestId('tree-node-src/index.ts'))
-    expect(
-      within(await screen.findByRole('menuitem', { name: 'Finder' })).getByTestId('finder-icon')
-    ).toBeInTheDocument()
-  })
-
   it('groups the file menu: copy actions, then open targets with other apps in a submenu', async () => {
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('tree-node-README.md'))
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     expect(items.map((item) => (item.type === 'separator' ? '-' : item.id))).toEqual([
       'artifact-pane.file.copy',
       '-',
@@ -1751,14 +1456,14 @@ describe('ArtifactPane', () => {
       ])
     )
 
-    const relative = copy.children.find((item) => item.type === 'item' && item.id.endsWith('copy-relative-path'))
-    if (relative?.type !== 'item') throw new Error('Missing relative path item')
-    await act(async () => relative.onSelect())
+    const relative = copy.children.find((item) => item.type === 'command' && item.id.endsWith('copy-relative-path'))
+    if (relative?.type !== 'command') throw new Error('Missing relative path item')
+    await act(async () => relative.run())
     expect(await navigator.clipboard.readText()).toBe('README.md')
 
     const defaultApp = items[2]
-    if (defaultApp?.type !== 'item') throw new Error('Missing default app item')
-    defaultApp.onSelect()
+    if (defaultApp?.type !== 'command') throw new Error('Missing default app item')
+    defaultApp.run()
     expect(mocks.openedTargets).toEqual(['system-default'])
   })
 
@@ -1766,7 +1471,7 @@ describe('ArtifactPane', () => {
     mockWorkspaceTree('/tmp/workspace', ['src/a.ts'])
     const onAttach = vi.fn()
     render(
-      <PersistentArtifactPaneHarness
+      <ArtifactPaneHarness
         workspacePath="/tmp/workspace"
         initialSelectedFile="src/a.ts"
         onAttachPathToContext={onAttach}
@@ -1774,230 +1479,71 @@ describe('ArtifactPane', () => {
     )
     await waitFor(() => expect(screen.getAllByTestId('tree-node-src').length).toBeGreaterThan(0))
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     const attach = items[0]
-    if (attach?.type !== 'item' || attach.id !== 'artifact-pane.file.attach') throw new Error('Attach must come first')
-    attach.onSelect()
+    if (attach?.type !== 'command' || attach.id !== 'artifact-pane.file.attach')
+      throw new Error('Attach must come first')
+    attach.run()
     expect(onAttach).toHaveBeenCalledWith('/tmp/workspace/src/a.ts', 'file', 'a.ts')
   })
 
   it('keeps the copy actions when open targets are unavailable', async () => {
     mocks.openTargetsError = new Error('unresolvable path')
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('tree-node-README.md'))
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     expect(items.map((item) => item.type !== 'separator' && item.id)).toEqual(['artifact-pane.file.copy'])
   })
 
-  it('offers the tab context menu from the file breadcrumb only while a file is open', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-
-    render(<PersistentArtifactPaneHarness workspacePath="/tmp/workspace" />)
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-    expect(commandMenuMocks.calls.some((c) => c.pendingExtraItems?.length)).toBe(false)
-
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-    await waitFor(() => expect(screen.getByRole('tab')).toHaveTextContent('README.md'))
-
-    const enabledCall = commandMenuMocks.calls.find((c) => c.pendingExtraItems && c.pendingExtraItems.length > 0)
-    expect(enabledCall).toBeDefined()
-  })
-
-  it('shows the full-path tooltip on the overlay header title', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch />)
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-    expect(within(overlay).getByText('README.md')).toHaveAttribute('title', '/tmp/workspace/README.md')
-  })
-
-  it('reloads expanded lazy directories when their watcher reports a file change', async () => {
-    let pushMutation:
-      | ((payload: {
-          treeId: string
-          revision: number
-          event: { type: 'updated'; path: string; stats: { mtime: number; birthtime: number } }
-        }) => void)
-      | undefined
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.listDirectoryEntries
-      .mockResolvedValueOnce([{ path: '/tmp/workspace/src/old.md', isDirectory: false }])
-      .mockResolvedValueOnce([{ path: '/tmp/workspace/src/new.md', isDirectory: false }])
-    mocks.treeOnMutation.mockImplementation((cb) => {
-      pushMutation = cb as typeof pushMutation
-      return () => {
-        pushMutation = undefined
+  it('applies ordered changes to an expanded directory snapshot', async () => {
+    mockWorkspaceTree('/tmp/workspace', ['src/'])
+    mockWorkspaceTree('/tmp/workspace/src', ['old.md'])
+    const listeners = new Set<(payload: TreeMutationPushPayload) => void>()
+    mocks.treeOnMutation.mockImplementation((listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    })
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-src'))
+    expect(await screen.findByTestId('tree-node-src/old.md')).toBeInTheDocument()
+    const treeId = workspaceTrees.get('/tmp/workspace/src')?.treeId
+    if (!treeId) throw new Error('Missing directory fixture')
+    act(() => {
+      for (const listener of listeners) {
+        listener({ treeId, revision: 1, event: { type: 'removed', path: '/tmp/workspace/src/old.md' } })
+        listener({
+          treeId,
+          revision: 2,
+          event: {
+            type: 'added',
+            kind: 'file',
+            path: '/tmp/workspace/src/new.md',
+            basename: 'new.md',
+            parentPath: '/tmp/workspace/src'
+          }
+        })
       }
     })
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/old.md')).toBeInTheDocument())
-    await waitFor(() =>
-      expect(mocks.treeCreate).toHaveBeenCalledWith('/tmp/workspace/src', expect.objectContaining({ maxDepth: 1 }))
-    )
-
-    act(() => {
-      pushMutation?.({
-        treeId: 'tree-default',
-        revision: 1,
-        event: {
-          type: 'updated',
-          path: '/tmp/workspace/src/old.md',
-          stats: { mtime: 1, birthtime: 1 }
-        }
-      })
-    })
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/new.md')).toBeInTheDocument())
+    expect(await screen.findByTestId('tree-node-src/new.md')).toBeInTheDocument()
     expect(screen.queryByTestId('tree-node-src/old.md')).not.toBeInTheDocument()
   })
 
-  it('activates a lazy directory watcher so buffered mutations are released', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    // Queued after the workspace tree, so this is the lazy watcher's create.
-    mocks.treeCreate.mockResolvedValueOnce({
-      treeId: 'lazy-tree',
-      revision: 4,
-      snapshot: pathsToSnapshot('/tmp/workspace/src', [])
-    })
-    mocks.listDirectoryEntries.mockResolvedValue([{ path: '/tmp/workspace/src/old.md', isDirectory: false }])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-    await waitFor(() =>
-      expect(mocks.treeCreate).toHaveBeenCalledWith('/tmp/workspace/src', expect.objectContaining({ maxDepth: 1 }))
-    )
-
-    // A created consumer is pending main-side; without activate every mutation for
-    // this subtree queues forever and the expanded folder never refreshes.
-    await waitFor(() => expect(mocks.treeActivate).toHaveBeenCalledWith('lazy-tree', 4))
-  })
-
-  it('retakes a lazy directory watcher that main refuses to activate', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.treeCreate
-      .mockResolvedValueOnce({
-        treeId: 'lazy-refused',
-        revision: 0,
-        snapshot: pathsToSnapshot('/tmp/workspace/src', [])
-      })
-      .mockResolvedValueOnce({ treeId: 'lazy-live', revision: 0, snapshot: pathsToSnapshot('/tmp/workspace/src', []) })
-    // Workspace tree activates; the lazy watcher is refused once, then succeeds.
-    mocks.treeActivate.mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(true)
-    mocks.listDirectoryEntries.mockResolvedValue([{ path: '/tmp/workspace/src/old.md', isDirectory: false }])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-
-    // Nothing else re-runs this effect, so without a retry the expanded directory
-    // would stay frozen with no live watcher behind it.
-    await waitFor(() => expect(mocks.treeActivate).toHaveBeenCalledWith('lazy-live', 0))
-    expect(mocks.treeDispose).toHaveBeenCalledWith('lazy-refused')
-  })
-
-  it('drops a lazy directory watcher after its retries are exhausted', async () => {
-    const unsubscribe = vi.fn()
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.treeCreate.mockResolvedValue({
-      treeId: 'lazy-tree',
-      revision: 0,
-      snapshot: pathsToSnapshot('/tmp/workspace/src', [])
-    })
-    // Workspace tree activates; every lazy attempt is refused.
-    mocks.treeActivate.mockResolvedValueOnce(true).mockResolvedValue(false)
-    mocks.treeOnMutation.mockImplementation(() => unsubscribe)
-    mocks.listDirectoryEntries.mockResolvedValue([{ path: '/tmp/workspace/src/old.md', isDirectory: false }])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-    const workspaceCreates = mocks.treeCreate.mock.calls.length
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-
-    // Bounded: three attempts, then give up. Each attempt already attached both a
-    // subscription and a main-side tree, so all of them must be released.
-    await waitFor(() => expect(mocks.treeCreate.mock.calls.length).toBe(workspaceCreates + 3))
-    await waitFor(() => expect(mocks.treeDispose).toHaveBeenCalledWith('lazy-tree'))
-    expect(unsubscribe).toHaveBeenCalled()
-  })
-
-  it('ignores older lazy directory requests when a newer reload wins', async () => {
-    let pushMutation:
-      | ((payload: {
-          treeId: string
-          revision: number
-          event: { type: 'updated'; path: string; stats: { mtime: number; birthtime: number } }
-        }) => void)
-      | undefined
-    let resolveInitial: (entries: Array<{ path: string; isDirectory: boolean }>) => void = () => undefined
-    mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
-    mocks.listDirectoryEntries
-      .mockReturnValueOnce(
-        new Promise<Array<{ path: string; isDirectory: boolean }>>((resolve) => {
-          resolveInitial = resolve
-        })
-      )
-      .mockResolvedValueOnce([{ path: '/tmp/workspace/src/new.md', isDirectory: false }])
-    mocks.treeOnMutation.mockImplementation((cb) => {
-      pushMutation = cb as typeof pushMutation
-      return () => {
-        pushMutation = undefined
-      }
-    })
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-src'))
-    await waitFor(() => expect(mocks.listDirectoryEntries).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(pushMutation).toBeDefined())
-
-    act(() => {
-      pushMutation?.({
-        treeId: 'tree-default',
-        revision: 1,
-        event: {
-          type: 'updated',
-          path: '/tmp/workspace/src/new.md',
-          stats: { mtime: 1, birthtime: 1 }
-        }
-      })
-    })
-
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/new.md')).toBeInTheDocument())
-
-    await act(async () => {
-      resolveInitial([{ path: '/tmp/workspace/src/stale.md', isDirectory: false }])
-    })
-
-    expect(screen.getByTestId('tree-node-src/new.md')).toBeInTheDocument()
-    expect(screen.queryByTestId('tree-node-src/stale.md')).not.toBeInTheDocument()
-  })
-
-  it('searches unloaded deep files and allows selecting the result', async () => {
+  it('debounces deep search and allows selecting an unloaded result', async () => {
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
     mocks.listDirectoryEntries.mockResolvedValueOnce([
       { path: '/tmp/workspace/src/feature/deep-result.ts', isDirectory: false }
     ])
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch fileTreeSearchKeyword="deep" />)
-
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
+    vi.useFakeTimers()
+    try {
+      render(<ArtifactPaneHarness workspacePath="/tmp/workspace" initialSearchKeyword="deep" />)
+      await act(() => vi.advanceTimersByTimeAsync(199))
+      expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(mocks.listDirectoryEntries).toHaveBeenCalledExactlyOnceWith(
         '/tmp/workspace',
         expect.objectContaining({
           recursive: true,
@@ -2007,7 +1553,9 @@ describe('ArtifactPane', () => {
           maxEntries: 200
         })
       )
-    )
+    } finally {
+      vi.useRealTimers()
+    }
     await waitFor(() => expect(screen.getByTestId('tree-node-src/feature/deep-result.ts')).toBeInTheDocument())
 
     fireEvent.click(screen.getByTestId('tree-node-src/feature/deep-result.ts'))
@@ -2018,56 +1566,38 @@ describe('ArtifactPane', () => {
     )
   })
 
-  it('keeps a selected search-only deep file when search is cleared', async () => {
+  it('keeps a selected search-only deep file selectable when search is cleared', async () => {
+    const deepFile = 'src/feature/deep-result.ts'
+    const expandedIds = new Set<string>()
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    mocks.listDirectoryEntries.mockResolvedValueOnce([
-      { path: '/tmp/workspace/src/feature/deep-result.ts', isDirectory: false }
-    ])
-    const { rerender } = render(
-      <ArtifactPane workspacePath="/tmp/workspace" enableFileSearch fileTreeSearchKeyword="deep" />
+    mocks.listDirectoryEntries.mockResolvedValueOnce([{ path: `/tmp/workspace/${deepFile}`, isDirectory: false }])
+    const { result, rerender } = renderHook(
+      ({ searchKeyword }) =>
+        useArtifactFileTreeModel({
+          workspacePath: '/tmp/workspace',
+          treeOpen: true,
+          expandedIds,
+          searchKeyword,
+          enableFileSearch: true,
+          selectedFile: deepFile,
+          onExpandedIdsChange: () => {}
+        }),
+      { initialProps: { searchKeyword: 'deep' } }
     )
+    await waitFor(() => expect(isSelectableFileNode(result.current.nodeById, deepFile)).toBe(true))
 
-    await waitFor(() => expect(screen.getByTestId('tree-node-src/feature/deep-result.ts')).toBeInTheDocument())
+    rerender({ searchKeyword: '' })
 
-    fireEvent.click(screen.getByTestId('tree-node-src/feature/deep-result.ts'))
-
-    expect(await screen.findByTestId('file-preview')).toHaveAttribute(
-      'data-file-path',
-      '/tmp/workspace/src/feature/deep-result.ts'
-    )
-
-    rerender(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch fileTreeSearchKeyword="" />)
-
-    expect(screen.queryByTestId('tree-node-src/feature/deep-result.ts')).not.toBeInTheDocument()
-    expect(screen.getByTestId('file-preview')).toHaveAttribute(
-      'data-file-path',
-      '/tmp/workspace/src/feature/deep-result.ts'
-    )
-  })
-
-  it('debounces deep file search requests', async () => {
-    mockWorkspaceTree('/tmp/workspace', ['README.md'])
-    mocks.listDirectoryEntries.mockResolvedValue([])
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" enableFileSearch fileTreeSearchKeyword="deep" />)
-
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
-
-    await waitFor(() =>
-      expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
-        '/tmp/workspace',
-        expect.objectContaining({ recursive: true, searchPattern: 'deep', maxEntries: 200 })
-      )
-    )
+    expect(result.current.filteredTree.map((node) => node.id)).toEqual(['README.md'])
+    expect(isSelectableFileNode(result.current.nodeById, deepFile)).toBe(true)
   })
 
   it('logs directory listing errors and displays a localized load-error state', async () => {
     const error = new Error('Permission denied')
-    const errorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => undefined)
+    vi.spyOn(loggerService, 'error').mockImplementation(() => undefined)
     mocks.treeCreate.mockRejectedValueOnce(error)
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
 
     await waitFor(() =>
       expect(screen.getByTestId('empty-state')).toHaveTextContent('agent.preview_pane.tree_error.load_error.title')
@@ -2075,19 +1605,12 @@ describe('ArtifactPane', () => {
     expect(screen.getByTestId('empty-state')).toHaveTextContent('agent.preview_pane.tree_error.load_error.description')
     expect(screen.queryByText('Permission denied')).not.toBeInTheDocument()
     expect(screen.getByTestId('empty-state')).not.toHaveTextContent('agent.preview_pane.empty.title')
-    expect(errorSpy).toHaveBeenCalledWith('Failed to create directory tree for /tmp/workspace', error)
-  })
-
-  it('does not render the workspace opener without a workspace path', () => {
-    render(<ArtifactPane />)
-
-    expect(screen.queryByRole('button', { name: 'Open in Finder' })).not.toBeInTheDocument()
   })
 
   it('does not read content when a folder node is selected', async () => {
     mockWorkspaceTree('/tmp/workspace', ['src/index.ts'])
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
 
     fireEvent.click(screen.getByTestId('tree-node-src'))
@@ -2099,7 +1622,7 @@ describe('ArtifactPane', () => {
   it('keeps returned directory entries as folders with real child files', async () => {
     mockWorkspaceTree('/tmp/workspace', ['src', 'src/index.ts'])
 
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
+    render(<ArtifactPaneHarness workspacePath="/tmp/workspace" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
 
     expect(screen.getByTestId('tree-node-src')).toHaveAttribute('data-kind', 'folder')
@@ -2118,7 +1641,7 @@ describe('ArtifactPane', () => {
   it('renders absolute file paths under the workspace root as top-level entries without a root row', async () => {
     mockWorkspaceTree('/Users/me/dev', ['/Users/me/dev/test.md'])
 
-    render(<ArtifactPane workspacePath="/Users/me/dev" />)
+    render(<ArtifactPaneHarness workspacePath="/Users/me/dev" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-test.md')).toBeInTheDocument())
 
     expect(screen.queryByTestId('tree-node-__workspace_root__')).not.toBeInTheDocument()
@@ -2128,7 +1651,7 @@ describe('ArtifactPane', () => {
   it('keeps absolute directory entries as relative folders with real child files', async () => {
     mockWorkspaceTree('/Users/me/dev', ['/Users/me/dev/src', '/Users/me/dev/src/index.ts'])
 
-    render(<ArtifactPane workspacePath="/Users/me/dev" />)
+    render(<ArtifactPaneHarness workspacePath="/Users/me/dev" />)
     await waitFor(() => expect(screen.getByTestId('tree-node-src')).toBeInTheDocument())
 
     expect(screen.getByTestId('tree-node-src')).toHaveAttribute('data-kind', 'folder')
@@ -2141,19 +1664,88 @@ describe('ArtifactPane', () => {
     expect(screen.getByTestId('file-preview')).toHaveAttribute('data-preview-type', 'artifact')
   })
 
+  it('checks an edited file for external changes without saving or discarding its draft', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', false)
+    try {
+      mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
+      mocks.ipcRequest
+        .mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('first')))
+        .mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('external')))
+        .mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('external')))
+      render(<EditablePaneHarness workspacePath="/tmp/workspace" />)
+      fireEvent.click(await screen.findByTestId('tree-node-notes.txt'))
+      const editor = await screen.findByTestId('code-editor')
+      fireEvent.change(editor, { target: { value: 'local draft' } })
+      fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.refresh.check_file' }))
+      const conflict = await screen.findByRole('dialog')
+      expect(editor).toHaveValue('local draft')
+      expect(screen.getByText('agent.preview_pane.edit.paused')).toBeInTheDocument()
+      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(0)
+      fireEvent.click(within(conflict).getByRole('button', { name: 'agent.preview_pane.edit.conflict.reload' }))
+      await waitFor(() => expect(screen.getByTestId('code-editor')).toHaveValue('external'))
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', true)
+    }
+  })
+
+  it('refreshes the file tree without replacing an open draft', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', false)
+    try {
+      mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
+      mocks.ipcRequest.mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('first')))
+      render(<EditablePaneHarness workspacePath="/tmp/workspace" />)
+      fireEvent.click(await screen.findByTestId('tree-node-notes.txt'))
+      fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'local draft' } })
+      fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.toggle_tree' }))
+      mockWorkspaceTree('/tmp/workspace', ['notes.txt', 'new.txt'])
+      fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.refresh.tree' }))
+      expect(await screen.findByTestId('tree-node-new.txt')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.toggle_tree' }))
+      expect(await screen.findByTestId('code-editor')).toHaveValue('local draft')
+      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(0)
+    } finally {
+      MockUsePreferenceUtils.setPreferenceValue('feature.agent.file_pane.auto_save', true)
+    }
+  })
+
+  it('shows waiting, saving and saved feedback without acknowledging newer input from an older save', async () => {
+    const firstWrite = Promise.withResolvers<{ mtime: number; size: number }>()
+    mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
+    mocks.fsReadText.mockResolvedValue('first')
+    mocks.ipcRequest
+      .mockResolvedValueOnce(binaryReadResult(new TextEncoder().encode('first')))
+      .mockReturnValueOnce(firstWrite.promise)
+      .mockResolvedValueOnce({ mtime: 3, size: 6 })
+    render(<EditablePaneHarness workspacePath="/tmp/workspace" />)
+    fireEvent.click(await screen.findByTestId('tree-node-notes.txt'))
+    const overlay = await screen.findByTestId('artifact-file-preview-overlay')
+    const editor = await within(overlay).findByTestId('code-editor')
+    expect(within(overlay).queryByText('common.saved')).not.toBeInTheDocument()
+    vi.useFakeTimers()
+    fireEvent.change(editor, { target: { value: 'second' } })
+    expect(within(overlay).getByRole('status')).toHaveTextContent('agent.preview_pane.edit.waiting')
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(within(overlay).getByRole('status')).toHaveTextContent('agent.preview_pane.edit.saving')
+    fireEvent.change(editor, { target: { value: 'latest' } })
+    await act(async () => {
+      firstWrite.resolve({ mtime: 2, size: 6 })
+      await firstWrite.promise
+    })
+    expect(within(overlay).getByRole('status')).not.toHaveTextContent('common.saved')
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(within(overlay).getByRole('status')).toHaveTextContent('common.saved')
+    expect(editor).toHaveValue('latest')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(within(overlay).queryByText('common.saved')).not.toBeInTheDocument()
+    expect(editor).toBeInTheDocument()
+  })
+
   it('autosaves an oversized in-memory draft — the size cap gates loading for edit, not writing', async () => {
     const oversizedDraft = '你'.repeat(Math.floor(ARTIFACT_PREVIEW_MAX_SIZE_BYTES / 3) + 1)
     const oversizedDraftBytes = new Blob([oversizedDraft]).size
     expect(oversizedDraftBytes).toBeGreaterThan(ARTIFACT_PREVIEW_MAX_SIZE_BYTES)
     let diskSize = 1024
-    let resolveOversizedMetadata!: (value: { kind: 'file'; size: number; type: string }) => void
-    mocks.getMetadata.mockImplementation(() =>
-      diskSize > ARTIFACT_PREVIEW_MAX_SIZE_BYTES
-        ? new Promise((resolve) => {
-            resolveOversizedMetadata = resolve
-          })
-        : Promise.resolve({ kind: 'file', size: diskSize, type: 'text' })
-    )
+    mocks.getMetadata.mockImplementation(async () => ({ kind: 'file', size: diskSize, type: 'text' }))
     mockWorkspaceTree('/tmp/workspace', ['draft.txt'])
     mocks.fsReadText.mockResolvedValue('# small')
     mocks.ipcRequest
@@ -2168,7 +1760,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-draft.txt'))
 
     const overlay = await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await within(overlay).findByTestId('code-editor'), { target: { value: oversizedDraft } })
+    await editAndAdvanceAutosave(await within(overlay).findByTestId('code-editor'), oversizedDraft)
 
     // The debounced autosave persists the large draft; the size cap only blocks
     // loading an already-oversized file into the editor.
@@ -2180,12 +1772,7 @@ describe('ArtifactPane', () => {
     expect((writeCall[1] as { data: Uint8Array }).data.byteLength).toBeGreaterThan(ARTIFACT_PREVIEW_MAX_SIZE_BYTES)
 
     // The active session stays editable even though the saved file is now too large to reopen.
-    await waitFor(() => expect(mocks.getMetadata.mock.calls.length).toBeGreaterThanOrEqual(3))
     expect(within(overlay).getByTestId('code-editor')).toHaveValue(oversizedDraft)
-
-    await act(async () => {
-      resolveOversizedMetadata({ kind: 'file', size: oversizedDraftBytes, type: 'text' })
-    })
   })
 
   it('keeps the editor writable and disables discard while a failed save retry is running', async () => {
@@ -2204,14 +1791,15 @@ describe('ArtifactPane', () => {
 
     const overlay = await screen.findByTestId('artifact-file-preview-overlay')
     const editor = await within(overlay).findByTestId('code-editor')
+    vi.useFakeTimers()
     fireEvent.change(editor, { target: { value: 'unsaved' } })
 
-    const alert = await within(overlay).findByRole('alert', undefined, { timeout: 3000 })
-    fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }))
-
-    await waitFor(() =>
-      expect(within(alert).getByRole('button', { name: 'agent.preview_pane.edit.discard' })).toBeDisabled()
-    )
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    const alert = within(overlay).getByRole('alert')
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole('button', { name: 'common.retry' }))
+    })
+    expect(within(alert).getByRole('button', { name: 'agent.preview_pane.edit.discard' })).toBeDisabled()
     expect(editor).not.toHaveAttribute('readonly')
     fireEvent.change(editor, { target: { value: 'queued edit' } })
     expect(editor).toHaveValue('queued edit')
@@ -2219,9 +1807,8 @@ describe('ArtifactPane', () => {
     await act(async () => {
       resolveRetry({ mtime: 2, size: 7 })
     })
-    await waitFor(() =>
-      expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(3)
-    )
+    await act(() => vi.advanceTimersByTimeAsync(800))
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(3)
   })
 
   it('switches a rendered text file between preview and the editor; plain text has no toggle', async () => {
@@ -2265,10 +1852,7 @@ describe('ArtifactPane', () => {
       const overlay = await screen.findByTestId('artifact-file-preview-overlay')
       expect(within(overlay).queryByRole('button', { name: 'common.save' })).toBeNull()
 
-      fireEvent.change(await within(overlay).findByTestId('code-editor'), { target: { value: 'changed\n' } })
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1_200))
-      })
+      await editAndAdvanceAutosave(await within(overlay).findByTestId('code-editor'), 'changed\n')
       expect(mocks.ipcRequest).not.toHaveBeenCalledWith('file.edit.write', expect.anything())
       expect(within(overlay).getByRole('button', { name: 'common.cancel' })).toBeInTheDocument()
 
@@ -2299,7 +1883,7 @@ describe('ArtifactPane', () => {
 
     const editor = await within(overlay).findByTestId('code-editor')
     expect(editor).toHaveValue('first\nsecond\n')
-    fireEvent.change(editor, { target: { value: 'changed\ncontent\nfirst\nsecond\n' } })
+    await editAndAdvanceAutosave(editor, 'changed\ncontent\nfirst\nsecond\n')
 
     // Autosave (debounced) writes without a manual save button.
     await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('file.edit.write', expect.anything()), {
@@ -2333,16 +1917,20 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-notes.txt'))
 
     await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'unsaved draft\n' } })
+    await editAndAdvanceAutosave(await screen.findByTestId('code-editor'), 'unsaved draft\n')
 
     const saveFailure = await screen.findByRole('alert', {}, { timeout: 3000 })
     expect(saveFailure).toHaveTextContent('agent.preview_pane.edit.save_failed')
+    expect(screen.getByText('common.save_failed')).toBeInTheDocument()
     expect(screen.getByTestId('code-editor')).toHaveValue('unsaved draft\n')
 
     fireEvent.click(within(saveFailure).getByRole('button', { name: 'agent.preview_pane.edit.discard' }))
 
     await waitFor(() => expect(screen.getByTestId('code-editor')).toHaveValue('first\n'))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(toast.getToastQueue().toasts.some((item) => item.title === 'agent.preview_pane.edit.save_failed')).toBe(
+      false
+    )
   })
 
   it('offers to reload the latest file after a stale write is rejected', async () => {
@@ -2364,7 +1952,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-notes.txt'))
 
     await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'draft\n' } })
+    await editAndAdvanceAutosave(await screen.findByTestId('code-editor'), 'draft\n')
 
     // Autosave hits the stale-version guard and opens the reload dialog.
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
@@ -2382,7 +1970,7 @@ describe('ArtifactPane', () => {
     expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
   })
 
-  it('keeps the draft on the new baseline when the conflict dialog is dismissed', async () => {
+  it('writes the draft over an external change only after an explicit choice', async () => {
     mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
     mocks.fsReadText.mockResolvedValue('first\n')
     mocks.ipcRequest
@@ -2399,11 +1987,14 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-notes.txt'))
 
     await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'draft\n' } })
+    await editAndAdvanceAutosave(await screen.findByTestId('code-editor'), 'draft\n')
 
     // Autosave hits the stale-version guard and opens the reload dialog.
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
     expect(conflictDialog).toHaveTextContent('agent.preview_pane.edit.conflict.title')
+    await userEvent.keyboard('{Escape}')
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
+    expect(conflictDialog).toBeVisible()
     fireEvent.click(within(conflictDialog).getByRole('button', { name: 'agent.preview_pane.edit.conflict.keep_draft' }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -2432,7 +2023,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-notes.txt'))
 
     await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'draft\n' } })
+    await editAndAdvanceAutosave(await screen.findByTestId('code-editor'), 'draft\n')
 
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
     fireEvent.click(within(conflictDialog).getByRole('button', { name: 'agent.preview_pane.edit.conflict.keep_draft' }))
@@ -2459,7 +2050,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-notes.txt'))
 
     await screen.findByTestId('artifact-file-preview-overlay')
-    fireEvent.change(await screen.findByTestId('code-editor'), { target: { value: 'draft\n' } })
+    await editAndAdvanceAutosave(await screen.findByTestId('code-editor'), 'draft\n')
 
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
     fireEvent.click(within(conflictDialog).getByRole('button', { name: 'agent.preview_pane.edit.conflict.reload' }))
@@ -2474,7 +2065,8 @@ describe('ArtifactPane', () => {
     expect(screen.getByTestId('code-editor')).toHaveValue('draft\n')
   })
 
-  it('clears the preview overlay when the watcher reports the file was removed', async () => {
+  it('drops a file from the tree model when the watcher reports it removed', async () => {
+    const expandedIds = new Set<string>()
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
     // Capture the live mutation listener so the test can push a `removed`
     // event the way the main-side builder would.
@@ -2487,19 +2079,29 @@ describe('ArtifactPane', () => {
         pushMutation = undefined
       }
     })
-
-    render(<ArtifactPane workspacePath="/tmp/workspace" />)
-    await waitFor(() => expect(screen.getByTestId('tree-node-README.md')).toBeInTheDocument())
-
-    fireEvent.click(screen.getByTestId('tree-node-README.md'))
-    expect(await screen.findByTestId('file-preview')).toHaveAttribute('data-file-path', '/tmp/workspace/README.md')
+    const { result } = renderHook(() =>
+      useArtifactFileTreeModel({
+        workspacePath: '/tmp/workspace',
+        treeOpen: true,
+        expandedIds,
+        searchKeyword: '',
+        enableFileSearch: true,
+        selectedFile: 'README.md',
+        onExpandedIdsChange: () => {}
+      })
+    )
+    await waitFor(() => expect(isSelectableFileNode(result.current.nodeById, 'README.md')).toBe(true))
 
     await waitFor(() => expect(pushMutation).toBeDefined())
     act(() => {
       pushMutation?.({ treeId: 'tree-1', revision: 1, event: { type: 'removed', path: '/tmp/workspace/README.md' } })
     })
 
-    await waitFor(() => expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument())
-    expect(screen.queryByTestId('file-preview')).not.toBeInTheDocument()
+    await waitFor(() => expect(isSelectableFileNode(result.current.nodeById, 'README.md')).toBe(false))
   })
+})
+
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
 })

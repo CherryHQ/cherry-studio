@@ -11,6 +11,8 @@ export const InstalledSkillSchema = z.strictObject({
   folderName: z.string(),
   source: z.string(),
   sourceUrl: z.string().nullable(),
+  sourcePluginId: z.string().nullable().optional(),
+  sourcePluginSkillPath: z.string().nullable().optional(),
   namespace: z.string().nullable(),
   author: z.string().nullable(),
   version: z.string().nullable(),
@@ -21,6 +23,8 @@ export const InstalledSkillSchema = z.strictObject({
   isGlobalEnabled: z.boolean(),
   /** Effective per-agent state. False when no agentId is requested. */
   isEnabled: z.boolean(),
+  /** Whether the skill is projected into ~/.agents/skills for external agents. */
+  mirrorEnabled: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string()
 })

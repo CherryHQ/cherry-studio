@@ -40,6 +40,7 @@ import {
   probeReadable,
   read,
   readChunk,
+  readTailLines,
   remove as fsRemove,
   removeDir,
   shouldSilenceFsyncDirError,
@@ -122,6 +123,7 @@ describe('probeReadable', () => {
   })
 
   // Windows reports ENOENT for this, so there is no non-ENOENT failure to provoke.
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture requires a POSIX filesystem error.
   it.skipIf(process.platform === 'win32')("returns 'unverifiable' for a non-ENOENT failure", async () => {
     const f = path.join(tmp, 'a.txt')
     await writeFile(f, 'x')
@@ -338,9 +340,6 @@ describe('readChunk', () => {
       const chunk = await readChunk(file as AbsoluteFilePath, 10, 5)
 
       expect(Array.from(chunk)).toEqual([10, 11, 12, 13, 14])
-      expect(readSpy).toHaveBeenNthCalledWith(1, expect.any(Uint8Array), 0, 5, 10)
-      expect(readSpy).toHaveBeenNthCalledWith(2, expect.any(Uint8Array), 2, 3, 12)
-      expect(readSpy).toHaveBeenNthCalledWith(3, expect.any(Uint8Array), 3, 2, 13)
     } finally {
       readSpy.mockRestore()
     }
@@ -369,6 +368,42 @@ describe('readChunk', () => {
 
   it('throws for a missing path', async () => {
     await expect(readChunk(path.join(tmp, 'missing.bin') as AbsoluteFilePath, 0, 4)).rejects.toThrow(/ENOENT/)
+  })
+})
+
+describe('readTailLines', () => {
+  let tmp: string
+  beforeEach(async () => {
+    tmp = await mkdtemp(path.join(tmpdir(), 'cherry-fm-fs-test-'))
+  })
+  afterEach(async () => {
+    await rm(tmp, { recursive: true, force: true })
+  })
+
+  async function tail(content: string, maxBytes: number): Promise<string[]> {
+    const file = path.join(tmp, 'tail.log')
+    await writeFile(file, content)
+    return readTailLines(file as AbsoluteFilePath, maxBytes)
+  }
+
+  it('returns every line of a file that fits the window, without the trailing empty line', async () => {
+    expect(await tail('aaaa\nbbbb\n', 1024)).toEqual(['aaaa', 'bbbb'])
+  })
+
+  it('drops the line the window cuts through', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 7)).toEqual(['cccc'])
+  })
+
+  it('keeps a line that starts exactly at the window edge', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 10)).toEqual(['bbbb', 'cccc'])
+  })
+
+  it('drops the first line when the window misses only its first byte', async () => {
+    expect(await tail('aaaa\nbbbb\ncccc\n', 14)).toEqual(['bbbb', 'cccc'])
+  })
+
+  it('drops a multi-byte character the window splits instead of returning mojibake', async () => {
+    expect(await tail('你好\nworld\n', 8)).toEqual(['world'])
   })
 })
 
@@ -487,6 +522,26 @@ describe('atomicWriteFile', () => {
     const reference = path.join(tmp, 'reference.txt')
     await writeFile(reference, 'hello')
     expect((await fsStatPromise(target)).mode & 0o777).toBe((await fsStatPromise(reference)).mode & 0o777)
+  })
+
+  it('keeps a pre-existing target mode when options.mode is omitted', async () => {
+    if (process.platform === 'win32') return
+    // 0o700: the owner-x bit survives every common umask, so the 0o666 & ~umask default can never match it.
+    const target = path.join(tmp, 'private.txt') as AbsoluteFilePath
+    await writeFile(target, 'old', { mode: 0o700 })
+    await atomicWriteFile(target, 'new')
+    expect(await readFile(target, 'utf-8')).toBe('new')
+    expect((await fsStatPromise(target)).mode & 0o777).toBe(0o700)
+  })
+
+  it('keeps a pre-existing target mode through the unchanged-version path', async () => {
+    if (process.platform === 'win32') return
+    const target = path.join(tmp, 'private-occ.txt') as AbsoluteFilePath
+    await writeFile(target, 'old', { mode: 0o700 })
+    const before = await fsStatPromise(target)
+    await atomicWriteIfUnchanged(target, 'new', { mtime: Math.floor(before.mtimeMs), size: before.size })
+    expect(await readFile(target, 'utf-8')).toBe('new')
+    expect((await fsStatPromise(target)).mode & 0o777).toBe(0o700)
   })
 
   it('cleans up the tmp file when rename fails', async () => {

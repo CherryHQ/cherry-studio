@@ -6,16 +6,18 @@ import {
   type CSSProperties,
   type JSX,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   useMemo,
   useState
 } from 'react'
-import type { Components, ExtraProps } from 'streamdown'
+import { useTranslation } from 'react-i18next'
 
+import type { Components, ExtraProps } from '@cherrystudio/ui'
 import { CodeBlockView } from '@renderer/components/CodeBlockView/CodeBlockView'
 import Favicon from '@renderer/components/icons/FallbackFavicon'
 import ImageViewer, { type ImageViewerProps } from '@renderer/components/ImageViewer'
 import MarkdownShadowDomRenderer from '@renderer/components/MarkdownShadowDomRenderer'
-import { parseFileLinkHref } from '@renderer/utils/filePath'
+import { parseFileLinkTarget } from '@renderer/utils/filePath'
 import { cn } from '@renderer/utils/style'
 import { isSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 
@@ -30,6 +32,60 @@ type MarkdownRendererProps<Tag extends keyof JSX.IntrinsicElements> = JSX.Intrin
 
 const IMAGE_STYLE: CSSProperties = { maxWidth: 500, maxHeight: 500 }
 const PRE_STYLE: CSSProperties = { overflow: 'visible' }
+
+const IMAGE_URL_PATTERN = /^https?:\/\/[^\s?#]+\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#]\S*)?$/i
+
+const URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i
+
+/**
+ * The pipeline rewrites a link's href but not its label: remark-rehype percent-encodes
+ * non-ASCII characters and rehypeNormalizeLinkScheme lowercases the scheme. A label is the
+ * same bare URL when the URL parser equates the two - parsing encodes raw non-ASCII
+ * (IDN hosts included), preserves valid percent-escapes, and lowercases the scheme and
+ * host - or when the label equals the href percent-decoded, which covers characters the
+ * URL parser preserves verbatim but normalize-uri encodes (a stray `%`). The label is
+ * never decoded: decoding it too would alias distinct spellings (a `%252F` label against
+ * a `%2F` destination) and blur the labelled-link boundary.
+ */
+function isSameBareUrl(label: string, href: string): boolean {
+  try {
+    if (new URL(label).href === new URL(href).href) return true
+  } catch {
+    // A label the URL parser rejects can still match the decoded href below.
+  }
+  try {
+    const lowerScheme = (value: string) => value.replace(URL_SCHEME_PATTERN, (scheme) => scheme.toLowerCase())
+    return lowerScheme(label) === decodeURI(lowerScheme(href))
+  } catch {
+    // Malformed percent-encoding in the href.
+    return false
+  }
+}
+
+/**
+ * Reads the text of a bare-URL link label. Any element keeps the labelled-link boundary
+ * by returning null.
+ */
+function extractBareUrlText(node: ReactNode): string | null {
+  if (typeof node === 'string') return node
+  if (typeof node === 'number') return String(node)
+  if (Array.isArray(node)) {
+    let text = ''
+    for (const child of node) {
+      const part = extractBareUrlText(child)
+      if (part === null) return null
+      text += part
+    }
+    return text
+  }
+  return null
+}
+
+function isBareImageUrlLink(href: string | undefined, children: ReactNode): href is string {
+  if (!href || !IMAGE_URL_PATTERN.test(href)) return false
+  const text = extractBareUrlText(children)
+  return text !== null && text !== '' && isSameBareUrl(text, href)
+}
 
 export function shouldShowMarkdownLinkFavicon(node: ExtraProps['node']): boolean {
   if (!node) return true
@@ -73,6 +129,7 @@ export function MarkdownLinkRenderer({
   openExternalUrl: urlOpener,
   ...props
 }: MarkdownRendererProps<'a'> & Pick<MarkdownHost, 'openFilePath' | 'openExternalUrl'>) {
+  const { t } = useTranslation()
   const host = useMarkdownHost()
   const openFilePath = fileOpener ?? host.openFilePath
   const openExternalUrl = urlOpener ?? host.openExternalUrl
@@ -104,7 +161,27 @@ export function MarkdownLinkRenderer({
     )
   }
 
-  const fileLinkPath = openFilePath ? parseFileLinkHref(props.href) : null
+  if (isBareImageUrlLink(props.href, props.children)) {
+    // The link this replaces was keyboard-focusable, so expose the preview with button
+    // semantics: focusable, named, and activated by Enter/Space (the img click action).
+    return (
+      <MarkdownImageRenderer
+        src={props.href}
+        alt={props.href}
+        role="button"
+        aria-label={t('preview.image', { url: props.href })}
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            event.currentTarget.click()
+          }
+        }}
+      />
+    )
+  }
+
+  const fileLinkPath = openFilePath ? parseFileLinkTarget(props.href) : null
   if (fileLinkPath && openFilePath) {
     return (
       <a
@@ -114,7 +191,11 @@ export function MarkdownLinkRenderer({
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          void Promise.resolve(openFilePath(fileLinkPath)).catch(() => {})
+          void Promise.resolve(
+            fileLinkPath.location
+              ? openFilePath(fileLinkPath.path, fileLinkPath.location)
+              : openFilePath(fileLinkPath.path)
+          ).catch(() => {})
         }}>
         {props.children}
       </a>
@@ -172,8 +253,7 @@ export function MarkdownLinkRenderer({
   )
 }
 
-function MarkdownCodeRenderer({ children: rawChildren, className, node: _node }: MarkdownRendererProps<'code'>) {
-  void _node
+function MarkdownCodeRenderer({ children: rawChildren, className }: MarkdownRendererProps<'code'>) {
   const { text, language, isIncomplete } = useMarkdownCode(rawChildren, className)
   const isStreaming = useMarkdownStreaming()
 
@@ -196,7 +276,6 @@ export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
   const { alt, node: _node, onError, src, style, ...imageProps } = props
   const { resolveImageSrc } = useMarkdownHost()
   const [failedSource, setFailedSource] = useState<string | null>(null)
-  void _node
 
   if (!src) return null
 
@@ -234,20 +313,24 @@ export function MarkdownImageRenderer(props: MarkdownRendererProps<'img'>) {
 }
 
 function MarkdownPreRenderer({ node: _node, ...props }: MarkdownRendererProps<'pre'>) {
-  void _node
   return <pre style={PRE_STYLE} {...props} />
 }
 
-function MarkdownParagraphRenderer({ node, ...props }: MarkdownRendererProps<'p'>) {
+function MarkdownParagraphRenderer({ node, children, ...props }: MarkdownRendererProps<'p'>) {
   const hasImage = node?.children.some((child) => child.type === 'element' && child.tagName === 'img')
-  if (hasImage) return <div {...props} />
-  return <p {...props} />
+  const Tag = hasImage ? 'div' : 'p'
+  return <Tag {...props}>{children}</Tag>
+}
+
+function MarkdownTableBody({ children, node: _node, ...props }: MarkdownRendererProps<'tbody'>) {
+  return <tbody {...props}>{children}</tbody>
 }
 
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLinkRenderer,
   code: MarkdownCodeRenderer,
   table: MarkdownTable,
+  tbody: MarkdownTableBody,
   img: MarkdownImageRenderer,
   pre: MarkdownPreRenderer,
   p: MarkdownParagraphRenderer,

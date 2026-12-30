@@ -28,6 +28,72 @@ function run(chunks: readonly UIMessageChunk[]): GeminiGenerateContentResponse[]
 }
 
 describe('AiSdkToGeminiSse (streaming)', () => {
+  it('retains generated media separately from following text in the complete response', () => {
+    const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+    adapter.transformChunk({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AQID',
+      providerMetadata: { google: { thoughtSignature: 'signature' } }
+    })
+    adapter.transformChunk(textDelta('caption'))
+    expect(adapter.buildNonStreamingResponse().candidates[0].content.parts).toEqual([
+      { inlineData: { mimeType: 'image/png', data: 'AQID' }, thoughtSignature: 'signature' },
+      { text: 'caption' }
+    ])
+  })
+
+  it.each(['google', 'vertex'] as const)(
+    'preserves thought flag alongside thoughtSignature on generated media parts (%s metadata)',
+    (namespace) => {
+      const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+      const frames = adapter.transformChunk({
+        type: 'file',
+        mediaType: 'image/png',
+        url: 'data:image/png;base64,AQID',
+        providerMetadata: { [namespace]: { thought: true, thoughtSignature: 'thought-sig' } }
+      })
+      const expected = {
+        inlineData: { mimeType: 'image/png', data: 'AQID' },
+        thought: true,
+        thoughtSignature: 'thought-sig'
+      }
+      expect(frames[0].candidates[0].content.parts).toEqual([expected])
+      expect(adapter.buildNonStreamingResponse().candidates[0].content.parts).toEqual([expected])
+    }
+  )
+
+  it.each(['BLOCKLIST', 'MALFORMED_FUNCTION_CALL', 'CONTINUATION'])(
+    'retains native %s instead of reconstructing it from a unified finish reason',
+    (rawFinishReason) => {
+      const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+      adapter.transformChunk({
+        type: 'message-metadata',
+        messageMetadata: {
+          rawFinishReason,
+          providerMetadata: { vertex: { finishMessage: 'Native outcome', continuationToken: 'resume' } }
+        }
+      })
+      adapter.transformChunk(finish('other'))
+      expect(adapter.finalizeEvents().at(-1)?.candidates[0]).toMatchObject({
+        finishReason: rawFinishReason,
+        finishMessage: 'Native outcome',
+        continuationToken: 'resume'
+      })
+      expect(adapter.buildNonStreamingResponse().candidates[0].finishReason).toBe(rawFinishReason)
+    }
+  )
+
+  it.each([{ chunks: [] }, { chunks: [textDelta('Answer')] }])(
+    'retains the billing response identity in both final responses: %j',
+    ({ chunks }) => {
+      const adapter = new AiSdkToGeminiSse({ model: 'test-model', messageId: 'billing-response' })
+      for (const chunk of chunks) adapter.transformChunk(chunk)
+      expect(adapter.finalizeEvents().at(-1)?.responseId).toBe('billing-response')
+      expect(adapter.buildNonStreamingResponse().responseId).toBe('billing-response')
+    }
+  )
+
   it('emits one delta frame per text-delta, then a terminal finishReason frame', () => {
     const frames = run([textDelta('Hello'), textDelta(' world'), finish('stop')])
     expect(frames.slice(0, 2)).toEqual([
@@ -47,9 +113,36 @@ describe('AiSdkToGeminiSse (streaming)', () => {
     })
   })
 
+  it.each([
+    { type: 'text-delta', thought: false, late: false },
+    { type: 'reasoning-delta', thought: true, late: false },
+    { type: 'text-delta', thought: false, late: true },
+    { type: 'reasoning-delta', thought: true, late: true }
+  ] as const)('retains the $type signature in both responses (metadata-only: $late)', ({ type, thought, late }) => {
+    const adapter = new AiSdkToGeminiSse({ model: 'test:model' })
+    const providerMetadata = { google: { thoughtSignature: 'native-signature' } }
+    const chunks: UIMessageChunk[] = [
+      { type, id: 'part', delta: 'first', ...(!late && { providerMetadata }) },
+      { type, id: 'part', delta: ' second' },
+      ...(late ? [{ type, id: 'part', delta: '', providerMetadata }] : [])
+    ]
+    const frames = chunks.flatMap((chunk) => adapter.transformChunk(chunk))
+    frames.push(...adapter.finalizeEvents())
+    expect(frames.flatMap((frame) => frame.candidates[0].content.parts)).toContainEqual({
+      text: late ? '' : 'first',
+      ...(thought && { thought: true }),
+      thoughtSignature: 'native-signature'
+    })
+    expect(adapter.buildNonStreamingResponse().candidates[0].content.parts).toEqual([
+      { text: 'first second', ...(thought && { thought: true }), thoughtSignature: 'native-signature' }
+    ])
+  })
+
   it('emits a functionCall part for a tool call', () => {
     const [frame] = run([toolCall('get_weather', { city: 'SF' })])
-    expect(frame.candidates[0].content.parts).toEqual([{ functionCall: { name: 'get_weather', args: { city: 'SF' } } }])
+    expect(frame.candidates[0].content.parts).toEqual([
+      { functionCall: { id: 'get_weather_0', name: 'get_weather', args: { city: 'SF' } } }
+    ])
   })
 
   it("emits the tool call's thoughtSignature from its provider metadata (Gemini 3 round-trip)", () => {
@@ -63,7 +156,7 @@ describe('AiSdkToGeminiSse (streaming)', () => {
       }
     ])
     expect(frame.candidates[0].content.parts).toEqual([
-      { functionCall: { name: 'search', args: { q: 'x' } }, thoughtSignature: 'sig-abc' }
+      { functionCall: { id: 'search_0', name: 'search', args: { q: 'x' } }, thoughtSignature: 'sig-abc' }
     ])
   })
 
@@ -149,7 +242,7 @@ describe('AiSdkToGeminiSse.buildNonStreamingResponse', () => {
     const response = adapter.buildNonStreamingResponse()
     expect(response.candidates[0].content.parts).toEqual([
       { text: 'Hello' },
-      { functionCall: { name: 'search', args: { q: 'x' } } }
+      { functionCall: { id: 'search_0', name: 'search', args: { q: 'x' } } }
     ])
     expect(response.candidates[0].finishReason).toBe('STOP')
     expect(response.usageMetadata).toMatchObject({ promptTokenCount: 3, candidatesTokenCount: 4, totalTokenCount: 7 })
@@ -201,3 +294,56 @@ it.each([null, undefined, [], true, 42, 'invalid json'])(
     ).toThrow('Invalid tool arguments')
   }
 )
+
+it('completes an other finish reason as OTHER in streaming and non-streaming responses', async () => {
+  const adapter = new AiSdkToGeminiSse({ model: 'test:model' })
+  const stream = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      controller.enqueue({ type: 'finish', finishReason: 'other' })
+      controller.close()
+    }
+  })
+  const frames: GeminiGenerateContentResponse[] = []
+  for await (const frame of adapter.transform(stream)) frames.push(frame)
+  expect(frames.at(-1)?.candidates[0].finishReason).toBe('OTHER')
+  expect(adapter.buildNonStreamingResponse().candidates[0].finishReason).toBe('OTHER')
+})
+
+describe('terminal failure reasons', () => {
+  it.each(['error'] as const)('rejects %s while reading after a tool call', async (reason) => {
+    const adapter = new AiSdkToGeminiSse({ model: 'test:model' })
+    const stream = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+        controller.enqueue({ type: 'finish', finishReason: reason })
+        controller.close()
+      }
+    })
+    const read = async () => {
+      const events: unknown[] = []
+      for await (const event of adapter.transform(stream)) events.push(event)
+      return events
+    }
+    await expect(read()).rejects.toMatchObject({ statusCode: 502 })
+  })
+
+  it.each(['error'] as const)('rejects %s with 502, including after a tool call', (reason) => {
+    for (const withTool of [false, true]) {
+      const adapter = new AiSdkToGeminiSse({ model: 'test:model' })
+      if (withTool)
+        adapter.transformChunk({ type: 'tool-input-available', toolCallId: 'call', toolName: 'read', input: {} })
+      expect(() => adapter.transformChunk({ type: 'finish', finishReason: reason })).toThrow(
+        expect.objectContaining({ statusCode: 502 })
+      )
+    }
+  })
+})
+
+it.each([
+  ['stop', 'STOP'],
+  ['tool-calls', 'STOP'],
+  ['length', 'MAX_TOKENS'],
+  ['content-filter', 'SAFETY']
+] as const)('maps %s to %s', (reason, expected) => {
+  expect(run([finish(reason)]).at(-1)?.candidates[0].finishReason).toBe(expected)
+})

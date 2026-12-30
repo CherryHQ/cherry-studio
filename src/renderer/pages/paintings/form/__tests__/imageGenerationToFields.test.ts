@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
+import { ModelListSchema } from '@cherrystudio/provider-registry'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
 
+import modelCatalog from '../../../../../../packages/provider-registry/data/models.json'
 import { type BaseConfigItem, isOptionsConfigItem, type OptionItem } from '../baseConfigItem'
 import { imageGenerationToFields } from '../imageGenerationToFields'
 
@@ -19,6 +21,47 @@ function staticOptions(item: BaseConfigItem | undefined): OptionItem[] {
  * regression in the dispatcher fails here before reaching the painting page.
  */
 describe('imageGenerationToFields', () => {
+  it.each([
+    { options: ['auto', '1024x1024'], expected: 'auto', render: 'chips' as const },
+    { options: ['auto', '1024x1024'], expected: 'auto', render: undefined },
+    { options: ['1024x1024'], expected: '1024x1024', render: 'chips' as const }
+  ])('selects $expected by default for $options with render=$render', ({ options, expected, render }) => {
+    const fields = imageGenerationToFields({
+      modes: {
+        generate: {
+          supports: {
+            size: { type: 'enum', options, default: '1024x1024', render },
+            quality: { type: 'enum', options: ['auto', 'high'], default: 'high' }
+          }
+        }
+      }
+    })
+
+    expect(fields.find(({ key }) => key === 'size')?.initialValue).toBe(expected)
+    expect(fields.find(({ key }) => key === 'quality')?.initialValue).toBe('high')
+  })
+
+  it.each(['gpt-image-2-6-flare', 'gpt-image-2-6-sunburst'])(
+    'renders actionable generation and edit controls from the bundled catalog for %s',
+    (id) => {
+      const support = ModelListSchema.parse(modelCatalog).models.find((model) => model.id === id)?.imageGeneration
+      expect(support).toBeDefined()
+      for (const mode of ['generate', 'edit'] as const) {
+        const fields = imageGenerationToFields(support, { mode })
+        const byKey = Object.fromEntries(fields.map((field) => [field.key, field]))
+        expect(staticOptions(byKey.quality).map((option) => option.value)).toEqual(['auto', 'low', 'medium', 'high'])
+        expect(staticOptions(byKey.size).map((option) => option.value)).toEqual([
+          'auto',
+          '1024x1024',
+          '1536x1024',
+          '1024x1536'
+        ])
+        expect(staticOptions(byKey.background).map((option) => option.value)).toEqual(['auto', 'transparent', 'opaque'])
+        expect(byKey.numImages).toBeDefined()
+      }
+    }
+  )
+
   it('emits nothing for undefined or empty descriptors', () => {
     expect(imageGenerationToFields(undefined)).toEqual([])
     expect(imageGenerationToFields({ modes: {} })).toEqual([])
@@ -94,6 +137,46 @@ describe('imageGenerationToFields', () => {
       { label: '1:1', value: '1:1' },
       { label: '16:9', value: '16:9' }
     ])
+  })
+
+  it('i18n: localizes the auto / layered-SVG output formats while literal file formats stay raw', () => {
+    const items = imageGenerationToFields({
+      modes: {
+        generate: {
+          supports: { outputFormat: { type: 'enum', options: ['auto', 'svg', 'png'], default: 'auto' } }
+        }
+      }
+    })
+    expect(staticOptions(items.find((item) => item.key === 'outputFormat'))).toEqual([
+      { labelKey: 'paintings.output_format_options.auto', value: 'auto' },
+      { labelKey: 'paintings.output_format_options.svg', value: 'svg' },
+      { label: 'png', value: 'png' }
+    ])
+  })
+
+  it('renders only the resolution chips for an upscale mode', () => {
+    const chips = { type: 'enum', render: 'chips' } as const
+    const support: ImageGenerationSupport = {
+      modes: {
+        generate: {
+          supports: {
+            aspectRatio: { type: 'enum', render: 'chips', options: ['ASPECT_1_1'], default: 'ASPECT_1_1' },
+            imageResolution: { ...chips, options: ['1K', '2K', '4K', '8K'], default: '1K' },
+            background: { type: 'enum', options: ['auto', 'transparent', 'opaque'], default: 'auto' },
+            outputFormat: { type: 'enum', options: ['auto', 'svg'], default: 'auto' }
+          }
+        },
+        upscale: {
+          requirePrompt: false,
+          supports: { imageResolution: { ...chips, options: ['2K', '4K', '8K'], default: '2K' } }
+        }
+      }
+    }
+
+    const items = imageGenerationToFields(support, { mode: 'upscale' })
+    expect(items.map((item) => item.key)).toEqual(['imageResolution'])
+    expect(staticOptions(items[0]).map((option) => option.value)).toEqual(['2K', '4K', '8K'])
+    expect(items[0].initialValue).toBe('2K')
   })
 
   it('imagen-4-ultra: aspectRatio enum + numImages capped at 1 + personGeneration select', () => {
@@ -311,5 +394,20 @@ describe('imageGenerationToFields', () => {
     expect(upscaleKeys).toContain('resemblance')
     expect(upscaleKeys).toContain('detail')
     expect(upscaleKeys).not.toContain('imageWeight')
+  })
+  it('shows GIF timing only for animated output and offers complexity separately from quality', () => {
+    const support = ModelListSchema.parse(modelCatalog).models.find(
+      (model) => model.id === 'gpt-image-2-6-flare'
+    )?.imageGeneration
+    const fields = imageGenerationToFields(support)
+    const byKey = Object.fromEntries(fields.map((field) => [field.key, field]))
+    expect(staticOptions(byKey.complexity).map((option) => option.value)).toEqual(['low', 'medium', 'high'])
+    expect(staticOptions(byKey.outputFormat).map((option) => option.value)).toContain('gif')
+    expect(byKey.size?.condition?.({ outputFormat: 'gif' })).toBe(false)
+    expect(byKey.size?.condition?.({ outputFormat: 'png' })).toBe(true)
+    for (const key of ['frameCount', 'frameDurationMs']) {
+      expect(byKey[key]?.condition?.({ outputFormat: 'png' })).toBe(false)
+      expect(byKey[key]?.condition?.({ outputFormat: 'gif' })).toBe(true)
+    }
   })
 })

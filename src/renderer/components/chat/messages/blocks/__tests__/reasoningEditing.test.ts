@@ -26,7 +26,7 @@ describe('replaceReasoningPartText', () => {
     expect(next[2]).toBe(parts[2])
   })
 
-  it('keeps cherry timing metadata but drops provider signatures that signed the old text', () => {
+  it('keeps cherry timing metadata, drops signatures, and marks signed edits for think replay', () => {
     const parts = [
       reasoningPart('old thought', {
         providerMetadata: {
@@ -42,10 +42,42 @@ describe('replaceReasoningPartText', () => {
     expect(next).toMatchObject({
       type: 'reasoning',
       text: 'new thought',
-      providerMetadata: { cherry: { thinkingMs: 1200, startedAt: 1700000000000 } }
+      providerMetadata: {
+        cherry: { thinkingMs: 1200, startedAt: 1700000000000, editedReasoningReplay: 'think' }
+      }
     })
     expect((next as { providerMetadata: Record<string, unknown> }).providerMetadata).not.toHaveProperty('openai')
     expect((next as { providerMetadata: Record<string, unknown> }).providerMetadata).not.toHaveProperty('google')
+  })
+
+  it('keeps the think marker when a signed edit is edited again after its signature is gone', () => {
+    const [first] = replaceReasoningPartText(
+      [reasoningPart('old thought', { providerMetadata: { anthropic: { signature: 'sig' } } })],
+      0,
+      'first edit'
+    )
+
+    const [second] = replaceReasoningPartText([first], 0, 'second edit')
+
+    expect(second).toMatchObject({
+      text: 'second edit',
+      providerMetadata: { cherry: { editedReasoningReplay: 'think' } }
+    })
+  })
+
+  it('does not mark unsigned reasoning for think replay', () => {
+    const [next] = replaceReasoningPartText(
+      [reasoningPart('plain thought', { providerMetadata: { cherry: { thinkingMs: 5 } } })],
+      0,
+      'new thought'
+    )
+
+    expect(next).toMatchObject({
+      text: 'new thought',
+      providerMetadata: { cherry: { thinkingMs: 5 } }
+    })
+    const metadata = (next as { providerMetadata?: { cherry?: Record<string, unknown> } }).providerMetadata
+    expect(metadata?.cherry).not.toHaveProperty('editedReasoningReplay')
   })
 
   it('returns the original array when the text is unchanged', () => {
@@ -88,5 +120,71 @@ describe('hasSignedReasoningMetadata', () => {
 
   it('ignores parts that are not reasoning', () => {
     expect(hasSignedReasoningMetadata(textPart('answer'))).toBe(false)
+  })
+
+  it('treats unsigned DeepSeek Responses and empty-signature Anthropic reasoning as unsigned', () => {
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('ds thought', { providerMetadata: { openai: { itemId: 'rs_1', rawReasoningContent: true } } })
+      )
+    ).toBe(false)
+    expect(
+      hasSignedReasoningMetadata(reasoningPart('ds anthropic', { providerMetadata: { anthropic: { signature: '' } } }))
+    ).toBe(false)
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('encrypted thought', {
+          providerMetadata: { openai: { itemId: 'rs_1', rawReasoningContent: true, reasoningEncryptedContent: 'enc' } }
+        })
+      )
+    ).toBe(true)
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('redacted', { providerMetadata: { anthropic: { signature: '', redactedData: 'blob' } } })
+      )
+    ).toBe(true)
+  })
+
+  it('edits unsigned DeepSeek Responses and Anthropic reasoning in place without downgrading to think text', () => {
+    const responsesEdited = replaceReasoningPartText(
+      [
+        reasoningPart('old', {
+          providerMetadata: {
+            openai: { itemId: 'rs_1', rawReasoningContent: true },
+            cherry: { thinkingMs: 1200 }
+          }
+        })
+      ],
+      0,
+      'edited responses thought'
+    )
+    expect(responsesEdited[0]).toEqual({
+      type: 'reasoning',
+      text: 'edited responses thought',
+      state: 'done',
+      providerMetadata: { cherry: { thinkingMs: 1200 } }
+    })
+
+    const anthropicEdited = replaceReasoningPartText(
+      [
+        reasoningPart('old', {
+          providerMetadata: {
+            anthropic: { signature: '' },
+            cherry: { thinkingMs: 900 }
+          }
+        })
+      ],
+      0,
+      'edited anthropic thought'
+    )
+    expect(anthropicEdited[0]).toEqual({
+      type: 'reasoning',
+      text: 'edited anthropic thought',
+      state: 'done',
+      providerMetadata: {
+        cherry: { thinkingMs: 900 },
+        anthropic: { signature: '' }
+      }
+    })
   })
 })

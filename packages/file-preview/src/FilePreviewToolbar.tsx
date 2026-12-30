@@ -1,6 +1,8 @@
 import { createContext, type ReactNode, use, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { cn } from '@cherrystudio/ui/lib/utils'
+
 interface FilePreviewToolbarPortalContextValue {
   setTarget: (target: HTMLDivElement | null) => void
   target: HTMLDivElement | null
@@ -15,14 +17,14 @@ export function FilePreviewToolbarPortalProvider({ children }: { children: React
   return <FilePreviewToolbarPortalContext value={value}>{children}</FilePreviewToolbarPortalContext>
 }
 
-export function FilePreviewToolbarPortalHost() {
+export function FilePreviewToolbarPortalHost({ className }: { className?: string }) {
   const context = use(FilePreviewToolbarPortalContext)
 
   return (
     <div
       ref={context?.setTarget}
       data-testid="file-preview-toolbar-host"
-      className="ml-3 flex max-w-[70%] min-w-0 items-center justify-end overflow-x-auto"
+      className={cn('ml-3 flex max-w-[70%] min-w-0 items-center justify-end-safe overflow-x-auto', className)}
     />
   )
 }
@@ -45,7 +47,7 @@ export function FilePreviewToolbar({ 'aria-label': ariaLabel, children }: FilePr
     <div
       role="toolbar"
       aria-label={ariaLabel}
-      className="relative flex h-11 min-h-11 shrink-0 items-center overflow-x-auto px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']">
+      className="relative flex h-11 min-h-11 shrink-0 items-center overflow-x-auto px-3 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b-[0.5px] after:border-border after:content-['']">
       <div className="mx-auto flex min-w-max shrink-0 items-center justify-center gap-1">{children}</div>
     </div>
   )

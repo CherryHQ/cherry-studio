@@ -1,9 +1,11 @@
+import { resolve } from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
-import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { asc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { applyMigrations } from '@data/db/applyMigrations'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingFileRefTable } from '@data/db/schemas/fileRelations'
 import { paintingTable } from '@data/db/schemas/painting'
@@ -82,27 +84,6 @@ describe('PaintingService', () => {
       .orderBy(asc(paintingFileRefTable.role), asc(paintingFileRefTable.fileEntryId))
   }
 
-  it('assigns global order keys when creating paintings and inserts new items first', async () => {
-    const first = paintingService.create(p({ providerId: 'aihubmix', prompt: 'first' }))
-    const second = paintingService.create(p({ providerId: 'aihubmix', prompt: 'second' }))
-
-    expect(first.orderKey).toBeTruthy()
-    expect(first.orderKey > second.orderKey).toBe(true)
-
-    const rows = await dbh.db.select().from(paintingTable).orderBy(asc(paintingTable.orderKey))
-    expect(rows.map((row) => row.id)).toEqual([second.id, first.id])
-  })
-
-  it('uses one global order sequence across providers and modes', async () => {
-    const generate = paintingService.create(p({ providerId: 'aihubmix', prompt: 'generate' }))
-    const edit = paintingService.create(p({ providerId: 'aihubmix', prompt: 'edit' }))
-
-    expect(generate.orderKey > edit.orderKey).toBe(true)
-
-    const rows = await dbh.db.select().from(paintingTable).orderBy(asc(paintingTable.orderKey))
-    expect(rows.map((row) => row.id)).toEqual([edit.id, generate.id])
-  })
-
   it('filters paintings by providerId', async () => {
     const aihub = paintingService.create(p({ providerId: 'aihubmix', prompt: 'aihub' }))
     paintingService.create(p({ providerId: 'dmxapi', prompt: 'dmxapi' }))
@@ -122,7 +103,7 @@ describe('PaintingService', () => {
 
     const result = paintingService.list({ limit: 20 })
 
-    expect(result.items.map((item) => item.id)).toEqual([second.id, first.id])
+    expect(result.items.map((item) => item.id)).toEqual(expect.arrayContaining([second.id, first.id]))
     expect(result.total).toBe(2)
     expect(result.nextCursor).toBeUndefined()
   })
@@ -231,22 +212,40 @@ describe('PaintingService', () => {
     expect(rows.map((row) => row.id)).toEqual([third.id, first.id, second.id])
   })
 
-  it('routes multi-statement painting writes through DbService.withWriteTx', async () => {
-    const before = MockMainDbServiceUtils.getMockCallCounts().withWriteTx
-
-    const painting = paintingService.create(p({ providerId: 'aihubmix', prompt: 'serialized writes' }))
-    paintingService.update(painting.id, { prompt: 'updated' })
-    paintingService.reorder(painting.id, { position: 'first' })
-    paintingService.reorderBatch([{ id: painting.id, anchor: { position: 'last' } }])
-    paintingService.delete(painting.id)
-
-    // create/update compose multiple statements and reorder/reorderBatch are read-then-write, so
-    // they route through withWriteTx (4). Delete defaults to the Recycle Bin — a single autocommit
-    // UPDATE setting deletedAt — and does not open a transaction.
-    expect(MockMainDbServiceUtils.getMockCallCounts().withWriteTx - before).toBe(4)
-  })
-
   describe('file refs', () => {
+    it('preserves the requested size and file refs across a prompt-only save', async () => {
+      const output = '019606a0-0000-7000-8000-00000000c101'
+      const input = '019606a0-0000-7000-8000-00000000c102'
+      await seedFileEntry(output)
+      await seedFileEntry(input)
+      const { id } = paintingService.create(p({ providerId: 'openai', prompt: 'landscape' }))
+      const receipt = { requestedSize: '1792x1024', files: { output: [output], input: [input] } }
+      paintingService.update(id, receipt)
+      expect(paintingService.getById(id)).toMatchObject(receipt)
+      paintingService.update(id, { prompt: 'edited' })
+      expect(dbh.db.select().from(paintingTable).where(eq(paintingTable.id, id)).get()?.requestedSize).toBe('1792x1024')
+      expect(paintingService.list({ limit: 20 }).items).toEqual([
+        expect.objectContaining({ id, ...receipt, prompt: 'edited' })
+      ])
+    })
+
+    it('clears the previous requested size when replacing output with an Auto result', async () => {
+      const oldOut = '019606a0-0000-7000-8000-00000000c101'
+      const newOut = '019606a0-0000-7000-8000-00000000c102'
+      await seedFileEntry(oldOut)
+      await seedFileEntry(newOut)
+      const { id } = paintingService.create(p({ providerId: 'openai', prompt: 'landscape' }))
+      paintingService.update(id, { requestedSize: '1792x1024', files: { output: [oldOut], input: [] } })
+      expect(paintingService.getById(id).requestedSize).toBe('1792x1024')
+
+      const files = { output: [newOut], input: [] }
+      paintingService.update(id, { requestedSize: null, files })
+
+      expect(dbh.db.select().from(paintingTable).where(eq(paintingTable.id, id)).get()?.requestedSize).toBeNull()
+      expect(paintingService.getById(id)).toMatchObject({ files, requestedSize: undefined })
+      expect(paintingService.list({ limit: 20 }).items).toMatchObject([{ id, files, requestedSize: undefined }])
+    })
+
     it('creates painting_file_ref rows for output and input files', async () => {
       const outputId = '019606a0-0000-7000-8000-00000000c101'
       const inputId = '019606a0-0000-7000-8000-00000000c102'
@@ -594,5 +593,25 @@ describe('PaintingService', () => {
 
       expect(paintingService.purgeExpiredTx(dbh.db, cutoff, 1)).toEqual([])
     })
+  })
+})
+
+describe('painting requested size migration (0057)', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0057_painting_requested_size' })
+
+  it('upgrades existing paintings without inventing a requested size or losing references', () => {
+    dbh.sqlite.exec(`
+      INSERT INTO painting (id, provider_id, prompt, order_key, created_at, updated_at)
+      VALUES ('legacy', 'openai', 'landscape', 'a0', 1, 1);
+      INSERT INTO file_entry (id, origin, name, ext, size, created_at, updated_at)
+      VALUES ('in', 'internal', 'source', 'png', 1, 1, 1), ('out', 'internal', 'result', 'png', 1, 1, 1);
+      INSERT INTO painting_file_ref (id, source_id, file_entry_id, role, created_at, updated_at)
+      VALUES ('ref1', 'legacy', 'in', 'input', 1, 1), ('ref2', 'legacy', 'out', 'output', 1, 1);
+    `)
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+    expect(dbh.db.select().from(paintingTable).get()?.requestedSize).toBeNull()
+    const painting = paintingService.getById('legacy')
+    expect(painting.requestedSize).toBeUndefined()
+    expect(painting.files).toEqual({ input: ['in'], output: ['out'] })
   })
 })

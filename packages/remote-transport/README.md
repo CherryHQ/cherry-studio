@@ -1,6 +1,6 @@
 # Remote transport
 
-Shared LAN connection transport for Desktop and Mobile. Noise XX authenticates
+Shared remote connection transport for Desktop and Mobile. Noise XX authenticates
 Ed25519 device identities and encrypts records. Protocol negotiation is bound to
 the Noise prologue. Pairing and business authorization are owned by the host.
 

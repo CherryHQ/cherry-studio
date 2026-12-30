@@ -34,7 +34,7 @@ input against one provider, without implicit retries. Results contain `providerI
 | --- | --- |
 | Root | Client, validation, errors, provider vocabulary, and public types |
 | `/catalog` | Immutable remote provider metadata and per-capability public endpoints |
-| `/providers/<id>` | One protocol module: zhipu, tavily, searxng, exa, exa-mcp, bocha, querit, jina, firecrawl, crawl4ai, parallel, serply, yuanbao, deepseek, searchapi, desearch |
+| `/providers/<id>` | One protocol module: zhipu, tavily, searxng, exa, exa-mcp, bocha, stepfun, querit, jina, firecrawl, crawl4ai, parallel, serply, yuanbao, deepseek, searchapi, desearch, serpapi, serpkite |
 | `/tools/config` | Pure endpoint override merging; explicit empty overrides stay empty |
 | `/tools/url-filter` | Optional URL-rule filtering with diagnostics returned to the caller |
 | `/tools/content` | Optional token/character slicing; the application allocates total budgets |
@@ -50,6 +50,9 @@ detect region or retry another endpoint.
 
 `apiHost: undefined` uses a public default, which for Crawl4AI is the Cloud host
 `https://api.crawl4ai.com`. An explicit empty address fails validation. SearXNG has no default deployment.
+SerpApi uses a fixed HTTPS endpoint and defaults `config.engine` to `google`. Other engines must
+accept the `q` parameter and return `organic_results`, such as `bing`.
+
 Local `fetch` and Desktop DuckDuckGo remain host-owned.
 
 Querit accepts API hosts with or without `/v1` and numeric-string response codes. Crawl4AI uses
@@ -110,5 +113,4 @@ pnpm --filter @cherrystudio/web-search test:package
 These are opt-in development commands. `test:package` includes compilation and network-backed
 installation. Follow the current task's authorization rules before running either command.
 
-License: AGPL-3.0-only, preserving the source repository license. Confirm licensing and maintainers
-before the initial public release.
+License: MIT. See [LICENSE](./LICENSE).

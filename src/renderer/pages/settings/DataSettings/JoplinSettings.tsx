@@ -1,35 +1,41 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, InfoTooltip, Input, RowFlex, Switch } from '@cherrystudio/ui'
+import { Button, Input, RowFlex, Switch, HelpTooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
   SettingGroup,
-  SettingHelpText,
   SettingRow,
   SettingRowTitle,
-  SettingTitle
+  SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
+import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
+
+import {
+  dataSettingsFirstGroupClassName,
+  dataSettingsInputClassName,
+  dataSettingsFieldActionsClassName
+} from './dataSettingsStyles'
 
 const logger = loggerService.withContext('JoplinSettings')
 
 const JoplinSettings: FC = () => {
-  const [joplinToken, setJoplinToken] = usePreference('data.integration.joplin.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [joplinUrl, setJoplinUrl] = usePreference('data.integration.joplin.url')
   const [joplinExportReasoning, setJoplinExportReasoning] = usePreference('data.integration.joplin.export_reasoning')
 
   const { t } = useTranslation()
   const { theme } = useTheme()
-
-  const handleJoplinTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setJoplinToken(e.target.value)
-  }
 
   const handleJoplinUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setJoplinUrl(e.target.value)
@@ -44,8 +50,10 @@ const JoplinSettings: FC = () => {
   }
 
   const handleJoplinConnectionCheck = async () => {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.joplin.token')
     try {
-      if (!joplinToken) {
+      if (!configured) {
         toast.error(t('settings.data.joplin.check.empty_token'))
         return
       }
@@ -54,6 +62,7 @@ const JoplinSettings: FC = () => {
         return
       }
 
+      const joplinToken = await revealCredential(preferenceAddress('data.integration.joplin.token'))
       const response = await fetch(`${joplinUrl}notes?limit=1&token=${joplinToken}`)
 
       const data = await response.json()
@@ -79,58 +88,59 @@ const JoplinSettings: FC = () => {
   }
 
   return (
-    <SettingGroup theme={theme}>
-      <SettingTitle>{t('settings.data.joplin.title')}</SettingTitle>
-      <SettingDivider />
-      <SettingRow id="setting-data-joplin-url" className="scroll-mt-6">
-        <SettingRowTitle>{t('settings.data.joplin.url')}</SettingRowTitle>
-        <RowFlex className="w-78.75 max-w-full min-w-0 items-center gap-1.25">
+    <>
+      <SettingsPageHeader className="mb-5" title={t('settings.data.joplin.title')} />
+      <SettingGroup theme={theme} variant="plain" className={dataSettingsFirstGroupClassName}>
+        <SettingRow id="setting-data-joplin-url" className="scroll-mt-6">
+          <SettingRowTitle>{t('settings.data.joplin.url')}</SettingRowTitle>
           <Input
+            aria-label={t('settings.data.joplin.url')}
             type="text"
             value={joplinUrl || ''}
             onChange={handleJoplinUrlChange}
             onBlur={handleJoplinUrlBlur}
-            className="w-78.75 max-w-full"
+            className={dataSettingsInputClassName}
             placeholder={t('settings.data.joplin.url_placeholder')}
           />
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow id="setting-data-joplin-token" className="scroll-mt-6">
-        <SettingRowTitle style={{ display: 'flex', alignItems: 'center' }}>
-          <span>{t('settings.data.joplin.token')}</span>
-          <InfoTooltip
-            content={t('settings.data.joplin.help')}
-            placement="left"
-            iconProps={{ className: 'text-text-2 cursor-pointer ml-1' }}
-            onClick={handleJoplinHelpClick}
-          />
-        </SettingRowTitle>
-        <RowFlex className="w-78.75 max-w-full min-w-0 items-center gap-1.25">
-          <RowFlex className="w-full min-w-0 items-center gap-1.25">
-            <Input
-              type="password"
-              value={joplinToken || ''}
-              onChange={handleJoplinTokenChange}
-              onBlur={handleJoplinTokenChange}
-              placeholder={t('settings.data.joplin.token_placeholder')}
-              style={{ width: '100%' }}
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-data-joplin-token" className="scroll-mt-6">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            <span>{t('settings.data.joplin.token')}</span>
+            <HelpTooltip
+              content={t('settings.data.joplin.help')}
+              placement="left"
+              iconProps={{ className: 'text-text-2 cursor-pointer' }}
+              onClick={handleJoplinHelpClick}
             />
-            <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-9 shrink-0">
+          </SettingRowTitle>
+          <RowFlex className={dataSettingsFieldActionsClassName}>
+            <PreferenceSecretInput
+              ref={secretRef}
+              name="data.integration.joplin.token"
+              label={t('settings.data.joplin.token')}
+              className={dataSettingsInputClassName}
+            />
+            <Button onClick={handleJoplinConnectionCheck} variant="outline" className="h-8 shrink-0">
               {t('settings.data.joplin.check.button')}
             </Button>
           </RowFlex>
-        </RowFlex>
-      </SettingRow>
-      <SettingDivider />
-      <SettingRow>
-        <SettingRowTitle>{t('settings.data.joplin.export_reasoning.title')}</SettingRowTitle>
-        <Switch checked={joplinExportReasoning} onCheckedChange={handleToggleJoplinExportReasoning} />
-      </SettingRow>
-      <SettingRow>
-        <SettingHelpText>{t('settings.data.joplin.export_reasoning.help')}</SettingHelpText>
-      </SettingRow>
-    </SettingGroup>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow>
+          <SettingRowTitle className="flex items-center gap-1.5">
+            {t('settings.data.joplin.export_reasoning.title')}{' '}
+            <HelpTooltip content={t('settings.data.joplin.export_reasoning.help')} />
+          </SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={joplinExportReasoning}
+            onCheckedChange={handleToggleJoplinExportReasoning}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </SettingGroup>
+    </>
   )
 }
 

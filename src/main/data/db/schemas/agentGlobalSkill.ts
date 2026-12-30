@@ -20,7 +20,9 @@ export const agentGlobalSkillTable = sqliteTable(
       .notNull()
       .default(sql`'[]'`),
     contentHash: text().notNull(),
+    // Standalone skills use isEnabled; plugin-owned rows derive ownership and enablement from plugin_component.
     isEnabled: integer({ mode: 'boolean' }).notNull().default(false),
+    mirrorEnabled: integer({ mode: 'boolean' }).notNull().default(true),
     ...createUpdateTimestamps
   },
   (t) => [

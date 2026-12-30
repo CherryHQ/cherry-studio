@@ -1,8 +1,8 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { FILE_TYPE } from '@renderer/types/file'
-import type { AbsoluteFilePath } from '@shared/types/file'
+import { ipcApi } from '@renderer/ipc'
+import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
 import { useMessageLeafCapabilities } from '../useMessageLeafCapabilities'
 
@@ -53,8 +53,39 @@ describe('useMessageLeafCapabilities', () => {
     mockSafeOpen.mockResolvedValue(undefined)
     vi.stubGlobal(
       'window',
-      Object.assign(globalThis.window, { api: { file: { getPhysicalPath: mockGetPhysicalPath } } })
+      Object.assign(globalThis.window, {
+        api: {
+          ipcApi: {
+            request: async (route: string, input: unknown) =>
+              route === 'file.get_physical_path' ? { ok: true, data: await mockGetPhysicalPath(input) } : undefined
+          }
+        }
+      })
     )
+  })
+
+  it('only delivers numeric MCP progress for the subscribed call and topic', () => {
+    const listeners = new Set<(data: unknown) => void>()
+    const subscription = vi.spyOn(ipcApi, 'on').mockImplementation((event, callback) => {
+      if (event === 'mcp.tool.call_progress') listeners.add(callback)
+      return () => listeners.delete(callback)
+    })
+    try {
+      const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+      const progress = vi.fn()
+      const unsubscribe = result.current.subscribeToolProgress?.('call_0', progress, 'topic-A')
+      for (const listener of listeners) {
+        listener({ callId: 'call_0', topicId: 'topic-B', progress: 0.2 })
+        listener({ callId: 'call_1', topicId: 'topic-A', progress: 0.3 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: -1 })
+        listener({ callId: 'call_0', topicId: 'topic-A', progress: 0.5 })
+        listener({ callId: 'call_0', progress: 0.8 })
+      }
+      expect(progress.mock.calls).toEqual([[0.5], [0.8]])
+      unsubscribe?.()
+    } finally {
+      subscription.mockRestore()
+    }
   })
 
   it('hands the attachment handle to safeOpen untouched', async () => {
@@ -70,7 +101,7 @@ describe('useMessageLeafCapabilities', () => {
 
     await result.current.previewFile?.(pathTarget)
 
-    expect(mockPreview).toHaveBeenCalledWith('/tmp/a.txt', 'a.txt', FILE_TYPE.TEXT, '.txt')
+    expect(mockPreview).toHaveBeenCalledWith('/tmp/a.txt', 'a.txt', FILE_TYPE.TEXT, '.txt', undefined)
     expect(mockSafeOpen).not.toHaveBeenCalled()
   })
 
@@ -78,11 +109,18 @@ describe('useMessageLeafCapabilities', () => {
   it('asks Main to resolve an entry handle before previewing text', async () => {
     mockGetPhysicalPath.mockResolvedValue('/data/Application Support/notes.txt')
     const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
+    const opener = document.createElement('button')
 
-    await result.current.previewFile?.(entryTarget)
+    await result.current.previewFile?.(entryTarget, opener)
 
     expect(mockGetPhysicalPath).toHaveBeenCalledWith({ id: '019606a0-0000-7000-8000-000000000001' })
-    expect(mockPreview).toHaveBeenCalledWith('/data/Application Support/notes.txt', 'notes.txt', FILE_TYPE.TEXT, '.txt')
+    expect(mockPreview).toHaveBeenCalledWith(
+      '/data/Application Support/notes.txt',
+      'notes.txt',
+      FILE_TYPE.TEXT,
+      '.txt',
+      opener
+    )
   })
 
   it('falls back to opening the file when the entry has no resolvable path', async () => {
@@ -102,26 +140,6 @@ describe('useMessageLeafCapabilities', () => {
 
     expect(mockSafeOpen).toHaveBeenCalledWith({ kind: 'path', path: '/tmp/a.txt' })
     expect(mockPreview).not.toHaveBeenCalled()
-  })
-
-  it('keeps legacy pasted temp-file display behavior local to message attachments', () => {
-    const { result } = renderHook(() => useMessageLeafCapabilities({ partsByMessageId: {} }))
-
-    expect(
-      result.current.getFileView?.({
-        origin_name: 'temp_file_1_image.png',
-        ext: '.png',
-        created_at: '2026-01-01T00:00:00.000Z'
-      })
-    ).toEqual({ displayName: '2026-01-01 message.attachments.pasted_image.png' })
-
-    expect(
-      result.current.getFileView?.({
-        origin_name: 'report.pdf',
-        ext: '.pdf',
-        created_at: '2026-01-01T00:00:00.000Z'
-      })
-    ).toEqual({ displayName: 'report.pdf' })
   })
 })
 

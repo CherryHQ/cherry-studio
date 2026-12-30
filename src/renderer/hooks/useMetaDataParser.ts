@@ -38,9 +38,10 @@ export function useMetaDataParser<T extends string>(
       let isReadingTitle = false
       let titleText = ''
 
+      const baseUrl = (response.request as { responseURL?: string } | undefined)?.responseURL || link
       const resolveUrl = (value: string) => {
         try {
-          return new URL(value, link).href
+          return new URL(value, baseUrl).href
         } catch {
           return value
         }
@@ -63,8 +64,8 @@ export function useMetaDataParser<T extends string>(
 
           if (tagName === 'meta') {
             const { name: metaName, property: metaProperty, content } = attributes
-            const metaKey = metaName || metaProperty
-            setMetadataValue(metaKey, content)
+            if (metaProperty) setMetadataValue(metaProperty, content)
+            if (metaName && metaName !== metaProperty) setMetadataValue(metaName, content)
             return
           }
 
@@ -99,7 +100,13 @@ export function useMetaDataParser<T extends string>(
       }
       setError(err instanceof Error ? err : new Error('Failed to fetch HTML'))
     } finally {
-      setIsLoading(false)
+      // Only the current request may update the loading state: a superseded
+      // request's finally would otherwise reset `isLoading` while its
+      // replacement is still in flight, which flashes the fallback card and
+      // blocks any retry for the rest of the component's lifetime.
+      if (abortControllerRef.current === controller) {
+        setIsLoading(false)
+      }
     }
   }, [isLoading, link, properties, timeout])
 

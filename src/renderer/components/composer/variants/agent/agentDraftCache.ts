@@ -1,11 +1,15 @@
-import { cacheService } from '@data/CacheService'
-import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
+import {
+  isComposerClipboardTokenKind,
+  isComposerInputTokenKind,
+  isComposerSkillCommandToken
+} from '@renderer/utils/composerTokenPolicy'
+import { parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { CacheAgentComposerDraft } from '@shared/data/cache/cacheValueTypes'
+import type { ConversationDraft } from '@shared/types/navigation'
 import type { LocalSkill } from '@shared/types/skill'
 
 import type { ComposerSerializedDraft, ComposerSerializedToken } from '../../tokens'
-
-const DRAFT_CACHE_TTL = 24 * 60 * 60 * 1000
 
 export type AgentComposerDraftCacheKey = `agent.composer_draft.session_${string}`
 
@@ -59,7 +63,7 @@ export function getSkillFromCachedToken(token: ComposerSerializedToken): LocalSk
 }
 
 export function getCachedSkillTokens(tokens: readonly ComposerSerializedToken[]) {
-  return tokens.filter((token) => token.kind === 'skill')
+  return tokens.filter((token) => token.kind === 'skill' && !isComposerSkillCommandToken(token))
 }
 
 export function getAgentDraftTokens(tokens: readonly ComposerSerializedToken[]) {
@@ -77,7 +81,13 @@ export function readAgentDraftCache(
   cacheKey: AgentComposerDraftCacheKey,
   scope: AgentDraftCacheScope
 ): RestoredAgentComposerDraftCache {
-  const cached = cacheService.get(cacheKey)
+  return restoreAgentDraft(composerDraftService.read(cacheKey), scope)
+}
+
+export function restoreAgentDraft(
+  cached: AgentComposerDraftCache | undefined,
+  scope: AgentDraftCacheScope
+): RestoredAgentComposerDraftCache {
   if (!isRecord(cached)) {
     return {
       ...EMPTY_DRAFT_CACHE,
@@ -88,14 +98,7 @@ export function readAgentDraftCache(
   }
 
   const cachedAgentId = typeof cached.agentId === 'string' ? cached.agentId : ''
-  if (cachedAgentId && cachedAgentId !== scope.agentId) {
-    return {
-      ...EMPTY_DRAFT_CACHE,
-      workspaceKey: scope.workspaceKey,
-      agentId: scope.agentId,
-      shouldValidateSkills: false
-    }
-  }
+  const agentMatches = cachedAgentId === '' || cachedAgentId === scope.agentId
 
   const draft = getCacheableAgentDraft({
     text: typeof cached.text === 'string' ? cached.text : '',
@@ -104,10 +107,26 @@ export function readAgentDraftCache(
   const cachedWorkspaceKey = typeof cached.workspaceKey === 'string' ? cached.workspaceKey : ''
   const workspaceMatches = cachedWorkspaceKey === '' || cachedWorkspaceKey === scope.workspaceKey
   const shouldValidateSkills =
-    (cached.shouldValidateSkills === true || !workspaceMatches) && getCachedSkillTokens(draft.tokens).length > 0
+    (cached.shouldValidateSkills === true || !workspaceMatches || !agentMatches) &&
+    getCachedSkillTokens(draft.tokens).length > 0
+
+  const intent = cached.commandIntent
+  const commandIntent =
+    agentMatches &&
+    isRecord(intent) &&
+    typeof intent.name === 'string' &&
+    typeof intent.textName === 'string' &&
+    parseAgentSlashCommand(draft.text)?.name === intent.textName
+      ? {
+          name: intent.name,
+          textName: intent.textName,
+          ...(typeof intent.generation === 'string' && { generation: intent.generation })
+        }
+      : undefined
 
   return {
     ...draft,
+    ...(commandIntent && { commandIntent }),
     files: Array.isArray(cached.files) ? cached.files : [],
     knowledgeBaseIds: Array.isArray(cached.knowledgeBaseIds)
       ? cached.knowledgeBaseIds.filter((id): id is string => typeof id === 'string')
@@ -119,17 +138,62 @@ export function readAgentDraftCache(
 }
 
 export function writeAgentDraftCache(cacheKey: AgentComposerDraftCacheKey, draft: AgentComposerDraftCache) {
-  const cacheableDraft = getCacheableAgentDraft({ text: draft.text, tokens: [...draft.tokens] })
-  cacheService.set(
-    cacheKey,
-    {
-      ...cacheableDraft,
-      files: [...draft.files],
-      knowledgeBaseIds: [...draft.knowledgeBaseIds],
-      workspaceKey: draft.workspaceKey,
-      agentId: draft.agentId,
-      ...(draft.shouldValidateSkills && { shouldValidateSkills: true })
-    },
-    DRAFT_CACHE_TTL
+  return composerDraftService.write(cacheKey, {
+    ...getCacheableAgentDraft(draft),
+    ...(draft.commandIntent &&
+      parseAgentSlashCommand(draft.text)?.name === draft.commandIntent.textName && {
+        commandIntent: draft.commandIntent
+      }),
+    files: draft.files,
+    knowledgeBaseIds: draft.knowledgeBaseIds,
+    workspaceKey: draft.workspaceKey,
+    agentId: draft.agentId,
+    ...(draft.shouldValidateSkills && { shouldValidateSkills: true })
+  })
+}
+
+/** Serializes a draft for another window; IPC carries in-memory attachments as bytes. */
+export async function toConversationDraft(draft: AgentComposerDraftCache): Promise<ConversationDraft> {
+  const files = await Promise.all(
+    draft.files.map(async ({ blob, ...file }) =>
+      blob ? { ...file, bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: blob.type } : file
+    )
   )
+  return { text: draft.text, tokens: draft.tokens, files, knowledgeBaseIds: draft.knowledgeBaseIds }
+}
+
+/** Appends a draft handed over from another window after what this composer already holds. */
+export function appendConversationDraft(
+  draft: RestoredAgentComposerDraftCache,
+  handoff: ConversationDraft
+): RestoredAgentComposerDraftCache {
+  return appendAgentDraft(draft, {
+    ...handoff,
+    tokens: handoff.tokens.filter((token) => isComposerClipboardTokenKind(token.kind)),
+    files: handoff.files.map(({ bytes, mimeType, ...file }) =>
+      bytes ? { ...file, blob: new Blob([new Uint8Array(bytes)], { type: mimeType }) } : file
+    )
+  })
+}
+
+export function appendAgentDraft(
+  draft: RestoredAgentComposerDraftCache,
+  handoff: Pick<AgentComposerDraftCache, 'text' | 'tokens' | 'files' | 'knowledgeBaseIds'>
+): RestoredAgentComposerDraftCache {
+  const separator = draft.text && handoff.text ? '\n' : ''
+  const textOffset = draft.text.length + separator.length
+  return {
+    ...draft,
+    text: draft.text + separator + handoff.text,
+    tokens: [
+      ...draft.tokens,
+      ...handoff.tokens.map((token) => ({
+        ...token,
+        index: token.index + draft.tokens.length,
+        textOffset: token.textOffset + textOffset
+      }))
+    ],
+    files: [...draft.files, ...handoff.files],
+    knowledgeBaseIds: [...new Set([...draft.knowledgeBaseIds, ...handoff.knowledgeBaseIds])]
+  }
 }

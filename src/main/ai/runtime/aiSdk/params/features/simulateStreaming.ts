@@ -1,6 +1,9 @@
 import { simulateStreamingMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
+
+import type { RequestFeature } from '../feature'
 
 /**
  * Simulate Streaming Plugin
@@ -18,11 +21,11 @@ const createSimulateStreamingPlugin = () =>
     }
   })
 
-import type { RequestFeature } from '../feature'
-
 /** Wrap non-streaming `generate()` as a single-chunk stream. */
 export const simulateStreamingFeature: RequestFeature = {
   name: 'simulate-streaming',
-  applies: (scope) => scope.capabilities?.streamOutput === false,
+  applies: (scope) =>
+    scope.capabilities?.streamOutput === false ||
+    (scope.provider.id === LOCAL_LLM_PROVIDER_ID && scope.model.supportsStreaming === false),
   contributeModelAdapters: () => [createSimulateStreamingPlugin()]
 }

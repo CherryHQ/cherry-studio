@@ -5,9 +5,21 @@ import * as React from 'react'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { Button } from '../../primitives/button'
-import Scrollbar from '../scrollbar'
 
 const SCROLL_POSITION_TOLERANCE = 1
+/** Rough height of one wheel notch when a device reports deltas in lines. */
+const LINE_HEIGHT_PX = 16
+
+/** Wheel deltas arrive in pixels, lines or pages depending on the device. */
+function toPixelDelta(event: WheelEvent, element: HTMLElement) {
+  if (event.deltaMode === 1) {
+    return event.deltaY * LINE_HEIGHT_PX
+  }
+  if (event.deltaMode === 2) {
+    return event.deltaY * element.clientHeight
+  }
+  return event.deltaY
+}
 
 export interface HorizontalScrollContainerProps {
   children: React.ReactNode
@@ -104,6 +116,42 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
     }
   }, [checkScrollability])
 
+  React.useEffect(() => {
+    const scrollElement = scrollRef.current
+    if (!scrollElement || isExpanded) {
+      return
+    }
+
+    // A plain vertical wheel over the strip scrolls it sideways, the way horizontal
+    // tab strips behave. At either end nothing is consumed, so the page still scrolls.
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey) {
+        return
+      }
+      // Trackpad and tilt-wheel gestures already move the strip natively.
+      if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) {
+        return
+      }
+
+      const maxScrollLeft = scrollElement.scrollWidth - scrollElement.clientWidth
+      if (maxScrollLeft <= SCROLL_POSITION_TOLERANCE) {
+        return
+      }
+
+      const delta = toPixelDelta(event, scrollElement)
+      const nextScrollLeft = Math.min(Math.max(scrollElement.scrollLeft + delta, 0), maxScrollLeft)
+      if (delta === 0 || nextScrollLeft === scrollElement.scrollLeft) {
+        return
+      }
+
+      event.preventDefault()
+      scrollElement.scrollLeft = nextScrollLeft
+    }
+
+    scrollElement.addEventListener('wheel', handleWheel, { passive: false })
+    return () => scrollElement.removeEventListener('wheel', handleWheel)
+  }, [isExpanded])
+
   return (
     <div
       className={cn(
@@ -112,9 +160,11 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
         className
       )}
       onClick={expandable ? handleContainerClick : undefined}>
-      <Scrollbar
+      <div
         ref={scrollRef}
-        className="flex min-w-0 flex-1 overflow-y-hidden"
+        data-horizontal-scroll-viewport=""
+        // Padding keeps the items' halos inside the scroll clip; the margin cancels it.
+        className="-m-[3px] flex min-w-0 flex-1 overflow-y-hidden p-[3px]"
         style={{
           gap,
           overflowX: expandable && isExpanded ? 'hidden' : 'auto',
@@ -123,7 +173,7 @@ const HorizontalScrollContainer: React.FC<HorizontalScrollContainerProps> = ({
           scrollbarWidth: 'none'
         }}>
         {children}
-      </Scrollbar>
+      </div>
       {canScrollLeft && !isExpanded && (
         <Button
           type="button"

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useState } from 'react'
 
-import { Scrollbar } from '@cherrystudio/ui'
+import { ScrollArea } from '@cherrystudio/ui'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { cn } from '@renderer/utils/style'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { isLoginBasedProvider } from '@shared/utils/provider'
 
 import ProviderHeader from './components/ProviderHeader'
@@ -47,14 +48,18 @@ function ProviderSettingSections({
 
   return (
     <>
-      <Scrollbar ref={setScrollElement} className={providerDetailColumnClasses.scrollStrip}>
+      <ScrollArea
+        className="min-h-0 flex-1"
+        viewportProps={{ ref: setScrollElement, className: providerDetailColumnClasses.scrollViewport }}>
         <div className={cn(providerDetailColumnClasses.sectionStack, isLoginBased && 'gap-3')}>
-          <AuthenticationSection
-            providerId={providerId}
-            onRequestModelPullGuide={requestModelPullGuide}
-            onOpenApiSetup={() => openApiSetup('api-key')}
-            onContinueApiSetup={() => openApiSetup('models')}
-          />
+          {providerId !== LOCAL_LLM_PROVIDER_ID && (
+            <AuthenticationSection
+              providerId={providerId}
+              onRequestModelPullGuide={requestModelPullGuide}
+              onOpenApiSetup={() => openApiSetup('api-key')}
+              onContinueApiSetup={() => openApiSetup('models')}
+            />
+          )}
           <div className="flex shrink-0 flex-col">
             <ModelList
               scrollElement={scrollElement}
@@ -64,8 +69,8 @@ function ProviderSettingSections({
             />
           </div>
         </div>
-      </Scrollbar>
-      {apiSetupStep ? (
+      </ScrollArea>
+      {apiSetupStep && providerId !== LOCAL_LLM_PROVIDER_ID ? (
         <Suspense fallback={null}>
           <ProviderApiSetupDialog providerId={providerId} initialStep={apiSetupStep} onClose={closeApiSetup} />
         </Suspense>
@@ -104,6 +109,7 @@ function ProviderSettingContent({
 export default function ProviderSetting({ providerId, initialApiSetupStep, onApiSetupClosed }: ProviderSettingProps) {
   const { provider } = useProvider(providerId)
   const { theme } = useTheme()
+  const Content = providerId === LOCAL_LLM_PROVIDER_ID ? ProviderSettingSections : ProviderSettingContent
 
   if (!provider) {
     return null
@@ -118,7 +124,7 @@ export default function ProviderSetting({ providerId, initialApiSetupStep, onApi
               <ProviderHeader providerId={providerId} />
             </div>
           </div>
-          <ProviderSettingContent
+          <Content
             providerId={providerId}
             isLoginBased={isLoginBasedProvider(provider)}
             initialApiSetupStep={initialApiSetupStep}

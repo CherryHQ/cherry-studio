@@ -1,7 +1,8 @@
 /**
  * Agent session domain API handlers.
  *
- * Sessions are pure agent instances. Cognitive config (model / instructions /
+ * Sessions are agent instances with a per-session model override (`model`,
+ * null follows the parent agent). Remaining cognitive config (instructions /
  * mcps / disabledTools / configuration) lives on the parent agent and is
  * fetched separately; the selected workspace is exposed as a normalized
  * session relation.
@@ -15,7 +16,7 @@ import {
   CreateAgentSessionSchema,
   LatestAgentSessionQuerySchema,
   ListAgentSessionsQuerySchema,
-  SetAgentSessionWorkspaceSchema,
+  MoveAgentSessionSchema,
   UpdateAgentSessionSchema
 } from '@shared/data/api/schemas/agentSessions'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -44,9 +45,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
   },
 
   '/agent-sessions/:sessionId': {
-    GET: async ({ params }) => {
-      return agentSessionService.getConversationById(params.sessionId)
-    },
+    GET: async ({ params }) => agentSessionService.getConversationById(params.sessionId),
 
     PATCH: async ({ params, body }) => {
       // Mutations scope like reads: background sessions are not addressable here.
@@ -57,12 +56,12 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     }
   },
 
-  '/agent-sessions/:sessionId/workspace': {
-    PUT: async ({ params, body }) => {
+  '/agent-sessions/:sessionId/move': {
+    POST: async ({ params, body }) => {
       agentSessionService.getConversationById(params.sessionId)
-      const parsed = SetAgentSessionWorkspaceSchema.safeParse(body)
+      const parsed = MoveAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionService.setWorkspace(params.sessionId, parsed.data)
+      return agentSessionService.move(params.sessionId, parsed.data)
     }
   },
 
@@ -80,7 +79,7 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     PATCH: async ({ body }) => {
       const parsed = OrderBatchRequestSchema.parse(body)
       // Mutations scope like reads: background sessions are not addressable here.
-      parsed.moves.forEach((move) => agentSessionService.getConversationById(move.id))
+      agentSessionService.assertConversationsAvailable(parsed.moves.map((move) => move.id))
       agentSessionService.reorderBatch(parsed.moves)
       return undefined
     }

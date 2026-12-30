@@ -20,6 +20,7 @@
 import { isEqual } from 'es-toolkit/compat'
 
 import { loggerService } from '@logger'
+import { formatFileSize } from '@renderer/utils/file'
 import type {
   InferSharedCacheValue,
   InferUseCacheValue,
@@ -39,6 +40,12 @@ import type {
 } from '@shared/data/cache/cacheTypes'
 
 const STORAGE_PERSIST_KEY = 'cs_cache_persist'
+export const DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES = 512
+
+export interface CacheServiceOptions {
+  /** Maximum number of unsubscribed, hook-free memory cache entries retained before LRU eviction. */
+  maxInactiveMemoryEntries?: number
+}
 
 const logger = loggerService.withContext('CacheService')
 
@@ -102,8 +109,12 @@ export class CacheService {
   // Hook reference tracking (reference-counted)
   private activeHookCounts = new Map<string, number>()
 
+  // Explicit consumer retention tracking (survives detached React subscriptions, e.g. hidden <Activity>)
+  private retainedKeyCounts = new Map<string, number>()
+
   // Subscription management
   private subscribers = new Map<string, Set<CacheSubscriber>>()
+  private readonly maxInactiveMemoryEntries: number
 
   // Persist cache debounce
   private memoryExpiryTimer?: ReturnType<typeof setTimeout>
@@ -117,8 +128,57 @@ export class CacheService {
   private sharedCacheReadyCallbacks: Array<() => void> = []
   private sharedKeysUpdatedDuringInitialSync = new Set<string>()
 
-  constructor() {
+  constructor(options?: CacheServiceOptions) {
+    const cap = options?.maxInactiveMemoryEntries ?? DEFAULT_MAX_INACTIVE_MEMORY_ENTRIES
+    this.maxInactiveMemoryEntries = Math.max(0, Math.floor(cap))
     this.initialize()
+  }
+
+  private hasActiveMemoryConsumers(key: string): boolean {
+    return (
+      (this.activeHookCounts.get(key) ?? 0) > 0 ||
+      (this.subscribers.get(key)?.size ?? 0) > 0 ||
+      (this.retainedKeyCounts.get(key) ?? 0) > 0
+    )
+  }
+
+  private isEvictableMemoryEntry(key: string, entry: CacheEntry, now: number): boolean {
+    if (this.hasActiveMemoryConsumers(key)) return false
+    // Entries with an active explicit TTL (e.g. 24h idle composer drafts) expire on their own timer
+    // rather than being evicted early by unrelated inactive LRU churn.
+    if (entry.expireAt !== undefined && entry.expireAt > now) return false
+    return true
+  }
+
+  private touchMemoryEntry(key: string, entry: CacheEntry): void {
+    this.memoryCache.delete(key)
+    this.memoryCache.set(key, entry)
+  }
+
+  private evictInactiveMemoryOverflow(): void {
+    if (this.memoryCache.size <= this.maxInactiveMemoryEntries) return
+    const now = Date.now()
+    const expired: string[] = []
+    let evictableCount = 0
+    for (const [key, entry] of this.memoryCache) {
+      if (entry.expireAt !== undefined && entry.expireAt <= now) {
+        expired.push(key)
+        continue
+      }
+      if (this.isEvictableMemoryEntry(key, entry, now)) evictableCount += 1
+    }
+    for (const key of expired) {
+      this.memoryCache.delete(key)
+      this.notifySubscribers(key)
+    }
+    if (evictableCount <= this.maxInactiveMemoryEntries) return
+    let excess = evictableCount - this.maxInactiveMemoryEntries
+    for (const [key, entry] of this.memoryCache) {
+      if (excess <= 0) break
+      if (!this.isEvictableMemoryEntry(key, entry, now)) continue
+      this.memoryCache.delete(key)
+      excess -= 1
+    }
   }
 
   /**
@@ -213,6 +273,10 @@ export class CacheService {
       return undefined
     }
 
+    // Refresh LRU recency on hit so frequently read inactive keys stay warm.
+    if (this.memoryCache.size > 1) {
+      this.touchMemoryEntry(key, entry)
+    }
     return entry.value
   }
 
@@ -282,6 +346,9 @@ export class CacheService {
     // Value comparison optimization: deep-equal value is treated as unchanged
     // so object/array/Record values are short-circuited by content, not reference.
     if (existingEntry && isEqual(existingEntry.value, value)) {
+      if (this.memoryCache.size > 1) {
+        this.touchMemoryEntry(key, existingEntry)
+      }
       // Value is same, only update TTL if needed
       const newExpireAt = ttl ? Date.now() + ttl : undefined
       if (!Object.is(existingEntry.expireAt, newExpireAt)) {
@@ -299,7 +366,8 @@ export class CacheService {
       expireAt: ttl ? Date.now() + ttl : undefined
     }
 
-    this.memoryCache.set(key, entry)
+    this.touchMemoryEntry(key, entry)
+    this.evictInactiveMemoryOverflow()
     this.scheduleMemoryExpiry(entry.expireAt)
     this.notifySubscribers(key)
     logger.verbose(`Updated memory cache for key "${key}"`)
@@ -647,6 +715,35 @@ export class CacheService {
     return true
   }
 
+  /** Counts concrete shared cache entries whose keys start with `prefix`. */
+  countSharedByPrefix(prefix: string): number {
+    let count = 0
+    for (const key of this.sharedCache.keys()) {
+      if (key.startsWith(prefix)) count += 1
+    }
+    return count
+  }
+
+  /** Deletes every shared cache key starting with `prefix` (unprotected keys only). */
+  deleteSharedByPrefix(prefix: string, options?: { readonly broadcast?: boolean }): number {
+    let removed = 0
+    for (const key of [...this.sharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      if (this.activeHookCounts.get(key)) continue
+      this.sharedCache.delete(key)
+      this.notifySubscribers(key)
+      if (options?.broadcast !== false) {
+        this.broadcastSync({
+          type: 'shared',
+          key,
+          value: undefined
+        })
+      }
+      removed += 1
+    }
+    return removed
+  }
+
   // ============ Persist Cache (Cross-window + localStorage) ============
 
   /**
@@ -696,6 +793,9 @@ export class CacheService {
 
     this.persistCache.set(key, nextValue)
     this.notifySubscribers(key)
+
+    // A subscriber may have synchronously published a newer value.
+    if (this.persistCache.get(key) !== nextValue) return
 
     // Broadcast to other windows — the resolved value, never the updater itself
     this.broadcastSync({
@@ -759,10 +859,51 @@ export class CacheService {
 
     if (currentCount === 1) {
       this.activeHookCounts.delete(key)
+      const entry = this.memoryCache.get(key)
+      if (entry && !this.hasActiveMemoryConsumers(key)) {
+        this.touchMemoryEntry(key, entry)
+        this.evictInactiveMemoryOverflow()
+      }
       return
     }
 
     this.activeHookCounts.set(key, currentCount - 1)
+  }
+
+  /**
+   * Explicitly retain a schema-defined memory cache key against inactive LRU eviction
+   * across detached React subscriptions (e.g. hidden `<Activity>` subtrees or window-lifetime snapshots).
+   */
+  retain<K extends UseCacheKey>(key: K): () => void {
+    return this.retainInternal(key)
+  }
+
+  /**
+   * Explicitly retain a casual/dynamic memory cache key against inactive LRU eviction.
+   */
+  retainCasual(key: Exclude<string, UseCacheKey>): () => void {
+    return this.retainInternal(key)
+  }
+
+  private retainInternal(key: string): () => void {
+    this.retainedKeyCounts.set(key, (this.retainedKeyCounts.get(key) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const current = this.retainedKeyCounts.get(key)
+      if (!current) return
+      if (current === 1) {
+        this.retainedKeyCounts.delete(key)
+        const entry = this.memoryCache.get(key)
+        if (entry && !this.hasActiveMemoryConsumers(key)) {
+          this.touchMemoryEntry(key, entry)
+          this.evictInactiveMemoryOverflow()
+        }
+        return
+      }
+      this.retainedKeyCounts.set(key, current - 1)
+    }
   }
 
   // ============ Statistics ============
@@ -804,7 +945,7 @@ export class CacheService {
       withTTLCount: memory.summary.withTTLCount + shared.summary.withTTLCount,
       hookReferences: memory.summary.hookReferences + shared.summary.hookReferences + persist.summary.hookReferences,
       estimatedBytes: totalBytes,
-      estimatedSize: this.formatBytes(totalBytes)
+      estimatedSize: formatFileSize(totalBytes)
     }
 
     return {
@@ -932,17 +1073,6 @@ export class CacheService {
     }
   }
 
-  /**
-   * Format bytes to human-readable size
-   */
-  private formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const k = 1024
-    const sizes = ['B', 'KB', 'MB', 'GB']
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return `${(bytes / Math.pow(k, i)).toFixed(2)} ${sizes[i]}`
-  }
-
   // ============ Shared Cache Ready State Management ============
 
   /**
@@ -1051,6 +1181,11 @@ export class CacheService {
       keySubscribers.delete(callback)
       if (keySubscribers.size === 0) {
         this.subscribers.delete(key)
+        const entry = this.memoryCache.get(key)
+        if (entry && !this.hasActiveMemoryConsumers(key)) {
+          this.touchMemoryEntry(key, entry)
+          this.evictInactiveMemoryOverflow()
+        }
       }
     }
   }
@@ -1114,9 +1249,10 @@ export class CacheService {
   }
 
   /**
-   * Save persist cache to localStorage with size validation
+   * Save persist cache to localStorage with size validation.
+   * Returns `true` when the snapshot was durably written, `false` on storage failure.
    */
-  private savePersistCache(): void {
+  private savePersistCache(): boolean {
     try {
       const data: Record<string, any> = {}
       for (const [key, value] of this.persistCache.entries()) {
@@ -1135,9 +1271,27 @@ export class CacheService {
 
       localStorage.setItem(STORAGE_PERSIST_KEY, jsonData)
       logger.verbose(`Saved persist cache to localStorage, size: ${(size / (1024 * 1024)).toFixed(2)} MB`)
+      return true
     } catch (error) {
       logger.error('Failed to save persist cache:', error as Error)
+      return false
     }
+  }
+
+  /** Synchronously flushes any pending debounced persist save to localStorage. */
+  flushPersistNow(): boolean {
+    if (this.persistSaveTimer) {
+      clearTimeout(this.persistSaveTimer)
+      this.persistSaveTimer = undefined
+    }
+    const saved = this.savePersistCache()
+    if (saved) {
+      this.persistDirty = false
+      return true
+    }
+    this.persistDirty = true
+    this.schedulePersistSave()
+    return false
   }
 
   /**
@@ -1151,8 +1305,10 @@ export class CacheService {
     }
 
     this.persistSaveTimer = setTimeout(() => {
-      this.savePersistCache()
-      this.persistDirty = false
+      this.persistSaveTimer = undefined
+      if (this.savePersistCache()) {
+        this.persistDirty = false
+      }
     }, this.PERSIST_SAVE_DEBOUNCE_MS)
   }
 
@@ -1209,6 +1365,7 @@ export class CacheService {
         this.sharedCache.set(message.key, entry)
         this.notifySubscribers(message.key)
       } else if (message.type === 'persist') {
+        if (isEqual(this.persistCache.get(message.key as RendererPersistCacheKey), message.value)) return
         // Update persist cache (other windows only update memory, not localStorage)
         this.persistCache.set(message.key as RendererPersistCacheKey, message.value)
         this.notifySubscribers(message.key)
@@ -1251,6 +1408,7 @@ export class CacheService {
 
     // Clear tracking
     this.activeHookCounts.clear()
+    this.retainedKeyCounts.clear()
     this.subscribers.clear()
 
     logger.debug('CacheService cleanup completed')

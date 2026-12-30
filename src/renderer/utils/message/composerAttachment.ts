@@ -1,9 +1,10 @@
-import type { ComposerFileKind, FileMetadata, FileType } from '@renderer/types/file'
+import type { ComposerFileKind, FileMetadata } from '@renderer/types/file'
 import {
   createComposerFileTokenSourceId,
   getComposerFileTokenSourceId
 } from '@renderer/utils/message/composerFileTokenSource'
-import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import type { FileUIPart } from '@shared/data/types/message'
+import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType } from '@shared/types/file'
 
 /**
  * Lean, composer-owned v2 attachment descriptor. Replaces legacy `FileMetadata`
@@ -48,6 +49,8 @@ export interface ComposerAttachment {
   type: FileType
   /** Pasted-text marker (existing composer-only kind). */
   composerFileKind?: ComposerFileKind
+  /** Pre-published internal file part (e.g. from remote upload intake); reused verbatim at send. */
+  prePublishedPart?: FileUIPart
 }
 
 /**

@@ -1,7 +1,7 @@
 import type { ToastType } from '@cherrystudio/ui'
 import type { SerializedError } from '@renderer/types/error'
-import { serializeHealthCheckError } from '@renderer/utils/error'
-import { aiErrorDetail } from '@shared/ipc/errors/ai'
+import { getErrorMessage, serializeHealthCheckError } from '@renderer/utils/error'
+import { aiErrorDetail, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ErrorCategory } from '@shared/utils/errorCategory'
 
 export type ErrorToastAction = 'configure' | 'billing' | 'retry' | 'trimContext' | 'switchModel' | 'mcp'
@@ -20,6 +20,7 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   quota: { type: 'warning', action: 'billing' },
   rate_limit: { type: 'info', action: 'retry' },
   context_length: { type: 'warning', action: 'trimContext' },
+  prefill_memory: { type: 'warning' },
   payload: { type: 'warning' },
   network: { type: 'info', action: 'retry' },
   proxy: { type: 'info', action: 'retry' },
@@ -30,6 +31,7 @@ export const errorToastPresentations: Record<ErrorCategory, ErrorToastPresentati
   knowledge: { type: 'warning' },
   ocr: { type: 'warning' },
   mcp: { type: 'warning', action: 'mcp' },
+  dsh: { type: 'info', action: 'retry' },
   parse: { type: 'warning' },
   unknown: { type: 'error' }
 }
@@ -38,6 +40,9 @@ export function serializeToastError(error: unknown): SerializedError {
   const detail = aiErrorDetail(error)
   if (detail) return detail
   const serialized = serializeHealthCheckError(error)
+  if (aiStreamAdmissionReason(error)) {
+    return { ...serialized, message: getErrorMessage(error) }
+  }
   if (typeof error !== 'object' || error === null) return serialized
   // Keep structured provider categories/status and retry wrappers lost by generic Error serialization.
   return {
