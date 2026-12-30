@@ -322,6 +322,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
 
       - name: Build Windows
+        id: build-windows
         if: matrix.target.platform == 'windows'
         shell: bash
         run: |
@@ -329,6 +330,7 @@ jobs:
             rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
             pnpm exec electron-builder --win dir --${{ matrix.target.arch }} --publish never
             node scripts/packaging/build-win-rust-installer.js --arch ${{ matrix.target.arch }} --preview
+            echo "has_portable=true" >> "$GITHUB_OUTPUT"
           else
             pnpm exec electron-builder --win nsis --${{ matrix.target.arch }} --publish never
           fi
@@ -381,6 +383,24 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Upload preview x64 portable
+        if: matrix.target.platform == 'windows' && steps.build-windows.outputs.has_portable == 'true' && (matrix.target.arch == 'all' || matrix.target.arch == 'x64')
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-x64-portable.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload preview arm64 portable
+        if: matrix.target.platform == 'windows' && steps.build-windows.outputs.has_portable == 'true' && (matrix.target.arch == 'all' || matrix.target.arch == 'arm64')
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*-arm64-portable.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Save Electron build cache
         if: steps.electron-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -421,12 +441,13 @@ jobs:
             const platforms = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
             const rows = [];
             for (const artifact of artifacts.sort((a, b) => a.name.localeCompare(b.name))) {
-              const match = /^Cherry-Studio-(\d+\.\d+\.\d+-preview-[0-9a-f]{7})-(win|mac|linux)-(x64|arm64)(?:-setup\.exe|\.dmg|\.AppImage)$/.exec(artifact.name);
+              const match = /^Cherry-Studio-(\d+\.\d+\.\d+-preview-[0-9a-f]{7})-(win|mac|linux)-(x64|arm64)(-setup\.exe|-portable\.exe|\.dmg|\.AppImage)$/.exec(artifact.name);
               if (artifact.expired || !match) continue;
-              const [, version, platform, arch] = match;
+              const [, version, platform, arch, suffix] = match;
+              const label = suffix === '-portable.exe' ? 'Windows (Portable)' : platforms[platform];
               const size = `${(artifact.size_in_bytes / 1024 / 1024).toFixed(1)} MiB`;
               const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}/artifacts/${artifact.id}`;
-              rows.push(`| ${platforms[platform]} | ${arch} | ${version} | ${size} | [Download](${url}) |`);
+              rows.push(`| ${label} | ${arch} | ${version} | ${size} | [Download](${url}) |`);
             }
             const lines = [
               '## Preview downloads',

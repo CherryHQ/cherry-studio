@@ -1644,15 +1644,18 @@ describe('release workflow gates', () => {
     expect(() => execFileSync('bash', ['-e', '-c', validation.run], { cwd: root, env, stdio: 'pipe' })).toThrow()
   })
 
-  it('uploads one directly downloadable installer per preview architecture', () => {
+  it('uploads directly downloadable installers and Windows portable builds per preview architecture', () => {
     const workflow = parse(fs.readFileSync(path.join(workflowRoot, 'preview-release.yml'), 'utf8'))
     const uploads = workflow.jobs.build.steps.filter((step: { uses?: string }) =>
       step.uses?.startsWith('actions/upload-artifact@')
     )
 
-    expect(uploads).toHaveLength(2)
+    expect(uploads).toHaveLength(4)
+    const installerUploads = uploads.slice(0, 2)
+    const portableUploads = uploads.slice(2, 4)
+
     for (const [index, arch] of ['x64', 'arm64'].entries()) {
-      const options = uploads[index].with
+      const options = installerUploads[index].with
       expect(options.archive).toBe(false)
       expect(options['if-no-files-found']).toBe('error')
       const patterns = options.path.trim().split('\n')
@@ -1674,6 +1677,13 @@ describe('release workflow gates', () => {
         expect(selected[0]).toContain('Cherry-Studio-2.')
         expect(selected[0].endsWith(`-${arch}${suffix}`)).toBe(true)
       }
+
+      const portableStep = portableUploads[index]
+      expect(portableStep.if).toContain("matrix.target.platform == 'windows'")
+      expect(portableStep.if).toContain("steps.build-windows.outputs.has_portable == 'true'")
+      expect(portableStep.with.archive).toBe(false)
+      expect(portableStep.with['if-no-files-found']).toBe('error')
+      expect(portableStep.with.path.trim()).toBe(`dist/*-${arch}-portable.exe`)
     }
   })
 
@@ -1689,7 +1699,8 @@ describe('release workflow gates', () => {
       { id: 103, name: 'Cherry-Studio-2.0.14-preview-1234567-linux-arm64.AppImage', size_in_bytes: 3145728 },
       { id: 104, name: 'Cherry-Studio-2.0.14-preview-1234567-win-arm64-setup.exe', expired: true },
       { id: 105, name: 'unrelated.zip' },
-      { id: 106, name: 'Cherry-Studio-CN-2.0.14-preview-1234567-mac-arm64.dmg' }
+      { id: 106, name: 'Cherry-Studio-CN-2.0.14-preview-1234567-mac-arm64.dmg' },
+      { id: 107, name: 'Cherry-Studio-2.0.14-preview-1234567-win-x64-portable.exe', size_in_bytes: 1572864 }
     ]
     let output = ''
     const github = {
@@ -1721,9 +1732,10 @@ describe('release workflow gates', () => {
       expect(output).not.toContain('[Download]')
     } else {
       expect(output).toContain('| Windows | x64 | 2.0.14-preview-1234567 | 1.0 MiB |')
+      expect(output).toContain('| Windows (Portable) | x64 | 2.0.14-preview-1234567 | 1.5 MiB |')
       expect(output).toContain('| macOS | arm64 | 2.0.14-preview-1234567 | 2.5 MiB |')
       expect(output).toContain('| Linux | arm64 | 2.0.14-preview-1234567 | 3.0 MiB |')
-      for (const id of [101, 102, 103]) {
+      for (const id of [101, 102, 103, 107]) {
         expect(output).toContain(
           `[Download](https://github.com/CherryHQ/cherry-studio/actions/runs/42/artifacts/${id})`
         )
