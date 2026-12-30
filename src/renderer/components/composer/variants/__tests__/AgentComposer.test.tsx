@@ -5070,6 +5070,54 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.tokens).not.toContainEqual(expect.objectContaining({ id: 'skill:stale' }))
   })
 
+  it.each([
+    ['keeps', 'assistant'],
+    ['removes', undefined]
+  ] as const)('%s the chip of a skill that ships with Cherry Assistant for the role %s', async (_result, role) => {
+    const skill = { name: 'File tasks', filename: 'cherry-file-tasks', builtinRole: 'assistant' } as const
+    const promptText = 'Use the cherry-file-tasks skill.'
+    const token = {
+      id: 'skill:cherry-file-tasks',
+      kind: 'skill' as const,
+      label: skill.name,
+      promptText,
+      payload: skill
+    }
+    const agent = createControlledAgent()
+    agent.configuration = { ...agent.configuration, builtin_role: role }
+    mocks.availableSkills = [pdfSkill]
+    // A saved chip is checked against the selectable skills once the workspace has changed.
+    MockCacheUtils.setInitialState({
+      memory: [
+        [
+          'agent.composer_draft.session_session-1',
+          {
+            text: `${promptText} Tidy up`,
+            tokens: [{ ...token, index: 0, textOffset: 0 }],
+            files: [],
+            knowledgeBaseIds: [],
+            workspaceKey: 'workspace-old\0/old-workspace',
+            agentId: 'agent-1'
+          }
+        ]
+      ]
+    })
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        resolvedAgent={agent}
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+
+    await waitFor(() => expect(mocks.surfaceProps?.text?.trim()).toBe(role ? `${promptText} Tidy up` : 'Tidy up'))
+    expect(mocks.surfaceProps?.draftTokens?.map(({ id }) => id)).toEqual(role ? [token.id] : [])
+    expect(mocks.surfaceProps?.tokens?.map(({ id }) => id)).toEqual(role ? [token.id] : [])
+  })
+
   it('uses an ephemeral launch draft, selects its skill, and focuses without caching', async () => {
     const issueReporter = { name: 'issue-reporter', filename: 'issue-reporter' }
     const issueReporterToken = {

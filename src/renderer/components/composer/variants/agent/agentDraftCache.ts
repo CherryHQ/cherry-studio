@@ -62,6 +62,16 @@ export function getSkillFromCachedToken(token: ComposerSerializedToken): LocalSk
   }
 }
 
+/** Skills that ship with a built-in Agent are not in the selectable list, but only that Agent can use them. */
+export function findUsableSkill(
+  token: ComposerSerializedToken,
+  selectable: ReadonlyMap<string, LocalSkill>,
+  builtinRole: string | undefined
+): LocalSkill | undefined {
+  const skill = getSkillFromCachedToken(token)
+  return skill.builtinRole && skill.builtinRole === builtinRole ? skill : selectable.get(skill.filename)
+}
+
 export function getCachedSkillTokens(tokens: readonly ComposerSerializedToken[]) {
   return tokens.filter((token) => token.kind === 'skill' && !isComposerSkillCommandToken(token))
 }

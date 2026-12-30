@@ -1743,7 +1743,7 @@ const ChatComposerInner = ({
     hiddenDraft: queuedEditId ? ordinaryDraft : undefined,
     topicId: streamScopeKey,
     enabled: !editingMessageForCurrentTopic,
-    replaceDraft: (nextText) => {
+    replaceDraft: ({ text: nextText }) => {
       if (queuedEditId && composerDraftService.read(draftCacheKey) !== revision) return
       releaseFollowupEditRef.current()
       exitInputHistoryPreview()

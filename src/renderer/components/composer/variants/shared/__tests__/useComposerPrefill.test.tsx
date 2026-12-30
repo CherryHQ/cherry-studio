@@ -7,20 +7,22 @@ import type { ComposerSerializedDraft } from '@renderer/components/composer/toke
 import { cacheService } from '@renderer/data/CacheService'
 import { popup } from '@renderer/services/popup'
 
-import { requestComposerPrefill, useComposerPrefill } from '../useComposerPrefill'
+import { type ComposerPrefill, requestComposerPrefill, useComposerPrefill } from '../useComposerPrefill'
 
 const TOPIC_ID = 'topic-a'
 
 function Composer({
   initialText = '',
+  initialTokens = [],
   topicId = TOPIC_ID,
   editing = false
 }: {
   initialText?: string
+  initialTokens?: ComposerSerializedDraft['tokens']
   topicId?: string
   editing?: boolean
 }) {
-  const [draft, setDraft] = useState<ComposerSerializedDraft>({ text: initialText, tokens: [] })
+  const [draft, setDraft] = useState<ComposerSerializedDraft>({ text: initialText, tokens: initialTokens })
   const [focused, setFocused] = useState(false)
   const actionsRef = useRef({
     getDraft: () => draft,
@@ -30,19 +32,20 @@ function Composer({
   useComposerPrefill(actionsRef, {
     topicId,
     enabled: !editing,
-    replaceDraft: (text) => setDraft({ text, tokens: [] })
+    replaceDraft: setDraft
   })
   return (
     <>
       <textarea aria-label="Draft" value={draft.text} readOnly />
       <output data-testid="focused">{String(focused)}</output>
+      <output data-testid="chips">{draft.tokens.map(({ id }) => id).join()}</output>
     </>
   )
 }
 
-const prefill = (topicId: string, text: string) =>
+const prefill = (topicId: string, request: string | ComposerPrefill) =>
   act(async () => {
-    requestComposerPrefill(topicId, text)
+    requestComposerPrefill(topicId, request)
   })
 
 describe('useComposerPrefill', () => {
@@ -173,5 +176,53 @@ describe('useComposerPrefill', () => {
 
     expect(popup.confirm).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('draft')
+  })
+
+  describe('texts that the caller left itself', () => {
+    const skillChip = { id: 'skill:tidy', kind: 'skill' as const, label: 'Tidy', index: 0, textOffset: 0 }
+    const fileChip = { id: 'file:invoice', kind: 'file' as const, label: 'invoice.pdf', index: 1, textOffset: 0 }
+    const request = { text: 'Rename my photos', ownTexts: ['Tidy my folder', 'Rename my photos'] }
+    const draft = () => screen.getByRole('textbox', { name: 'Draft' })
+
+    it('replaces an untouched one without asking and brings its chips along', async () => {
+      render(<Composer initialText="Tidy my folder" initialTokens={[{ ...skillChip, id: 'skill:old' }]} />)
+
+      await prefill(TOPIC_ID, { ...request, tokens: [skillChip] })
+
+      expect(popup.confirm).not.toHaveBeenCalled()
+      expect(draft()).toHaveValue('Rename my photos')
+      expect(screen.getByTestId('chips')).toHaveTextContent('skill:tidy')
+    })
+
+    it.each([
+      ['edited', 'Tidy my folder, please', [skillChip]],
+      ['with a file the user added', 'Tidy my folder', [skillChip, fileChip]]
+    ])('asks before it replaces one that was %s', async (_case, text, tokens) => {
+      vi.mocked(popup.confirm).mockResolvedValue(false)
+      render(<Composer initialText={text} initialTokens={tokens} />)
+
+      await prefill(TOPIC_ID, request)
+
+      expect(popup.confirm).toHaveBeenCalledTimes(1)
+      expect(draft()).toHaveValue(text)
+    })
+
+    it('clears only its own text when asked to leave the rest alone', async () => {
+      const view = render(<Composer initialText="My own question" />)
+      await prefill(TOPIC_ID, { ...request, text: '', onlyOwn: true })
+      expect(draft()).toHaveValue('My own question')
+
+      view.rerender(<Composer key="untouched" initialText="Tidy my folder" initialTokens={[skillChip]} />)
+      await prefill(TOPIC_ID, { ...request, text: '', onlyOwn: true })
+      expect(draft()).toHaveValue('')
+      expect(popup.confirm).not.toHaveBeenCalled()
+    })
+
+    it('leaves the focus where it is on request', async () => {
+      render(<Composer />)
+      await prefill(TOPIC_ID, { ...request, focus: false })
+      expect(draft()).toHaveValue('Rename my photos')
+      expect(screen.getByTestId('focused')).toHaveTextContent('false')
+    })
   })
 })
