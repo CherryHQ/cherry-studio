@@ -9,6 +9,7 @@ import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
@@ -96,7 +97,7 @@ export function supportsAgentAvatarState(
   agent: AgentEntityIconAgent,
   fallbackModelId?: string | null
 ) {
-  if (iconType === 'none' || !agent || agent.localRuntime) return false
+  if (iconType === 'none' || !agent || isBaseLocalAgent(agent)) return false
 
   const modelAvatarModel = buildModelAvatarModel(agent.model ?? fallbackModelId, agent.modelName)
   if (iconType === 'model' && modelAvatarModel) return false
@@ -118,7 +119,8 @@ export function renderAgentEntityIcon(
 ) {
   if (iconType === 'none') return undefined
 
-  if (agent?.localRuntime) return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
+  if (isBaseLocalAgent(agent) && agent?.localRuntime)
+    return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
 
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />

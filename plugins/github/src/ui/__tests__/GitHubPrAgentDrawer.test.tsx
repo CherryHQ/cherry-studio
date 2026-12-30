@@ -343,22 +343,24 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     })
   })
 
-  it('requests a worktree for the displayed head and offers to refresh after a revision mismatch', async () => {
+  it('keeps the rejected worktree head blocked until the refreshed PR supplies a different commit', async () => {
     const prKey = 'github.com::alice\0org/app#55'
-    const onRefreshDetail = vi.fn()
+    const onRefreshDetail = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
     mockSessionCreate.mockResolvedValueOnce({ headMoved: true })
 
-    render(
+    const drawer = (headRefOid: string, refreshing = false) => (
       <Drawer
         key={prKey}
         prKey={prKey}
         owner="org"
         repo="app"
-        detail={{ number: 55, title: 'Head move', headRefName: 'fix.LOCK', headRefOid: OID_A }}
+        detail={{ number: 55, title: 'Head move', headRefName: 'fix.LOCK', headRefOid }}
+        refreshing={refreshing}
         onRefreshDetail={onRefreshDetail}
         onClose={vi.fn()}
       />
     )
+    const { rerender } = render(drawer(OID_A))
 
     const createBtn = await screen.findByTestId<HTMLButtonElement>('github-pr-agent-create')
     await waitFor(() => expect(createBtn.disabled).toBe(false))
@@ -374,10 +376,41 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       workspaceId: 'ws-a'
     })
 
-    const refreshBtn = await screen.findByTestId('github-pr-agent-refresh-pr')
+    const refresh = await screen.findByRole<HTMLButtonElement>('button', { name: 'pr.agent.refresh_pr' })
+    await act(async () => {
+      fireEvent.click(refresh)
+    })
+    expect(onRefreshDetail).toHaveBeenCalledOnce()
     expect(screen.getByText('pr.agent.head_moved')).toBeTruthy()
-    fireEvent.click(refreshBtn)
-    await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(1))
+    expect(createBtn.disabled).toBe(true)
+
+    const worktree = screen.getByRole('checkbox')
+    fireEvent.click(worktree)
+    expect(createBtn.disabled).toBe(false)
+    fireEvent.click(worktree)
+    expect(createBtn.disabled).toBe(true)
+
+    rerender(drawer(OID_A, true))
+    const retry = screen.getByRole<HTMLButtonElement>('button', { name: 'pr.agent.refresh_pr' })
+    expect(retry.disabled).toBe(true)
+    rerender(drawer(OID_A.toUpperCase()))
+    expect(retry.disabled).toBe(false)
+    expect(createBtn.disabled).toBe(true)
+    await act(async () => {
+      fireEvent.click(retry)
+    })
+    expect(onRefreshDetail).toHaveBeenCalledTimes(2)
+    rerender(drawer(''))
+    expect(screen.getByText('pr.agent.head_moved')).toBeTruthy()
+
+    rerender(drawer(OID_B))
+    expect(screen.queryByText('pr.agent.head_moved')).toBeNull()
+    expect(createBtn.disabled).toBe(false)
+    mockSessionCreate.mockResolvedValueOnce({ id: 'new-session', name: 'PR #55' } as AgentSessionSummary)
+    fireEvent.click(createBtn)
+    await waitFor(() =>
+      expect(mockSessionCreate).toHaveBeenLastCalledWith(expect.objectContaining({ headRefOid: OID_B }))
+    )
   })
 
   it('B4: prunes only confirmed-missing sessions, preserves transient failures with retry, and keeps concurrently added IDs', async () => {

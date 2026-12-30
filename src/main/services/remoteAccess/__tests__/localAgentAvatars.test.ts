@@ -56,6 +56,13 @@ describe('Local Agent avatar catalog', () => {
     const fallback = agentAvatarSchema.parse(await resolveRemoteAgentAvatar({ type: 'local' }))
     expect(await resolveRemoteAgentAvatar({ type: 'local', localRuntime: { presetId: 'toString' } })).toEqual(fallback)
     expect(await resolveRemoteAgentAvatar({ type: 'claude-code' })).toBeUndefined()
+    expect(
+      await resolveRemoteAgentAvatar({
+        type: 'local',
+        localRuntime: { presetId: 'codex' },
+        configuration: { local_profile: true }
+      })
+    ).toBeUndefined()
 
     const descriptors = new Map<string, AgentAvatar>()
     for (const { id } of LOCAL_AGENT_PRESETS) {

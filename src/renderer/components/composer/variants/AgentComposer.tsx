@@ -97,7 +97,10 @@ import {
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
@@ -1384,7 +1387,20 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
   const sendQueuedPayload = async (
     payload: ComposerQueuedMessagePayload,
     followUp = false,
-    resendUnsentMessageId?: string
+    resendUnsentMessageId?: string,
+    sendDeps: Pick<
+      AgentComposerActionsDeps,
+      | 'accessiblePaths'
+      | 'agentId'
+      | 'chatSendMessage'
+      | 'launchOptions'
+      | 'launchSeed'
+      | 'saveHistory'
+      | 'sendDisabled'
+      | 'sessionId'
+      | 'sessionTopicId'
+      | 'supportsKnowledgeBases'
+    > = depsRef.current
   ) => {
     const {
       accessiblePaths,
@@ -1397,7 +1413,7 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
       sessionId,
       sessionTopicId,
       supportsKnowledgeBases
-    } = depsRef.current
+    } = sendDeps
     if (sendDisabled) return false
     try {
       const attachments = payload.attachments ?? []
@@ -1511,10 +1527,13 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
 
   const isActiveQueueScope = () => depsRef.current.composerMountedRef.current
 
-  const settleFailedRetainedEdit = (lease: FollowupEditLease | null) => {
-    const { queuedEditRef, settleRetainedFollowupEdit } = depsRef.current
+  const settleFailedRetainedEdit = (
+    lease: FollowupEditLease | null,
+    settleFn = depsRef.current.settleRetainedFollowupEdit
+  ) => {
+    const { queuedEditRef } = depsRef.current
     if (!lease) return
-    settleRetainedFollowupEdit?.(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
+    settleFn?.(lease, queuedEditRef.current?.itemId === lease.id ? 'restore' : 'release')
   }
 
   // After editItem hands over the queued item, keep live tokens and managed selections aligned
@@ -1547,6 +1566,7 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
   }
 
   const handleSendDraft = async (draft: ComposerSerializedDraft, options?: { steer?: boolean }) => {
+    const originatingDeps = depsRef.current
     const {
       agent,
       agentId,
@@ -1578,7 +1598,7 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
       t,
       workspaceKey,
       workspaceWarning
-    } = depsRef.current
+    } = originatingDeps
     if (sendDisabled || (agent?.type === 'local' && !agent.localRuntime?.enabled)) return
     if (directSendInFlightRef.current) return
     if (ordinaryDraftPersistenceEnabled && !isInputHistoryActive && !draftBinding?.isCurrent()) return
@@ -1629,7 +1649,7 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
     }
     const reject = () => {
       settleTemporary?.(false)
-      settleFailedRetainedEdit(retainedEdit)
+      settleFailedRetainedEdit(retainedEdit, settleRetainedFollowupEdit)
     }
 
     const invocation = parseAgentSlashCommand(payload.text)
@@ -1703,7 +1723,7 @@ function createAgentComposerActions(depsRef: { current: AgentComposerActionsDeps
     directSendInFlightRef.current = true
     setIsDirectSending(!backup)
     try {
-      sent = await sendQueuedPayload(payload, followUp)
+      sent = await sendQueuedPayload(payload, followUp, undefined, originatingDeps)
       if (sent && !backup) acceptDirect()
     } finally {
       if (!sent && backup)
@@ -1957,9 +1977,12 @@ const AgentComposerInner = ({
   const serviceTier = activeServiceTierOverride?.value ?? canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
   const capabilities = agent ? AGENT_RUNTIME_CAPABILITIES[agent.type] : undefined
-  const supportsCherrySkills = capabilities?.skills !== false
-  const supportsCherryMcp = capabilities?.mcp !== false
-  const supportsKnowledgeBases = capabilities?.knowledgeBases !== false
+  const localEffectiveCaps =
+    agent?.type === 'local' ? resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime) : undefined
+  const supportsLocalSessionMcp = localEffectiveCaps?.supportsSessionMcp ?? true
+  const supportsCherrySkills = capabilities ? capabilities.skills && supportsLocalSessionMcp : true
+  const supportsCherryMcp = capabilities ? capabilities.mcp && supportsLocalSessionMcp : true
+  const supportsKnowledgeBases = capabilities ? capabilities.knowledgeBases && supportsLocalSessionMcp : true
   const revision = useComposerDraftSnapshot(draftCacheKey)
   const ordinaryDraft = useMemo(
     () => restoreAgentDraft(revision, { workspaceKey, agentId }),

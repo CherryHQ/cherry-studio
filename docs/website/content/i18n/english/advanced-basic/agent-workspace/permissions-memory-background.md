@@ -21,6 +21,10 @@ Detected system or global package installs require approval and a live responder
 
 **Approve for Me** distinguishes commands from ordinary text: `git status` runs automatically, `git reset --hard` asks for this invocation, and the text in `echo 'git reset --hard'` is not treated as a Git command. Composite commands are checked as a whole; no part starts before approval. “Allow this invocation” does not authorize later commands. The card shows the origin, child-task link, full command, working directory and matching reasons.
 
+Moving, renaming or trashing files outside the working directory asks every time, however the path is written. When the location cannot be determined in advance, it asks as well. Moves within the working directory and commands that only read files are not affected.
+
+A command that would overwrite an existing file outside the working directory also asks first, for example `cp` or `>` onto a file that is already there, or extracting an archive into a folder that is not empty. Creating new files, appending, and writing to the system temporary directory or the Agent's own data directory do not ask for this reason.
+
 Subagents use their root conversation's current permission mode. Background tasks can still ask when a responder is available; without one, approval-bound commands are blocked. Mandatory built-in Agent denials remain effective in **Full Access**: permanent deletion, for example, cannot be overridden by clicking Allow.
 
 Auto approval reduces interruptions; it is not operating-system isolation or proof of safety. Unmatched programs, scripts, aliases, Git hooks and ambient configuration can still delete data or perform other actions. Shell access is not contained within the working directory.

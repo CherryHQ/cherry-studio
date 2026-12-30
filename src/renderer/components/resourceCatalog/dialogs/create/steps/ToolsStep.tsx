@@ -6,9 +6,9 @@ import type { ResourceCreateWizardFormValues } from '../types'
 
 /** Agent built-in tools, bound to the opt-out `disabledTools`. */
 export function ToolsStep({ form }: { form: UseFormReturn<ResourceCreateWizardFormValues> }) {
-  const [agentType, disabledTools, knowledgeBaseIds] = useWatch({
+  const [agentType, disabledTools, knowledgeBaseIds, localPresetId, localBrowserControl] = useWatch({
     control: form.control,
-    name: ['agentType', 'disabledTools', 'knowledgeBaseIds']
+    name: ['agentType', 'disabledTools', 'knowledgeBaseIds', 'localPresetId', 'localBrowserControl']
   })
 
   return (
@@ -17,6 +17,7 @@ export function ToolsStep({ form }: { form: UseFormReturn<ResourceCreateWizardFo
       disabledTools={disabledTools}
       onDisabledToolsChange={(next) => form.setValue('disabledTools', next, { shouldDirty: true })}
       hasKnowledgeScope={knowledgeBaseIds.length > 0}
+      localRuntime={agentType === 'local' ? { presetId: localPresetId, browserControl: localBrowserControl } : null}
     />
   )
 }

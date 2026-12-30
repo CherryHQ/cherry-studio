@@ -287,7 +287,9 @@ const POWERSHELL_ALIASES: Readonly<Record<string, string>> = {
   mi: 'move-item',
   move: 'move-item',
   cpi: 'copy-item',
-  copy: 'copy-item'
+  copy: 'copy-item',
+  rni: 'rename-item',
+  ren: 'rename-item'
 }
 
 function ownEntry<T>(record: Readonly<Record<string, T>>, key: string | undefined): T | undefined {

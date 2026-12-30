@@ -114,6 +114,7 @@ export function GitHubPrAgentDrawer({
   owner,
   repo,
   detail,
+  refreshing = false,
   onRefreshDetail,
   onClose
 }: {
@@ -125,6 +126,7 @@ export function GitHubPrAgentDrawer({
   readonly detail: Pick<AccountPullRequestDetail, 'number' | 'title' | 'headRefName'> & {
     readonly headRefOid?: string
   }
+  readonly refreshing?: boolean
   readonly onRefreshDetail?: () => Promise<void> | void
   readonly onClose: () => void
 }) {
@@ -169,10 +171,12 @@ export function GitHubPrAgentDrawer({
   const [cloning, setCloning] = useState(false)
   const [creating, setCreating] = useState(false)
   const [cleaningUp, setCleaningUp] = useState(false)
-  const [refreshingDetail, setRefreshingDetail] = useState(false)
+  const [requestingRefresh, setRequestingRefresh] = useState(false)
   const [progressStageKey, setProgressStageKey] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [headMovedError, setHeadMovedError] = useState(false)
+  const [rejectedHead, setRejectedHead] = useState<string>()
+  const headMovedError = useWorktree && !!rejectedHead
+  const refreshingDetail = requestingRefresh || refreshing
 
   const mountedRef = useRef(true)
   const activePrKeyRef = useRef(prKey)
@@ -207,6 +211,13 @@ export function GitHubPrAgentDrawer({
     const trimmed = detail.headRefOid?.trim() ?? ''
     return FULL_COMMIT_OID_RE.test(trimmed) ? trimmed : undefined
   }, [detail.headRefOid])
+
+  // The refresh request only invalidates the page. The replacement head arrives through the detail subscription.
+  useEffect(() => {
+    if (rejectedHead && expectedCommitOid && expectedCommitOid.toLowerCase() !== rejectedHead) {
+      setRejectedHead(undefined)
+    }
+  }, [expectedCommitOid, rejectedHead])
 
   const loadSessionsByIds = useCallback(
     async (
@@ -397,7 +408,7 @@ export function GitHubPrAgentDrawer({
     setCleaningUp(false)
     setProgressStageKey(null)
     setErrorMsg(null)
-    setHeadMovedError(false)
+    setRejectedHead(undefined)
     setRemoteByWorkspaceId({})
     setWorkspaceMatchState('idle')
     setWorkspaceMatchError(null)
@@ -458,7 +469,6 @@ export function GitHubPrAgentDrawer({
   const handleToggleWorktree = (checked: boolean) => {
     setUseWorktree(checked)
     setErrorMsg(null)
-    setHeadMovedError(false)
     if (!checked) {
       if (!selectedWorkspaceId && workspaces.length > 0) {
         setSelectedWorkspaceId(workspaces[0].id)
@@ -472,7 +482,6 @@ export function GitHubPrAgentDrawer({
   const handlePickFolder = async () => {
     const targetPrKey = prKey
     setErrorMsg(null)
-    setHeadMovedError(false)
     try {
       const registered = await api.pick(target)
       if (!isCurrentPr(targetPrKey)) return
@@ -489,7 +498,6 @@ export function GitHubPrAgentDrawer({
     const targetPrKey = prKey
     setCloning(true)
     setErrorMsg(null)
-    setHeadMovedError(false)
     try {
       const registered = await api.clone(target)
       if (!isCurrentPr(targetPrKey)) return
@@ -512,15 +520,11 @@ export function GitHubPrAgentDrawer({
   const handleRefreshPr = async () => {
     if (!onRefreshDetail || refreshingDetail) return
     const targetPrKey = prKey
-    setRefreshingDetail(true)
+    setRequestingRefresh(true)
     try {
       await onRefreshDetail()
-      if (isCurrentPr(targetPrKey)) {
-        setHeadMovedError(false)
-        setErrorMsg(null)
-      }
     } finally {
-      if (isCurrentPr(targetPrKey)) setRefreshingDetail(false)
+      if (isCurrentPr(targetPrKey)) setRequestingRefresh(false)
     }
   }
 
@@ -535,7 +539,6 @@ export function GitHubPrAgentDrawer({
 
     setCreating(true)
     setErrorMsg(null)
-    setHeadMovedError(false)
     setProgressStageKey(targetUseWorktree ? 'worktree.progress.fetching' : null)
 
     try {
@@ -580,10 +583,7 @@ export function GitHubPrAgentDrawer({
       })
 
       if ('headMoved' in created) {
-        if (isCurrentPr(targetPrKey)) {
-          setHeadMovedError(true)
-          setErrorMsg(t('pr.agent.head_moved'))
-        }
+        if (isCurrentPr(targetPrKey)) setRejectedHead(expectedCommitOid?.toLowerCase())
         return
       }
       // Persist the created session under its originating PR even if the user switched PRs while awaiting.
@@ -657,7 +657,8 @@ export function GitHubPrAgentDrawer({
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
   const worktreeBlocked =
-    useWorktree && (workspaceMatchState === 'loading' || workspaceMatchState === 'error' || !isSelectedMatched)
+    headMovedError ||
+    (useWorktree && (workspaceMatchState === 'loading' || workspaceMatchState === 'error' || !isSelectedMatched))
 
   const progressText =
     progressStageKey === 'worktree.progress.fetching'
@@ -726,7 +727,6 @@ export function GitHubPrAgentDrawer({
               <DropdownMenuItem
                 onSelect={() => {
                   setErrorMsg(null)
-                  setHeadMovedError(false)
                   setViewMode('setup')
                 }}
                 className="gap-1.5 text-xs font-medium">
@@ -1016,11 +1016,12 @@ export function GitHubPrAgentDrawer({
             </label>
           </div>
 
-          {errorMsg && (
+          {(errorMsg || headMovedError) && (
             <div className="flex max-h-36 items-start gap-2 overflow-y-auto rounded-lg border border-error-border bg-error-subtle p-2.5 text-[11px] text-error-subtle-foreground">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               <div className="min-w-0 flex-1 space-y-1.5">
-                <span className="block break-words whitespace-pre-wrap">{errorMsg}</span>
+                {errorMsg && <span className="block break-words whitespace-pre-wrap">{errorMsg}</span>}
+                {headMovedError && <span className="block">{t('pr.agent.head_moved')}</span>}
                 {headMovedError && onRefreshDetail && (
                   <Button
                     type="button"
