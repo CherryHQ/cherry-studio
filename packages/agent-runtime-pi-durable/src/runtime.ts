@@ -497,6 +497,59 @@ const rejected = (operation: string, code: string) => ({ status: 'rejected' as c
 const nativeId = (id: string): number | undefined =>
   /^(0|[1-9]\d*)$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : undefined
 
+/** Conversations dropped from resume work: the unhosted roots themselves and every conversation owned below them. */
+async function excludedConversations(storage: Storage, roots: ReadonlySet<ThreadId>): Promise<Set<ConversationId>> {
+  const excluded = new Set<ConversationId>()
+  for (const root of roots) excluded.add(Number(root) as ConversationId)
+  if (!excluded.size) return excluded
+  const owned: { id: ConversationId; owner: ConversationId }[] = []
+  let cursor: Cursor | undefined
+  do {
+    const page = await storage.scanConversations({}, 128, cursor, BACKGROUND_CONTEXT)
+    for (const conversation of page.items)
+      if (conversation.owner && !excluded.has(conversation.id))
+        owned.push({ id: conversation.id, owner: conversation.owner.conversationId })
+    cursor = page.next
+  } while (cursor)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const edge of owned)
+      if (!excluded.has(edge.id) && excluded.has(edge.owner)) {
+        excluded.add(edge.id)
+        grew = true
+      }
+  }
+  return excluded
+}
+
+/** Hide an excluded root's tasks and submissions from the native scheduler so opening the store never runs them. */
+function hideExcludedWork(storage: Storage, excluded: ReadonlySet<ConversationId>): Partial<Storage> {
+  const visible = (conversationId: ConversationId) => !excluded.has(conversationId)
+  return {
+    task: async (id, ctx) => {
+      const record = await storage.task(id, ctx)
+      return record && visible(record.conversationId) ? record : undefined
+    },
+    scanTasks: async (query, limit, cursor, ctx) => {
+      const result = await storage.scanTasks(query, limit, cursor, ctx)
+      const items = result.items.filter((record) => visible(record.conversationId))
+      return items.length === result.items.length ? result : { ...result, items }
+    },
+    submission: async (id, ctx) => {
+      const record = await storage.submission(id, ctx)
+      return record && visible(record.conversationId) ? record : undefined
+    },
+    scanSubmissions: async (query, limit, cursor, ctx) => {
+      const result = await storage.scanSubmissions(query, limit, cursor, ctx)
+      const items = result.items.filter((record) => visible(record.conversationId))
+      return items.length === result.items.length ? result : { ...result, items }
+    },
+    submissionByRequest: async (conversationId, requestId, ctx) =>
+      excluded.has(conversationId) ? undefined : storage.submissionByRequest(conversationId, requestId, ctx)
+  }
+}
+
 export async function createPiDurableRuntime(
   options: PiDurableRuntimeOptions
 ): Promise<OperationResult<PiDurableRuntime>> {
@@ -578,8 +631,18 @@ export async function createPiDurableRuntime(
     stopRegistry = options.harness.registry.subscribe(syncRegistry)
     storage = await options.openStorage()
     const owned = storage
+    const work = behavior ? (options.behavior?.recovery ?? (await readDurableWork(owned))) : undefined
+    // Resume excluded roots without a product host. The native scheduler scans the store on its own, so hide their
+    // unfinished tasks and submissions (and every conversation owned below them) from this runtime's storage view:
+    // excluded work must stay untouched until a product host claims it again.
+    const excluded = work?.unhostedRoots.size ? await excludedConversations(owned, work.unhostedRoots) : undefined
+    const hidden = excluded?.size ? hideExcludedWork(owned, excluded) : undefined
     const finalArchive = new Proxy(owned, {
       get(target, key) {
+        if (hidden && typeof key === 'string') {
+          const override = Reflect.get(hidden, key)
+          if (override !== undefined) return override
+        }
         if (key === 'close')
           return async () => {
             try {
@@ -599,7 +662,6 @@ export async function createPiDurableRuntime(
         return typeof value === 'function' ? value.bind(target) : value
       }
     })
-    const work = behavior ? (options.behavior?.recovery ?? (await readDurableWork(owned))) : undefined
     harness = await Harness.open(finalArchive, { ...harnessOptions, registry }, context)
     if (behavior && work) await behavior.bind(harness, work)
   } catch (cause) {

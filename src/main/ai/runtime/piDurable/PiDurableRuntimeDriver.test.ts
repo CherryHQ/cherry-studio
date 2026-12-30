@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   isDurableStoreClaimed: vi.fn(() => false),
   markDurableStoreRecoveryCheck: vi.fn(),
   hasPendingRestore: vi.fn(() => false),
-  readWork: vi.fn(async () => ({ roots: new Map(), needsInventory: false }))
+  readWork: vi.fn(async () => ({ roots: new Map(), needsInventory: false, unhostedRoots: new Set<string>() }))
 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -178,6 +178,24 @@ describe('Pi Durable missing-store bypass guards', () => {
     await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
     expect(mocks.openDurableStorage).toHaveBeenCalledWith(store, 'ro')
     expect(mocks.markDurableStoreRecoveryCheck).toHaveBeenCalledWith('store-1', false)
+  })
+
+  it('keeps needsRecoveryCheck pending while the store still has unhosted unfinished work', async () => {
+    const driver = new PiDurableRuntimeDriver()
+    const storage = {
+      findDocument: vi.fn(async () => undefined),
+      scanSubmissions: vi.fn(async () => ({ items: [] })),
+      close: vi.fn(async () => undefined)
+    }
+    mocks.probeDurableStoreFile.mockReturnValueOnce('present')
+    mocks.openDurableStorage.mockResolvedValueOnce(storage)
+    mocks.readWork.mockResolvedValueOnce({
+      roots: new Map(),
+      needsInventory: false,
+      unhostedRoots: new Set(['63245'])
+    })
+    await expect(driver.recoverBackend(store as never, new Set(), () => true)).resolves.toBeUndefined()
+    expect(mocks.markDurableStoreRecoveryCheck).not.toHaveBeenCalled()
   })
 
   it('aborts reclaimDurableBackend without unlinking if a backup restore starts while lstat is awaiting', async () => {

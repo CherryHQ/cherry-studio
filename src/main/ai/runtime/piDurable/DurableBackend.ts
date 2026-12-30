@@ -200,7 +200,8 @@ export class DurableBackend {
             ...recovery,
             roots: new Map([...recovery.roots].filter(([, nativeId]) => !skipped.has(nativeId))),
             executingRoots: new Set([...recovery.executingRoots].filter((nativeId) => !skipped.has(nativeId))),
-            modelRefs: new Map([...recovery.modelRefs].filter(([nativeId]) => !skipped.has(nativeId)))
+            modelRefs: new Map([...recovery.modelRefs].filter(([nativeId]) => !skipped.has(nativeId))),
+            unhostedRoots: new Set([...recovery.unhostedRoots, ...skipped])
           }
         : recovery
       for (const [thread, nativeId] of work.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
