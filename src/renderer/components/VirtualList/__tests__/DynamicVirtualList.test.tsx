@@ -204,7 +204,13 @@ describe('DynamicVirtualList', () => {
 
   describe('sticky feature', () => {
     const row = (index: number) => document.querySelector(`[data-index="${index}"]`) as HTMLElement
-    const content = () => row(0).parentElement as HTMLElement
+    const section = (index: number) => row(index).parentElement as HTMLElement
+    const content = () => {
+      const firstRow = row(0)
+      return (
+        firstRow.style.position === 'sticky' ? firstRow.parentElement?.parentElement : firstRow.parentElement
+      ) as HTMLElement
+    }
 
     it('lets later same-depth headers cover active headers while keeping rows below both', () => {
       mocks.virtualizer.range.startIndex = 1
@@ -214,6 +220,7 @@ describe('DynamicVirtualList', () => {
       expect(Number(row(0).style.zIndex)).toBeGreaterThan(Number(row(1).style.zIndex))
       expect(row(0).style.zIndex).toBe(row(2).style.zIndex)
       expect(row(0)).toHaveStyle('position: sticky; top: 0; left: 0')
+      expect(section(0)).toHaveStyle('position: absolute; top: 0px; height: 100px')
       expect(row(1)).toHaveStyle('position: absolute; transform: translateY(50px)')
       expect(row(0).style.backgroundColor).toBe('var(--card)')
       expect(row(2).style.backgroundColor).toBe('var(--card)')
@@ -243,7 +250,8 @@ describe('DynamicVirtualList', () => {
         />
       )
 
-      expect(row(1)).toHaveStyle('position: sticky; top: 28px; margin-top: 0')
+      expect(row(1)).toHaveStyle('position: sticky; top: 28px')
+      expect(section(1)).toHaveStyle('position: absolute; top: 28px')
       expect(Number(row(0).style.zIndex)).toBeGreaterThan(Number(row(1).style.zIndex))
       expect(Number(row(1).style.zIndex)).toBeGreaterThan(Number(row(2).style.zIndex))
     })
@@ -258,7 +266,61 @@ describe('DynamicVirtualList', () => {
           getItemDepth={(index) => index}
         />
       )
-      expect(row(1)).toHaveStyle('position: sticky; top: 36px; margin-top: 36px')
+      expect(row(1)).toHaveStyle('position: sticky; top: 36px')
+      expect(section(1)).toHaveStyle('position: absolute; top: 36px')
+    })
+
+    it('bounds each nested folder header to its own subtree so exiting folders never overlap later siblings', () => {
+      // Mirrors a nested diff tree: src > main > ai > (agentSession > (__tests__ > file, siblingFile), emptyDir, mcp > file)
+      const tree = [
+        { id: 'src', content: 'src', sticky: true, depth: 0 },
+        { id: 'main', content: 'main', sticky: true, depth: 1 },
+        { id: 'ai', content: 'ai', sticky: true, depth: 2 },
+        { id: 'agentSession', content: 'agentSession', sticky: true, depth: 3 },
+        { id: 'tests', content: '__tests__', sticky: true, depth: 4 },
+        { id: 'test1', content: 'test1.ts', sticky: false, depth: 5 },
+        { id: 'direct', content: 'session.ts', sticky: false, depth: 4 },
+        { id: 'empty', content: 'emptyDir', sticky: true, depth: 3 },
+        { id: 'mcp', content: 'mcp', sticky: true, depth: 3 },
+        { id: 'mcpFile', content: 'mcp.ts', sticky: false, depth: 4 }
+      ]
+      const scrollMargin = 3
+      const virtualItems = tree.map((item, index) => ({
+        index,
+        key: item.id,
+        start: scrollMargin + index * 28,
+        size: 28
+      }))
+      mocks.virtualizer.getVirtualItems.mockReturnValue(virtualItems)
+      mocks.virtualizer.getTotalSize.mockReturnValue(tree.length * 28)
+      mocks.virtualizer.range = { startIndex: 5, endIndex: 9 }
+
+      render(
+        <DynamicVirtualList
+          list={tree}
+          estimateSize={() => 28}
+          scrollMargin={scrollMargin}
+          isSticky={(index) => tree[index].sticky}
+          getItemDepth={(index) => tree[index].depth}
+          stickyItemBackground="var(--background)"
+          stickyItemBackgroundOnlyWhenStuck>
+          {(item) => <div>{item.content}</div>}
+        </DynamicVirtualList>
+      )
+
+      // __tests__ (index 4) ends at direct file session.ts (index 6): 2 rows = 56px
+      expect(section(4)).toHaveStyle('position: absolute; top: 112px; height: 56px')
+      expect(row(4)).toHaveStyle('position: sticky; top: 112px')
+      // agentSession (index 3) ends at emptyDir (index 7): 4 rows = 112px, strictly before emptyDir/mcp
+      expect(section(3)).toHaveStyle('position: absolute; top: 84px; height: 112px')
+      expect(row(3)).toHaveStyle('position: sticky; top: 84px')
+      // Collapsed/empty folder (index 7) spans only its own row height so it never pins over mcp
+      expect(section(7)).toHaveStyle('position: absolute; top: 196px; height: 28px')
+      // mcp (index 8) starts where emptyDir ends and runs to the end of the list
+      expect(section(8)).toHaveStyle('position: absolute; top: 224px; height: 56px')
+      expect(row(8)).toHaveStyle('position: sticky; top: 84px')
+      expect(Number(section(3).style.zIndex)).toBeGreaterThan(Number(section(4).style.zIndex))
+      expect(section(3).style.zIndex).toBe(section(8).style.zIndex)
     })
 
     it.each([
@@ -289,7 +351,7 @@ describe('DynamicVirtualList', () => {
     )
 
     // Native sticky positioning must work without a scroll callback updating transforms.
-    it('keeps horizontal headers in flow and preserves consumer scroll handling', () => {
+    it('keeps horizontal headers bounded in section wrappers and preserves consumer scroll handling', () => {
       const offsets: number[] = []
       render(
         <DynamicVirtualList
@@ -301,7 +363,8 @@ describe('DynamicVirtualList', () => {
       )
       fireEvent.scroll(screen.getByRole('region'), { target: { scrollLeft: 17 } })
       expect(offsets).toEqual([17])
-      expect(row(0)).toHaveStyle('position: sticky; left: 0; margin-left: 0')
+      expect(row(0)).toHaveStyle('position: sticky; left: 0')
+      expect(section(0)).toHaveStyle('position: absolute; left: 0px; width: 50px')
       expect(row(0).style.transform).toBe('')
     })
 
