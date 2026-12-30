@@ -65,7 +65,9 @@ function resolveClientMetadataUrl(configuredUrl: string | null | undefined, redi
     }
   }
 
-  return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL || redirectUrl === DEFAULT_MCP_OAUTH_LOCALHOST_REDIRECT_URL ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL : undefined
+  return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL || redirectUrl === DEFAULT_MCP_OAUTH_LOCALHOST_REDIRECT_URL
+    ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL
+    : undefined
 }
 
 function issuersMatch(expected: string, actual: string): boolean {
