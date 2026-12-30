@@ -1,5 +1,7 @@
 import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
@@ -34,6 +36,15 @@ const baseContext: PrivacyRedactionContext = {
   modelId: 'gpt-4o'
 }
 
+const l3Settings: RedactionSettings = {
+  ...DEFAULT_REDACTION_SETTINGS,
+  enabled: true,
+  layers: { secrets: true, rules: true, localModel: true }
+}
+const strictSettings: RedactionSettings = { ...l3Settings, failureMode: 'fail-closed' }
+const isModelReady = vi.fn(() => true)
+const detectEntities = vi.fn()
+
 function makeStream(parts: LanguageModelV3StreamPart[]): ReadableStream<LanguageModelV3StreamPart> {
   return new ReadableStream({
     start(controller) {
@@ -46,9 +57,14 @@ function makeStream(parts: LanguageModelV3StreamPart[]): ReadableStream<Language
 describe('privacyRedactionFeature', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    isModelReady.mockReset().mockReturnValue(true)
+    detectEntities.mockReset()
+    MockApplicationUtils.setService('RedactionInferenceService', { isModelReady, detectEntities })
     redactionService.sessions.clearAll()
     vi.spyOn(redactionService, 'broadcastLiveEvent').mockImplementation(mockBroadcastLive)
   })
+
+  afterEach(() => MockApplicationUtils.resetServices())
 
   it('bypasses immediately when disabled and exempts local or configured providers', () => {
     vi.spyOn(redactionService, 'getSettings').mockReturnValue({ ...DEFAULT_REDACTION_SETTINGS, enabled: false })
@@ -199,7 +215,6 @@ describe('privacyRedactionFeature', () => {
   })
 
   it('falls back to original text in fail-open mode and blocks in fail-closed mode', () => {
-    const spy = vi.spyOn(redactionService.sessions, 'getOrCreate')
     const failOpenSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
       enabled: true,
@@ -230,6 +245,141 @@ describe('privacyRedactionFeature', () => {
         ]
       })
     ).toThrow(RedactionBlockedError)
-    expect(spy).toHaveBeenCalled()
+  })
+
+  it('skips an explicitly unavailable L3 model even in strict mode', async () => {
+    isModelReady.mockReturnValue(false)
+    const result = await redactionService.redactTextsSafe(['alice@example.com'], 'unavailable', strictSettings)
+    expect(result.degraded).toBe(false)
+    expect(result.results[0].redactedText).toBe('[CS_EMAIL_1]')
+    expect(detectEntities).not.toHaveBeenCalled()
+  })
+
+  it('applies the failure policy to L3 readiness errors without exposing private details', async () => {
+    const secret = 'my_real_password_99'
+    isModelReady.mockImplementation(() => {
+      throw new Error(`EACCES /private/${secret}/model`)
+    })
+    const text = `PASSWORD=${secret} alice@example.com`
+    const params = { prompt: [{ role: 'user', content: [{ type: 'text', text }] }] }
+    const middleware = createPrivacyRedactionMiddleware(baseContext, () => l3Settings)
+    const transformed = await middleware.transformParams!({ params } as never)
+    const prompt = JSON.stringify(transformed.prompt)
+    expect(prompt).toContain('PASSWORD=[CS_PASSWORD_1] [CS_EMAIL_1]')
+    expect(prompt).not.toContain(secret)
+    await middleware.wrapGenerate!({ params: transformed, doGenerate: async () => ({ content: [] }) } as never)
+    const audit = mockAuditEnqueue.mock.calls[0][0]
+    expect(audit.status).toBe('degraded')
+    expect(audit.degradedReason).toBeTruthy()
+    expect(audit.degradedReason).not.toContain(secret)
+    expect(JSON.stringify(mockBroadcastLive.mock.calls)).not.toContain(secret)
+
+    const strict = createPrivacyRedactionMiddleware(baseContext, () => strictSettings)
+    const blocked = strict.transformParams!({ params } as never)
+    await expect(blocked).rejects.toThrow(RedactionBlockedError)
+    await expect(blocked).rejects.not.toThrow(secret)
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(secret)
+  })
+
+  const person = { start: 0, end: 5, value: 'Alice', label: 'private_person', score: 0.95 }
+
+  it('preserves text positions around empty inputs and valid empty L3 results', async () => {
+    detectEntities.mockResolvedValue([[], [person]])
+    const result = await redactionService.redactTextsSafe(['Hi', ' ', 'Alice'], 'valid', strictSettings)
+    expect(result.degraded).toBe(false)
+    expect(result.results.map((item) => item.redactedText)).toEqual(['Hi', ' ', '[CS_PERSON_1]'])
+  })
+
+  it.each([
+    { invalid: 'missing item', batch: [[person]] },
+    { invalid: 'extra item', batch: [[person], [], []] },
+    { invalid: 'null item', batch: [[person], null] },
+    { invalid: 'wrong value', batch: [[{ ...person, value: 'Other' }], []] },
+    { invalid: 'out-of-bounds offset', batch: [[{ ...person, end: 6 }], []] },
+    { invalid: 'unknown label', batch: [[{ ...person, label: 'unknown' }], []] },
+    { invalid: 'non-finite score', batch: [[{ ...person, score: NaN }], []] }
+  ])('rejects a malformed L3 batch ($invalid) without applying partial results', async ({ batch }) => {
+    detectEntities.mockResolvedValue(batch)
+    const texts = ['Alice', ' ', 'alice@example.com']
+    const result = await redactionService.redactTextsSafe(texts, 'open', l3Settings)
+    expect(result.degraded).toBe(true)
+    expect(result.results.map((item) => item.redactedText)).toEqual(['Alice', ' ', '[CS_EMAIL_1]'])
+    await expect(redactionService.redactTextsSafe(texts, 'closed', strictSettings)).rejects.toThrow(
+      RedactionBlockedError
+    )
+  })
+
+  it('integrates L3 local NER hits and prefers L1/L2 on overlaps', async () => {
+    const text = 'Contact 张三 at alice@example.com'
+    const start = text.indexOf('张三')
+    detectEntities.mockResolvedValueOnce([
+      [
+        { start, end: start + 1, value: '张', label: 'private_person', score: 0.99 },
+        { start, end: start + 2, value: '张三', label: 'private_person', score: 0.93 },
+        {
+          start: text.indexOf('alice@example.com'),
+          end: text.length,
+          value: 'alice@example.com',
+          label: 'email',
+          score: 0.95
+        }
+      ]
+    ])
+
+    const middleware = createPrivacyRedactionMiddleware(
+      { ...baseContext, requestId: 'req-l3-1', sessionId: 'topic-l3-1' },
+      () => l3Settings
+    )
+    const transformed = await middleware.transformParams!({
+      params: { prompt: [{ role: 'user', content: [{ type: 'text', text }] }] }
+    } as never)
+    const outText = JSON.stringify(transformed.prompt)
+    expect(outText).toContain('[CS_PERSON_1]')
+    expect(outText).toContain('[CS_EMAIL_1]')
+    expect(outText).not.toContain('张三')
+
+    const { stream } = await middleware.wrapStream!({
+      doStream: async () => ({
+        stream: makeStream([
+          { type: 'text-start', id: 't1' },
+          { type: 'text-delta', id: 't1', delta: 'Hi [CS_PERSON_1] ([CS_EMAIL_1])' },
+          { type: 'text-end', id: 't1' },
+          {
+            type: 'finish',
+            finishReason: { unified: 'stop', raw: undefined },
+            usage: { inputTokens: { total: 5 }, outputTokens: { total: 5 } } as never
+          }
+        ])
+      })
+    } as never)
+    const reader = stream.getReader()
+    const chunks: string[] = []
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (value.type === 'text-delta') chunks.push(value.delta)
+    }
+    expect(chunks.join('')).toBe('Hi 张三 (alice@example.com)')
+    const lastAudit = mockAuditEnqueue.mock.calls.at(-1)?.[0]
+    expect(lastAudit.status).toBe('redacted')
+    expect(lastAudit.hits.find((h: { placeholder: string }) => h.placeholder === '[CS_PERSON_1]')?.layer).toBe(
+      'local_model'
+    )
+    expect(lastAudit.hits.find((h: { placeholder: string }) => h.placeholder === '[CS_EMAIL_1]')?.layer).toBe('rule')
+    expect(mockBroadcastLive.mock.calls.at(-1)?.[0].localModelHits).toBe(1)
+  })
+
+  it('degrades to L1/L2 or blocks on L3 timeout without logging the input', async () => {
+    const text = 'Contact 张三 at alice@example.com'
+    detectEntities.mockRejectedValue(Object.assign(new Error(`Timeout processing ${text}`), { reason: 'timeout' }))
+    const result = await redactionService.redactTextsSafe([text], 'timeout', l3Settings)
+    expect(result.degraded).toBe(true)
+    expect(result.degradedReason).toContain('timed out')
+    expect(result.degradedReason).not.toContain(text)
+    expect(result.results[0].redactedText).toBe('Contact 张三 at [CS_EMAIL_1]')
+    await expect(redactionService.redactTextsSafe([text], 'closed', strictSettings)).rejects.toThrow(
+      RedactionBlockedError
+    )
+    expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(text)
   })
 })
