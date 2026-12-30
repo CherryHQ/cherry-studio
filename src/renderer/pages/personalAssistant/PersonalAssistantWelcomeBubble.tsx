@@ -3,11 +3,9 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { WorkspaceCreateDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { toast } from '@renderer/services/toast'
-import type { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ProjectScope } from '@shared/data/api/schemas/personalAssistant'
@@ -32,7 +30,6 @@ const STARTER_SUGGESTIONS = [
 ] as const
 
 export interface PersonalAssistantWelcomeBubbleProps {
-  avatar: ReturnType<typeof getAgentAvatarFromConfiguration>
   scopes?: readonly ProjectScope[]
   userWorkspaces: readonly AgentWorkspaceEntity[]
   showProjectOnboarding: boolean
@@ -51,7 +48,6 @@ export interface PersonalAssistantWelcomeBubbleProps {
 }
 
 export function PersonalAssistantWelcomeBubble({
-  avatar,
   scopes,
   userWorkspaces,
   showProjectOnboarding,
@@ -116,14 +112,7 @@ export function PersonalAssistantWelcomeBubble({
 
   return (
     <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: 'overscroll-contain' }}>
-      <div className="mx-auto flex w-full max-w-[var(--chat-narrow-width,42rem)] flex-col px-4 pt-16 pb-6">
-        <div className="mb-2 flex items-center gap-2 px-1">
-          <span className="flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted/60">
-            <AgentAvatarGlyph avatar={avatar} size={20} className="shrink-0" />
-          </span>
-          <span className="text-xs font-medium text-muted-foreground">{t('title.personal_assistant')}</span>
-        </div>
-
+      <div className="mx-auto flex w-full max-w-[var(--chat-narrow-width,42rem)] flex-col px-4 pt-[4.5rem] pb-6">
         <div
           data-pa-welcome-bubble
           className="space-y-4 rounded-2xl border border-border-subtle bg-card p-5 text-left shadow-xs">

@@ -587,7 +587,6 @@ export function CoordinatorConversation({
 
   const main = empty ? (
     <PersonalAssistantWelcomeBubble
-      avatar={paAvatar}
       scopes={scopes}
       userWorkspaces={userWorkspaces}
       showProjectOnboarding={showProjectOnboarding}
@@ -638,12 +637,12 @@ export function CoordinatorConversation({
       topContent={
         <>
           {!modelId ? (
-            <p className="mx-6 text-center text-sm text-muted-foreground" role="status">
+            <p className="mx-6 mt-2.5 mb-0.5 text-center text-xs text-muted-foreground" role="status">
               {t('personal_assistant.model_required')}
             </p>
           ) : null}
           {blocked || message ? (
-            <div role="alert" className="mx-6 text-center text-sm text-error">
+            <div role="alert" className="mx-6 mt-2.5 mb-0.5 text-center text-xs text-error">
               {blocked ?? message}
             </div>
           ) : null}
