@@ -212,14 +212,18 @@ export class VoiceService {
     }
   }
 
-  /** The locale resources a selection still needs, when this app can install them itself. */
+  /**
+   * The locale resources a selection still needs, when this app can install them itself.
+   * `'ready'` means nothing is missing any more, for example after a download that was already running.
+   */
   async findInstallableTranscriptionAsset(
     input: ResolvedTranscriptionPreferences
-  ): Promise<InstallableTranscriptionAsset | null> {
+  ): Promise<InstallableTranscriptionAsset | 'ready' | null> {
     const resolved = await this.resolveTranscriptionConfiguration({
       ...(input.modelId && { modelId: input.modelId }),
       language: input.language
     })
+    if (resolved.status.status === 'ready') return 'ready'
     if (resolved.status.reason !== 'asset_required' || !resolved.modelId) return null
     const { model } = await this.describeModel(resolved.modelId)
     if (!model?.resourceOperations.includes(VoiceResourceOperation.InstallLocale)) return null

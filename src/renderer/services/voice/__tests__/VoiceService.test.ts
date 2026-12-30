@@ -202,13 +202,19 @@ describe('VoiceService state ownership', () => {
 
     it.each([
       ['the system cannot install locales from the app', { status: 'not_installed', reason: 'asset_required' }, []],
-      ['another requirement is missing', { status: 'not_installed', reason: 'model_required' }, ['install-locale']],
-      ['the selection is already ready', { status: 'ready' }, ['install-locale']]
+      ['another requirement is missing', { status: 'not_installed', reason: 'model_required' }, ['install-locale']]
     ] as const)('offers nothing when %s', async (_case, status, resourceOperations) => {
       describeRoutes(status, [...resourceOperations])
       await expect(
         createService().findInstallableTranscriptionAsset({ language: interfaceLanguage })
       ).resolves.toBeNull()
+    })
+
+    it('reports a selection that needs nothing any more as ready, not as uninstallable', async () => {
+      describeRoutes({ status: 'ready' }, ['install-locale'])
+      await expect(createService().findInstallableTranscriptionAsset({ language: interfaceLanguage })).resolves.toBe(
+        'ready'
+      )
     })
   })
 

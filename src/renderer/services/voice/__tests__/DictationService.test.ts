@@ -146,7 +146,7 @@ function createHarness(
     abortTranscription: vi.fn(async () => undefined),
     discardSession: vi.fn<(sessionId: string) => Promise<void>>(async () => undefined),
     findInstallableTranscriptionAsset: vi.fn<
-      (input: ResolvedTranscriptionPreferences) => Promise<InstallableTranscriptionAsset | null>
+      (input: ResolvedTranscriptionPreferences) => Promise<InstallableTranscriptionAsset | 'ready' | null>
     >(async () => null),
     installTranscriptionAsset: vi.fn(
       (_input: { modelId: string; language: string; source?: string }): ReturnType<typeof operation<void>> =>
@@ -1674,6 +1674,32 @@ describe('missing speech resources for the recognition language', () => {
       recoveryAvailable: false,
       error: 'locale_limit_reached'
     })
+    expect(harness.getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('starts recording when the resources became ready while the run was resolving', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue('ready')
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toMatchObject({ phase: 'recording' })
+    expect(harness.voice.installTranscriptionAsset).not.toHaveBeenCalled()
+    expect(harness.voice.startRecording).toHaveBeenCalledTimes(2)
+    await harness.service.teardown()
+  })
+
+  it('checks readiness once more only, then reports the missing resources', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValue({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue('ready')
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toMatchObject({ phase: 'failed', error: 'asset_required' })
+    expect(harness.voice.findInstallableTranscriptionAsset).toHaveBeenCalledOnce()
+    expect(harness.voice.startRecording).toHaveBeenCalledTimes(2)
     expect(harness.getUserMedia).not.toHaveBeenCalled()
   })
 

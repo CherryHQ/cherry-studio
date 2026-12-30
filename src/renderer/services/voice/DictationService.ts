@@ -75,7 +75,7 @@ interface DictationVoiceService {
   ): Promise<ResolvedTranscriptionPreferences | null>
   findInstallableTranscriptionAsset(
     input: ResolvedTranscriptionPreferences
-  ): Promise<InstallableTranscriptionAsset | null>
+  ): Promise<InstallableTranscriptionAsset | 'ready' | null>
   installTranscriptionAsset(input: InstallTranscriptionAssetInput): VoiceOperation<unknown>
   subscribeCommands(listener: (event: VoiceCommandEvent) => void): () => void
   subscribeInterruptions(listener: () => void): () => void
@@ -430,6 +430,8 @@ export class DictationService {
     try {
       const asset = await this.voice.findInstallableTranscriptionAsset(preferences)
       if (!this.isRunCurrent(runToken, generation)) return false
+      // An install that was already running may have finished since the run first resolved.
+      if (asset === 'ready') return true
       if (asset) {
         failure = 'preparation_failed'
         const install = this.voice.installTranscriptionAsset({ ...asset, source: 'dictation' })
