@@ -747,6 +747,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
   if (
     status === 404 ||
     msg.includes('model_not_found') ||
+    msg.includes('模型不存在') ||
     /model\b.{0,80}(?:not found|does not exist|unavailable|no access)/.test(msg) ||
     (status === undefined && isUnloadedModelMessage(rawText)) ||
     (status === undefined && /\bprovider with id '.+?' not found\b/s.test(msg))

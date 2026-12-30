@@ -162,6 +162,24 @@ describe('ErrorBlock', () => {
     vi.clearAllMocks()
   })
 
+  it.each([enUS, zhCN])('shows model recovery for the Chinese provider rejection (#31126)', (translations) => {
+    const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+    const messageText =
+      '400: ' + JSON.stringify({ error: { message: detail, type: 'invalid_request_error', param: null, code: null } })
+    mocks.translations.set('error.diagnosis.model', translations['error.diagnosis.model'])
+    mocks.translations.set('error.diagnosis.bad_request', translations['error.diagnosis.bad_request'])
+    mocks.actions.navigateErrorTarget = vi.fn()
+    const error = serializeError(Object.assign(new Error(messageText), { reason: 'model-error' }))
+
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(translations['error.diagnosis.model'])).toBeInTheDocument()
+    expect(screen.getByText(detail)).toBeInTheDocument()
+    expect(screen.queryByText(translations['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(mocks.actions.navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+  })
+
   it.each(['[SQLITE_BUSY] database is locked', 'operation timed out'])(
     'shows the serialized local initialization cause without network guidance (%s)',
     (cause) => {

@@ -30,6 +30,23 @@ describe('nativeOutcomeTerminal', () => {
     expect(shouldReportFailure(failure)).toBe(false)
   })
 
+  it.each(['model_error', 'model-error'])('diagnoses the native Chinese model rejection for %s (#31126)', (code) => {
+    const detail = '模型不存在: kimi-k3.1-pro-cloud，请调用 /v1/models 查看可用模型'
+    const message =
+      '400: ' + JSON.stringify({ error: { message: detail, type: 'invalid_request_error', param: null, code: null } })
+    const terminal = nativeOutcomeTerminal({ outcome: 'failed', error: { operation: 'input', code, message } })
+    if (terminal?.status !== 'error') throw new Error('Expected an error terminal')
+
+    const failure = classifyAiSdkFailure(terminal.error)
+    expect(failure).toMatchObject({ source: 'provider', kind: 'expected', reason: 'model', outcome: 'failed' })
+    expect(shouldReportFailure(failure)).toBe(false)
+    expect(shouldReportFailure(classifyAiSdkFailure(new Error(message)))).toBe(true)
+    expect(toExecutionFailure(serializeError(terminal.error))).toMatchObject({
+      message: detail,
+      failure: { reasonCode: 'model_not_found', context: { statusCode: 400 } }
+    })
+  })
+
   it.each(['model_error', 'model-error'])(
     'keeps an unloaded model rejection local for %s without HTTP status',
     (code) => {
