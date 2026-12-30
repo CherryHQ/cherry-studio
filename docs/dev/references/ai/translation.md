@@ -92,14 +92,17 @@ Home chat owns the message projection through its existing chat write boundary:
 
 1. `homeMessageListAdapter.translateMessage` aborts any older translation for
    the same message.
-2. It writes an empty `data-translation` part so the loading UI has a committed
-   target.
+2. If the message has no translation, it writes an empty `data-translation`
+   part so the loading UI has a committed target. Retranslation keeps the
+   existing translation until new text arrives.
 3. Each accumulated response replaces that part through
    `ChatWrite.editMessage`; updates are serialized so a slower write cannot
    overwrite a later chunk.
 4. Completion, failure, and cancellation wait for pending writes. Cancellation
    preserves nonempty text already persisted. Failure or cancellation without
-   persisted text removes the translation part while the controller still owns it.
+   persisted text restores the previous translation, or removes the translation
+   part if none existed, while the controller still owns it. Deleting the translation
+   invalidates and aborts its controller so a late response or failure cannot restore it.
 
 This keeps message persistence with the same owner as every other message edit.
 Callers without a message target keep their result locally. `translate.open`
