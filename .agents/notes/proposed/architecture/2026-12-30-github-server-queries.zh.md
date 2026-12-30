@@ -18,7 +18,7 @@ Status: proposed
 
 - [适配器](../../../../plugins/github/src/server/githubAdapter.ts)已按筛选条件区分列表。评论 PR 时会清空全部收件箱和工作区缓存，评论 Issue 时会清空全部 Issue 列表。[RPC 处理器](../../../../plugins/github/src/server/index.ts)另行发送事件。[视图提供方](../../../../plugins/github/src/server/surfaces.tsx)按主机匹配收件箱，按事件类型匹配 Issue 页面。
 - 插槽传入 `authForHost` 时会绕过工作区缓存。[智能体上下文](../../../../plugins/github/src/server/agentContext.ts)另外维护一份映射，适配器的全局计数器一变就丢弃所有工作区的记录。
-- [宿主的 SWR](../../../../src/renderer/services/plugins/pluginUiQuery.ts)在单个窗口内共享状态。隔离的 WebView 有自己的运行环境。关闭所有窗口后，工具调用仍需要数据，此时两者都无法提供。
+- 插件专用的 SWR 桥接只在单个窗口内共享状态。最后两个消费者是[快捷操作](../../../../src/renderer/components/plugins/versionControl/useVcsActions.ts)和[变更区](../../../../src/renderer/components/plugins/versionControl/VcsChangesSection.tsx)。两者都读状态，变更区还读取工作树文件。隔离的 WebView 有自己的运行环境。关闭所有窗口后，工具调用仍需要数据，此时两者都无法提供。
 - [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) 公开 `ctx.memoryCache`、`ctx.persistCache` 和 `ctx.cache`。[注册服务](../../../../src/main/services/plugins/PluginRegistryService.ts)用前两个句柄构造第三个入口。[命名缓存](../../../../packages/plugin-sdk/src/server/cache.ts)已经负责加载数据、合并请求和控制刷新顺序。[SDK 指南](../../../../packages/plugin-sdk/README.md)要求开发者自行协调失效、事件和 `shouldRefresh`。
 - [Git 分支选择器](../../../../plugins/vcs/src/server/gitRefReader.ts)在内存中保留探测任务和在途请求。[回合快照](../../../../plugins/vcs/src/server/turnSnapshots.ts)、[GitHub 列表偏好](../../../../plugins/github/src/server/pages.ts)和[评审会话关联](../../../../plugins/github/src/server/pageAgent.ts)直接使用持久缓存句柄。GitHub 保存仓库列表首页供预览，创建工作区时会拒绝过期结果。
 
@@ -37,6 +37,7 @@ GitHub 在同一次激活期间按已验证的主机和登录周期隔离查询�
 | 工作区状态 | 解析后的工作树、相关会话、实际远端、源分支和目标分支 | 该范围内的本地变化，或关联的远端 PR 和分支变化。尚无 PR 的分支也要感知 PR 创建。 |
 | PR 制品 | 已验证凭据下的仓库、PR 编号和最新提交 SHA | 同一 SHA 也可能出现新报告。保留[制品读取规则](../../implemented/feature/2026-12-26-github-pr-artifacts.md)。 |
 | 本地 Git 分支和引用 | 解析后的工作树与所请求的引用列表，按需区分页大小、搜索词、偏移和置顶引用 | 分支切换、关联工作树变化、外部修改引用。选择器可复用观察结果，写入前必须检查 Git 实时状态。 |
+| 本地 Git 状态与工作树文件 | 解析后的工作树与数据范围（`changes.status` 或 `changes.working`） | 本地操作即使在后续步骤失败，也可能已修改这两项。重新挂载和恢复焦点时要能看到外部编辑。 |
 
 ## 所有权与边界
 
@@ -52,6 +53,8 @@ GitHub 在同一次激活期间按已验证的主机和登录周期隔离查询�
 ```mermaid
 flowchart LR
   View["Slot or WebView"] -->|read| Host["Host authorization"]
+  Controls["Native VCS controls"] -->|typed RPC| Host
+  Host -->|workspace change| Controls
   Host -->|scoped read| Server["Plugin Server"]
   Agent["Agent context or MCP"] -->|authorized one-time read| Server
   Write["GitHub write"] -->|changed item| Server
@@ -138,6 +141,8 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 
 **写入。** 服务端用 `invalidateQueries` 统一判断受影响的查询，覆盖已验证的条目、关联工作区和结果可能变化的列表。关闭 Issue 会同时影响打开和已关闭列表。同一搜索中受影响的分页都要失效。能确定无关的主机、仓库和资源类型应排除。目标信息不全时，只在已知范围内扩大失效范围。保留有独立消费者的类型安全事件，例如 Git 的会话目标分支变化。GitHub 自己的视图不再因同一次写入的事件重复取数。
 
+**原生版本控制。** Git 在同一激活实例中通过查询客户端共享 `changes.status` 和 `changes.working`。控件先订阅工作区变化，再经类型安全的 RPC 读取数据。控件管理自己的显示和请求生命周期。切换激活实例、切换工作区或卸载时，释放旧订阅并丢弃迟到响应。返回时重新读取 Git，刷新时保留提交内容和已选文件。发布变更前让对应工作树的两类查询失效，覆盖提交成功但推送失败的情形。其他工作树仍可复用原结果。
+
 **刷新。** 保留现有按钮和[用户操作校验](../../../../src/main/services/plugins/PluginPageService.ts)。当前已验证的查询和可选的焦点条目各刷新一次。页面不能请求 `force`。重新获得焦点或恢复连接时复查过期数据。保留[插槽每分钟一次的刷新](../../../../src/renderer/services/SurfaceViews.ts)，与可见页面对同一查询的检查合并。[服务端环境](https://github.com/TanStack/query/blob/main/packages/query-core/src/queryObserver.ts)不会启动浏览器的重新请求定时器，由宿主提供可见性和调度信号。保留现有容量上限，停止非活跃视图的后台任务。
 
 ## 兼容性与迁移
@@ -151,7 +156,9 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 - **GitHub 页面。** 列表偏好按账号和路由保存，评审会话关联按账号和 PR 保存，分别使用开启持久化的 `ctx.cache` 命名空间。使用前校验会话。清除关联不会删除会话。
 - **本地 Git。** 分支选择器共享的探测请求和引用列表迁到 `ctx.query`。保留列表 5 秒有效期和最多 4 个工作区的限制。修改工作树前重新检查 Git。每轮的树对象 ID 和改动摘要通过持久化的 `ctx.cache` 保存，按工作树和会话区分。宿主继续管理工作树归属，插件配置和目标分支仍由 `ctx.storage` 保存。
 
-逐项用打包产物对照基线。保留宿主的 SWR 桥接、React 页面、Worker 布局、类型安全的 RPC、身份验证和用户设置。实现交付时同步更新 SDK 指南、[插件参考文档](../../../../docs/dev/references/plugin/README.md)和相关决策。
+原生控件的两类读取都迁到服务端后，退役 `usePluginQuery`、`useHostPluginQuery`、`PluginQueryHostManager`、插件专用的 SWR Provider、专属类型和事件触发缓存刷新的逻辑。独立消费者共用的事件通道与宿主自身的 `useDataApi` 等 SWR 用法保留。渲染进程再维护一套查询缓存会让各窗口重新分管同一份数据。
+
+逐项用打包产物对照基线。保留 React 页面、Worker 布局、类型安全的 RPC、身份验证和用户设置。实现交付时同步更新 SDK 指南、[插件参考文档](../../../../docs/dev/references/plugin/README.md)和相关决策。
 
 ## 验收标准
 
@@ -168,6 +175,7 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 - AC11 — 重启后只有未过期的持久条目仍可读取。过期、删除、清空命名空间或替换被拒后，旧值不会重新出现。采集期间清缓存会阻止迟到的写入，下次采集可以正常保存。配置、工作树绑定、凭据和其他插件不受影响。（验证：覆盖重启、配额不足和延迟写入的键值缓存及注册服务测试）
 - AC12 — 无网络时两个选择器共享一次本地分支读取，切换分支后都显示新分支。重开同一会话可恢复回合快照。保存失败不发送成功通知。清除快照不改变工作树。（验证：真实 Git 仓库与回合钩子测试）
 - AC13 — 重启后只有匹配的账号可见过期的首页预览。预览不能授权克隆。退出或切换账号会移除预览，实时刷新会替换预览。列表偏好与关联会话只对匹配的账号恢复。清除关联后会话仍在。（验证：仓库选择器、工作区和评审页面集成测试）
+- AC14 — 同一工作树的两个原生控件和第二个窗口共用一次并发状态读取。写入部分成功时，只刷新该工作树的状态和文件，各读取一次。其他工作树没有额外读取。切换工作区、重新挂载或外部编辑后返回都能读到最新状态。清缓存或停用后的旧响应不能覆盖新状态。刷新保留提交草稿和文件选择。插件专用 SWR 桥接已移除，宿主原有 SWR 仍正常工作。（验证：Git RPC 调用计数、原生控件生命周期和宿主数据测试）
 
 ## 风险
 
