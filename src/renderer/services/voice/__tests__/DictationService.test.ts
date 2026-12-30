@@ -1658,6 +1658,25 @@ describe('missing speech resources for the recognition language', () => {
     await harness.service.teardown()
   })
 
+  it('names the locale limit instead of a general preparation failure', async () => {
+    const harness = createHarness()
+    harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })
+    harness.voice.findInstallableTranscriptionAsset.mockResolvedValue(asset)
+    harness.voice.installTranscriptionAsset.mockReturnValueOnce(
+      operation('install-1', 'request-install', Promise.reject({ reason: 'locale_limit_reached' }))
+    )
+
+    await harness.service.start()
+
+    expect(harness.service.getSnapshot()).toEqual({
+      phase: 'failed',
+      elapsedMs: 0,
+      recoveryAvailable: false,
+      error: 'locale_limit_reached'
+    })
+    expect(harness.getUserMedia).not.toHaveBeenCalled()
+  })
+
   it('keeps the requirement visible when the resources cannot be installed from the app', async () => {
     const harness = createHarness()
     harness.voice.resolveTranscriptionPreferences.mockRejectedValueOnce({ reason: 'asset_required' })

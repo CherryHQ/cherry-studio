@@ -216,6 +216,14 @@ describe('local Apple adapters', () => {
     expect(mocks.nativeRequest).not.toHaveBeenCalled()
   })
 
+  it('keeps the locale limit apart from other recognition asset installation failures', async () => {
+    mocks.nativeRequest.mockRejectedValueOnce(new SystemSpeechError('locale_limit_reached'))
+    await expect(installAppleAsrAsset('en-GB')).rejects.toMatchObject({ reason: 'locale_limit_reached' })
+
+    mocks.nativeRequest.mockRejectedValueOnce(new SystemSpeechError('asset_installation_failed'))
+    await expect(installAppleAsrAsset('en-GB')).rejects.toMatchObject({ reason: 'operation_failed' })
+  })
+
   it('returns WAV bytes and releases synthesis scratch before completion', async () => {
     const model = createAppleSpeechModel({ voice: 'voice.exact' })
     const result = await model.doGenerate({ text: 'private TTS text', voice: 'voice.exact', outputFormat: 'wav' })

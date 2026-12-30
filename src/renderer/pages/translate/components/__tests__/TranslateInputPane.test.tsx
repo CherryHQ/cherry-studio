@@ -9,6 +9,7 @@ import { TabIdContext } from '@renderer/hooks/tab'
 import i18n from '@renderer/i18n/resolver'
 import { dictationService, voiceService, voiceTargetManager } from '@renderer/services/voice'
 import { APPLE_ASR_MODEL_ID, TranscriptionLanguageSource } from '@shared/ai/localVoice'
+import { voiceErrorCodes } from '@shared/ipc/errors/voice'
 import type { InputFor } from '@shared/ipc/types'
 
 import TranslateInputPane from '../TranslateInputPane'
@@ -266,7 +267,11 @@ describe('TranslateInputPane', () => {
     let getUserMedia: ReturnType<typeof vi.fn>
 
     // Drives the real dictation and voice services; only the IPC boundary and the microphone are faked.
-    function mockVoiceIpc(options: { resourceOperations: string[]; install?: () => Promise<unknown> }) {
+    function mockVoiceIpc(options: {
+      resourceOperations: string[]
+      install?: () => Promise<unknown>
+      installFailureCode?: string
+    }) {
       let installed = false
       const request = vi.mocked(window.api.ipcApi.request)
       request.mockImplementation(async (route, input) => {
@@ -292,7 +297,10 @@ describe('TranslateInputPane', () => {
             try {
               await options.install?.()
             } catch {
-              return { ok: false, error: { code: 'VOICE_OPERATION_FAILED', message: 'failed' } }
+              return {
+                ok: false,
+                error: { code: options.installFailureCode ?? 'VOICE_OPERATION_FAILED', message: 'failed' }
+              }
             }
             installed = true
             return { ok: true, data: undefined }
@@ -391,6 +399,27 @@ describe('TranslateInputPane', () => {
 
       await waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce())
       expect(install).toHaveBeenCalledTimes(2)
+    })
+
+    it('names the language limit and offers both Retry and Voice Settings', async () => {
+      const user = userEvent.setup()
+      const install = vi.fn().mockRejectedValue(new Error('too many locales'))
+      mockVoiceIpc({
+        resourceOperations: ['install-locale'],
+        install,
+        installFailureCode: voiceErrorCodes.locale_limit_reached
+      })
+      render(<TranslateInputPane {...baseProps()} />)
+
+      await user.click(screen.getByRole('button', { name: i18n.t('chat.input.dictation.title') }))
+
+      expect(await screen.findByText(i18n.t('settings.voice.status.locale_limit_reached'))).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('settings.voice.dictation.preparation_failed'))).toBeNull()
+      expect(screen.getByRole('button', { name: i18n.t('settings.voice.action.open_settings') })).toBeInTheDocument()
+      expect(getUserMedia).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+      await waitFor(() => expect(install).toHaveBeenCalledTimes(2))
     })
   })
 

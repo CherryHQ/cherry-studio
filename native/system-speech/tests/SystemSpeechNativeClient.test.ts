@@ -132,6 +132,19 @@ describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POS
     ).rejects.toMatchObject({ code: 'native_helper_failed' })
   })
 
+  it('reports the locale limit as its own failure instead of a broken helper', async () => {
+    const setup = await helper(
+      response({ ok: false, error: { code: 'locale_limit_reached', message: 'locale_limit_reached' } })
+    )
+    await expect(
+      new SystemSpeechNativeClient(setup).request({
+        operation: 'install_asr_assets',
+        locale: 'en-GB',
+        confirmDownload: true
+      })
+    ).rejects.toMatchObject({ code: 'locale_limit_reached' })
+  })
+
   it('does not attach sensitive stderr or provider messages as error causes', async () => {
     const secret = '/private/user/audio.wav sensitive transcript'
     for (const source of [

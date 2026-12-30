@@ -27,6 +27,8 @@ export function normalizeFailure(error: unknown, signal?: AbortSignal): VoiceRun
         return new VoiceRuntimeError('unsupported')
       case 'asset_required':
         return new VoiceRuntimeError('asset_required')
+      case 'locale_limit_reached':
+        return new VoiceRuntimeError('locale_limit_reached')
       case 'voice_unavailable':
         return new VoiceRuntimeError('voice_unavailable')
       case 'timeout':

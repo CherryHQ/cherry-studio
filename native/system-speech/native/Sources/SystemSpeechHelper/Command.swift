@@ -74,6 +74,7 @@ enum ErrorCode: String, Encodable, Sendable {
     case unsupportedLocale = "unsupported_locale"
     case assetRequired = "asset_required"
     case assetInstallationFailed = "asset_installation_failed"
+    case localeLimitReached = "locale_limit_reached"
     case voiceUnavailable = "voice_unavailable"
     case transcriptionFailed = "transcription_failed"
     case synthesisFailed = "synthesis_failed"

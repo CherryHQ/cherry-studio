@@ -441,8 +441,10 @@ export class DictationService {
         this.publish('starting')
         return true
       }
-    } catch {
-      // Reported below as `failure`; a cancelled run is no longer current.
+    } catch (error) {
+      // A cancelled run is no longer current. The locale limit keeps its own reason:
+      // a retry cannot lift it, so the controls point to the language choice instead.
+      if (errorCategory(error, failure) === 'locale_limit_reached') failure = 'locale_limit_reached'
     } finally {
       if (this.preparation?.runToken === runToken) this.preparation = undefined
     }

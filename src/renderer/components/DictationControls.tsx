@@ -13,17 +13,19 @@ const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'voice_unavailable',
   'unsupported',
   'asset_required',
+  'locale_limit_reached',
   'microphone_permission',
   'microphone_unavailable',
   'microphone_unreadable'
 ])
-const RESTART_ERRORS = new Set<DictationErrorCategory>(['asset_required', 'preparation_failed'])
+const RESTART_ERRORS = new Set<DictationErrorCategory>(['asset_required', 'locale_limit_reached', 'preparation_failed'])
 const ERROR_KEYS: Partial<Record<DictationErrorCategory, string>> = {
   no_speech: 'settings.voice.status.no_speech',
   microphone_unavailable: 'settings.voice.status.microphone_unavailable',
   microphone_unreadable: 'settings.voice.status.microphone_unreadable',
   recording_failed: 'settings.voice.status.recording_failed',
   asset_required: 'settings.voice.status.asset_required',
+  locale_limit_reached: 'settings.voice.status.locale_limit_reached',
   preparation_failed: 'settings.voice.dictation.preparation_failed'
 }
 const PHASE_KEYS: Record<Exclude<DictationPhase, 'idle'>, string> = {

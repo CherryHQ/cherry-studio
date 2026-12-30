@@ -88,6 +88,9 @@ enum AppleAsr {
             return supported.identifier
         } catch let error as HelperError {
             throw error
+        } catch let error as SFSpeechError where error.code == .tooManyAssetLocalesAllocated {
+            // The system keeps a device-dependent number of locales per app; a retry cannot change it.
+            throw HelperError(code: .localeLimitReached)
         } catch {
             throw HelperError(code: .assetInstallationFailed)
         }

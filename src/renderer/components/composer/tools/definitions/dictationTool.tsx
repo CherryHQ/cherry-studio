@@ -20,6 +20,7 @@ const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'model_required',
   'unsupported',
   'asset_required',
+  'locale_limit_reached',
   'voice_unavailable',
   'microphone_permission',
   'microphone_unavailable',
@@ -41,6 +42,7 @@ function dictationErrorKey(error?: DictationErrorCategory) {
       return 'settings.voice.status.model_required'
     case 'unsupported':
     case 'asset_required':
+    case 'locale_limit_reached':
     case 'voice_unavailable':
     case 'microphone_unavailable':
     case 'microphone_unreadable':
