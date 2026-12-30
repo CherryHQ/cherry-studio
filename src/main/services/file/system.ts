@@ -65,6 +65,7 @@ export async function safeOpen(path: AbsoluteFilePath, context?: DefaultOpenCont
 
 /** Reveal a path in the system file manager. */
 export async function showInFolder(path: AbsoluteFilePath): Promise<void> {
+  await assertOpenableTarget(path)
   return internalShowInFolder(path)
 }
 

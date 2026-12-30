@@ -978,6 +978,44 @@ describe('useAgentMessageListProviderValue', () => {
     expect(ipcApiRequest.mock.calls.map(([route]) => route)).not.toContain('system.shell.open_path')
   })
 
+  it.each(['C:\\qa\\ws31188', 'C:\\qa\\ws31188\\'])(
+    'joins Windows workspace root %s with backslash separators',
+    (workspacePath) => {
+      const topic = {
+        id: 'agent-session:session-1',
+        assistantId: 'agent-1',
+        name: 'Agent session',
+        lastActivityAt: '2026-01-01T00:00:00.000Z',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        messages: []
+      } as Topic
+
+      let value: MessageListProviderValue | undefined
+      const Probe = () => {
+        value = useAgentMessageListProviderValue({
+          topic,
+          messages: [],
+          partsByMessageId: {},
+          assistantId: 'agent-1',
+          isLoading: false,
+          messageNavigation: 'anchor',
+          workspacePath
+        })
+        return null
+      }
+      render(<Probe />)
+
+      expect(value?.actions.resolvePath?.('references/lcsc-workflows.md')).toBe(
+        'C:\\qa\\ws31188\\references\\lcsc-workflows.md'
+      )
+      expect(value?.actions.resolvePath?.('./references/control-doc.md')).toBe(
+        'C:\\qa\\ws31188\\references\\control-doc.md'
+      )
+      expect(value?.actions.resolvePath?.('C:\\other\\file.md')).toBe('C:\\other\\file.md')
+    }
+  )
+
   it('injects Agent-session diagnosis persistence into the shared error UI', async () => {
     const topic = {
       id: 'agent-session:session-1',
