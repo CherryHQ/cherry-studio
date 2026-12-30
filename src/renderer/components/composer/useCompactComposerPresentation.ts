@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const COMPOSER_OVERFLOW_TOLERANCE_PX = 1
 
@@ -47,7 +47,7 @@ export function useCompactComposerPresentation({ enabled, frameRef, isComposing 
     }
   }, [])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!enabled) {
       wasEnabledRef.current = false
       return

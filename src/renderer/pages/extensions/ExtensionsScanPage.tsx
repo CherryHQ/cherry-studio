@@ -31,7 +31,6 @@ import {
   SettingsContentBody,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
-import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInvalidateSkills, useSystemSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -239,7 +238,6 @@ export function ExtensionsScanPage() {
   const invalidateCache = useInvalidateCache()
   const invalidateSkills = useInvalidateSkills()
   const extensionsCtx = useOptionalExtensionsContext()
-  const { addMcpServer } = useMcpServers()
   const {
     skills,
     loading: skillsLoading,
@@ -422,23 +420,7 @@ export function ExtensionsScanPage() {
   const handleImportMcp = async (candidate: LocalMcpCandidate) => {
     setImportingMcpIds((prev) => new Set(prev).add(candidate.id))
     try {
-      // Never auto-activate or pre-trust external stdio/remote configs imported from local tools.
-      await addMcpServer({
-        name: candidate.name,
-        description: candidate.description,
-        type: candidate.type,
-        command: candidate.command,
-        args: candidate.args,
-        env: candidate.env,
-        cwd: candidate.cwd,
-        baseUrl: candidate.baseUrl,
-        headers: candidate.headers,
-        ...(candidate.manualAuthEnvVars?.length ? { reference: candidate.id } : {}),
-        isActive: false,
-        isTrusted: false,
-        installSource: 'manual',
-        installedAt: Date.now()
-      })
+      await ipcApi.request('mcp.server.import_local', { id: candidate.id })
       if (candidate.manualAuthEnvVars?.length) {
         toast.warning(
           t('extensions.scan.import_mcp_manual_auth_warning', {

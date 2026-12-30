@@ -17,7 +17,7 @@ This is the domain contract for Cherry Studio's AI pipeline: main-process provid
 - **Agent session vs. harness ownership (`@ref src/main/ai/agentSession/threadOwnership.ts#ProductSessionId`, `@ref src/main/ai/agentSession/threadOwnership.ts#HarnessContextId`)**: Product sessions own UI history, metadata, and workspace bindings; registered runtime drivers own concrete execution threads (`pi-durable`, `claude-code`, `local`).
 - **Tool approval (`src/main/ai/toolApproval/`)**: Main is the sole authority for approval decisions; renderers post decisions over IPC and re-read authoritative state.
 - **Provider & endpoint resolution (`src/main/ai/provider/`)**: Registry providers own host facts; `Provider.endpointConfigs[ep].adapterFamily` owns SDK dialect selection; provider rows own user connection deltas; assistants own per-request model choices.
-- **Local models (`@ref src/main/ai/localModel/LocalModelService.ts#LocalModelService`)**: Owns local embedding, OCR, ASR, and LLM bundle catalogs, verified acquisition/installation, and utility-process inference lifecycles.
+- **Local models (`@ref src/main/ai/localModel/LocalModelService.ts#LocalModelService`)**: Owns local embedding, OCR, redaction, ASR, TTS, and LLM bundle catalogs, verified acquisition/installation, and utility-process inference lifecycles.
 
 ## Domain model
 
@@ -64,7 +64,7 @@ type ShippedRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 | [Agent Session Fork](./agent-session-fork.md) | Native fork behavior, checkpoints, workspace handling, and recovery |
 | [Agent Lifecycle](./agent-lifecycle.md) | Archive, restore, purge, workspace changes, schedules, and backup quiescing |
 | [Adding an Agent Runtime](./adding-a-runtime.md) | Checklist for adding a new capability descriptor and driver package |
-| [Local Models](./local-models.md) | Local chat, embedding, OCR, ASR, and TTS catalog, on-disk registry, and verified acquisition |
+| [Local Models](./local-models.md) | Local chat, embedding, OCR, redaction, ASR, and TTS catalog, on-disk registry, and verified acquisition |
 | [Agent Thread Guidelines](../../guidelines/agent-thread-boundaries.md) | Compile-time `ts bad` anti-patterns for branded IDs, `HandoffState`, and `LiveRuntimeKind` |
 
 ### Subsystems, remote access & renderer transport
@@ -73,6 +73,7 @@ type ShippedRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 | --- | --- |
 | [Agent Loop](./agent-loop.md) | `Agent.stream()` single-pass loop, hook composition, and abort semantics |
 | [Params Pipeline](./params-pipeline.md) | `buildAgentParams` + `RequestFeature[]` composition |
+| [Privacy Redaction](./privacy-redaction.md) | Local detection before dispatch, streaming restoration, encrypted audits, and settings |
 | [Adapter Family](./adapter-family.md) / [Provider Resolution](./provider-resolution.md) / [Provider State Ownership](./provider-state-ownership.md) | Endpoint dialects, variant suffixes, custom extensions, and provider fact ownership |
 | [Tool Registry](./tool-registry.md) / [Tool Approval](./tool-approval.md) / [MCP Skills Client](./mcp-skills-client.md) | Unified tools, Main-authoritative approvals, and remote skill discovery |
 | [Agent Prompt Layers](./agent-prompt-layers.md) / [Chat Attachments](./chat-attachments.md) / [Text Translation](./translation.md) | Prompt precedence, native/extracted attachments, and `translate.open` streams |

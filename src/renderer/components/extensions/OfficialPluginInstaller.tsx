@@ -1,13 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, DialogFooter } from '@cherrystudio/ui'
+import { Alert, Button, Checkbox, DialogFooter, Label } from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { formatFileSize } from '@renderer/utils/file'
 import type { OfficialPluginPreview, OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
 
-interface Props {
+export const updateTimingLabel = {
+  disabled: 'extensions.install.official.update.disabled',
+  live: 'extensions.install.official.update.live',
+  restart: 'extensions.install.official.update.restart',
+  busy: 'extensions.install.official.update.busy',
+  expired: 'extensions.install.official.update.expired'
+} as const
+
+type Props = ({ onlyPlugin: string; release?: never } | { release: OfficialPluginRelease; onlyPlugin?: never }) & {
   installing: boolean
   setInstalling: (value: boolean) => void
   onCancel: () => void
@@ -18,10 +26,19 @@ function cancelPreview(previewId: string) {
   void ipcApi.request('plugin.official.cancel', { previewId }).catch(() => {})
 }
 
-export function OfficialPluginInstaller({ installing, setInstalling, onCancel, onInstalled }: Props) {
+export function OfficialPluginInstaller({
+  installing,
+  setInstalling,
+  onCancel,
+  onInstalled,
+  onlyPlugin,
+  release
+}: Props) {
   const { t } = useTranslation()
+  const checkboxId = useId()
+  const [accepted, setAccepted] = useState(false)
   const [releases, setReleases] = useState<OfficialPluginRelease[]>()
-  const [target, setTarget] = useState<OfficialPluginRelease>()
+  const [target, setTarget] = useState(release)
   const [preview, setPreview] = useState<OfficialPluginPreview>()
   const [failure, setFailure] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -30,17 +47,20 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
   useEffect(() => {
     let active = true
     if (!target) {
-      void ipcApi.request('plugin.official.list').then(
+      void ipcApi.request('plugin.official.list', undefined).then(
         (items) => {
-          if (active) setReleases(items)
+          if (active) setReleases(items.filter((item) => item.pluginId === onlyPlugin && item.base))
         },
         () => {
           if (active) setFailure('extensions.install.official.unavailable')
         }
       )
     } else {
-      const { pluginId, version } = target
-      void ipcApi.request('plugin.official.preview', { pluginId, version }).then(
+      const { pluginId, version, base } = target
+      const request = base
+        ? ipcApi.request('plugin.official.preview_update', { pluginId, version, base })
+        : ipcApi.request('plugin.official.preview', { pluginId, version })
+      void request.then(
         (result) => {
           if (!active) return cancelPreview(result.previewId)
           pending.current = result.previewId
@@ -56,28 +76,45 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
       if (pending.current) cancelPreview(pending.current)
       pending.current = undefined
     }
-  }, [target, attempt])
+  }, [target, attempt, onlyPlugin])
 
   function reload() {
+    setAccepted(false)
     setFailure(undefined)
     setPreview(undefined)
-    setTarget(undefined)
+    setTarget(release)
     setReleases(undefined)
     setAttempt((n) => n + 1)
   }
 
+  const update = preview?.update
+  const needsConsent = !!update?.added.length && !accepted
   async function install() {
-    if (!preview || installing || !pending.current) return
+    if (!preview || installing || !pending.current || needsConsent) return
     const { previewId, capabilityDigest } = preview
     pending.current = undefined
     setInstalling(true)
     try {
-      await ipcApi.request('plugin.official.confirm', { previewId, capabilityDigest })
-      toast.success({ title: t('settings.plugins.installSuccess', { name: preview.pluginId }) })
+      if (update) {
+        const result = await ipcApi.request('plugin.official.confirm_update', {
+          previewId,
+          capabilityDigest,
+          acceptAdditionalAccess: accepted
+        })
+        if (result.runtimeState === 'faulted') toast.error({ title: t('extensions.install.official.update.fault') })
+        else if (result.version === preview.version && result.runtimeState === 'active')
+          toast.success({
+            title: t('extensions.install.official.update.success', { name: preview.pluginId, version: preview.version })
+          })
+        else toast.warning({ title: t('extensions.install.official.update.pending', { version: preview.version }) })
+      } else {
+        await ipcApi.request('plugin.official.confirm', { previewId, capabilityDigest })
+        toast.success({ title: t('settings.plugins.installSuccess', { name: preview.pluginId }) })
+      }
       onInstalled()
     } catch {
       cancelPreview(previewId)
-      setFailure('settings.plugins.installFailed')
+      setFailure(update ? 'extensions.install.official.update.failed' : 'settings.plugins.installFailed')
       setInstalling(false)
     }
   }
@@ -92,18 +129,34 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
         <>
           <div>
             <p className="font-medium wrap-anywhere">{preview.pluginId}</p>
-            <p className="text-xs text-muted-foreground wrap-anywhere">{preview.version}</p>
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              {update && update.base.version + ' → '}
+              {preview.version}
+            </p>
           </div>
           <div>
             <p className="font-medium">{t('extensions.install.official.access')}</p>
-            {preview.hostAccess.length ? (
+            {preview.hostAccess.length || update?.removed.length ? (
               <ul className="mt-1 flex flex-col gap-1">
-                {preview.hostAccess.map((permission) => {
+                {[...preview.hostAccess, ...(update?.removed ?? [])].map((permission) => {
                   const labelKey = `extensions.install.official.permissions.${permission}`
                   return (
-                    <li key={permission} className="wrap-anywhere">
-                      {t(labelKey, { defaultValue: '' })}
-                      <code className="ml-2 text-xs text-muted-foreground">{permission}</code>
+                    <li key={permission} className="flex flex-wrap items-baseline gap-x-2 wrap-anywhere">
+                      <span>{t(labelKey, { defaultValue: '' })}</span>
+                      <code className="text-xs text-muted-foreground">{permission}</code>
+                      {update?.removed.includes(permission) && (
+                        <span className="text-xs text-muted-foreground">
+                          {t('extensions.install.official.update.removed')}
+                        </span>
+                      )}
+                      {update?.added.includes(permission) && (
+                        <span className="text-xs font-medium text-warning">
+                          {t('extensions.install.official.update.added')}
+                        </span>
+                      )}
+                      {preview.denied?.includes(permission) && (
+                        <span className="text-xs text-muted-foreground">{t('common.disabled')}</span>
+                      )}
                     </li>
                   )
                 })}
@@ -112,13 +165,32 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
               t('common.none')
             )}
           </div>
-          <Alert type="warning" showIcon description={t('extensions.install.official.warning')} />
+          {update ? (
+            <>
+              {update.added.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={checkboxId}
+                    checked={accepted}
+                    disabled={installing}
+                    onCheckedChange={(value) => setAccepted(value === true)}
+                  />
+                  <Label htmlFor={checkboxId}>{t('extensions.install.official.update.allow')}</Label>
+                </div>
+              )}
+              <p role="status" className="text-sm text-muted-foreground">
+                {t(updateTimingLabel[update.timing])}
+              </p>
+            </>
+          ) : (
+            <Alert type="warning" showIcon description={t('extensions.install.official.warning')} />
+          )}
         </>
       ) : target || !releases ? (
         <p role="status">{target ? t('settings.plugins.loadingPreview') : t('common.loading')}</p>
       ) : releases.length === 0 ? (
         <p role="status" className="text-muted-foreground">
-          {t('extensions.install.official.empty')}
+          {t('extensions.install.official.update.none')}
         </p>
       ) : (
         <ul className="divide-y divide-border-subtle">
@@ -127,6 +199,7 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
               <div className="min-w-0 wrap-anywhere">
                 <p className="font-medium">{release.pluginId}</p>
                 <p className="text-xs text-muted-foreground">
+                  {release.base && release.base.version + ' → '}
                   {release.version} · {formatFileSize(release.tarballLength)}
                 </p>
               </div>
@@ -147,8 +220,12 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
           </Button>
         ) : (
           preview && (
-            <Button type="button" size="sm" disabled={installing} onClick={() => void install()}>
-              {installing ? t('settings.plugins.installing') : t('settings.plugins.confirmInstall')}
+            <Button type="button" size="sm" disabled={installing || needsConsent} onClick={() => void install()}>
+              {installing
+                ? t('settings.plugins.installing')
+                : update
+                  ? t('settings.plugins.confirmUpdate')
+                  : t('settings.plugins.confirmInstall')}
             </Button>
           )
         )}

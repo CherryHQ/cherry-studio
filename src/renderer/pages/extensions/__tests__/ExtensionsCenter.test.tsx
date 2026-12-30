@@ -4,6 +4,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { SWRConfig } from 'swr'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
@@ -146,6 +147,7 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { MarketplacePlugins, useMarketplacePlugins } from '@renderer/pages/marketplace/MarketplacePlugins'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -522,21 +524,83 @@ describe('ExtensionsAddMenu', () => {
 })
 
 describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('keeps the manual plugin dialog limited to URL, folder and archive sources', () => {
+    render(<InstallExtensionDialog open onOpenChange={vi.fn()} />)
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getByRole('tab', { name: 'Local Folder' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'Official' })).toBeNull()
+    expect(mocks.ipcRequest.mock.calls.some(([route]) => route.startsWith('plugin.official.'))).toBe(false)
+  })
+})
+
+describe('Official plugin discovery', () => {
+  function Catalog() {
+    const catalog = useMarketplacePlugins(true)
+    return <MarketplacePlugins catalog={catalog} query="" />
+  }
+
+  function renderPlugins() {
+    return render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <Catalog />
+      </SWRConfig>
+    )
+  }
+
+  it('binds the exact installed release to a separate update review and requires opt-in for added access', async () => {
+    const user = userEvent.setup()
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096 }])
+    renderPlugins()
+    expect(await screen.findByText(/1\.0\.0.*1\.1\.0/)).toHaveTextContent(/4.*KB/)
+    mocks.ipcRequest.mockResolvedValueOnce({
+      ...target,
+      ...consent,
+      hostAccess: ['agent.sessions.create', 'agent.context.provide'],
+      denied: ['agent.context.provide'],
+      update: { base, added: ['agent.sessions.create'], removed: ['ui.worker'], timing: 'restart' }
+    })
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    const submit = await screen.findByRole('button', { name: 'Update' })
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
+    expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
+    expect(screen.getByText('ui.worker').closest('li')).toHaveTextContent('Removed')
+    expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
+    expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: /Allow/ }))
+    mocks.ipcRequest.mockResolvedValueOnce({
+      version: base.version,
+      installState: 'installed-enabled',
+      runtimeState: 'active'
+    })
+    await user.click(submit)
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm_update', {
+      ...consent,
+      acceptAdditionalAccess: true
+    })
+    expect(
+      mocks.ipcRequest.mock.calls.some(
+        ([route]) => route === 'plugin.official.confirm' || route === 'plugin.set_enabled'
+      )
+    ).toBe(false)
+  })
+
   it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
-    const onInstalled = vi.fn()
-    const onOpenChange = vi.fn()
-    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onInstalled={onInstalled} />)
     const target = { pluginId: 'cherry.github', version: '1.2.3' }
     const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
     const calls = () => mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.'))
     expect(calls()).toHaveLength(0)
     mocks.ipcRequest.mockRejectedValueOnce(new Error('offline'))
-    await user.click(screen.getByRole('tab', { name: 'Official' }))
+    renderPlugins()
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
     mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('cherry.github')).toBeVisible()
+    expect(await screen.findByText('github')).toBeVisible()
     expect(screen.getByText(/1\.2\.3/)).toHaveTextContent(/2.*KB/)
     expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
     const preview = { ...target, ...consent, hostAccess: ['agent.context.provide'] }
@@ -546,31 +610,30 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(screen.getByText('Provide context to the agent')).toBeVisible()
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
-    expect(onInstalled).not.toHaveBeenCalled()
+    expect(mocks.navigate).not.toHaveBeenCalled()
     mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
     await user.click(screen.getByRole('button', { name: 'Install' }))
-    await waitFor(() => expect(onInstalled).toHaveBeenCalledOnce())
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
     expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
   })
 
   it.each([true, false])(
-    'releases official consent when the user leaves the source, including a late result (late=%s)',
+    'releases official consent when the user cancels the download, including a late result (late=%s)',
     async (late) => {
       const user = userEvent.setup()
       const target = { pluginId: 'cherry.github', version: '1.0.0' }
       const pending = Promise.withResolvers<unknown>()
       const preview = { ...target, previewId: 'dropped', capabilityDigest: 'a'.repeat(64), hostAccess: [] }
       mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 128 }]).mockReturnValueOnce(pending.promise)
-      render(<InstallExtensionDialog open onOpenChange={vi.fn()} />)
-      await user.click(screen.getByRole('tab', { name: 'Official' }))
+      renderPlugins()
       await user.click(await screen.findByRole('button', { name: 'Download' }))
       if (!late) {
         pending.resolve(preview)
         await screen.findByRole('button', { name: 'Install' })
       }
-      await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
       if (late) pending.resolve(preview)
       await waitFor(() =>
         expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.cancel', { previewId: preview.previewId })
@@ -578,7 +641,9 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
       expect(screen.queryByRole('button', { name: 'Install' })).toBeNull()
     }
   )
+})
 
+describe('Manual skill and plugin installs', () => {
   it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
@@ -1574,7 +1639,6 @@ describe('ExtensionsScanPage', () => {
   it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
     const user = userEvent.setup()
     mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-added-1', name: 'filesystem' })
 
     const discoveredPlugins = [
       {
@@ -1712,17 +1776,7 @@ describe('ExtensionsScanPage', () => {
     expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'filesystem',
-          type: 'stdio',
-          command: 'npx',
-          args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
-          isActive: false,
-          isTrusted: false,
-          installSource: 'manual'
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-1' })
     })
 
     // Refresh re-triggers all three discovery channels.
@@ -1853,7 +1907,6 @@ describe('ExtensionsScanPage', () => {
     const user = userEvent.setup()
     mocks.toastWarning.mockReset()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-codex-1', name: 'codex-api' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1882,24 +1935,15 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'codex-api',
-          baseUrl: 'https://api.example.com/mcp',
-          reference: 'local-mcp-codex',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-codex' })
       expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
     })
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
   })
 
-  it('omits candidate reference when importing ordinary local MCP servers without manualAuthEnvVars', async () => {
+  it('imports an ordinary local MCP server by candidate ID', async () => {
     const user = userEvent.setup()
     mocks.toastSuccess.mockReset()
-    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-http-1', name: 'docs-http' })
     mocks.systemSkillsState.skills = []
     mocks.ipcRequest.mockImplementation(async (route: string) => {
       if (route === 'plugin.discover_local') return []
@@ -1925,16 +1969,8 @@ describe('ExtensionsScanPage', () => {
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
 
     await waitFor(() => {
-      expect(mocks.addMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'docs-http',
-          baseUrl: 'https://docs.example.com/mcp',
-          isActive: false,
-          isTrusted: false
-        })
-      )
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.import_local', { id: 'local-mcp-ordinary' })
     })
-    expect(mocks.addMcpServer.mock.calls[0]?.[0]).not.toHaveProperty('reference')
   })
 
   it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {

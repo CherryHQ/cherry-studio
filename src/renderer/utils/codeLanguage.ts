@@ -1,4 +1,37 @@
+import type { TerminalResourceState } from '@shared/types/terminal'
 import { codeLanguages } from '@shared/utils/codeLanguages'
+
+const POSIX_SHELL_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh'])
+const POWERSHELL_LANGUAGES = new Set(['powershell', 'pwsh'])
+const WINDOWS_BATCH_LANGUAGES = new Set(['cmd', 'bat'])
+const TERMINAL_RUNNABLE_LANGUAGES = new Set([
+  ...POSIX_SHELL_LANGUAGES,
+  ...POWERSHELL_LANGUAGES,
+  ...WINDOWS_BATCH_LANGUAGES
+])
+
+export type TerminalCreateShell = 'default' | 'posix' | 'bash' | 'powershell'
+
+export function isTerminalRunnableLanguage(language: string): boolean {
+  return TERMINAL_RUNNABLE_LANGUAGES.has(language.trim().toLowerCase())
+}
+
+export function resolveTerminalShellForLanguage(language: string): {
+  createShell: TerminalCreateShell
+  compatibleShells: readonly TerminalResourceState['shell'][]
+} {
+  const normalized = language.trim().toLowerCase()
+  if (POWERSHELL_LANGUAGES.has(normalized)) {
+    return { createShell: 'powershell', compatibleShells: ['powershell'] }
+  }
+  if (POSIX_SHELL_LANGUAGES.has(normalized)) {
+    return { createShell: 'posix', compatibleShells: ['bash', 'zsh'] }
+  }
+  if (WINDOWS_BATCH_LANGUAGES.has(normalized)) {
+    return { createShell: 'default', compatibleShells: ['powershell', 'bash', 'zsh'] }
+  }
+  return { createShell: 'default', compatibleShells: ['bash', 'zsh', 'powershell'] }
+}
 
 // Cache for extension to language mapping (built lazily)
 let extensionToLanguageCache: Map<string, string> | null = null

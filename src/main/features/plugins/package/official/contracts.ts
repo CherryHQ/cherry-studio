@@ -1,11 +1,16 @@
 import * as z from 'zod'
 
+import { namespace, nativeEntries, officialPagePath, workerEntry } from '@cherrystudio/plugin-sdk/build'
+
+import { mapWorkerSlots, workerProtocol } from '../../../../../shared/utils/pluginWorkerSlots'
 import upstream from './agentPlugins.schema.json'
 import distribution from './distribution.json'
 
-export const namespace = 'com.cherryai.studio'
+export { namespace, nativeEntries, officialPagePath }
 export const distributionRepo = distribution.repository
-export const schemaBase = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/${distribution.schemaTag}`
+const schemaRoot = `https://raw.githubusercontent.com/${distributionRepo}/refs/tags/`
+export const schemaBase = schemaRoot + distribution.schemaTag
+export const communitySchemaBase = schemaRoot + 'schema-v1.0.0'
 export const extensionId = `${schemaBase}/extension.schema.json`
 
 // Requests only. The host must still check grants and activation at each call.
@@ -44,15 +49,10 @@ export const releaseVersion = z
     )
   )
 
-export const nativeEntries = {
-  server: `./${namespace}/server/index.mjs`,
-  ui: `./${namespace}/ui/index.mjs`
-} as const
-
 // Community preview inspects entries and hosted declarations without loading them.
 const communityExtension = z
   .strictObject({
-    $schema: z.literal(extensionId),
+    $schema: z.literal(`${communitySchemaBase}/extension.schema.json`),
     engines,
     native: z
       .strictObject({
@@ -73,32 +73,41 @@ const communityExtension = z
     }
   })
 
-export const workerEntries = {
-  summary: `./${namespace}/workers/summary.mjs`,
-  header: `./${namespace}/workers/header.mjs`
-} as const
+export const workerEntries = mapWorkerSlots(workerEntry)
 export const maxWorkerBytes = 512 * 1024
 const contributionId = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
+// The tag identifies the authoring schema. Only the local contract decides what can execute.
+const extensionUrl = new RegExp(
+  `^${schemaRoot.replaceAll('.', '\\.')}schema-v1\\.${mainComponent}\\.${mainComponent}/extension\\.schema\\.json$`
+)
 const extension = z
   .strictObject({
-    $schema: z.literal(extensionId),
+    $schema: z.string().regex(extensionUrl),
     engines,
     native: z.strictObject({ server: z.literal(nativeEntries.server) }),
-    hostAccess: z.array(z.enum([...hostCapability.options, 'ui.worker'])).meta({ uniqueItems: true }),
+    hostAccess: z
+      .array(z.enum([...hostCapability.options, 'ui.worker', 'agent.list', 'agent.sessions.get', 'workspace.list']))
+      .meta({ uniqueItems: true }),
     workers: z
       .strictObject({
-        protocol: z.literal(1),
-        summary: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.summary) }).optional(),
-        header: z.strictObject({ id: contributionId, entry: z.literal(workerEntries.header) }).optional()
+        protocol: z.literal(workerProtocol),
+        ...mapWorkerSlots((slot) =>
+          z.strictObject({ id: contributionId, entry: z.literal(workerEntries[slot]) }).optional()
+        )
       })
       .meta({ minProperties: 2 })
       .optional()
   })
   .meta({
     $id: extensionId,
-    if: { properties: { hostAccess: { type: 'array', contains: { const: 'ui.worker' } } } },
-    then: { required: ['workers'] },
-    else: { properties: { workers: false } }
+    dependentSchemas: {
+      hostAccess: {
+        type: 'object',
+        if: { properties: { hostAccess: { type: 'array', contains: { const: 'ui.worker' } } } },
+        then: { required: ['workers'] },
+        else: { properties: { workers: false } }
+      }
+    }
   })
 
 export type OfficialExtension = z.infer<typeof extension>
@@ -168,3 +177,18 @@ export const catalog = z.strictObject({
 export type Catalog = z.infer<typeof catalog>
 export type Release = Catalog['releases'][number]
 export const catalogSchema = z.toJSONSchema(catalog, { io: 'input' })
+
+// Keep the signed catalog readable by hosts that reject unknown fields.
+export const approvals = z.strictObject({
+  sequence: z.int().positive(),
+  entries: z.array(
+    z.strictObject({
+      pluginId: pluginName,
+      version: releaseVersion,
+      integrity,
+      worker: z.boolean(),
+      live: z.boolean()
+    })
+  )
+})
+export type ExecutionApprovals = z.infer<typeof approvals>

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/process/2026-11-10-ci-runner-consolidation.md
-2026-11-10-ci-runner-consolidation.md: 2ca1fd53c5a7eb405fed7cb2f49cc4402a9fa56e
-2026-11-10-ci-runner-consolidation.zh.md: 410ec1a87a7672f3888b1782b27173cc6eaddb04
+2026-11-10-ci-runner-consolidation.md: 58fd465ec7745c62a1e53062f69c8b3565331c9a
+2026-11-10-ci-runner-consolidation.zh.md: d9240c90fc9414cb806f7e634197be2780175732

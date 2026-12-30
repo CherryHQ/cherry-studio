@@ -1,21 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
 import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError } from '@cherrystudio/plugin-sdk'
+import type { SlotContributionBase } from '@cherrystudio/protocol/domain/plugin-slots'
+import type { DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
+import { getPluginContextKey } from '@renderer/hooks/plugins/pluginScope'
+import { type AgentDiffSourceContribution, agentDiffSourcePoint } from '@renderer/utils/agentPluginSlots'
 import {
   defineExtensionPoint,
   defineSlot,
   defineUiPlugin,
-  getPluginContextKey,
   getPluginI18nNamespace,
   normalizePluginLocale,
-  type SlotContributionBase,
   type UiPluginContext
-} from '@cherrystudio/plugin-sdk/ui'
-import {
-  type AgentDiffSourceContribution,
-  agentDiffSourcePoint,
-  type DiffFileSummary
-} from '@cherrystudio/plugin-sdk/ui/agent'
+} from '@renderer/utils/pluginUi'
 
 import { UiPluginRegistry, type PluginI18nChangeEvent } from '../uiPluginRegistry'
 describe('UiPluginRegistry', () => {

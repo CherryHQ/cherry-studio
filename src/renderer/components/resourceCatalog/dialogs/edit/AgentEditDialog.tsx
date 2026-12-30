@@ -39,7 +39,7 @@ import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { AgentMemoryFileKey } from '@shared/ipc/schemas/agent'
 import type { InstalledSkill } from '@shared/types/skill'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 import { AgentAvatarPicker } from '../components/AgentAvatarPicker'
 import { getPromptBlockTitleKey, AgentPromptField } from '../components/AgentPromptField'
@@ -753,7 +753,7 @@ function AgentSettingsCards({
 
   const tools = getAgentBuiltinTools(agent.type, knowledgeBaseIds.length > 0).filter((tool) => tool.kind !== 'group')
   const availableSkills = skills.filter((skill) => skill.isGlobalEnabled)
-  const servers = mcpServers.filter((server) => !isBrowserMcpServer(server))
+  const servers = mcpServers.filter((server) => canSelectMcpServer(server, 'agent'))
   const rows: { page: EditSubPage; label: string; summary: string; hint?: string }[] = [
     {
       page: 'tools',
@@ -829,7 +829,7 @@ function AgentSettingsCards({
           permissionModeCards={getPermissionModeCards(agent.type)}
         />
         {agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.SUPPORT ? (
-          <p className="text-muted-foreground text-xs">
+          <p className="text-xs text-muted-foreground">
             {t(
               'library.config.agent.field.permission_mode.support_headless_hint',
               "Cherry Support can't run shell commands in scheduled tasks or headless channels, whatever the permission mode. Use another agent for that."
@@ -926,7 +926,7 @@ function ReplyLanguageRow({
   return (
     // The "Other language…" input spans the next grid row, under the name and the select.
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-1.5 [&>input]:col-span-2 [&>input]:mt-2">
-      <span className="text-foreground text-sm">{t('library.config.agent.field.language.label')}</span>
+      <span className="text-sm text-foreground">{t('library.config.agent.field.language.label')}</span>
       <ReplyLanguageSelect
         value={{ languageMode, languageCustom }}
         onChange={patchAgentForm}
@@ -981,7 +981,7 @@ function AgentMcpPage({
     <div className="grid gap-4">
       {legacyRestrictions.length > 0 ? (
         <div className="grid gap-2">
-          <p className="text-muted-foreground text-xs">{t('library.config.tools.legacy_restrictions.description')}</p>
+          <p className="text-xs text-muted-foreground">{t('library.config.tools.legacy_restrictions.description')}</p>
           <ul className="grid gap-1 text-xs">
             {legacyRestrictions.map((name) => (
               <li key={name}>{name.slice(LEGACY_DSH_TOOL_PREFIX.length)}</li>
@@ -1004,6 +1004,7 @@ function AgentMcpPage({
         </div>
       ) : null}
       <McpCapabilityList
+        kind="agent"
         selectedIds={mcps}
         onSelectedIdsChange={(ids) => form.setValue('mcps', ids, { shouldDirty: true })}
         emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}

@@ -53,6 +53,7 @@ export function withComposerFilePartMeta(
  */
 export async function buildFilePartsForAttachments(attachments: ComposerAttachment[]): Promise<FileUIPart[]> {
   const paths = attachments.map((attachment) => {
+    if (attachment.prePublishedPart) return undefined
     if (!attachment.path && !attachment.blob) {
       throw new Error(
         `Cannot send attachment "${attachment.origin_name || attachment.name}": it has no file path or image data`
@@ -62,6 +63,7 @@ export async function buildFilePartsForAttachments(attachments: ComposerAttachme
   })
   return Promise.all(
     attachments.map(async (attachment, index) => {
+      if (attachment.prePublishedPart) return attachment.prePublishedPart
       const entry = attachment.blob
         ? await ipcApi.request('file.create_internal_entry', {
             source: 'bytes',

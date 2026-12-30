@@ -17,6 +17,7 @@ Unified test mocks for the project, organized by process type and globally confi
 | Renderer | `useCache` | Cache hooks |
 | Main | `application` | Unified mock application factory with `application.get()` |
 | Main | `DbService` | Database service with mock db |
+| Main | `VaultService` | Pass-through storage in `main/application.ts`. Use `setupTestDatabase({ vault: true })` to test encryption and owner checks. |
 | Main | `CacheService` | Internal + shared cache |
 | Main | `DataApiService` | API coordinator |
 | Main | `PreferenceService` | Preference service |

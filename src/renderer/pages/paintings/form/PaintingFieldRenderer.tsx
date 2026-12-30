@@ -201,7 +201,7 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             <label
               key={String(option.value)}
               htmlFor={`${fieldKey}-${option.value}`}
-              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-2 py-1.5 text-[11px] transition-all ${
+              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-[10px] px-2 py-1.5 text-[11px] transition-[color,background-color,box-shadow] ${
                 value === String(option.value)
                   ? 'bg-secondary-active text-foreground ring-1 ring-[color:color-mix(in_oklch,var(--foreground)_33.3333%,transparent)]'
                   : 'bg-muted text-foreground-tertiary hover:bg-secondary-hover hover:text-foreground'
@@ -236,7 +236,7 @@ export function PaintingFieldRenderer({ item, painting, onChange, onGenerateRand
             <button
               type="button"
               key={String(option.value)}
-              className={`rounded-[6px] border px-[6px] py-[2px] transition-all ${
+              className={`rounded-[6px] border px-[6px] py-[2px] transition-colors ${
                 value === String(option.value)
                   ? 'border-primary bg-primary text-primary-foreground'
                   : 'border-border bg-background hover:bg-accent'

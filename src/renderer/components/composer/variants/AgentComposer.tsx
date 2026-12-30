@@ -1103,7 +1103,8 @@ const AgentComposerInner = ({
   } = useAvailableSkills(agentId, userWorkspacePath, { enabled: skillsDataEnabled })
   const remoteSkillCatalogs = useMcpSkills(
     agent?.mcps ?? [],
-    supportsCherryMcp && (rootPanelVisible || skillsPanelVisible)
+    supportsCherryMcp && (rootPanelVisible || skillsPanelVisible),
+    { owner: { agentId, sessionId } }
   )
   const skillByFilename = useMemo(
     () => new Map(availableSkills.map((skill) => [skill.filename, skill])),
@@ -2045,6 +2046,7 @@ const AgentComposerInner = ({
         const attachments = payload.attachments ?? []
         const originals = launchOptions?.initialParts?.filter((part): part is FileUIPart => part.type === 'file') ?? []
         const retainedParts = attachments.map((attachment) => {
+          if (attachment.prePublishedPart) return attachment.prePublishedPart
           const index =
             launchSeed?.files.findIndex((file) => file.fileTokenSourceId === attachment.fileTokenSourceId) ?? -1
           return index >= 0 ? originals[index] : undefined
@@ -2784,6 +2786,7 @@ const AgentComposerInner = ({
           editable={!isDirectSending}
           tokens={tokens}
           draftTokens={draftTokens}
+          editingFollowup={queuedEdit !== null || queuedFollowups.some((item) => item.editing)}
           managedTokenKinds={
             isKnowledgeBaseDraftHydrated
               ? AGENT_MANAGED_TOKEN_KINDS

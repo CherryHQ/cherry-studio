@@ -194,7 +194,7 @@ function blockGoal(facts: Facts, inputs: CallInputs, goal: GoalSnapshot, reason:
     const needed = inputs.settings.goalDefaults.blockedAfter
     if (report.count < needed)
       return step({
-        text: `Keep trying; if the same condition still blocks you in round ${round + needed - report.count}, report it again (${report.count}/${needed}).`,
+        text: `Keep trying; if the same condition still blocks you in round ${round + 1}, report it again (${report.count}/${needed}).`,
         isError: true,
         details: { [BLOCKED_REPORT]: report }
       })

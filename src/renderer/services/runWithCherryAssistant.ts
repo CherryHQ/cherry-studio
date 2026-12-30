@@ -15,6 +15,7 @@ export async function runWithCherryAssistant(action: () => Promise<void>): Promi
   }
 
   const confirmed = await popup.confirm({
+    icon: null,
     title: i18n.t('agent.builtin.cherry_assistant.add_back.title'),
     content: i18n.t('agent.builtin.cherry_assistant.add_back.description'),
     okText: i18n.t('agent.builtin.cherry_assistant.add_back.confirm'),
