@@ -84,13 +84,22 @@ describe('resolveRequestedMaxOutputTokens', () => {
     expect(boundAnthropicDefaultMaxOutputTokens(roomy)).toBe(65_536)
   })
 
-  it('lets an explicit assistant limit bypass the window bound', () => {
+  it('clamps an explicit assistant limit to the model ceiling instead of bypassing it (#26372)', () => {
     const windowSized = makeModel({ contextWindow: 8_000, maxOutputTokens: 8_000 })
     const assistant = makeAssistant({ enableMaxTokens: true, maxTokens: 16_000 })
 
     expect(
       resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-    ).toBe(16_000)
+    ).toBe(8_000)
+  })
+
+  it('lets an explicit assistant limit within the ceiling bypass the window bound', () => {
+    const windowSized = makeModel({ contextWindow: 8_000, maxOutputTokens: 8_000 })
+    const assistant = makeAssistant({ enableMaxTokens: true, maxTokens: 7_000 })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    ).toBe(7_000)
   })
 })
 

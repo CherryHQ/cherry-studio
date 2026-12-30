@@ -1679,6 +1679,56 @@ describe('buildAgentParams provider resolution', () => {
     expect(receivedBodies[1]).not.toHaveProperty('max_completion_tokens')
     expect(receivedCustomParameterSets).toEqual(expectedCustomParameterSets)
   })
+
+  it('forwards the model ceiling to the raw custom max_tokens guard on the production path', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const innerFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return new Response(null, { status: 204 })
+    })
+    resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+      config: {
+        providerId: 'openai-chat' as const,
+        providerSettings: {
+          apiKey: 'sk-test',
+          baseURL: 'https://api.test/v1',
+          fetch: innerFetch
+        }
+      },
+      credentialReceipt: { attribution: 'auth', method: 'api-key' }
+    }))
+    const provider = makeProvider({
+      id: 'openai',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'openai' }
+      }
+    })
+    const model = makeModel({
+      id: 'deepseek::deepseek-flash',
+      providerId: 'openai',
+      apiModelId: 'deepseek-flash',
+      maxOutputTokens: 393216,
+      customParameters: [{ name: 'max_tokens', type: 'json' as const, value: '500000' }]
+    })
+
+    const result = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider,
+      model,
+      assistant: makeAssistant({ settings: { enableMaxTokens: false } })
+    })
+    expect(result.options.maxOutputTokens).toBeUndefined()
+
+    await result.sdkConfig.providerSettings.fetch?.('https://api.test/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'deepseek-flash', messages: [{ role: 'user', content: 'hello' }] })
+    })
+
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ max_tokens: 393216 })
+  })
 })
 
 describe('buildAgentParams custom thinking endpoint wiring', () => {
@@ -2778,6 +2828,34 @@ describe('buildAgentParams standard model parameters', () => {
       anthropic: { thinking: { type: 'enabled', budgetTokens: 4000 } }
     })
     expect(result.options.maxOutputTokens).toBe(6000)
+  })
+
+  it('bounds explicit Anthropic thinking so the adapter-serialized total stays within the model ceiling', async () => {
+    // Requested total (393216) and explicit thinking budget (300000) both sit at
+    // or above the 300000 model ceiling. The pinned Anthropic adapter sends
+    // `max_tokens = maxOutputTokens + budget_tokens`, so the bounded pair must
+    // sum to at most the ceiling, never one above it (#26372).
+    const { provider, model } = makeSetup(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 300_000)
+
+    const result = await buildAgentParams({
+      request: {
+        conversation: CONVERSATION,
+        callOverrides: {
+          maxOutputTokens: 393_216,
+          providerOptions: {
+            anthropic: { thinking: { type: 'enabled', budgetTokens: 300_000 } }
+          }
+        }
+      },
+      signal: undefined,
+      provider,
+      model
+    })
+
+    const thinking = result.options.providerOptions?.anthropic?.thinking as { budgetTokens: number }
+    expect(thinking.budgetTokens).toBe(299_999)
+    expect(result.options.maxOutputTokens).toBe(1)
+    expect((result.options.maxOutputTokens ?? 0) + thinking.budgetTokens).toBeLessThanOrEqual(300_000)
   })
 
   it('does not apply a model catalog limit to a non-Anthropic endpoint', async () => {

@@ -3,6 +3,7 @@ import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 import { isPlainObject } from 'es-toolkit'
 
 import { resolveDeepSeekOutputBudget } from '@main/ai/provider/deepseekOutputBudget'
+import { MAX_OUTPUT_TOKENS_WIRE_VALUE } from '@shared/utils/outputBudget'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 
@@ -20,6 +21,13 @@ const CEILING_PATTERNS = [
 ]
 const EXCLUSIVE_RANGE = /^value of \d+ but the supported range is from \d+ \(inclusive\) to (\d+) \(exclusive\)/i
 const TOO_LARGE = /^(?:is too large\b|exceeds? the model's context limit\b)/i
+/**
+ * DeepSeek-style `u32` deserialization rejections carry no usable ceiling,
+ * only the offending integer: "Failed to deserialize the JSON body ...:
+ * max_tokens: invalid value: integer `9999998385071`, expected u32"
+ * (#26372) or "expected u32" for `max_output_tokens` (#22504).
+ */
+const U32_DESERIALIZATION = /expected\s+u32/i
 
 function parseJson(value: string): unknown {
   try {
@@ -59,7 +67,8 @@ function lowerBudget(
   errorBody: string,
   current: number,
   fallbackMessage: string,
-  errorData?: unknown
+  errorData?: unknown,
+  allowU32Repair = true
 ): number | undefined {
   const json = (errorBody.length <= MAX_ERROR_LENGTH ? parseJson(errorBody) : undefined) ?? errorData
   const error = isPlainObject(json) ? (json.error ?? json) : json
@@ -69,6 +78,7 @@ function lowerBudget(
       ? [error, fallbackMessage]
       : [errorBody, fallbackMessage]
   let explicitOverflow = false
+  let u32Overflow = false
   for (const message of messages) {
     if (typeof message !== 'string') continue
     for (const text of errorSegments(message)) {
@@ -84,8 +94,20 @@ function lowerBudget(
           return Number.isSafeInteger(ceiling) && ceiling > 0 && ceiling < current ? ceiling : undefined
         }
         explicitOverflow ||= TOO_LARGE.test(detail)
+        // The u32 message names the rejected field but carries no ceiling — flag
+        // it and fall through to the wire-maximum repair below.
+        if (allowU32Repair && (U32_DESERIALIZATION.test(detail) || U32_DESERIALIZATION.test(text))) {
+          u32Overflow = true
+        }
       }
     }
+  }
+  if (u32Overflow && allowU32Repair) {
+    // First repair step lands on the largest value the wire format accepts;
+    // a provider/model ceiling (e.g. DeepSeek's `[1, 393216]`) surfaces on the
+    // next attempt through the ceiling patterns above.
+    if (current > MAX_OUTPUT_TOKENS_WIRE_VALUE) return MAX_OUTPUT_TOKENS_WIRE_VALUE
+    return current > 1 ? Math.floor(current / 2) : undefined
   }
   return explicitOverflow && current > 1 ? Math.floor(current / 2) : undefined
 }
@@ -125,11 +147,19 @@ export function outputTokenRetry(maxRetries: number): Retryable<LanguageModel> {
       return
 
     const rawErrorBody = error.responseBody ?? ''
-    const providerCeiling =
-      body.max_tokens === budget
-        ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, rawErrorBody.slice(0, MAX_ERROR_LENGTH))
-        : undefined
-    const next = providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message, error.data)
+    // DeepSeek's u32 repair is endpoint-scoped (official chat completions only):
+    // a relay sharing the `deepseek-flash` model id must retain the provider's
+    // original 422 instead of entering the generic wire-maximum loop (#26443).
+    // That exclusion covers only the generic u32 step inside lowerBudget —
+    // numeric-ceiling replies (e.g. HTTP 400 `cannot be greater than
+    // max_model_len=max_total_tokens=300000`, #20240) still repair through the
+    // ceiling patterns on compatible endpoints.
+    const isDeepSeekMaxTokensRepair = body.max_tokens === budget && body.model === 'deepseek-flash'
+    const providerCeiling = isDeepSeekMaxTokensRepair
+      ? resolveDeepSeekOutputBudget(error, body.model, wireBudget, rawErrorBody.slice(0, MAX_ERROR_LENGTH))
+      : undefined
+    const next =
+      providerCeiling ?? lowerBudget(rawErrorBody, wireBudget, error.message, error.data, !isDeepSeekMaxTokensRepair)
     if (next === undefined || next <= thinkingBudget) return
     return {
       model: current.model,
