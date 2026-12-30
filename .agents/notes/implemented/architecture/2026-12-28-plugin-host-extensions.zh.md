@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
+[插件发现提案](../../proposed/feature/2026-12-30-official-plugin-discovery.md)将浏览入口移到「发现」，在下载前提供版本资料。本文继续规定确认和激活边界。
+
 [首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除闲置的 GitHub UI 入口，统一 Worker ID 的来源。[单入口决策](../simplification/2026-12-30-official-plugin-page-entry.md)将视图选择交给插件。显式展示位置、已验证的图标和用户偏好仍须保留。
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。

@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [discovery proposal](../../proposed/feature/2026-12-30-official-plugin-discovery.md) moves browsing to Discover and supplies release information before download. This note retains the consent and activation boundary.
+
 The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID one source. The [page decision](../simplification/2026-12-30-official-plugin-page-entry.md) gives destinations to the plugin. Explicit placements, verified artwork and user preferences remain required.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
