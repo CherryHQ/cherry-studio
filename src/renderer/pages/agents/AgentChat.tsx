@@ -1052,7 +1052,7 @@ const AgentChatSessionCenter = ({
       ? t('chat.profile_pane.open', { name: activeAgent.name })
       : undefined
   const workspaceControls =
-    !minimalHome && canChangeWorkspace && !provisioning.activity ? (
+    canChangeWorkspace && !provisioning.activity ? (
       <WorkspaceEnvironmentComposerBar
         session={session}
         leadingControl={
