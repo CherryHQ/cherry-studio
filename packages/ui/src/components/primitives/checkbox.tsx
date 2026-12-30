@@ -1,6 +1,6 @@
-import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, SquareIcon } from 'lucide-react'
+import * as CheckboxPrimitive from 'radix-ui/checkbox'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
