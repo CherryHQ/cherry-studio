@@ -4,13 +4,16 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
+import type { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import * as localModelHooks from '@renderer/hooks/useLocalModel'
+import { WindowFrameContext, type WindowFrameMode } from '@renderer/hooks/useWindowFrame'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import {
@@ -22,15 +25,18 @@ import {
 
 import LocalModelsSection from '../LocalModelsSection'
 
-function renderSection() {
+function renderSection(mode: WindowFrameMode = 'embedded') {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
-      <LocalModelsSection />
+      <WindowFrameContext value={{ mode }}>
+        <LocalModelsSection />
+      </WindowFrameContext>
     </SWRConfig>
   )
 }
 
 const mockRequest = vi.fn()
+const navigate = vi.fn()
 const getModelOrProvider = vi.hoisted(() => vi.fn())
 vi.mock('@data/DataApiService', async (original) => ({
   ...(await original<typeof DataApiModule>()),
@@ -38,10 +44,17 @@ vi.mock('@data/DataApiService', async (original) => ({
 }))
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof RouterModule>()),
-  useNavigate: () => vi.fn()
+  useRouter: () => ({ state: { location: { pathname: '/settings/local-models' } }, navigate })
 }))
 vi.mock('@renderer/components/resourceCatalog/dialogs/AgentCreateDialog', () => ({
-  AgentCreateDialog: ({ initialModelId }: { initialModelId: string }) => <div role="dialog">{initialModelId}</div>
+  AgentCreateDialog: ({ initialModelId, onStartConversation }: ComponentProps<typeof AgentCreateDialog>) => (
+    <div role="dialog">
+      {initialModelId}
+      <button type="button" onClick={() => void onStartConversation('new-agent')}>
+        Start conversation
+      </button>
+    </div>
+  )
 }))
 
 vi.unmock('@data/hooks/useCache')
@@ -186,6 +199,23 @@ describe('LocalModelsSection', () => {
     expect(screen.getByText(display.summary)).toBeInTheDocument()
   })
 
+  it('shows the planned context on a recommended model instead of the release preset', async () => {
+    const id = 'qwen3.8-flash-next-iq4_nl'
+    const model = {
+      id,
+      task: 'llm',
+      display: { name: 'Qwen Flash' },
+      memory: { fit: 'recommended', contextSize: 32768, mode: 'cpu' },
+      versions: { available: { engine: 'llama-server', contextSize: 65536 } }
+    }
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { host: HOST, models: [model] } : undefined
+    )
+    renderSection()
+    const card = await screen.findByRole('article', { name: 'Qwen Flash' })
+    expect(within(card).getByTitle('agent.right_pane.info.context')).toHaveTextContent('32K')
+  })
+
   it('switches from installed to available context after uninstall without a catalog refresh', async () => {
     const id = 'installed-gguf'
     const installed = { engine: 'llama-server', contextSize: 32768, capabilities: ['function-call'] }
@@ -195,7 +225,15 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list'
         ? {
             host: HOST,
-            models: [{ id, task: 'llm', display: { name: 'Installed' }, versions: { installed, available } }]
+            models: [
+              {
+                id,
+                task: 'llm',
+                display: { name: 'Installed' },
+                memory: { contextSize: 32768 },
+                versions: { installed, available }
+              }
+            ]
           }
         : {}
     )
@@ -949,7 +987,11 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 
-  it.each([true, false])('opens the wizard for the selected model (already installed: %s)', async (installed) => {
+  it.each([
+    { mode: 'window', installed: true },
+    { mode: 'embedded', installed: false }
+  ] as const)('starts a conversation from $mode (model installed: $installed)', async ({ mode, installed }) => {
+    const user = userEvent.setup()
     const chat = 'qwen3.5-4b-q4_k_m'
     const status = installed ? 'ready' : 'not_downloaded'
     mockRequest.mockImplementation(async (route) => {
@@ -959,14 +1001,25 @@ describe('LocalModelsSection', () => {
     })
     getModelOrProvider.mockResolvedValue({ isEnabled: true })
     publishLocalModelStatus(chat, { status, percent: installed ? 100 : 0 })
-    renderSection()
-    await userEvent.click(
+    renderSection(mode)
+    await user.click(
       await screen.findByRole('button', {
         name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download'
       })
     )
     expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
+
+    await user.click(screen.getByRole('button', { name: 'Start conversation' }))
+    if (mode === 'window') {
+      expect(mockRequest).toHaveBeenCalledWith('navigation.open_route_in_main', {
+        path: '/app/agents?agentId=new-agent'
+      })
+      expect(navigate).not.toHaveBeenCalled()
+    } else {
+      expect(navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { agentId: 'new-agent' } })
+      expect(mockRequest).not.toHaveBeenCalledWith('navigation.open_route_in_main', expect.anything())
+    }
   })
 
   it('repairs only the GPU package and waits for a usable runtime before opening an Agent', async () => {
