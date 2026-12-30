@@ -20,7 +20,7 @@ const sampleOverview: RedactionOverviewStats = {
   distinctValueCount: 132,
   checkedRequestCount: 280,
   redactedRequestCount: 195,
-  degradedRequestCount: 0,
+  degradedRequestCount: 1,
   restoredCount: 1590,
   unrestoredCount: 8,
   secretHits: 1200,
@@ -83,7 +83,9 @@ describe('OverviewHeroCard', () => {
     expect(screen.getByText('Codex')).toBeInTheDocument()
     expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
     expect(screen.getByText(/source_summary_redacted.*"checked":250.*"redacted":185.*"ruleOnly":5/)).toBeInTheDocument()
-    expect(screen.getByText(/source_summary_clean/)).toBeInTheDocument()
+    expect(screen.getByText(/source_summary_redacted.*"checked":20.*"redacted":0.*"ruleOnly":0/)).toBeInTheDocument()
+    expect(screen.queryByText(/source_summary_clean/)).not.toBeInTheDocument()
+    expect(screen.getByText(/settings.redaction.hero.today.*UTC/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_7' }))
     expect(onDaysChange).toHaveBeenCalledWith(7)

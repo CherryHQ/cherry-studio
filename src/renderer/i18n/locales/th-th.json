@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "เส้นทางคำขอจะแสดงหลังจากมีการตรวจสอบคำขอ",
   "settings.redaction.flow.more_items": "อีก {{count}} รายการ",
   "settings.redaction.hero.range_label": "ช่วงเวลา",
-  "settings.redaction.hero.source_summary_clean": "ตรวจสอบแล้ว {{checked}} คำขอ · ไม่มีค่าที่ถูกปกปิด",
   "settings.redaction.hero.source_summary_redacted": "ตรวจสอบแล้ว {{checked}} คำขอ · ปกปิดข้อมูล {{redacted}} คำขอ · ตรงตามกฎเท่านั้น {{ruleOnly}} คำขอ",
   "settings.redaction.hero.sparkline_label": "แนวโน้มการปกปิดข้อมูลรายวัน",
   "settings.redaction.hero.stat_unrestored": "ยังไม่คืนค่า",

@@ -7446,7 +7446,6 @@
   "settings.redaction.flow.empty": "Sơ đồ luồng dữ liệu sẽ xuất hiện sau khi có yêu cầu được kiểm tra.",
   "settings.redaction.flow.more_items": "Thêm {{count}} mục",
   "settings.redaction.hero.range_label": "Khoảng thời gian",
-  "settings.redaction.hero.source_summary_clean": "Đã kiểm tra {{checked}} yêu cầu · Không có giá trị nào được ẩn",
   "settings.redaction.hero.source_summary_redacted": "Đã kiểm tra {{checked}} yêu cầu · Đã ẩn dữ liệu trong {{redacted}} yêu cầu · {{ruleOnly}} yêu cầu chỉ khớp quy tắc",
   "settings.redaction.hero.sparkline_label": "Xu hướng ẩn dữ liệu hằng ngày",
   "settings.redaction.hero.stat_unrestored": "Chưa khôi phục",

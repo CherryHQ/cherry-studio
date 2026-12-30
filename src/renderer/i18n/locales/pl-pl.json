@@ -7560,7 +7560,6 @@
   "settings.redaction.flow.empty": "Ścieżki przepływu danych pojawią się po sprawdzeniu żądań.",
   "settings.redaction.flow.more_items": "+{{count}} więcej",
   "settings.redaction.hero.range_label": "Zakres czasu",
-  "settings.redaction.hero.source_summary_clean": "Sprawdzono {{checked}} · Brak danych do zamaskowania",
   "settings.redaction.hero.source_summary_redacted": "Sprawdzono {{checked}} · Zamaskowano {{redacted}} · Tylko na podstawie reguł {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Dzienny trend maskowania",
   "settings.redaction.hero.stat_unrestored": "Nie przywrócono",

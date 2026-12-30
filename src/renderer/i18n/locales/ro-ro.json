@@ -7452,7 +7452,6 @@
   "settings.redaction.flow.empty": "Traseul solicitărilor va apărea după primele verificări.",
   "settings.redaction.flow.more_items": "Încă {{count}}",
   "settings.redaction.hero.range_label": "Interval de timp",
-  "settings.redaction.hero.source_summary_clean": "Solicitări verificate {{checked}} · Nicio valoare mascată",
   "settings.redaction.hero.source_summary_redacted": "Solicitări verificate {{checked}} · Cu date mascate {{redacted}} · Doar pe baza regulilor {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Evoluția zilnică a mascării",
   "settings.redaction.hero.stat_unrestored": "Nerestaurate",

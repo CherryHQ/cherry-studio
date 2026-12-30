@@ -7560,7 +7560,6 @@
   "settings.redaction.flow.empty": "Схема потоков данных появится после проверки запросов.",
   "settings.redaction.flow.more_items": "Ещё {{count}}",
   "settings.redaction.hero.range_label": "Период",
-  "settings.redaction.hero.source_summary_clean": "Проверено {{checked}} · Нет данных для маскировки",
   "settings.redaction.hero.source_summary_redacted": "Проверено {{checked}} · Замаскировано {{redacted}} · Только по правилам {{ruleOnly}}",
   "settings.redaction.hero.sparkline_label": "Динамика маскировки по дням",
   "settings.redaction.hero.stat_unrestored": "Не восстановлено",
