@@ -114,6 +114,8 @@ For a local button, the host checks the table entry, allocates a private referen
 
 ## Compatibility and migration
 
+[Plugin slot interactions](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) proposes extending local clicks to controlled fields and resolving form values for bound actions. The current click-only contract remains in effect until delivery. React state stays local and portable chat documents keep their existing behavior.
+
 Keep the current server JSX import source for static documents and fallback. Opt into the Worker entry only for a view that needs custom interaction. Existing fields, tabs and sorting keep their current owners. The first new callback is `Button.onClick`. Controlled field callbacks, general server commands and model-authored programs are outside this change. Do not serialize the transient frame into history or extend the model tool schema.
 
 ## Consequences

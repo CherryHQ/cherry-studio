@@ -104,6 +104,8 @@ The local callback stays in the Worker. The host can return its transient event 
 
 ## Compatibility and migration
 
+The [slot interaction proposal](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) would generalize the adapter's call to `plugin.surface.select`. Until it ships, the adapter still selects pages. The content schema continues to carry only references, with targets and executable behavior outside the document.
+
 The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker approval and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
 
 ## Consequences

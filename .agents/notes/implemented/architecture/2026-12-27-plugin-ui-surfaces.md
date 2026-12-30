@@ -125,6 +125,8 @@ flowchart TD
 
 ## Compatibility and migration
 
+The [slot interaction proposal](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) would let a shared read follow mounted demand and let a binding invoke a Server command or a native host action without a panel. Current bindings still select pages. Page tokens, packaged assets and guest approvals continue to govern page access.
+
 At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
 
 The [host extension contract](2026-12-28-plugin-host-extensions.md) replaces static GitHub registration with manual installation and revises the mapping of declarations to slots. This decision continues to govern activation, scoped reads, action checks, isolated pages and accepted work.
