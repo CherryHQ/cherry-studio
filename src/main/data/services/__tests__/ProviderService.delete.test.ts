@@ -19,12 +19,14 @@ import { pinTable } from '@data/db/schemas/pin'
 import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { assistantDataService } from '@data/services/AssistantService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { ErrorCode } from '@shared/data/api/errors'
 import { CHERRY_CLOUD_PROVIDER_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
+import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { createUniqueModelId } from '@shared/data/types/model'
 import type { Pin } from '@shared/data/types/pin'
 
@@ -32,7 +34,7 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 describe('ProviderService.delete — preset protection boundary', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   beforeEach(() => vi.stubEnv('CHERRY_EDITION', 'global'))
 
@@ -141,6 +143,34 @@ describe('ProviderService.delete — preset protection boundary', () => {
     const rows = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'my-local-llm'))
     expect(rows).toHaveLength(0)
   })
+
+  it.each(['chat.default_model_id', 'feature.quick_assistant.model_id', 'feature.translate.model_id'] as const)(
+    'blocks deletion while the provider owns the default model for %s',
+    async (key) => {
+      const id = createUniqueModelId('office', 'gpt-4o')
+      await dbh.db.insert(userProviderTable).values({ providerId: 'office', name: 'Office', orderKey: 'a0' })
+      await dbh.db.insert(userModelTable).values({
+        id,
+        providerId: 'office',
+        modelId: 'gpt-4o',
+        name: 'GPT-4o',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      const preferences = application.get('PreferenceService')
+      const previous = preferences.get(key)
+      try {
+        await preferences.set(key, id)
+        expect(() => providerService.delete('office')).toThrow(/default model/)
+        expect(dbh.db.select().from(userModelTable).where(eq(userModelTable.id, id)).get()).toBeDefined()
+        await preferences.set(key, createUniqueModelId('personal', 'gpt-4o'))
+        expect(() => providerService.delete('office')).not.toThrow()
+      } finally {
+        await preferences.set(key, previous)
+      }
+    }
+  )
 
   it('should bulk purge pins for models owned by the deleted provider', async () => {
     const [openaiWorkOrderKey, anthropicWorkOrderKey, gpt4oOrderKey, o3OrderKey, claudeOrderKey] =
@@ -474,6 +504,36 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
   it('throws notFound when the provider row does not exist (no silent zero-row delete)', async () => {
     expect(() => providerService.delete('does-not-exist')).toThrow(/not found/i)
+  })
+
+  it('clears only assistant compression models owned by the deleted provider', async () => {
+    const assistants: Assistant[] = []
+    for (const [providerId, orderKey] of [
+      ['openai', 'a0'],
+      ['openai-work', 'a1']
+    ]) {
+      const modelId = createUniqueModelId(providerId, 'gpt-4o')
+      await dbh.db.insert(userProviderTable).values({ providerId, name: providerId, orderKey })
+      await dbh.db.insert(userModelTable).values({
+        id: modelId,
+        providerId,
+        modelId: 'gpt-4o',
+        presetModelId: 'gpt-4o',
+        orderKey: 'a0'
+      })
+      assistants.push(
+        assistantDataService.create({
+          name: providerId,
+          settings: { ...DEFAULT_ASSISTANT_SETTINGS, contextSettings: { compress: { modelId } } }
+        })
+      )
+    }
+
+    providerService.delete('openai-work')
+
+    expect(
+      assistants.map(({ id }) => assistantDataService.getById(id).settings.contextSettings?.compress?.modelId)
+    ).toEqual(['openai::gpt-4o', null])
   })
 
   it('clears the saved compression model preference atomically and syncs PreferenceService when deleting its provider', async () => {
