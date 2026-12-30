@@ -19,7 +19,8 @@ import type {
   AgentRuntimeConnectInput,
   AgentRuntimeConnection,
   AgentRuntimeReconcileResult,
-  AgentSessionRuntimeDriver
+  AgentSessionRuntimeDriver,
+  ValidateSessionOptions
 } from '../types'
 import { type UnavailableNativeContext, unavailableNativeContext } from '../types'
 import {
@@ -280,8 +281,8 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'claude-code'
 
-  async validateSession(session: AgentSessionEntity): Promise<void> {
-    await application.get('ClaudeCodeBinaryService').ensureExecutable()
+  async validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): Promise<void> {
+    await application.get('ClaudeCodeBinaryService').ensureExecutable({ retry: opts?.retryRuntime === true })
     const cwd = session.workspace?.path
     if (!cwd) {
       logger.warn('Agent session has no workspace configured', { sessionId: session.id })

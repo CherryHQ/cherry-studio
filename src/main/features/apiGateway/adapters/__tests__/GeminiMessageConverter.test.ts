@@ -6,6 +6,7 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { type GeminiGenerateContentRequest, GeminiMessageConverter } from '../converters/GeminiMessageConverter'
+import { AiSdkToGeminiSse } from '../stream/AiSdkToGeminiSse'
 
 const converter = new GeminiMessageConverter()
 const provider = (): Provider =>
@@ -71,6 +72,42 @@ describe('GeminiMessageConverter.toUIMessages', () => {
       { type: 'text', text: 'look' },
       { type: 'file', mediaType: 'image/png', url: 'data:image/png;base64,AAAA' },
       { type: 'file', mediaType: 'application/pdf', url: 'gs://bucket/f.pdf' }
+    ])
+  })
+
+  it('preserves ProtoJSON media and tool results without renaming application fields', () => {
+    const call = { id: 'c1', name: 'read', args: { file_uri: 'report' } }
+    const result = {
+      id: 'c1',
+      name: 'read',
+      response: { file_data: 'ok' },
+      parts: [{ file_data: { mime_type: 'application/pdf', file_uri: 'gs://bucket/report.pdf' } }]
+    }
+    const messages = converter.toUIMessages({
+      system_instruction: { parts: [{ text: 'Compare colors.' }] },
+      contents: [
+        { role: 'user', parts: [{ text: 'Compare' }, { inline_data: { mime_type: 'image/png', data: 'AAAA' } }] },
+        { role: 'model', parts: [{ function_call: call, thought_signature: 'sig' }] },
+        { role: 'user', parts: [{ function_response: result }] }
+      ]
+    })
+
+    expect(messages).toHaveLength(4)
+    expect(messages[0]).toMatchObject({ role: 'system', parts: [{ text: 'Compare colors.' }] })
+    expect(messages[1].parts[1]).toMatchObject({
+      type: 'file',
+      mediaType: 'image/png',
+      url: 'data:image/png;base64,AAAA'
+    })
+    expect(messages[2].parts[0]).toMatchObject({
+      toolCallId: 'c1',
+      input: { file_uri: 'report' },
+      output: expect.stringContaining('{"file_data":"ok"}'),
+      callProviderMetadata: { google: { thoughtSignature: 'sig' } }
+    })
+    expect(messages[3].parts).toMatchObject([
+      { text: expect.stringContaining('call_id="c1"') },
+      { type: 'file', mediaType: 'application/pdf', url: 'gs://bucket/report.pdf' }
     ])
   })
 
@@ -490,6 +527,68 @@ describe('GeminiMessageConverter.toUIMessages', () => {
       input: { city: 'Paris' },
       output: JSON.stringify({ temp: 'rainy' })
     })
+  })
+
+  it('pairs name-only AFC replies across the emitted stream frames and empty terminal frame', async () => {
+    const adapter = new AiSdkToGeminiSse({ model: 'gemini' })
+    const frames = [
+      ...adapter.transformChunk({
+        type: 'tool-input-available',
+        toolCallId: 'c1',
+        toolName: 'read_file',
+        input: { path: 'a' }
+      }),
+      ...adapter.transformChunk({
+        type: 'tool-input-available',
+        toolCallId: 'c2',
+        toolName: 'read_file',
+        input: { path: 'b' }
+      }),
+      ...adapter.transformChunk({ type: 'finish', finishReason: 'tool-calls' }),
+      ...adapter.finalizeEvents()
+    ]
+    const replayedContents = frames.map((frame) => frame.candidates[0].content) as NonNullable<
+      GeminiGenerateContentRequest['contents']
+    >
+    expect(replayedContents.at(-1)?.parts).toEqual([])
+    const history = converter.toUIMessages(
+      request({
+        contents: [...replayedContents, { role: 'user', parts: [readResult('A'), readResult('B')] }]
+      })
+    )
+    await expectModelToolPairs(history, [
+      { path: 'a', content: 'A', explicitId: 'c1' },
+      { path: 'b', content: 'B', explicitId: 'c2' }
+    ])
+  })
+
+  it('does not match name-only replies to explicit calls across an intervening user turn', () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a', 'c1')] },
+          { role: 'user', parts: [{ text: 'new turn' }] },
+          { role: 'model', parts: [{ text: 'response' }] },
+          { role: 'user', parts: [readResult('A')] }
+        ]
+      })
+    )
+    expect(history[0].parts[0]).toMatchObject({ type: 'dynamic-tool', state: 'input-available', toolCallId: 'c1' })
+  })
+
+  it('keeps a name-only response without taking the result of a parallel call with a matching ID', async () => {
+    const history = converter.toUIMessages(
+      request({
+        contents: [
+          { role: 'model', parts: [readCall('a', 'c1'), readCall('b', 'c2')] },
+          { role: 'user', parts: [readResult('B'), readResult('A', 'c1')] }
+        ]
+      })
+    )
+    await expectModelToolPairs(history, [
+      { path: 'a', content: 'A', explicitId: 'c1' },
+      { path: 'b', content: 'B', explicitId: 'c2' }
+    ])
   })
 
   it('pairs calls to responses by explicit id regardless of response order (Gemini 3)', () => {

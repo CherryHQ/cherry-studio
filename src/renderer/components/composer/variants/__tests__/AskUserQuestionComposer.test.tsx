@@ -853,7 +853,7 @@ describe('AskUserQuestionComposer', () => {
     expect(screen.getByPlaceholderText('Enter your answer...')).toBeInTheDocument()
 
     const denyButton = screen.getByRole('button', { name: 'agent.toolPermission.button.deny' })
-    const submitButton = screen.getByText('Submit')
+    const submitButton = screen.getByRole('button', { name: 'Submit' })
     expect(denyButton.parentElement).toBe(submitButton.parentElement)
     expect(denyButton.parentElement).toHaveClass('ml-auto')
     expect(denyButton.compareDocumentPosition(submitButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -883,10 +883,11 @@ describe('AskUserQuestionComposer', () => {
     expect(optionLabel).toHaveClass('whitespace-pre-wrap')
     expect(optionLabel).not.toHaveClass('truncate')
 
-    const submitButton = screen.getByText('Submit')
+    const submitButton = screen.getByRole('button', { name: 'Submit' })
     expect(submitButton).toBeDisabled()
     expect(submitButton).toHaveAttribute('variant', 'ghost')
     expect(submitButton).not.toHaveAttribute('variant', 'emphasis')
+    expect(within(submitButton).queryByText('Enter')).not.toBeInTheDocument()
 
     const interviewBar = screen.getByTestId('ask-user-question-interview-actions')
     expect(interviewBar).toHaveClass('justify-end')
@@ -957,5 +958,160 @@ describe('AskUserQuestionComposer', () => {
         })
       )
     )
+  })
+
+  it('switches between Skip and Next for multi-question elicitation forms and triggers the displayed Enter shortcut', async () => {
+    const user = userEvent.setup()
+    const onRespond = vi.fn().mockResolvedValue(undefined)
+    const request = makeRequest([
+      {
+        id: 'q0',
+        question: 'Route link style?',
+        header: 'Route link style?',
+        options: [
+          { id: 'relative', label: 'Relative' },
+          { id: 'absolute', label: 'Absolute' }
+        ],
+        multiSelect: false
+      },
+      {
+        id: 'q1',
+        question: 'Included directories?',
+        header: 'Included directories?',
+        options: [
+          { id: 'docs', label: 'docs' },
+          { id: 'guides', label: 'guides' }
+        ],
+        multiSelect: false
+      }
+    ])
+    request.input.elicitation = {
+      agentName: 'Antigravity ACP Server',
+      message: 'The agent has 2 questions.',
+      schema: {
+        type: 'object',
+        properties: {
+          q0: {
+            type: 'string',
+            title: 'Route link style?',
+            oneOf: [
+              { const: 'relative', title: 'Relative' },
+              { const: 'absolute', title: 'Absolute' }
+            ]
+          },
+          q0_other: {
+            type: 'string',
+            title: 'Other'
+          },
+          q1: {
+            type: 'string',
+            title: 'Included directories?',
+            oneOf: [
+              { const: 'docs', title: 'docs' },
+              { const: 'guides', title: 'guides' }
+            ]
+          },
+          q1_other: {
+            type: 'string',
+            title: 'Other'
+          }
+        }
+      }
+    }
+
+    const override = createAskUserQuestionComposerOverride({ request, onRespond })
+    render(
+      <>
+        <button type="button" data-tab-id="tab-1" data-active="true">
+          Active conversation
+        </button>
+        {override.render({})}
+      </>
+    )
+
+    const skipButton = screen.getByRole('button', { name: 'Skip' })
+    expect(skipButton).toHaveAttribute('variant', 'ghost')
+    expect(within(skipButton).getByText('Enter')).toBeInTheDocument()
+    expect(screen.queryByText('Next')).not.toBeInTheDocument()
+
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    const nextButton = screen.getAllByRole('button', { name: 'Next' }).at(-1)!
+    expect(nextButton).toHaveAttribute('variant', 'emphasis')
+    expect(within(nextButton).getByText('Enter')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument()
+
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    expect(screen.getByRole('button', { name: 'Skip' })).toHaveAttribute('variant', 'ghost')
+
+    await user.keyboard('{Alt>}[Digit1]{/Alt}')
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('2 of 2')).toBeInTheDocument()
+
+    const submitButton = screen.getAllByRole('button', { name: 'Submit' }).at(-1)!
+    expect(submitButton).toHaveAttribute('variant', 'emphasis')
+    expect(within(submitButton).getByText('Enter')).toBeInTheDocument()
+
+    const field = screen.getByRole('textbox')
+    await user.click(field)
+    await user.keyboard('line one{Shift>}{Enter}{/Shift}line two')
+    expect(field).toHaveValue('line one\nline two')
+    expect(onRespond).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(onRespond).not.toHaveBeenCalled()
+
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledWith(
+        expect.objectContaining({
+          approved: true,
+          updatedInput: expect.objectContaining({
+            elicitationContent: {
+              q0: 'relative',
+              q1_other: 'line one\nline two'
+            }
+          })
+        })
+      )
+    )
+  })
+
+  it('keeps Enter scoped to the active question composer without triggering disabled Submit or delegated cards', async () => {
+    const user = userEvent.setup()
+    const mainRespond = vi.fn().mockResolvedValue(undefined)
+    const delegatedRespond = vi.fn().mockResolvedValue(undefined)
+    const mainOverride = createAskUserQuestionComposerOverride({ request: makeRequest(), onRespond: mainRespond })
+
+    const { rerender } = render(
+      <>
+        <button type="button" data-tab-id="tab-1" data-active="true">
+          Active conversation
+        </button>
+        {mainOverride.render({})}
+        <AskUserQuestionComposer
+          request={makeRequest([{ ...questions[0], question: 'Delegated question', options: [{ label: 'Local' }] }])}
+          onRespond={delegatedRespond}
+        />
+      </>
+    )
+
+    fireEvent.keyDown(document.body, { key: 'Enter' })
+    expect(screen.getByRole('heading', { name: 'Add context' })).toBeVisible()
+    expect(delegatedRespond).not.toHaveBeenCalled()
+
+    const interviewRequest = makeRequest([questions[0]])
+    interviewRequest.input.responseMode = 'native-request'
+    interviewRequest.input.interviewActions = ['discuss', 'skip-interview']
+    const interviewOverride = createAskUserQuestionComposerOverride({
+      request: interviewRequest,
+      onRespond: mainRespond
+    })
+    rerender(interviewOverride.render({}))
+
+    const disabledSubmit = screen.getByRole('button', { name: 'Submit' })
+    expect(disabledSubmit).toBeDisabled()
+    expect(within(disabledSubmit).queryByText('Enter')).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    expect(mainRespond).not.toHaveBeenCalled()
   })
 })

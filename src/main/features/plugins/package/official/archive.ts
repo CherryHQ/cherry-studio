@@ -5,17 +5,21 @@ import { parse as parseScript, tokTypes } from 'acorn'
 import { list } from 'tar'
 import * as z from 'zod'
 
-import { maxWorkerBytes, namespace, nativeEntries, workerEntries } from './contracts'
+import { workerSlots } from '../../../../../shared/utils/pluginWorkerSlots'
+import { maxWorkerBytes, namespace, nativeEntries, officialPagePath, workerEntries } from './contracts'
 import { parseCommunityManifest, parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxArchiveBytes = 32 * 1024 * 1024
 export const maxArchiveEntries = 4096
 
 const manifestPath = 'plugin.json'
-const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json|apps\/[\w-]+\.html)$/
+const modulePaths = new Set(
+  [...Object.values(nativeEntries), ...Object.values(workerEntries)].map((entry) => entry.slice(2))
+)
+const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json)$/
 const devices = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i
 
-export function entryGuard() {
+export function entryGuard(channel: PackageChannel) {
   let total = 0
   const names = new Set<string>()
   return (path: string, size: number) => {
@@ -24,15 +28,11 @@ export function entryGuard() {
     }
     total += size
     const relative = path.slice(namespace.length + 1)
+    const page = channel === 'community' ? /^apps\/[\w-]+\.html$/.test(relative) : path === officialPagePath
     const allowed =
       path === manifestPath ||
-      (path.startsWith(namespace + '/') &&
-        (nativeEntries.server === './' + path ||
-          nativeEntries.ui === './' + path ||
-          workerEntries.summary === './' + path ||
-          workerEntries.header === './' + path ||
-          relative === 'ui/styles.css' ||
-          resource.test(relative)))
+      modulePaths.has(path) ||
+      (path.startsWith(namespace + '/') && (page || relative === 'ui/styles.css' || resource.test(relative)))
     if (!allowed || path.length > 240 || devices.test(path.split('/').at(-1)!)) throw new Error('Invalid package path')
     const folded = path.toLowerCase()
     if (names.has(folded)) throw new Error('Duplicate package path')
@@ -56,7 +56,7 @@ export function validateFiles<M extends Manifest>(
   const { native } = manifest.extension
   const workers = 'workers' in manifest.extension ? manifest.extension.workers : undefined
   const entries = new Set(Object.values(native).flatMap((path) => (path ? [path.slice(2)] : [])))
-  for (const slot of ['summary', 'header'] as const) {
+  for (const slot of workerSlots) {
     const worker = workers?.[slot]
     if (!worker) continue
     const path = worker.entry.slice(2)
@@ -113,17 +113,18 @@ interface ArchiveOptions {
 }
 
 export function readCommunityArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
-  return readArchive(bytes, options, parseCommunityManifest, ({ pluginId }) => communityPackage(pluginId))
+  return readArchive(bytes, options, 'community', parseCommunityManifest, ({ pluginId }) => communityPackage(pluginId))
 }
 
 /** Authenticate supplied integrity before decoding. Local tooling can also inspect unsigned builds. */
 export function readOfficialArchive(bytes: Uint8Array, options: ArchiveOptions = {}) {
-  return readArchive(bytes, options, parseOfficialManifest, npmPackage)
+  return readArchive(bytes, options, 'official', parseOfficialManifest, npmPackage)
 }
 
 function readArchive<M extends Manifest>(
   bytes: Uint8Array,
   options: ArchiveOptions,
+  channel: PackageChannel,
   parse: ManifestParser<M>,
   packageName: (manifest: M) => string
 ) {
@@ -134,7 +135,7 @@ function readArchive<M extends Manifest>(
   const tar = gunzipSync(bytes, { maxOutputLength: maxExpandedBytes })
   // tar auto-detects gzip even with gzip disabled. Only the outer stream may be compressed.
   if (tar[0] === 0x1f && tar[1] === 0x8b) throw new Error('Invalid npm archive')
-  const guard = entryGuard()
+  const guard = entryGuard(channel)
   const files = new Map<string, Buffer>()
   const reader = list({
     brotli: false,

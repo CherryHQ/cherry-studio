@@ -487,6 +487,7 @@ export function planSessionTransitionTx(
             supersedesPriorSessionContexts: false
           }
   } else if (
+    !resolution.targetRetiredByCompaction &&
     latestContext?.context.status === 'active' &&
     matchesTargetRuntime(latestContext.context, target) &&
     !resolution.hasDivergedOutsideBranch
@@ -576,6 +577,14 @@ export function resolveBranchContextAllocationTx(
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
       matchesTargetRuntime(toHarnessContext(existing), target) &&
+      (view.kind === 'reserved_pending' ||
+        existing.status === 'pending' ||
+        !agentSessionContextService.isContextRetiredByManualCompactionTx(
+          tx,
+          sessionId,
+          view.settledHead,
+          existing.id
+        )) &&
       (!options?.canReuse || options.canReuse(existing))
     ) {
       return { kind: 'reuse', context: existing }

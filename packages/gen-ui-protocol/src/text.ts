@@ -107,7 +107,7 @@ function own(node: GenUiNode, includeImages: boolean): string[] {
     case 'Image': {
       const { source, alt } = node.props
       if (!includeImages) return [altText(alt)]
-      return [source?.kind === 'url' ? `![${altText(alt)}](${linkTarget(source.url)})` : alt]
+      return [source?.kind === 'url' ? `![${altText(alt)}](${linkTarget(source.url)})` : altText(alt)]
     }
     case 'Alert':
       return [

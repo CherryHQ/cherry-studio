@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 
 import type { ComposerSerializedToken } from '../../../tokens'
+import { fileToComposerToken } from '../../../variants/shared/composerTokens'
 import attachmentTool from '../attachmentTool'
 
 const file = (id: string): ComposerAttachment =>
@@ -31,6 +32,15 @@ function runReconcile(draft: ComposerSerializedToken[], prev: ComposerAttachment
 }
 
 describe('attachmentTool token reconcile', () => {
+  it('adopts an inserted file once but never treats a serialized path as a new attachment', () => {
+    const added = file('a')
+    const token = { ...fileToComposerToken(added), index: 0, textOffset: 0 }
+    const copied = { ...token, payload: { ...added } }
+    expect(runReconcile([token, token], [file('b')])).toEqual([added])
+    expect(runReconcile([copied], [])).toEqual([])
+    expect(runReconcile([{ ...token, id: 'file:source-b' }], [])).toEqual([])
+  })
+
   it('prunes files whose file token was removed from the draft', () => {
     const kept = file('a')
     const removed = file('b')

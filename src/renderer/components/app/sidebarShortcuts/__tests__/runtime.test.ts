@@ -42,6 +42,7 @@ function tabContext(tabs: Tab[]): TabsContextValue {
     setActiveTab: vi.fn(),
     updateTab: vi.fn(),
     openTab: vi.fn(() => 'new-tab'),
+    replaceActiveRoute: vi.fn(),
     pinTab: vi.fn(),
     unpinTab: vi.fn(),
     reorderTabs: vi.fn(),

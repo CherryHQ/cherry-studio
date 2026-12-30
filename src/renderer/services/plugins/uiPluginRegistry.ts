@@ -2,13 +2,11 @@ import i18n, { type i18n as I18nInstance } from 'i18next'
 import { useMemo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  type Disposable,
-  toDisposable,
-  assertValidPluginId,
-  PluginError,
-  PluginErrorCode
-} from '@cherrystudio/plugin-sdk'
+import { type Disposable, toDisposable, assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
+import { pluginCommandHost } from '@renderer/services/command'
+import type { ExtensionPoint, PluginBarrierSnapshot } from '@renderer/types/plugin'
 import {
   getPluginI18nNamespace,
   normalizePluginLocale,
@@ -16,14 +14,10 @@ import {
   type PluginI18nLoader,
   type PluginIconDescriptor,
   type UiPluginModule,
-  type ExtensionPoint,
   isDefinedUiPlugin
-} from '@cherrystudio/plugin-sdk/ui'
-import { loggerService } from '@logger'
-import { ipcApi } from '@renderer/ipc'
-import { pluginCommandHost } from '@renderer/services/command'
+} from '@renderer/utils/pluginUi'
 
-import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
+import { activateUiPlugin, type UiModule } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
 import { clearPluginUiPersistCache as clearIsolatedPluginUiPersistCache } from './pluginUiPersistCache'
 import { clearPluginUiSharedCache } from './pluginUiSharedCache'
@@ -31,16 +25,6 @@ import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
-
-export interface PluginBarrierSnapshot {
-  readonly registered: boolean
-  readonly active: boolean
-  readonly generation: number
-  /** Renderer-local monotonic invalidation barrier (advances on local disable/disposal and clears). */
-  readonly cacheEpoch: number
-  /** Authoritative Main-process cache epoch mirrored strictly from Main messages (never bumped locally). */
-  readonly mainCacheEpoch: number
-}
 
 const logger = loggerService.withContext('UiPluginRegistry')
 const FALLBACK_LOCALE = 'en-US'
@@ -300,17 +284,6 @@ export class UiPluginRegistry {
   registerPlugin(module: UiPluginModule, { enabled = true } = {}): Disposable {
     if (!isDefinedUiPlugin(module)) throw new Error('Unvalidated UI module')
     assertValidPluginId(module.id)
-    return this.install(module, enabled)
-  }
-
-  registerManifest(source: unknown, activate?: Activate): Disposable {
-    const module = parseUiManifest(source)
-    if ((module.execution !== 'trusted-worker' && activate) || (module.actions?.commands.length && !activate))
-      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Invalid manifest loader')
-    return this.install({ ...module, activate }, true)
-  }
-
-  private install(module: UiModule, enabled: boolean) {
     const { id } = module
     if (this.modules.has(id)) throw new Error(`UI plugin "${id}" is already registered`)
     if (enabled) this.activate(module)
@@ -384,7 +357,7 @@ export class UiPluginRegistry {
         return
       }
       const module = source ? parseUiManifest(source) : undefined
-      if (module?.id === id && module.execution !== 'trusted-worker') this.activate(module)
+      if (module?.id === id) this.activate(module)
       else if (this.modules.has(id)) this.publish(id)
     } catch (error) {
       if (this.revisions.get(id) !== current) return
