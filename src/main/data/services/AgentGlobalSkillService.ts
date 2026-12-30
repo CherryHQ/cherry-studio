@@ -20,7 +20,6 @@ import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginService } from '@data/services/PluginService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { Emitter } from '@main/core/lifecycle'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
 import {
@@ -120,7 +119,7 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
-    const isLocalAgent = isBaseLocalAgent(agent)
+    const isLocalAgent = agent?.type === 'local'
     return skills
       .filter((skill) => skill.isGlobalEnabled)
       .map((s) => ({

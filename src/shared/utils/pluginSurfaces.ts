@@ -162,9 +162,24 @@ function statusContent(compact: boolean) {
         elements.every((node) => {
           switch (node.type) {
             case 'Stack':
-              return !compact || (node.props.direction === 'horizontal' && !node.props.wrap)
+              return (
+                !compact ||
+                (node.props.direction === 'horizontal' &&
+                  !node.props.wrap &&
+                  Object.keys(node.props).every((key) =>
+                    ['direction', 'wrap', 'align', 'justify', 'gap'].includes(key)
+                  ))
+              )
             case 'Text':
-              return node.props.text.length <= (compact ? 48 : 512)
+              return (
+                node.props.text.length <= (compact ? 48 : 512) &&
+                (!compact ||
+                  ((node.props.lineClamp ?? 1) === 1 &&
+                    node.props.basis === undefined &&
+                    node.props.grow === undefined &&
+                    node.props.shrink === undefined &&
+                    node.props.alignSelf === undefined))
+              )
             case 'Badge':
               return node.props.label.length <= 48
             case 'Icon':

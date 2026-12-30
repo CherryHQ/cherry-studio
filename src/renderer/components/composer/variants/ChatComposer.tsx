@@ -165,6 +165,27 @@ const EMPTY_MODELS: Model[] = []
 const isChatModel = (model: Model) => !isNonChatModel(model)
 const resolveCurrentModelRecord = (candidate: Model, currentModels: readonly Model[]) =>
   currentModels.find((current) => current.id === candidate.id) ?? candidate
+const getBlockedDisabledProviderForPayload = (
+  payload: ComposerQueuedMessagePayload,
+  providers: readonly Provider[],
+  queueModels: readonly Model[],
+  runtimeModel: Model | undefined
+) => {
+  if (payload.mentionedModels?.length) {
+    for (const modelId of payload.mentionedModels) {
+      const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
+      if (provider?.isEnabled === false) return provider
+    }
+  }
+  const payloadModels = payload.mentionedModels?.length
+    ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
+    : runtimeModel
+      ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
+      : EMPTY_MODELS
+  return payloadModels
+    .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
+    .find((provider) => provider?.isEnabled === false)
+}
 const openChatMcpStatusPanel = ({
   unifiedPanelControl
 }: {
@@ -1848,30 +1869,10 @@ const ChatComposerInner = ({
     ]
   )
 
-  const getBlockedDisabledProviderForPayload = useCallback(
-    (payload: ComposerQueuedMessagePayload) => {
-      if (payload.mentionedModels?.length) {
-        for (const modelId of payload.mentionedModels) {
-          const provider = providers.find((candidate) => candidate.id === parseUniqueModelId(modelId).providerId)
-          if (provider?.isEnabled === false) return provider
-        }
-      }
-      const payloadModels = payload.mentionedModels?.length
-        ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
-        : runtimeModel
-          ? [resolveCurrentModelRecord(runtimeModel, queueModels)]
-          : EMPTY_MODELS
-      return payloadModels
-        .map((candidate) => providers.find((provider) => provider.id === candidate.providerId))
-        .find((provider) => provider?.isEnabled === false)
-    },
-    [providers, queueModels, runtimeModel]
-  )
-
   const canSubmitPayload = useCallback(
     (payload: ComposerQueuedMessagePayload) => {
       if (payload.mentionedModels?.length && areModelsLoading) return false
-      if (getBlockedDisabledProviderForPayload(payload)) return false
+      if (getBlockedDisabledProviderForPayload(payload, providers, queueModels, runtimeModel)) return false
       const payloadModels = payload.mentionedModels?.length
         ? queueModels.filter((model) => payload.mentionedModels?.includes(model.id))
         : runtimeModel
@@ -1879,7 +1880,7 @@ const ChatComposerInner = ({
           : EMPTY_MODELS
       return !payloadModels.some(isNonChatModel)
     },
-    [areModelsLoading, getBlockedDisabledProviderForPayload, queueModels, runtimeModel]
+    [areModelsLoading, providers, queueModels, runtimeModel]
   )
 
   const sendQueuedPayload = useCallback(
@@ -2431,7 +2432,12 @@ const ChatComposerInner = ({
           if (areModelsLoading) return
           const item = queuedFollowups.find((entry) => entry.id === id)
           if (item && !canSubmitPayload(item.payload)) {
-            const blockedProvider = getBlockedDisabledProviderForPayload(item.payload)
+            const blockedProvider = getBlockedDisabledProviderForPayload(
+              item.payload,
+              providers,
+              queueModels,
+              runtimeModel
+            )
             if (blockedProvider) {
               toast.error(t('error.chat.provider_disabled', { provider: getProviderDisplayName(blockedProvider) }))
             }

@@ -337,10 +337,7 @@ export function useResourceCatalogController(
       try {
         const created =
           kind === 'assistant'
-            ? await (() => {
-                if (!values.modelId) throw new Error('Assistant requires a model')
-                return createAssistant(buildCreateAssistantDto({ ...values, modelId: values.modelId }))
-              })()
+            ? await createAssistant(buildCreateAssistantDto(values))
             : await createAgent(buildCreateAgentCommand(values))
 
         refetch()

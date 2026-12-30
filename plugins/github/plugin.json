@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "cherry.github",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "GitHub",
   "description": "Manage commits, branches, pull requests, CI checks, and review threads via local GitHub CLI (gh).",
   "extensions": {

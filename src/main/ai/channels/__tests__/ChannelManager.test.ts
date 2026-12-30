@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentChannelService as channelService } from '@data/services/AgentChannelService'
-import { BaseService, Emitter, Injectable, ServiceContainer } from '@main/core/lifecycle'
+import { BaseService, Injectable, ServiceContainer } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { t } from '@main/i18n'
 
@@ -18,8 +18,7 @@ import { ChannelManager } from '../ChannelManager'
 import { channelMessageHandler } from '../ChannelMessageHandler'
 
 const mocks = vi.hoisted(() => ({
-  getAgent: vi.fn(),
-  onAgentUpdated: vi.fn(),
+  getLifecycleState: vi.fn(),
   resumeListeners: new Set<() => void>(),
   onResume: vi.fn((listener: () => void) => {
     mocks.resumeListeners.add(listener)
@@ -64,8 +63,7 @@ vi.mock('@logger', () => ({
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
-    getAgent: mocks.getAgent,
-    onAgentUpdated: mocks.onAgentUpdated
+    getLifecycleState: mocks.getLifecycleState
   }
 }))
 
@@ -131,8 +129,7 @@ describe('ChannelManager', () => {
     BaseService.resetInstances()
     ServiceContainer.reset()
     vi.clearAllMocks()
-    mocks.getAgent.mockReturnValue({ type: 'pi-durable' })
-    mocks.onAgentUpdated.mockReturnValue({ dispose: vi.fn() })
+    mocks.getLifecycleState.mockReturnValue('active')
     mocks.resumeListeners.clear()
     vi.mocked(application.get).mockImplementation((name: string) => {
       if (name === 'PowerService') return { onResume: mocks.onResume } as never
@@ -190,18 +187,6 @@ describe('ChannelManager', () => {
     } finally {
       existing.mockRestore()
     }
-  })
-
-  it('does not activate a QR channel while its local runtime is disabled', async () => {
-    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false })
-    vi.mocked(application.get('WindowManager').getWindow).mockReturnValueOnce(window as unknown as BrowserWindow)
-    rows = [makeChannel({ type: 'wechat', config: { token_path: '', allowed_chat_ids: [] }, isActive: false })]
-    mocks.getAgent.mockReturnValue({ type: 'local', localRuntime: { enabled: false } })
-    await manager.start()
-
-    expect(manager.beginQrLogin('first-window', 'ch-1', 'first-attempt')).toBe(false)
-    expect(channelService.updateChannel).not.toHaveBeenCalled()
-    expect(window.listenerCount('closed')).toBe(0)
   })
 
   it('routes each QR attempt to its sole owner and ignores other windows and stale cancellations', async () => {
@@ -269,38 +254,13 @@ describe('ChannelManager', () => {
 
   it('connects only when both channel intent and Agent lifecycle are active', async () => {
     rows = [makeChannel(), makeChannel({ id: 'ch-paused', isActive: false })]
-    mocks.getAgent.mockImplementation((agentId) => (agentId === 'agent-1' ? { type: 'pi-durable' } : null))
+    mocks.getLifecycleState.mockImplementation((agentId) => (agentId === 'agent-1' ? 'active' : 'trashed'))
 
     await manager.start()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
 
     expect(adapters[0].channelId).toBe('ch-1')
     expect(adapters[0].connect).toHaveBeenCalledOnce()
-  })
-
-  it('follows effective local runtime availability without turning on manually paused channels', async () => {
-    const updates = new Emitter<{ agentId: string; updates: { localRuntime: { enabled: boolean } } }>()
-    mocks.onAgentUpdated.mockImplementation(updates.event)
-    const setEnabled = (enabled: boolean) => {
-      mocks.getAgent.mockReturnValue({ type: 'local', localRuntime: { enabled } })
-      updates.fire({ agentId: 'agent-1', updates: { localRuntime: { enabled } } })
-    }
-    rows = [makeChannel(), makeChannel({ id: 'ch-paused', isActive: false })]
-    setEnabled(false)
-    await manager._doInit()
-    await manager.reconcileChannel('ch-1')
-    expect(adapters).toHaveLength(0)
-
-    setEnabled(true)
-    await vi.waitFor(() => expect(adapters).toHaveLength(1))
-    expect(adapters[0].channelId).toBe('ch-1')
-    setEnabled(false)
-    await vi.waitFor(() => expect(adapters[0].disconnect).toHaveBeenCalledOnce())
-    expect(channelService.updateChannel).not.toHaveBeenCalled()
-    setEnabled(true)
-    await vi.waitFor(() => expect(adapters).toHaveLength(2))
-    expect(adapters[1].channelId).toBe('ch-1')
-    updates.dispose()
   })
 
   it('forwards system resume to active adapters and unregisters on stop', async () => {
@@ -509,7 +469,7 @@ describe('ChannelManager', () => {
       const adapter = adapters[0]
       const reconnect = vi.spyOn(adapter, 'reconnect')
       adapter.emit('statusChange', { channelId: 'ch-1', connected: false }, { recovery: 'resume' })
-      mocks.getAgent.mockReturnValue(null)
+      mocks.getLifecycleState.mockReturnValue('trashed')
       await vi.advanceTimersByTimeAsync(60_000)
       expect(adapter.disconnect).toHaveBeenCalledOnce()
       expect(reconnect).not.toHaveBeenCalled()
@@ -524,7 +484,7 @@ describe('ChannelManager', () => {
     await manager._doInit()
     await vi.waitFor(() => expect(adapters).toHaveLength(1))
 
-    mocks.getAgent.mockReturnValue(null)
+    mocks.getLifecycleState.mockReturnValue('trashed')
     manager.reconcileAgent('agent-1', true)
     await vi.waitFor(() => expect(adapters[0].disconnect).toHaveBeenCalledOnce())
 
@@ -533,7 +493,7 @@ describe('ChannelManager', () => {
     expect(channelService.updateChannel).not.toHaveBeenCalled()
     expect(channelMessageHandler.clearSessionTracker).toHaveBeenCalledWith('agent-1')
 
-    mocks.getAgent.mockReturnValue({ type: 'pi-durable' })
+    mocks.getLifecycleState.mockReturnValue('active')
     manager.reconcileAgent('agent-1')
     await vi.waitFor(() => expect(adapters).toHaveLength(2))
     expect(adapters[1].connect).toHaveBeenCalledOnce()

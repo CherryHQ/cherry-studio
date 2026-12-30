@@ -133,9 +133,8 @@ export function AssistantConversationPickerDialog({
   const handleSubmitCreate = useCallback(
     async (values: ResourceCreateWizardValues) => {
       try {
-        if (!values.modelId) throw new Error('Assistant requires a model')
         const created = await createAssistant({
-          body: buildCreateAssistantDto({ ...values, modelId: values.modelId })
+          body: buildCreateAssistantDto(values)
         })
         createdIdRef.current = created.id
         return created.id

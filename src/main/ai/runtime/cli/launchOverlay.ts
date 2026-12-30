@@ -15,13 +15,6 @@ export interface OverlayFile {
   content: string
 }
 
-/** A host file or directory Cherry links into the overlay, relative to the overlay home. */
-export interface OverlayLink {
-  relativePath: string
-  targetPath: string
-  directory?: boolean
-}
-
 type LinkMethod = 'symlink' | 'junction' | 'hardlink' | 'copy'
 
 /** A real-home entry shared into the overlay, with the real entry's state when it was shared. */
@@ -64,9 +57,9 @@ function writeManifest(dir: string, manifest: Manifest) {
   return fs.writeFile(path.join(dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 })
 }
 
-function splitDirectories(entries: readonly { relativePath: string }[]): string[] {
+function splitDirectories(files: readonly OverlayFile[]): string[] {
   const levels = new Set([''])
-  for (const { relativePath } of entries) {
+  for (const { relativePath } of files) {
     for (let dir = path.dirname(relativePath); dir !== '.' && dir !== ''; dir = path.dirname(dir)) levels.add(dir)
   }
   return [...levels].sort((a, b) => a.length - b.length)
@@ -92,28 +85,19 @@ async function share(target: string, link: string, directory: boolean): Promise<
 }
 
 /**
- * Builds a launch home under `dir`: generated files and explicit Cherry links are materialized,
- * while every other entry of `realHome` is shared by link so the CLI keeps the user's sessions,
- * native skills and sign-in state.
+ * Builds a launch home under `dir`: generated files are real, every other entry of `realHome` is
+ * shared by link so the CLI keeps the user's sessions, skills and sign-in state.
  */
 export async function buildLaunchOverlay(
   dir: string,
   realHome: string | undefined,
-  files: readonly OverlayFile[],
-  links: readonly OverlayLink[] = []
+  files: readonly OverlayFile[]
 ): Promise<string> {
   const home = path.join(dir, HOME)
-  const normalizedFiles = files.map((file) => ({ ...file, relativePath: path.normalize(file.relativePath) }))
-  const normalizedLinks = links.map((link) => ({ ...link, relativePath: path.normalize(link.relativePath) }))
-  const generated = [
-    ...normalizedFiles.map((file) => file.relativePath),
-    ...normalizedLinks.map((link) => link.relativePath)
-  ]
-  if (generated.some((entry) => !entry || entry === '.' || path.isAbsolute(entry) || entry.startsWith('..')))
-    throw new Error('Overlay files and links must stay inside the overlay home')
-  if (new Set(generated).size !== generated.length)
-    throw new Error('Overlay files and links cannot target duplicate relative paths')
-  const levels = splitDirectories([...normalizedFiles, ...normalizedLinks])
+  const generated = files.map((file) => path.normalize(file.relativePath))
+  if (generated.some((file) => path.isAbsolute(file) || file.startsWith('..')))
+    throw new Error('Overlay files must stay inside the overlay home')
+  const levels = splitDirectories(files)
   const reserved = new Set([...levels, ...generated])
   const manifest: Manifest = { version: 1, realHome, ready: false, generated, levels: {} }
   const pending: { target: string; link: string; directory: boolean; level: string; name: string }[] = []
@@ -137,10 +121,8 @@ export async function buildLaunchOverlay(
   await fs.mkdir(dir, { recursive: true })
   await writeManifest(dir, manifest)
   for (const level of levels) await fs.mkdir(path.join(home, level), { recursive: true })
-  for (const { relativePath, content } of normalizedFiles)
+  for (const { relativePath, content } of files)
     await fs.writeFile(path.join(home, relativePath), content, { mode: 0o600 })
-  for (const { relativePath, targetPath, directory = true } of normalizedLinks)
-    await share(targetPath, path.join(home, relativePath), directory)
   for (const entry of pending) {
     const shared = manifest.levels[entry.level][entry.name]
     shared.method = await share(entry.target, entry.link, entry.directory)

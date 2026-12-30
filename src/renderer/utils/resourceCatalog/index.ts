@@ -11,7 +11,6 @@ export {
   type AutoConfigDraft,
   type AutoConfigKind,
   buildAutoConfigInput,
-  filterWizardSkillsForAgent,
   getFeaturedMcpName,
   parseAutoConfigDraft,
   readAutoConfigProgress,

@@ -16,24 +16,17 @@ type McpStepProps = {
 /** Agent MCP servers, bound to `mcpServerIds`. */
 export function McpStep({ form, onFeaturedInstall, isSubmitting = false, portalContainer }: McpStepProps) {
   const { t } = useTranslation()
-  const [mcpServerIds, agentType] = useWatch({ control: form.control, name: ['mcpServerIds', 'agentType'] })
+  const mcpServerIds = useWatch({ control: form.control, name: 'mcpServerIds' })
 
   return (
-    <div className="flex flex-col gap-3">
-      {agentType === 'local' ? (
-        <div className="rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
-          {t('library.config.dialogs.create.local.mcp_inherit_hint')}
-        </div>
-      ) : null}
-      <McpCapabilityList
-        kind="agent"
-        selectedIds={mcpServerIds}
-        onFeaturedInstall={onFeaturedInstall}
-        onSelectedIdsChange={(ids) => form.setValue('mcpServerIds', ids, { shouldDirty: true })}
-        emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}
-        portalContainer={portalContainer}
-        disabled={isSubmitting}
-      />
-    </div>
+    <McpCapabilityList
+      kind="agent"
+      selectedIds={mcpServerIds}
+      onFeaturedInstall={onFeaturedInstall}
+      onSelectedIdsChange={(ids) => form.setValue('mcpServerIds', ids, { shouldDirty: true })}
+      emptyLabel={t('library.config.agent.section.tools.no_mcp_bound')}
+      portalContainer={portalContainer}
+      disabled={isSubmitting}
+    />
   )
 }

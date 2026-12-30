@@ -270,8 +270,6 @@ it('reviews new and missing approval, dispatch and response edges together', () 
     'src/main/ai/mcp/connections/ClientMcpConnection.ts': 'callTool callToolOrTask readResource',
     'src/main/ai/mcp/createMcpBridgeServer.ts': 'callTool callToolWithTaskSupport getResource',
     'src/main/ai/mcp/hostedMount.ts': 'settings.resolveExternal',
-    'src/main/ai/mcp/localAgentCapabilityBridge.ts':
-      'createMcpBridgeServer mcpApproval.approveLocalLeasedMcpTool mcpApproval.isLocalExternalMcpToolVisible mcpApproval.isLocalHeadlessBuiltinToolExposed',
     'src/main/ai/mcp/mcpAppLaunch.ts': 'getResource settings.resolveExternal',
     'src/main/ai/mcp/resourcePreview.ts': 'getResource',
     'src/main/ai/mcp/servers/automationRepl.ts': 'mcpApproval.approveLocalAutomation',
@@ -298,7 +296,7 @@ it('reviews new and missing approval, dispatch and response edges together', () 
     'src/main/ai/toolApproval/mcpAccess.ts':
       'builtinToolAccess resolveMcpSourceSkillAccess settings.resolveExternal toMcpToolAccess',
     'src/main/ai/toolApproval/mcpApproval.ts':
-      'mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation registry.dispatch registry.register resolveMcpSourceSkillAccess toolDecision.authorizeTool',
+      'mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation registry.dispatch registry.register resolveMcpSourceSkillAccess toolDecision.authorizeTool',
     'src/main/ai/toolApproval/piToolGate.ts':
       'mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation nativeDecision.authorizeNativeTool nativeInspection.inspectShellCommand pathContainment.isPathWithinAllowedRoots registry.register toolDecision.authorizeTool',
     'src/main/ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts': 'chatGate.bindBuiltinChatTool',

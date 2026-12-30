@@ -7,7 +7,12 @@ import semver from 'semver'
 import { application } from '@application'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginService } from '@data/services/PluginService'
-import type { OfficialPluginPreview, OfficialPluginRelease, OfficialUpdateBase } from '@shared/ipc/schemas/plugin'
+import type {
+  OfficialPluginBrowse,
+  OfficialPluginPreview,
+  OfficialPluginRelease,
+  OfficialUpdateBase
+} from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { deniedAccess } from './access'
@@ -16,36 +21,47 @@ import { readOfficialDisplay, readPayload, writePayload } from './installed'
 import { type OfficialActivation, readPending, writePending } from './OfficialActivation'
 import type { DownloadOptions, OfficialPluginClient } from './OfficialPluginClient'
 
-export async function officialOffers(releases: Release[], builtins: Set<string>) {
+export async function officialOffers(
+  releases: Release[],
+  builtins: Set<string>,
+  browse?: OfficialPluginBrowse & { client: OfficialPluginClient; signal?: AbortSignal }
+) {
   const installed = new Map(pluginInstallationService.listAll().map((row) => [row.id, row]))
   const latest = new Map<string, Release>()
   for (const release of releases) {
     const { pluginId, version } = release
-    const base = installed.get(pluginId)
-    if (
-      builtins.has(pluginId) ||
-      (base &&
-        (base.source !== 'official' ||
-          !base.version ||
-          !semver.valid(base.version) ||
-          !semver.gt(version, base.version)))
-    )
-      continue
+    const row = installed.get(pluginId)
+    if (builtins.has(pluginId) || (row && row.source !== 'official')) continue
     const previous = latest.get(pluginId)
     if (!previous || semver.gt(version, previous.version)) latest.set(pluginId, release)
   }
-  const offers: OfficialPluginRelease[] = []
-  for (const { pluginId, version, tarballLength } of latest.values()) {
-    const row = installed.get(pluginId)
-    if (row && (await readPending(row).catch(() => true))) continue
-    offers.push({
-      pluginId,
-      version,
-      tarballLength,
-      ...(row?.version && { base: { version: row.version, digest: row.digest } })
+
+  const signal =
+    browse &&
+    AbortSignal.any([browse.client.signal, AbortSignal.timeout(4000), ...(browse.signal ? [browse.signal] : [])])
+  const offers = await Promise.all(
+    [...latest.values()].map(async (release): Promise<OfficialPluginRelease | undefined> => {
+      const { pluginId, version, tarballLength } = release
+      const row = installed.get(pluginId)
+      const offer: OfficialPluginRelease = { pluginId, version, tarballLength }
+      if (row) {
+        const installedVersion = row.version
+        if (
+          installedVersion &&
+          semver.valid(installedVersion) &&
+          semver.gt(version, installedVersion) &&
+          !(await readPending(row).catch(() => true))
+        ) {
+          offer.base = { version: installedVersion, digest: row.digest }
+        } else if (browse) offer.managed = true
+        else return
+      }
+      if (!browse || !signal) return offer
+      const listing = await browse.client.listing(release, browse.language, signal)
+      return { ...offer, ...listing }
     })
-  }
-  return offers
+  )
+  return offers.filter((offer) => offer !== undefined)
 }
 
 type Preview = {
