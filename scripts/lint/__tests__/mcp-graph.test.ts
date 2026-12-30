@@ -293,6 +293,7 @@ it('reviews new and missing approval, dispatch and response edges together', () 
       'callTool getResource mcpAccess.externalToolAccess mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess toolDecision.authorizeTool toolDecision.toolExposure',
     'src/main/ai/toolApproval/claudeGate.ts':
       'mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess mcpApproval.waitForMcpApproval nativeDecision.authorizeNativeTool nativeInspection.inspectShellCommand registry.register toolDecision.authorizeTool toolDecision.toolExposure',
+    'src/main/ai/toolApproval/contentRule.ts': 'pathContainment.isPathWithinAllowedRoots',
     'src/main/ai/toolApproval/mcpAccess.ts':
       'builtinToolAccess resolveMcpSourceSkillAccess settings.resolveExternal toMcpToolAccess',
     'src/main/ai/toolApproval/mcpApproval.ts':
