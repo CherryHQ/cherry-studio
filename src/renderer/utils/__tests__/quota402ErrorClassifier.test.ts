@@ -107,9 +107,7 @@ describe('renderer executionFailure snapshot boundaries', () => {
   })
 
   it('applies the provider-400 correction to a snapshot stream category', () => {
-    const error = persistedStreamError(
-      '400: Could not fetch the supplied image: connection reset by the image server'
-    )
+    const error = persistedStreamError('400: Could not fetch the supplied image: connection reset by the image server')
 
     expect(classifyError(error, PROVIDER_ID)).toEqual({
       category: 'bad_request',
