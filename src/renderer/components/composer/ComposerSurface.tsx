@@ -89,8 +89,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const [historyRecall] = usePreference('chat.input.history_recall')
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
-  // The regular fallback is taller than the compact editor and would flash on session switches.
-  const [Runtime, setRuntime] = useState(() => (props.compactWhenSingleLine ? loadedRuntime : undefined))
+  // Reopened tabs can use the loaded editor immediately; only cold mounts need the textarea.
+  const [Runtime, setRuntime] = useState(() => loadedRuntime)
   const [isComposing, setIsComposing] = useState(false)
   const ActiveRuntime = !isComposing ? Runtime : undefined
   const layerActive = useComposerLayerActive()
@@ -252,7 +252,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       appendText: () => false,
       replaceDraft: (draft, options) => {
         selectionRef.current = { start: draft.text.length, end: draft.text.length }
-        if (options?.emitUpdate !== false) {
+        // Match rich-editor projections for document subscribers, including before Tiptap loads.
+        if (props.onDraftChange) {
+          if (options?.emitUpdate) props.onDraftChange(draft)
+        } else if (options?.emitUpdate !== false) {
           props.onTextChange(draft.text)
           updateTokens(draft.tokens)
         }
@@ -359,7 +362,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <button
         data-ui="chat.composer.action.pause"
         type="button"
-        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+        className="flex size-7.5 shrink-0 items-center justify-center rounded-full text-error hover:bg-accent"
         aria-label={t('chat.input.pause')}
         onClick={() => void props.onPause()}>
         <CirclePause size={20} />
@@ -421,6 +424,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
+              props.onCompositionChange?.(true)
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -429,6 +433,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               const input = event.currentTarget
               selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
               if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
+              props.onCompositionChange?.(false)
               setIsComposing(false)
             }}
             onKeyDown={(event) => {
@@ -511,7 +516,12 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         )}
-        <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
+        <ComposerFocusShortcut
+          focus={() => textareaRef.current?.focus()}
+          editable={props.editable}
+          inputRef={textareaRef}
+          draft={props}
+        />
       </div>
 
       <div
