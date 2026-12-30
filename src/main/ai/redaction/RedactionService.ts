@@ -4,12 +4,13 @@ import { redactionEntryService } from '@data/services/RedactionEntryService'
 import { loggerService } from '@logger'
 import {
   DEFAULT_REDACTION_SETTINGS,
-  RedactionWhitelistItemSchema,
   type RedactionLiveEvent,
   type RedactionPreferences,
   type RedactionRetentionDays,
-  type RedactionSettings
+  type RedactionSettings,
+  RedactionWhitelistItemSchema
 } from '@shared/data/types/redaction'
+import type { InputFor } from '@shared/ipc/types'
 
 import { RedactionBlockedError } from './RedactionBlockedError'
 import { redactTextWithSession, type RedactionHitSummary, SessionMapperRegistry } from './sessionMapper'
@@ -136,12 +137,49 @@ export class RedactionService {
     return redactionAuditService.revealOriginalByHash(valueHash)
   }
 
+  async updateSettings(change: InputFor<'redaction.update_settings'>): Promise<void> {
+    switch (change.action) {
+      case 'addRule':
+        return redactionEntryService.addRule(change.rule)
+      case 'toggleRule':
+        return redactionEntryService.toggleRule(change.id, change.enabled)
+      case 'removeRule':
+        return redactionEntryService.removeRule(change.id)
+      case 'addWhitelistItem':
+        return redactionEntryService.addWhitelistItem(change.value, change.note)
+      case 'removeWhitelistItem':
+        return redactionEntryService.removeWhitelistItem(change.id)
+    }
+
+    // PreferenceService updates its cache before awaiting notifications. Keep the read and write in one turn.
+    const preferences = application.get('PreferenceService')
+    const current = preferences.get('feature.redaction.settings')
+    const save = (patch: Partial<RedactionPreferences>) =>
+      preferences.set('feature.redaction.settings', { ...current, ...patch })
+
+    switch (change.action) {
+      case 'enabled':
+      case 'failureMode':
+      case 'retentionDays':
+      case 'exemptLocalModels':
+        return save({ [change.action]: change.value })
+      case 'setLayer':
+        return save({ layers: { ...current.layers, [change.layer]: change.enabled } })
+      case 'setProviderExemption':
+        return save({
+          exemptProviderIds: change.exempt
+            ? [...new Set([...current.exemptProviderIds, change.providerId])]
+            : current.exemptProviderIds.filter((id) => id !== change.providerId)
+        })
+    }
+  }
+
   async whitelistByHash(valueHash: string, note?: string): Promise<boolean> {
     const value = RedactionWhitelistItemSchema.shape.value.safeParse(
       redactionAuditService.revealOriginalByHash(valueHash)?.trim()
     )
     if (!value.success) return false
-    redactionEntryService.addWhitelistItem(value.data, note)
+    await this.updateSettings({ action: 'addWhitelistItem', value: value.data, note })
     return true
   }
 
