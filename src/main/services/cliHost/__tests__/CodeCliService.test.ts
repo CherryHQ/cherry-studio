@@ -1,5 +1,6 @@
 import type * as ChildProcess from 'node:child_process'
 import fs from 'node:fs'
+import type * as Os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1660,6 +1661,258 @@ describe('CodeCliService', () => {
   })
 
   describe('writeConfigFiles', () => {
+    it.each(['••••••••', '\\u2022'.repeat(8), '\\U00002022'.repeat(8), '••••\\u2022\\u2022\\U00002022•'])(
+      'rejects unresolved masks (%s)',
+      async (value) => {
+        const { codeCliService } = await loadModules()
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [{ target: 'claude-settings', content: '{"env":{"ANTHROPIC_AUTH_TOKEN":"' + value + '"}}' }]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+      }
+    )
+    it('allows unrelated single bullet escapes in raw config content', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-bullet-'))
+      shellEnvMock.getRawShellEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: dir })
+      try {
+        const { codeCliService } = await loadModules()
+        const content = '{"note":"item \\u2022 one"}'
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [{ target: 'claude-settings', content }]
+          })
+        ).resolves.toBeUndefined()
+        expect(realFs.readFileSync(path.join(dir, 'settings.json'), 'utf8')).toBe(content)
+      } finally {
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+    it('restores untouched masked placeholders at matching paths on disk and rejects moved placeholders', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-restore-'))
+      shellEnvMock.getRawShellEnv.mockResolvedValue({ CLAUDE_CONFIG_DIR: dir })
+      try {
+        realFs.writeFileSync(
+          path.join(dir, 'settings.json'),
+          JSON.stringify({
+            env: { ANTHROPIC_AUTH_TOKEN: 'sk-disk-real' },
+            provider: { my_other: { options: { apiKey: 'sk-other-user-key' } } },
+            model: 'old'
+          })
+        )
+        const { codeCliService } = await loadModules()
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [
+              {
+                target: 'claude-settings',
+                content: JSON.stringify({
+                  env: { ANTHROPIC_AUTH_TOKEN: '••••••••' },
+                  provider: { my_other: { options: { apiKey: '••••••••' } } },
+                  model: 'new'
+                })
+              }
+            ]
+          })
+        ).resolves.toBeUndefined()
+        expect(JSON.parse(realFs.readFileSync(path.join(dir, 'settings.json'), 'utf8'))).toEqual({
+          env: { ANTHROPIC_AUTH_TOKEN: 'sk-disk-real' },
+          provider: { my_other: { options: { apiKey: 'sk-other-user-key' } } },
+          model: 'new'
+        })
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.CLAUDE_CODE,
+            files: [
+              {
+                target: 'claude-settings',
+                content: JSON.stringify({ env: { OTHER_KEY: '••••••••' }, model: 'new' })
+              }
+            ]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+      } finally {
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+    it('restores YAML and TOML masked credentials by structured path rather than positional index', async () => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const { application } = await import('@application')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-nonjson-restore-'))
+      const origImpl = vi.mocked(application.getPath).getMockImplementation()
+      vi.mocked(application.getPath).mockImplementation((_key, filename) => (filename ? path.join(dir, filename) : dir))
+      try {
+        realFs.mkdirSync(path.join(dir, '.minimax'), { recursive: true })
+        realFs.writeFileSync(
+          path.join(dir, '.minimax', 'config.yaml'),
+          [
+            '# keep comment',
+            'custom_provider:',
+            '  cherry-old:',
+            '    options:',
+            '      apiKey: sk-cherry-old',
+            '  my-other:',
+            '    options:',
+            '      apiKey: sk-other-real',
+            ''
+          ].join('\n')
+        )
+        const { codeCliService } = await loadModules()
+        await codeCliService.writeConfigFiles({
+          cliTool: CodeCli.MINIMAX_CODE,
+          files: [
+            {
+              target: 'minimax-config',
+              content: [
+                '# keep comment',
+                'custom_provider:',
+                '  my-other:',
+                '    options:',
+                '      apiKey: "••••••••"',
+                '  cherry-new:',
+                '    options:',
+                '      apiKey: sk-cherry-new',
+                ''
+              ].join('\n')
+            }
+          ]
+        })
+        const writtenYaml = realFs.readFileSync(path.join(dir, '.minimax', 'config.yaml'), 'utf8')
+        expect(writtenYaml).toContain('# keep comment')
+        expect(writtenYaml).toContain('sk-other-real')
+        expect(writtenYaml).toContain('sk-cherry-new')
+        expect(writtenYaml).not.toContain('sk-cherry-old')
+        expect(writtenYaml).not.toContain('••••••••')
+
+        await expect(
+          codeCliService.writeConfigFiles({
+            cliTool: CodeCli.MINIMAX_CODE,
+            files: [
+              {
+                target: 'minimax-config',
+                content: 'custom_provider:\n  injected:\n    options:\n      apiKey: "••••••••"\n'
+              }
+            ]
+          })
+        ).rejects.toThrow(/configuration has changed/)
+
+        realFs.mkdirSync(path.join(dir, '.kimi-code'), { recursive: true })
+        realFs.writeFileSync(
+          path.join(dir, '.kimi-code', 'config.toml'),
+          '[providers.cherry-old]\napi_key = "sk-toml-old"\n\n[providers.my-other]\napi_key = "sk-toml-other"\n'
+        )
+        await codeCliService.writeConfigFiles({
+          cliTool: CodeCli.KIMI_CODE,
+          files: [
+            {
+              target: 'kimi-config',
+              content: '[providers.my-other]\napi_key = "••••••••"\n\n[providers.cherry-new]\napi_key = "sk-toml-new"\n'
+            }
+          ]
+        })
+        const writtenToml = realFs.readFileSync(path.join(dir, '.kimi-code', 'config.toml'), 'utf8')
+        expect(writtenToml).toContain('api_key = "sk-toml-other"')
+        expect(writtenToml).toContain('api_key = "sk-toml-new"')
+        expect(writtenToml).not.toContain('sk-toml-old')
+      } finally {
+        if (origImpl) vi.mocked(application.getPath).mockImplementation(origImpl)
+        realFs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+    it('restores Factory custom model keys only for unique unchanged targets', async ({ onTestFinished }) => {
+      const realFs = await vi.importActual<typeof fs>('node:fs')
+      const realOs = await vi.importActual<typeof Os>('node:os')
+      const { application } = await import('@application')
+      const dir = realFs.mkdtempSync(path.join(realOs.tmpdir(), 'code-cli-factory-'))
+      const original = vi.mocked(application.getPath).getMockImplementation()
+      onTestFinished(() => {
+        if (original) vi.mocked(application.getPath).mockImplementation(original)
+        realFs.rmSync(dir, { recursive: true, force: true })
+      })
+      vi.mocked(application.getPath).mockImplementation((_key, filename) => (filename ? path.join(dir, filename) : dir))
+      const { codeCliService } = await loadModules()
+      const { codeCliRequestSchemas } = await import('@shared/ipc/schemas/codeCli')
+      const file = path.join(dir, '.factory', 'settings.json')
+      realFs.mkdirSync(path.dirname(file))
+      const first = { model: 'shared', baseUrl: 'https://a.invalid/v1', provider: 'openai', apiKey: 'fixture-a' }
+      const second = { ...first, baseUrl: 'https://b.invalid/v1', apiKey: 'fixture-b' }
+      const third = { ...first, provider: 'anthropic', apiKey: 'fixture-c' }
+      const config = (customModels: unknown[]) => JSON.stringify({ customModels })
+      const write = (content: string) =>
+        codeCliService.writeConfigFiles({ cliTool: 'factory-droid', files: [{ target: 'factory-settings', content }] })
+      const read = () => realFs.readFileSync(file, 'utf8')
+      const disk = config([first, second, third])
+      realFs.writeFileSync(file, disk)
+      const { files } = await codeCliService.readConfig(
+        codeCliRequestSchemas['code_cli.read_config'].input.parse({
+          targets: ['factory-settings'],
+          preview: { cliTool: 'factory-droid', providerId: 'fixture' }
+        })
+      )
+      const [a, b, c] = JSON.parse(files[0].content!).customModels
+      expect([a.apiKey, b.apiKey, c.apiKey]).toEqual(['••••••••', '••••••••', '••••••••'])
+      await write(config([c, b, a]))
+      expect(read()).toBe(config([third, second, first]))
+
+      const named = [
+        { ...first, displayName: 'Alpha' },
+        { ...second, displayName: 'Beta' }
+      ]
+      realFs.writeFileSync(file, config(named))
+      await write(config([{ ...b, displayName: 'Alpha' }]))
+      expect(read()).toBe(config([{ ...second, displayName: 'Alpha' }]))
+
+      for (const draft of [
+        [{ ...a, baseUrl: 'https://other.invalid' }],
+        [{ ...a, provider: 'different' }],
+        [{ ...a, model: 'other' }],
+        [a, { ...a, displayName: 'copy' }],
+        [{ ...a, baseUrl: undefined }],
+        [{ ...a, provider: undefined }]
+      ]) {
+        realFs.writeFileSync(file, config([first]))
+        await expect(write(config(draft))).rejects.toThrow(/configuration has changed/)
+        expect(read()).toBe(config([first]))
+      }
+      const duplicateTarget = config([a]).replace('"baseUrl":', '"baseUrl":"https://other.invalid","baseUrl":')
+      await expect(write(duplicateTarget)).rejects.toThrow(/configuration has changed/)
+      expect(read()).toBe(config([first]))
+      const swapped = config([
+        { ...a, id: 'two' },
+        { ...b, id: 'one' }
+      ])
+      const identified = config([
+        { ...first, id: 'one' },
+        { ...second, id: 'two' }
+      ])
+      realFs.writeFileSync(file, identified)
+      await expect(write(swapped)).rejects.toThrow(/configuration has changed/)
+      expect(read()).toBe(identified)
+      for (const ambiguous of [
+        config([first, { ...first, id: '', apiKey: 'fixture-other' }]),
+        config([first, { ...first, displayName: 'other', apiKey: 'fixture-other' }]),
+        config([first, second]).replace(
+          '"https://b.invalid/v1"',
+          '"https://b.invalid/v1","baseUrl":"https://a.invalid/v1"'
+        )
+      ]) {
+        realFs.writeFileSync(file, ambiguous)
+        await expect(write(config([a]))).rejects.toThrow(/configuration has changed/)
+        expect(read()).toBe(ambiguous)
+      }
+      const replacement = { ...a, baseUrl: 'https://new.invalid', apiKey: 'fixture-new' }
+      await write(config([replacement]))
+      expect(read()).toBe(config([replacement]))
+    })
+
     it.each([CodeCli.HERMES, CodeCli.DEEPSEEK_HARNESS])(
       'enforces the %s service write guard before touching files',
       async (tool) => {

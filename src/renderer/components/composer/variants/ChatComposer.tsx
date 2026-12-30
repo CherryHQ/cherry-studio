@@ -2465,6 +2465,7 @@ const ChatComposerInner = ({
           onCompositionChange={draftBinding.onCompositionChange}
           tokens={tokens}
           draftTokens={draftTokens}
+          editingFollowup={queuedFollowups.some((item) => item.editing)}
           managedTokenKinds={
             isKnowledgeBaseDraftHydrated ? CHAT_MANAGED_TOKEN_KINDS : CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE
           }

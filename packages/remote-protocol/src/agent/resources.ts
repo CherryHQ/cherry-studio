@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { remoteFailureSchema } from '../errors'
 import { executionFailureSchema } from '../failure'
 import { decimal, digest, opaqueId, timestamp, unicodeText } from '../values'
+import { followupSummarySchema } from './followups'
 import { commandReceiptSchema, type CommandReceipt } from './primitives'
 
 export { commandReceiptSchema }
@@ -171,7 +172,9 @@ export const sessionSchema = z.looseObject({
   completedAt: timestamp.nullable().optional(),
   linkedSource: z.enum(['scheduled', 'channel']).optional(),
   lastActivityAt: timestamp.optional(),
-  deletedAt: timestamp.optional()
+  deletedAt: timestamp.optional(),
+  pendingInteractionCount: z.number().int().nonnegative().optional(),
+  followups: followupSummarySchema.optional()
 })
 export const executionSchema = z
   .looseObject({

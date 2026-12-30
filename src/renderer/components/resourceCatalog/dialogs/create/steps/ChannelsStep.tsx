@@ -15,6 +15,7 @@ import {
 import { ChannelConfigDialog } from '@renderer/components/channel/ChannelConfigDialog'
 import {
   type ChannelDraftItem,
+  applyChannelDraftUpdates,
   createChannelDraft,
   toAgentChannelDraft
 } from '@renderer/components/channel/channelDraft'
@@ -25,16 +26,6 @@ import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
 import type { ResourceCreateWizardFormValues } from '../types'
-
-function applyUpdates(channel: ChannelDraftItem, updates: ChannelUpdates): ChannelDraftItem {
-  const { configPatch, config, ...fields } = updates
-  return {
-    ...channel,
-    ...fields,
-    type: channel.type,
-    config: configPatch ? { ...channel.config, ...configPatch } : (config ?? channel.config)
-  }
-}
 
 type ChannelsStepProps = {
   form: UseFormReturn<ResourceCreateWizardFormValues>
@@ -56,7 +47,9 @@ export function ChannelsStep({ form, portalContainer }: ChannelsStepProps) {
   const setChannels = (next: ChannelDraftItem[]) => form.setValue('channels', next, { shouldDirty: true })
   const update = (id: string, updates: ChannelUpdates) =>
     setChannels(
-      form.getValues('channels').map((channel) => (channel.id === id ? applyUpdates(channel, updates) : channel))
+      form
+        .getValues('channels')
+        .map((channel) => (channel.id === id ? applyChannelDraftUpdates(channel, updates) : channel))
     )
   const remove = (id: string) => {
     setChannels(form.getValues('channels').filter((channel) => channel.id !== id))

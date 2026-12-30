@@ -364,8 +364,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: 'https://accounts.feishu.cn/device/qr',
           status: 'pending',
-          appId: undefined,
-          appSecret: undefined
+          appId: undefined
         }
       })
       expect(onLogin).toHaveBeenCalledWith({
@@ -374,8 +373,7 @@ describe('FeishuAdapter', () => {
           channelId: 'ch-1',
           url: '',
           status: 'confirmed',
-          appId: 'new-app-id',
-          appSecret: 'new-app-secret'
+          appId: 'new-app-id'
         }
       })
     })

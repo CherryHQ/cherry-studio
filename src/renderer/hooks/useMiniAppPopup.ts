@@ -27,19 +27,22 @@ function openExternalMiniAppUrl(url: string) {
 export const useMiniAppPopup = () => {
   const tabs = useOptionalTabsContext()
   const openTab = tabs?.openTab
+  const replaceActiveRoute = tabs?.replaceActiveRoute
   const [, setSplit] = useCache('mini_app.split')
   const openMiniAppInSplit = useCallback((app: MiniApp) => setSplit({ appId: app.appId }), [setSplit])
   const openSmartMiniApp = useCallback(
     (config: MiniAppInput) => {
       if (!openTab) return openExternalMiniAppUrl(config.url)
       cacheService.setShared(`mini_app.transient_descriptor.${config.appId}`, config)
-      openTab(`/app/mini-app/${config.appId}`, {
+      const url = `/app/mini-app/${config.appId}`
+      const options = {
         title: config.name,
         icon: config.logoSrc ?? config.logo,
         metadata: { transientMiniApp: true }
-      })
+      }
+      if (!replaceActiveRoute?.(url, options)) openTab(url, options)
     },
-    [openTab]
+    [openTab, replaceActiveRoute]
   )
   const openSplit = useCallback(() => setSplit({ appId: null }), [setSplit])
   const closeSplit = useCallback(() => setSplit(null), [setSplit])

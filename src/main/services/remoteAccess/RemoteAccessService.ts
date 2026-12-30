@@ -138,6 +138,7 @@ const transportLog: ChannelOptions['logger'] = {
   'AiStreamManager',
   'AgentSessionRuntimeService',
   'AgentLifecycleService',
+  'ComposerFollowupQueueService',
   'FileManager',
   'FileIntakeService',
   'AttachmentPresenceService'

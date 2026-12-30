@@ -180,7 +180,7 @@ async function readyShell(shell: 'bash' | 'zsh' | 'powershell') {
       commandId: 'probe',
       data
     })
-  return { submit, write: proc.write }
+  return { submit, run, id, write: proc.write }
 }
 
 describe('TerminalHost shell-command', () => {
@@ -222,6 +222,46 @@ describe('TerminalHost shell-command', () => {
     expect(line).toMatch(/^\$global:__CherryDrain = \$true; Invoke-Expression /)
     const encoded = line.match(/FromBase64String\('([^']+)'\)/)![1]
     expect(Buffer.from(encoded, 'base64').toString()).toMatch(`${data}\n; $global:__CherryCommandResult = `)
+  })
+
+  it('rejects user shell-command on an agent-controlled terminal and omits the drain guard once user holds control', async () => {
+    const { run, id, write } = await readyShell('zsh')
+    expect(
+      await run({
+        kind: 'shell-command',
+        id,
+        actor: { kind: 'user' },
+        controlRevision: 0,
+        promptRevision: 1,
+        draftRevision: 2,
+        commandId: 'user:1',
+        data: 'echo denied'
+      })
+    ).toEqual({ kind: 'rejected', reason: 'stale_control' })
+    expect(write).not.toHaveBeenCalled()
+
+    const taken = await run({
+      kind: 'control',
+      id,
+      actor: { kind: 'user' },
+      controlRevision: 0,
+      target: { kind: 'user' }
+    })
+    expect(taken).toMatchObject({ kind: 'resource', resource: { control: { kind: 'user' }, controlRevision: 1 } })
+
+    expect(
+      await run({
+        kind: 'shell-command',
+        id,
+        actor: { kind: 'user' },
+        controlRevision: 1,
+        promptRevision: 1,
+        draftRevision: 2,
+        commandId: 'user:2',
+        data: 'echo hello\nworld'
+      })
+    ).toMatchObject({ kind: 'resource' })
+    expect(write).toHaveBeenCalledWith(String.raw`builtin eval -- $'echo hello\x0aworld'` + '\r')
   })
 })
 

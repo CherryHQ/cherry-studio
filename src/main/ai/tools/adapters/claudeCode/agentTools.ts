@@ -12,6 +12,7 @@ import {
 } from '@shared/ai/claudecode/toolRules'
 import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { isHostedMcpServer } from '@shared/utils/mcp'
 
 const logger = loggerService.withContext('ClaudeCodeAgentTools')
 
@@ -24,13 +25,19 @@ function buildClaudeMcpRuntimeToolName(serverKey: string, toolName: string): str
 
 type McpIdentity = { serverId: string; serverKey: string; name: string }
 
-function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, McpIdentity | null>) {
+function mcpIdentities(
+  ids: readonly string[],
+  previous: ReadonlyMap<string, McpIdentity | null>,
+  mountedHosts?: Set<string>
+) {
   const tools = new Map<string, McpIdentity | null>()
   // Two wire names can collapse to the same SDK name. Neither grant applies in that case.
   const add = (key: string, identity: McpIdentity) => tools.set(key, tools.has(key) ? null : identity)
   for (const id of ids) {
     const server = mcpServerService.findByIdOrName(id)
     if (!server?.isActive) continue
+    const hosted = isHostedMcpServer(server)
+    if (hosted && server.id === id) mountedHosts?.add(id)
     try {
       for (const tool of application
         .get('McpCatalogService')
@@ -42,11 +49,12 @@ function mcpIdentities(ids: readonly string[], previous: ReadonlyMap<string, Mcp
         })
       }
     } catch (error) {
+      logger.warn('Failed to list MCP tools for agent catalog', { id, serverId: server.id, error })
+      if (hosted) continue
       // Keep identities through a transient cache error. Consent is always read live.
       for (const [key, tool] of previous) {
         if (tool?.serverId === server.id && key === buildClaudeMcpRuntimeToolName(id, tool.name)) add(key, tool)
       }
-      logger.warn('Failed to list MCP tools for agent catalog', { id, serverId: server.id, error })
     }
   }
   return tools
@@ -86,12 +94,13 @@ export async function createClaudeAgentToolPolicySnapshot(
   let policy: ClaudeToolPolicy = { permissionMode: agent.configuration?.permission_mode }
   let disallowed = new Set<string>()
 
-  const rebuild = (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>) => {
-    identities = mcpIdentities(nextAgent.mcps ?? [], identities)
+  const mountedHosts = new Set<string>()
+  const rebuild = (nextAgent: Pick<AgentEntity, 'mcps' | 'disabledTools'>, initial?: Set<string>) => {
+    identities = mcpIdentities(nextAgent.mcps ?? [], identities, initial)
     disallowed = new Set(resolveDisallowedTools(nextAgent, options.conditionContext))
   }
 
-  rebuild(agent)
+  rebuild(agent, mountedHosts)
   const mounted = identities
   const boundTool = (runtimeName: string) => {
     const tool = identities.get(runtimeName)
@@ -125,7 +134,11 @@ export async function createClaudeAgentToolPolicySnapshot(
     },
 
     async update(agent) {
-      return rebuild(agent)
+      rebuild(agent)
+      // Discovery can finish after the SDK session starts. Never rebind a name to a different tool.
+      for (const [name, tool] of identities) {
+        if (tool && mountedHosts.has(tool.serverId) && !mounted.has(name)) mounted.set(name, tool)
+      }
     }
   }
 }

@@ -35,6 +35,8 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerService } from '@data/services/ProviderService'
+import { agentFollowupService, type AgentFollowupSummaryView } from '@main/ai/agentSession/AgentFollowupService'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
@@ -369,6 +371,42 @@ export function sliceContent(
   }
 }
 
+export function countPendingInteractionsBySessionIds(sessionIds: readonly string[]): Map<string, number> {
+  const uniqueIds = [...new Set(sessionIds)]
+  const counts = new Map<string, number>()
+  if (uniqueIds.length === 0) return counts
+
+  const idsBySession = agentSessionMessageService.listPendingApprovalIdsBySessionIds(uniqueIds)
+  const targetSet = new Set(uniqueIds)
+  const liveCandidates = toolApprovalRegistry
+    .listPending({ excludePresentations: ['application'] })
+    .filter((entry) => targetSet.has(entry.sessionId))
+
+  if (liveCandidates.length > 0) {
+    const eligible = agentSessionService.listEligibleSessionMetadataByIds(
+      liveCandidates.map((entry) => entry.sessionId)
+    )
+    for (const entry of liveCandidates) {
+      if (!eligible.has(entry.sessionId)) continue
+      let ids = idsBySession.get(entry.sessionId)
+      if (!ids) {
+        ids = new Set<string>()
+        idsBySession.set(entry.sessionId, ids)
+      }
+      ids.add(entry.approvalId)
+    }
+  }
+
+  for (const [sessionId, ids] of idsBySession) {
+    if (ids.size > 0) counts.set(sessionId, ids.size)
+  }
+  return counts
+}
+
+export function countPendingInteractionsForSession(sessionId: string): number {
+  return countPendingInteractionsBySessionIds([sessionId]).get(sessionId) ?? 0
+}
+
 export function mapLinkedSource(linkedSource: AgentSessionEntity['linkedSource']): AgentSession['linkedSource'] {
   if (linkedSource === undefined) return undefined
   switch (linkedSource) {
@@ -400,13 +438,29 @@ export function historyRevisionOf(session: Pick<AgentSessionEntity, 'id' | 'crea
 export function toSessionSummary(
   session: AgentSessionEntity,
   activeExecutionId?: string,
-  options?: { includeControls?: boolean; pinned?: boolean; historyRevision?: string }
+  options?: {
+    includeControls?: boolean
+    pendingInteractionCount?: number
+    pinned?: boolean
+    historyRevision?: string
+    agentType?: AgentType
+    precomputedFollowups?: AgentFollowupSummaryView
+  }
 ): AgentSession | undefined {
   if (!session.agentId) return undefined
   const historyRevision = options?.historyRevision ?? historyRevisionOf(session)
   const idleRevision = revisionOf(session.updatedAt)
   const pinned = options?.pinned ?? pinService.isPinned('session', session.id)
   const linkedSource = mapLinkedSource(session.linkedSource)
+  const resolvedAgentType = options?.agentType ?? agentService.getAgent(session.agentId)?.type
+  const followupsSummary =
+    session.deletedAt != null
+      ? undefined
+      : (options?.precomputedFollowups ??
+        agentFollowupService.getSummary(session.id, {
+          agentType: resolvedAgentType,
+          hasActiveExecution: Boolean(activeExecutionId)
+        }))
   const controls = options?.includeControls ? projectSessionControls(session) : undefined
   return {
     sessionId: session.id,
@@ -422,11 +476,26 @@ export function toSessionSummary(
     completedAt: session.completedAt != null ? new Date(session.completedAt).toISOString() : null,
     ...(linkedSource ? { linkedSource } : {}),
     lastActivityAt: new Date(session.lastActivityAt).toISOString(),
-    ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {})
+    ...(session.deletedAt != null ? { deletedAt: new Date(session.deletedAt).toISOString() } : {}),
+    ...(options?.pendingInteractionCount !== undefined
+      ? { pendingInteractionCount: options.pendingInteractionCount }
+      : {}),
+    ...(followupsSummary
+      ? {
+          followups: {
+            revision: String(followupsSummary.revision),
+            count: followupsSummary.count,
+            paused: followupsSummary.paused,
+            persistence: followupsSummary.persistence,
+            canPause: followupsSummary.canPause,
+            canSteer: followupsSummary.canSteer
+          }
+        }
+      : {})
   }
 }
 
-/** Batch-friendly projection entrypoint for paginated session lists; omits heavy controls to stay within page budgets. */
+/** Batch-friendly projection entrypoint for paginated session lists; omits heavy controls and avoids per-row N+1 lookups. */
 export function buildSessionSummaries(
   sessions: readonly AgentSessionEntity[],
   resolveActiveExecutionId: (sessionId: string) => string | undefined
@@ -434,14 +503,37 @@ export function buildSessionSummaries(
   const sessionIds = sessions.map((session) => session.id)
   const pinnedIds = pinService.getPinnedEntityIds('session', sessionIds)
   const historyRevisions = agentSessionMessageService.getHistoryRevisionTimestamps(sessionIds)
+  const pendingCounts = countPendingInteractionsBySessionIds(sessionIds)
+  const agentTypes = new Map<string, AgentType | undefined>()
+  const activeExecutionIds = new Map<string, string | undefined>()
+  const followupBatch: Array<{ sessionId: string; agentType?: AgentType; hasActiveExecution: boolean }> = []
+  for (const session of sessions) {
+    if (!session.agentId) continue
+    if (!agentTypes.has(session.agentId)) {
+      agentTypes.set(session.agentId, agentService.getAgent(session.agentId)?.type)
+    }
+    const activeExecutionId = resolveActiveExecutionId(session.id)
+    activeExecutionIds.set(session.id, activeExecutionId)
+    if (session.deletedAt == null) {
+      followupBatch.push({
+        sessionId: session.id,
+        agentType: agentTypes.get(session.agentId),
+        hasActiveExecution: Boolean(activeExecutionId)
+      })
+    }
+  }
+  const followupsBySessionId = agentFollowupService.getSummaries(followupBatch)
   return sessions.flatMap((session) => {
+    if (!session.agentId) return []
     const historyRevision = String(Math.max(historyRevisions.get(session.id) ?? 0, Date.parse(session.createdAt)))
-    return (
-      toSessionSummary(session, resolveActiveExecutionId(session.id), {
-        pinned: pinnedIds.has(session.id),
-        historyRevision
-      }) ?? []
-    )
+    const summary = toSessionSummary(session, activeExecutionIds.get(session.id), {
+      pinned: pinnedIds.has(session.id),
+      historyRevision,
+      pendingInteractionCount: pendingCounts.get(session.id) ?? 0,
+      agentType: agentTypes.get(session.agentId),
+      precomputedFollowups: followupsBySessionId.get(session.id)
+    })
+    return summary ? [summary] : []
   })
 }
 
@@ -459,6 +551,30 @@ export function wireToolName(name: string): string {
       .replace(/[\uD800-\uDBFF]$/, '')
       .toWellFormed() || 'tool'
   )
+}
+
+const WIRE_TOOL_CALL_ID_PREFIX = 'tc-sha256:'
+
+/** Deterministically maps invalid or oversized tool call IDs onto a reserved opaqueId namespace. */
+export function wireToolCallId(toolCallId: string): string {
+  if (
+    toolCallId.length >= 1 &&
+    toolCallId.length <= 256 &&
+    !toolCallId.startsWith(WIRE_TOOL_CALL_ID_PREFIX) &&
+    toolCallId.toWellFormed() === toolCallId
+  ) {
+    return toolCallId
+  }
+  return `${WIRE_TOOL_CALL_ID_PREFIX}${sha256(utf8(toolCallId))}`
+}
+
+/** Ensures live tool partIds stay within opaqueId's 256-unit limit even with boundary-length IDs. */
+export function wireToolPartId(messageId: string, toolCallId: string, suffix: 'in' | 'out'): string {
+  const candidate = `${messageId}:tool:${wireToolCallId(toolCallId)}:${suffix}`
+  if (candidate.length <= 256 && candidate.toWellFormed() === candidate) return candidate
+  const hashed = `${messageId}:tool:${WIRE_TOOL_CALL_ID_PREFIX}${sha256(utf8(toolCallId))}:${suffix}`
+  if (hashed.length <= 256 && hashed.toWellFormed() === hashed) return hashed
+  return `tool:${sha256(utf8(`${messageId}\0${toolCallId}`))}:${suffix}`
 }
 
 function legacyExternalRecord(input: unknown): Record<string, unknown> | undefined {
@@ -641,6 +757,7 @@ export function projectMessagePart(
     const toolName = wireToolName(
       formatRemoteExternalToolName(getToolName(part), part.input, part.callProviderMetadata)
     )
+    const toolCallId = wireToolCallId(part.toolCallId)
     const input = JSON.stringify(formatRemoteExternalToolInput(part.input, part.callProviderMetadata))
     projected.push({
       part: {
@@ -648,7 +765,7 @@ export function projectMessagePart(
         revision,
         kind: 'tool-input',
         toolName,
-        toolCallId: part.toolCallId,
+        toolCallId,
         content: contentOf(`${partId}:in`, revision, input),
         state: 'completed'
       },
@@ -668,7 +785,7 @@ export function projectMessagePart(
           revision,
           kind: 'tool-output',
           toolName,
-          toolCallId: part.toolCallId,
+          toolCallId,
           content: contentOf(`${partId}:out`, revision, output),
           state: part.state === 'output-available' ? 'completed' : 'failed'
         },
@@ -873,7 +990,7 @@ export function readPersistedContent(sessionId: string, contentId: string, revis
   return projected ? utf8(projected.text) : undefined
 }
 
-function describePersistedInteraction(
+export function describePersistedInteraction(
   messageId: string,
   revision: string,
   part: Extract<CherryMessagePart, { toolCallId: string }>,
@@ -888,7 +1005,13 @@ function describePersistedInteraction(
           ? 'pending'
           : 'expired'
   return describeInteraction(
-    { interactionId: approvalId, revision, executionId: messageId, toolCallId: part.toolCallId, status },
+    {
+      interactionId: approvalId,
+      revision,
+      executionId: messageId,
+      toolCallId: wireToolCallId(part.toolCallId),
+      status
+    },
     getToolName(part),
     part.input,
     interactionCommandPolicy(part),

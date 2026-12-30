@@ -68,4 +68,6 @@ The MCP runtime uses SDK v2 and keeps upstream schemas in its catalog. Input val
 
 Tools, prompts, and resources share request-scoped interaction hosts and cancellation. Modern stdio responses restore their caller's context by JSON-RPC ID before continuing an MRTR exchange. Interactive Agent sessions resolve a live desktop window at request time; headless turns have no consent host. Main validates form responses and closes pending dialogs on cancellation, timeout, or window closure. URL elicitation requires separate open and confirm actions. OAuth can resume a request rejected by an authentication challenge; unknown network outcomes are not replayed. Catalog/background reads cannot start browser authorization.
 
+[Hosted MCP servers](../plugin/README.md#mount-a-plugins-mcp-tools) use an in-process connection owned by the current plugin activation. The bridge binds the calling Agent and workspace. A saved server ID alone cannot start a plugin, run a command or select a built-in server with the same name.
+
 The built-in sequential-thinking tool creates a `chainId` for thought 1. Subsequent thoughts must provide that ID; completed chains and closed server instances release their histories, isolated per chain.

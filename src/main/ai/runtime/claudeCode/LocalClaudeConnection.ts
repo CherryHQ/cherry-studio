@@ -422,6 +422,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           toolCallId,
           toolName,
           originalInput: input,
+          providerMetadata,
           signal: AbortSignal.any([signal, this.abortController.signal]),
           resolve
         })

@@ -18,6 +18,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import type * as ForkDataModule from '@data/services/AgentSessionForkService'
 import type * as SessionMessageModule from '@data/services/AgentSessionMessageService'
 import type * as SessionModule from '@data/services/AgentSessionService'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import type * as UsageRecordModule from '@data/services/AiUsageRecordService'
 import { getAgentSessionRuntimeTurns } from '@main/ai/agentSession/agentSessionRuntimeState'
@@ -74,6 +75,7 @@ const mocks = vi.hoisted(() => ({
   findStoredToolOwners: vi.fn(),
   hasSessionMessages: vi.fn<(_sessionId: string) => boolean>(),
   hasSessionMessage: vi.fn<(_sessionId: string, _messageId: string) => boolean>(() => true),
+  stagedFollowups: vi.fn<(_sessionId: string) => Array<{ messageId: string; contextId: string | null }>>(() => []),
   applyToolApprovalDecision: vi.fn(),
   applyPendingToolApprovalDecision: vi.fn(),
   retireAbandonedApproval: vi.fn(),
@@ -177,6 +179,7 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       findStoredToolOwners: mocks.findStoredToolOwners,
       hasSessionMessages: mocks.hasSessionMessages,
       hasSessionMessage: mocks.hasSessionMessage,
+      stagedFollowups: mocks.stagedFollowups,
       hasContextModelInput: agentSessionMessageService.hasContextModelInput.bind(agentSessionMessageService),
       applyToolApprovalDecision: mocks.applyToolApprovalDecision,
       applyPendingToolApprovalDecision: mocks.applyPendingToolApprovalDecision,
@@ -1132,7 +1135,7 @@ describe('AgentSessionRuntimeService', () => {
         pending_approval: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
         slash_command_pending: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
         foreground_busy: { foreground: true, runtime: true, archive: true, idle: true, teardown: true },
-        queued_followups: { foreground: false, runtime: false, archive: false, idle: true, teardown: true },
+        queued_followups: { foreground: false, runtime: false, archive: true, idle: true, teardown: true },
         background_work: { foreground: false, runtime: true, archive: true, idle: true, teardown: true }
       }
 
@@ -1376,15 +1379,240 @@ describe('AgentSessionRuntimeService', () => {
       }
     })
 
-    it('checks composer follow-ups after foreground work and only for idle readiness', async () => {
+    it('checks composer follow-ups after foreground work for idle and archive readiness', async () => {
       const service = new AgentSessionRuntimeService()
       followupQueue.mockReturnValue(true)
       expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'queued_followups' })
       expect(service.getSessionBusyState('session-1', { scope: 'foreground' })).toEqual({ busy: false })
-      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
       service.beginTurn(baseTurnInput)
       try {
         expect(service.getSessionBusyState('session-1')).toEqual({ busy: true, reason: 'foreground_busy' })
+        expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+          busy: true,
+          reason: 'foreground_busy'
+        })
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('emits onFollowupsChanged and atomically edits followups with cancel-edit cleanup', async () => {
+      const service = new AgentSessionRuntimeService()
+      const changed: string[] = []
+      const sub = service.onFollowupsChanged((id) => changed.push(id))
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const calls: Array<{ type: string; token?: string; ownerLive?: boolean }> = []
+      let failEdit = false
+      let rejectBegin = false
+      const changeFollowups = vi.fn(async (change: any, _activeRun?: any, editor?: any) => {
+        calls.push({ type: change.type, token: change.token, ownerLive: editor?.isLive('desktop-window') })
+        if (change.type === 'begin-edit') return !rejectBegin
+        if (change.type === 'edit') {
+          if (failEdit) throw new Error('edit failed')
+          return true
+        }
+        return true
+      })
+      entry.connection = { close: vi.fn(), changeFollowups, events: [] }
+      try {
+        expect(service.getFollowupQueueRevision('session-1')).toBe(0)
+        // Fire followup-queue update -> bumps revision and emits onFollowupsChanged.
+        ;(service as any).handleRuntimeEvent(
+          entry,
+          {
+            type: 'followup-queue',
+            queue: [{ id: 'f1', revision: 0, parts: [{ type: 'text', text: 'initial' }] }],
+            paused: false
+          },
+          entry.connection
+        )
+        expect(service.getFollowupQueueRevision('session-1')).toBe(1)
+        expect(changed).toEqual(['session-1'])
+
+        // Atomic headless edit succeeds via begin-edit -> edit without stealing desktop edit locks.
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'updated' }])
+        ).resolves.toEqual({ ok: true })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit'])
+        expect(calls[0].ownerLive).toBe(true)
+
+        // Conflict when Desktop holds lock or revision drifted.
+        calls.length = 0
+        rejectBegin = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'conflict' }])
+        ).resolves.toEqual({ ok: false, reason: 'conflict' })
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit'])
+
+        // Failure during edit always invokes cancel-edit cleanup.
+        calls.length = 0
+        rejectBegin = false
+        failEdit = true
+        await expect(
+          service.editFollowupAtomic('session-1', 'f1', 0, [{ type: 'text', text: 'boom' }])
+        ).rejects.toThrow('edit failed')
+        expect(calls.map((c) => c.type)).toEqual(['begin-edit', 'edit', 'cancel-edit'])
+        expect(calls[0].token).toBe(calls[2].token)
+
+        // Connection reset clears followups cache and emits onFollowupsChanged.
+        ;(service as any).resetConnectionRuntimeState(entry, entry.connection)
+        expect(service.getFollowupQueueRevision('session-1')).toBe(2)
+        expect(changed).toEqual(['session-1', 'session-1'])
+      } finally {
+        sub.dispose()
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('reports canSteerFollowups and getActiveSteerableTurnId only when the live connection exposes native steer', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      try {
+        // Active turn without a steerable connection (e.g. Copilot ACP) reports false.
+        entry.connection = { close: vi.fn(), contextId: 'ctx-1', events: [] }
+        entry.connectionGeneration = 'gen-1'
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+
+        // Active turn with native threadInput.steer.submit reports true and returns turnId.
+        entry.connection = {
+          close: vi.fn(),
+          contextId: 'ctx-1',
+          events: [],
+          threadInput: {
+            steer: { whenIdle: 'reject', submit: vi.fn() }
+          }
+        }
+        expect(service.canSteerFollowups('session-1')).toBe(true)
+        expect(service.getActiveSteerableTurnId('session-1')).toBe(handle.turnId)
+
+        // Once the turn ends, steering is no longer available.
+        service.markTurnTerminal('session-1', 'success')
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
+      } finally {
+        await service.closeSession('session-1')
+      }
+    })
+
+    it('blocks archive readiness when cold durable staged follow-ups exist without a live cache entry', () => {
+      const service = new AgentSessionRuntimeService()
+      mocks.stagedFollowups.mockReturnValueOnce([{ messageId: 'staged-1', contextId: 'ctx-1' }])
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({
+        busy: true,
+        reason: 'queued_followups'
+      })
+      // An explicit empty live cache snapshot overrides cold fallback without querying SQLite.
+      mocks.stagedFollowups.mockClear()
+      mocks.cacheGetShared.mockReturnValueOnce({ items: [], paused: false })
+      expect(service.getSessionBusyState('session-1', { scope: 'archive' })).toEqual({ busy: false })
+      expect(mocks.stagedFollowups).not.toHaveBeenCalled()
+    })
+
+    it('validates steer config compatibility, mid-turn model drift, and durable steer execution fencing', async () => {
+      const service = new AgentSessionRuntimeService()
+      const handle = service.beginTurn({
+        ...baseTurnInput,
+        reasoningEffort: 'high',
+        serviceTier: 'flex',
+        fastMode: true,
+        userMessage: userMessage('user-1')
+      })
+      const entry = getEntry(service)
+      const turn = entry.currentTurn
+      ;(service as any).applyRuntimeStateEvent(entry, { type: 'turn-stream-opened', turn })
+      const changeFollowups = vi.fn(async () => true)
+      entry.connection = {
+        close: vi.fn(),
+        contextId: 'ctx-1',
+        events: [],
+        changeFollowups,
+        threadInput: { steer: { whenIdle: 'reject', submit: vi.fn() } }
+      }
+      entry.connectionGeneration = 'gen-1'
+      try {
+        expect(service.getActiveSteerableTurnConfig('session-1')).toEqual({
+          turnId: handle.turnId,
+          reasoningEffort: 'high',
+          serviceTier: 'flex',
+          fastMode: true
+        })
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(true)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'default',
+            serviceTier: 'flex',
+            fastMode: true
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: false
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            knowledgeBaseIds: ['kb-extra']
+          })
+        ).toBe(false)
+        expect(
+          service.canAcceptNativeSteer('session-1', {
+            reasoningEffort: 'high',
+            serviceTier: 'flex',
+            fastMode: true,
+            headless: true
+          })
+        ).toBe(false)
+
+        // Durable steer respects expectedTurnId and verifyExecution fences inside changeFollowups.
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: 'wrong-turn',
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(false)
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => false
+          })
+        ).resolves.toBe(false)
+        expect(changeFollowups).not.toHaveBeenCalled()
+
+        await expect(
+          service.changeFollowups('agent-session:session-1', { type: 'steer', inputId: 'f1' }, undefined, {
+            expectedTurnId: handle.turnId,
+            verifyExecution: () => true
+          })
+        ).resolves.toBe(true)
+        expect(changeFollowups).toHaveBeenCalledTimes(1)
+
+        // Mid-turn model override change invalidates native steer eligibility.
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
+        expect(service.canSteerFollowups('session-1')).toBe(false)
+        mocks.getSessionById.mockReturnValueOnce({ id: 'session-1', model: 'openai:gpt-5' })
+        mocks.getAgent.mockReturnValueOnce({ id: 'agent-1', type: 'pi-durable', model: 'openai:gpt-4o' })
+        expect(service.getActiveSteerableTurnId('session-1')).toBeUndefined()
       } finally {
         await service.closeSession('session-1')
       }
@@ -7401,6 +7629,51 @@ describe('AgentSessionRuntimeService', () => {
 
     const sessionUpdates = mocks.broadcast.mock.calls.filter(([event]) => event === 'ai.local_agents.session_updated')
     expect(sessionUpdates).toHaveLength(1)
+  })
+
+  it('keeps persisted context usage across failed compaction and clears it when compaction commits or native model changes', () => {
+    const saveContextUsageSpy = vi.spyOn(agentSessionService, 'saveContextUsage').mockImplementation(() => {})
+    try {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      entry.agentType = 'local'
+      entry.contextUsageModel = baseTurnInput.modelId
+      entry.connection = { close: vi.fn(), send: vi.fn(), events: [] }
+      service.markTurnTerminal('session-1', 'success')
+
+      // Compaction start fences live cache without erasing persisted SQLite context usage.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      expect(mocks.cacheDeleteShared).toHaveBeenCalledWith('agent.session.context_usage.session-1')
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Failed compaction leaves the persisted SQLite snapshot intact.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-error', error: 'Cursor compaction failed' })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+
+      // Committed compaction (status: done) clears the stale persisted snapshot.
+      ;(service as any).handleRuntimeEvent(entry, { type: 'compaction-start', trigger: 'auto' })
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'compaction-complete',
+        anchor: { status: 'done', phase: 'agent-session', trigger: 'auto' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+
+      // Native ACP model switch via localSessionInfo clears persisted context usage.
+      saveContextUsageSpy.mockClear()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-a', name: 'Native A' }
+      })
+      expect(saveContextUsageSpy).not.toHaveBeenCalled()
+      ;(service as any).publishLocalSessionInfo(entry, {
+        models: [],
+        activeModel: { id: 'native-b', name: 'Native B' }
+      })
+      expect(saveContextUsageSpy).toHaveBeenCalledWith('session-1', null)
+    } finally {
+      saveContextUsageSpy.mockRestore()
+    }
   })
 
   it('clears session-scoped shared cache entries when closing a session', async () => {

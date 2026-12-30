@@ -45,6 +45,7 @@
   "changes.scope.branch": "Modificări",
   "changes.scope.commit": "Commit",
   "changes.scope.commits": "Commit-uri",
+  "changes.scope.compare_branch": "Compară ramura",
   "changes.scope.latest_turn": "Ultima tură",
   "changes.scope.no_commits": "Nu s-au găsit commit-uri",
   "changes.scope.no_turns": "Încă nu există ture",
