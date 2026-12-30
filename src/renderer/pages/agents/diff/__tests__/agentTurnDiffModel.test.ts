@@ -130,6 +130,19 @@ describe('agentTurnDiffModel helpers', () => {
     }
   })
 
+  it('leaves out the plans that the file skill hands to its script', () => {
+    const write = (toolCallId: string, path: string) =>
+      makeToolPart({ toolName: 'Write', toolCallId, input: { file_path: path, content: '{}' } })
+    const message = makeMessage('t', 'assistant', [
+      write('plan', '/data/Agents/agent-1/file-tasks/requests/6943c998.json'),
+      write('windows', 'C:\\Data\\Agents\\agent-1\\file-tasks\\requests\\6943c998.json'),
+      write('mine', '/ws/file-tasks/requests/mine.json')
+    ])
+    const snapshot = new SessionChangeIndex('/ws', 'session-1').reconcile([message], {})
+    expect(snapshot.sessionFiles.map(({ path }) => path)).toEqual(['file-tasks/requests/mine.json'])
+    expect([...snapshot.toolDiffById.keys()]).toEqual(['mine'])
+  })
+
   it('retains preview and context versions for other files in the same turn', () => {
     const edit = (path: string, text: string) =>
       makeToolPart({
