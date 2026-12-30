@@ -475,6 +475,8 @@ const ModelIdentitySnapshotSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   provider: z.string(),
+  /** Provider/channel display name frozen at message creation time. */
+  providerName: z.string().optional(),
   group: z.string().optional()
 })
 

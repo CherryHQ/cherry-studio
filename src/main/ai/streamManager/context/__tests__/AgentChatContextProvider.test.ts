@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   ensureTraceIdTx: vi.fn(),
   getAgent: vi.fn(),
-  getProvider: vi.fn(() => ({ isEnabled: true })),
+  getProvider: vi.fn(() => ({ name: 'Anthropic', isEnabled: true })),
   getModel: vi.fn(() => ({ isEnabled: true })),
   captureHead: vi.fn(),
   branchTip: vi.fn(),
@@ -299,7 +299,7 @@ describe('AgentChatContextProvider', () => {
             id: 'agent-1',
             name: 'My Agent',
             emoji: '🤖',
-            model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic' }
+            model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic', providerName: 'Anthropic' }
           }
         })
       })
@@ -324,7 +324,7 @@ describe('AgentChatContextProvider', () => {
         id: 'agent-1',
         name: 'My Agent',
         emoji: '🤖',
-        model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic' }
+        model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic', providerName: 'Anthropic' }
       },
       shouldAutoName: true
     })
@@ -363,7 +363,7 @@ describe('AgentChatContextProvider', () => {
           id: 'agent-1',
           name: 'My Agent',
           emoji: '🤖',
-          model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic' }
+          model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic', providerName: 'Anthropic' }
         },
         reasoningEffort: 'default',
         serviceTier: 'standard'
@@ -429,7 +429,7 @@ describe('AgentChatContextProvider', () => {
           id: 'agent-1',
           name: 'My Agent',
           emoji: '🤖',
-          model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic' }
+          model: { id: 'claude-sonnet', name: 'Claude Sonnet', provider: 'anthropic', providerName: 'Anthropic' }
         },
         reasoningEffort: 'default',
         serviceTier: 'standard'
@@ -514,7 +514,7 @@ describe('AgentChatContextProvider', () => {
     })
     mocks.getAgent.mockReturnValue({ ...mocks.getAgent(), type: 'pi-durable', model: 'ollama::gemma3:27b' })
     mocks.getSession.mockReturnValue({ ...mocks.getSession(), model: 'anthropic::claude-opus' })
-    mocks.getProvider.mockReturnValueOnce({ isEnabled: headless })
+    mocks.getProvider.mockReturnValueOnce({ name: 'Test Provider', isEnabled: headless })
     if (headless) mocks.getModel.mockReturnValueOnce({ isEnabled: false })
 
     await expect(provider.prepareDispatch(makeSubscriber(), openReq({ headless }))).rejects.toMatchObject({

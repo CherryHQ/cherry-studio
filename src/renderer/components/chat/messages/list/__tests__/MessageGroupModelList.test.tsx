@@ -113,6 +113,38 @@ it('keeps compact replies identifiable on hover and selectable', async () => {
   expect(setSelectedMessage).toHaveBeenCalledWith(messages[1])
 })
 
+it.each(['expanded', 'compact'] as const)('distinguishes same-named Fold replies in %s mode', async (displayMode) => {
+  const user = userEvent.setup()
+  const replies: MessageListItem[] = ['Channel One', 'Channel Two'].map((providerName, index) => ({
+    ...messages[index],
+    model: { id: 'same', name: 'Same model', provider: `p${index}` },
+    messageSnapshot: {
+      id: 'assistant',
+      name: 'Assistant',
+      model: {
+        id: 'same',
+        name: 'Same model',
+        provider: `p${index}`,
+        providerName
+      }
+    }
+  }))
+  render(
+    <MessageGroupModelList
+      messages={replies}
+      selectMessageId={replies[0].id}
+      setSelectedMessage={() => {}}
+      displayMode={displayMode}
+    />
+  )
+  expect(screen.getByText('Same model | Channel One')).toBeVisible()
+  if (displayMode === 'expanded') expect(screen.getByText('Same model | Channel Two')).toBeVisible()
+  else {
+    await user.hover(within(screen.getAllByRole('radio')[1]).getByTestId('model-avatar'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Same model | Channel Two')
+  }
+})
+
 it.each(['expanded', 'compact'] as const)(
   'keeps the context indicator on the active branch while browsing in %s mode',
   async (displayMode) => {
