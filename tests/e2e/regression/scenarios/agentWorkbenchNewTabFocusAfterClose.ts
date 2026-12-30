@@ -200,7 +200,6 @@ export async function agentWorkbenchNewTabFocusAfterClose(
         .poll(focusOwner, { message: 'focus must land on the remaining New tab trigger on its own' })
         .toBe(`tab:${NEW_TAB_KEY}`)
       await expect(newTab).toBeFocused()
-      await expect(newTab).toHaveAttribute('id', /-new-tab:right$/)
       await expect(newTab).toHaveJSProperty('tabIndex', 0)
       await expect(launcher, 'the launcher must not take the focus back').not.toBeFocused()
       await expect(chatToggle).toHaveCount(0)

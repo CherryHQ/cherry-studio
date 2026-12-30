@@ -34,6 +34,7 @@ const PROJECT = en['agent.session.display.workdir']
 const NO_PROJECT = en['agent.session.workspace_selector.no_project']
 const UNNAMED = en['common.unnamed']
 const SHOW_SIDEBAR = 'Show Sidebar'
+const INTERVAL_MINUTES = 24 * 60
 
 /**
  * MP-222: the scheduled task form picks the conversation a task is bound to (PR #28008).
@@ -42,9 +43,9 @@ const SHOW_SIDEBAR = 'Show Sidebar'
  * "Session" picker, which defaults to "Create one on the first run" and lists only the chosen Agent's own
  * conversations by name (an untitled one as "Unnamed"); another Agent's conversation is absent. Choosing one and
  * saving stores it as the task's `reuseSessionId`, and the task follows the conversation's project, which locks
- * the Project selector while any conversation is chosen, a project-less one included ("No project"). Picking
- * another project therefore starts back at "Create one on the first run", which frees the selector, and the task
- * then saves with `reuseSession` on, no `reuseSessionId` and the picked project.
+ * the Project selector while any conversation is chosen, a project-less one included ("No project"). Choosing
+ * "Create one on the first run" unbinds the conversation and unlocks the Project selector. After picking another
+ * project, the task saves with `reuseSession` on, no `reuseSessionId` and the picked project.
  */
 export async function scheduledTaskBoundConversation(
   app: RegressionApp,
@@ -80,7 +81,7 @@ export async function scheduledTaskBoundConversation(
   const hubName = app.resourceName('Project hub')
   const foreignName = app.resourceName('Foreign conversation')
   const boundTaskName = app.resourceName('Bound to project hub')
-  const clearedTaskName = app.resourceName('Cleared by project change')
+  const clearedTaskName = app.resourceName('Unbound with another project')
   const promptOf = (marker: string) => `Reply with one sentence that mentions ${marker} (MP-222).`
   const agentIds: string[] = []
   const taskRefs: Array<{ agentId: string; id: string }> = []
@@ -118,6 +119,12 @@ export async function scheduledTaskBoundConversation(
   const fillAndSave = async (name: string, prompt: string): Promise<void> => {
     await dialog.getByRole('textbox', { name: NAME, exact: true }).fill(name)
     await dialog.locator('[contenteditable="true"]').first().fill(prompt)
+    // Keep both enabled tasks from running while the scenario checks their bindings.
+    await dialog.getByRole('combobox', { name: en['agent.tasks.frequency.label'], exact: true }).click()
+    await page.getByRole('option', { name: en['agent.tasks.schedule.interval'], exact: true }).click()
+    await dialog
+      .getByRole('spinbutton', { name: en['agent.tasks.schedule.intervalMinutes'], exact: true })
+      .fill(String(INTERVAL_MINUTES))
     await dialog.getByRole('button', { name: SAVE, exact: true }).click()
     await expect(dialog).toBeHidden()
   }
@@ -309,6 +316,12 @@ export async function scheduledTaskBoundConversation(
         (task) => task.agentId === ownerId
       )
       expect(own.map(({ name }) => name).sort()).toEqual([boundTaskName, clearedTaskName].sort())
+      for (const task of own) {
+        expect(
+          Date.parse(task.nextRun ?? ''),
+          `Next run for "${task.name}" is outside the test window`
+        ).toBeGreaterThan(Date.now() + 3_600_000)
+      }
       const bound = (await boundTasks()).filter((task) => task.agentId === ownerId)
       expect(
         bound.map(({ name }) => name),

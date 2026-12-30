@@ -100,7 +100,7 @@ export async function agentPromptPrediction(app: RegressionApp, page: Page, test
     await expect(async () => {
       await composer.press('ControlOrMeta+a')
       await composer.press('Backspace')
-      await expect(composer).toHaveText('')
+      await expect(composer).toHaveText('', { timeout: 1_000 })
     }).toPass({ timeout: 15_000, intervals: [500, 1000, 2000] })
   }
   const send = composerSlot.getByRole('button', { name: 'Send', exact: true })

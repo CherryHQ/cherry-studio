@@ -1176,7 +1176,7 @@ export const REGRESSION_CASES = [
   {
     id: 'MP-222',
     title:
-      "The scheduled task form shows its Session picker only for Use existing session, lists just the chosen Agent's own conversations, binds the saved task to the chosen one and follows its project, and clears the choice when another project is picked",
+      "The scheduled task form shows its Session picker only for Use existing session, lists just the chosen Agent's own conversations, binds the saved task to the chosen conversation and its project, and lets the user change projects after choosing Create one on the first run",
     tasks: ['agents', 'daily-1229', 'daily-20261229'],
     phase: 'agentRuntimes',
     capabilities: []

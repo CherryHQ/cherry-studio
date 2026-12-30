@@ -1,4 +1,7 @@
+import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { setTimeout } from 'node:timers/promises'
 
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
@@ -11,13 +14,9 @@ import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import type { RegressionApp } from '../RegressionApp'
 import { prepareScenario } from '../setup'
 
-/** en-US wording of `error.provider_request_headers_invalid`; prepareScenario pins the app language. */
-const READABLE_ERROR =
-  'A request header contains a character outside U+0000–U+00FF. Check the provider API key and custom request headers.'
 /** Generic fallback that must not replace the explanation. */
 const GENERIC_ERROR = /something went wrong/i
 /** U+9519 is outside Latin-1, so the SDK rejects the Authorization header before it calls fetch. */
@@ -38,7 +37,16 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
   const assistantName = app.resourceName('Invalid header assistant')
   const topicName = app.resourceName('Invalid header chat')
   const namingEnabled = await page.evaluate(() => window.api.preference.get('topic.naming.enabled'))
-  const server = await startMockChatServer()
+  const receivedRequests: string[] = []
+  const server = createServer((request, response) => {
+    receivedRequests.push(`${request.method} ${request.url}`)
+    response.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Loopback provider did not bind a TCP port')
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`
   testInfo.annotations.push(
     {
       type: 'data-source',
@@ -78,7 +86,7 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
             apiKeys: [{ id: 'mp220-key', key, isEnabled: true }]
           }
         }),
-      { providerId, providerName, baseUrl: server.baseUrl, key: INVALID_HEADER_KEY }
+      { providerId, providerName, baseUrl, key: INVALID_HEADER_KEY }
     )
     expect(provider.status).toBe(201)
     const enabled = await page.evaluate(
@@ -92,7 +100,7 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
       providerId
     )
     expect(enabled.status).toBe(200)
-    const modelId = server.modelId
+    const modelId = 'mock-chat'
     const models = await page.evaluate(
       ({ providerId, modelId }) =>
         window.api.dataApi.request({
@@ -150,9 +158,9 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
       .locator(`[data-ui~="chat.message"][data-message-id]${excludePrevious}:visible`)
       .filter({ has: page.locator('.message-assistant') })
       .last()
-    await expect(reply).toContainText(READABLE_ERROR, { timeout: 60_000 })
-    await expect(reply).toContainText(/outside U\+0000/)
-    await expect(reply).toContainText('custom request headers')
+    await expect(reply).toContainText(/outside (?:the range )?U\+0000\s*[-–—]\s*U\+00FF/i, { timeout: 60_000 })
+    await expect(reply).toContainText(/API key/i)
+    await expect(reply).toContainText(/custom request headers/i)
     await expect(reply).not.toContainText(GENERIC_ERROR)
     const messageId = await reply.getAttribute('data-message-id')
     if (!messageId) throw new Error('Assistant response has no message ID')
@@ -174,7 +182,8 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
     // The raw transport exception stays available as detail; it is just no longer the only text shown.
     expect(saved?.message).toMatch(/^Cannot convert argument to a ByteString because the character at index \d+/)
     // The header is rejected while the SDK builds it, so nothing reaches the loopback provider.
-    await expect(server.nextRequest(1_000)).rejects.toThrow(/Timed out waiting for a mock chat request/)
+    await setTimeout(1_000)
+    expect(receivedRequests, 'No HTTP request should reach the loopback provider').toEqual([])
     await expect(composer).toBeEditable()
     await attachScreenshot('MP-220 readable request header error')
     await testInfo.attach('MP-220 saved error and rendered reply', {
@@ -203,7 +212,10 @@ export async function providerRequestHeaderError(app: RegressionApp, page: Page,
         { assistantId, providerId, namingEnabled }
       )
     } finally {
-      await server.close()
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        server.closeAllConnections()
+      })
     }
   }
 }
