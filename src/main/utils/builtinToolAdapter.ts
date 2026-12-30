@@ -24,7 +24,8 @@ import {
   CHERRY_CUSTOM_TOOL_TYPE,
   getAutomationReplToolKind,
   isMetaToolName,
-  stripCherryBuiltinPrefixes
+  stripCherryBuiltinPrefixes,
+  unwrapCherryGatewayToolName
 } from '@shared/ai/tools/cherryToolIdentity'
 import { asStringArray, isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -58,10 +59,11 @@ export function isBuiltinApplicationToolName(toolName: string): boolean {
 }
 
 export function projectBuiltinToolCall(
-  toolName: string,
+  rawToolName: string,
   input: unknown,
   output?: unknown
 ): CanonicalToolCall | undefined {
+  const toolName = unwrapCherryGatewayToolName(rawToolName)
   const args = isPlainRecord(input) ? input : {}
 
   if (getAutomationReplToolKind(toolName)) {
