@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -107,6 +107,8 @@ function makePlan(request: object, scanArguments = ['--downloads']): Result {
 
 const byType = (name: string, ...types: string[]) => ({ name, types })
 const tidy = (...folders: object[]) => makePlan({ task: 'tidy', folders })
+/** The arguments of the scan that `apply` names when files are left for another round. */
+const nextRound = ({ facts }: Result): string[] => facts.next.next_round?.match(/--after \w+$/)?.[0].split(' ') ?? []
 const storedPlan = (id: string) => path.join(agentData, 'file-tasks', 'plans', `${id}.json`)
 const record = (id: string) => path.join(agentData, 'file-tasks', 'records', `${id}.jsonl`)
 
@@ -263,6 +265,32 @@ syncBuiltinESMExports()`
     expect(run(['scan', '--downloads']).facts).toMatchObject({ files: 5, remaining: 0 })
   })
 
+  it('goes on after the first 500 files, although some stay and the original of a copy has moved', () => {
+    for (let index = 100; index < 610; index++) put(`f${index}${index < 400 ? '' : '.txt'}`, `${index}`)
+    put('new.txt', '400', 20)
+    const before = snapshot()
+    const plans: string[] = []
+    let from = ['--downloads']
+    for (const [moved, remaining] of [
+      [200, 11],
+      [11, undefined]
+    ]) {
+      const plan = makePlan(
+        { task: 'tidy', folders: [byType('Texts', 'txt'), { name: 'Copies', duplicates: true }] },
+        from
+      )
+      const applied = run(['apply', '--plan', plan.facts.plan])
+      expect(applied.facts).toMatchObject({ ok: true, moved })
+      expect(applied.facts.remaining).toBe(remaining)
+      plans.push(plan.facts.plan)
+      from = nextRound(applied)
+    }
+    expect(from).toEqual([])
+    expect(snapshot()).toMatchObject({ 'Texts/f400.txt': 'file 400', 'Copies/new.txt': 'file 400', f100: 'file 100' })
+    for (const plan of plans.toReversed()) run(['undo', '--plan', plan])
+    expect(snapshot()).toEqual(before)
+  })
+
   it('keeps the scan of long names below the shell output limit and counts the rest', () => {
     for (let index = 0; index < 400; index++) put(`${'长'.repeat(60)}${index}.txt`)
     const scan = run(['scan', '--downloads'])
@@ -346,6 +374,18 @@ describe('renaming files', () => {
     expect(snapshot()).toEqual(before)
   })
 
+  it('leaves out what the first round renamed and goes on with its numbers', () => {
+    for (let index = 0; index < 505; index++) put(`IMG_${index}.${index % 2 ? 'jpg' : 'png'}`)
+    const request = { task: 'rename', pattern: '{date}-{number}' }
+    const first = run(['apply', '--plan', makePlan(request, ['--folder', downloads]).facts.plan])
+    expect(first.facts).toMatchObject({ renamed: 500, remaining: 5 })
+    const second = run(['apply', '--plan', makePlan(request, nextRound(first)).facts.plan])
+    expect(second.facts).toMatchObject({ renamed: 5, not_moved: 0 })
+    const numbers = Object.keys(snapshot()).map((name) => /^2026-03-01-(\d{3})\.(?:jpg|png)$/.exec(name)?.[1])
+    expect(new Set(numbers).size).toBe(505)
+    expect(numbers).toContain('505')
+  })
+
   it.each([
     ['another extension', { 1: 'a.exe' }, 'extension_changed'],
     ['a path', { 1: '../a.txt' }, 'bad_name'],
@@ -408,6 +448,19 @@ describe('folders', () => {
 })
 
 describe('what leaves the script', () => {
+  // Catches a script that spins forever, holding the shell, once `| head` has read enough.
+  it('ends when its reader stops early', async () => {
+    for (let index = 0; index < 400; index++) put(`${'n'.repeat(80)}${index}.txt`)
+    const child = spawn(runtime, [script, 'scan', '--downloads'], {
+      env: { PATH: process.env.PATH, CHERRY_STUDIO_AGENT_DATA_DIR: agentData, CHERRY_STUDIO_DOWNLOADS_DIR: downloads },
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 10_000
+    })
+    child.stdout.destroy()
+    const signal = await new Promise((resolve) => child.on('exit', (_code, name) => resolve(name)))
+    expect(signal).toBeNull()
+  })
+
   async function textOf(file: string): Promise<string> {
     if (!file.endsWith('.xlsx')) return fs.readFileSync(file, 'utf8')
     const { files } = await JSZip.loadAsync(fs.readFileSync(file))

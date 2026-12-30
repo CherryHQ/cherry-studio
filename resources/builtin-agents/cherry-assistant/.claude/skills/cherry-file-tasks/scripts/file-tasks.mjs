@@ -146,6 +146,7 @@ function isPlainName(name) {
     name.length > 0 &&
     name.length <= 200 &&
     Buffer.byteLength(name) <= 255 &&
+    // oxlint-disable-next-line no-control-regex -- control characters are not allowed in file names
     !/[\u0000-\u001f\u007f<>:"/\\|?*]/.test(name) &&
     !/^[.\s]|[.\s]$/.test(name) &&
     !RESERVED_NAMES.test(name)
@@ -266,8 +267,10 @@ function readStored(kind, name, missing, broken) {
   }
 }
 
+const SCAN_ID = /^[0-9a-f]{8}$/
+
 function readScan(id) {
-  if (!/^[0-9a-f]{8}$/.test(id)) throw new Stop('scan_not_found')
+  if (!SCAN_ID.test(id)) throw new Stop('scan_not_found')
   return readStored('scans', `${id}.json`, 'scan_not_found', 'scan_broken').value
 }
 
@@ -289,7 +292,8 @@ function readPlan(id) {
         isComponent(file.name) &&
         typeof file.id === 'string' &&
         (plan.task === 'tidy' ? isPlainName(file.to) && file.name === file.from : file.to === null)
-    )
+    ) &&
+    (plan.rest === undefined || (Number.isInteger(plan.rest?.files) && SCAN_ID.test(plan.rest.scan)))
   if (!valid) throw new Stop('plan_broken')
   if (openFolder(plan.folder) !== plan.folder) throw new Stop('folder_not_found')
   return plan
@@ -427,9 +431,10 @@ function hashFile(file, deadline) {
   }
 }
 
-function scan({ folder: requested, downloads }) {
-  if (Boolean(requested) === Boolean(downloads)) throw new Stop('bad_command')
-  const source = downloads ? process.env.CHERRY_STUDIO_DOWNLOADS_DIR : requested
+function scan({ folder: requested, downloads, after }) {
+  if ([requested, downloads, after].filter(Boolean).length !== 1) throw new Stop('bad_command')
+  const earlier = after ? readScan(after) : undefined
+  const source = earlier?.folder ?? (downloads ? process.env.CHERRY_STUDIO_DOWNLOADS_DIR : requested)
   if (!source) throw new Stop('not_available')
   const folder = openFolder(source)
   const names = listFolder(folder)
@@ -452,10 +457,16 @@ function scan({ folder: requested, downloads }) {
   }
   files.sort((a, b) => Number(a.stat.mtimeNs - b.stat.mtimeNs) || (a.name < b.name ? -1 : 1))
   const duplicates = findDuplicates(folder, files)
+  // An earlier round may have moved the original away, so what it found out about copies still counts.
+  const knownCopies = new Set(earlier?.copies)
+  for (const file of files) if (knownCopies.has(identity(file.stat))) duplicates.set(file, true)
+  // Renamed files are still in the folder, so a later round has to leave out what earlier ones listed.
+  const done = new Set(earlier ? [...earlier.done, ...earlier.files.map(({ id }) => id)] : [])
+  const waiting = files.filter((file) => !done.has(identity(file.stat)))
 
   const rows = []
   let used = 0
-  for (const file of files.slice(0, MAX_FILES)) {
+  for (const file of waiting.slice(0, MAX_FILES)) {
     const row = [
       rows.length + 1,
       file.name,
@@ -469,25 +480,37 @@ function scan({ folder: requested, downloads }) {
   }
 
   const id = newId()
-  const stored = files.slice(0, rows.length).map((file, index) => ({
+  const stored = waiting.slice(0, rows.length).map((file, index) => ({
     name: file.name,
     id: identity(file.stat),
     size: rows[index][2],
     date: rows[index][3],
     duplicate: duplicates.get(file) === true
   }))
-  fs.writeFileSync(storePath('scans', `${id}.json`), JSON.stringify({ folder, files: stored }), { flag: 'wx' })
+  const remaining = waiting.length - rows.length
+  const copies = waiting.filter((file) => duplicates.get(file) === true)
+  fs.writeFileSync(
+    storePath('scans', `${id}.json`),
+    JSON.stringify({
+      folder,
+      files: stored,
+      remaining,
+      done: [...done],
+      copies: copies.map((file) => identity(file.stat))
+    }),
+    { flag: 'wx' }
+  )
 
   print({
     ok: true,
     command: 'scan',
     scan: id,
     folder: path.basename(folder),
-    files: files.length,
+    files: waiting.length,
     listed: rows.length,
-    remaining: files.length - rows.length,
-    duplicates: [...duplicates.values()].filter((value) => value === true).length,
-    not_compared: [...duplicates.values()].filter((value) => value === null).length,
+    remaining,
+    duplicates: copies.length,
+    not_compared: waiting.filter((file) => duplicates.get(file) === null).length,
     left_alone: {
       folders: left.folders,
       links: left.links,
@@ -503,7 +526,7 @@ function scan({ folder: requested, downloads }) {
     ],
     2_000
   )
-  const largest = files
+  const largest = waiting
     .filter((file) => file.stat.size >= LARGE_FILE_BYTES)
     .sort((a, b) => Number(b.stat.size - a.stat.size))
     .slice(0, 10)
@@ -562,7 +585,7 @@ function planTidy(request, files) {
   })
 }
 
-function planRename(request, files, taken) {
+function planRename(request, files, taken, isLaterRound) {
   const stay = new Set(readNumbers(request.stay, files, 'stay'))
   if (request.names !== undefined) {
     if (request.names === null || typeof request.names !== 'object' || Array.isArray(request.names))
@@ -603,8 +626,9 @@ function planRename(request, files, taken) {
   const used = new Set(taken)
   const renamed = []
   for (const group of Map.groupBy(candidates, ({ before, after }) => `${before}/${after}`).values()) {
-    const width = Math.max(2, String(group.length).length)
-    let number = 0
+    const earlier = isLaterRound ? lastNumber(taken, group[0]) : ''
+    let number = Number(earlier)
+    const width = Math.max(2, earlier.length, String(number + group.length).length)
     for (const { file, before, after, extension } of group) {
       let name
       do name = `${before}${String(++number).padStart(width, '0')}${after}${extension}`
@@ -614,6 +638,18 @@ function planRename(request, files, taken) {
     }
   }
   return renamed
+}
+
+/** The digits of the highest number that earlier rounds gave out for the same pattern, so that this one goes on. */
+function lastNumber(taken, { before, after }) {
+  const [start, end] = [foldName(before), foldName(after)]
+  let last = ''
+  for (const name of taken) {
+    const digits = name.startsWith(start) ? /^\d{2,}/.exec(name.slice(start.length))?.[0] : undefined
+    if (digits && name.slice(start.length + digits.length).startsWith(`${end}.`) && Number(digits) > Number(last))
+      last = digits
+  }
+  return last
 }
 
 /** Refuses a plan that would need to replace something or that this system cannot store. */
@@ -643,19 +679,21 @@ function checkTargets(folder, moves, taken, numberOf) {
 
 function plan({ scan: scanId }) {
   if (!scanId) throw new Stop('bad_command')
-  const { folder, files } = readScan(scanId)
+  const { folder, files, remaining, done } = readScan(scanId)
   if (openFolder(folder) !== folder) throw new Stop('folder_not_found')
   const { value: request } = readStored('requests', `${scanId}.json`, 'plan_not_written', 'plan_not_json')
   if (!['tidy', 'rename'].includes(request.task)) throw new Stop('bad_plan', { where: 'task' })
   const lang = Object.hasOwn(TEXT, request.lang) ? request.lang : 'en'
 
   const taken = new Set(listFolder(folder).map(foldName))
-  const moves = request.task === 'tidy' ? planTidy(request, files) : planRename(request, files, taken)
+  const moves = request.task === 'tidy' ? planTidy(request, files) : planRename(request, files, taken, done.length > 0)
   if (!moves.length) throw new Stop('nothing_to_do')
   const numbers = new Map(files.map((file, index) => [file.name, index + 1]))
   checkTargets(folder, moves, taken, (move) => numbers.get(move.from))
 
-  const text = JSON.stringify({ task: request.task, lang, folder, files: moves })
+  // `rest` tells `apply`, and Cherry Studio, that this is not the last round.
+  const rest = remaining > 0 ? { scan: scanId, files: remaining } : undefined
+  const text = JSON.stringify({ task: request.task, lang, folder, files: moves, rest })
   const id = digestOf(text)
   const file = storePath('plans', `${id}.json`)
   if (!fs.existsSync(file)) fs.writeFileSync(file, text, { flag: 'wx' })
@@ -671,7 +709,8 @@ function plan({ scan: scanId }) {
     folder: path.basename(folder),
     files: moves.length,
     ...(request.task === 'tidy' ? { subfolders: groups.size } : {}),
-    staying: staying.length
+    staying: staying.length,
+    ...(rest ? { remaining } : {})
   })
   if (request.task === 'tidy') {
     const shown = moves.length <= 60 ? Infinity : EXAMPLES
@@ -731,6 +770,7 @@ function apply({ plan: id }) {
     folder: path.basename(current.folder),
     [current.task === 'tidy' ? 'moved' : 'renamed']: moved,
     not_moved: current.files.length - moved,
+    ...(current.rest ? { remaining: current.rest.files } : {}),
     ...list
   })
   printRows(
@@ -741,7 +781,8 @@ function apply({ plan: id }) {
   print({
     next: {
       to_undo: commandLine('undo', '--plan', id),
-      ...(stopped ? { to_continue: commandLine('apply', '--plan', id) } : {})
+      ...(stopped ? { to_continue: commandLine('apply', '--plan', id) } : {}),
+      ...(current.rest && !stopped ? { next_round: commandLine('scan', '--after', current.rest.scan) } : {})
     }
   })
   if (stopped) process.exitCode = 1
@@ -1001,6 +1042,7 @@ function createCsv(header, rows, checkLabel) {
 const escapeXml = (text) =>
   text
     .replace(
+      // oxlint-disable-next-line no-control-regex -- XML does not allow these characters
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
       ''
     )
@@ -1094,7 +1136,7 @@ function zip(entries) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const COMMANDS = {
-  scan: { run: scan, options: { '--folder': 'folder' }, flags: { '--downloads': 'downloads' } },
+  scan: { run: scan, options: { '--folder': 'folder', '--after': 'after' }, flags: { '--downloads': 'downloads' } },
   plan: { run: plan, options: { '--scan': 'scan' } },
   apply: { run: apply, options: { '--plan': 'plan' } },
   undo: { run: undo, options: { '--plan': 'plan' } },
@@ -1121,6 +1163,8 @@ function fail(error) {
   process.exitCode = 1
 }
 
+// Without this, a reader that stops early makes every report of the broken pipe break it again.
+process.stdout.on('error', () => process.exit(1))
 process.on('uncaughtException', fail)
 try {
   parseArguments(process.argv.slice(2))()
