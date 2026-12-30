@@ -2106,4 +2106,100 @@ describe('KnowledgePage', () => {
       expect(toast.error).not.toHaveBeenCalled()
     }
   )
+
+  it('submits a dropped file to its originating knowledge base when switching bases while file.get_metadata is pending', async () => {
+    const user = userEvent.setup()
+    const realPanel = await vi.importActual<typeof DataSourcePanelModule>('../panels/dataSource/DataSourcePanel')
+    const realDialog = await vi.importActual<typeof AddDialogModule>('../components/AddKnowledgeItemDialog')
+    const panelModule = await import('../panels/dataSource/DataSourcePanel')
+    const dialogModule = await import('../components/AddKnowledgeItemDialog')
+    vi.spyOn(panelModule, 'default').mockImplementation(realPanel.default)
+    vi.spyOn(dialogModule, 'default').mockImplementation(realDialog.default)
+
+    mockUseKnowledgeBases.mockReturnValue({
+      bases: [
+        createKnowledgeBase({ id: 'base-1', name: 'Base 1' }),
+        createKnowledgeBase({ id: 'base-2', name: 'Base 2' })
+      ],
+      isLoading: false,
+      error: undefined,
+      refetch: vi.fn()
+    })
+
+    const pdf = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' })
+    const select = vi.fn()
+    Object.assign(window.api.file, {
+      select,
+      getPathForFile: (file: File) => `/host/${file.name}`
+    })
+
+    const pendingMetadata = Promise.withResolvers<{
+      ok: true
+      data: {
+        kind: 'file'
+        type: 'document'
+        mime: string
+        size: number
+        createdAt: number
+        modifiedAt: number
+      }
+    }>()
+    const request = vi.mocked(window.api.ipcApi.request)
+    request.mockImplementation(async (route) => {
+      if (route === 'file.get_metadata') {
+        return pendingMetadata.promise
+      }
+      if (route === 'knowledge.add_items') {
+        return { ok: true, data: { status: 'added' } }
+      }
+      return { ok: true, data: undefined }
+    })
+
+    render(<RoutedKnowledgePage />)
+
+    fireEvent.drop(await screen.findByText('上传第一个数据源'), {
+      dataTransfer: {
+        files: [pdf],
+        items: [{ kind: 'file', getAsFile: () => pdf, webkitGetAsEntry: () => ({ isDirectory: false }) }]
+      }
+    })
+
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path: '/host/report.pdf' })
+    )
+    expect(request).not.toHaveBeenCalledWith('knowledge.add_items', expect.anything())
+
+    await user.click(screen.getByRole('button', { name: 'Base 2' }))
+    expect(screen.getByTestId('selected-base-id')).toHaveTextContent('base-2')
+
+    await act(async () => {
+      pendingMetadata.resolve({
+        ok: true,
+        data: {
+          kind: 'file',
+          type: 'document',
+          mime: 'application/pdf',
+          size: 8,
+          createdAt: 0,
+          modifiedAt: 0
+        }
+      })
+    })
+
+    await waitFor(() =>
+      expect(request.mock.calls.filter(([route]) => route === 'knowledge.add_items')).toEqual([
+        [
+          'knowledge.add_items',
+          {
+            baseId: 'base-1',
+            items: [{ type: 'file', data: { source: '/host/report.pdf', path: '/host/report.pdf' } }],
+            conflictStrategy: 'detect'
+          }
+        ]
+      ])
+    )
+    expect(request).not.toHaveBeenCalledWith('knowledge.add_items', expect.objectContaining({ baseId: 'base-2' }))
+    expect(select).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
 })

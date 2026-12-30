@@ -1,5 +1,5 @@
 import { Bot } from 'lucide-react'
-import { type ReactElement, type ReactNode, useCallback, useMemo, useRef } from 'react'
+import { type ReactElement, type ReactNode, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cacheService } from '@data/CacheService'
@@ -111,6 +111,302 @@ function AssistantHistoryRowState({
   return children({ isRenaming })
 }
 
+const getHistoryTopicId = (topic: HistoryTopicItem) => topic.id
+
+interface AssistantHistoryActionsDeps {
+  activeRecordId: string | null | undefined
+  batchUpdateTopics: ReturnType<typeof useTopicMutations>['batchUpdateTopics']
+  clearTopicMessages: ReturnType<typeof useClearTopicMessages>
+  conversationNav: ReturnType<typeof useConversationNavigation>
+  deleteTopicById: ReturnType<typeof useTopicMutations>['deleteTopic']
+  deleteTopics: ReturnType<typeof useTopicMutations>['deleteTopics']
+  getRendererTopic: (topic: ApiTopic) => RendererTopic
+  onActiveTopicChange: ((topic: RendererTopic | null) => void) | undefined
+  onClose: () => void
+  onLocalPermanentDeletePendingChange: ((id: string | null) => void) | undefined
+  onRecordSelect: ((topic: RendererTopic) => void) | undefined
+  patchTopic: ReturnType<typeof useTopicMutations>['updateTopic']
+  refetch: ReturnType<typeof useAssistantTopicsSource>['refetch']
+  renameTopicOptimistically: ReturnType<typeof useOptimisticResourceName<ApiTopic>>['rename']
+  restoreTopic: ReturnType<typeof useTopicMutations>['restoreTopic']
+  t: (key: string, options?: Record<string, unknown>) => string
+  timeSortedTopics: HistoryTopicItem[]
+  toggleTopicPin: ReturnType<typeof usePins>['togglePin']
+  topics: HistoryTopicItem[]
+}
+
+function createAssistantHistoryActions(depsRef: { current: AssistantHistoryActionsDeps }) {
+  let permanentDeleteLock = false
+
+  const handleTopicSelect = (topic: ApiTopic) => {
+    const { conversationNav, getRendererTopic, onClose, onRecordSelect, t } = depsRef.current
+    const title = topic.name || t('chat.default.topic.name')
+    if (conversationNav.navigateToConversation(topic.id, title)) return
+
+    onRecordSelect?.(getRendererTopic(topic))
+    onClose()
+  }
+
+  const updateTopic = (topic: Pick<RendererTopic, 'id' | 'isNameManuallyEdited' | 'name'>) =>
+    depsRef.current.patchTopic(topic.id, { name: topic.name, isNameManuallyEdited: topic.isNameManuallyEdited })
+
+  const handlePinTopic = async (topic: Pick<RendererTopic, 'id'>) => {
+    try {
+      await depsRef.current.toggleTopicPin(topic.id)
+      return true
+    } catch (err) {
+      logger.error('Failed to toggle topic pin from history records', { topicId: topic.id, err })
+      return false
+    }
+  }
+
+  const handleDeleteTopicFromMenu = async (topic: RendererTopic) => {
+    if (topic.pinned) return
+    const {
+      activeRecordId,
+      deleteTopicById,
+      getRendererTopic,
+      onActiveTopicChange,
+      refetch,
+      restoreTopic,
+      t,
+      timeSortedTopics
+    } = depsRef.current
+
+    try {
+      await deleteTopicById(topic.id)
+    } catch (err) {
+      logger.error('Failed to delete topic from history records', { topicId: topic.id, err })
+      if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
+      else if (isTrashTopicBusyError(err)) toast.info(t('recycle_bin.move.blocked_generation'))
+      else toast.error(err instanceof Error ? err.message : t('recycle_bin.move_failed'))
+      return
+    }
+
+    if (topic.id === activeRecordId) {
+      const nextTopic = findAdjacentHistoryRecordAfterBulkDelete(
+        timeSortedTopics,
+        [topic.id],
+        topic.id,
+        (candidate) => candidate.id
+      )
+      onActiveTopicChange?.(nextTopic ? getRendererTopic(nextTopic) : null)
+    }
+
+    showRecycleBinUndo({
+      itemName: topic.name || t('chat.default.topic.name'),
+      onUndo: () =>
+        restoreRecycleBinItem({
+          id: topic.id,
+          restore: restoreTopic,
+          getActive: (id) => dataApiService.get(`/topics/${id}`),
+          refresh: refetch
+        })
+    })
+  }
+
+  const handlePermanentDeleteTopic = async (topic: RendererTopic) => {
+    if (permanentDeleteLock) return
+    permanentDeleteLock = true
+    const { deleteTopicById, onActiveTopicChange, onLocalPermanentDeletePendingChange, refetch, t } = depsRef.current
+    try {
+      await permanentDeletePopup.show({
+        kind: 'conversation',
+        target: 'topic',
+        name: topic.name.trim() || t('chat.default.topic.name'),
+        action: async () => {
+          const liveTopic = depsRef.current.topics.find((candidate) => candidate.id === topic.id)
+          if (liveTopic?.pinned) {
+            throw new Error(t('recycle_bin.delete.pinned'))
+          }
+          if (isHistoryTopicPermanentDeleteBusy(topic.id)) {
+            throw new Error(t('recycle_bin.delete.busy'))
+          }
+
+          const orderedBeforeDelete = depsRef.current.timeSortedTopics
+          const neighborBeforeDelete = pickNeighbourAfterRemoval(orderedBeforeDelete, topic.id)
+          onLocalPermanentDeletePendingChange?.(topic.id)
+          try {
+            let outcome
+            try {
+              outcome = await deleteTopicById(topic.id, { permanent: true, targetState: 'active' })
+            } catch (err) {
+              logger.error('Failed to permanently delete topic from history records', { topicId: topic.id, err })
+              await refetch().catch((refreshError) => {
+                logger.warn('Failed to refresh topics after permanent delete failed', refreshError as Error, {
+                  topicId: topic.id
+                })
+              })
+              throw new Error(historyPermanentDeleteFailureMessage(err, t))
+            }
+
+            if (!outcome.deletedIds.includes(topic.id)) {
+              await refetch().catch((refreshError) => {
+                logger.warn('Failed to refresh topics after stale permanent delete', refreshError as Error, {
+                  topicId: topic.id
+                })
+              })
+              throw new Error(t('recycle_bin.delete.stale'))
+            }
+
+            if (depsRef.current.activeRecordId !== topic.id) return
+
+            const nextTopic = survivingHistoryNeighbor(
+              orderedBeforeDelete,
+              depsRef.current.timeSortedTopics,
+              topic.id,
+              neighborBeforeDelete
+            )
+            onActiveTopicChange?.(nextTopic ? depsRef.current.getRendererTopic(nextTopic) : null)
+          } finally {
+            onLocalPermanentDeletePendingChange?.(null)
+          }
+        }
+      })
+    } finally {
+      permanentDeleteLock = false
+    }
+  }
+
+  const handleBulkDeleteTopics = async (ids: string[]): Promise<HistoryBulkDeleteResult> => {
+    const { deleteTopics, refetch, restoreTopic, t } = depsRef.current
+    try {
+      const archived = await deleteTopics(ids)
+      const deletedIds = [...archived.deletedIds]
+      showRecycleBinBatchUndo({
+        itemCount: deletedIds.length,
+        onUndo: () =>
+          restoreRecycleBinItems({
+            ids: deletedIds,
+            restore: restoreTopic,
+            getActive: (id) => dataApiService.get(`/topics/${id}`),
+            refresh: refetch
+          })
+      })
+      return { succeeded: deletedIds, failed: [] }
+    } catch (error) {
+      logger.error('Failed to bulk delete topics from history records', { ids, error })
+      await refetch().catch((refreshError) => {
+        logger.warn('Failed to refresh topics after bulk delete', refreshError as Error, { ids })
+      })
+      if (isTrashTargetNotFoundError(error)) toast.info(t('recycle_bin.already_moved'))
+      else if (isTrashTopicBusyError(error)) toast.info(t('recycle_bin.move.blocked_generation'))
+      else toast.error(t('recycle_bin.move_failed'))
+      return { succeeded: [], failed: ids.map((id) => ({ id, error: getErrorMessage(error) })) }
+    }
+  }
+
+  const handleBulkMoveTopics = async (
+    targetAssistantId: string,
+    ids: string[]
+  ): Promise<readonly string[] | undefined> => {
+    const { batchUpdateTopics, t } = depsRef.current
+    try {
+      const results = await batchUpdateTopics(ids.map((id) => ({ id, dto: { assistantId: targetAssistantId } })))
+      const movedIds = ids.filter((_, index) => results[index]?.status === 'fulfilled')
+      const failedResults = results.filter((result) => result.status === 'rejected')
+
+      if (failedResults.length === 0) {
+        toast.success(t('history.records.bulkMoveTopics.success', { count: ids.length }))
+        return movedIds
+      }
+
+      logger.error('Failed to bulk move topics from history records', { ids, targetAssistantId, failedResults })
+      if (movedIds.length > 0) {
+        toast.warning(
+          t('history.records.bulkMoveTopics.partialSuccess', {
+            failed: failedResults.length,
+            moved: movedIds.length,
+            total: ids.length
+          })
+        )
+        return movedIds
+      }
+
+      const firstReason = failedResults[0]?.reason
+      const message = firstReason instanceof Error ? firstReason.message : t('history.records.bulkMoveTopics.error')
+      toast.error(message)
+      return movedIds
+    } catch (err) {
+      logger.error('Failed to bulk move topics from history records', { ids, targetAssistantId, err })
+      const message = err instanceof Error ? err.message : t('history.records.bulkMoveTopics.error')
+      toast.error(message)
+      return undefined
+    }
+  }
+
+  const handleClearMessages = (topic: RendererTopic) => depsRef.current.clearTopicMessages(topic.id)
+
+  const handleAutoRename = async (topic: RendererTopic) => {
+    const { t } = depsRef.current
+    const messages = await getTopicMessages(topic.id)
+    if (messages.length < 2) return
+
+    startTopicRenaming(topic.id)
+    let didPersistRename = false
+    try {
+      const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
+      if (summaryText) {
+        try {
+          await updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })
+          didPersistRename = true
+        } catch (err) {
+          logger.error('Failed to save automatically renamed topic from history records', { topicId: topic.id, err })
+          const message = err instanceof Error ? err.message : t('common.save_failed')
+          toast.error(message)
+        }
+      } else if (summaryError) {
+        const title = t('message.error.fetchTopicName')
+        if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
+        else toast.errorFromException(summaryError, { title })
+      }
+    } finally {
+      if (didPersistRename) {
+        finishTopicRenaming(topic.id)
+      } else {
+        cancelTopicRenaming(topic.id)
+      }
+    }
+  }
+
+  const handleRenameTopic = async (topicId: string, name: string) => {
+    const { renameTopicOptimistically, t, topics } = depsRef.current
+    const topic = topics.find((candidate) => candidate.id === topicId)
+    const trimmedName = name.trim()
+    if (!topic || !trimmedName || trimmedName === topic.name) return
+
+    try {
+      await renameTopicOptimistically(topic, trimmedName, async () => {
+        await updateTopic({ id: topic.id, name: trimmedName, isNameManuallyEdited: true })
+        return true
+      })
+      toast.success(t('common.saved'))
+    } catch (err) {
+      logger.error('Failed to rename topic from history records', { topicId, err })
+      const message = err instanceof Error ? err.message : t('common.save_failed')
+      toast.error(message)
+    }
+  }
+
+  const onActiveRecordChange = (topic: HistoryTopicItem | null) => {
+    const { getRendererTopic, onActiveTopicChange } = depsRef.current
+    onActiveTopicChange?.(topic ? getRendererTopic(topic) : null)
+  }
+
+  return {
+    handleTopicSelect,
+    handlePinTopic,
+    handleDeleteTopicFromMenu,
+    handlePermanentDeleteTopic,
+    handleBulkDeleteTopics,
+    handleBulkMoveTopics,
+    handleClearMessages,
+    handleAutoRename,
+    handleRenameTopic,
+    onActiveRecordChange
+  }
+}
+
 interface AssistantHistoryRecordsProps {
   activeRecordId?: string | null
   onClose: () => void
@@ -152,18 +448,12 @@ const AssistantHistoryRecords = ({
   const { items: optimisticTopics, rename: renameTopicOptimistically } = useOptimisticResourceName(rawTopics)
 
   const topicPinnedIdSet = useMemo(() => new Set(topicPinnedIds), [topicPinnedIds])
-  const topicsRef = useRef<HistoryTopicItem[]>([])
-  const timeSortedTopicsRef = useRef<HistoryTopicItem[]>([])
-  const activeRecordIdRef = useRef(activeRecordId)
-  const permanentDeleteLockRef = useRef(false)
-  activeRecordIdRef.current = activeRecordId
   const isTopicPinned = useCallback((topicId: string) => topicPinnedIdSet.has(topicId), [topicPinnedIdSet])
   const topics = useMemo<HistoryTopicItem[]>(
     () =>
       optimisticTopics.map((topic) => ({ ...topic, assistantId: topic.assistantId, pinned: isTopicPinned(topic.id) })),
     [isTopicPinned, optimisticTopics]
   )
-  topicsRef.current = topics
   const assistantById = useMemo(() => new Map(assistants.map((assistant) => [assistant.id, assistant])), [assistants])
   const assistantRankById = useMemo(
     () => new Map(assistants.map((assistant, index) => [assistant.id, index])),
@@ -175,7 +465,6 @@ const AssistantHistoryRecords = ({
     () => sortTopicsForDisplayGroups(topics, { mode: 'time', now: groupNow }),
     [groupNow, topics]
   )
-  timeSortedTopicsRef.current = timeSortedTopics
   const assistantSortedTopics = useMemo(
     () => sortTopicsForDisplayGroups(topics, { assistantRankById, mode: 'assistant', now: groupNow }),
     [assistantRankById, groupNow, topics]
@@ -242,263 +531,74 @@ const AssistantHistoryRecords = ({
     [assistants, t]
   )
 
-  const handleTopicSelect = useCallback(
-    (topic: ApiTopic) => {
-      const title = topic.name || t('chat.default.topic.name')
-      if (conversationNav.navigateToConversation(topic.id, title)) return
-
-      onRecordSelect?.(getRendererTopic(topic))
-      onClose()
-    },
-    [conversationNav, getRendererTopic, onClose, onRecordSelect, t]
-  )
-
-  const updateTopic = useCallback(
-    (topic: Pick<RendererTopic, 'id' | 'isNameManuallyEdited' | 'name'>) =>
-      patchTopic(topic.id, { name: topic.name, isNameManuallyEdited: topic.isNameManuallyEdited }),
-    [patchTopic]
-  )
-
-  const handlePinTopic = useCallback(
-    async (topic: Pick<RendererTopic, 'id'>) => {
-      try {
-        await toggleTopicPin(topic.id)
-        return true
-      } catch (err) {
-        logger.error('Failed to toggle topic pin from history records', { topicId: topic.id, err })
-        return false
-      }
-    },
-    [toggleTopicPin]
-  )
-
-  const handleDeleteTopicFromMenu = useCallback(
-    async (topic: RendererTopic) => {
-      if (topic.pinned) return
-
-      try {
-        await deleteTopicById(topic.id)
-      } catch (err) {
-        logger.error('Failed to delete topic from history records', { topicId: topic.id, err })
-        if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
-        else if (isTrashTopicBusyError(err)) toast.info(t('recycle_bin.move.blocked_generation'))
-        else toast.error(err instanceof Error ? err.message : t('recycle_bin.move_failed'))
-        return
-      }
-
-      if (topic.id === activeRecordId) {
-        const nextTopic = findAdjacentHistoryRecordAfterBulkDelete(
-          timeSortedTopics,
-          [topic.id],
-          topic.id,
-          (candidate) => candidate.id
-        )
-        onActiveTopicChange?.(nextTopic ? getRendererTopic(nextTopic) : null)
-      }
-
-      showRecycleBinUndo({
-        itemName: topic.name || t('chat.default.topic.name'),
-        onUndo: () =>
-          restoreRecycleBinItem({
-            id: topic.id,
-            restore: restoreTopic,
-            getActive: (id) => dataApiService.get(`/topics/${id}`),
-            refresh: refetch
-          })
-      })
-    },
-    [activeRecordId, deleteTopicById, getRendererTopic, onActiveTopicChange, refetch, restoreTopic, t, timeSortedTopics]
-  )
-
-  const handlePermanentDeleteTopic = useCallback(
-    async (topic: RendererTopic) => {
-      if (permanentDeleteLockRef.current) return
-      permanentDeleteLockRef.current = true
-      try {
-        await permanentDeletePopup.show({
-          kind: 'conversation',
-          target: 'topic',
-          name: topic.name.trim() || t('chat.default.topic.name'),
-          action: async () => {
-            const liveTopic = topicsRef.current.find((candidate) => candidate.id === topic.id)
-            if (liveTopic?.pinned) {
-              throw new Error(t('recycle_bin.delete.pinned'))
-            }
-            if (isHistoryTopicPermanentDeleteBusy(topic.id)) {
-              throw new Error(t('recycle_bin.delete.busy'))
-            }
-
-            const orderedBeforeDelete = timeSortedTopicsRef.current
-            const neighborBeforeDelete = pickNeighbourAfterRemoval(orderedBeforeDelete, topic.id)
-            onLocalPermanentDeletePendingChange?.(topic.id)
-            try {
-              let outcome
-              try {
-                outcome = await deleteTopicById(topic.id, { permanent: true, targetState: 'active' })
-              } catch (err) {
-                logger.error('Failed to permanently delete topic from history records', { topicId: topic.id, err })
-                await refetch().catch((refreshError) => {
-                  logger.warn('Failed to refresh topics after permanent delete failed', refreshError as Error, {
-                    topicId: topic.id
-                  })
-                })
-                throw new Error(historyPermanentDeleteFailureMessage(err, t))
-              }
-
-              if (!outcome.deletedIds.includes(topic.id)) {
-                await refetch().catch((refreshError) => {
-                  logger.warn('Failed to refresh topics after stale permanent delete', refreshError as Error, {
-                    topicId: topic.id
-                  })
-                })
-                throw new Error(t('recycle_bin.delete.stale'))
-              }
-
-              if (activeRecordIdRef.current !== topic.id) return
-
-              const nextTopic = survivingHistoryNeighbor(
-                orderedBeforeDelete,
-                timeSortedTopicsRef.current,
-                topic.id,
-                neighborBeforeDelete
-              )
-              onActiveTopicChange?.(nextTopic ? getRendererTopic(nextTopic) : null)
-            } finally {
-              onLocalPermanentDeletePendingChange?.(null)
-            }
-          }
-        })
-      } finally {
-        permanentDeleteLockRef.current = false
-      }
-    },
-    [deleteTopicById, getRendererTopic, onActiveTopicChange, onLocalPermanentDeletePendingChange, refetch, t]
-  )
-
-  const handleBulkDeleteTopics = useCallback(
-    async (ids: string[]): Promise<HistoryBulkDeleteResult> => {
-      try {
-        const archived = await deleteTopics(ids)
-        const deletedIds = [...archived.deletedIds]
-        showRecycleBinBatchUndo({
-          itemCount: deletedIds.length,
-          onUndo: () =>
-            restoreRecycleBinItems({
-              ids: deletedIds,
-              restore: restoreTopic,
-              getActive: (id) => dataApiService.get(`/topics/${id}`),
-              refresh: refetch
-            })
-        })
-        return { succeeded: deletedIds, failed: [] }
-      } catch (error) {
-        logger.error('Failed to bulk delete topics from history records', { ids, error })
-        await refetch().catch((refreshError) => {
-          logger.warn('Failed to refresh topics after bulk delete', refreshError as Error, { ids })
-        })
-        if (isTrashTargetNotFoundError(error)) toast.info(t('recycle_bin.already_moved'))
-        else if (isTrashTopicBusyError(error)) toast.info(t('recycle_bin.move.blocked_generation'))
-        else toast.error(t('recycle_bin.move_failed'))
-        return { succeeded: [], failed: ids.map((id) => ({ id, error: getErrorMessage(error) })) }
-      }
-    },
-    [deleteTopics, refetch, restoreTopic, t]
-  )
-
-  const handleBulkMoveTopics = useCallback(
-    async (targetAssistantId: string, ids: string[]): Promise<readonly string[] | undefined> => {
-      try {
-        const results = await batchUpdateTopics(ids.map((id) => ({ id, dto: { assistantId: targetAssistantId } })))
-        const movedIds = ids.filter((_, index) => results[index]?.status === 'fulfilled')
-        const failedResults = results.filter((result) => result.status === 'rejected')
-
-        if (failedResults.length === 0) {
-          toast.success(t('history.records.bulkMoveTopics.success', { count: ids.length }))
-          return movedIds
-        }
-
-        logger.error('Failed to bulk move topics from history records', { ids, targetAssistantId, failedResults })
-        if (movedIds.length > 0) {
-          toast.warning(
-            t('history.records.bulkMoveTopics.partialSuccess', {
-              failed: failedResults.length,
-              moved: movedIds.length,
-              total: ids.length
-            })
-          )
-          return movedIds
-        }
-
-        const firstReason = failedResults[0]?.reason
-        const message = firstReason instanceof Error ? firstReason.message : t('history.records.bulkMoveTopics.error')
-        toast.error(message)
-        return movedIds
-      } catch (err) {
-        logger.error('Failed to bulk move topics from history records', { ids, targetAssistantId, err })
-        const message = err instanceof Error ? err.message : t('history.records.bulkMoveTopics.error')
-        toast.error(message)
-        return undefined
-      }
-    },
-    [batchUpdateTopics, t]
-  )
-
-  const handleClearMessages = useCallback((topic: RendererTopic) => clearTopicMessages(topic.id), [clearTopicMessages])
-
-  const handleAutoRename = useCallback(
-    async (topic: RendererTopic) => {
-      const messages = await getTopicMessages(topic.id)
-      if (messages.length < 2) return
-
-      startTopicRenaming(topic.id)
-      let didPersistRename = false
-      try {
-        const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
-        if (summaryText) {
-          try {
-            await updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })
-            didPersistRename = true
-          } catch (err) {
-            logger.error('Failed to save automatically renamed topic from history records', { topicId: topic.id, err })
-            const message = err instanceof Error ? err.message : t('common.save_failed')
-            toast.error(message)
-          }
-        } else if (summaryError) {
-          const title = t('message.error.fetchTopicName')
-          if (typeof summaryError === 'string') toast.error(`${title}: ${summaryError}`)
-          else toast.errorFromException(summaryError, { title })
-        }
-      } finally {
-        if (didPersistRename) {
-          finishTopicRenaming(topic.id)
-        } else {
-          cancelTopicRenaming(topic.id)
-        }
-      }
-    },
-    [t, updateTopic]
-  )
-
-  const handleRenameTopic = useCallback(
-    async (topicId: string, name: string) => {
-      const topic = topics.find((candidate) => candidate.id === topicId)
-      const trimmedName = name.trim()
-      if (!topic || !trimmedName || trimmedName === topic.name) return
-
-      try {
-        await renameTopicOptimistically(topic, trimmedName, async () => {
-          await updateTopic({ id: topic.id, name: trimmedName, isNameManuallyEdited: true })
-          return true
-        })
-        toast.success(t('common.saved'))
-      } catch (err) {
-        logger.error('Failed to rename topic from history records', { topicId, err })
-        const message = err instanceof Error ? err.message : t('common.save_failed')
-        toast.error(message)
-      }
-    },
-    [renameTopicOptimistically, t, topics, updateTopic]
-  )
+  const [depsRef] = useState<{ current: AssistantHistoryActionsDeps }>(() => ({
+    current: {
+      activeRecordId,
+      batchUpdateTopics,
+      clearTopicMessages,
+      conversationNav,
+      deleteTopicById,
+      deleteTopics,
+      getRendererTopic,
+      onActiveTopicChange,
+      onClose,
+      onLocalPermanentDeletePendingChange,
+      onRecordSelect,
+      patchTopic,
+      refetch,
+      renameTopicOptimistically,
+      restoreTopic,
+      t,
+      timeSortedTopics,
+      toggleTopicPin,
+      topics
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeRecordId,
+      batchUpdateTopics,
+      clearTopicMessages,
+      conversationNav,
+      deleteTopicById,
+      deleteTopics,
+      getRendererTopic,
+      onActiveTopicChange,
+      onClose,
+      onLocalPermanentDeletePendingChange,
+      onRecordSelect,
+      patchTopic,
+      refetch,
+      renameTopicOptimistically,
+      restoreTopic,
+      t,
+      timeSortedTopics,
+      toggleTopicPin,
+      topics
+    }
+  }, [
+    activeRecordId,
+    batchUpdateTopics,
+    clearTopicMessages,
+    conversationNav,
+    deleteTopicById,
+    deleteTopics,
+    depsRef,
+    getRendererTopic,
+    onActiveTopicChange,
+    onClose,
+    onLocalPermanentDeletePendingChange,
+    onRecordSelect,
+    patchTopic,
+    refetch,
+    renameTopicOptimistically,
+    restoreTopic,
+    t,
+    timeSortedTopics,
+    toggleTopicPin,
+    topics
+  ])
+  const [actions] = useState(() => createAssistantHistoryActions(depsRef))
 
   const getTopicActionContext = useCallback(
     (apiTopic: ApiTopic) => {
@@ -520,50 +620,33 @@ const AssistantHistoryRecords = ({
         dispatch: async (command: string) => {
           switch (command) {
             case 'topic.auto-rename':
-              await handleAutoRename(topic)
+              await actions.handleAutoRename(topic)
               return
             case 'topic.clear-messages':
-              await handleClearMessages(topic)
+              await actions.handleClearMessages(topic)
               return
             case 'topic.delete':
-              await handleDeleteTopicFromMenu(topic)
+              await actions.handleDeleteTopicFromMenu(topic)
               return
             case 'topic.delete-permanently':
-              await handlePermanentDeleteTopic(topic)
+              await actions.handlePermanentDeleteTopic(topic)
               return
             case 'topic.pin':
-              await handlePinTopic(topic)
+              await actions.handlePinTopic(topic)
               return
           }
         }
       }
     },
-    [
-      exportMenuOptions,
-      getRendererTopic,
-      handleAutoRename,
-      handleClearMessages,
-      handleDeleteTopicFromMenu,
-      handlePermanentDeleteTopic,
-      handlePinTopic,
-      permanentDeleteShortcut,
-      notesPath,
-      t,
-      topics.length
-    ]
+    [actions, exportMenuOptions, getRendererTopic, notesPath, permanentDeleteShortcut, t, topics.length]
   )
   const topicMenuPreset = useTopicMenuPreset<ApiTopic>({ getActionContext: getTopicActionContext })
 
-  const getId = useCallback((topic: HistoryTopicItem) => topic.id, [])
   const getSourceId = useCallback((topic: HistoryTopicItem) => getTopicSourceId(topic, assistantById), [assistantById])
   const matchesSearch = useCallback(
     (topic: HistoryTopicItem, keywords: string) =>
       matchesSearchText(topic.name || t('chat.default.topic.name'), keywords),
     [t]
-  )
-  const onActiveRecordChange = useCallback(
-    (topic: HistoryTopicItem | null) => onActiveTopicChange?.(topic ? getRendererTopic(topic) : null),
-    [getRendererTopic, onActiveTopicChange]
   )
   const rowDescriptor = useMemo(
     () => ({
@@ -597,36 +680,27 @@ const AssistantHistoryRecords = ({
         { isRenaming }: { isRenaming: boolean }
       ) => {
         const contextOverride = { isRenaming, onStartRename: () => openRename(topic.id, topic.name ?? '') }
-        const actions = topicMenuPreset.getActions(topic, contextOverride)
+        const actionsList = topicMenuPreset.getActions(topic, contextOverride)
         return {
           target: { topicId: topic.id, assistantId: topic.assistantId ?? undefined },
-          actions,
+          actions: actionsList,
           onAction: (action: ResolvedAction) => topicMenuPreset.onAction(topic, action, contextOverride)
         }
       },
-      onOpen: handleTopicSelect,
-      onTogglePin: handlePinTopic
+      onOpen: actions.handleTopicSelect,
+      onTogglePin: actions.handlePinTopic
     }),
-    [
-      assistantById,
-      assistantIconType,
-      defaultModelId,
-      handlePinTopic,
-      handleTopicSelect,
-      t,
-      topicMenuPreset,
-      unlinkedAssistantLabel
-    ]
+    [actions, assistantById, assistantIconType, defaultModelId, t, topicMenuPreset, unlinkedAssistantLabel]
   )
 
   const descriptor: HistoryRecordDescriptor<HistoryTopicItem> = {
     mode: 'assistant',
-    getId,
+    getId: getHistoryTopicId,
     isPinned: isTopicPinned,
     getSourceId,
     matchesSearch,
-    onBulkDelete: handleBulkDeleteTopics,
-    onActiveRecordChange,
+    onBulkDelete: actions.handleBulkDeleteTopics,
+    onActiveRecordChange: actions.onActiveRecordChange,
     ...rowDescriptor,
     sources: assistantSources,
     renderSourceFilter: (selectedId, onSelect) => {
@@ -672,8 +746,8 @@ const AssistantHistoryRecords = ({
       )
     },
     bulkMoveTargets,
-    onBulkMove: handleBulkMoveTopics,
-    onRename: handleRenameTopic,
+    onBulkMove: actions.handleBulkMoveTopics,
+    onRename: actions.handleRenameTopic,
     strings: {
       sourceLabel: t('common.assistant'),
       searchPlaceholder: t('history.records.searchTopic'),

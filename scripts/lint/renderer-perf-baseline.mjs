@@ -739,28 +739,10 @@ export const rendererPerfBaseline = {
         refs: 8
       }
     },
-    'src/renderer/components/history/AgentHistoryRecords.tsx': {
-      AgentHistoryRecords: {
-        callbacks: 14,
-        refs: 7
-      }
-    },
-    'src/renderer/components/history/AssistantHistoryRecords.tsx': {
-      AssistantHistoryRecords: {
-        callbacks: 17,
-        refs: 13
-      }
-    },
     'src/renderer/components/layout/TabsProvider.tsx': {
       TabsProvider: {
         callbacks: 19,
         refs: 24
-      }
-    },
-    'src/renderer/components/quickAssistant/home/QuickAssistantView.tsx': {
-      QuickAssistantView: {
-        callbacks: 13,
-        refs: 6
       }
     },
     'src/renderer/components/resourceCatalog/selectors/ResourceSelectorShell.tsx': {
@@ -775,34 +757,10 @@ export const rendererPerfBaseline = {
         refs: 8
       }
     },
-    'src/renderer/hooks/doctor/useDoctorController.ts': {
-      useDoctorController: {
-        callbacks: 13,
-        refs: 5
-      }
-    },
     'src/renderer/hooks/useAgentSessionParts.ts': {
       useAgentSessionParts: {
         callbacks: 16,
         refs: 5
-      }
-    },
-    'src/renderer/hooks/useInPlaceEdit.ts': {
-      useInPlaceEdit: {
-        callbacks: 8,
-        refs: 9
-      }
-    },
-    'src/renderer/hooks/useLongPress.ts': {
-      useLongPressToContextMenu: {
-        callbacks: 8,
-        refs: 9
-      }
-    },
-    'src/renderer/hooks/useMiniApps.ts': {
-      useMiniApps: {
-        callbacks: 13,
-        refs: 7
       }
     },
     'src/renderer/pages/agents/AgentChat.tsx': {
@@ -853,12 +811,6 @@ export const rendererPerfBaseline = {
         refs: 4
       }
     },
-    'src/renderer/pages/files/FilesPage.tsx': {
-      FilesPage: {
-        callbacks: 22,
-        refs: 9
-      }
-    },
     'src/renderer/pages/home/HomePage.tsx': {
       HomePage: {
         callbacks: 26,
@@ -889,18 +841,6 @@ export const rendererPerfBaseline = {
         refs: 20
       }
     },
-    'src/renderer/pages/knowledge/KnowledgePageProvider.tsx': {
-      KnowledgePageProvider: {
-        callbacks: 32,
-        refs: 5
-      }
-    },
-    'src/renderer/pages/knowledge/components/AddKnowledgeItemDialog.tsx': {
-      AddKnowledgeItemDialog: {
-        callbacks: 14,
-        refs: 7
-      }
-    },
     'src/renderer/pages/localAgents/components/configEditPanel/useConfigDraftController.ts': {
       useConfigDraftController: {
         callbacks: 11,
@@ -917,12 +857,6 @@ export const rendererPerfBaseline = {
       useMarketplace: {
         callbacks: 9,
         refs: 9
-      }
-    },
-    'src/renderer/pages/notes/NotesPage.tsx': {
-      NotesPage: {
-        callbacks: 28,
-        refs: 31
       }
     },
     'src/renderer/pages/settings/AppearanceSettings/AppearanceSettings.tsx': {
@@ -959,12 +893,6 @@ export const rendererPerfBaseline = {
       UsageSettings: {
         callbacks: 10,
         refs: 6
-      }
-    },
-    'src/renderer/pages/translate/TranslatePage.tsx': {
-      TranslatePage: {
-        callbacks: 27,
-        refs: 23
       }
     },
     'src/renderer/windows/screenshot/CaptureOverlay.tsx': {
