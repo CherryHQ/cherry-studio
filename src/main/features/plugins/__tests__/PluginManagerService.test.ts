@@ -10,6 +10,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -159,19 +160,14 @@ describe('PluginManagerService (SQLite integration)', () => {
   let catalogServiceOverride: McpCatalogService | null
   const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
-  let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
-  let volatileCache: Map<string, unknown>
   let broadcastSpy: ReturnType<typeof vi.fn>
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-manager-test-'))
-    persistStore = {}
-    sharedCache = new Map()
     deniedAccess = {}
-    volatileCache = new Map()
     catalogServiceOverride = null
     hostedServices.clear()
     getToolPolicySnapshot.mockReset()
@@ -218,25 +214,6 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, broadcastToType: vi.fn() }
-      }
-      if (name === 'CacheService') {
-        return {
-          has: (key: string) => volatileCache.has(key),
-          get: (key: string) => volatileCache.get(key),
-          set: (key: string, val: unknown) => {
-            volatileCache.set(key, val)
-          },
-          delete: (key: string) => volatileCache.delete(key),
-          getShared: (key: string) => sharedCache.get(key),
-          setShared: (key: string, val: unknown) => {
-            sharedCache.set(key, val)
-          },
-          deleteShared: (key: string) => sharedCache.delete(key),
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        }
       }
       if (name === 'PreferenceService') {
         return {
@@ -317,6 +294,140 @@ describe('PluginManagerService (SQLite integration)', () => {
       await manager._doStop()
       await manager._doDestroy()
     }
+  })
+
+  it('reads only the selected release documents on discovery and keeps installed listings readable', async () => {
+    const { client, id, assets, releases, publish, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[1]
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[2].integrity }] })
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/1.1.0'
+    const path = release.sourceSha + '/plugins/independent/'
+    const readme = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'README.zh.md'
+    const icon = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'src/assets/icon.svg'
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="3" /></svg>')
+    assets.set(icon, svg)
+    const blob = 'https://github.com/CherryHQ/cherry-studio/blob/' + path
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: release.version,
+          dist: { integrity: release.integrity },
+          cherrySource: release.sourceSha,
+          repository: { directory: 'plugins/independent' }
+        })
+      )
+    )
+    assets.set(readme, Buffer.from('# 示例插件\r\n\r\n浏览评审。\r\n\r\n## 如何使用'))
+    const sourceManifest = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'plugin.json'
+    const metadata = { name: id, version: release.version, displayName: 'Demo', author: { name: 'CherryHQ' } }
+    assets.set(sourceManifest, Buffer.from(JSON.stringify(metadata)))
+    const listing = {
+      manifest: {
+        name: id,
+        version: release.version,
+        display: { displayName: 'Demo', developerName: 'CherryHQ' }
+      },
+      pluginId: id,
+      version: release.version,
+      tarballLength: release.tarballLength,
+      logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64'),
+      introduction: {
+        title: '示例插件',
+        summary: '浏览评审。',
+        readme: blob + 'README.zh.md',
+        changelog: blob + 'CHANGELOG.zh.md'
+      }
+    }
+    expect(await browse()).toEqual([listing])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      approvalsUrl,
+      registry,
+      readme,
+      icon,
+      sourceManifest
+    ])
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const preview = await manager.previewOfficialInstall(id, release.version, 'first')
+    await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    fetch.mockClear()
+    expect(await browse()).toEqual([{ ...listing, managed: true }])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      approvalsUrl,
+      registry,
+      readme,
+      icon,
+      sourceManifest
+    ])
+    expect(await manager.listOfficialPlugins()).toEqual([])
+  })
+
+  it('keeps the signed offer when metadata disagrees or a README is unavailable and never follows registry URLs', async () => {
+    const { client, id, releases, assets, fetch } = await officialFixture()
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const release = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + release.version
+    const metadata = {
+      name: '@cherrystudio/official-github',
+      version: release.version,
+      dist: { integrity: release.integrity },
+      cherrySource: release.sourceSha,
+      repository: { directory: 'plugins/sample', url: 'https://example.org' }
+    }
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'en' }, { senderId: 'first' })
+    const offer = { pluginId: id, version: release.version, tarballLength: release.tarballLength }
+    for (const mismatch of [
+      { name: '@other/plugin' },
+      { version: '9.0.0' },
+      { dist: { integrity: releases[0].integrity } },
+      { cherrySource: 'a'.repeat(40) },
+      { repository: { directory: 'plugins/../root' } }
+    ]) {
+      assets.set(registry, Buffer.from(JSON.stringify({ ...metadata, ...mismatch })))
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl, registry])
+    }
+    assets.set(registry, Buffer.from(JSON.stringify(metadata)))
+    const readme =
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + release.sourceSha + '/plugins/sample/README.md'
+    const icon = readme.replace('README.md', 'src/assets/icon.svg')
+    const sourceManifest = readme.replace('README.md', 'plugin.json')
+    for (const identity of [
+      { name: 'someone.else', version: release.version },
+      { name: id, version: '0.1.0' }
+    ]) {
+      assets.set(sourceManifest, Buffer.from(JSON.stringify(identity)))
+      expect(await browse()).toEqual([offer])
+    }
+    assets.set(sourceManifest, Buffer.from('{'))
+    for (const raw of [undefined, Buffer.from('# Title only'), Buffer.alloc(32769, 65)]) {
+      if (raw) assets.set(readme, raw)
+      fetch.mockClear()
+      expect(await browse()).toEqual([offer])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        catalogUrl,
+        approvalsUrl,
+        registry,
+        readme,
+        icon,
+        sourceManifest
+      ])
+    }
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
+    assets.set(icon, svg)
+    expect(await browse()).toEqual([{ ...offer, logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64') }])
+    assets.set(readme, Buffer.from('# Sample\n\nA short introduction.'))
+    assets.set(icon, Buffer.alloc(32 * 1024 + 1))
+    const [entry] = await browse()
+    expect(entry.introduction?.title).toBe('Sample')
+    expect(entry.logoDataUrl).toBeUndefined()
   })
 
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
@@ -2199,7 +2310,7 @@ describe('PluginManagerService (SQLite integration)', () => {
       serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
-    const status = () => sharedCache.get(`mcp.status.${server.id}`)
+    const status = () => application.get('CacheService').getShared(`mcp.status.${server.id}`)
     expect(status()).toMatchObject({ state: 'ready' })
     const tools = () => catalog.listTools(server.id, { audience: 'model', includeDisabled: false }).map((t) => t.name)
     mcpServerService.update(server.id, { toolSettings: { unchanged: { enabled: false } } })
@@ -4379,7 +4490,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId1 = installed1.mcpServers[0]?.installedServerId
     expect(serverId1).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId1}`)).toMatchObject({ state: 'connected' })
     })
 
     const zipV2 = new JSZip()
@@ -4401,7 +4512,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const serverId2 = installed2.mcpServers[0]?.installedServerId
     expect(serverId2).toBeTruthy()
     await vi.waitFor(() => {
-      expect(sharedCache.get(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
+      expect(application.get('CacheService').getShared(`mcp.status.${serverId2}`)).toMatchObject({ state: 'error' })
     })
   })
 
