@@ -203,14 +203,14 @@ export function AgentMemoryPanel({
 
   const status = error ? (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="text-muted-foreground text-sm">{t('agent.memory.load_failed')}</p>
+      <p className="text-sm text-muted-foreground">{t('agent.memory.load_failed')}</p>
       <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
         <RefreshCw className="size-4" aria-hidden="true" />
         {t('common.retry')}
       </Button>
     </div>
   ) : loading && !snapshot ? (
-    <div role="status" className="flex flex-1 items-center justify-center gap-2 p-6 text-muted-foreground text-sm">
+    <div role="status" className="flex flex-1 items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
       <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />
       {t('common.loading')}
     </div>
@@ -242,12 +242,12 @@ export function AgentMemoryPanel({
     />
   ) : null
 
-  const fileLabel = <span className="truncate text-muted-foreground text-xs">{selected?.name}</span>
+  const fileLabel = <span className="truncate text-xs text-muted-foreground">{selected?.name}</span>
 
   const list = (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between px-1">
-        <span className="text-muted-foreground text-xs">{t('agent.memory.title')}</span>
+        <span className="text-xs text-muted-foreground">{t('agent.memory.title')}</span>
         {folderActions}
       </div>
       <div className="flex flex-col rounded-xl border border-border-subtle p-1">
@@ -262,9 +262,9 @@ export function AgentMemoryPanel({
               disabled={files.length === 0}
               aria-label={note ? `${label}: ${note}` : label}
               onClick={() => onFileChange(item.key)}
-              className="h-9 justify-between gap-3 rounded-lg px-2.5 font-normal text-sm">
+              className="h-9 justify-between gap-3 rounded-lg px-2.5 text-sm font-normal">
               <span className="truncate text-foreground">{label}</span>
-              <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                 {note}
                 <ChevronRight className="size-3.5" />
               </span>
@@ -326,7 +326,7 @@ export function AgentMemoryPanel({
           <div className="absolute top-1.5 right-1.5 z-10">{copyButton}</div>
           <ScrollArea className="h-full">
             {!selected.exists || !selected.content.trim() ? (
-              <p className="p-3 text-muted-foreground text-xs">
+              <p className="p-3 text-xs text-muted-foreground">
                 {t(selected.exists ? 'agent.memory.empty' : 'agent.memory.not_exists')}
               </p>
             ) : isMarkdown ? (
@@ -335,7 +335,7 @@ export function AgentMemoryPanel({
                 <StaticMarkdown id={`agent-memory-${selected.key}`}>{selected.content}</StaticMarkdown>
               </div>
             ) : (
-              <pre className="whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed">
+              <pre className="p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
                 <span aria-hidden="true" className="float-right h-6 w-6" />
                 {selected.content}
               </pre>
@@ -351,7 +351,7 @@ export function AgentMemoryPanel({
       <section className="flex min-h-0 flex-1 flex-col" aria-label={t('agent.memory.title')}>
         {status ?? (file ? filePage : list)}
         {selected ? (
-          <footer className="flex shrink-0 flex-col gap-1 pt-3 text-muted-foreground text-xs">
+          <footer className="flex shrink-0 flex-col gap-1 pt-3 text-xs text-muted-foreground">
             {readOnlyReason ? <p>{t(readOnlyReason)}</p> : null}
             {selected.truncated ? (
               <p>

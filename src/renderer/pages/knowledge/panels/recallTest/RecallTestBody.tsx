@@ -42,7 +42,7 @@ const RecallResults = () => {
   } = useRecallResult()
 
   return (
-    <div className="mx-auto h-full w-full max-w-3xl min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-border-subtle bg-card [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="mx-auto h-full w-full max-w-3xl min-w-0 [scrollbar-width:none] overflow-x-hidden overflow-y-auto rounded-lg border border-border-subtle bg-card [&::-webkit-scrollbar]:hidden">
       <RecallResultSummary />
       <div className="min-w-0 space-y-2 p-3">
         {results.map((item, index) => (

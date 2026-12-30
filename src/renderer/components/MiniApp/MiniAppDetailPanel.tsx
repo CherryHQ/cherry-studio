@@ -308,7 +308,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                   <DialogTitle className="truncate">{detail?.name ?? t('common.loading')}</DialogTitle>
                 </OverflowTooltip>
                 <OverflowTooltip content={appId} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
-                  <div className="truncate font-normal text-muted-foreground text-xs">{appId}</div>
+                  <div className="truncate text-xs font-normal text-muted-foreground">{appId}</div>
                 </OverflowTooltip>
               </div>
             </div>
@@ -319,7 +319,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
           {detail && (
             <div className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto py-2 text-sm">
               <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span>{t('miniApp.install.version', { version: detail.version })}</span>
                   <span>·</span>
                   <span>{sourceLine(detail)}</span>
@@ -442,7 +442,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                 </TabsContent>
                 <TabsContent value="activity" className="flex min-h-0 flex-col gap-3 px-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       {activity.days > 0 && (
                         <span data-testid="activity-size">
                           {t('miniApp.activity.size', { bytes: formatFileSize(activity.bytes), files: activity.days })}
@@ -490,7 +490,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                     </div>
                   </div>
                   {activity.entries.length === 0 ? (
-                    <p className="text-muted-foreground text-xs">{t('miniApp.activity.empty')}</p>
+                    <p className="text-xs text-muted-foreground">{t('miniApp.activity.empty')}</p>
                   ) : (
                     <ul
                       className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto font-mono text-xs"
@@ -535,7 +535,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                       }
                     ].map((slot) => (
                       <div key={slot.key} data-testid={`model-slot-${slot.key}`} className="flex items-center gap-2">
-                        <span className="w-20 shrink-0 text-muted-foreground text-sm">{slot.label}</span>
+                        <span className="w-20 shrink-0 text-sm text-muted-foreground">{slot.label}</span>
                         <DefaultModelSelector
                           model={slot.model}
                           providers={providers}
@@ -579,7 +579,7 @@ const MiniAppDetailPanel: FC<Props> = ({ appId, open = true, onClose }) => {
                       )}
                     </div>
                     {update.current && (
-                      <p className="text-muted-foreground text-xs">{t('miniApp.detail.up_to_date')}</p>
+                      <p className="text-xs text-muted-foreground">{t('miniApp.detail.up_to_date')}</p>
                     )}
                   </section>
                 </TabsContent>

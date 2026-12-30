@@ -719,10 +719,10 @@ export function LocalAgentLogin({
             <div className="space-y-4">
               {authConsent ? (
                 <div className="space-y-2">
-                  <p role="status" className="select-text break-words text-sm">
+                  <p role="status" className="text-sm break-words select-text">
                     {authConsent.message}
                   </p>
-                  <p className="select-all break-all text-xs text-muted-foreground">{authConsent.url}</p>
+                  <p className="text-xs break-all text-muted-foreground select-all">{authConsent.url}</p>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => respondToBrowserConsent('accept')}>
                       <ArrowUpRight className="size-4" />
@@ -743,7 +743,7 @@ export function LocalAgentLogin({
                 <div className="rounded-lg border border-border-subtle bg-muted/40 p-3">
                   <div className="mb-1.5 text-xs text-muted-foreground">{t('local_agents.auth_device_code_label')}</div>
                   <div className="flex items-center justify-between gap-2">
-                    <code className="select-all font-mono text-base font-semibold tracking-widest text-foreground">
+                    <code className="font-mono text-base font-semibold tracking-widest text-foreground select-all">
                       {authPrompt.code}
                     </code>
                     <Button
@@ -872,7 +872,7 @@ export function LocalAgentLogin({
                 <Button
                   key={option.id}
                   variant="outline"
-                  className="h-auto justify-start gap-3 whitespace-normal px-3 py-2.5 text-left"
+                  className="h-auto justify-start gap-3 px-3 py-2.5 text-left whitespace-normal"
                   onClick={() => chooseCliOption(option)}>
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
                     {option.kind === 'api-key' ? (
@@ -916,7 +916,7 @@ export function LocalAgentLogin({
                   <Button
                     key={methodItem.id}
                     variant="outline"
-                    className="h-auto min-h-12 justify-start gap-3 whitespace-normal px-3 py-2 text-left"
+                    className="h-auto min-h-12 justify-start gap-3 px-3 py-2 text-left whitespace-normal"
                     onClick={() => chooseMethod(methodItem.id)}>
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
                       <Icon className="size-4" />
@@ -930,7 +930,7 @@ export function LocalAgentLogin({
                 <Button
                   key={methodItem.id}
                   variant="outline"
-                  className="h-auto min-h-12 justify-start gap-3 whitespace-normal px-3 py-2 text-left"
+                  className="h-auto min-h-12 justify-start gap-3 px-3 py-2 text-left whitespace-normal"
                   onClick={() => void terminalMethodLogin(methodItem.id)}>
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
                     <Terminal className="size-4" />
@@ -963,7 +963,7 @@ export function LocalAgentLogin({
             </div>
           )}
           {error && (
-            <p role="alert" className="break-words text-sm text-destructive">
+            <p role="alert" className="text-sm break-words text-destructive">
               {error}
             </p>
           )}

@@ -106,7 +106,7 @@ export function PromptTargetPopover({
       emptyText={targets.length === 0 ? t('settings.prompts.binding.noTargets') : t('common.no_results')}
       popoverAlign="end"
       popoverClassName="w-80 max-w-[calc(100vw-2rem)]"
-      className="h-8 min-w-0 max-w-52"
+      className="h-8 max-w-52 min-w-0"
       renderValue={(_value, options) => {
         if (isLoadingBindings || isLoadingTargets) return <Skeleton className="h-4 w-14 rounded-full" />
 

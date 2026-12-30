@@ -128,7 +128,7 @@ const MiniAppIcon: FC<Props> = ({ app, appearance = 'avatar', artworkSize, size 
           }}>
           <img
             src={src}
-            className="shrink-0 select-none rounded-full object-cover"
+            className="shrink-0 rounded-full object-cover select-none"
             style={{ width: `${size}px`, height: `${size}px` }}
             draggable={false}
             alt={app.name || 'MiniApp Icon'}

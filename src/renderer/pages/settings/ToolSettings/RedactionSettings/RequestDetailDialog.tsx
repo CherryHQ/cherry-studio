@@ -118,7 +118,7 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
                 {t(reasonLabels[request.degradedReason])}
               </div>
             )}
-            <ScrollArea className="min-h-0 max-h-[55dvh]" contentProps={{ className: 'pr-1' }}>
+            <ScrollArea className="max-h-[55dvh] min-h-0" contentProps={{ className: 'pr-1' }}>
               <div className="divide-y divide-border-subtle">
                 {data.hits.length === 0
                   ? request.status === 'clean' && (

@@ -21,7 +21,7 @@ export function CherryCloudQuotaUsage({ entitlement }: { entitlement: CherryClou
           <div key={`${pool.allocation_id}-${window.window_type}-${window.duration_seconds}`}>
             <div className="flex items-baseline justify-between gap-3 text-xs">
               <span className="font-medium">{label}</span>
-              <span className="tabular-nums text-muted-foreground">
+              <span className="text-muted-foreground tabular-nums">
                 {t('settings.subscription.remaining', { percent: formatQuotaPercent(remainingPercent) })}
               </span>
             </div>

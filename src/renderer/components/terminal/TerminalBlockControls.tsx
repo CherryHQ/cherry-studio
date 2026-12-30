@@ -179,7 +179,7 @@ export function TerminalBlockControls({
               {cwd ?? t('terminal.blocks.unknown')}
             </span>
             {run.block.timing && (
-              <span className="hidden group-hover/block:inline-flex group-focus-within/block:inline-flex group-data-[menu-open=true]/block:inline-flex">
+              <span className="hidden group-focus-within/block:inline-flex group-hover/block:inline-flex group-data-[menu-open=true]/block:inline-flex">
                 <TerminalBlockDuration timing={run.block.timing} />
               </span>
             )}
@@ -189,9 +189,9 @@ export function TerminalBlockControls({
               title={status}
               className={`flex shrink-0 items-center gap-1 tabular-nums ${
                 run.block.status === 'completed' && run.block.exitCode === 0
-                  ? 'opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
+                  ? 'opacity-0 group-focus-within/block:opacity-100 group-hover/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
                   : run.block.exitCode
-                    ? 'text-destructive opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
+                    ? 'text-destructive opacity-0 group-focus-within/block:opacity-100 group-hover/block:opacity-100 group-data-[menu-open=true]/block:opacity-100'
                     : 'text-muted-foreground'
               }`}>
               {run.block.status === 'completed' && run.block.exitCode === 0 ? (
@@ -206,7 +206,7 @@ export function TerminalBlockControls({
               )}
             </span>
             {!run.block.outputEmpty && (
-              <div className="hidden shrink-0 items-center opacity-0 group-hover/block:opacity-100 group-focus-within/block:opacity-100 group-data-[menu-open=true]/block:opacity-100 @[480px]/terminal:flex">
+              <div className="hidden shrink-0 items-center opacity-0 group-focus-within/block:opacity-100 group-hover/block:opacity-100 group-data-[menu-open=true]/block:opacity-100 @[480px]/terminal:flex">
                 {actions
                   .filter(({ action }) => action === 'copy_output' || action === 'attach')
                   .map(({ action, disabled }) => (
@@ -243,7 +243,7 @@ export function TerminalBlockControls({
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  className="text-muted-foreground/60 group-hover/block:text-muted-foreground group-focus-within/block:text-muted-foreground"
+                  className="text-muted-foreground/60 group-focus-within/block:text-muted-foreground group-hover/block:text-muted-foreground"
                   aria-label={t('common.more')}>
                   <MoreHorizontal className="size-3.5" />
                 </Button>

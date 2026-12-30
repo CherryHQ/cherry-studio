@@ -116,7 +116,7 @@ function Chip({ brand, name }: { brand?: keyof typeof badges; name: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        'flex size-11 shrink-0 items-center justify-center gap-px rounded-xl border border-border-subtle font-semibold text-xs',
+        'flex size-11 shrink-0 items-center justify-center gap-px rounded-xl border border-border-subtle text-xs font-semibold',
         badge ? 'text-white outline-1 -outline-offset-4 outline-white/25' : 'bg-muted text-muted-foreground',
         badge?.[1]
       )}>
@@ -206,7 +206,7 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                       <Badge
                         key={tagKey}
                         variant="secondary"
-                        className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                        className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground">
                         {t(tagKey)}
                       </Badge>
                     ))}
@@ -214,18 +214,18 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {installed && version && (
-                    <span className="text-muted-foreground text-xs tabular-nums">
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       v{version}
                       {availableVersion && availableVersion !== version && ` → v${availableVersion}`}
                     </span>
                   )}
                   {installed && runtimeId === 'onnxruntime-node' && (
-                    <span className="text-muted-foreground text-xs">
+                    <span className="text-xs text-muted-foreground">
                       {backends[enabled ? info.onnxProvider : 'cpu']}
                     </span>
                   )}
                   {installed && session?.backend && runtimeId === session.engine && (
-                    <span className="text-muted-foreground text-xs">{backends[session.backend]}</span>
+                    <span className="text-xs text-muted-foreground">{backends[session.backend]}</span>
                   )}
                   {installed && availableVersion && (
                     <Button
@@ -293,12 +293,12 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
                 <Badge
                   key={tagKey}
                   variant="secondary"
-                  className="h-5 px-1.5 font-normal text-[11px] text-muted-foreground">
+                  className="h-5 px-1.5 text-[11px] font-normal text-muted-foreground">
                   {t(tagKey)}
                 </Badge>
               ))}
               {activeRuntime.installed && activeRuntime.version && (
-                <span className="text-muted-foreground text-xs tabular-nums">v{activeRuntime.version}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">v{activeRuntime.version}</span>
               )}
               <span className={cn('ms-auto text-xs', !activeRuntime.installed && 'text-muted-foreground')}>
                 {activeRuntime.installed
@@ -389,7 +389,7 @@ export function DownloadSourceAvatar({ source, size = 18 }: { source: LocalModel
     return (
       <span className="relative inline-flex shrink-0 items-center justify-center" aria-hidden="true">
         {avatar}
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-warning text-warning-foreground ring-1 ring-background">
+        <span className="text-warning-foreground absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-warning ring-1 ring-background">
           <Zap className="size-1.5 fill-current" />
         </span>
       </span>
@@ -544,7 +544,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
               className="h-8 w-24 text-right tabular-nums"
             />
             {idleDraft === '0' && (
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {t('settings.dependencies.localModels.advanced.idleUnload.never')}
               </span>
             )}
@@ -573,7 +573,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
                 <SettingRowTitle className="shrink-0">
                   {t('settings.dependencies.localModels.advanced.storage.directory')}
                 </SettingRowTitle>
-                <span className="min-w-0 truncate font-mono text-muted-foreground text-xs" title={storage.modelsDir}>
+                <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={storage.modelsDir}>
                   {storage.modelsDir}
                 </span>
               </div>
@@ -593,7 +593,7 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
                 <SettingRowTitle className="shrink-0">
                   {t('settings.dependencies.localModels.advanced.storage.usage')}
                 </SettingRowTitle>
-                <span className="text-muted-foreground text-xs tabular-nums">
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {t('settings.dependencies.localModels.advanced.storage.models')} {formatFileSize(storage.modelsBytes)}{' '}
                   · {t('settings.dependencies.localModels.advanced.storage.runtimes')}{' '}
                   {formatFileSize(storage.runtimesBytes)} ·{' '}
@@ -687,13 +687,13 @@ function HardwareCard({
         </div>
         <h4 className="font-semibold">{title}</h4>
         {hint && (
-          <span className={cn('ms-auto truncate text-muted-foreground text-xs tabular-nums', hintTone)} title={hint}>
+          <span className={cn('ms-auto truncate text-xs text-muted-foreground tabular-nums', hintTone)} title={hint}>
             {hint}
           </span>
         )}
       </div>
       <div
-        className={cn('text-balance font-semibold text-2xl tabular-nums tracking-tight', severityToneClass[severity])}>
+        className={cn('text-2xl font-semibold tracking-tight text-balance tabular-nums', severityToneClass[severity])}>
         {value}
       </div>
       <div className="flex flex-1 flex-col justify-end gap-2">{children}</div>
@@ -773,7 +773,7 @@ function useTrends(history: Reading[], total: number) {
 }
 
 function EmptyTrend() {
-  return <div aria-hidden className="h-10 w-full border-border-subtle border-b border-dashed" />
+  return <div aria-hidden className="h-10 w-full border-b border-dashed border-border-subtle" />
 }
 
 export function Monitor({
@@ -850,7 +850,7 @@ export function Monitor({
     : t('settings.dependencies.localModels.machine.memory')
   const backend = host.backend ? backends[host.backend] : undefined
   const small = (value: string) => (
-    <span className="font-normal text-muted-foreground text-sm tracking-normal">{value}</span>
+    <span className="text-sm font-normal tracking-normal text-muted-foreground">{value}</span>
   )
   const name = host.cpu || host.gpu || t('settings.dependencies.localModels.machine.label')
 
@@ -900,9 +900,9 @@ export function Monitor({
       <section className="space-y-3">
         {(residency || last) && (
           <div className="flex flex-wrap items-center gap-3">
-            <h3 className="font-semibold text-base">{nameFor((residency ?? last)!.id)}</h3>
+            <h3 className="text-base font-semibold">{nameFor((residency ?? last)!.id)}</h3>
             {residency ? (
-              <span className="text-success text-xs">
+              <span className="text-xs text-success">
                 {residency.state === 'running'
                   ? t('settings.dependencies.localModels.running')
                   : residency.state === 'loading'
@@ -910,12 +910,12 @@ export function Monitor({
                     : t('settings.dependencies.localModels.loaded')}
               </span>
             ) : (
-              <span className="text-muted-foreground text-xs">
+              <span className="text-xs text-muted-foreground">
                 {t('settings.dependencies.localModels.machine.recent')}
               </span>
             )}
             {session && (
-              <span className="ms-auto text-muted-foreground text-xs">
+              <span className="ms-auto text-xs text-muted-foreground">
                 {session.engine} {session.backend && backends[session.backend]}
               </span>
             )}
@@ -1017,8 +1017,8 @@ export function Monitor({
         <div className="flex flex-wrap items-center gap-3">
           <Chip brand={brand} name={name} />
           <div className="min-w-0">
-            <h3 className="font-semibold text-base">{name}</h3>
-            <div className="text-muted-foreground text-xs">
+            <h3 className="text-base font-semibold">{name}</h3>
+            <div className="text-xs text-muted-foreground">
               {[
                 platforms[host.platform] ?? host.platform,
                 host.arch,
@@ -1029,14 +1029,14 @@ export function Monitor({
             </div>
           </div>
           {thermalText && (
-            <span className="inline-flex items-center gap-1 text-muted-foreground text-xs">
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Thermometer className="size-3.5" aria-hidden />
               {t('settings.dependencies.localModels.machine.temperature')} {thermalText}
             </span>
           )}
           {backend && (
             <span
-              className="ms-auto text-muted-foreground text-xs"
+              className="ms-auto text-xs text-muted-foreground"
               title={t('settings.dependencies.localModels.machine.backend')}>
               {backend}
             </span>
@@ -1233,7 +1233,7 @@ export function Monitor({
                   ]}
                 />
               ) : (
-                <span className="text-muted-foreground text-xs">
+                <span className="text-xs text-muted-foreground">
                   {t('settings.dependencies.localModels.machine.noUtilization')}
                 </span>
               )}

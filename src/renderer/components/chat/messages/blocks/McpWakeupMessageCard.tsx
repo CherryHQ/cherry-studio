@@ -271,7 +271,7 @@ export function McpWakeupMessageCard({
                     <span className="shrink-0">{formatTimestamp(item.occurredAt)}</span>
                   </div>
                   {item.dataText && (
-                    <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-words font-(family-name:--code-font-family) text-xs text-foreground">
+                    <pre className="m-0 overflow-x-auto font-(family-name:--code-font-family) text-xs break-words whitespace-pre-wrap text-foreground">
                       {item.dataText}
                     </pre>
                   )}
@@ -332,7 +332,7 @@ export function McpWakeupMessageCard({
               </Markdown>
             </div>
           ) : (
-            <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-words font-(family-name:--code-font-family) text-xs text-foreground">
+            <pre className="m-0 overflow-x-auto font-(family-name:--code-font-family) text-xs break-words whitespace-pre-wrap text-foreground">
               {taskResultDisplay.text}
             </pre>
           ))}

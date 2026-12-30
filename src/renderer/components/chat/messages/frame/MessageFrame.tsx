@@ -488,7 +488,7 @@ const UserMessageNotice: FC<{ message: MessageListItem }> = ({ message }) => {
     )
   if (message.role !== 'user' || message.status !== 'paused' || !resendUnsentMessage || !editUnsentMessage) return null
   return (
-    <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-foreground-tertiary text-xs">
+    <div className="mt-1 flex max-w-full flex-wrap items-center gap-1 text-xs text-foreground-tertiary">
       <span>{t('agent.unsent_message.label')}</span>
       <Button variant="ghost" size="sm" onClick={() => resendUnsentMessage(message)}>
         {t('agent.unsent_message.resend')}

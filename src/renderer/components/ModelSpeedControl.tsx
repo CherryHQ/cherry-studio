@@ -154,14 +154,14 @@ function SpeedOptionGroup({
 }) {
   return (
     <div>
-      <div className="px-2 py-1 font-medium text-muted-foreground text-xs">{label}</div>
+      <div className="px-2 py-1 text-xs font-medium text-muted-foreground">{label}</div>
       <RadioGroup aria-label={label} value={value} onValueChange={onChange} className="gap-0">
         {options.map((option) => (
           <ControlRow
             key={option.value}
             title={option.disabledReason}
             className={cn(
-              'min-h-9 rounded-md px-2 py-2 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring',
+              'min-h-9 rounded-md px-2 py-2 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset',
               disabled || option.disabledReason ? 'opacity-60' : 'hover:bg-accent'
             )}
             control={
@@ -380,7 +380,7 @@ export function ModelSpeedControlPanel({
         />
       ) : null}
       {supportsFast || supportsServiceTier ? (
-        <div className={supportsReasoning ? 'mt-2 border-frame-border border-t pt-2' : undefined}>
+        <div className={supportsReasoning ? 'border-frame-border mt-2 border-t pt-2' : undefined}>
           <SpeedOptionGroup
             label={t('agent.speed.response_speed')}
             options={displayedServiceTiers.map((tier) => {
@@ -404,7 +404,7 @@ export function ModelSpeedControlPanel({
       ) : null}
       {summaryOptions.length > 0 ? (
         <div className={cn('border-frame-border border-t', compact ? 'mt-2 pt-2' : 'mt-3 pt-3')}>
-          <span className="mb-2 block font-medium text-[11px] text-muted-foreground leading-none">
+          <span className="mb-2 block text-[11px] leading-none font-medium text-muted-foreground">
             {t('agent.speed.summary.label')}
           </span>
           <div

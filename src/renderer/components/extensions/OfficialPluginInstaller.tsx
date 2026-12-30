@@ -124,7 +124,7 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
         <>
           <div>
             <p className="font-medium wrap-anywhere">{preview.pluginId}</p>
-            <p className="text-xs text-muted-foreground wrap-anywhere">
+            <p className="text-xs wrap-anywhere text-muted-foreground">
               {update && update.base.version + ' → '}
               {preview.version}
             </p>

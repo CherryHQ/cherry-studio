@@ -174,7 +174,7 @@ export function DiagnosticSourceSelector({
         </section>
 
         {selection.inspectError ? (
-          <p className="text-error text-sm" role="alert">
+          <p className="text-sm text-error" role="alert">
             {t('settings.about.diagnostics.errors.inspect_failed')}
           </p>
         ) : null}

@@ -333,7 +333,7 @@ const MiniApp: FC<Props> = ({
               className={cn(
                 'mini-app-icon-frame relative flex items-center justify-center',
                 isLaunchpad &&
-                  'rounded-2xl bg-transparent after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none',
+                  'rounded-2xl bg-transparent transition-[border-color,background-color] duration-[160ms] ease-in-out after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit motion-reduce:transition-none',
                 isLaunchpad && (hasBuiltinIcon ? 'border-transparent' : 'border-border-subtle'),
                 isLaunchpad && (overlay ? 'size-14' : compact ? 'size-[46px] rounded-2xl' : 'size-14')
               )}>
@@ -389,14 +389,14 @@ const MiniApp: FC<Props> = ({
           </Tooltip>
           <div
             className={cn(
-              'w-full select-none text-center',
+              'w-full text-center select-none',
               compact || overlay ? 'text-foreground' : 'text-muted-foreground',
               isLaunchpad
                 ? overlay
                   ? 'truncate text-sm'
                   : compact
                     ? 'mt-1 truncate text-xs'
-                    : 'mt-2 min-h-9 max-w-[92px] overflow-hidden whitespace-normal text-[13px] leading-[18px] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] [display:-webkit-box] [overflow-wrap:anywhere]'
+                    : 'mt-2 [display:-webkit-box] min-h-9 max-w-[92px] overflow-hidden text-[13px] leading-[18px] [overflow-wrap:anywhere] whitespace-normal [-webkit-box-orient:vertical] [-webkit-line-clamp:2]'
                 : 'mt-[5px] max-w-20 text-xs leading-normal'
             )}>
             {isLaunchpad ? displayName : <MarqueeText>{displayName}</MarqueeText>}

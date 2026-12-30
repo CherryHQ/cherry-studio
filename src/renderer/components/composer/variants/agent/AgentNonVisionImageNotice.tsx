@@ -19,7 +19,7 @@ export function AgentNonVisionImageNotice({ canChangeModel, onRemoveImages }: Pr
       data-ui="agent.composer.non-vision-image-notice"
       className="relative mb-1.5 flex flex-wrap items-center gap-2 rounded-2xl border-[0.5px] border-border bg-background/90 p-1.5 pl-3 backdrop-blur">
       <TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden />
-      <div className="min-w-0 flex-1 basis-48 break-words text-xs leading-snug text-foreground">
+      <div className="min-w-0 flex-1 basis-48 text-xs leading-snug break-words text-foreground">
         {t('agent.input.non_vision_image.blocked')}
       </div>
       {canChangeModel && (

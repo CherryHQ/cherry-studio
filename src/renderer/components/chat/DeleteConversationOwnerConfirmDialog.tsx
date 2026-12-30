@@ -163,7 +163,7 @@ export function DeleteConversationOwnerConfirmDialog({
             }>
             <Label htmlFor={checkboxId}>{checkboxLabel}</Label>
           </ControlRow>
-          {childrenHint && <p className="pl-6 text-muted-foreground text-xs">{childrenHint}</p>}
+          {childrenHint && <p className="pl-6 text-xs text-muted-foreground">{childrenHint}</p>}
         </div>
       }
     />

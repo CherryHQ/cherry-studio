@@ -40,7 +40,7 @@ export function ReplyDraftForm({
         event.preventDefault()
         if (canSave) onSave(text)
       }}>
-      <blockquote className="rounded-e-md border-primary border-s-2 bg-muted text-muted-foreground text-sm">
+      <blockquote className="rounded-e-md border-s-2 border-primary bg-muted text-sm text-muted-foreground">
         {sourceMessageId && onLocate ? (
           <Button
             type="button"
@@ -48,10 +48,10 @@ export function ReplyDraftForm({
             aria-label={t('chat.input.locate_editing_message')}
             className="block h-auto w-full rounded-s-none px-3 py-2 text-start whitespace-normal"
             onClick={() => onLocate(sourceMessageId)}>
-            <span className="line-clamp-3 whitespace-pre-wrap break-words">{quote.selectedText}</span>
+            <span className="line-clamp-3 break-words whitespace-pre-wrap">{quote.selectedText}</span>
           </Button>
         ) : (
-          <div className="line-clamp-3 whitespace-pre-wrap break-words px-3 py-2">{quote.selectedText}</div>
+          <div className="line-clamp-3 px-3 py-2 break-words whitespace-pre-wrap">{quote.selectedText}</div>
         )}
       </blockquote>
       <Textarea.Input

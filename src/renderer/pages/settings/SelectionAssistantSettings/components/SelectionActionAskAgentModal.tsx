@@ -45,14 +45,14 @@ const SelectionActionAskAgentModal: FC<SelectionActionAskAgentModalProps> = ({
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <div className="text-foreground text-sm">{t('selection.settings.ask_agent_modal.agent')}</div>
+            <div className="text-sm text-foreground">{t('selection.settings.ask_agent_modal.agent')}</div>
             <SelectionAgentPicker value={agentId ?? builtinAssistantId} onChange={setAgentId} />
           </div>
           <div className="flex flex-col gap-2">
-            <div className="text-foreground text-sm">{t('selection.settings.ask_agent_modal.workspace')}</div>
+            <div className="text-sm text-foreground">{t('selection.settings.ask_agent_modal.workspace')}</div>
             <SelectionWorkspacePicker value={workspace} onChange={setWorkspace} />
           </div>
-          <div className="text-muted-foreground text-xs">{t('selection.settings.ask_agent_modal.hint')}</div>
+          <div className="text-xs text-muted-foreground">{t('selection.settings.ask_agent_modal.hint')}</div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>

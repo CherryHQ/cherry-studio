@@ -154,7 +154,7 @@ export function SectionHeader({ section, className, ref, style, ...props }: Sect
       ref={ref}
       style={style}
       className={cn(
-        'group/resource-list-section flex w-full items-center text-foreground text-sm',
+        'group/resource-list-section flex w-full items-center text-sm text-foreground',
         RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className,
         className
       )}
@@ -287,7 +287,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
   // buckets (time ranges, pinned) take the same recessed typography as the section headers above
   // them, so the list has exactly two voices instead of three.
   const groupHeaderLabelClassName = cn(
-    'min-w-0 overflow-hidden text-clip whitespace-nowrap text-left text-inherit',
+    'min-w-0 overflow-hidden text-left text-clip whitespace-nowrap text-inherit',
     labelOverflow.overflowing && RESOURCE_LIST_TITLE_FADE_CLASS,
     RESOURCE_LIST_LABEL_CLASS,
     // The same weight an item row and the entity rail give a selected row: this header is standing
@@ -406,9 +406,9 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
       {groupHeaderAction && (
         <div
           className={cn(
-            '-ml-1.5 pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
+            'pointer-events-none -ml-1.5 grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 motion-reduce:transition-none',
             !hasLeadingSlot && '-mr-1',
-            'group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
+            'group-hover/resource-list-group:pointer-events-auto group-hover/resource-list-group:grid-cols-[1fr] group-hover/resource-list-group:opacity-100 group-has-[:focus-visible]/resource-list-group:pointer-events-auto group-has-[:focus-visible]/resource-list-group:grid-cols-[1fr] group-has-[:focus-visible]/resource-list-group:opacity-100 has-data-[state=open]:pointer-events-auto has-data-[state=open]:grid-cols-[1fr] has-data-[state=open]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100'
           )}
           onClick={stopEventPropagation}
           onContextMenu={stopEventPropagation}
@@ -425,7 +425,7 @@ export function GroupHeader({ group, className, ref, style, onContextMenu, ...pr
       ref={setHeaderRef}
       style={style}
       className={cn(
-        'group/resource-list-group flex w-full items-center text-foreground text-sm',
+        'group/resource-list-group flex w-full items-center text-sm text-foreground',
         RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className,
         className
       )}

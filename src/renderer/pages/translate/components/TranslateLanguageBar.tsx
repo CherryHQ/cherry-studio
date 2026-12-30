@@ -187,7 +187,7 @@ const TranslateLanguageBar: FC<Props> = ({
                 <span className="text-sm leading-none">{bidirectionalSource.emoji}</span>
                 <span className="truncate">{bidirectionalSource.label}</span>
               </span>
-              <ArrowLeftRight size={14} className="text-foreground-tertiary shrink-0" />
+              <ArrowLeftRight size={14} className="shrink-0 text-foreground-tertiary" />
               <span className="flex min-w-0 items-center gap-1.5">
                 <span className="text-sm leading-none">{bidirectionalTarget.emoji}</span>
                 <span className="truncate">{bidirectionalTarget.label}</span>
@@ -198,7 +198,7 @@ const TranslateLanguageBar: FC<Props> = ({
       ) : (
         <>
           {!showSourceControls && (
-            <span aria-hidden="true" className="text-muted-foreground shrink-0 text-sm">
+            <span aria-hidden="true" className="shrink-0 text-sm text-muted-foreground">
               {t('translate.translate_to')}
             </span>
           )}

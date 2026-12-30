@@ -50,7 +50,7 @@ export default function VideoFilePreview({ filePath, fileName, refreshKey }: Fil
           {status === 'loading' ? (
             <div
               role="status"
-              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-muted-foreground text-sm">
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
               <LoaderCircle className="size-4 animate-spin" aria-hidden />
               <span>{t('file_preview.loading')}</span>
             </div>

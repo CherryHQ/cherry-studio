@@ -86,7 +86,7 @@ const WebSearchSettings: FC = () => {
                       </span>
                     )}
                   </SettingRowTitle>
-                  <div className="ml-auto flex min-w-0 max-w-full items-center justify-end gap-3">
+                  <div className="ml-auto flex max-w-full min-w-0 items-center justify-end gap-3">
                     <OverflowTitle title={selectedEntry.provider.name}>
                       <span className="min-w-0 truncate text-sm text-muted-foreground">
                         {selectedEntry.provider.name}

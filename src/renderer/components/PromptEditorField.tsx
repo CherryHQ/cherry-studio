@@ -38,7 +38,7 @@ export function PromptEditorIconButton({
       onClick={onClick}
       className={cn(
         'flex min-h-0 items-center justify-center rounded-md border border-border-subtle bg-background text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0 disabled:opacity-40',
-        showLabel ? 'h-6 gap-1 px-2 py-0 font-normal text-xs' : 'size-6 p-0'
+        showLabel ? 'h-6 gap-1 px-2 py-0 text-xs font-normal' : 'size-6 p-0'
       )}>
       {icon}
       {showLabel ? label : null}

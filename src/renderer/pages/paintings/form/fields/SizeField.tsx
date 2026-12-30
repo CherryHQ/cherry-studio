@@ -31,7 +31,7 @@ export default function SizeField({ item, painting, onChange }: PaintingFieldCom
           step={1}
           className="flex-1"
         />
-        <span className="text-muted-foreground text-xs">x</span>
+        <span className="text-xs text-muted-foreground">x</span>
         <InputNumber
           aria-label={t('paintings.generate.height')}
           placeholder={t('paintings.generate.height')}
@@ -42,7 +42,7 @@ export default function SizeField({ item, painting, onChange }: PaintingFieldCom
           step={1}
           className="flex-1"
         />
-        <span className="text-muted-foreground text-xs">px</span>
+        <span className="text-xs text-muted-foreground">px</span>
       </RowFlex>
     </div>
   )

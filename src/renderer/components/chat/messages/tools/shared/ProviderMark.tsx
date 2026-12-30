@@ -25,7 +25,7 @@ function ProviderMark({ iconRef, fallback }: { iconRef?: IconRef; fallback: Reac
       height={14}
       viewBox={iconRef.key === 'serpkite' ? '0 0 120 120' : '15 15 90 90'}
       className={cn(
-        'shrink-0 [&>path:first-child]:hidden [&_rect]:hidden [&_path:not(mask_*)]:fill-current',
+        'shrink-0 [&_path:not(mask_*)]:fill-current [&_rect]:hidden [&>path:first-child]:hidden',
         // These two marks have a solid disc beneath the foreground artwork.
         (iconRef.key === 'duck' || iconRef.key === 'yuanbao') && '[&_g[mask]>path:first-child]:hidden',
         iconRef.key === 'yuanbao' && '[&_g[mask]>path:nth-child(2)]:opacity-50'
@@ -58,7 +58,7 @@ function MarketplaceMark({ connector }: { connector: keyof typeof artwork }) {
           href={artwork[connector]}
           width={14}
           height={14}
-          className={connector === 'qveris' ? 'contrast-150' : 'invert contrast-200'}
+          className={connector === 'qveris' ? 'contrast-150' : 'contrast-200 invert'}
         />
       </mask>
       <rect width={14} height={14} fill="currentColor" mask={`url(#${id})`} />

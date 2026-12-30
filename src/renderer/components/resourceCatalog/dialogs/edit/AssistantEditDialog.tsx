@@ -746,7 +746,7 @@ function AssistantSettingsCards({
         </SettingsRow>
         {/* The "Other language…" input spans the next grid row, under the name and the select. */}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-1.5 [&>input]:col-span-2 [&>input]:mt-2">
-          <span className="text-foreground text-sm">{t('library.config.agent.field.language.label')}</span>
+          <span className="text-sm text-foreground">{t('library.config.agent.field.language.label')}</span>
           <ReplyLanguageSelect
             value={{ languageMode: values.languageMode, languageCustom: values.languageCustom }}
             onChange={(patch) => setFormValues<AssistantEditFormValues>(form, patch)}
@@ -954,14 +954,14 @@ function ContextManagementFields({
       {!globalDefaults.enabled ? (
         // Stored but inert while the global master switch is off — say so
         // rather than showing live-looking controls.
-        <div className="-mt-2 text-muted-foreground text-xs leading-5">
+        <div className="-mt-2 text-xs leading-5 text-muted-foreground">
           {t('library.config.basic.context_globally_disabled')}
         </div>
       ) : null}
       {!values.contextOverrideEnabled && globalDefaults.enabled ? (
         // Name what is being inherited: the values only become visible once the
         // override is on, so without this the user overrides a blank.
-        <div className="-mt-2 text-muted-foreground text-xs leading-5">
+        <div className="-mt-2 text-xs leading-5 text-muted-foreground">
           {t('library.config.basic.context_inherited', {
             compress: globalDefaults.compressEnabled
               ? t('library.config.basic.context_inherited_compress_on')

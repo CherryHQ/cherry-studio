@@ -108,8 +108,8 @@ function KnowledgeBasesSection({ assistant, onManage }: { assistant: Assistant; 
       {linked.map((base) => (
         <div key={base.id} className="flex min-h-11 items-center gap-2.5 py-1">
           <KnowledgeBaseAvatar />
-          <span className="min-w-0 flex-1 truncate text-foreground text-sm">{base.name}</span>
-          <span className="shrink-0 text-muted-foreground text-xs">
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{base.name}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">
             {t('library.config.knowledge.doc_count', { count: base.itemCount })}
           </span>
         </div>

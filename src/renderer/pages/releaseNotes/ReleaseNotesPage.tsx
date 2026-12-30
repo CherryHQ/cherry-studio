@@ -47,10 +47,10 @@ export default function ReleaseNotesPage() {
         bordered
         className="my-0 h-10.5"
         title={t('settings.about.releases.title')}
-        action={<span className="text-foreground-tertiary text-xs">v{releases[0].version}</span>}
+        action={<span className="text-xs text-foreground-tertiary">v{releases[0].version}</span>}
       />
       <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="min-h-0 flex-1">
-        <main className="mx-auto w-full min-w-0 max-w-3xl px-6 py-6">
+        <main className="mx-auto w-full max-w-3xl min-w-0 px-6 py-6">
           <Accordion type="multiple" value={expandedVersions} onValueChange={setExpandedVersions} className="min-w-0">
             {releases.map(({ releaseNotes, version }) => (
               <AccordionItem key={version} value={version} className="min-w-0 border-border-subtle first:border-t-0">
@@ -59,7 +59,7 @@ export default function ReleaseNotesPage() {
                 </AccordionTrigger>
                 <AccordionContent className="min-w-0 overflow-hidden pb-5">
                   <ReleaseNotes
-                    className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]"
+                    className="max-w-full min-w-0 [overflow-wrap:anywhere] break-words"
                     content={localizeReleaseNotes(releaseNotes, language)}
                   />
                 </AccordionContent>

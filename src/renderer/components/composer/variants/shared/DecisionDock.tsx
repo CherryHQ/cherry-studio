@@ -121,7 +121,7 @@ export function DecisionDock({
         )}>
         <div
           className={cn(
-            'flex min-h-9 shrink-0 items-center gap-1 px-2 text-muted-foreground text-xs',
+            'flex min-h-9 shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground',
             !input && 'rounded-xl bg-muted'
           )}>
           <div className="flex min-w-0 flex-1 items-center gap-2 pl-1">{title}</div>

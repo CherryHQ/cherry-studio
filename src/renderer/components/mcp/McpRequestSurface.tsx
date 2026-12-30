@@ -82,7 +82,7 @@ export function McpRequestSurface({
         data-composer-viewport-inset-target="">
         <DecisionDock title={source} actions={actions} input={input}>
           <div className="space-y-2">
-            <h2 className="break-words text-sm font-medium">{title}</h2>
+            <h2 className="text-sm font-medium break-words">{title}</h2>
             {description && <p className="text-xs text-muted-foreground">{description}</p>}
             {children}
           </div>

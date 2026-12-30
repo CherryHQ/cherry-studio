@@ -228,22 +228,22 @@ export function SkillDetails({ skillId }: { skillId: string }) {
               size="icon-sm"
               aria-label={t('common.back')}
               onClick={goBack}
-              className="-ml-1.5 mt-0.5 size-8 shrink-0 text-muted-foreground hover:text-foreground">
+              className="mt-0.5 -ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground">
               <ArrowLeft className="size-4" />
             </Button>
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h1 className="truncate font-semibold text-[22px] text-foreground leading-7 tracking-tight">
+                <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">
                   {skill.name}
                 </h1>
                 {skill.version && skill.version !== '0.0.0' ? (
-                  <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{skill.version}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{skill.version}</span>
                 ) : null}
                 <SkillSourceBadge source={effectiveSkillSource ?? skill.source} sourceUrl={skill.sourceUrl} />
                 {folder.data?.access === 'read_only' ? (
                   <Badge
                     variant="secondary"
-                    className="shrink-0 border-0 bg-secondary px-1.5 py-px font-normal text-muted-foreground text-xs">
+                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
                     {t('settings.skills.readOnly')}
                   </Badge>
                 ) : null}
@@ -253,7 +253,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
                 placement="bottom"
                 isOpen={descriptionOverflows ? undefined : false}
                 asChild>
-                <p ref={descriptionRef} className="mt-1 truncate text-[13px] text-muted-foreground leading-5">
+                <p ref={descriptionRef} className="mt-1 truncate text-[13px] leading-5 text-muted-foreground">
                   {descriptionText}
                 </p>
               </Tooltip>

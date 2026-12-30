@@ -173,7 +173,7 @@ const NoteEncodingDialog: FC<NoteEncodingDialogProps> = ({ open, files, defaultE
           <div className="flex flex-col gap-1.5">
             <Label>{t('notes.encoding_dialog.preview_label')}</Label>
             {activePreview.ok ? (
-              <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background-subtle p-3 font-mono text-sm text-foreground">
+              <pre className="max-h-60 overflow-y-auto rounded-md border border-border bg-background-subtle p-3 font-mono text-sm break-words whitespace-pre-wrap text-foreground">
                 {activePreview.text}
               </pre>
             ) : (

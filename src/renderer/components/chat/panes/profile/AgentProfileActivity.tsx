@@ -161,8 +161,8 @@ function ScheduledTasksSection({
                 className={cn('size-4 shrink-0', task.enabled ? 'text-muted-foreground' : 'text-foreground-tertiary')}
               />
               <span className="min-w-0">
-                <span className="block truncate text-foreground text-sm">{task.name}</span>
-                <span className="block truncate text-muted-foreground text-xs">
+                <span className="block truncate text-sm text-foreground">{task.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">
                   {task.enabled ? format.triggerSummary(task.trigger) : t('agent.tasks.status.paused')}
                 </span>
               </span>
@@ -176,7 +176,7 @@ function ScheduledTasksSection({
           </div>
         ))
       ) : (
-        <div className="py-3 text-center text-foreground-tertiary text-xs">{t('chat.profile_pane.tasks.empty')}</div>
+        <div className="py-3 text-center text-xs text-foreground-tertiary">{t('chat.profile_pane.tasks.empty')}</div>
       )}
       {editingTask ? (
         <SelectableTaskFormDialog
@@ -311,9 +311,9 @@ function WorkspaceSection({ workspace, sessionId }: { workspace: AgentProfileWor
     <>
       <span className="min-w-0 flex-1">
         <OverflowTitle title={workspace.path}>
-          <span className="block truncate text-foreground text-sm">{workspace.path}</span>
+          <span className="block truncate text-sm text-foreground">{workspace.path}</span>
         </OverflowTitle>
-        <span className="block text-muted-foreground text-xs">
+        <span className="block text-xs text-muted-foreground">
           {t(running ? 'chat.profile_pane.workspace.running' : 'chat.profile_pane.workspace.idle')}
         </span>
       </span>

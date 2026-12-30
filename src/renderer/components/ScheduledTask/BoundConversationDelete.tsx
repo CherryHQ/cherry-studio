@@ -36,7 +36,7 @@ export function BoundTaskDeleteOption({
   const several = taskNames.length > 1
   return (
     <div className="space-y-2">
-      <p className="text-muted-foreground text-xs">
+      <p className="text-xs text-muted-foreground">
         <Trans
           i18nKey={
             several
@@ -62,7 +62,7 @@ export function BoundTaskDeleteOption({
         </Label>
       </ControlRow>
       {checked && (
-        <p className="pl-6 text-muted-foreground text-xs">
+        <p className="pl-6 text-xs text-muted-foreground">
           {t(several ? 'scheduledTasks.conversation.delete.tasksHint' : 'scheduledTasks.conversation.delete.taskHint')}
         </p>
       )}

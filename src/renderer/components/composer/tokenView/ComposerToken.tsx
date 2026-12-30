@@ -454,7 +454,7 @@ function TokenPathTooltipContent({ path, sizeLabel }: { path: string; sizeLabel?
   return (
     <ScrollArea
       type="auto"
-      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb:currentColor] [--scrollbar-thumb-hover:currentColor]"
+      className="max-h-[min(24rem,calc(var(--radix-tooltip-content-available-height)-0.75rem))] [--scrollbar-thumb-hover:currentColor] [--scrollbar-thumb:currentColor]"
       contentProps={{ className: 'pr-3' }}>
       <span className="inline-flex max-w-full items-start gap-2.5 text-left" data-token-path-tooltip="">
         <span className="min-w-0 break-all" data-token-path="">
@@ -1227,7 +1227,7 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
   return (
     <NormalTooltip
       content={
-        <div className="wrap-anywhere whitespace-pre-wrap text-left">{truncateQuoteMiddle(quoteTooltipContent)}</div>
+        <div className="text-left wrap-anywhere whitespace-pre-wrap">{truncateQuoteMiddle(quoteTooltipContent)}</div>
       }
       side="top"
       sideOffset={6}
@@ -1243,7 +1243,7 @@ export function QuoteComposerToken(props: ComposerTokenProps) {
 function ReplyTokenPreviewContent({ quote, reply }: { quote: string; reply: string }) {
   return (
     <div className="flex flex-col gap-2 text-left" data-reply-token-preview="">
-      <blockquote className="line-clamp-3 whitespace-pre-wrap break-words rounded-e-md border-primary border-s-2 bg-muted px-3 py-2 text-muted-foreground text-sm">
+      <blockquote className="line-clamp-3 rounded-e-md border-s-2 border-primary bg-muted px-3 py-2 text-sm break-words whitespace-pre-wrap text-muted-foreground">
         {quote}
       </blockquote>
       {reply && <div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{reply}</div>}

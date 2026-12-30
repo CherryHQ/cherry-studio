@@ -130,7 +130,7 @@ const SplitPanePicker: FC<Props> = ({ occupiedAppId, onClose, className }) => {
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-140 flex-col gap-3 py-8">
-          <h2 className="m-0 px-4 py-0 font-semibold text-[14px] text-foreground opacity-80">
+          <h2 className="m-0 px-4 py-0 text-[14px] font-semibold text-foreground opacity-80">
             {t('miniApp.split.choose')}
           </h2>
           <div className={GRID_CLASS}>{miniApps.map(renderMiniApp)}</div>

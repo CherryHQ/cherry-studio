@@ -68,16 +68,16 @@ export function ResourceIdentityRow({
       <div className="min-w-40 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <OverflowTitle title={name}>
-            <span className="truncate font-medium text-[13px] text-foreground leading-5">{name}</span>
+            <span className="truncate text-[13px] leading-5 font-medium text-foreground">{name}</span>
           </OverflowTitle>
-          <span className="shrink-0 text-[11px] text-foreground-tertiary leading-5">
+          <span className="shrink-0 text-[11px] leading-5 text-foreground-tertiary">
             {kind === 'agent' ? t('library.type.agent') : t('library.type.assistant')}
           </span>
           {badge}
         </div>
         {meta ? (
           <div
-            className="truncate text-muted-foreground text-xs leading-4"
+            className="truncate text-xs leading-4 text-muted-foreground"
             title={typeof meta === 'string' ? meta : undefined}>
             {meta}
           </div>

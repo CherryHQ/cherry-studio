@@ -222,7 +222,7 @@ export function TopicListBody(props: TopicListBodyProps) {
       draggable={variant === 'draggable'}
       errorFallback={<ResourceList.ErrorState message={t('error.boundary.default.message')} />}
       emptyFallback={
-        <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
+        <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
           {t('chat.topics.empty.title')}
         </div>
       }

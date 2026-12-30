@@ -211,7 +211,7 @@ export function SessionAutomationsList({
               <OverflowTitle title={errorReason}>
                 <p
                   className={cn(
-                    'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
+                    'line-clamp-2 pl-5 text-[11px] leading-snug break-words',
                     watch.status === 'error' ? 'text-error' : 'text-warning'
                   )}>
                   {errorReason}

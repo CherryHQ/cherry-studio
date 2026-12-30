@@ -91,7 +91,7 @@ export default function LegacyUpgradeApp({ screen }: { screen: LegacyUpgradeScre
                 {install?.enabled && !install.prerequisite && (
                   <Button
                     variant="link"
-                    className="mt-2 ms-4 h-auto p-0"
+                    className="ms-4 mt-2 h-auto p-0"
                     disabled={locked}
                     onClick={() => void invoke(LegacyUpgradeChannels.Download, 'bridge')}>
                     {screen.download}

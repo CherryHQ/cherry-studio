@@ -164,7 +164,7 @@ export const CliIcon: FC<CliIconProps> = ({
                 'size-full overflow-hidden [&_[data-slot=cli-icon-mark]]:origin-center [&_[data-slot=cli-icon-mark]]:scale-[0.8]',
                 // Center the K on the tile and keep the blue accent in place relative to it.
                 id === CodeCli.KIMI_CODE
-                  ? '[&_[data-slot=cli-icon-mark]]:[transform-box:fill-box] [&_[data-slot=cli-icon-mark]]:translate-x-[9%] [&_[data-slot=cli-icon-mark]]:-translate-y-[1.5%]'
+                  ? '[&_[data-slot=cli-icon-mark]]:translate-x-[9%] [&_[data-slot=cli-icon-mark]]:-translate-y-[1.5%] [&_[data-slot=cli-icon-mark]]:[transform-box:fill-box]'
                   : '[&_[data-slot=cli-icon-mark]]:[transform-box:view-box]'
               )}
               style={{ borderRadius: SETTINGS_LIST_TILE_RADIUS }}

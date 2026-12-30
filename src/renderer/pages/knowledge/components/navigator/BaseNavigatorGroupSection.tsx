@@ -57,7 +57,7 @@ const BaseNavigatorGroupSection = ({
       className={cn(
         'relative border-none',
         isDragSource && 'opacity-30',
-        isDropTarget && !isDragSource && 'ring-1 ring-inset ring-primary'
+        isDropTarget && !isDragSource && 'ring-1 ring-primary ring-inset'
       )}>
       {group ? (
         <KnowledgeGroupRow

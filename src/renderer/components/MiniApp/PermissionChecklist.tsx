@@ -37,12 +37,12 @@ export const PermissionChecklist: FC<{
   return (
     <ul data-testid={testId} className="flex flex-col gap-3">
       {items.length === 0 ? (
-        <li className="text-muted-foreground text-xs">{emptyText}</li>
+        <li className="text-xs text-muted-foreground">{emptyText}</li>
       ) : (
         groupPermissionsByNamespace(items.map((item) => item.key)).map(({ namespace, leaves }) => (
           <li key={namespace} className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
-              <span className="font-medium text-sm">{permissionNamespaceTitle(t, namespace)}</span>
+              <span className="text-sm font-medium">{permissionNamespaceTitle(t, namespace)}</span>
               <InfoTooltip content={permissionNamespaceDescription(t, namespace)} iconProps={{ size: 14 }} />
               {namespace === 'network' && hosts && hosts.length > 0 && (
                 <Tooltip
@@ -53,7 +53,7 @@ export const PermissionChecklist: FC<{
                       ))}
                     </div>
                   }>
-                  <span className="ml-1 cursor-default text-muted-foreground text-xs underline decoration-dotted underline-offset-2">
+                  <span className="ml-1 cursor-default text-xs text-muted-foreground underline decoration-dotted underline-offset-2">
                     {t('miniApp.permission.allowed_hosts')}
                   </span>
                 </Tooltip>

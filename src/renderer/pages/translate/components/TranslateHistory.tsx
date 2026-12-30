@@ -181,7 +181,7 @@ const TranslateHistoryList: FC<Props> = ({ isOpen, onHistoryItemClick, onClose }
   const showHistoryActions = showStared || history.length > 0
   const header = (
     <div className="flex min-w-0 flex-1 items-center gap-2">
-      <span className="truncate font-semibold text-base text-foreground">{`${t('translate.history.title')} (${total})`}</span>
+      <span className="truncate text-base font-semibold text-foreground">{`${t('translate.history.title')} (${total})`}</span>
       <span className="flex-1" />
       {!selectedItem && showHistoryActions && (
         <div className="flex shrink-0 items-center gap-1">
@@ -338,17 +338,17 @@ const HistoryRow: FC<{
             aria-label={t('translate.history.file.badge')}
           />
         )}
-        <span className="rounded bg-muted px-1 py-px text-muted-foreground text-sm">
+        <span className="rounded bg-muted px-1 py-px text-sm text-muted-foreground">
           {item._sourceEmoji} {item._sourceLabel}
         </span>
         <ArrowRight size={8} className="text-foreground-tertiary" />
-        <span className="rounded bg-primary/10 px-1 py-px text-primary text-sm">
+        <span className="rounded bg-primary/10 px-1 py-px text-sm text-primary">
           {item._targetEmoji} {item._targetLabel}
         </span>
-        <span className="ml-auto text-foreground-tertiary text-sm">{item._createdAtLabel}</span>
+        <span className="ml-auto text-sm text-foreground-tertiary">{item._createdAtLabel}</span>
       </div>
-      <p className="line-clamp-1 text-muted-foreground text-sm">{item.sourceText}</p>
-      <p className="line-clamp-1 text-foreground text-sm">{item.targetText}</p>
+      <p className="line-clamp-1 text-sm text-muted-foreground">{item.sourceText}</p>
+      <p className="line-clamp-1 text-sm text-foreground">{item.targetText}</p>
     </div>
   )
 }
@@ -386,17 +386,17 @@ const HistoryDetail: FC<{
       <button
         type="button"
         onClick={onBack}
-        className="mb-3 flex items-center gap-1 rounded-md text-muted-foreground text-sm transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline">
+        className="mb-3 flex items-center gap-1 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:underline">
         <ChevronRight size={11} className="rotate-180" />
         <span>{t('translate.history.back')}</span>
       </button>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground text-sm">
+          <span className="rounded-sm bg-muted px-1.5 py-0.5 text-sm text-muted-foreground">
             {item._sourceEmoji} {item._sourceLabel}
           </span>
           <ArrowRight size={10} className="text-foreground-tertiary" />
-          <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-primary text-sm">
+          <span className="rounded-sm bg-primary/10 px-1.5 py-0.5 text-sm text-primary">
             {item._targetEmoji} {item._targetLabel}
           </span>
           <span className="flex-1" />
@@ -416,7 +416,7 @@ const HistoryDetail: FC<{
             aria-pressed={!!item.star}>
             <Star size={11} className={cn(item.star && 'fill-amber-500')} />
           </IconButton>
-          <span className="text-foreground-tertiary text-sm">{item._createdAtLabel}</span>
+          <span className="text-sm text-foreground-tertiary">{item._createdAtLabel}</span>
         </div>
         {item.kind === 'file' ? (
           <FileHistoryBody item={item} onReuse={(files) => onReuse(item, files)} />
@@ -424,23 +424,23 @@ const HistoryDetail: FC<{
           <>
             <div className="rounded-md bg-muted/40 p-3">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-foreground-tertiary text-sm">{t('translate.history.source')}</span>
+                <span className="text-sm text-foreground-tertiary">{t('translate.history.source')}</span>
                 <IconButton size="sm" onClick={() => void onCopy(item.sourceText)} aria-label={t('common.copy')}>
                   <Copy size={10} />
                 </IconButton>
               </div>
-              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed">
+              <p className="max-h-50 overflow-y-auto rounded-sm text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground">
                 {item.sourceText}
               </p>
             </div>
             <div className="rounded-md border border-border bg-accent/40 p-3">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-muted-foreground text-sm">{t('translate.history.target')}</span>
+                <span className="text-sm text-muted-foreground">{t('translate.history.target')}</span>
                 <IconButton size="sm" onClick={() => void onCopy(item.targetText)} aria-label={t('common.copy')}>
                   <Copy size={10} />
                 </IconButton>
               </div>
-              <p className="wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed">
+              <p className="max-h-50 overflow-y-auto rounded-sm text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground">
                 {item.targetText}
               </p>
             </div>
@@ -448,14 +448,14 @@ const HistoryDetail: FC<{
               <button
                 type="button"
                 onClick={() => onReuse(item)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
                 <Repeat size={11} />
                 <span>{t('translate.history.reuse')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void onCopy(item.targetText)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90">
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-sm text-primary-foreground transition-colors hover:opacity-90 focus-visible:opacity-90">
                 <Copy size={11} />
                 <span>{t('translate.history.copy_target')}</span>
               </button>
@@ -568,7 +568,7 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
           <button
             type="button"
             onClick={() => files && onReuse(files)}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-muted-foreground text-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-accent py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground">
             <Repeat size={11} />
             <span>{t('translate.history.file.preview')}</span>
           </button>
@@ -583,7 +583,7 @@ const FileHistoryBody: FC<{ item: DisplayedTranslateHistoryItem; onReuse: (files
               'Failed to open a translated file'
             )
           }
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-primary-foreground text-sm transition-colors hover:opacity-90 focus-visible:opacity-90 disabled:opacity-50">
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary py-1.5 text-sm text-primary-foreground transition-colors hover:opacity-90 focus-visible:opacity-90 disabled:opacity-50">
           <FileText size={11} />
           <span>{t('translate.history.file.open')}</span>
         </button>
@@ -600,10 +600,10 @@ const TranslationFileCard: FC<{
 }> = ({ label, fileName, highlighted, children }) => (
   <div className={cn('rounded-md p-3', highlighted ? 'border border-border bg-accent/40' : 'bg-muted/40')}>
     <div className="mb-2 flex items-center justify-between gap-2">
-      <span className="text-foreground-tertiary text-sm">{label}</span>
+      <span className="text-sm text-foreground-tertiary">{label}</span>
       <div className="flex shrink-0 items-center gap-1">{children}</div>
     </div>
-    <p className="wrap-break-word flex items-center gap-1.5 text-foreground text-sm leading-relaxed">
+    <p className="flex items-center gap-1.5 text-sm leading-relaxed wrap-break-word text-foreground">
       <FileIcon path={fileName} width={12} height={12} className="shrink-0" />
       <span className="min-w-0 break-all">{fileName}</span>
     </p>

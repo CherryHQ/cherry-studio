@@ -58,7 +58,7 @@ export function FileSidebar({
         label={entry.label(t)}
         suffix={
           count !== undefined && count > 0 ? (
-            <span className="text-xs font-normal tabular-nums text-muted-foreground">{count}</span>
+            <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>
           ) : null
         }
         active={active}

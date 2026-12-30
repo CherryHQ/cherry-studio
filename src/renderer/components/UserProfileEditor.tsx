@@ -224,7 +224,7 @@ export function UserProfileEditor() {
               if (!savingUserName.current) cancelEditingUserName()
             }
           }}
-          className="h-8 field-sizing-content w-auto min-w-20 max-w-full rounded-lg bg-accent/40 px-2 py-0 text-center text-2xl leading-none font-semibold md:text-2xl"
+          className="field-sizing-content h-8 w-auto max-w-full min-w-20 rounded-lg bg-accent/40 px-2 py-0 text-center text-2xl leading-none font-semibold md:text-2xl"
           maxLength={30}
           readOnly={isSavingUserName}
         />
@@ -232,7 +232,7 @@ export function UserProfileEditor() {
         <Button
           type="button"
           aria-label={t('settings.general.user_name.label')}
-          className="h-8 min-w-0 max-w-full px-2 py-0 text-2xl leading-none font-semibold hover:text-foreground focus-visible:text-foreground"
+          className="h-8 max-w-full min-w-0 px-2 py-0 text-2xl leading-none font-semibold hover:text-foreground focus-visible:text-foreground"
           onClick={startEditingUserName}
           size="sm"
           variant="link">

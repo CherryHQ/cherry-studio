@@ -103,7 +103,7 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
       )}
       {state.kind === 'review' && (
         <>
-          <p className="mb-2 break-all text-sm text-muted-foreground">
+          <p className="mb-2 text-sm break-all text-muted-foreground">
             {t('message.tools.mcp_app.origins', { origins: state.view.origins.join(', ') })}
           </p>
           <Button

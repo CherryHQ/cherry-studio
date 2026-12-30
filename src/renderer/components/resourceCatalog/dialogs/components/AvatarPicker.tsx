@@ -342,7 +342,7 @@ export function AvatarPicker({
                 event.stopPropagation()
                 onReset()
               }}
-              className="absolute -top-1 -right-1 z-10 flex size-5 items-center justify-center rounded-full border-2 border-background bg-muted text-muted-foreground opacity-0 shadow-xs transition-opacity hover:bg-destructive hover:text-destructive-foreground focus-visible:opacity-100 group-hover/avatar:opacity-100">
+              className="absolute -top-1 -right-1 z-10 flex size-5 items-center justify-center rounded-full border-2 border-background bg-muted text-muted-foreground opacity-0 shadow-xs transition-opacity group-hover/avatar:opacity-100 hover:bg-destructive hover:text-destructive-foreground focus-visible:opacity-100">
               <X className="size-3" aria-hidden />
             </button>
           </Tooltip>
@@ -370,7 +370,7 @@ export function AvatarPicker({
         onInteractOutside={(event) => event.target === inputRef.current && event.preventDefault()}>
         <fieldset disabled={pending} aria-busy={pending} className="m-0 min-w-0 border-0 p-0">
           <div className="flex items-center justify-between gap-2 px-3 pt-3">
-            <span className="font-medium text-foreground text-sm">{ariaLabel}</span>
+            <span className="text-sm font-medium text-foreground">{ariaLabel}</span>
             {/* Keeps the header height when the upload tab hides 🎲. */}
             <div className="flex h-8 items-center">
               {activeTab !== 'upload' ? (
@@ -559,7 +559,7 @@ export function AvatarPicker({
                     zoneDragging && 'border-primary bg-primary/5 text-foreground'
                   )}>
                   <ImageUp className="size-6" aria-hidden />
-                  <span className="font-medium text-foreground text-sm">{uploadLabel}</span>
+                  <span className="text-sm font-medium text-foreground">{uploadLabel}</span>
                   <span className="text-xs">{t('library.config.dialogs.create.avatar_upload_hint')}</span>
                 </button>
               )}

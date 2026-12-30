@@ -38,7 +38,7 @@ function GlobToolTrailing({ output }: { output?: GlobToolOutputType }) {
   if (!output) return null
   const lineCount = countLines(output)
   return (
-    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+    <span className="shrink-0 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
       {t('message.tools.units.file', { count: lineCount })}
     </span>
   )

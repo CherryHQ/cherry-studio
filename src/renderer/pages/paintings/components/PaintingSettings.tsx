@@ -153,7 +153,7 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
                 onGenerateRandomSeed={onGenerateRandomSeed}
               />
               {field !== item && (
-                <p className="text-muted-foreground mt-1.5 text-xs leading-snug">
+                <p className="mt-1.5 text-xs leading-snug text-muted-foreground">
                   {t('paintings.upscale.requires_2k_for_8k')}
                 </p>
               )}

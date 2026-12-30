@@ -38,7 +38,7 @@ export default function ModelCheckStatus({ result, apiKeyEntries, savingKeyId, o
   if (result.kind === 'checking') {
     return (
       <span
-        className="inline-flex h-7 items-center gap-1 px-2 text-muted-foreground text-xs"
+        className="inline-flex h-7 items-center gap-1 px-2 text-xs text-muted-foreground"
         aria-label={`${result.model.name}: ${t('settings.models.check.status_checking')}`}>
         <Loader2 className="size-4 text-muted-foreground motion-safe:animate-spin" />
         <span>{t('settings.models.check.status_checking')}</span>
@@ -78,13 +78,13 @@ export default function ModelCheckStatus({ result, apiKeyEntries, savingKeyId, o
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-96 w-96 overflow-y-auto p-3">
-        <div className="mb-2 font-medium text-sm">{result.model.name}</div>
+        <div className="mb-2 text-sm font-medium">{result.model.name}</div>
         {result.kind === 'skipped' ? (
-          <p className="whitespace-pre-wrap text-muted-foreground text-xs">{getSkipText(result, t)}</p>
+          <p className="text-xs whitespace-pre-wrap text-muted-foreground">{getSkipText(result, t)}</p>
         ) : (
           <>
             {result.kind === 'failed' && result.keyResults.length === 0 && result.error ? (
-              <p className="mb-2 whitespace-pre-wrap break-words text-error text-xs">
+              <p className="mb-2 text-xs break-words whitespace-pre-wrap text-error">
                 {healthCheckErrorToDisplayString(result.error)}
               </p>
             ) : null}

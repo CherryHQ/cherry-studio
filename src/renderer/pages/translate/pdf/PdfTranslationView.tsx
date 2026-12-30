@@ -329,7 +329,7 @@ const PdfTranslationView = ({
           header={
             <>
               <OverflowTitle title={file.name}>
-                <span className="truncate font-medium text-foreground text-sm">{file.name}</span>
+                <span className="truncate text-sm font-medium text-foreground">{file.name}</span>
               </OverflowTitle>
               <span className="flex-1" />
               <Tooltip content={t('translate.pdf.action.close')} delay={800}>
@@ -350,7 +350,7 @@ const PdfTranslationView = ({
         <PdfPane
           header={
             <>
-              <span className="shrink-0 text-foreground-muted text-xs">
+              <span className="text-foreground-muted shrink-0 text-xs">
                 {textFallback ? t('translate.pdf.pane.translated_text') : t('translate.pdf.pane.translated')}
               </span>
               <span className="flex-1" />
@@ -479,7 +479,7 @@ const CenteredLoading = ({ label, description }: { label: string; description?: 
   <div className="flex h-full items-center justify-center px-4">
     <div className="flex max-w-full flex-col items-center gap-1 text-center">
       <LoadingState label={label} />
-      {description ? <p className="max-w-sm text-muted-foreground text-xs">{description}</p> : null}
+      {description ? <p className="max-w-sm text-xs text-muted-foreground">{description}</p> : null}
     </div>
   </div>
 )
@@ -514,7 +514,7 @@ const PdfProgress = ({
           labelClassName="font-medium text-foreground text-xs"
         />
       </div>
-      <span className="max-w-64 text-foreground text-sm">{label}</span>
+      <span className="max-w-64 text-sm text-foreground">{label}</span>
     </div>
   )
 }
@@ -531,10 +531,10 @@ const PdfPane = ({
   <section
     className={
       bordered
-        ? 'flex min-h-0 min-w-0 flex-col border-border border-t-[0.5px] lg:border-t-0 lg:border-l-[0.5px]'
+        ? 'flex min-h-0 min-w-0 flex-col border-t-[0.5px] border-border lg:border-t-0 lg:border-l-[0.5px]'
         : 'flex min-h-0 min-w-0 flex-col'
     }>
-    <div className="flex min-h-10 shrink-0 items-center gap-3 border-border border-b-[0.5px] px-3 py-1.5">{header}</div>
+    <div className="flex min-h-10 shrink-0 items-center gap-3 border-b-[0.5px] border-border px-3 py-1.5">{header}</div>
     <div className="min-h-0 flex-1">{children}</div>
   </section>
 )

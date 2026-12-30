@@ -146,7 +146,7 @@ export function UsageEntriesTable({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {!hideTitle && <UsagePanelTitle>{t('settings.usage.explore.entries')}</UsagePanelTitle>}
           {hideTitle && (
-            <span className="text-xs font-medium tabular-nums text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
               {t('settings.usage.explore.totalEntries', { count: entryTotal })}
             </span>
           )}
@@ -168,7 +168,7 @@ export function UsageEntriesTable({
         {(!hideTitle || onExport) && (
           <div className="flex items-center gap-2">
             {!hideTitle && (
-              <div className="text-xs tabular-nums text-foreground-tertiary">
+              <div className="text-xs text-foreground-tertiary tabular-nums">
                 {t('settings.usage.explore.totalEntries', { count: entryTotal })}
               </div>
             )}
@@ -282,7 +282,7 @@ export function UsageEntriesTable({
                                 sourceType={entry.sourceType}
                                 sourceIcon={entry.sourceIcon}
                                 size={14}
-                                className="max-w-full gap-1.5 rounded-full bg-muted/60 px-2.5 py-0.5 text-xs leading-4 font-medium text-foreground-secondary [&>span:last-child]:truncate">
+                                className="text-foreground-secondary max-w-full gap-1.5 rounded-full bg-muted/60 px-2.5 py-0.5 text-xs leading-4 font-medium [&>span:last-child]:truncate">
                                 {sourceName}
                               </UsageSourceLabel>
                             ) : (
@@ -342,7 +342,7 @@ export function UsageEntriesTable({
                                       <span className="text-muted-foreground">
                                         {t('settings.usage.table.localEstimate')}
                                       </span>
-                                      <span className="font-medium tabular-nums text-foreground">{formattedCost}</span>
+                                      <span className="font-medium text-foreground tabular-nums">{formattedCost}</span>
                                     </div>
                                     <p className="text-[11px] leading-4 text-muted-foreground">
                                       {t('settings.usage.table.freeEstimateBasis')}

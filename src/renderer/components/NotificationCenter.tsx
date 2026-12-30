@@ -112,7 +112,7 @@ function NotificationItem({
           aria-label={task ? undefined : record.title}
           aria-describedby={record.readAt === null ? unreadDescriptionId : undefined}
           aria-expanded={expandable ? expanded : undefined}
-          className="block h-auto w-full min-w-0 whitespace-normal px-2 py-2 text-left group-hover:bg-accent group-focus-within:bg-accent"
+          className="block h-auto w-full min-w-0 px-2 py-2 text-left whitespace-normal group-focus-within:bg-accent group-hover:bg-accent"
           disabled={activating}
           onClick={() => void activate()}>
           <span
@@ -163,7 +163,7 @@ function NotificationItem({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="absolute top-3 right-1 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground focus-visible:text-foreground"
+          className="absolute top-3 right-1 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-foreground focus-visible:text-foreground"
           aria-label={t('notification.center.dismiss')}
           disabled={dismissing}
           onClick={() =>
@@ -326,7 +326,7 @@ export function NotificationCenterButton({
         center.toggle(drawerSide)
         onRequestClose?.()
       }}>
-      <Bell className="!text-muted-foreground size-4" aria-hidden="true" />
+      <Bell className="size-4 !text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1 text-left">{t('settings.notification.title')}</span>
       {center.hasUnread && (
         <span className="size-1.5 shrink-0 rounded-full bg-destructive">
@@ -417,7 +417,7 @@ export function NotificationCenterProvider({
             width: 'min(384px, 100%)',
             maxWidth: 'none'
           }}
-          className="pointer-events-auto absolute overflow-hidden rounded-[12px] border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg motion-reduce:transition-none motion-reduce:animate-none"
+          className="pointer-events-auto absolute overflow-hidden rounded-[12px] border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg motion-reduce:animate-none motion-reduce:transition-none"
           onEscapeKeyDown={() => {
             returnFocus.current = true
           }}

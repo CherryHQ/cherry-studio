@@ -154,7 +154,7 @@ function ModelIntroduction({ url, summary, pending }: { url?: string; summary?: 
   return (
     <Markdown
       id="local-model-readme"
-      className="min-w-0 text-sm wrap-anywhere [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_p:empty]:hidden [&_p]:whitespace-normal! [&_img]:max-w-full [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:my-0.5! [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:align-middle"
+      className="min-w-0 text-sm wrap-anywhere [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:my-0.5! [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:align-middle [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_img]:max-w-full [&_p]:whitespace-normal! [&_p:empty]:hidden"
       disallowedElements={['style', 'script', 'iframe', 'form', 'video', 'audio']}>
       {data}
     </Markdown>
@@ -314,7 +314,7 @@ export function LocalModelDetail({
         {variants.length > 1 && (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="min-h-11 h-auto w-full justify-start gap-3 px-3 py-2">
+              <Button variant="outline" className="h-auto min-h-11 w-full justify-start gap-3 px-3 py-2">
                 <Variant model={model} release={release} />
                 <ChevronsUpDown className="ms-auto shrink-0" />
               </Button>
@@ -352,7 +352,7 @@ export function LocalModelDetail({
             <ModelIntroduction url={readme} summary={summary} pending={locating} />
           </ScrollArea>
         </TabsContent>
-        <TabsContent value="files" className="min-h-0 data-[state=active]:flex flex-col gap-2">
+        <TabsContent value="files" className="min-h-0 flex-col gap-2 data-[state=active]:flex">
           <ScrollArea
             className="max-h-72 @2xl:max-h-none @2xl:flex-1"
             viewportProps={{ className: 'overscroll-contain' }}
@@ -432,7 +432,7 @@ export function LocalModelBrowser<T extends BrowserEntry>({
   const current = variants?.find((m) => m.id === selected) ?? variants?.[0]
   return (
     <div className={models.length ? '@container min-h-0 flex-1 px-4' : '@container px-4'}>
-      <div className="grid gap-4 @2xl:h-full @2xl:grid-rows-[minmax(0,1fr)] @2xl:grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] @4xl:gap-7">
+      <div className="grid gap-4 @2xl:h-full @2xl:grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] @2xl:grid-rows-[minmax(0,1fr)] @4xl:gap-7">
         <div className="min-w-0 @2xl:flex @2xl:min-h-0 @2xl:flex-col">
           <div className="mb-2 flex items-center gap-1">
             <InputGroup className="h-8 min-w-0 flex-1">

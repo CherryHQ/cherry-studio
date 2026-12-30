@@ -123,10 +123,10 @@ const InputBar = ({
         onPointerDown={markDictationTarget}
         onKeyDown={handleKeyDown}
         onChange={handleChange}
-        className="placeholder:text-muted-foreground h-auto rounded-none border-0 bg-transparent px-0 py-0 text-lg shadow-none [-webkit-app-region:no-drag] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+        className="h-auto rounded-none border-0 bg-transparent px-0 py-0 text-lg shadow-none [-webkit-app-region:no-drag] placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
       />
       {enabled && dictationStatus && (
-        <span role="status" className="text-muted-foreground text-xs">
+        <span role="status" className="text-xs text-muted-foreground">
           {dictationStatus}
           {dictationError && `: ${dictationError}`}
         </span>
@@ -164,7 +164,7 @@ const InputBar = ({
       )}
       {enabled && ['starting', 'stopping', 'transcribing'].includes(dictation.phase) && (
         <>
-          <LoaderCircle aria-hidden className="text-muted-foreground size-4 animate-spin" />
+          <LoaderCircle aria-hidden className="size-4 animate-spin text-muted-foreground" />
           <Button
             type="button"
             variant="ghost"

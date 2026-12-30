@@ -1,5 +1,11 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.6.0
+
+### Minor Changes
+
+- [#31115](https://github.com/CherryHQ/cherry-studio/pull/31115) [`4bdeb58`](https://github.com/CherryHQ/cherry-studio/commit/4bdeb5856f1372151fe7054af24d4eff9f4fd4a4) Thanks [@DeJeune](https://github.com/DeJeune)! - Accept local icon symbols with a portable fallback and expose the symbol schema for plugin authors.
+
 ## 0.5.0
 
 ### Minor Changes

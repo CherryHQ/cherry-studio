@@ -43,7 +43,7 @@ const CapsuleStack: FC<{ displayId: number }> = ({ displayId }) => {
 
   return (
     // Main caps the host at the work area; a taller stack scrolls, starting from the corner end.
-    <div className="flex max-h-screen flex-col-reverse overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="flex max-h-screen [scrollbar-width:none] flex-col-reverse overflow-y-auto [&::-webkit-scrollbar]:hidden">
       {/* Column-reverse puts the first capsule nearest the corner; the padding leaves room for the shadows. */}
       <div ref={stackRef} className="flex shrink-0 flex-col-reverse items-end gap-2 p-2">
         {visible.map((capsule) => (
@@ -53,7 +53,7 @@ const CapsuleStack: FC<{ displayId: number }> = ({ displayId }) => {
         {foldable && (
           <button
             type="button"
-            className="sticky top-2 h-9 rounded-full border border-border bg-popover px-3 text-muted-foreground text-xs shadow-md"
+            className="sticky top-2 h-9 rounded-full border border-border bg-popover px-3 text-xs text-muted-foreground shadow-md"
             onClick={() => setExpanded(!expanded)}>
             {expanded
               ? t('selection.agent.capsule.show_less')
@@ -93,7 +93,7 @@ const Capsule: FC<{ capsule: SelectionAgentCapsule }> = ({ capsule }) => {
   return (
     <div
       className={cn(
-        'group flex h-9 items-center gap-1 rounded-full border bg-popover pr-3 text-foreground text-xs shadow-md hover:pr-1.5',
+        'group flex h-9 items-center gap-1 rounded-full border bg-popover pr-3 text-xs text-foreground shadow-md hover:pr-1.5',
         waitsOnUser ? 'border-warning-border bg-warning-subtle' : 'border-border'
       )}>
       <button
@@ -119,7 +119,7 @@ const Capsule: FC<{ capsule: SelectionAgentCapsule }> = ({ capsule }) => {
       <button
         type="button"
         aria-label={t('common.close')}
-        className="hidden size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-accent group-hover:inline-flex"
+        className="hidden size-5 items-center justify-center rounded-full text-muted-foreground group-hover:inline-flex hover:bg-accent"
         onClick={() => void ipcApi.request('selection.close_agent_window', capsule.windowId)}>
         <X className="size-3" />
       </button>

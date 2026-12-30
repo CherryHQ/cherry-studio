@@ -34,7 +34,7 @@ export function ProfilePaneFrame({
             variant="ghost"
             size="sm"
             onClick={onBack}
-            className="h-8 min-w-0 gap-1 px-1.5 font-medium text-foreground text-sm">
+            className="h-8 min-w-0 gap-1 px-1.5 text-sm font-medium text-foreground">
             <ChevronLeft className="size-4 shrink-0" />
             <span className="truncate">{title}</span>
           </Button>

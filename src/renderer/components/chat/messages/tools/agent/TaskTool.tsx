@@ -27,7 +27,7 @@ function TaskTextOutput({ text }: { text: string }) {
   const { t } = useTranslation()
   return (
     <div>
-      <div className="mb-1 font-medium text-muted-foreground text-xs">{t('message.tools.sections.output')}</div>
+      <div className="mb-1 text-xs font-medium text-muted-foreground">{t('message.tools.sections.output')}</div>
       <div className="rounded-md bg-muted/30 p-2">
         <StaticMarkdown>{text}</StaticMarkdown>
       </div>

@@ -123,7 +123,7 @@ export function ResourceCard({
       className={cn(
         'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
         isSettings
-          ? 'hover:border-border-strong rounded-xl border-border'
+          ? 'rounded-xl border-border hover:border-border-strong'
           : 'rounded-lg border-border-subtle hover:border-border-subtle',
         isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
       )}
@@ -166,7 +166,7 @@ export function ResourceCard({
                 <Badge
                   variant="secondary"
                   className={cn(
-                    'text-muted-foreground shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal',
+                    'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground',
                     isSkillSettings && 'bg-transparent px-0'
                   )}>
                   {skillVersion}
@@ -190,7 +190,7 @@ export function ResourceCard({
                 <p
                   ref={isSkillSettings ? descriptionRef : undefined}
                   className={cn(
-                    'text-muted-foreground mt-0.5 text-xs leading-4',
+                    'mt-0.5 text-xs leading-4 text-muted-foreground',
                     isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
                   )}
                   tabIndex={isSkillSettings && descriptionOverflows ? 0 : undefined}>
@@ -202,7 +202,7 @@ export function ResourceCard({
               <div className="mt-1.5 flex min-w-0 items-center gap-1">
                 <Badge
                   variant="secondary"
-                  className="text-muted-foreground max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs">
+                  className="max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs text-muted-foreground">
                   {visibleGroup}
                 </Badge>
               </div>
@@ -251,7 +251,7 @@ export function ResourceCard({
                 size="icon-sm"
                 aria-label={t('common.delete')}
                 onClick={() => onDelete(r)}
-                className="text-muted-foreground hover:bg-error-subtle hover:text-error-subtle-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+                className="text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-error-subtle hover:text-error-subtle-foreground focus-visible:opacity-100">
                 <Trash2 size={12} className="lucide-custom" />
               </Button>
             ) : null}

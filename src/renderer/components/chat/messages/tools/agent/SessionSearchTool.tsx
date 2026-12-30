@@ -49,7 +49,7 @@ function SessionSearchBody({ sessions }: { sessions: SessionSearchResultSession[
           <div key={session.sessionId} className="flex min-h-8 w-full min-w-0 items-center gap-1.5">
             <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="shrink-0 text-muted-foreground text-[13px]">
+              <span className="shrink-0 text-[13px] text-muted-foreground">
                 {t('message.tools.sessionSearch.found')}
               </span>
               <SessionTargetLink label={targetLabel} sessionId={session.sessionId} />

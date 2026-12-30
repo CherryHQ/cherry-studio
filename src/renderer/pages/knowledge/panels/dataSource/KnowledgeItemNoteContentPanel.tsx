@@ -14,7 +14,7 @@ interface KnowledgeItemNoteContentPanelProps {
 }
 
 const KnowledgeItemNoteContentState = ({ children }: { children: ReactNode }) => (
-  <div className="text-muted-foreground flex min-h-full items-center justify-center px-4 py-10 text-center text-sm leading-5">
+  <div className="flex min-h-full items-center justify-center px-4 py-10 text-center text-sm leading-5 text-muted-foreground">
     {children}
   </div>
 )
@@ -61,7 +61,7 @@ const KnowledgeItemNoteContentPanel = ({ itemId, onBack }: KnowledgeItemNoteCont
           <span className="block truncate text-sm leading-5 text-foreground">
             {viewModel?.title ?? t('common.loading')}
           </span>
-          <div className="text-muted-foreground flex items-center gap-2 text-xs leading-4">
+          <div className="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
             <span>{t('knowledge.data_source.actions.preview_source')}</span>
           </div>
         </div>
@@ -75,7 +75,7 @@ const KnowledgeItemNoteContentPanel = ({ itemId, onBack }: KnowledgeItemNoteCont
         {isLoading ? <KnowledgeItemNoteContentState>{t('common.loading')}</KnowledgeItemNoteContentState> : null}
         {!isLoading && error ? <KnowledgeItemNoteContentState>{error.message}</KnowledgeItemNoteContentState> : null}
         {!isLoading && !error ? (
-          <pre className="text-muted-foreground font-sans text-sm leading-relaxed break-words whitespace-pre-wrap">
+          <pre className="font-sans text-sm leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
             {content}
           </pre>
         ) : null}

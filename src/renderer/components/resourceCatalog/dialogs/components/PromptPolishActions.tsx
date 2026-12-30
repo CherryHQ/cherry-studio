@@ -280,7 +280,7 @@ export function usePromptPolish({
             variant="ghost"
             aria-label={cancelLabel}
             onClick={handleCancel}
-            className="group flex h-6 min-h-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-error! focus-visible:bg-accent/50 focus-visible:text-error! focus-visible:ring-0">
+            className="group flex h-6 min-h-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 text-xs font-normal text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-error! focus-visible:bg-accent/50 focus-visible:text-error! focus-visible:ring-0">
             <LoaderCircle className="size-3 group-hover:hidden group-focus-visible:hidden motion-safe:animate-spin" />
             <X className="hidden size-3 group-hover:block group-focus-visible:block" />
             <span>{t('common.cancel')}</span>
@@ -294,7 +294,7 @@ export function usePromptPolish({
             aria-label={actionLabel}
             aria-disabled={actionDisabled}
             onClick={() => void handlePolish()}
-            className="flex h-6 min-h-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0 aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed aria-disabled:opacity-40">
+            className="flex h-6 min-h-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 text-xs font-normal text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0 aria-disabled:pointer-events-none aria-disabled:cursor-not-allowed aria-disabled:opacity-40">
             <Sparkles className="size-3" />
             <span>{actionText}</span>
           </Button>

@@ -151,7 +151,7 @@ export function QuickPanelFooter({
       data-testid="quick-panel-footer"
       className={cn('flex w-full items-center gap-2 px-3 pt-2 pb-[5px]', className)}>
       <div className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted-foreground">
+        <div className="min-w-0 overflow-hidden text-[12px] text-ellipsis whitespace-nowrap text-muted-foreground">
           {title || ''}
         </div>
         <div
@@ -235,7 +235,7 @@ export function QuickPanelFooter({
 export function QuickPanelReadOnlyHeader({ containerRef, onClose, title }: QuickPanelReadOnlyHeaderProps) {
   return (
     <div ref={containerRef} className="flex w-full items-center justify-between gap-4 px-3 pt-2 pb-[7px]">
-      <div className="overflow-hidden text-ellipsis whitespace-nowrap font-medium text-[13px] text-foreground">
+      <div className="overflow-hidden text-[13px] font-medium text-ellipsis whitespace-nowrap text-foreground">
         {title || ''}
       </div>
       <button
@@ -326,7 +326,7 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
       }}>
       <div className={cn('flex min-w-0 items-center gap-1.5', hasDescription ? 'max-w-[40%] shrink-0' : 'flex-1')}>
         {reserveIconSlot || item.icon ? (
-          <span className="flex shrink-0 items-center justify-center text-[13px] text-muted-foreground [&>svg:not([class*='text-'])]:text-muted-foreground [&>svg]:size-[1em]">
+          <span className="flex shrink-0 items-center justify-center text-[13px] text-muted-foreground [&>svg]:size-[1em] [&>svg:not([class*='text-'])]:text-muted-foreground">
             {item.icon}
           </span>
         ) : null}
@@ -335,13 +335,13 @@ export function QuickPanelRow<T extends QuickPanelRowData>({
       </div>
       <div
         className={cn(
-          'flex min-w-0 items-center justify-end gap-1 text-[12px] text-muted-foreground leading-4',
+          'flex min-w-0 items-center justify-end gap-1 text-[12px] leading-4 text-muted-foreground',
           hasDescription ? 'flex-1' : 'shrink-0'
         )}>
         {hasDescription ? <span className="min-w-0 flex-1 truncate text-right">{item.description}</span> : null}
         {tooltipAnchor}
         {suffixContent ? (
-          <span className="flex min-w-3 max-w-full shrink-0 items-center justify-end gap-[3px] truncate [&>svg]:size-[1em] [&>svg]:text-muted-foreground">
+          <span className="flex max-w-full min-w-3 shrink-0 items-center justify-end gap-[3px] truncate [&>svg]:size-[1em] [&>svg]:text-muted-foreground">
             {suffixContent}
           </span>
         ) : null}

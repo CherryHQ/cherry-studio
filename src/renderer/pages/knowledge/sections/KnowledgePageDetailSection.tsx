@@ -131,7 +131,7 @@ const KnowledgePageDetailSection = () => {
                     onClick={closeFilePreview}>
                     <ArrowLeft className="size-3.5" />
                   </Button>
-                  <span className="min-w-0 flex-1 truncate text-foreground text-sm">{filePreview.fileName}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">{filePreview.fileName}</span>
                 </>
               }
             />

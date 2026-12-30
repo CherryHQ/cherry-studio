@@ -950,7 +950,7 @@ const TranslatePage: FC = () => {
       <Navbar />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-border border-b-[0.5px] px-3 py-1">
+        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b-[0.5px] border-border px-3 py-1">
           <TranslateLanguageBar
             className="max-w-full min-w-0 flex-wrap gap-2 px-0 py-0 lg:px-0"
             sourceLanguage={sourceLanguage}
@@ -1068,7 +1068,7 @@ const TranslatePage: FC = () => {
           <Suspense
             fallback={
               <div className="flex min-h-0 flex-1 items-center justify-center" aria-busy="true">
-                <LoaderCircle size={20} className="animate-spin text-foreground-muted" />
+                <LoaderCircle size={20} className="text-foreground-muted animate-spin" />
               </div>
             }>
             <PdfTranslationView
@@ -1132,7 +1132,7 @@ const TranslatePage: FC = () => {
                 selecting={selecting}
               />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
+            <section className="flex min-h-0 min-w-0 flex-col border-l-[0.5px] border-border">
               <TranslateOutputPane
                 scrollGuard={isProgrammaticScroll}
                 key={outputRevision}

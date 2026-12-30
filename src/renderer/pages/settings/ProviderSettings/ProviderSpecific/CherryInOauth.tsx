@@ -309,7 +309,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
           </div>
         </div>
         {!hasKeys ? (
-          <div className="mt-3 flex flex-col items-start gap-2 border-border border-t pt-3">
+          <div className="mt-3 flex flex-col items-start gap-2 border-t border-border pt-3">
             <p className="text-sm">{t('settings.provider.oauth.cherryIn.missing_keys')}</p>
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>

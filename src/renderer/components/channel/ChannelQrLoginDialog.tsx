@@ -107,7 +107,7 @@ export function ChannelQrLoginDialog({
               <Spinner text={t('common.loading')} />
             </div>
           ) : null}
-          <p role="status" className="text-center text-muted-foreground text-xs">
+          <p role="status" className="text-center text-xs text-muted-foreground">
             {status === 'pending' && t(copy.hint)}
             {status === 'confirmed' &&
               t(channel.type === 'wechat' ? 'agent.channels.wechat.connected' : 'agent.channels.feishu.connected')}

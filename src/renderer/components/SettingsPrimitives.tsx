@@ -166,7 +166,7 @@ export const SettingsContentBody = ({
   children,
   ...rest
 }: React.ComponentPropsWithoutRef<'div'> & { width?: SettingsContentWidth; innerClassName?: string }) => (
-  <div className={cn('flex min-h-full min-w-0 w-full flex-col', settingsContentPaddingClassName, className)} {...rest}>
+  <div className={cn('flex min-h-full w-full min-w-0 flex-col', settingsContentPaddingClassName, className)} {...rest}>
     <div className={cn('mx-auto w-full', settingsContentWidthClassName[width], innerClassName)}>{children}</div>
   </div>
 )

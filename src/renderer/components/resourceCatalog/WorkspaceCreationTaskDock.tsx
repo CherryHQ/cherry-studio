@@ -155,7 +155,7 @@ function WorkspaceCreationTaskCard({
           ) : (
             <TriangleAlert className="size-3.5 shrink-0 text-error" aria-hidden="true" />
           )}
-          <span className="truncate font-medium text-foreground text-xs">{title}</span>
+          <span className="truncate text-xs font-medium text-foreground">{title}</span>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           <Tooltip content={t('agent.workspace.create.task.logs')}>
@@ -236,7 +236,7 @@ function WorkspaceCreationTaskCard({
         <div className="flex flex-col gap-2">
           <div
             role="alert"
-            className="rounded-lg border border-error-border bg-error-subtle px-2.5 py-1.5 text-error-subtle-foreground text-xs">
+            className="rounded-lg border border-error-border bg-error-subtle px-2.5 py-1.5 text-xs text-error-subtle-foreground">
             {t(task.errorMessageKey ?? 'agent.workspace.create.task.error.unknown')}
           </div>
           <div className="flex items-center justify-end gap-1.5">

@@ -266,9 +266,9 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
     const path = 'file_path' in write ? write.file_path : write.filePath
     return (
       <div className="space-y-2 px-3 py-2">
-        {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
+        {typeof path === 'string' && <div className="font-mono text-xs break-all">{path}</div>}
         <ScrollArea className="max-h-60">
-          <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs">{write.content}</pre>
+          <pre className="m-0 font-mono text-xs break-all whitespace-pre-wrap">{write.content}</pre>
         </ScrollArea>
       </div>
     )
@@ -404,7 +404,7 @@ function McpPermissionPreview({
       <ToolArgsTable args={args} title={t('message.tools.sections.input')} />
     </ScrollArea>
   ) : (
-    <div className="py-2 text-muted-foreground text-xs">{t('message.tools.noData')}</div>
+    <div className="py-2 text-xs text-muted-foreground">{t('message.tools.noData')}</div>
   )
 
   return (
@@ -527,10 +527,10 @@ function CommandPolicySummary({
                 <li
                   key={`${rule.ruleId}:${index}`}
                   title={showEvidence ? rule.evidence : undefined}
-                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap rounded-md bg-muted px-2 py-px text-foreground leading-[18px] dark:bg-muted/60">
+                  className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md bg-muted px-2 py-px leading-[18px] whitespace-nowrap text-foreground dark:bg-muted/60">
                   {rule.label ? <span>{rule.label}</span> : null}
                   {showEvidence ? (
-                    <code className="min-w-0 max-w-[28ch] truncate font-mono text-[11px] text-muted-foreground">
+                    <code className="max-w-[28ch] min-w-0 truncate font-mono text-[11px] text-muted-foreground">
                       {rule.evidence}
                     </code>
                   ) : null}
@@ -603,10 +603,10 @@ function getPermissionRequestSubtitle(request: PermissionRequestComposerRequest)
 
 function PermissionPreviewHeader({ toolName, description }: { toolName: string; description?: string }) {
   return (
-    <div className="min-w-0 text-foreground text-sm">
+    <div className="min-w-0 text-sm text-foreground">
       <div className="truncate font-medium">{toolName}</div>
       {description ? (
-        <div className="mt-0.5 line-clamp-2 text-muted-foreground text-xs leading-4">{description}</div>
+        <div className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">{description}</div>
       ) : null}
     </div>
   )
@@ -632,7 +632,7 @@ function PermissionRiskSummary({ toolName, args }: { toolName: string; args: unk
     <div
       data-testid="permission-risk-summary"
       className="mt-2 rounded-[12px] border border-border bg-background px-3 py-2">
-      <div className="font-medium text-muted-foreground text-xs">{t('agent.toolPermission.risk.title')}</div>
+      <div className="text-xs font-medium text-muted-foreground">{t('agent.toolPermission.risk.title')}</div>
       <ul className="mt-1 space-y-0.5">
         {effects.map((effect) => (
           <li key={effect} className={`flex items-start gap-1.5 text-xs leading-4 ${RISK_EFFECT_TONE[effect]}`}>
@@ -814,7 +814,7 @@ export default function PermissionRequestComposer({
         onPermissionShortcut={keyboardShortcuts ? handlePermissionShortcut : undefined}
         title={
           <>
-            <h2 className="flex shrink-0 items-center gap-2 font-semibold text-foreground text-sm leading-5">
+            <h2 className="flex shrink-0 items-center gap-2 text-sm leading-5 font-semibold text-foreground">
               <span className="inline-flex shrink-0 text-muted-foreground">
                 <ShieldCheck aria-hidden="true" className="size-4" />
               </span>
@@ -823,7 +823,7 @@ export default function PermissionRequestComposer({
             {/* Live region stays mounted while idle so injecting the processing pill is announced */}
             <div role="status" aria-live="polite" className="ml-auto shrink-0">
               {isSubmitting ? (
-                <div className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-1 font-medium text-[11px] text-muted-foreground">
+                <div className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-1 text-[11px] font-medium text-muted-foreground">
                   <Loader2 aria-hidden="true" className="size-3 animate-spin" />
                   {t('message.processing')}
                 </div>
@@ -891,8 +891,8 @@ export default function PermissionRequestComposer({
                     variant={isPrimaryAllow ? 'emphasis' : isAllow ? 'secondary' : 'outline'}
                     className={cn(
                       isStackedLocalLayout
-                        ? 'h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-between gap-3 overflow-hidden whitespace-normal rounded-[12px] px-3 py-2 text-left'
-                        : 'min-w-0 max-w-full'
+                        ? 'h-auto min-h-9 w-full max-w-full min-w-0 shrink justify-between gap-3 overflow-hidden rounded-[12px] px-3 py-2 text-left whitespace-normal'
+                        : 'max-w-full min-w-0'
                     )}
                     disabled={isAllow ? cannotApprove : isSubmitting}
                     onClick={() =>
@@ -910,7 +910,7 @@ export default function PermissionRequestComposer({
                     <span
                       className={cn(
                         isStackedLocalLayout
-                          ? 'line-clamp-2 min-w-0 flex-1 break-words [overflow-wrap:anywhere]'
+                          ? 'line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere] break-words'
                           : 'truncate'
                       )}>
                       {buttonLabel}
@@ -954,7 +954,7 @@ export default function PermissionRequestComposer({
             )}
           </ScrollArea>
         }>
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-muted-foreground text-xs">
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-1 text-xs text-muted-foreground">
           <span>{t('agent.toolPermission.source')}</span>
           {localPresetId && !request.source ? (
             <LocalAgentIcon presetId={localPresetId} size={16} glyphSize={14} className="shrink-0" />
@@ -968,7 +968,7 @@ export default function PermissionRequestComposer({
                 <Button
                   type="button"
                   variant="link"
-                  className="h-auto min-w-0 max-w-full justify-start gap-1 p-0 text-link text-xs"
+                  className="h-auto max-w-full min-w-0 justify-start gap-1 p-0 text-xs text-link"
                   onClick={() => onOpenSource(request.source!)}>
                   <span className="truncate">{request.source.title || t('agent.toolPermission.subagent')}</span>
                   <ArrowUpRight aria-hidden="true" className="size-3 shrink-0" />
@@ -1026,7 +1026,7 @@ export default function PermissionRequestComposer({
             data-testid="permission-option-warnings"
             className="mt-2 space-y-1 rounded-[12px] border border-border bg-background px-3 py-2">
             {optionWarnings.map((warning) => (
-              <p key={warning} className="flex items-start gap-1.5 text-warning-subtle-foreground text-xs leading-4">
+              <p key={warning} className="flex items-start gap-1.5 text-xs leading-4 text-warning-subtle-foreground">
                 <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
                 <span>{localizeApprovalWarning(warning, t)}</span>
               </p>

@@ -209,7 +209,7 @@ export function WebviewAnnotationControls({
               />
             </div>
             {editorUnavailable && (
-              <p role="alert" className="text-error text-xs">
+              <p role="alert" className="text-xs text-error">
                 {t('webview.annotation.element_unavailable')}
               </p>
             )}

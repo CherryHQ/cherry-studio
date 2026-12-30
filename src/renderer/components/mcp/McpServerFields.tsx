@@ -668,7 +668,7 @@ export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: Fie
                   className="h-8 w-24 py-0"
                 />
               </FormControl>
-              <span className="text-foreground-tertiary text-xs">s</span>
+              <span className="text-xs text-foreground-tertiary">s</span>
             </div>
           </FormItem>
         )}

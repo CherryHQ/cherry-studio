@@ -549,7 +549,7 @@ function CommandPreview({ command }: { command: string }) {
     <span
       data-testid="tool-command-preview"
       title={command}
-      className="block min-w-0 max-w-full shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4">
+      className="block max-w-full min-w-0 shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] leading-4 text-muted-foreground">
       {commandHead(command)}
     </span>
   )
@@ -632,11 +632,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
           {MCP_TOOL_ICON}
         </span>
         {shimmer ? (
-          <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
+          <PlaceholderShimmerText className="name max-w-full min-w-0 truncate">
             {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </PlaceholderShimmerText>
         ) : (
-          <span className="name min-w-0 max-w-full truncate">
+          <span className="name max-w-full min-w-0 truncate">
             {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </span>
         )}
@@ -717,9 +717,9 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           {propIcon || getAgentToolIcon(toolName)}
         </span>
         {shimmer ? (
-          <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">{displayLabel}</PlaceholderShimmerText>
+          <PlaceholderShimmerText className="name max-w-full min-w-0 truncate">{displayLabel}</PlaceholderShimmerText>
         ) : (
-          <span className="name min-w-0 max-w-full truncate">{displayLabel}</span>
+          <span className="name max-w-full min-w-0 truncate">{displayLabel}</span>
         )}
       </ToolName>
       {description && (

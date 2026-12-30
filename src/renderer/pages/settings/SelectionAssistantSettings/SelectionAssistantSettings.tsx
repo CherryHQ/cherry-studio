@@ -351,7 +351,7 @@ const SelectionAssistantSettings: FC = () => {
               <div className={cn('ml-auto flex items-center gap-3', settingsControlClasses.compact)}>
                 <span
                   className={cn(
-                    'w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground',
+                    'w-10 shrink-0 text-right text-xs text-muted-foreground tabular-nums',
                     disabledLabelClassName
                   )}>
                   {opacityValue}%

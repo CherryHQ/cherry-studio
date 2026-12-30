@@ -43,7 +43,7 @@ const AgentContent = ({
         <ConversationTopBarPortalHost
           className={cn(
             minimalHome && [
-              '[-webkit-app-region:drag] transition-[margin-left] duration-300 ease-in-out motion-reduce:transition-none',
+              'transition-[margin-left] duration-300 ease-in-out [-webkit-app-region:drag] motion-reduce:transition-none',
               !showSidebar && 'ml-0'
             ]
           )}>

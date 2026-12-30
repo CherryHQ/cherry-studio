@@ -138,7 +138,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
       <DropdownMenuContent
         align="end"
         className={cn(
-          'w-max min-w-48 max-w-(--radix-dropdown-menu-content-available-width)',
+          'w-max max-w-(--radix-dropdown-menu-content-available-width) min-w-48',
           skipExitAnimation && 'data-[state=closed]:animate-none!'
         )}>
         {onChange && (
@@ -146,7 +146,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
             <DropdownMenuSubTrigger>
               <Group size={16} />
               <span className="flex-1">{title}</span>
-              <span className="text-muted-foreground text-xs">{selectedOption?.label}</span>
+              <span className="text-xs text-muted-foreground">{selectedOption?.label}</span>
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent>
@@ -169,7 +169,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
             <DropdownMenuSubTrigger>
               <ArrowDownUp size={16} />
               <span className="flex-1">{t('chat.list.sort.title')}</span>
-              <span className="text-muted-foreground text-xs">{t(SORT_LABEL_KEYS[sort.by])}</span>
+              <span className="text-xs text-muted-foreground">{t(SORT_LABEL_KEYS[sort.by])}</span>
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent>
@@ -217,7 +217,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
               <Eye size={16} />
               <span className="flex-1">{showMenu.label}</span>
               {showMenu.summary && (
-                <span className="text-muted-foreground text-xs tabular-nums">{showMenu.summary}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{showMenu.summary}</span>
               )}
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
@@ -234,7 +234,7 @@ export function ConversationListOptionsMenu<TMode extends string>({
                         {option.icon}
                         <span className="flex-1">{option.label}</span>
                         {option.suppressedByGroup && option.suppressedLabel && (
-                          <span className="ml-2 text-muted-foreground text-xs">{option.suppressedLabel}</span>
+                          <span className="ml-2 text-xs text-muted-foreground">{option.suppressedLabel}</span>
                         )}
                       </DropdownMenuCheckboxItem>
                     ))}

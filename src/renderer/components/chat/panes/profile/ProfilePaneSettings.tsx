@@ -235,7 +235,7 @@ function ReplyLanguageRow({
 
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1.5 [&>input]:mb-1 [&>input]:basis-full">
-      <div className="min-w-0 truncate text-foreground text-sm">{t('library.config.agent.field.language.label')}</div>
+      <div className="min-w-0 truncate text-sm text-foreground">{t('library.config.agent.field.language.label')}</div>
       <ReplyLanguageSelect
         value={value}
         onChange={(patch) => onSave({ ...value, ...patch })}

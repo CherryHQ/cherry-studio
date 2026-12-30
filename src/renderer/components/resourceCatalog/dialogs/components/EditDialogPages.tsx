@@ -113,7 +113,7 @@ export function EditDialogPageShell<TValues extends FieldValues>({
               {children}
             </ScrollArea>
             <div className="flex min-h-5 shrink-0 items-center px-5 pb-3" aria-live="polite">
-              {rootError ? <p className="text-destructive text-xs">{rootError}</p> : null}
+              {rootError ? <p className="text-xs text-destructive">{rootError}</p> : null}
             </div>
           </form>
         </Form>
@@ -156,7 +156,7 @@ export function EditIdentityHeader({
                   {...field}
                   aria-label={t('common.name')}
                   placeholder={namePlaceholder}
-                  className={cn(inlineInputClassName, 'h-9 font-semibold text-lg md:text-lg')}
+                  className={cn(inlineInputClassName, 'h-9 text-lg font-semibold md:text-lg')}
                 />
               </FormControl>
               <FormMessage className="text-center text-xs" />
@@ -180,7 +180,7 @@ export function EditIdentityHeader({
           )}
         />
       </div>
-      <div className="min-w-0 max-w-full">{model}</div>
+      <div className="max-w-full min-w-0">{model}</div>
     </div>
   )
 }
@@ -189,7 +189,7 @@ export function EditIdentityHeader({
 export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title}>
-      <div className="mb-1.5 px-1 text-muted-foreground text-xs">{title}</div>
+      <div className="mb-1.5 px-1 text-xs text-muted-foreground">{title}</div>
       <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">{children}</div>
     </section>
   )
@@ -212,8 +212,8 @@ export function SettingsRow({
     <div className="py-1.5">
       <div className="flex min-h-8 items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="text-foreground text-sm">{label}</div>
-          {hint ? <div className="text-muted-foreground text-xs">{hint}</div> : null}
+          <div className="text-sm text-foreground">{label}</div>
+          {hint ? <div className="text-xs text-muted-foreground">{hint}</div> : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">{children}</div>
       </div>

@@ -311,7 +311,7 @@ const WebviewSearch: FC<WebviewSearchProps> = ({
         className="h-8 w-60 border-0 bg-transparent px-2 py-0 shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none"
       />
       <span
-        className="text-muted-foreground min-w-11 text-center text-sm tabular-nums"
+        className="min-w-11 text-center text-sm text-muted-foreground tabular-nums"
         title={noResultTitle}
         role="status"
         aria-live="polite"

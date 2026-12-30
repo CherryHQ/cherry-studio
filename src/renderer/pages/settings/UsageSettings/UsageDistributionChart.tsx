@@ -260,15 +260,15 @@ export const UsageDistributionChart = memo(function UsageDistributionChart({
         ) : (
           <>
             <div className="mb-3 text-center">
-              <p className="text-muted-foreground text-sm">
+              <p className="text-sm text-muted-foreground">
                 {t('settings.usage.rollup.total')} · {resolvedMetricLabel}
               </p>
               <output
                 aria-label={`${t('settings.usage.rollup.total')} · ${resolvedMetricLabel}`}
-                className="block font-medium text-2xl tabular-nums">
+                className="block text-2xl font-medium tabular-nums">
                 {formatChartValue(getMetricValue(exploreTotals, chartMetric))}
               </output>
-              <p className="text-foreground-tertiary text-xs">
+              <p className="text-xs text-foreground-tertiary">
                 {dateFormatter.format(range.from)} – {dateFormatter.format(range.to)}
               </p>
             </div>

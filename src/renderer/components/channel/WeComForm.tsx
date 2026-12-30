@@ -30,7 +30,7 @@ export function WeComForm(props: ChannelFormProps) {
             : ((channel.config[field.key] as string) ?? '')
           return (
             <div key={field.key}>
-              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block font-normal text-xs">
+              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block text-xs font-normal">
                 {field.label}
               </Label>
               {field.secret ? (

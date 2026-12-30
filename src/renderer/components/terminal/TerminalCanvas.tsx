@@ -415,7 +415,7 @@ export function TerminalCanvas(props: TerminalViewProps) {
         <div
           data-testid="terminal-control-bar"
           role="status"
-          className="flex shrink-0 items-center gap-2 border-border border-t-[0.5px] bg-card px-3 py-1.5 text-xs text-muted-foreground">
+          className="flex shrink-0 items-center gap-2 border-t-[0.5px] border-border bg-card px-3 py-1.5 text-xs text-muted-foreground">
           <AgentAvatarGlyph avatar={props.agentAvatar} size={14} />
           <span className="min-w-0 flex-1 truncate">
             {controlled ? t('terminal.user_control') : t('terminal.agent_active')}

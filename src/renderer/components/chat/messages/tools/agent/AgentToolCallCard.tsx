@@ -383,7 +383,7 @@ export function AgentToolCallCard({
       <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
     ) : canonicalTool?.turnEnded ||
       (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
-      <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
+      <span className="text-xs text-muted-foreground">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
       <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (

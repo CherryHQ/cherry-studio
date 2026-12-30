@@ -279,7 +279,7 @@ const MinimalToolbar: FC<Props> = ({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            className="text-muted-foreground h-7 rounded-md border-input bg-transparent px-2.5 text-xs shadow-none focus-visible:text-foreground dark:bg-transparent"
+            className="h-7 rounded-md border-input bg-transparent px-2.5 text-xs text-muted-foreground shadow-none focus-visible:text-foreground dark:bg-transparent"
           />
         </form>
       )}
@@ -415,7 +415,7 @@ const toolbarButtonClassName = ({ disabled = false, active = false }: { disabled
   cn(
     'rounded shadow-none active:scale-95',
     disabled
-      ? 'text-foreground-disabled hover:text-foreground-disabled cursor-default hover:bg-transparent active:scale-100'
+      ? 'cursor-default text-foreground-disabled hover:bg-transparent hover:text-foreground-disabled active:scale-100'
       : active
         ? 'text-primary hover:text-primary'
         : 'text-muted-foreground hover:text-foreground'

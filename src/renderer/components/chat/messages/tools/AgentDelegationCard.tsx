@@ -84,16 +84,16 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
       className="min-w-0 space-y-3 overflow-hidden rounded-lg border border-border bg-background p-3"
       data-testid="agent-delegation-card">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-sm">{data?.agentName ?? t('message.tools.sessionCreate.untitled')}</span>
+        <span className="text-sm font-medium">{data?.agentName ?? t('message.tools.sessionCreate.untitled')}</span>
         <Badge variant="outline">{label}</Badge>
       </div>
-      {data?.workspacePath && <div className="break-all text-muted-foreground text-xs">{data.workspacePath}</div>}
+      {data?.workspacePath && <div className="text-xs break-all text-muted-foreground">{data.workspacePath}</div>}
       {(error || actionError) && (
-        <div role="alert" className="text-error text-xs">
+        <div role="alert" className="text-xs text-error">
           {actionError ?? String(error)}
         </div>
       )}
-      {data?.delivery.error && <div className="text-error text-xs">{data.delivery.error.message}</div>}
+      {data?.delivery.error && <div className="text-xs text-error">{data.delivery.error.message}</div>}
       {question && <AskUserQuestionComposer key={question.approvalId} request={question} onRespond={respond} />}
       {permission && (
         <PermissionRequestComposer

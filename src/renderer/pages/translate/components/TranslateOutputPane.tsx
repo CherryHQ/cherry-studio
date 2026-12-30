@@ -125,7 +125,7 @@ const TranslateOutputPane = ({
         </IconButton>
       </div>
       <div className="flex shrink-0 items-center px-3 py-4">
-        {translatedContent && <span className="text-foreground-tertiary text-xs">{translatedContent.length}</span>}
+        {translatedContent && <span className="text-xs text-foreground-tertiary">{translatedContent.length}</span>}
         <Button
           ref={readButtonRef}
           type="button"

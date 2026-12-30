@@ -71,7 +71,7 @@ function AgentResultPreview({ id, sessionId, enabled }: { id: string; sessionId?
   }
 
   return (
-    <span id={id} className="truncate font-normal text-xs leading-4 text-muted-foreground">
+    <span id={id} className="truncate text-xs leading-4 font-normal text-muted-foreground">
       {preview || t(isLoading ? 'common.loading' : 'minimal.start_chat_prompt')}
     </span>
   )

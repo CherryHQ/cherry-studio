@@ -628,7 +628,7 @@ const ModelRow = memo(function ModelRow({
                 <RefreshCw />
                 {t('settings.dependencies.update')}
                 {updateBytes > 0 && (
-                  <span className="text-muted-foreground text-xs">{formatFileSize(updateBytes)}</span>
+                  <span className="text-xs text-muted-foreground">{formatFileSize(updateBytes)}</span>
                 )}
               </DropdownMenuItem>
             )}
@@ -640,7 +640,7 @@ const ModelRow = memo(function ModelRow({
             )}
             {sources.length > 0 && (
               <>
-                <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
                   {t('settings.dependencies.localModels.sources')}
                 </DropdownMenuLabel>
                 {sources.map((repo) => (
@@ -803,7 +803,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
   )
 
   const revealRow = !local && showReveal && (
-    <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-muted-foreground text-xs">
+    <div className="flex flex-wrap items-center gap-1 px-2 py-2 text-xs text-muted-foreground">
       {hiddenCount > 0 && (
         <span>{t('settings.dependencies.localModels.hiddenIncompatible', { count: hiddenCount })}</span>
       )}
@@ -811,7 +811,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
         type="button"
         variant="link"
         size="sm"
-        className="h-auto p-0 text-link text-xs"
+        className="h-auto p-0 text-xs text-link"
         onClick={() => setShowIncompatible((value) => !value)}>
         {t(
           hiddenCount > 0
@@ -876,7 +876,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
           </SettingGroup>
         </div>
       ) : !data ? null : unsupported ? (
-        <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+        <p role="status" className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
           {t('settings.dependencies.localModels.unsupported')}
         </p>
       ) : view === 'monitor' || view === 'advanced' ? (
@@ -889,7 +889,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
         </ScrollArea>
       ) : local && !available.length ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3">
-          <p role="status" className="text-muted-foreground text-sm">
+          <p role="status" className="text-sm text-muted-foreground">
             {t('settings.dependencies.localModels.emptyLocal')}
           </p>
           <Button variant="outline" onClick={() => changeView('discover')}>
@@ -915,7 +915,7 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
             renderDetail={renderRow}
           />
           {empty && (
-            <p role="status" className="grid flex-1 place-items-center text-center text-muted-foreground text-sm">
+            <p role="status" className="grid flex-1 place-items-center text-center text-sm text-muted-foreground">
               {t('settings.dependencies.localModels.noMatches')}
             </p>
           )}

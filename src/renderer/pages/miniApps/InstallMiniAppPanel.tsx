@@ -67,8 +67,8 @@ export const InstallMiniAppPicker: FC<{ open?: boolean; onClose: () => void }> =
           onClick={handlePick}>
           <DropzoneEmptyState>
             <div className="flex flex-col items-center gap-3 text-center">
-              <p className="text-muted-foreground text-sm">{t('miniApp.install.pick_hint')}</p>
-              <span className="font-medium text-foreground text-sm">{t('miniApp.install.choose_file')}</span>
+              <p className="text-sm text-muted-foreground">{t('miniApp.install.pick_hint')}</p>
+              <span className="text-sm font-medium text-foreground">{t('miniApp.install.choose_file')}</span>
             </div>
           </DropzoneEmptyState>
         </Dropzone>

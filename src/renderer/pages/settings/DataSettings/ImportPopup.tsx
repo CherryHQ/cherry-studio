@@ -129,7 +129,7 @@ const PopupContainer: React.FC<Props> = ({ open, resolve, source }) => {
           <div>{t(translations.description)}</div>
           {importing ? (
             <div className="flex flex-col gap-2 py-2">
-              <div className="flex items-center justify-between gap-3 text-muted-foreground text-sm">
+              <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
                 <span>{t(translations.importing)}</span>
                 <span className="tabular-nums">{importProgress}%</span>
               </div>

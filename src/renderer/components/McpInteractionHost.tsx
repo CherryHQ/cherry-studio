@@ -163,7 +163,7 @@ function McpInteractionDialog({
         }}
         className="max-h-96 space-y-4 overflow-auto">
         {input ? (
-          <p className="text-muted-foreground text-xs">{input.description}</p>
+          <p className="text-xs text-muted-foreground">{input.description}</p>
         ) : isFormElicitation ? (
           <McpElicitationFields
             idPrefix={current.requestId}
@@ -174,12 +174,12 @@ function McpInteractionDialog({
           />
         ) : (
           <div className="space-y-2">
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-3 text-xs">
+            <pre className="max-h-64 overflow-auto rounded-lg border border-border-subtle bg-muted p-3 text-xs break-all whitespace-pre-wrap">
               {current.kind === 'elicitation' ? params.url : JSON.stringify(current.payload, null, 2)}
             </pre>
             {current.kind === 'elicitation' && (
               <>
-                <p className="break-all font-medium">{url?.host}</p>
+                <p className="font-medium break-all">{url?.host}</p>
                 <p className="text-sm text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
                 <Button
                   type="button"
@@ -198,7 +198,7 @@ function McpInteractionDialog({
           </div>
         )}
         {validationError && (
-          <p role="alert" className="text-destructive text-xs">
+          <p role="alert" className="text-xs text-destructive">
             {validationError}
           </p>
         )}

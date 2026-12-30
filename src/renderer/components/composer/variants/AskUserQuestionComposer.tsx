@@ -497,7 +497,7 @@ export default function AskUserQuestionComposer({
               type="button"
               variant={isPrimaryAction ? 'emphasis' : 'ghost'}
               className={cn(
-                'h-8 font-medium text-sm shadow-none',
+                'h-8 text-sm font-medium shadow-none',
                 isPrimaryAction
                   ? 'rounded-lg px-3'
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
@@ -519,7 +519,7 @@ export default function AskUserQuestionComposer({
             </Button>
           </div>
         }>
-        <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+        <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
           {currentQuestion.question}
           {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
         </h2>
@@ -549,7 +549,7 @@ export default function AskUserQuestionComposer({
                   type="button"
                   variant="ghost"
                   className={cn(
-                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
+                    'group h-auto min-h-9 w-full max-w-full min-w-0 shrink justify-start gap-3 overflow-hidden rounded-lg px-1 py-1.5 text-left whitespace-normal shadow-none',
                     'hover:bg-muted focus-visible:bg-muted',
                     isSelected && 'bg-muted'
                   )}
@@ -566,12 +566,12 @@ export default function AskUserQuestionComposer({
                     {isSelected && <Check className="size-3" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+                    <span className="block text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
                       {displayLabel}
                       {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
-                      <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">
+                      <span className="block text-xs leading-4 [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-muted-foreground">
                         {option.description}
                       </span>
                     )}
@@ -592,14 +592,14 @@ export default function AskUserQuestionComposer({
         {!!interviewActions?.length && (
           <div
             data-testid="ask-user-question-interview-actions"
-            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t pt-2">
+            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2">
             {interviewActions.map((action) => (
               <Button
                 key={action}
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-w-0 max-w-full"
+                className="max-w-full min-w-0"
                 disabled={isSubmitting}
                 onClick={() => void finishInterview(action)}>
                 {action === 'discuss' ? t('agent.askUserQuestion.discuss') : t('agent.askUserQuestion.skipInterview')}

@@ -132,7 +132,7 @@ export function NutstorePathSelector(props: Props) {
     <>
       <div className="flex flex-col gap-4">
         <div className="h-[300px] overflow-hidden">
-          <div className="flex h-full flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex h-full [scrollbar-width:none] flex-col overflow-y-auto [&::-webkit-scrollbar]:hidden">
             {showNewFolder && (
               <NewFolder className="mt-1" onConfirm={handleNewFolder} onCancel={() => setShowNewFolder(false)} />
             )}

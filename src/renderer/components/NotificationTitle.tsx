@@ -9,7 +9,7 @@ import { notificationPreview } from './notificationPresentation'
 function NotificationIdentity({ name, emoji }: { name: string; emoji: string }) {
   return (
     <span
-      className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground"
+      className="flex max-w-[40%] min-w-0 shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground"
       title={name}>
       <AvatarGlyph emoji={emoji} size={14} className="shrink-0" />
       <span className="truncate">{name}</span>

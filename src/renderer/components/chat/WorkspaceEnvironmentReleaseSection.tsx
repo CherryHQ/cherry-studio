@@ -207,7 +207,7 @@ export function WorkspaceEnvironmentReleaseSection({
           </div>
         ))}
       {!remove && (
-        <p className="break-all pl-6 text-muted-foreground">
+        <p className="pl-6 break-all text-muted-foreground">
           {t('conversation.delete_permanently.derived_workspace.kept', { path })}
         </p>
       )}

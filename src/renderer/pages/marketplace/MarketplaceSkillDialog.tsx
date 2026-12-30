@@ -151,7 +151,7 @@ export function MarketplaceSkillDialog({
               }
             ]}
           />
-          <p className="whitespace-pre-wrap wrap-anywhere text-[13px] leading-5.5 text-foreground">
+          <p className="text-[13px] leading-5.5 wrap-anywhere whitespace-pre-wrap text-foreground">
             {(detail && text(detail.longDescription)) || text(item.description)}
           </p>
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-x-3 gap-y-2 text-xs">
@@ -232,7 +232,7 @@ export function MarketplaceSkillDialog({
                     key={member.path}
                     className="flex min-w-0 items-start gap-2 rounded-xl border border-border-subtle bg-background-subtle p-3">
                     <Sparkles className="mt-0.5 size-3 shrink-0 text-foreground-tertiary" />
-                    <span className="break-words text-xs leading-5">{member.name}</span>
+                    <span className="text-xs leading-5 break-words">{member.name}</span>
                   </div>
                 ))}
               </div>

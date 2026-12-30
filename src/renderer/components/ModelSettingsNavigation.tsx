@@ -17,9 +17,9 @@ export const ModelSettingsNavigation: FC<ModelSettingsNavigationProps> = ({ mode
 
   return (
     <RowFlex className="min-w-0 items-center gap-3">
-      <RowFlex className="min-w-0 max-w-44 items-center gap-2">
+      <RowFlex className="max-w-44 min-w-0 items-center gap-2">
         {model ? <ModelAvatar model={model} size={18} className="shrink-0" /> : null}
-        <span className="truncate text-foreground text-sm">{model?.name ?? t('settings.models.empty')}</span>
+        <span className="truncate text-sm text-foreground">{model?.name ?? t('settings.models.empty')}</span>
       </RowFlex>
       <Button variant="outline" size="sm" className="shrink-0" onClick={onNavigate}>
         <ArrowRight size={13} />

@@ -72,7 +72,7 @@ export const DeepSeekHarnessConfigFields: FC<DeepSeekHarnessConfigFieldsProps> =
               if (isDeepSeekHarnessAgentPreset(agentPreset)) onChange({ ...settings, agentPreset })
             }}
           />
-          <p className="mt-1 text-foreground-tertiary text-xs">
+          <p className="mt-1 text-xs text-foreground-tertiary">
             {t(AGENT_PRESET_DESCRIPTION_KEYS[settings.agentPreset])}
           </p>
         </div>
@@ -89,7 +89,7 @@ export const DeepSeekHarnessConfigFields: FC<DeepSeekHarnessConfigFieldsProps> =
               if (isDeepSeekHarnessPermissionMode(permissionMode)) onChange({ ...settings, permissionMode })
             }}
           />
-          <p className="mt-1 text-foreground-tertiary text-xs">
+          <p className="mt-1 text-xs text-foreground-tertiary">
             {t(PERMISSION_MODE_DESCRIPTION_KEYS[settings.permissionMode])}
           </p>
         </div>
@@ -98,7 +98,7 @@ export const DeepSeekHarnessConfigFields: FC<DeepSeekHarnessConfigFieldsProps> =
       {settings.permissionMode === 'danger-full-access' && (
         <div
           role="alert"
-          className="flex gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-warning-subtle-foreground text-xs">
+          className="flex gap-2 rounded-lg border border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
           <span>{t('code.deepseek_harness.danger_warning')}</span>
         </div>

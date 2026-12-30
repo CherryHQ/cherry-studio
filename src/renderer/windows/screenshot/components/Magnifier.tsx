@@ -243,7 +243,7 @@ export const Magnifier = memo(function Magnifier({
       <div
         // text-xs, not text-sm: the RGB form is more than twice the width of the hex one
         // and overflowed the loupe at the larger size.
-        className="flex flex-col items-center justify-center gap-0.5 whitespace-nowrap bg-black/75 py-1.5 font-mono text-white/90 text-xs"
+        className="flex flex-col items-center justify-center gap-0.5 bg-black/75 py-1.5 font-mono text-xs whitespace-nowrap text-white/90"
         style={{ width: MAG_WIDTH, height: INFO_HEIGHT }}>
         <span>
           ({physX}, {physY})
@@ -257,7 +257,7 @@ export const Magnifier = memo(function Magnifier({
         <div
           // One hint per line: side by side they exceed the loupe width in every locale,
           // and a flex row lets each hint wrap inside its own cell instead of clipping.
-          className="flex flex-col items-center justify-center whitespace-nowrap bg-black/60 py-1.5 font-mono text-[11px] text-white/50 leading-[14px]"
+          className="flex flex-col items-center justify-center bg-black/60 py-1.5 font-mono text-[11px] leading-[14px] whitespace-nowrap text-white/50"
           style={{ width: MAG_WIDTH, height: HINT_HEIGHT }}>
           <span>{t('screenshot.magnifier.hint_move')}</span>
           <span>{t('screenshot.magnifier.hint_color_mode')}</span>

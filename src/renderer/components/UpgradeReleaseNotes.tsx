@@ -40,7 +40,7 @@ function UpgradeNotesContent({ releaseInfo, showVersion }: UpgradeReleaseNotesPr
   const showTimeline = releases.length > 1
   const missingTarget = !releases.some(({ version }) => version === releaseInfo.version)
   return (
-    <div className="min-w-0 space-y-4 break-words [overflow-wrap:anywhere]">
+    <div className="min-w-0 space-y-4 [overflow-wrap:anywhere] break-words">
       {status !== 'available' && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <p role="status">{status === 'loading' ? t('update.history.loading') : t('update.history.unavailable')}</p>

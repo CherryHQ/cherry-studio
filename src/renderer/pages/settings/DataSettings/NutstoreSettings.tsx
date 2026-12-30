@@ -269,7 +269,7 @@ const NutstoreSettings: FC = () => {
           <>
             <SettingRow>
               <SettingRowTitle>{t('settings.data.nutstore.username')}</SettingRowTitle>
-              <span className="ml-auto max-w-full break-all text-right text-foreground-tertiary">
+              <span className="ml-auto max-w-full text-right break-all text-foreground-tertiary">
                 {nutstoreUsername}
               </span>
             </SettingRow>

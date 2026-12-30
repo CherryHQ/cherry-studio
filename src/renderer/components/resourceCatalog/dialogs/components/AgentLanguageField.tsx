@@ -98,7 +98,7 @@ export function AgentLanguageField({
         spellCheck={false}
       />
       {errorKey ? (
-        <p id={errorId} role="alert" className="col-span-full text-destructive text-xs">
+        <p id={errorId} role="alert" className="col-span-full text-xs text-destructive">
           {t(errorKey)}
         </p>
       ) : null}

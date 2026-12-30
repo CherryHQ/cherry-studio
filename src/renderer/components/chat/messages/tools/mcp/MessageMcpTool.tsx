@@ -607,7 +607,7 @@ const ExpandedToolResponseContent: FC<{
       {showResponse && responseText !== undefined && (
         <ResponseSection>
           <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
-          <div className="whitespace-pre-wrap wrap-break-word text-xs leading-normal text-foreground">
+          <div className="text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
             {responseText}
           </div>
         </ResponseSection>
@@ -621,7 +621,7 @@ const ExpandedToolResponseContent: FC<{
               <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: renderedResponse.content }} />
             )}
             {renderedResponse?.kind === 'plain' && (
-              <pre className="m-0 whitespace-pre-wrap wrap-break-word font-(family-name:--code-font-family) text-xs leading-normal text-foreground">
+              <pre className="m-0 font-(family-name:--code-font-family) text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
                 {renderedResponse.content}
               </pre>
             )}

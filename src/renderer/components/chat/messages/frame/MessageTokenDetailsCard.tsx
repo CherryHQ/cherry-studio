@@ -51,11 +51,11 @@ function PrimaryMetric({ label, value, testId }: { label: string; value: string;
   return (
     <div data-testid={testId} className="min-w-0 rounded-md bg-background-subtle px-3 py-2.5">
       <OverflowTitle title={label}>
-        <dt className="truncate text-[11px] text-muted-foreground leading-4">{label}</dt>
+        <dt className="truncate text-[11px] leading-4 text-muted-foreground">{label}</dt>
       </OverflowTitle>
       <dd
         ref={valueRef}
-        className="mt-1 whitespace-nowrap font-semibold text-base text-foreground tabular-nums leading-5">
+        className="mt-1 text-base leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums">
         {value}
       </dd>
     </div>
@@ -65,9 +65,9 @@ function PrimaryMetric({ label, value, testId }: { label: string; value: string;
 function DetailMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="truncate text-[11px] text-foreground-tertiary leading-4">{label}</dt>
+      <dt className="truncate text-[11px] leading-4 text-foreground-tertiary">{label}</dt>
       <OverflowTitle title={value}>
-        <dd className="truncate text-muted-foreground text-xs tabular-nums leading-5">{value}</dd>
+        <dd className="truncate text-xs leading-5 text-muted-foreground tabular-nums">{value}</dd>
       </OverflowTitle>
     </div>
   )
@@ -131,7 +131,7 @@ function PerformanceBreakdown({
     <div className="space-y-2" data-testid="message-performance-breakdown">
       {visibleLanes.map(({ lane, intervals }) => (
         <div key={lane} className="grid grid-cols-[4rem_1fr] items-center gap-2">
-          <span className="truncate text-[11px] text-muted-foreground leading-4">{laneLabel(lane)}</span>
+          <span className="truncate text-[11px] leading-4 text-muted-foreground">{laneLabel(lane)}</span>
           <div className="relative h-2 overflow-hidden rounded-full bg-background-subtle">
             {intervals.map((interval) => {
               const left = Math.max(0, ((interval.startedAt - performance.startedAt!) / totalDuration) * 100)
@@ -371,22 +371,22 @@ const MessageTokenDetailsCard = ({
             <ModelAvatar
               model={model}
               size={32}
-              className="-outline-offset-1 shrink-0 outline outline-1 outline-border"
+              className="shrink-0 outline outline-1 -outline-offset-1 outline-border"
             />
           ) : null}
           <div className="min-w-0 flex-1">
-            <div className="truncate font-medium text-foreground text-sm leading-5" title={model?.name}>
+            <div className="truncate text-sm leading-5 font-medium text-foreground" title={model?.name}>
               {nativeSummary
                 ? (nativeSummary.model ?? t('settings.usage.local.turn'))
                 : (model?.name ?? model?.id ?? message.modelId)}
             </div>
             {nativeSummary ? (
               nativeSummary.model ? (
-                <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
+                <div className="truncate text-xs leading-5 text-muted-foreground">{t('settings.usage.local.turn')}</div>
               ) : null
             ) : subtitle ? (
               <OverflowTitle title={subtitle}>
-                <div className="truncate text-muted-foreground text-xs leading-5">{subtitle}</div>
+                <div className="truncate text-xs leading-5 text-muted-foreground">{subtitle}</div>
               </OverflowTitle>
             ) : null}
           </div>
@@ -394,14 +394,14 @@ const MessageTokenDetailsCard = ({
             <OverflowTitle title={createdAtLabel}>
               <time
                 dateTime={message.createdAt}
-                className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4">
+                className="max-w-40 shrink-0 truncate text-right text-[11px] leading-4 text-foreground-tertiary">
                 {createdAtLabel}
               </time>
             </OverflowTitle>
           ) : null}
         </header>
 
-        <dl className="grid grid-cols-3 gap-2 border-border-subtle border-t p-3" data-testid="message-primary-metrics">
+        <dl className="grid grid-cols-3 gap-2 border-t border-border-subtle p-3" data-testid="message-primary-metrics">
           <PrimaryMetric
             testId="message-metric-input"
             label={t('chat.message.token_details.input')}
@@ -432,20 +432,20 @@ const MessageTokenDetailsCard = ({
         {costLabel ? (
           <div
             data-testid="message-cost"
-            className="flex min-w-0 items-center justify-between gap-3 border-border-subtle border-y py-2 text-xs leading-5">
+            className="flex min-w-0 items-center justify-between gap-3 border-y border-border-subtle py-2 text-xs leading-5">
             <span className="truncate text-foreground-tertiary">{t('chat.message.token_details.cost')}</span>
             <span className="flex shrink-0 items-center gap-1.5 leading-5">
               {costSourceLabel ? (
-                <span className="text-[11px] text-foreground-tertiary leading-5">{costSourceLabel}</span>
+                <span className="text-[11px] leading-5 text-foreground-tertiary">{costSourceLabel}</span>
               ) : null}
-              <span className="text-foreground tabular-nums leading-5">{costLabel}</span>
+              <span className="leading-5 text-foreground tabular-nums">{costLabel}</span>
             </span>
           </div>
         ) : null}
 
         {detailMetrics.length > 0 ? (
           <dl
-            className={cn('grid grid-cols-2 gap-x-4 gap-y-2', !costLabel && 'border-border-subtle border-t pt-2')}
+            className={cn('grid grid-cols-2 gap-x-4 gap-y-2', !costLabel && 'border-t border-border-subtle pt-2')}
             data-testid="message-secondary-metrics">
             {detailMetrics.map((metric) => (
               <DetailMetric key={metric.id} label={metric.label} value={metric.value} />
@@ -454,7 +454,7 @@ const MessageTokenDetailsCard = ({
         ) : null}
 
         {nativeSummary ? (
-          <p className="text-[11px] text-muted-foreground leading-4">
+          <p className="text-[11px] leading-4 text-muted-foreground">
             {t(
               nativeSummary.correlation === 'gateway'
                 ? 'settings.usage.local.correlated'
@@ -464,7 +464,7 @@ const MessageTokenDetailsCard = ({
         ) : null}
 
         {hasPerformanceBreakdown ? (
-          <div className={cn('pt-1', (detailMetrics.length > 0 || !costLabel) && 'border-border-subtle border-t')}>
+          <div className={cn('pt-1', (detailMetrics.length > 0 || !costLabel) && 'border-t border-border-subtle')}>
             <Button
               type="button"
               variant="ghost"
@@ -484,11 +484,11 @@ const MessageTokenDetailsCard = ({
 
             {showMoreDetails ? (
               <section id={moreDetailsId} className="space-y-2 pt-2">
-                <h3 className="font-medium text-foreground text-xs leading-5">
+                <h3 className="text-xs leading-5 font-medium text-foreground">
                   {t('chat.message.token_details.runtime_breakdown')}
                 </h3>
                 {isLoadingDetails ? (
-                  <div className="text-[11px] text-foreground-tertiary leading-4">{t('common.loading')}</div>
+                  <div className="text-[11px] leading-4 text-foreground-tertiary">{t('common.loading')}</div>
                 ) : (
                   <PerformanceBreakdown
                     performance={performance}

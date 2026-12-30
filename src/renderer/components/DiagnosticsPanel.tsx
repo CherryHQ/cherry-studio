@@ -36,13 +36,13 @@ export function DiagnosticsPanel({
       <div
         className={cn(
           'flex flex-wrap items-center justify-between gap-3 px-4 py-2',
-          variant === 'sectioned' && 'min-h-10 border-border border-b bg-background-subtle py-1'
+          variant === 'sectioned' && 'min-h-10 border-b border-border bg-background-subtle py-1'
         )}>
         <div className="min-w-0">
           <h2 id={titleId} className="text-sm font-medium">
             {title}
           </h2>
-          {description ? <p className="text-muted-foreground mt-0.5 text-xs">{description}</p> : null}
+          {description ? <p className="mt-0.5 text-xs text-muted-foreground">{description}</p> : null}
         </div>
         {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
       </div>

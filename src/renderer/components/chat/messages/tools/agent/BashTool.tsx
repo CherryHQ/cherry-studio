@@ -26,7 +26,7 @@ function ShellPreview({ text }: { text: string }) {
   const plain = tail.replace(/\u001b\[[0-9;]*m/g, '')
   return (
     <div className="flex max-h-[7.5rem] flex-col justify-end overflow-hidden">
-      <pre className="m-0 shrink-0 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-muted-foreground">
+      <pre className="m-0 shrink-0 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-muted-foreground">
         {plain}
       </pre>
     </div>

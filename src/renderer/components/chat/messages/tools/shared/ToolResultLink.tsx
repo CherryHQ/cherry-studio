@@ -35,7 +35,7 @@ export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
     <Button
       variant="link"
       asChild
-      className="my-1 h-auto max-w-full justify-start whitespace-normal p-0 text-left break-all">
+      className="my-1 h-auto max-w-full justify-start p-0 text-left break-all whitespace-normal">
       <a
         href={url}
         target="_blank"

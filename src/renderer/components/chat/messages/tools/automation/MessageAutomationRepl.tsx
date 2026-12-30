@@ -108,7 +108,7 @@ export const MessageAutomationRepl = memo(({ view: originalView }: { view: ToolC
             {output && (
               <section className="min-w-0">
                 <div className="mb-1 text-xs text-muted-foreground">{t('message.tools.sections.output')}</div>
-                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background-subtle p-3 font-mono text-xs text-foreground">
+                <pre className="max-h-60 overflow-auto rounded-md bg-background-subtle p-3 font-mono text-xs break-words whitespace-pre-wrap text-foreground">
                   {output}
                 </pre>
                 {output !== result.text && (
@@ -119,7 +119,7 @@ export const MessageAutomationRepl = memo(({ view: originalView }: { view: ToolC
                     contentTestId={`collapse-content-${id}-raw`}
                     header={t('message.tools.raw')}
                     renderBody={() => (
-                      <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">
+                      <pre className="max-h-60 overflow-auto text-xs break-words whitespace-pre-wrap">
                         {result.text}
                       </pre>
                     )}

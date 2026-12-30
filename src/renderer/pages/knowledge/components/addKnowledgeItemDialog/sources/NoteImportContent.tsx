@@ -40,7 +40,7 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
   const renderBody = () => {
     if (isLoading) {
       return (
-        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center text-foreground-tertiary text-xs leading-4">
+        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center text-xs leading-4 text-foreground-tertiary">
           {t('knowledge.data_source.add_dialog.note.loading')}
         </div>
       )
@@ -50,7 +50,7 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
     // is not told to "create some notes" when the real problem is a read failure.
     if (error) {
       return (
-        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center rounded-md border border-error-border bg-error-subtle p-4 text-center text-error-subtle-foreground text-xs leading-4">
+        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center rounded-md border border-error-border bg-error-subtle p-4 text-center text-xs leading-4 text-error-subtle-foreground">
           {t('notes.tree_load_failed')}
         </div>
       )
@@ -58,13 +58,13 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
 
     if (noteFiles.length === 0) {
       return (
-        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center rounded-md border border-border-subtle border-dashed p-4 text-center text-foreground-tertiary">
+        <div className="flex min-h-24 min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-border-subtle p-4 text-center text-foreground-tertiary">
           <div className="flex min-w-0 flex-col items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-full bg-accent text-foreground-tertiary">
               <NotebookPen className="size-4" />
             </div>
             <div className="min-w-0 space-y-1">
-              <p className="text-foreground text-sm leading-5">
+              <p className="text-sm leading-5 text-foreground">
                 {t('knowledge.data_source.add_dialog.note.empty_title')}
               </p>
               <p className="max-w-60 text-xs leading-5">
@@ -83,7 +83,7 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
             <label
               key={note.externalPath}
               role="listitem"
-              className="grid min-w-0 max-w-full cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_minmax(0,max-content)] items-center gap-1.5 overflow-hidden rounded-md bg-background-subtle px-2 py-1.5 hover:bg-accent/40">
+              className="grid max-w-full min-w-0 cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_minmax(0,max-content)] items-center gap-1.5 overflow-hidden rounded-md bg-background-subtle px-2 py-1.5 hover:bg-accent/40">
               <Checkbox
                 size="sm"
                 checked={selectedPaths.has(note.externalPath)}
@@ -91,10 +91,10 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
               />
               <NotebookPen className="size-3.5 shrink-0 text-foreground-tertiary" />
               <OverflowTitle title={note.name}>
-                <span className="min-w-0 truncate text-foreground text-xs leading-4">{note.name}</span>
+                <span className="min-w-0 truncate text-xs leading-4 text-foreground">{note.name}</span>
               </OverflowTitle>
               <OverflowTitle title={note.treePath}>
-                <span className="min-w-0 max-w-60 truncate text-foreground-tertiary text-xs leading-4">
+                <span className="max-w-60 min-w-0 truncate text-xs leading-4 text-foreground-tertiary">
                   {note.treePath}
                 </span>
               </OverflowTitle>
@@ -108,11 +108,11 @@ const NoteImportContent = ({ selectedNotes, onToggle, onSelectionChange }: NoteI
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-muted-foreground text-xs leading-4">
+        <p className="text-xs leading-4 text-muted-foreground">
           {t('knowledge.data_source.add_dialog.note.description')}
         </p>
         {noteFiles.length > 0 && (
-          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-foreground text-xs leading-4">
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs leading-4 text-foreground">
             <Checkbox
               size="sm"
               checked={allNotesSelected ? true : someNotesSelected ? 'indeterminate' : false}

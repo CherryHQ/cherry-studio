@@ -116,7 +116,7 @@ export function SpotlightCoachmark({
           aria-hidden="true"
           data-testid={cutoutTestId ?? `onboarding-guide-cutout-${guideId}`}
           className={cn(
-            'pointer-events-none fixed z-[79] shadow-[0_0_0_9999px_rgb(0_0_0/0.5)] fade-in-0 animate-in duration-300 motion-reduce:animate-none',
+            'pointer-events-none fixed z-[79] animate-in shadow-[0_0_0_9999px_rgb(0_0_0/0.5)] duration-300 fade-in-0 motion-reduce:animate-none',
             cutoutRadiusClassName
           )}
           style={{

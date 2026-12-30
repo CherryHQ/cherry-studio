@@ -618,7 +618,7 @@ export function InstallExtensionDialog({
             </Tabs>
 
             {errorMessage && (
-              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
+              <Alert type="error" showIcon className="wrap-anywhere whitespace-pre-line" description={errorMessage} />
             )}
           </ScrollArea>
         ) : (
@@ -646,7 +646,7 @@ export function InstallExtensionDialog({
                 data-testid="install-review-error"
                 className="px-1.5 py-1 sm:mr-[var(--dialog-close-space,0px)] sm:w-auto sm:px-3 sm:py-2.5 [@media(max-height:320px)]:mr-0 [@media(max-height:320px)]:py-1 max-sm:[@media(max-height:320px)]:-mt-1 max-sm:[@media(max-height:320px)]:pt-0">
                 <div className="flex min-w-0 flex-col-reverse gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-3 max-sm:[@media(max-height:320px)]:gap-0">
-                  <p className="min-w-0 flex-1 text-[11px] leading-3.5 whitespace-pre-line wrap-anywhere sm:text-xs sm:leading-5">
+                  <p className="min-w-0 flex-1 text-[11px] leading-3.5 wrap-anywhere whitespace-pre-line sm:text-xs sm:leading-5">
                     {errorMessage}
                   </p>
                   <div className="flex items-center gap-1 sm:contents">
@@ -655,7 +655,7 @@ export function InstallExtensionDialog({
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="min-h-5 min-w-0 shrink px-1 text-[11px] leading-4 whitespace-normal wrap-anywhere sm:shrink-0 sm:px-2 sm:text-xs"
+                      className="min-h-5 min-w-0 shrink px-1 text-[11px] leading-4 wrap-anywhere whitespace-normal sm:shrink-0 sm:px-2 sm:text-xs"
                       aria-busy={loading || undefined}
                       aria-disabled={loading || undefined}
                       onClick={(event) => void handleRePreview(event.currentTarget)}>

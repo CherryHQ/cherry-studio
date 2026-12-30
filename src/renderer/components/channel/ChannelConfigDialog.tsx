@@ -107,7 +107,7 @@ export function ChannelConfigDialog({
                 <div className={settingsLayout ? 'contents' : undefined}>
                   <Label
                     htmlFor={nameId}
-                    className={settingsLayout ? 'font-normal text-sm' : 'mb-1 block font-normal text-xs'}>
+                    className={settingsLayout ? 'text-sm font-normal' : 'mb-1 block text-xs font-normal'}>
                     {t('common.name')}
                   </Label>
                   <Input

@@ -127,7 +127,7 @@ export function ToolRowFrame({
           hasSeparateHeaderControls && 'relative',
           interactiveHeader && 'w-fit',
           variant === 'agent'
-            ? 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
+            ? 'min-h-7 px-0 py-0.5 text-[13px] leading-5 font-normal text-muted-foreground'
             : 'w-fit gap-0',
           headerClassName
         )}>
@@ -155,7 +155,7 @@ export function ToolRowFrame({
             {header}
           </MessageDisclosure.Trigger>
         )}
-        {headerLink ? <div className="relative z-10 min-w-0 max-w-max grow basis-0 truncate">{headerLink}</div> : null}
+        {headerLink ? <div className="relative z-10 max-w-max min-w-0 grow basis-0 truncate">{headerLink}</div> : null}
         {headerTrailing ? <div className="min-w-0 shrink-0 empty:hidden">{headerTrailing}</div> : null}
         {actions ? (
           <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0 empty:hidden')}>{actions}</div>
@@ -168,7 +168,7 @@ export function ToolRowFrame({
       {showErrorBanner && !canExpand ? (
         <div
           role="alert"
-          className="mt-1 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+          className="mt-1 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs break-words whitespace-pre-wrap text-destructive">
           {errorText}
         </div>
       ) : null}
@@ -182,7 +182,7 @@ export function ToolRowFrame({
           {showErrorBanner ? (
             <div
               role="alert"
-              className="mb-2 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+              className="mb-2 rounded-md bg-destructive/10 px-2.5 py-1.5 text-xs break-words whitespace-pre-wrap text-destructive">
               {errorText}
             </div>
           ) : null}

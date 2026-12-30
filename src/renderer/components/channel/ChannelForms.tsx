@@ -135,7 +135,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
       <div className="grid grid-cols-2 gap-3">
         {fields.map((field) => (
           <div key={field.key} className={field.span === 2 ? 'col-span-2' : ''}>
-            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block font-normal text-xs">
+            <Label htmlFor={`${fieldIdPrefix}-${field.key}`} className="mb-1 block text-xs font-normal">
               {field.label}
             </Label>
             <Input
@@ -172,7 +172,7 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
         {extraContent}
         <div className="col-span-2">
           <div className="mb-1 flex items-center gap-1.5">
-            <Label htmlFor={chatIdsInputId} className="font-normal text-xs">
+            <Label htmlFor={chatIdsInputId} className="text-xs font-normal">
               {chatIdsConfig.label}
             </Label>
             <HelpTooltip content={chatIdsConfig.hint} />
@@ -208,8 +208,8 @@ const ChannelQrPendingNotice: FC<{ title: string }> = ({ title }) => {
         <QrCode className="size-5" />
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="font-medium text-foreground text-sm">{title}</span>
-        <span className="text-muted-foreground text-xs">{t('agent.channels.qrAfterCreate')}</span>
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground">{t('agent.channels.qrAfterCreate')}</span>
       </div>
     </div>
   )
@@ -244,7 +244,7 @@ const FeishuDomainSelector: FC<ChannelFormProps> = ({ channel, onConfigChange })
   const cfg = channel.config
   return (
     <div>
-      <Label className="mb-1 block font-normal text-xs">{t('agent.channels.feishu.domain')}</Label>
+      <Label className="mb-1 block text-xs font-normal">{t('agent.channels.feishu.domain')}</Label>
       <Select
         value={(cfg.domain as FeishuDomain) ?? 'feishu'}
         onValueChange={(value) => onConfigChange({ configPatch: { domain: value } })}>
@@ -376,7 +376,7 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
               />
               <div className="flex flex-col gap-0.5">
                 <span className="text-sm">{t('agent.channels.feishu.mentionOnlyLabel')}</span>
-                <span className="text-muted-foreground text-xs">{t('agent.channels.feishu.mentionOnlyHint')}</span>
+                <span className="text-xs text-muted-foreground">{t('agent.channels.feishu.mentionOnlyHint')}</span>
               </div>
             </div>
             <FeishuDomainSelector channel={channel} onConfigChange={onConfigChange} />
@@ -482,7 +482,7 @@ export const QQForm: FC<ChannelFormProps> = (props) => {
           />
           <div className="flex flex-col gap-0.5">
             <span className="text-sm">{t('agent.channels.qq.mentionOnlyLabel')}</span>
-            <span className="text-muted-foreground text-xs">{t('agent.channels.qq.mentionOnlyHint')}</span>
+            <span className="text-xs text-muted-foreground">{t('agent.channels.qq.mentionOnlyHint')}</span>
           </div>
         </div>
       }

@@ -442,7 +442,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
         ))}
 
         {!doc ? (
-          <pre className="whitespace-pre-wrap wrap-anywhere">{yamlContent}</pre>
+          <pre className="wrap-anywhere whitespace-pre-wrap">{yamlContent}</pre>
         ) : showAddProperty ? (
           <div className="flex min-h-8 items-center rounded-md px-2 py-1.5 hover:bg-accent">
             <div className="mr-2 flex size-6 shrink-0 items-center justify-center text-muted-foreground">

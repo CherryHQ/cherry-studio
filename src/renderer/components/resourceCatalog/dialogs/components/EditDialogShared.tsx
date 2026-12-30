@@ -184,7 +184,7 @@ export function FieldLabelWithHelp({
   const labelContent = formLabel ? (
     <FormLabel className={cn('font-normal', labelClassName)}>{label}</FormLabel>
   ) : (
-    <span className={cn('font-normal text-foreground text-sm leading-none', labelClassName)}>{label}</span>
+    <span className={cn('text-sm leading-none font-normal text-foreground', labelClassName)}>{label}</span>
   )
 
   return (
@@ -351,7 +351,7 @@ export function CompactModelField({
               // div that FieldLabelWithHelp renders around the label.
               className={layout === 'row' ? 'justify-self-end' : undefined}
               labelClassName={cn(
-                layout === 'row' ? 'font-normal text-muted-foreground text-[13px]' : 'font-normal',
+                layout === 'row' ? 'text-[13px] font-normal text-muted-foreground' : 'font-normal',
                 labelClassName
               )}
             />
@@ -418,7 +418,7 @@ export function CompactModelField({
                     }
                     setModelLabels({ ...modelLabels, [name]: null })
                   }}
-                  className="-translate-y-1/2 pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
+                  className="pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted no-hover:pointer-events-auto no-hover:opacity-100">
                   <X size={12} />
                 </Button>
               ) : null}
@@ -458,7 +458,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         <Button
           type="button"
           variant="ghost"
-          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
+          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 text-xs font-normal text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
           <Braces className="size-3" aria-hidden="true" />
           {t('library.config.prompt.variables_title')}
         </Button>
@@ -471,16 +471,16 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         className="w-80 p-3">
         <div className="space-y-3">
           <div className="space-y-1">
-            <div className="font-medium text-foreground text-xs">{t('library.config.prompt.variables_title')}</div>
-            <div className="text-muted-foreground text-xs leading-relaxed">
+            <div className="text-xs font-medium text-foreground">{t('library.config.prompt.variables_title')}</div>
+            <div className="text-xs leading-relaxed text-muted-foreground">
               {t('library.config.prompt.variables_description')}
             </div>
           </div>
-          <div className="rounded-md border border-border bg-muted/50 px-2 py-1.5 text-muted-foreground text-xs">
+          <div className="rounded-md border border-border bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
             {t('library.config.prompt.variables_example', { variable: '{{date}}' })}
           </div>
           <div>
-            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-muted-foreground text-xs">
+            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
               {PROMPT_VARIABLES.map((variable) => (
                 <div key={variable.name} className="contents">
                   <button

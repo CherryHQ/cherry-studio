@@ -21,7 +21,7 @@ export function BrowserOverlays({ webviewRef, targetId, isReady, isLoading, erro
       {isLoading && !isReady ? (
         <div
           role="status"
-          className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-muted-foreground text-sm">
+          className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin" aria-hidden />
           <span>{t('webview.browser.loading')}</span>
         </div>
@@ -29,7 +29,7 @@ export function BrowserOverlays({ webviewRef, targetId, isReady, isLoading, erro
       {errorMessage ? (
         <div
           role="alert"
-          className="absolute inset-0 flex items-center justify-center bg-background px-6 text-center text-muted-foreground text-sm">
+          className="absolute inset-0 flex items-center justify-center bg-background px-6 text-center text-sm text-muted-foreground">
           {errorMessage}
         </div>
       ) : null}

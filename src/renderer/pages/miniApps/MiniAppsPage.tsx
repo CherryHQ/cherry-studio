@@ -156,13 +156,13 @@ const MiniAppsPage: FC = () => {
           role="status"
           aria-live="polite"
           data-ui="mini-apps.drop-overlay"
-          className="pointer-events-none absolute inset-3 z-50 flex items-center justify-center rounded-xl border-2 border-border-strong border-dashed bg-card">
+          className="pointer-events-none absolute inset-3 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-border-strong bg-card">
           <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
             <span className="flex size-12 items-center justify-center rounded-full bg-accent">
               <PackagePlus className="size-6 text-muted-foreground" strokeWidth={1.5} />
             </span>
-            <p className="font-medium text-foreground text-sm">{t('miniApp.install.drop_here')}</p>
-            <p className="text-muted-foreground text-xs">{t('miniApp.install.pick_hint')}</p>
+            <p className="text-sm font-medium text-foreground">{t('miniApp.install.drop_here')}</p>
+            <p className="text-xs text-muted-foreground">{t('miniApp.install.pick_hint')}</p>
           </div>
         </div>
       )}
@@ -213,7 +213,7 @@ const MiniAppsPage: FC = () => {
                 <BeatLoader color={MINI_APPS_LOADING_COLOR} size={8} />
               </div>
             ) : error ? (
-              <div className="flex flex-1 items-center justify-center text-muted-foreground text-xs">
+              <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground">
                 {isDataApiError(error) ? error.message : t('common.error')}
               </div>
             ) : filteredApps.length === 0 && filteredBuiltins.length === 0 ? (
@@ -249,7 +249,7 @@ const MiniAppsPage: FC = () => {
                       aria-label={t('miniApp.add.title')}
                       className="group h-auto min-h-[104px] w-[92px] flex-col justify-start gap-0 bg-transparent px-0 pt-1 text-muted-foreground shadow-none outline-none hover:bg-transparent hover:text-foreground focus-visible:bg-transparent"
                       onClick={openCreateAppPanel}>
-                      <span className="mini-app-icon-frame relative flex size-14 items-center justify-center rounded-2xl border-border-subtle after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit bg-background-subtle after:border-dashed transition-[border-color,background-color] duration-[160ms] ease-in-out group-hover:bg-accent group-focus-visible:border-ring group-focus-visible:bg-accent group-focus-visible:outline-3 motion-reduce:transition-none">
+                      <span className="mini-app-icon-frame relative flex size-14 items-center justify-center rounded-2xl border-border-subtle bg-background-subtle transition-[border-color,background-color] duration-[160ms] ease-in-out group-hover:bg-accent group-focus-visible:border-ring group-focus-visible:bg-accent group-focus-visible:outline-3 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-dashed after:border-inherit motion-reduce:transition-none">
                         <Plus className="size-6" strokeWidth={1.5} />
                       </span>
                       <span className={appLabelClassName}>{t('miniApp.add.title')}</span>
@@ -259,7 +259,7 @@ const MiniAppsPage: FC = () => {
                 {/* Shipped but not installed: a click opens consent, never a tab (no files on disk yet). */}
                 {filteredBuiltins.length > 0 && (
                   <section className="flex flex-col gap-4 px-2 py-4">
-                    <h2 className="text-center font-medium text-muted-foreground text-xs">
+                    <h2 className="text-center text-xs font-medium text-muted-foreground">
                       {t('miniApp.builtin.not_installed')}
                     </h2>
                     <div className={gridClassName}>
@@ -269,7 +269,7 @@ const MiniAppsPage: FC = () => {
                           type="button"
                           className="flex min-h-[104px] w-[92px] cursor-pointer flex-col items-center pt-1 outline-none hover:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:border-ring focus-visible:[&_.mini-app-icon-frame]:bg-accent focus-visible:[&_.mini-app-icon-frame]:outline-3"
                           onClick={() => setInstall({ builtinAppId: entry.appId })}>
-                          <span className="mini-app-icon-frame relative flex size-14 items-center justify-center overflow-hidden rounded-2xl border-border-subtle after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit transition-[border-color,background-color] duration-[160ms] ease-in-out motion-reduce:transition-none">
+                          <span className="mini-app-icon-frame relative flex size-14 items-center justify-center overflow-hidden rounded-2xl border-border-subtle transition-[border-color,background-color] duration-[160ms] ease-in-out after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-inherit motion-reduce:transition-none">
                             <img src={entry.iconUrl} alt="" className="size-14 rounded-[inherit]" />
                           </span>
                           <span className={appLabelClassName}>{entry.name}</span>

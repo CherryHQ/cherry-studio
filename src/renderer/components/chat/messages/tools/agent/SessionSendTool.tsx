@@ -97,7 +97,7 @@ export function SessionSendTool({
       message || error
         ? () => (
             <>
-              {message && <div className="selectable whitespace-pre-wrap break-words text-sm leading-5">{message}</div>}
+              {message && <div className="selectable text-sm leading-5 break-words whitespace-pre-wrap">{message}</div>}
               {error && <div className="text-xs text-error">{error}</div>}
             </>
           )

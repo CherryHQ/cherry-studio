@@ -74,7 +74,7 @@ function ChatTopBarControls({ topicTitle, onRenameTopic, ...props }: ChatTopBarC
             type="button"
             variant="ghost"
             size="sm"
-            className="min-w-0 max-w-60 shrink rounded-lg px-1.5 text-xs font-medium text-foreground hover:bg-accent"
+            className="max-w-60 min-w-0 shrink rounded-lg px-1.5 text-xs font-medium text-foreground hover:bg-accent"
             aria-label={`${t('chat.topics.edit.title')}: ${topicTitle}`}
             onClick={onRenameTopic}>
             <OverflowTitle title={topicTitle}>
@@ -192,7 +192,7 @@ const Chat: FC<Props> = (props) => {
         title: t('chat.topics.edit.title'),
         message: '',
         defaultValue: topic.name || '',
-        extraNode: <div className="text-muted-foreground mt-2">{t('chat.topics.edit.title_tip')}</div>
+        extraNode: <div className="mt-2 text-muted-foreground">{t('chat.topics.edit.title_tip')}</div>
       })
       if (name && topic.name !== name) {
         await patchTopic(topic.id, { name, isNameManuallyEdited: true })

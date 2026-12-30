@@ -133,7 +133,7 @@ export function ContextUsageSummary({
               aria-label={title}
               aria-describedby={open ? undefined : summaryId}
               className={cn(
-                'group min-h-7 gap-2 py-1 text-[13px] font-normal leading-5 text-foreground [&>svg]:hidden',
+                'group min-h-7 gap-2 py-1 text-[13px] leading-5 font-normal text-foreground [&>svg]:hidden',
                 summaryClassName
               )}>
               <span className="flex min-w-0 items-center gap-2">
