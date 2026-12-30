@@ -43,16 +43,16 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
 }))
 
 describe('composer tool visibility', () => {
-  it('keeps composer operations available while omitting Cherry resources for local sessions', () => {
+  it('keeps composer operations and bridged Cherry resources available while omitting built-in permission_mode for local sessions', () => {
     const tools = getToolsForScope(TopicType.Session, { session: { agentId: 'local', agentType: 'local' } }).map(
       (tool) => tool.key
     )
     expect(tools).toContain('attachment')
     expect(tools).toContain('dictation')
-    expect(tools).not.toContain('knowledge_base')
-    expect(tools).not.toContain('mcp_status')
-    expect(tools).not.toContain('mcp_prompts')
-    expect(tools).not.toContain('mcp_resources')
+    expect(tools).toContain('knowledge_base')
+    expect(tools).toContain('mcp_status')
+    expect(tools).toContain('mcp_prompts')
+    expect(tools).toContain('mcp_resources')
     expect(tools).toContain('note-reference')
     expect(tools).not.toContain('permission_mode')
     expect(tools).toContain('slash_commands')

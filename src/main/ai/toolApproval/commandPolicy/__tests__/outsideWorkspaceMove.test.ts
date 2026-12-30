@@ -117,6 +117,10 @@ describe('outside-workspace-move', () => {
         'find -L . -name "*.txt" -exec mv {} sub/ \\;',
         'find ../Downloads -name "*.txt" | xargs mv -t sub',
         'cat list.txt | xargs mv -t sub',
+        // The lister names files of the directory it runs in, not of the workspace.
+        'cd ../Downloads && ls | xargs mv -t "WS/sub"',
+        'for f in $(find ../Downloads -name "*.txt"); do mv "$f" sub/; done',
+        'find ../Downloads -name "*.txt" | while read -r f; do mv "$f" sub/; done',
         'for f in ../Downloads/*.txt; do mv "$f" sub/; done',
         'for f in a.txt HOME_DIR/Downloads/a.txt; do mv "$f" sub/; done',
         'while read -r f; do mv "$f" sub/; done < list.txt'
@@ -306,6 +310,7 @@ describe('outside-workspace-move', () => {
     ['D=sub && mkdir -p "$D" && mv a.txt "$D/"'],
     ['find . -name "*.txt" -exec mv {} sub/ \\;'],
     ['find . -name "*.txt" | xargs -I{} mv {} sub/'],
+    ['mv a.txt "a-$(date +%F).txt"'],
     ['git mv a.txt sub/'],
     ['git -C nested mv deep/y.txt z.txt'],
     ['trash a.txt'],

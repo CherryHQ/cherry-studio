@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Spouštění vloženého kódu interpretu",
   "command_approval.mass-process-termination": "Hromadné ukončování procesů",
   "command_approval.outside-workspace-move": "Přesun nebo přejmenování souborů mimo pracovní adresář",
+  "command_approval.outside-workspace-overwrite": "Možné přepsání souborů mimo pracovní adresář",
   "command_approval.package-publish": "Publikování balíčku",
   "command_approval.permanent-deletion": "Trvalé smazání",
   "command_approval.permission_required": "Tento příkaz vyžaduje schválení.",

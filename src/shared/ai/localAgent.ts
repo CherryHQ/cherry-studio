@@ -36,6 +36,44 @@ export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntim
   )
 }
 
+export type LocalAgentIdentityLike = {
+  type?: AgentEntity['type']
+  configuration?: Pick<NonNullable<AgentEntity['configuration']>, 'local_profile'> | null
+  localRuntime?: unknown
+}
+
+/** True for user-created Agent profiles backed by a shared local runtime provider. */
+export function isCustomLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile === true
+}
+
+/** True for the built-in singleton entry representing a local CLI/runtime itself. */
+export function isBaseLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile !== true
+}
+
+/** Locate the base runtime Agent entry that owns a local runtime binding (by providerId, falling back to presetId). */
+export function resolveBaseLocalRuntimeAgent<
+  T extends LocalAgentIdentityLike & {
+    id: string
+    localRuntime?: { providerId?: string; presetId?: string } | null
+  }
+>(agents: readonly T[], localRuntime: { providerId?: string; presetId?: string } | null | undefined): T | undefined {
+  if (!localRuntime) return undefined
+  if (localRuntime.providerId) {
+    const byProvider = agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.providerId === localRuntime.providerId
+    )
+    if (byProvider) return byProvider
+  }
+  if (localRuntime.presetId) {
+    return agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.presetId === localRuntime.presetId
+    )
+  }
+  return undefined
+}
+
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
     (preset) =>

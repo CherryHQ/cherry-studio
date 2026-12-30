@@ -27,10 +27,11 @@ import {
   redirectionTargetsCommand,
   sharesPipeline
 } from './commandSemantics'
-import { findOutsideWorkspaceMove, movesFiles, type MoveScope } from './outsideWorkspaceMove'
+import { findOutsideWorkspaceMove, movesFiles } from './outsideWorkspaceMove'
+import { findOutsideWorkspaceOverwrite, type OverwriteScope } from './outsideWorkspaceOverwrite'
 import { commandPolicySchema, type CommandPolicyRule, type CommandSelector } from './policySchema'
 
-export interface CommandPolicyInput extends MoveScope {
+export interface CommandPolicyInput extends OverwriteScope {
   command: string
   dialect: CommandDialect
   builtinRole?: string
@@ -82,6 +83,7 @@ const ruleReasons = {
   'inline-interpreter': () => t('command_approval.inline-interpreter'),
   'mass-process-termination': () => t('command_approval.mass-process-termination'),
   'outside-workspace-move': () => t('command_approval.outside-workspace-move'),
+  'outside-workspace-overwrite': () => t('command_approval.outside-workspace-overwrite'),
   'package-publish': () => t('command_approval.package-publish'),
   'permanent-deletion': () => t('command_approval.permanent-deletion'),
   'privilege-escalation': () => t('command_approval.privilege-escalation'),
@@ -433,6 +435,7 @@ export async function evaluateCommandPolicy(
     }
     const commands = appendSource(analysis, input.command, input.dialect, 0)
     const outsideMove = await findOutsideWorkspaceMove(commands, analysis, input)
+    const overwrite = await findOutsideWorkspaceOverwrite(commands, analysis, input)
     for (const command of commands)
       if (hidesSelectedSubcommand(command, rules))
         analysis.diagnostics.push({ reason: 'incomplete-command', range: command.node.range })
@@ -455,6 +458,11 @@ export async function evaluateCommandPolicy(
             break
           }
         }
+        continue
+      }
+      if (rule.selector.kind === 'detector' && rule.selector.name === 'outside-workspace-overwrite') {
+        if (overwrite.hit)
+          hits.push({ effect: rule.effect, ruleId: rule.id, reasonCode: rule.reasonCode, ...overwrite.hit })
         continue
       }
       const command = commands.find((candidate) =>
@@ -501,7 +509,7 @@ export async function evaluateCommandPolicy(
       effect,
       revision,
       hits: relevant.map(({ ruleId, reasonCode, evidence, range }) => ({ ruleId, reasonCode, evidence, range })),
-      ...(commands.some(movesFiles) ? { dependsOnFiles: true } : {}),
+      ...(commands.some(movesFiles) || overwrite.readsFiles ? { dependsOnFiles: true } : {}),
       ...(effect !== 'allow'
         ? {
             reason: relevant.length

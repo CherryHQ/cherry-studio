@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Εκτέλεση ενσωματωμένου κώδικα διερμηνέα",
   "command_approval.mass-process-termination": "Μαζικός τερματισμός διεργασιών",
   "command_approval.outside-workspace-move": "Μετακίνηση ή μετονομασία αρχείων εκτός του καταλόγου εργασίας",
+  "command_approval.outside-workspace-overwrite": "Πιθανή αντικατάσταση αρχείων εκτός του καταλόγου εργασίας",
   "command_approval.package-publish": "Δημοσίευση πακέτου",
   "command_approval.permanent-deletion": "Οριστική διαγραφή",
   "command_approval.permission_required": "Αυτή η εντολή απαιτεί έγκριση.",

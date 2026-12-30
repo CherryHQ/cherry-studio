@@ -373,6 +373,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
             dialect: dialect ?? 'bash',
             cwd: shellCwd,
             workspacePath: config.cwd,
+            agentDataPath: config.agentDataPath,
             builtinRole: config.builtinRole,
             permissionMode: mode
           })
@@ -403,6 +404,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
               args: input,
               cwd: shellCwd,
               workspacePath: config.cwd,
+              agentDataPath: config.agentDataPath,
               builtinRole: config.builtinRole,
               permissionMode,
               checkReadOnly: permissionMode === 'plan',

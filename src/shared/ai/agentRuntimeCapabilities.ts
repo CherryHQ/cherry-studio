@@ -4,6 +4,7 @@ import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/comman
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import type { AgentType } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
@@ -67,10 +68,10 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     labelFallback: 'Local agents',
     permissionModes: [],
     modelTiers: false,
-    knowledgeBases: false,
-    mcp: false,
+    knowledgeBases: true,
+    mcp: true,
     mcpResourceRead: false,
-    skills: false,
+    skills: true,
     claudeRegistryTools: false,
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
@@ -119,6 +120,26 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     transport: 'pi-agent'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
+
+export interface EffectiveLocalRuntimeCapabilities {
+  supportsSessionMcp: boolean
+  supportsBrowserMcp: boolean
+  supportsTurnEnvVars: boolean
+}
+
+/** Resolve preset- and binding-specific capability limits for a local CLI or SDK runtime. */
+export function resolveEffectiveLocalRuntimeCapabilities(
+  localRuntime?: { presetId?: string; browserControl?: 'inherit' | 'readonly' | 'disabled' } | null
+): EffectiveLocalRuntimeCapabilities {
+  const preset = localRuntime?.presetId ? getLocalAgentPreset(localRuntime.presetId) : undefined
+  const supportsSessionMcp = preset?.supportsSessionMcp !== false
+  const effectiveBrowserControl = localRuntime?.browserControl ?? (localRuntime?.presetId ? 'inherit' : 'disabled')
+  return {
+    supportsSessionMcp,
+    supportsBrowserMcp: supportsSessionMcp && effectiveBrowserControl !== 'disabled',
+    supportsTurnEnvVars: preset?.protocol !== 'cursor'
+  }
+}
 
 export function isAgentModelSelectable(agentType: AgentType | undefined, model: Model, provider?: Provider): boolean {
   const compatible = agentType ? AGENT_RUNTIME_CAPABILITIES[agentType].isModelCompatible : undefined
