@@ -17,7 +17,10 @@ let anydocImportEvaluations = 0
 
 async function makeTools(isWinArm64: boolean) {
   vi.resetModules()
-  vi.doMock('@main/core/platform', () => ({ isWinArm64 }))
+  vi.doMock('@main/core/platform', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    isWinArm64
+  }))
   vi.doMock('@application', async () => {
     const { mockApplicationFactory } = await import('@test-mocks/main/application')
     return mockApplicationFactory()
