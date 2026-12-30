@@ -36,7 +36,7 @@ pub struct ReadyMarker {
     pub file_fingerprints: BTreeMap<String, StagedFileFingerprint>,
 }
 
-fn file_fingerprint(path: &Path) -> Option<StagedFileFingerprint> {
+pub(crate) fn file_fingerprint(path: &Path) -> Option<StagedFileFingerprint> {
     let meta = fs::metadata(path).ok()?;
     let modified_ns = meta
         .modified()
@@ -75,7 +75,7 @@ pub fn installed_version_dir(install_root: &Path, version: &str) -> PathBuf {
 
 /// Hard-link `src` to `dst` on the same volume (NTFS `CreateHardLinkW` / POSIX `link`),
 /// falling back transparently to verified file copy on cross-volume or non-hardlink filesystems.
-fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
+pub(crate) fn link_or_copy(src: &Path, dst: &Path) -> Result<()> {
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(|e| InstallerError::io(parent, e))?;
     }

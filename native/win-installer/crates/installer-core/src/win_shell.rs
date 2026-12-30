@@ -1081,7 +1081,11 @@ mod tests {
 
         // Once state.json exists, it is no longer classified as legacy flat NSIS.
         let state = InstallState::new_initial("2.3.0", "latest", "x64", InstallScope::PerMachine);
-        state.save_atomic(&custom_dir).unwrap();
+        fs::write(
+            custom_dir.join(STATE_FILE_NAME),
+            serde_json::to_string(&state).unwrap(),
+        )
+        .unwrap();
         assert!(!is_legacy_nsis_install(&custom_dir));
         let detected_after = detect_install_from_boot_config(&boot_cfg).unwrap();
         assert_eq!(detected_after.scope, InstallScope::PerMachine);
