@@ -437,6 +437,12 @@ function WorkbenchGroupPaneInner({
                         className="w-72 p-3"
                         onOpenAutoFocus={(event) => event.preventDefault()}
                         onCloseAutoFocus={(event) => event.preventDefault()}
+                        onFocusOutside={(event) => {
+                          const target = event.detail.originalEvent.target
+                          if (target instanceof Element && target.closest('[data-terminal-surface] [role="search"]')) {
+                            workbench.dismissTerminalDockHint()
+                          }
+                        }}
                         onInteractOutside={(event) => event.preventDefault()}>
                         <div className="flex flex-col gap-2.5 text-xs">
                           <p className="font-medium text-foreground">{t('agent.workbench.terminal_dock_hint')}</p>
