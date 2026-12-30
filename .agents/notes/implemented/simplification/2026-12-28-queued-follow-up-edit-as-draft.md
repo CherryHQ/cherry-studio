@@ -69,7 +69,7 @@ Codex, Gemini CLI and Zed's move-to-composer action remove the item on edit. Gem
 ## Consequences
 
 - **Edit-target switching needs a submit.** #21863 let a user click Edit on B while editing A and returned A′ to its slot. Edit on B is now refused until the composer is sent or cleared. A refused Edit discards nothing, which was the complaint in #21855.
-- **Window close loses the edited draft.** A message taken out for editing is a memory-only draft. Closing the window or quitting drops it, where the lock returned it to the queue and sent it unedited.
+- **Window close loses the edited draft.** A message taken out for editing is a memory-only draft. Closing the window or quitting drops it, where the lock returned it to the queue and sent it unedited. A window that closes before the removal result reaches it is the same case, because step 6 needs a live window. Main keeps no record of a removed message and has no restore on close, since a restored message would be sent unedited. It tracks only the files of step 8 and releases them.
 - **Other windows have no marker.** They see the item disappear instead of an Editing badge.
 - **Agent deliveries do not wait.** A cross-Session delivery yields only to runnable queued items, so it does not wait for a message that is being edited.
 - **Some paths still send unedited content.** An item whose removal is confirmed after input arrived, after the composer left a conversation that holds a saved draft, or in an Agent launch composer without draft persistence returns to the queue and is dispatched as queued.

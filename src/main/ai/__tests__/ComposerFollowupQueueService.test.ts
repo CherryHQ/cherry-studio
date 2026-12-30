@@ -137,7 +137,7 @@ describe('ComposerFollowupQueueService', () => {
     })
     const remaining = service.enqueue({ topicId, draft, payload: payload() })
 
-    expect(service.remove(topicId, edited.id)).toBe(true)
+    expect(service.remove(topicId, edited.id, { detachFor: 'owner-window' })).toBe(true)
     windows.release('owner-window')
     windows.destroy('owner-window')
     expect(dispatch).not.toHaveBeenCalled()

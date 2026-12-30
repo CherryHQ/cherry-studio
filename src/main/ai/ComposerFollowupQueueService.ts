@@ -198,6 +198,8 @@ export class ComposerFollowupQueueService extends BaseService {
 
   protected onInit(): void {
     const windows = application.get('WindowManager')
+    // A closing window drops the follow-ups it took out for editing, even one whose removal result
+    // never reached it. Returning them to the queue would send content the user chose to edit.
     this.registerDisposable(windows.onWindowDestroyed((window) => this.releaseDetachedAttachments(window.id)))
     this.registerDisposable(windows.onWindowReleasedToPool((window) => this.releaseDetachedAttachments(window.id)))
     this.registerDisposable(() => this.releaseAllRetentions())
