@@ -55,7 +55,9 @@ describe('useModelCheckCredentials', () => {
 
   it('saves and refetches before resolving the latest selected credential', async () => {
     const refreshedEntry = { id: 'key-2', key: 'sk-refreshed', label: 'Refreshed', isEnabled: true }
-    refetchApiKeysMock.mockResolvedValueOnce({ keys: [apiKeyEntries[0], refreshedEntry] })
+    refetchApiKeysMock.mockResolvedValueOnce({
+      keys: [apiKeyEntries[0], refreshedEntry].map(({ key, ...item }) => ({ ...item, hasKey: true, maskedKey: key }))
+    })
     const { result } = renderHook(() => useModelCheckCredentials('openai'))
 
     await expect(

@@ -1,20 +1,31 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { TiptapEditorHTMLElement } from '@tiptap/core'
 import { t } from 'i18next'
 import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
+import { CommandProvider } from '@renderer/components/command/CommandProvider'
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
+import { useCommandHandler } from '@renderer/hooks/command'
+import type * as TabHooks from '@renderer/hooks/tab'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
-import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
+import ComposerSurface, { type ComposerSurfaceActions, type ComposerSurfaceProps } from '../ComposerSurfaceRuntime'
 import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
 import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
+import { useMcpSkillLauncherVersion } from './useMcpSkillLauncherVersion'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
+
+vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
+  ...(await importOriginal<typeof TabHooks>()),
+  useIsActiveTab: () => true
+}))
 
 const COMMANDS = [{ command: '/goal' }]
 
@@ -28,29 +39,40 @@ function ScreenshotShortcut() {
 }
 
 interface FixtureOptions {
+  draftTokens?: ComposerSurfaceProps['draftTokens']
+  editingFollowup?: boolean
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
+  commands?: typeof COMMANDS
   tools?: ({ label: string } & Pick<
     ComposerToolLauncher,
     'disabled' | 'submenu' | 'rootSearchLoading' | 'rootSearchItems'
   >)[]
   version?: number
+  onCompositionChange?: (composing: boolean) => void
 }
 
 function Composer({
   select,
+  draftTokens,
+  editingFollowup,
   showScreenshot,
   promptSuggestion,
+  commands = COMMANDS,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
-  hasAgentCommands = true
+  hasAgentCommands = true,
+  onCompositionChange
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
   return (
     <ComposerSurface
       text={text}
       onTextChange={setText}
+      onCompositionChange={onCompositionChange}
+      draftTokens={draftTokens}
+      editingFollowup={editingFollowup}
       tokens={[]}
       managedTokenKinds={[]}
       onTokensChange={() => undefined}
@@ -70,7 +92,7 @@ function Composer({
       enableSpellCheck={false}
       fontSize={14}
       narrowMode={false}
-      agentSlashCommands={hasAgentCommands ? COMMANDS : undefined}
+      agentSlashCommands={hasAgentCommands ? commands : undefined}
       toolLaunchersVersion={version}
       getToolLaunchers={() =>
         tools.map((tool) => ({
@@ -130,6 +152,37 @@ function createFixture(select: (label: string) => void, options?: FixtureOptions
     </QuickPanelProvider>
   )
 }
+
+it('protects an empty queued edit and allows New Conversation once a restored quote is removed', async () => {
+  const create = vi.fn()
+  const user = userEvent.setup()
+  const draftTokens = [{ id: 'quote-1', kind: 'quote' as const, label: 'Quote', index: 0, textOffset: 0 }]
+  function Chat({ editing }: { editing: boolean }) {
+    useCommandHandler('topic.create', create)
+    return createFixture(vi.fn(), { draftTokens, editingFollowup: editing })
+  }
+  const page = (editing: boolean) => (
+    <CommandContextKeyProvider>
+      <CommandProvider>
+        <Chat editing={editing} />
+      </CommandProvider>
+    </CommandContextKeyProvider>
+  )
+  const { container, rerender } = render(page(false))
+  const editor = focusEditor(container)
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).not.toHaveBeenCalled()
+
+  rerender(page(true))
+  await user.keyboard('{Control>}a{/Control}{Backspace}')
+  expect(editor).toHaveFocus()
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).not.toHaveBeenCalled()
+
+  rerender(page(false))
+  await user.keyboard('{Control>}n{/Control}')
+  expect(create).toHaveBeenCalledOnce()
+})
 
 async function searchBeta(user: ReturnType<typeof userEvent.setup>) {
   await user.keyboard('/bet')
@@ -419,6 +472,92 @@ it.each([
   expect(input.textContent).toBe(draft)
 })
 
+function ComposerWithMcpSkills() {
+  const version = useMcpSkillLauncherVersion()
+  return <Composer select={vi.fn()} version={version} />
+}
+
+function moveToDraftStart(input: TiptapEditorHTMLElement) {
+  // ProseMirror can undo a DOM-only selection change immediately after focus.
+  act(() => {
+    input.editor!.commands.setTextSelection(1)
+  })
+}
+
+it.each(['/', '/z'])('keeps "%s" editable before existing text with cached MCP skills', async (prefix) => {
+  const user = userEvent.setup({ delay: 20 })
+  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'mcp.server.list_skills') return { ok: true, data: [] }
+    if (route === 'mcp.request.cancel') return { ok: true, data: undefined }
+    throw new Error(`Unexpected route: ${route}`)
+  })
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerWithMcpSkills />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+  const input = focusEditor(container)
+  await user.click(getPlusButton())
+  await waitFor(() => expect(request).toHaveBeenCalledWith('mcp.server.list_skills', expect.anything()))
+  await user.keyboard('{Escape}')
+  await waitForEditorFocus()
+  request.mockClear()
+
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard(prefix)
+  expect(input.textContent).toBe(`${prefix}draft`)
+  // Flush the panel's scheduled updates before the next keystroke can end the query.
+  await act(async () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
+  expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
+  await user.keyboard(' ')
+  expect(input.textContent).toBe(`${prefix} draft`)
+  expect(request).not.toHaveBeenCalledWith('mcp.server.list_skills', expect.anything())
+})
+
+it.each(['/', '/gz'])('closes the /goal completion when editing /g to %s before existing text', async (prefix) => {
+  const user = userEvent.setup({ delay: 20 })
+  const { container } = render(createFixture(vi.fn()))
+  const input: TiptapEditorHTMLElement = focusEditor(container)
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard('/g')
+  const panel = screen.getByTestId('quick-panel')
+  expect(await within(panel).findByText('goal')).toBeVisible()
+
+  if (prefix === '/') {
+    // jsdom does not apply a native Backspace inside a text node. Delete the g through Tiptap.
+    await act(async () => {
+      input.editor!.commands.deleteRange({ from: 2, to: 3 })
+    })
+  } else {
+    await user.keyboard('z')
+  }
+  expect(input.textContent).toBe(`${prefix}draft`)
+  await waitFor(() => expect(panel).toHaveAttribute('inert'))
+  await user.keyboard(' ')
+  expect(input.textContent).toBe(`${prefix} draft`)
+})
+
+it('completes a late slash command before existing text', async () => {
+  const user = userEvent.setup({ delay: 20 })
+  const select = vi.fn()
+  const { container, rerender } = render(createFixture(select, { commands: [] }))
+  const input = focusEditor(container)
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard('/g')
+  expect(input.textContent).toBe('/gdraft')
+  expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
+
+  rerender(createFixture(select))
+  expect(await within(screen.getByTestId('quick-panel')).findByText('goal')).toBeVisible()
+  await user.keyboard('{Tab}')
+  expect(input.textContent).toBe('/goal')
+})
+
 it('does not revive the old slash query after replacing it with + and closing the panel', async () => {
   const user = userEvent.setup()
   const select = vi.fn()
@@ -511,6 +650,17 @@ it('keeps the + query and editor focus while a reopened MCP directory resolves',
       expect(action).toHaveBeenCalledOnce()
     }
   }
+})
+
+it('releases active composition state when unmounting mid-composition', () => {
+  const onCompositionChange = vi.fn()
+  const { container, unmount } = render(createFixture(vi.fn(), { onCompositionChange }))
+  const input = focusEditor(container)
+  fireEvent.compositionStart(input)
+  expect(onCompositionChange).toHaveBeenCalledWith(true)
+
+  unmount()
+  expect(onCompositionChange).toHaveBeenLastCalledWith(false)
 })
 
 it('removes trailing separator spaces when deleting managed file tokens via button or prop sync', async () => {
@@ -727,4 +877,49 @@ it('preserves word boundaries on single and batch removal of managed file tokens
   await waitFor(() => expect(batchFilesOnly.getActions()?.getDraft()).toEqual({ text: '', tokens: [] }))
   expect(batchFilesOnly.getLatestText()).toBe('')
   batchFilesOnly.view.unmount()
+})
+
+it('constrains the composer editor grid tracks so long tokens wrap or truncate within the input width', async () => {
+  const { container } = render(
+    <QuickPanelProvider>
+      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+        <ComposerSurface
+          text=""
+          onTextChange={vi.fn()}
+          tokens={[]}
+          managedTokenKinds={[]}
+          onTokensChange={vi.fn()}
+          placeholder="Ask"
+          sendDisabled={false}
+          isLoading={false}
+          onSendDraft={vi.fn()}
+          onPause={vi.fn()}
+          supportedExts={[]}
+          setFiles={vi.fn()}
+          filesCount={0}
+          isExpanded={false}
+          onExpandedChange={vi.fn()}
+          quickPanelEnabled={false}
+          enableDragDrop={false}
+          enableSpellCheck={false}
+          fontSize={14}
+          narrowMode={false}
+        />
+      </ComposerToolRuntimeProvider>
+    </QuickPanelProvider>
+  )
+
+  const editor = await waitFor(() => {
+    const el = container.querySelector('.composer-tiptap')
+    expect(el).toBeInTheDocument()
+    return el as HTMLElement
+  })
+
+  // Regression: grid wrappers without `grid-cols-[minmax(0,1fr)]` and `min-w-0` let wide inline
+  // tokens expand `.composer-tiptap` past the ScrollArea viewport instead of wrapping/truncating.
+  const editorWrapper = editor.parentElement as HTMLElement
+  const scrollContent = editorWrapper.parentElement as HTMLElement
+  expect(editor).toHaveClass('min-w-0')
+  expect(editorWrapper).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
+  expect(scrollContent).toHaveClass('min-w-0', 'grid-cols-[minmax(0,1fr)]')
 })

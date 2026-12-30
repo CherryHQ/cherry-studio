@@ -23,6 +23,7 @@ vi.mock('ws', () => {
 import WebSocket from 'ws'
 
 import { createQqAdapter } from '../qq/QqAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
   return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
@@ -96,6 +97,34 @@ describe('QqAdapter connection lifecycle', () => {
     vi.restoreAllMocks()
   })
 
+  it('replaces a stalled handshake even when the gateway sent HELLO', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const stalled = new FakeWebSocket()
+    vi.mocked(WebSocket)
+      .mockImplementationOnce(function () {
+        return stalled as unknown as WebSocket
+      })
+      .mockImplementation(function () {
+        return new FakeWebSocket() as unknown as WebSocket
+      })
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    stalled.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(stalled.close).toHaveBeenCalledOnce()
+    expect(WebSocket).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(false)
+  })
+
+  it('stops when the app credentials are rejected during token exchange', async () => {
+    vi.useFakeTimers()
+    mockNetFetch.mockResolvedValue(new Response(null, { status: 401 }))
+    await connectWithRuntime(createAdapter())
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mockNetFetch).toHaveBeenCalledOnce()
+  })
+
   it('aborts a stalled startup request when disconnected', async () => {
     let startupSignal: AbortSignal | undefined
     let rejectStartup!: (error: Error) => void
@@ -129,7 +158,7 @@ describe('QqAdapter connection lifecycle', () => {
     })
 
     const adapter = createAdapter()
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     expect(sockets).toHaveLength(1)
     const ws1 = sockets[0]
 
@@ -176,7 +205,7 @@ describe('QqAdapter connection lifecycle', () => {
     })
 
     const adapter = createAdapter()
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     const ws1 = sockets[0]
 
     ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
@@ -212,6 +241,82 @@ describe('QqAdapter connection lifecycle', () => {
 
     await adapter.disconnect()
   })
+
+  it.each([
+    { rejection: 'INVALID_SESSION', outcome: 'rejected' },
+    { rejection: 'INVALID_SESSION', outcome: 'silent' },
+    { rejection: 'INVALID_SESSION', outcome: 'ready' },
+    { rejection: 4006, outcome: 'ready' },
+    { rejection: 4007, outcome: 'silent' }
+  ])(
+    'identifies once after RESUME fails with $rejection when the new socket is $outcome',
+    async ({ rejection, outcome }) => {
+      vi.useFakeTimers()
+      mockGatewayStartupFetch()
+      const sockets: FakeWebSocket[] = []
+      vi.mocked(WebSocket).mockImplementation(function () {
+        const ws = new FakeWebSocket()
+        sockets.push(ws)
+        return ws as unknown as WebSocket
+      })
+      const hello = Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } }))
+      const invalid = Buffer.from(JSON.stringify({ op: 9 }))
+      const ready = (session: string) =>
+        Buffer.from(
+          JSON.stringify({
+            op: 0,
+            s: 1,
+            t: 'READY',
+            d: { session_id: session, user: { id: '1', username: 'bot' } }
+          })
+        )
+      const adapter = createAdapter()
+      await connectWithRuntime(adapter)
+      sockets[0].emit('message', ready('old'))
+      mockNetFetch.mockRejectedValue(new Error('offline'))
+      sockets[0].emit('close', 4009, Buffer.from('connection expired'))
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      mockGatewayStartupFetch()
+      await vi.advanceTimersToNextTimerAsync()
+      const resume = sockets[1]
+      resume.emit('message', hello)
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(JSON.parse(resume.send.mock.calls[0][0]).op).toBe(6)
+
+      if (typeof rejection === 'number') {
+        resume.emit('close', rejection, Buffer.from('session rejected'))
+      } else {
+        resume.emit('message', invalid)
+        resume.emit('close', 4009, Buffer.from('stale close'))
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sockets).toHaveLength(3)
+      const fresh = sockets[2]
+      fresh.emit('message', hello)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(JSON.parse(fresh.send.mock.calls[0][0]).op).toBe(2)
+      if (outcome === 'ready') {
+        fresh.emit('message', ready('new'))
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(adapter.connected).toBe(true)
+        expect(sockets).toHaveLength(3)
+        fresh.emit('close', 1006, Buffer.from('dropped'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        // No HELLO or RESUME on this socket. An unsolicited rejection must respect backoff.
+        sockets[3].emit('message', invalid)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(sockets).toHaveLength(4)
+        return
+      }
+      if (outcome === 'rejected') fresh.emit('message', invalid)
+      else await vi.advanceTimersByTimeAsync(5_000)
+      expect(fresh.close).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(sockets).toHaveLength(3)
+      await vi.advanceTimersToNextTimerAsync()
+      expect(sockets).toHaveLength(4)
+    }
+  )
 
   it('replaces any existing heartbeat interval on repeated OP_HELLO frames', async () => {
     vi.useFakeTimers()
@@ -251,7 +356,7 @@ describe('QqAdapter connection lifecycle', () => {
 
     const adapter1 = createAdapter()
     try {
-      await adapter1.connect()
+      await connectWithRuntime(adapter1)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -307,7 +412,7 @@ describe('QqAdapter connection lifecycle', () => {
     mockGatewayStartupFetch()
     const adapter2 = createAdapter()
     try {
-      await adapter2.connect()
+      await connectWithRuntime(adapter2)
       const ws2 = sockets[1]
       ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws2.emit(
@@ -399,7 +504,8 @@ describe('QqAdapter connection lifecycle', () => {
 
       ws1.readyState = WebSocket.CLOSED
       ws1.emit('close', 1006, Buffer.from('drop'))
-      await vi.advanceTimersByTimeAsync(1_000)
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
 
       expect(staleSignal).toBeInstanceOf(AbortSignal)
       expect(staleSignal!.aborted).toBe(false)
@@ -441,7 +547,8 @@ describe('QqAdapter connection lifecycle', () => {
 
       ws2.readyState = WebSocket.CLOSED
       ws2.emit('close', 1006, Buffer.from('drop-2'))
-      await vi.advanceTimersByTimeAsync(1_000)
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
 
       expect(signal2).toBeInstanceOf(AbortSignal)
       expect(signal2!.aborted).toBe(false)
@@ -469,7 +576,7 @@ describe('QqAdapter connection lifecycle', () => {
     }
   })
 
-  it('backs off and reaches maxReconnectAttempts after a prior READY without resetting on stale connectedAt, then resets on fresh connect()', async () => {
+  it('continues retrying unavailable gateways and resets after a stable RESUMED', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     mockGatewayStartupFetch()
@@ -487,7 +594,7 @@ describe('QqAdapter connection lifecycle', () => {
     )
 
     try {
-      await adapter.connect()
+      const runtime = await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -518,30 +625,59 @@ describe('QqAdapter connection lifecycle', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(failCount).toBe(2)
 
-      for (let i = 0; i < 100; i++) {
-        await vi.advanceTimersByTimeAsync(60_000)
-      }
-
-      expect(statusEvents).toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
-      expect(vi.getTimerCount()).toBe(0)
-
-      await adapter.disconnect()
+      await vi.advanceTimersByTimeAsync(105 * 60_000)
+      expect(failCount).toBeGreaterThan(9)
+      expect(statusEvents.at(-1)).toEqual({ connected: false, error: 'gateway unavailable' })
 
       mockGatewayStartupFetch()
-      await adapter.connect()
+      runtime.retryNow()
+      await runtime.flush()
       expect(sockets).toHaveLength(2)
       const ws2 = sockets[1]
-
-      statusEvents.length = 0
+      ws2.emit('message', Buffer.from(JSON.stringify({ op: 0, s: 2, t: 'RESUMED', d: {} })))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(adapter.connected).toBe(true)
       ws2.readyState = WebSocket.CLOSED
-      ws2.emit('close', 1006, Buffer.from('drop-before-ready'))
-      expect(statusEvents).not.toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
-      expect(vi.getTimerCount()).toBe(1)
-
+      ws2.emit('close', 1006, Buffer.from('drop-after-resume'))
       await vi.advanceTimersByTimeAsync(1_000)
       expect(sockets).toHaveLength(3)
     } finally {
       await adapter.disconnect()
+    }
+  })
+
+  it('backs off across rapid resumes and identifies afresh after the third short connection', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    await connectWithRuntime(createAdapter())
+    for (const [index, delay] of [1_000, 2_000, 4_000, 8_000].entries()) {
+      const socket = sockets[index]
+      socket.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({
+            op: 0,
+            s: index + 1,
+            t: index === 0 || index === 3 ? 'READY' : 'RESUMED',
+            d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } }
+          })
+        )
+      )
+      socket.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(delay * 0.9 - 1)
+      expect(sockets).toHaveLength(index + 1)
+      await vi.advanceTimersByTimeAsync(delay * 0.1 + 1)
+      const next = sockets[index + 1]
+      next.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(JSON.parse(next.send.mock.calls[0][0]).op).toBe(index === 2 ? 2 : 6)
     }
   })
 
@@ -558,7 +694,7 @@ describe('QqAdapter connection lifecycle', () => {
 
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -775,6 +911,23 @@ describe('QqAdapter discarded attachment notices', () => {
 
     expect(incoming).toEqual([expect.objectContaining({ text: 'keep this text', messageId: 'mixed-2' })])
     expect(mockNetFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('keeps inbound order across group messages without blocking another group', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const download = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(download.promise)
+    const order: string[] = []
+    adapter.on('message', ({ messageId }: { messageId: string }) => order.push(messageId))
+    adapter.on('command', ({ command }: { command: string }) => order.push(command))
+
+    const first = adapter.handleGroupMessage({ ...groupMessage('file'), attachments: [fileAttachment] })
+    const next = adapter.handleGroupMessage(groupMessage('command', 'g1', '/compact'))
+    await adapter.handleGroupMessage(groupMessage('other', 'g2'))
+    download.resolve(mockBinaryResponse(Buffer.from('report'), 'text/plain'))
+    await Promise.all([first, next])
+    expect(order).toEqual(['other', 'file', 'compact'])
   })
 
   it('delivers an attachment recovered by the existing unauthenticated retry without warning', async () => {

@@ -4,25 +4,31 @@ Status: implemented
 
 [English](2026-12-18-official-plugin-distribution-and-server.md) | 中文
 
+[在线更新决策](2026-12-29-official-plugin-online-updates.md)允许经审批的版本在旧实例完整释放后免重启切换。签名发布、撤销、用户确认和重启恢复仍由本文约定。
+
+[首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将官方包限定为服务端入口。分发信任与安装确认仍由本文约定。
+
 本文保留 12 月 18 日的分发与服务端决策。12 月 27 日退役外部 React 加载方案，共享宿主模块会使独立发布的界面依赖渲染进程导出。包校验通过不授予在窗口内执行界面代码的权限。[宿主扩展决策](2026-12-28-plugin-host-extensions.md)以手动安装和独立偏好替换 GitHub 最初的静态注册与跨所有者迁移。校验、用户确认与仓库归属规则继续适用。[外部插件界面](2026-12-27-plugin-ui-surfaces.md) 记录了独立包的试跑结果与适用范围。下文的迁移场景和验收目标不代表已经交付。
+
+[Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
 ## Problem
 
-GitHub 目前通过[后端启动入口](../../../../src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](../../../../src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。
+迁移前，GitHub 通过[后端启动入口](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/main/services/plugins/registerBuiltinPlugins.ts)和[窗口启动入口](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/src/renderer/services/plugins/registerBuiltinUiPlugins.ts)随应用发布。只把文件移到应用外会丢失可信模块身份、样式和仓库路径映射。若把下载的清单直接当作内置模块，普通导入就能请求执行特权。
 
 用户应能独立安装 GitHub，让选定的智能体评审 PR，在对话和 PR 页面编辑同一份草稿，并在合并后归档评审。关闭页面、切换账号、漏收通知或更新插件都不得把工作交给错误的对象、重放写操作或删除仓库。
 
 ## Decision
 ### 范围和身份
 
-Git 保持内置。GitHub 是首个可选安装候选，移除内置代码的前提是界面能力对齐。GitHub 承载源码评审、构建、Schema、发现、撤销与问题反馈。npm 分发带版本的安装包。安装和执行在本地完成，无需网站或预先登录 `gh`。
+Git 和 GitHub 都使用签名目录。GitHub 承载源码评审、构建、Schema、发现、撤销与问题反馈。npm 分发带版本的安装包。安装和执行在本地完成，无需网站或预先登录 `gh`。
 
 本提案将[模块边界](2026-12-02-plugin-module-boundaries.md)中的原生后端执行方式扩展到明确批准的第一方包，为该来源扩展[插件所有权](2026-12-16-plugin-ownership-and-lifecycle.md)契约，调整 [Git 与 GitHub](../feature/2026-12-03-git-github-plugins.md) 的分发与评审绑定，并把[智能体客户端](2026-12-17-agent-plugin-client.md)的输入组装移到 Harness 边界。普通导入的 UI 仍为声明式。第三方代码遵循[沙盒提案](2026-12-12-sandbox-plugin-process.md)。以下新增名称、版本和 URL 均为拟议值。
 
 | 身份 | 定义与查找 |
 | --- | --- |
 | `pluginId` | 从 `plugin.json` 的名称和版本生成后端、UI 和发布身份。工作区包名仅定位源码。导入、覆盖、恢复和升级都要保护 `builtin.*` 与 `cherry.*`。同名未知来源的数据和授权不得继承。 |
-| Git | 目标为 `plugins/vcs-git`、`@cherrystudio/plugin-vcs-git` 和 `builtin.vcs.git`。从 `plugins/vcs` 迁出是独立变更。按令牌、所属插件和 `providerId` 解析 `vcs.repository` 契约。Git 实现 ID 从插件 ID 派生，同一插件可提供多个实现。按所属插件与供应器 ID 解析 `worktree`。 |
+| Git | `plugins/vcs` 构建 `cherry.git`。按令牌、所属插件和 `providerId` 解析 `vcs.repository` 契约。Git 实现 ID 从插件 ID 派生，同一插件可提供多个实现。按所属插件与供应器 ID 解析 `worktree`。 |
 | MCP | 经 `plugin_component` 将 `(pluginId, componentKey)` 映射到稳定的 `serverId`。用 `serverKey` 区分生效连接配置、账号范围和兼容实现。无法确认兼容时使旧绑定失效。 |
 
 ### 所有权和持久化
@@ -71,7 +77,7 @@ Calls
 
 ### 清单、Schema 与安装包
 
-使用 [Agent Plugins 1.1.0 根格式](https://agent-plugins.org/specification)。示例仅覆盖 GitHub 迁移的服务端部分。托管端点必须有后端。现有包格式仍可描述供离线检查的界面资源。
+使用 [Agent Plugins 1.1.0 根格式](https://agent-plugins.org/specification)。GitHub 示例声明必需的服务端入口。官方包不接受 `native.ui` 和托管 MCP 声明。社区预览仍可静态检查两者，不执行代码。
 
 ```json
 {
@@ -82,19 +88,11 @@ Calls
   "extensions": {
     "com.cherryai.studio": {
       "$schema": "https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/refs/tags/schema-v1.0.0/extension.schema.json",
-      "engines": { "sdk": "^1.0.0", "cherry": ">=2.3.0 <3" },
+      "engines": { "sdk": "^1.0.0", "cherry": ">=2.2.12 <3" },
       "native": {
         "server": "./com.cherryai.studio/server/index.mjs"
       },
-      "hostAccess": [
-        "agent.context.provide",
-        "agent.conversation.embed",
-        "agent.sessions.create",
-        "agent.turns.submit",
-        "agent.sessions.archive",
-        "workspace.register"
-      ],
-      "contributes": { "mcpServers": { "review": { "kind": "hosted" } } }
+      "hostAccess": ["agent.context.provide"]
     }
   }
 }
@@ -102,8 +100,8 @@ Calls
 
 1. 按版本和摘要固定[上游 Schema](https://agent-plugins.org/schemas/1.1.0/plugin.schema.json)。从纯数据 Zod 输入定义与宿主能力目录派生 SDK 类型、扩展和目录 Schema。CI 生成 `extension.schema.json`、组合的 `plugin.schema.json`、`catalog.schema.json` 与示例。对比重复构建、正反例和上一版兼容性。产物变化须升级 Schema 版本。
 2. 内层 `$schema` 选择已知 Cherry 契约。编写工具显式关联组合 Schema，不能假设编辑器自动识别嵌套字段。CLI、CI 与宿主分别离线验证根和扩展，返回阶段与 JSON Pointer。拒绝重复键、未知原生版本、未声明入口与不兼容的宿主或 SDK 版本。禁止解析任意 URL 或退回旧执行入口。保留历史导入与独立技能兼容性。
-3. 插件自行管理源码布局、依赖和构建命令。GitHub 使用 `@cherrystudio/plugin-cli/vite` 提供的可选适配器 `cherryPlugin()`，在打包依赖前检查私有导入并将宿主模块标为外部依赖。其他工具可以自行检查源码依赖图并提供相同的构建目录。源码检查帮助作者发现错误，不提供沙箱隔离。平台接收根目录下唯一的 `plugin.json`，每个声明的入口在 `com.cherryai.studio/` 下对应一个扁平 ESM 文件。限定作用域的 UI 样式、翻译、SVG 和 App HTML 均可选。封装与回验都检查清单、文件布局、模块链接和 CSS 作用域，不执行入口或读取源码构建配置。CI 在签名前对比独立构建的结果。通过 `node --run build` 执行所选插件自己的 `build` 脚本。脚本需显式包含必要的准备和清理步骤。将生成的 `package.json`、清单和构建产物写入干净的暂存目录。每个暂存文件写入后，将其权限设为 `0644`，避免运行环境的 `umask` 影响 tar 文件头。保持构建目录和进程的 `umask` 不变。使用 `libnpmpack` 在内存中离线打包暂存文件，并禁用生命周期脚本。只有发布时需要 npm CLI。逐字节比较两次生成的压缩包。禁止安装脚本、运行时安装依赖和任意二进制。解包后回验。
-4. SDK 在 `@cherrystudio/plugin-sdk/build` 统一维护各端宿主模块清单。CLI 和运行时共用一个链接器，按清单检查构建产物，无须加载 Vite。[链接器](../../../../src/main/features/plugins/package/official/link.ts) 对照实际服务端模块检查后端导出。UI 静态检查不会在渲染进程注册宿主模块。禁止插件入口导入构建工具和宿主装配 API。第二份 SDK 的 WeakSet 不同，会被宿主拒绝。这项检查无法认证包来源。主进程按窗口、摘要和激活身份授权不可变资源。禁止任意导入、渲染进程使用 Node 或放宽全局 CSP。测试时排除[宿主 Tailwind](../../../../src/renderer/assets/styles/tailwind.css) 对 GitHub 源码的扫描。释放时清理样式、浮层与语言资源。
+3. 插件自行管理源码布局、依赖和构建命令。GitHub 使用 `@cherrystudio/plugin-cli/vite` 提供的可选适配器 `cherryPlugin()`，在打包依赖前检查私有导入并将宿主模块标为外部依赖。其他工具可以自行检查源码依赖图并提供相同的构建目录。源码检查帮助作者发现错误，不提供沙箱隔离。平台接收根目录下唯一的 `plugin.json`，每个声明的入口在 `com.cherryai.studio/` 下对应一个扁平 ESM 文件。翻译、SVG、带内联样式的 HTML 页面和[插槽 Worker](2026-12-27-plugin-slot-web-worker.md) 均可选。封装与回验都检查清单、文件布局和服务端模块链接，不执行入口或读取源码构建配置。CI 在签名前对比独立构建的结果。通过 `node --run build` 执行所选插件自己的 `build` 脚本。脚本需显式包含必要的准备和清理步骤。将生成的 `package.json`、清单和构建产物写入干净的暂存目录。每个暂存文件写入后，将其权限设为 `0644`，避免运行环境的 `umask` 影响 tar 文件头。保持构建目录和进程的 `umask` 不变。使用 `libnpmpack` 在内存中离线打包暂存文件，并禁用生命周期脚本。只有发布时需要 npm CLI。逐字节比较两次生成的压缩包。禁止安装脚本、运行时安装依赖和任意二进制。解包后回验。
+4. SDK 在 `@cherrystudio/plugin-sdk/build` 统一维护各端宿主模块清单。CLI 和运行时共用一个链接器，按清单检查构建产物，无须加载 Vite。[链接器](../../../../src/main/features/plugins/package/official/link.ts) 对照实际服务端模块检查后端导出。禁止插件入口导入构建工具和宿主装配 API。第二份 SDK 的 WeakSet 不同，会被宿主拒绝。这项检查无法认证包来源。主进程按窗口、摘要和激活身份授权不可变资源。禁止任意导入、渲染进程使用 Node 或放宽全局 CSP。测试时排除[宿主 Tailwind](../../../../src/renderer/assets/styles/tailwind.css) 对 GitHub 源码的扫描。释放时清理样式、浮层与语言资源。
 5. 插件通过同一个 npm 包的可选 `./contract` 导出公共类型、令牌和纯函数。消费方在 `package.json` 声明依赖，先使用工作区解析。构建时把契约及其纯依赖打入消费方的入口文件，SDK 由宿主提供。检查直接与传递导入，拒绝其他插件的实现和内部路径。npm 提供安装包，分发仓库提供目录和 Schema，无需在用户设备安装 npm 依赖。
 6. `plugin.json` 只用 `engines` 检查宿主与 SDK 版本。拒绝旧的 `contracts` 字段。无论提供方内置还是独立下载，都由消费方按需调用 `ctx.getProviders(token)`。构建依赖不触发安装、启用或授权。提供方缺失或停用时只关闭相关操作。独立构建无法保证运行时版本一致，新增可选方法须先检查可用性，破坏兼容性的变更须使用新令牌，迁移期间可同时注册新旧令牌。
 
@@ -119,8 +117,8 @@ Calls
 
 | 顺序 | 发布契约 |
 | --- | --- |
-| Schema | CI 提交生成文件快照，打 `schema-v1.0.0` 标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
-| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业通过 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/) 发布并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
+| Schema | CI 提交生成文件快照，按 [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) 中的版本打标签，匿名回读 raw 文件并验证引用和摘要。Schema 地址显式使用 `refs/tags/` 路径，避免后来创建的同名分支改变引用目标。不得覆盖已发布标签。单独上传 Actions 产物无法提供稳定 raw 地址。 |
+| 包 | 由 `cherry.github` 和版本推导出 `@cherrystudio/official-github@1.0.0`。原样发布已通过测试的 `.tgz`，其中直接包含 `package.json`、`plugin.json` 和声明的插件文件。SDK 与契约导出另行维护。受保护的作业按 [官方插件 npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md) 发布，并生成来源证明。收录前回读公开的压缩包并与本地产物比较，只有字节一致才可复用已发布版本。 |
 | 目录 | 最后在受保护的 `catalog` 分支签署并发布 `catalog.json`。按最新目录串行更新。绑定序号、有效期、渠道、源码 SHA、平台、兼容范围、能力摘要、npm SHA-512 完整性值、压缩包长度、最低安全版本与撤销项。由 ID 和精确版本推导下载地址。发布失败时旧目录可用至过期。 |
 
 宿主固定一把目录公钥。签名目录认证唯一的 npm 压缩包，并使用其完整性值标识撤销项。npm 发布和目录授权分开管理。先校验 npm 完整性，再限量读取压缩包，核对 npm 包名、版本与清单和目录是否一致。在内存中限量读取 `package/` 下的普通文件，拒绝链接、重复条目和非预期文件。客户端不安装依赖、不跟随 dist-tag、不执行包脚本。生产发布前须评审密钥轮换并演练紧急撤销。开发密钥仅在隔离配置中生效。
@@ -153,7 +151,7 @@ Calls
 | 安装 | 验证后静态预览，绑定发送方、期限、ID、摘要和批准范围。在插件锁内保存压缩包，按当前策略复验落盘内容，再一并提交安装与 MCP 投影。仅有文件不能授权执行。激活失败保留意图，提供重试、停用和卸载。 |
 | 启用 | 再次校验，注册后端，只发布已提交的贡献。区分已验证原生、内置和声明式包。出错时撤销部分注册。禁止放宽 `readUiManifest` 来导入可执行模块。 |
 | 停用 | 同时提交意图与生效投影。即使清理失败也拒绝新调用。撤下 UI 与工具，收回句柄，暂停订阅，等待补偿并释放。关闭抽屉不取消已受理的轮次。提交前回滚环境创建，提交后保留会话和环境。已派发但不确定结果的写入标为未知，重试前先核对。 |
-| 更新 | 拒绝更新保留当前版本。批准后记录基础摘要、候选摘要、授权摘要和阶段。重启时复核策略和基础版本。已停用的包等到明确启用才切换。导入旧版前标记试运行，私下准备后端与首个必需窗口的注册，禁止业务写入、投递或不可逆迁移。在启动流程外等待必需窗口。两个版本不得同时运行。 |
+| 更新 | 拒绝更新时保留仍符合条件的版本。批准后记录基础摘要、候选摘要、授权摘要和阶段。激活前复核策略和基础版本。已停用的插件等到明确启用才切换。新旧版本均获批且插件空闲时，完整释放旧实例后再切换。其他情况等待进程重新启动。加载候选代码前先标记试运行。两个版本不得同时运行。 |
 | 切换或恢复 | 健康检查成功后在同一同步 `withWriteTx` 中切换安装与组件投影，然后发布、使旧连接失效并清理待切换文件。以已提交行决定恢复。试运行中断且仍为旧行时丢弃候选，干净重启后复核旧包。新行只补清理。禁止回退到已撤销内容。授权缺失则拒绝对应操作。提交后的回归通过发布更高版本修复。 |
 | 卸载 | 提示受影响草稿和任务。排空调用，使审批和候选失效，沿用已有分阶段卸载恢复移除投影与私有状态。占用文件重启后重试清理。保留历史、仓库、工作树和 `gh` 凭据。区分清缓存和清数据。重启可释放进程内残留代码。提供跳过已安装原生模块的启动方式，诊断不记录密钥或 PR 正文。 |
 
@@ -161,7 +159,7 @@ Calls
 
 ### 智能体输入、输出和 Harness 归属
 
-资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。当前后端通过 `agentContextProviderHook` 收集工作区上下文，而 [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
+资源对话使用 `AgentChatSlot`，已知会话使用 `AgentConversation`，无界面命令使用 `api.agent.turns.submit`。提交只返回是否受理。在内置版中，后端通过 `agentContextProviderHook` 收集工作区上下文，[PR 抽屉](https://github.com/CherryHQ/cherry-studio/blob/dce0c7e904feea3a3b9ed938a31139f21df83c74/plugins/github/src/ui/GitHubPrAgentDrawer.tsx)与[无界面提交](../../../../src/main/ai/agents/agentPluginApi.ts)可将页面数据拼入用户正文。只关闭后端钩子仍会留下第二条路径。
 
 1. 用户提交时捕获 PR、选区和修订。宿主将结构化快照绑定到插件、代次、会话和输入 ID。禁止按正文或当前焦点重新匹配。动态工作区数据独立收集，限制预算并支持取消。按来源去重、限制大小并标明不可信内容。
 2. [Harness 适配器](2026-10-17-agent-harness-boundaries.md)在组装请求时检查权限，覆盖排队输入、重试和后台运行。撤权时取消收集，丢弃迟到数据，刷新缓存分区或在安全边界重建。已发送内容与历史无法撤回。分别验证 Claude Code 会话提示词与单次输入。Codex、ACP 或其他适配器缺少可靠边界时提供手动附加。
@@ -171,28 +169,25 @@ Calls
 
 ### MCP 能力贡献
 
-新包的独立服务使用 `mcp.json`。已有入口继续兼容历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT。托管服务通过生成的组件引用注册连接工厂。拒绝两种形式之间的重名键。宿主按需创建和关闭连接，无需开放公共监听。共享服务不能保存可变的当前会话。安装服务不会为所有智能体自动挂载。
+官方包在代码中注册各个服务。[挂载决策](./2026-12-29-official-plugin-hosted-mcp.md)规定激活与智能体访问规则。[标准 Server 决策](./2026-12-30-official-plugin-mcp-server.md)规定协商、公共业务类型与投递规则。GitHub 注册 `review`，提供只读 PR 查询。其他包格式保留现有的 `mcp.json`、历史 `mcpServers`、stdio、Streamable HTTP、SSE 和 MCPB/DXT 导入路径。
+
+宿主按需建立和关闭连接，不监听公共端口。拒绝重复的组件键。共享服务不得保存可变的当前会话。安装服务不会自动为智能体挂载。
 
 ```text
-PR page -> plugin RPC --------> GitHub domain service <------ hosted review server
-                                         |                          ^
-                                  commit draft                      |
-                                         |                  scoped tool call
-                              notify -> re-read                     |
-                                         |                          |
-                                      PR page           Agent bridge / MCP App
+PR page -> plugin RPC -> GitHub domain service <- review tool
+                                                     ^
+verified activation -> registered factory -> one server per connection
+                                                     |
+              +----------------------+---------------+-----------------+
+      Tools, Resources, Prompts    Skills          Tasks             Events
+             Agent bridge      verified reads  job coordinator  approved watches
 ```
 
-| 能力 | 执行与降级 |
-| --- | --- |
-| Tools、Resources、Prompts | 逐连接协商。通过[智能体桥](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)让每个操作只有一个模型可见入口，支持读取 PR、限定范围的差异资源和按需模板。分别核验用户、模型和 App 调用范围。能力缺失不得自动扩权。 |
-| [Apps](../feature/2026-11-24-desktop-mcp-apps.md) | 隔离 HTML 绑定已记录调用、对话、服务身份与声明资源。限制 App 专用操作及网络来源。重开只读取 UI，不重复写入。停用后保留普通摘要。原生页面与 App 编辑同一份草稿。 |
-| [Tasks](../feature/2026-12-16-mcp-tasks-agent-native.md) | 长扫描跟踪任务句柄，短暂等待或转入后台，处理输入、到期、取消与唤醒。只保存句柄无法恢复内存服务端任务。仅重新连接可验证的执行。首版返回 `reviewId`，用只读 `open_review` 打开 App。异步直接展示 App 需持久保存调用来源。 |
-| [Events](../feature/2026-12-16-mcp-events-agent-native.md) | 只发布选定事实，定义筛选与载荷 Schema、账号范围和稳定事件 ID。通过流或轮询提供一次性、限时及常驻订阅。去重、记录检查点、限流并将载荷视为不可信。桌面投递无需 webhook。身份变化时暂停。 |
+服务分别声明支持的能力。只有需要工作区的处理器才请求根目录。[智能体桥接层](../../../../src/main/ai/mcp/createMcpBridgeServer.ts)提供已发布的资源和提示词。技能需要资源能力，读取文件前校验清单。[任务](../feature/2026-12-16-mcp-tasks-agent-native.md)通过原连接处理输入、过期、取消和唤醒。[事件](../feature/2026-12-16-mcp-events-agent-native.md)使用经审批的流或轮询，记录检查点、去重并限流。无需公共端口、Webhook 或向其他客户端授权。
 
-MCP 任务跟踪已提交的操作，事件报告随后可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业调度或跟踪工作。通过标识关联，避免重复调度同一操作。插件停用关闭 App 交互并停止新投递。区分远端继续、已确认取消和结果未知。不能因断连而重发写入。
+MCP 任务跟踪已提交的操作。事件报告未来可能发生的事实。智能体任务表达用户目标，Pi 任务执行 Harness 步骤，Cherry 作业负责调度或监控。关联各自的标识，避免重复提交同一操作。停用插件会阻止新投递。区分远端仍在执行、已确认取消和结果未知。连接关闭后不能直接重提写入。
 
-通过类型化 SDK 提供方暴露托管工厂。例如 `ctx.registerProvider(manifest.mcpServers.review, factory)` 返回释放句柄。工厂为每个连接创建服务实例，共用 GitHub 领域服务。拒绝清单外工厂。[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)、[Tasks](https://modelcontextprotocol.github.io/ext-tasks/specification/2026-07-28/tasks.html) 和 [Events Beta](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx) 协议细节由适配器处理。缺少扩展时保留普通工具输出或报告不支持的操作。禁止自动开放公共端口、远端回调或向其他桌面客户端授权。
+[Apps](../feature/2026-11-24-desktop-mcp-apps.md)留待独立接入。隔离的 HTML 需绑定已记录的调用、对话、服务和声明的资源。限制 App 专用操作和网络来源。重新打开评审时应读取同一份草稿，不重复写入。停用后保留纯文本摘要。初期使用 `reviewId` 和只读的 `open_review`。直接绑定异步 App 需要持久的调用来源记录。
 
 ### 合并、总结和归档
 
@@ -205,7 +200,7 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 
 ### 迁移、约束与演进
 
-1. 确定契约并生成 Schema。分发前先在隔离配置的打包版验证加载。该构建排除两个静态启动入口、宿主别名与源码扫描中的 GitHub。试验期间稳定版保持不变。验证 SDK 身份、禁止内部导入的规则、样式、浮层、设置、翻译、命令、Issues、PR 收件箱、差异、顶栏、抽屉与右侧面板。
+1. 确定契约并生成 Schema。分发前先在隔离配置的打包版验证加载。该构建排除两个静态启动入口、宿主别名与源码扫描中的 Git 和 GitHub。试验期间稳定版保持不变。验证 SDK 身份、禁止内部导入的规则、样式、浮层、设置、翻译、命令、Issues、PR 收件箱、差异、顶栏、抽屉与右侧面板。
 2. 先验证本地生命周期，再验证 GitHub 发布、两个兼容版本、更新中断及应急撤销。契约评审后可并行开发结构化输入与只读托管工具。随后接入共享草稿与 Apps，再接入任务、订阅和归档。未支持的可选能力保持关闭。第二款插件应只需提供清单、端点和领域实现，无需在管理服务加分支或为 Harness 重复注册工具。
 3. 移除静态注册前核对发布历史。已知 `builtin.github` 安装保留禁用意图。下载和执行已验证的新包前征求确认。拒绝、冲突或离线启动时保留数据和重试入口。幂等迁移设置、实体引用和受保护的秘密，不迁移旧授权。由宿主映射保留 `CHERRY_HOME/repos` 和 Git 工作树。移除 `data/repos` 回退。禁止移动用户仓库或重复注册。
 
@@ -214,7 +209,7 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 - 内层 ZIP 会增加一套打包、校验与存储格式。保留 npm 下载原件也支持离线使用。使用旧版嵌套试验包的用户需要重新安装。
 - 单独发布 API 包会增加版本协调成本。让宿主维护契约 ID 和模块映射会使每个新领域都依赖宿主发版。消费方打包公共导出会重复少量代码，契约修复需要重新构建消费方。
 - 一直内置 GitHub 会让修复依赖客户端发版。完全隔离可降低信任要求，但需要独立的 React、文件系统和 CLI 集成。签名本身无法提供隔离。
-- 独立市场、逐插件轮询发布、热替换和版本台账会在首包前增加基础设施与故障模式。签名目录和重启切换以延后生效换取可恢复的提交点。
+- 首版采用签名目录和重启激活，保留单一的可恢复提交点。经审批的在线更新复用该提交点。独立市场、逐插件轮询和版本台账会增加基础设施与故障模式。
 - 所有页面经 MCP 或所有变化经阻塞钩子都会让视图生命周期与执行耦合。广播清理命令会丢失受理和重试语义。采用显式领域命令、限定范围的通知和状态核对。
 
 ## Verification
@@ -222,13 +217,13 @@ GitHub 按账号、主机和仓库身份统一维护每个 PR 的观察结果。
 下列条目保留原验收目标与验证责任。AC6 的独立界面场景由[外部插件界面](2026-12-27-plugin-ui-surfaces.md)承接，禁止恢复外部 React 链接来满足该场景。
 
 - AC1 — 一份清单决定两端模块、npm 分发包和目录身份。所有权冲突、重复组件及不兼容的宿主或 SDK 版本均在激活前失败。消费方可在宿主没有领域模块映射时加载，构建拒绝直接或间接导入其他插件的实现。即使 ID 和版本匹配，服务端和界面加载器也拒绝未经宿主 SDK 创建的模块。(verification: 契约测试，SDK 负责人)
-- AC2 — CI 重复构建的 Schema 一致，标签可匿名回读。输入和源码提交相同时，CI 在 `umask 022` 和 `umask 077` 下生成的压缩包必须逐字节一致。CLI、CI 与离线宿主对正反样例及未知原生版本结论一致。CI 按清单 ID 分别选取两个不同的插件。未知或重复的 ID、被改动的清单以及不一致的归档均在发布前失败。无 CSS 和构建元数据的 UI 产物应通过，非法模块导入在封装和归档回验时都应失败。Vite 适配器和独立链接器对各端宿主模块的判定一致。不使用 Vite 的构建也能通过同一套产物检查。 (verification: 发布工作流，构建负责人)
+- AC2 — CI 重复构建的 Schema 一致，标签可匿名回读。输入和源码提交相同时，CI 在 `umask 022` 和 `umask 077` 下生成的压缩包必须逐字节一致。CLI、CI 与离线宿主对正反样例及未知原生版本结论一致。CI 按清单 ID 分别选取两个不同的插件。未知或重复的 ID、被改动的清单以及不一致的归档均在发布前失败。无构建元数据的服务端产物应通过，非法模块导入在封装和归档回验时都应失败。Vite 适配器和独立链接器对服务端导入的判定一致。不使用 Vite 的构建也能通过同一套产物检查。 (verification: 发布工作流，构建负责人)
 - AC3 — 篡改内容、回退目录、错误的 npm 身份或完整性值、非可信的目录签名、开发密钥、重复 JSON 键、路径穿越和解压膨胀均在执行前失败。(verification: 异常包样例，发布安全负责人)
 - AC4 — 安装包与下载的压缩包逐字节相同。并发确认只提交一次。取消、离线重启、停用、重新启用和卸载保护用户文件，父级启停保留服务选择，各窗口拒绝过期句柄。(verification: SQLite 与 Electron，平台负责人)
 - AC5 — 拒绝扩权保留旧版。在暂存、试运行、提交和清理时中断，恢复为唯一一致的安装与 MCP 投影或安全停用状态。撤销版本永不启动。(verification: 故障注入，安装负责人)
 - AC6 — 无静态 GitHub 的打包宿主只加载一次独立 UI，在双窗口和深浅主题下保留所有评审入口，停用 Git 仍能远端浏览。(verification: Electron 前后对照，GitHub UI 负责人)
 - AC7 — 实际 Harness 请求中的唯一标记证明跨输入、重试、子级、换页和撤权均无泄漏。覆盖排队、同文输入、重启与 Pi 扩展替换。(verification: 运行时请求记录，智能体负责人)
-- AC8 — 只有选定智能体看到一次工具。未挂载或子智能体、App 专用操作与切换后的账号均不能绕过授权。(verification: Pi 与 Claude Code 集成，MCP 策略负责人)
+- AC8 — 工具只向已挂载的智能体及其委派的子任务提供一次。子任务沿用普通 MCP 审批。未挂载的智能体、App 专用操作与切换后的账号均不能绕过授权。(verification: Pi 与 Claude Code 集成，MCP 策略负责人)
 - AC9 — 扫描中关闭页面仍可唤醒一次。支持恢复时重启只重连，不重新提交。App 编辑在原生页面重开后可见。历史不重复写入。(verification: 任务与 App 集成，MCP 负责人)
 - AC10 — 本机、网页、排队合并与重复观察在中断后结果一致。普通归档不调用模型，要求总结时先完成总结。恢复后不重复归档。(verification: 投递竞态，GitHub 与智能体负责人)
 - AC11 — 活跃工作和关联任务阻止自动归档。可恢复、共享、未提交、未推送或无法核验的工作树均在清理后保留。(verification: 真实 Git 仓库与 SQLite，工作区负责人)

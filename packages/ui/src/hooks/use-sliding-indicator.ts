@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
 export interface SlidingIndicatorGeometry {
   offset: number
@@ -56,7 +56,7 @@ export function useSlidingIndicator<
     }
   }, [])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const itemKeys = itemsKey ? itemsKey.split('\0') : []
     const activeIndex = activeKey ? itemKeys.indexOf(activeKey) : -1
     const containerEl = containerRef.current

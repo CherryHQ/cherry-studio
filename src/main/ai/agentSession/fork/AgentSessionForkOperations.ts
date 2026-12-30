@@ -557,7 +557,7 @@ export class AgentSessionForkOperations {
     // Failure to detach one native artifact must not prevent plugin compensation.
     await this.cleanupOwned(resources).catch((error) => failures.push(error))
     if (environment) {
-      const { pluginId } = environment
+      const owner = provisioning ? environment : agentWorkspaceEnvironmentService.resolveRollbackOwner(environment)
       try {
         // A crash after commit followed by session deletion must never roll back a tracked environment.
         if (!agentWorkspaceEnvironmentService.hasTrackedPath(environment.path)) {
@@ -566,7 +566,7 @@ export class AgentSessionForkOperations {
             // A recovered journal has no live fork holding its reservation.
             using reservations = new DisposableStack()
             reservations.defer(application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(environment.path))
-            await workspaceEnvironmentService.withForkProvisioner(environment, (operation) =>
+            await workspaceEnvironmentService.withForkProvisioner(owner, (operation) =>
               rollbackForkEnvironment(environment, operation)
             )
           }
@@ -574,7 +574,7 @@ export class AgentSessionForkOperations {
         delete resources.provisionedEnvironment
         await writeForkResources(resources)
       } catch (error) {
-        this.deferredPlugins.add(pluginId)
+        this.deferredPlugins.add(owner.pluginId)
         failures.push(error)
       }
     }
@@ -819,6 +819,12 @@ function cloneMessages(
     data.parts = data.parts
       ?.filter((part) => part.type !== 'data-agent-task-event' && part.type !== 'data-agent-session-fork')
       .map((part) => {
+        if (part.type === 'data-compaction-anchor' && typeof part.data.firstKeptMessageId === 'string') {
+          return {
+            ...part,
+            data: { ...part.data, firstKeptMessageId: ids.get(part.data.firstKeptMessageId.trim()) }
+          }
+        }
         if (part.type === 'data-translation' && part.data.sourceBlockId) {
           return {
             ...part,

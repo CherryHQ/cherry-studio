@@ -26,6 +26,7 @@ on:
       - src/main/features/plugins/__tests__/officialTrust.test.ts
       - src/main/features/plugins/__tests__/officialDownload.test.ts
       - src/main/features/plugins/__tests__/officialFixture.ts
+      - src/shared/utils/pluginWorkerSlots.ts
       - package.json
       - pnpm-lock.yaml
 
@@ -65,9 +66,9 @@ jobs:
       - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
-          mkdir -p "$build/com.cherryai.studio/ui"
+          mkdir -p "$build/com.cherryai.studio/server"
           cp "$RUNNER_TEMP/schemas/examples/minimal.json" "$build/plugin.json"
-          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/ui/index.mjs"
+          echo 'throw new Error("package checks must never execute this module"); export default {}' > "$build/com.cherryai.studio/server/index.mjs"
           (umask 022; TZ=UTC pnpm plugin:pack "$build" "$RUNNER_TEMP/first")
           (umask 077; TZ=America/Los_Angeles pnpm plugin:pack "$build" "$RUNNER_TEMP/second")
           archive=package.tgz

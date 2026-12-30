@@ -164,26 +164,18 @@ export function useSessionItemMenuActions({
     [copySessionText]
   )
 
+  // One parameterized callback for the markdown export variants keeps this
+  // baselined hook cluster under its chained-callback ceiling.
   const handleExportSessionMarkdown = useCallback(
-    async (session: AgentSessionEntity) => {
+    async (session: AgentSessionEntity, options?: { includeReasoning?: boolean; includeTools?: boolean }) => {
       const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return exportAgentSessionAsMarkdown(session, undefined, undefined, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionMarkdownReason = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return exportAgentSessionAsMarkdown(session, true, undefined, getSessionExportOptions(session))
-    },
-    [getSessionExportOptions]
-  )
-
-  const handleExportSessionMarkdownFull = useCallback(
-    async (session: AgentSessionEntity) => {
-      const { exportAgentSessionAsMarkdown } = await import('@renderer/services/agentSessionExport')
-      return exportAgentSessionAsMarkdown(session, true, undefined, getSessionExportOptions(session), true)
+      return exportAgentSessionAsMarkdown(
+        session,
+        options?.includeReasoning,
+        undefined,
+        getSessionExportOptions(session),
+        options?.includeTools
+      )
     },
     [getSessionExportOptions]
   )
@@ -284,9 +276,10 @@ export function useSessionItemMenuActions({
       'session.save-notes': handleSaveSessionToNotes,
       'session.save-knowledge': handleSaveSessionToKnowledge,
       'session.export.image': handleExportSessionImage,
-      'session.export.markdown': handleExportSessionMarkdown,
-      'session.export.markdown-reason': handleExportSessionMarkdownReason,
-      'session.export.markdown-full': handleExportSessionMarkdownFull,
+      'session.export.markdown': (session) => handleExportSessionMarkdown(session),
+      'session.export.markdown-reason': (session) => handleExportSessionMarkdown(session, { includeReasoning: true }),
+      'session.export.markdown-full': (session) =>
+        handleExportSessionMarkdown(session, { includeReasoning: true, includeTools: true }),
       'session.export.word': handleExportSessionWord,
       'session.export.notion': handleExportSessionNotion,
       'session.export.yuque': handleExportSessionYuque,
@@ -317,8 +310,6 @@ export function useSessionItemMenuActions({
     handleExportSessionImage,
     handleExportSessionJoplin,
     handleExportSessionMarkdown,
-    handleExportSessionMarkdownReason,
-    handleExportSessionMarkdownFull,
     handleExportSessionNotion,
     handleExportSessionObsidian,
     handleExportSessionSiyuan,

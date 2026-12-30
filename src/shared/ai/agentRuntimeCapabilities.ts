@@ -22,6 +22,8 @@ export interface AgentRuntimeCapabilities {
   modelTiers: boolean
   knowledgeBases: boolean
   mcp: boolean
+  /** The model can follow resource references after the composer sends a message. */
+  mcpResourceRead: boolean
   skills: boolean
   /** Runtime's built-in tools are surfaced in the agent-tools access list (`useAgentTools`) through
    *  the Claude tool-registry pipeline. claude-only today — pi's built-ins come from `builtinTools`
@@ -67,6 +69,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     modelTiers: false,
     knowledgeBases: false,
     mcp: false,
+    mcpResourceRead: false,
     skills: false,
     claudeRegistryTools: false,
     slashCommands: [],
@@ -81,6 +84,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     modelTiers: true,
     knowledgeBases: true,
     mcp: true,
+    mcpResourceRead: true,
     skills: true,
     claudeRegistryTools: true,
     slashCommands: toSlashCommands(claudeCommandCatalog.builtinCommands),
@@ -100,6 +104,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,
+    mcpResourceRead: false,
     skills: true,
     claudeRegistryTools: false,
     slashCommands: toSlashCommands(piBuiltinCommands),

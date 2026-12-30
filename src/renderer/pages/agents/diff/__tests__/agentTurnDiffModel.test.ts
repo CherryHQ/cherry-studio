@@ -95,6 +95,41 @@ describe('agentTurnDiffModel helpers', () => {
     expect(index.reconcile([], {}).sessionFiles).toEqual([])
   })
 
+  it('releases retained diff state on dispose, ignores stale async stats, and reconciles cleanly after re-entry', async () => {
+    const pending = Promise.withResolvers<{ additions: number; deletions: number }>()
+    const run = vi.spyOn(DiffLane.prototype, 'run').mockReturnValue(pending.promise)
+    const index = new SessionChangeIndex('/ws', 'session-1')
+    const message = makeMessage('turn-1', 'assistant', [
+      makeToolPart({
+        toolName: 'Edit',
+        toolCallId: 'edit-1',
+        input: { file_path: '/ws/file.ts', old_string: 'old', new_string: 'line\n'.repeat(5000) }
+      })
+    ])
+    try {
+      const snapshot = index.reconcile([message], {}, false)
+      expect(snapshot.sessionFiles).toHaveLength(1)
+      expect(index.getTurnIds().has('turn-1')).toBe(true)
+
+      index.dispose()
+      expect(index.getSnapshot()).toBeUndefined()
+      expect(index.getTurnIds().size).toBe(0)
+      expect(index.getToolChanges('edit-1')).toBeUndefined()
+
+      // Late async stats from before dispose must not repopulate the cleared index.
+      pending.resolve({ additions: 5000, deletions: 1 })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(index.getSnapshot()).toBeUndefined()
+
+      // Re-entering (e.g. Activity reappear) reconciles cleanly on the same index.
+      const rebuilt = index.reconcile([message], {}, false)
+      expect(rebuilt.sessionFiles).toHaveLength(1)
+    } finally {
+      run.mockRestore()
+    }
+  })
+
   it('retains preview and context versions for other files in the same turn', () => {
     const edit = (path: string, text: string) =>
       makeToolPart({
@@ -528,7 +563,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       }
     })
 
-    expect(getCanonicalDiffBlocks({ kind: 'edit' } as never)).toEqual([])
+    expect(getCanonicalDiffBlocks({ kind: 'edit' })).toEqual([])
     expect(isAgentDiffToolPart(cursorPart)).toBe(true)
     expect(isAgentDiffToolPart(customFallbackPart)).toBe(true)
 
@@ -1047,5 +1082,81 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(model.sessionFileHunks.get('src/block.ts')).toEqual([
       { oldString: 'const z = 1', newString: 'const z = 2', oldStartLine: 45, newStartLine: 48 }
     ])
+  })
+
+  it('invalidates contentDigest when a second deferred Pi edit lands on the same file', () => {
+    const firstDeferred = makeToolPart({
+      toolCallId: 'tc-pi-1',
+      toolName: 'edit',
+      input: { path: '/ws/src/big.ts' },
+      output: {
+        diff: '@@ -1 +1 @@\n-old1\n+new1'
+      },
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/big.ts',
+        editStats: {
+          additions: 10,
+          deletions: 2,
+          inOutput: true
+        }
+      }
+    })
+    const secondDeferred = makeToolPart({
+      toolCallId: 'tc-pi-2',
+      toolName: 'edit',
+      input: { path: '/ws/src/big.ts' },
+      output: {
+        diff: '@@ -2 +2 @@\n-old2\n+new2'
+      },
+      canonicalTool: {
+        kind: 'edit',
+        filePath: '/ws/src/big.ts',
+        editStats: {
+          additions: 15,
+          deletions: 4,
+          inOutput: true
+        }
+      }
+    })
+
+    const m1 = buildAgentSessionTurnDiffModel([makeMessage('m1', 'assistant', [firstDeferred])], {}, '/ws')
+    const m2 = buildAgentSessionTurnDiffModel(
+      [makeMessage('m1', 'assistant', [firstDeferred]), makeMessage('m2', 'assistant', [secondDeferred])],
+      {},
+      '/ws'
+    )
+
+    const digest1 = m1.sessionFiles.find((f) => f.path === 'src/big.ts')?.contentDigest
+    const digest2 = m2.sessionFiles.find((f) => f.path === 'src/big.ts')?.contentDigest
+    expect(digest1).toBeTruthy()
+    expect(digest2).toBeTruthy()
+    expect(digest2).not.toBe(digest1)
+  })
+
+  it('classifies workspace .gitignore paths in built-in session diff source without VCS plugin', async () => {
+    const model = buildAgentSessionTurnDiffModel([], {}, '/ws')
+    const source = createBuiltInSessionDiffSource(
+      model,
+      {
+        partial: 'partial',
+        sessionAll: 'All session changes',
+        turnLabel: (n, c) => `Turn ${n} (${c})`,
+        emptyMessage: 'Empty'
+      },
+      {
+        readWorkspaceFile: async (p) => {
+          if (p === '.gitignore') return '.context/\n*.tmp\n!keep.log\n'
+          if (p === '.git/info/exclude') return '*.log\n'
+          return null
+        }
+      }
+    )
+
+    const ignored = await source.classifyIgnoredPaths!(
+      { scope: { sessionId: 's1', workspaceId: 'w1', workspacePath: '/ws', isStreaming: false } },
+      ['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp', 'keep.log', 'drop.log', 'src/app.ts']
+    )
+    expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'drop.log', 'notes.tmp'])
   })
 })

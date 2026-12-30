@@ -2,6 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LaunchResolutionCache } from '../mcpLaunch'
 
+const platform = vi.hoisted(() => ({ isWin: false }))
+vi.mock('@main/core/platform', () => ({
+  get isWin() {
+    return platform.isWin
+  }
+}))
+
 const binaryMock = vi.hoisted(() => ({
   isBinaryExists: vi.fn<(name: string) => Promise<boolean>>(),
   getBinaryPath: vi.fn<(name?: string) => Promise<string>>()
@@ -437,6 +444,16 @@ describe('resolveLaunchCommand', () => {
 })
 
 describe('buildStdioEnvironment', () => {
+  it.each([true, false])('applies server overrides using platform casing rules (Windows: %s)', (isWin) => {
+    platform.isWin = isWin
+    const shell = { Path: 'system', HTTP_PROXY: 'old', PROJECT: 'default' }
+    const server = { PATH: 'tools', http_proxy: 'new', project: '' }
+
+    expect(buildStdioEnvironment(shell, server)).toEqual(
+      isWin ? { PATH: 'tools', HTTP_PROXY: 'new', PROJECT: '' } : { ...shell, ...server }
+    )
+  })
+
   it('strips embedded NUL bytes from merged shell and server environment entries', () => {
     const env = buildStdioEnvironment(
       { PATH: '/usr/bin\0:/opt/bin', INHERITED: 'val\0ue' },

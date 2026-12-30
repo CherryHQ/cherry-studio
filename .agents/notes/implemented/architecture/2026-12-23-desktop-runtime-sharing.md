@@ -10,7 +10,7 @@ Compatible desktop chats each start a separate CLI process. Per-chat browser cre
 
 ## Decision
 
-Reuse live Codex and verified ACP connections for compatible desktop chats. Scope reuse to a backend, installation, working directory, environment and launch arguments. Keep sensitive per-session launches and unsupported agents isolated. Route callbacks by native ID. Close the transport after the last access.
+Reuse live Codex and verified ACP connections for compatible desktop chats. Scope reuse to a backend, installation, working directory, environment and launch arguments. Keep sensitive per-session launches and unsupported agents isolated. Route callbacks by native ID. Close the transport after the last access (compatible shared ACP pools keep a 120 s idle linger window, see [ACP capability cache, lightweight prewarming, and transient startup status](2026-12-28-acp-startup-cache-prewarm-and-status.md)).
 
 ## Alternatives considered
 

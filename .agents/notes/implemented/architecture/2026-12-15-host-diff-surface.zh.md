@@ -23,15 +23,15 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 
 | 职责 | 归属 | 实现机制 |
 | --- | --- | --- |
-| 单一 `@pierre/diffs` 适配层（`StyledDiffView`）与引用计数 `PierreWorkerPoolProvider` | **宿主**（`src/renderer/components/diff/`） | 消费 `useCodeStyle()` 与 `CHERRY_CODE_THEME`；Oxlint 禁止 `plugins/*` 与 `src/renderer/` 内其他模块直接导入 `@pierre/diffs`。 |
+| 桌面差异视图与 Worker 池 | **宿主**（`src/renderer/components/diff/`） | `StyledDiffView` 负责应用偏好、批注和 Worker。桌面和隔离页面共用[主题及补丁组件](../../../../packages/ui/src/diff.tsx)。插件不可直接导入 Pierre 或桌面模块。 |
 | 宿主右侧面板容器 `DiffReviewPanel`（`CHANGES_PANE_ID = 'changes'`） | **宿主**（[AgentRightPane.tsx](../../../../src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx)） | 合并内置会话作用域与来自 `agentDiffSourcePoint` 的插件作用域，管理压缩文件树、按文件懒加载 diff、分栏/统一与自动换行切换，以及输入框行级评论回写。 |
 | 非 VCS 回合与工具调用 diff 聚合 | **宿主**（`src/renderer/pages/agents/diff/`） | 沿着 [agentTimeline.ts](../../../../src/renderer/pages/agents/messages/agentTimeline.ts) 的轮次边界纯内存聚合 `edit` / `multi_edit` / `write` 工具调用，回合结算零文件系统或外部 CLI I/O；在 `DiffReviewPanel` 检视单个文件时，可选的按需 `loadFileContents` 会从记录的编辑序列严格逆推完整文件内容（发生分歧或歧义时返回 `null`），以支持全文展开和精确的文件行号坐标。 |
-| 领域 diff 作用域与外部 VCS/托管平台操作 | **插件**（`plugins/*`） | 通过 `@cherrystudio/plugin-sdk/ui/agent` 中的 `agentDiffSourcePoint` 注册数据源（`listScopes`、`listFiles`、`loadFileDiff`、可选 `loadFileContents`、`subscribe`，以及包裹 `ErrorBoundary` 的 `headerActions`/`fileActions`）。 |
+| 领域 diff 作用域与外部 VCS/托管平台操作 | **插件**（`plugins/*`） | 宿主通过 `src/renderer/utils/agentPluginSlots.ts` 中的 `agentDiffSourcePoint` 注册数据源（`listScopes`、`listFiles`、`loadFileDiff`、可选 `loadFileContents`、`subscribe`，以及包裹 `ErrorBoundary` 的 `headerActions`/`fileActions`）。 |
 
 ### 2. 领域中立的协议与 SDK 契约
 
-1. 新增零运行时、纯类型的 `packages/protocol/src/ui/diff.ts`（`@cherrystudio/protocol/ui/diff`），导出 `DiffFileChangeKind`、领域中立的 `DiffScopeKind`（`'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'`，零 VCS/托管词汇）、`DiffScopeGroup`、`DiffScopeDescriptor`、`DiffFileSummary`、`DiffFileHunk`（来源已知时附带可选的 1-based `oldStartLine` 和 `newStartLine`，如 unified diff 的 `@@` 头或整文件 `write`）、判别联合 `DiffFileContent`（`'patch' | 'hunks'`）、`DiffFileFullContents` 以及 `DiffReviewTarget`（`'scope' | 'turn' | 'tool-call'`）。协议文件严格不出现 VCS 或代码托管专属词汇，确保边界防泄漏测试通过。
-2. 扩展 [plugin-sdk 智能体 UI](../../../../packages/plugin-sdk/src/ui/agent/index.ts)（`@cherrystudio/plugin-sdk/ui/agent`），导出 `agentDiffSourcePoint`（`AgentDiffSourceContribution`、`AgentDiffSourceContext`、`AgentDiffHeaderActionProps`、`AgentDiffFileActionProps`），并在 `AgentSessionActions` 中新增 `openDiffReview(target?: DiffReviewTarget)`。
+1. [领域投影](../../../../packages/protocol/src/domain/diff.ts)与插件服务端共享文件和范围数据。渲染进程的纯类型入口 `@cherrystudio/protocol/ui/diff` 导出 `DiffFileChangeKind`、领域中立的 `DiffScopeKind`（`'turn' | 'tool-call' | 'workspace' | 'comparison' | 'snapshot' | 'external'`，零 VCS/托管词汇）、`DiffScopeGroup`、`DiffScopeDescriptor`、`DiffFileSummary`、`DiffFileHunk`（来源已知时附带可选的 1-based `oldStartLine` 和 `newStartLine`，如 unified diff 的 `@@` 头或整文件 `write`）、判别联合 `DiffFileContent`（`'patch' | 'hunks'`）、`DiffFileFullContents` 以及 `DiffReviewTarget`（`'scope' | 'turn' | 'tool-call'`）。协议文件严格不出现 VCS 或代码托管专属词汇，确保边界防泄漏测试通过。
+2. 扩展 [渲染进程的智能体插槽](../../../../src/renderer/utils/agentPluginSlots.ts)，导出 `agentDiffSourcePoint`（`AgentDiffSourceContribution`、`AgentDiffSourceContext`、`AgentDiffHeaderActionProps`、`AgentDiffFileActionProps`），并在 `AgentSessionActions` 中新增 `openDiffReview(target?: DiffReviewTarget)`。
 
 ### 3. 统一 Pierre 渲染底座与 Lint 边界约束
 
@@ -53,7 +53,7 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 | 页面意图 | Agent | Diff |
 |---|---|---|
 | 使用完整宿主体验 | 挂载 `AgentChatSlot` | 打开宿主 `DiffReviewPanel` |
-| 保留自己的布局 | 为已有会话挂载 `AgentConversation` | 在插件工具栏下挂载 `PluginDiffView` |
+| 保留自己的布局 | 请求宿主在页面旁打开会话 | 在页面工具栏下使用 `@cherrystudio/ui/diff` 提供的 `PatchDiff` |
 | 自行组织数据 | 用 `api.agent.turns` 提交或取消任务 | 依赖公开差异数据组织文件列表和统计 |
 | 向宿主贡献能力 | 注册会话 Slot 或回合 Hook | 向 `agentDiffSourcePoint` 注册数据源 |
 
@@ -68,14 +68,14 @@ Cherry Studio 目前在内联工具卡片中通过 `@pierre/diffs` 渲染 diff�
 ## Verification
 
 - AC1 — `src/renderer/components/diff/PierreWorkerPoolProvider.tsx` 与 `src/renderer/components/diff/StyledDiffView.tsx` 统一支撑 `src/renderer/components/FileEditor.tsx`、`src/renderer/components/chat/messages/tools/agent/AgentFileDiffRenderer.tsx` 与 `src/renderer/components/diff/DiffReviewPanel.tsx`，同时 `scripts/lint/highlight-boundary.mjs` 与 `scripts/lint/import-boundaries.mjs` 禁止越界直接导入 `@pierre/diffs`；由 `src/renderer/components/diff/__tests__/StyledDiffView.test.tsx` 与 `src/renderer/components/diff/__tests__/StyledDiffView.gutter.test.tsx` 覆盖。
-- AC2 — `packages/protocol/src/ui/diff.ts` 与 `packages/plugin-sdk/src/ui/agent/index.ts` 导出领域中立的 diff 数据源契约（`agentDiffSourcePoint`、`openDiffReview`、`DiffScopeKind`、`DiffFileHunk`）；由 `packages/protocol/tests/boundary/dependencies.test.ts` 与 `packages/plugin-sdk/tests/unit/sdk.test.ts` 覆盖。
+- AC2 — `packages/protocol/src/ui/diff.ts` 与 `src/renderer/utils/agentPluginSlots.ts` 导出领域中立的 diff 数据源契约（`agentDiffSourcePoint`、`openDiffReview`、`DiffScopeKind`、`DiffFileHunk`）；由 `packages/protocol/tests/boundary/dependencies.test.ts` 与 `src/renderer/components/plugins/__tests__/pluginScope.test.tsx` 覆盖。
 - AC3 — `src/renderer/pages/agents/diff/agentTurnDiffModel.ts` 纯内存从规范化与历史 edit/write 工具调用聚合回合与工具级 diff 摘要，并提供按需 `loadFileContents`；由 `src/renderer/pages/agents/diff/__tests__/agentTurnDiffModel.test.ts` 覆盖。
 - AC4 — `src/renderer/components/diff/DiffReviewPanel.tsx`、`src/renderer/components/diff/DiffFileTree.tsx` 与 `src/renderer/components/diff/diffFileTreeModel.ts` 合并内置与插件作用域并实现带坐标来源证明的输入框评论；由 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx`、`src/renderer/components/diff/__tests__/diffFileTreeModel.test.ts` 与 `src/renderer/pages/agents/components/AgentRightPane/__tests__/AgentRightPane.test.tsx` 覆盖。
 - AC5 — `src/renderer/pages/agents/diff/useSessionChanges.ts` 与 `src/renderer/components/diff/DiffReviewPanel.tsx` 直接在 `AgentRightPane` 中按工具调用或回合作用域打开审阅面板而不阻塞回合结算；由 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 与 `src/renderer/pages/agents/diff/__tests__/agentTurnDiffModel.test.ts` 覆盖。
-- AC6 — `src/renderer/components/diff/LazyDiffReviewPanel.tsx` 与 `src/renderer/components/diff/LazyPluginDiffView.tsx` 将 `@pierre/diffs` 保持在动态 `lazy()` 边界之后；由 `src/renderer/components/chat/messages/tools/__tests__/toolRenderBoundary.test.ts` 验证。
+- AC6 — `LazyDiffReviewPanel.tsx` 按需加载桌面面板。隔离页面从独立于组件库主入口的 `@cherrystudio/ui/diff` 导入补丁组件。`packages/ui/src/diff.test.tsx` 覆盖无桌面桥接时行内批注的添加与清除。
 - AC7 — `src/renderer/components/diff/usePluginDiffSources.ts` 与 `src/renderer/components/diff/DiffReviewPanel.tsx` 在停用所有 diff 插件时保持宿主 diff 完整可用，并动态组合已注册的插件数据源；由 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
 - AC8 — 双语 Agent Note 配对、Lint 导入边界（`scripts/lint/import-boundaries.mjs`）以及 diff 测试套件（`src/renderer/components/diff/__tests__/`、`src/renderer/pages/agents/diff/__tests__/`）完整覆盖已交付底座。
-- AC9 — `plugins/vcs/src/ui/index.ts` 与 `plugins/github/src/ui/GitHubPrCodeTab.tsx` 通过 `agentDiffSourcePoint` 贡献数据或组合 `PluginDiffView`（`src/renderer/components/diff/LazyPluginDiffView.tsx`）且不直接导入 `@pierre/diffs`；由 `plugins/github/src/ui/__tests__/GitHubInboxAndIssues.test.tsx` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
+- AC9 — `addVersionControls.tsx` 在宿主注册 Git 差异来源。[GitHub 代码页签](../../../../plugins/github/src/ui/GitHubPrCodeTab.tsx)在 WebView 内管理评审草稿，并将批注交给 `PatchDiff`。[页面测试](../../../../plugins/github/tests/reviewPage.test.ts)验证送交确认的引用范围。
 
 ## Consequences
 

@@ -476,6 +476,41 @@
       "when": 1798315595756,
       "tag": "0067_remove_reference_history_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798450190143,
+      "tag": "0068_official_git_worktrees",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798526607303,
+      "tag": "0069_add_agent_session_context_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1798569602264,
+      "tag": "0070_mcp_server_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1798574805366,
+      "tag": "0071_lowly_joshua_kane",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1798610563833,
+      "tag": "0072_redaction_audit",
+      "breakpoints": true
     }
   ],
   "version": "7"

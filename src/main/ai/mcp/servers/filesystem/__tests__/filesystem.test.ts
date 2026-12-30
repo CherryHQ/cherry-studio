@@ -2,6 +2,7 @@ import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -127,7 +128,17 @@ describe('filesystem MCP glob results', () => {
   })
 })
 
-describe('filesystem MCP read size limit', () => {
+describe('filesystem MCP read', () => {
+  it.each(['utf16-le', 'utf16-be', 'gbk'])('decodes %s before selecting lines', async (encoding) => {
+    const root = await createTempDir('read-encoding-')
+    const error = 'ERROR: 备份失败，请检查目标目录是否存在。'
+    const bytes = iconv.encode(`start\r\n${error}\r\nretry=1`, encoding, { addBOM: encoding !== 'gbk' })
+    await fs.writeFile(path.join(root, 'report.log'), bytes)
+
+    const result = await readTool({ file_path: 'report.log', offset: 2, limit: 1 }, root)
+    expect(toolText(result)).toContain(`2\t${error}`)
+  })
+
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
     const hugeFile = path.join(workspace, 'huge.log')
@@ -463,6 +474,28 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-stale-')
+      const target = path.join(root, 'release.md')
+      const current = '## Plan\n- Build\n- Review\n## Owners\n'
+      await fs.writeFile(target, current)
+
+      for (const oldString of ['## Plan\n- Build\n## Owners', '## Plan\n- Build\n- Publish\n## Owners']) {
+        await expect(
+          editTool(
+            {
+              file_path: 'release.md',
+              old_string: oldString,
+              new_string: '## Plan\n- Done\n## Owners',
+              replace_all: replaceAll
+            },
+            root
+          )
+        ).rejects.toThrow('old_string not found')
+        expect(await fs.readFile(target, 'utf8')).toBe(current)
+      }
+    })
+
     it.each([
       ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
       ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],

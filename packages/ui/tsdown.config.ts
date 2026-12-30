@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
     'code-highlight': 'src/code-highlight.ts',
+    diff: 'src/diff.tsx',
     'code-block': 'src/code-block.ts',
     mermaid: 'src/mermaid.ts',
     chart: 'src/chart.ts',
@@ -15,32 +16,40 @@ export default defineConfig({
     'utils/index': 'src/utils/index.ts'
   },
   outDir: 'dist',
-  format: ['esm', 'cjs'],
+  copy: ['src/styles'],
+  format: {
+    esm: { platform: 'neutral' },
+    cjs: {
+      deps: {
+        // Bundle eager ESM-only imports so CommonJS consumers can load the UI entries.
+        alwaysBundle: [
+          '@ai-markdown/engine',
+          'color',
+          'remark-mark-highlight',
+          'remark-definition-list',
+          'remark-github-blockquote-alert',
+          'remark-gfm',
+          'remark-math',
+          /^remark-cjk-friendly(?:$|\/)/,
+          /^remark-cjk-friendly-gfm-strikethrough(?:$|\/)/,
+          'rehype-raw',
+          'rehype-sanitize',
+          'rehype-harden',
+          'rehype-katex',
+          'hast-util-to-jsx-runtime',
+          'html-url-attributes',
+          /^@pierre\/diffs(?:$|\/)/,
+          '@pierre/highlights/themes/loader',
+          'unified',
+          'unist-util-visit'
+        ]
+      }
+    }
+  },
   clean: true,
   dts: true,
   tsconfig: 'tsconfig.json',
   deps: {
-    // Bundle eager ESM-only imports so CommonJS consumers can load the UI entries.
-    alwaysBundle: [
-      '@ai-markdown/engine',
-      'color',
-      'remark-mark-highlight',
-      'remark-definition-list',
-      'remark-github-blockquote-alert',
-      'remark-gfm',
-      'remark-math',
-      /^remark-cjk-friendly(?:$|\/)/,
-      /^remark-cjk-friendly-gfm-strikethrough(?:$|\/)/,
-      'rehype-raw',
-      'rehype-sanitize',
-      'rehype-harden',
-      'rehype-katex',
-      'hast-util-to-jsx-runtime',
-      'html-url-attributes',
-      '@pierre/highlights/themes/loader',
-      'unified',
-      'unist-util-visit'
-    ],
     neverBundle: ['react', 'react-dom', 'motion', 'tailwindcss']
   }
 })

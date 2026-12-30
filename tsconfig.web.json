@@ -34,17 +34,16 @@
       "@cherrystudio/protocol/domain/agent-session": ["./packages/protocol/src/domain/agentSession.ts"],
       "@cherrystudio/protocol/domain/command-target": ["./packages/protocol/src/domain/commandTarget.ts"],
       "@cherrystudio/protocol/domain/entity": ["./packages/protocol/src/domain/entity.ts"],
+      "@cherrystudio/protocol/domain/mcp": ["./packages/protocol/src/domain/mcp.ts"],
       "@cherrystudio/protocol/domain/plugin-event": ["./packages/protocol/src/domain/pluginEvent.ts"],
       "@cherrystudio/protocol/domain/plugin-slots": ["./packages/protocol/src/domain/pluginSlots.ts"],
+      "@cherrystudio/protocol/domain/version-control": ["./packages/protocol/src/domain/versionControl.ts"],
       "@cherrystudio/protocol/ui/diff": ["./packages/protocol/src/ui/diff.ts"],
       "@cherrystudio/protocol/ui/menu": ["./packages/protocol/src/ui/menu.ts"],
       "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],
+      "@cherrystudio/plugin-sdk/page": ["./packages/plugin-sdk/src/page/index.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
-      "@cherrystudio/plugin-sdk/host": ["./packages/plugin-sdk/src/host/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
-      "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
-      "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
-      "@cherrystudio/plugin-vcs/ui": ["./plugins/vcs/src/ui/index.ts"],
       "@cherrystudio/ui": ["./packages/ui/src/index.ts"],
       "@cherrystudio/ui/*": ["./packages/ui/src/*"],
       "@cherrystudio/ui/icons": ["./packages/ui/src/components/icons/index.ts"],
@@ -102,9 +101,6 @@
     "packages/web-search/src/**/*",
     "packages/protocol/src/**/*",
     "packages/plugin-sdk/src/shared/**/*",
-    "packages/plugin-sdk/src/api/**/*",
-    "packages/plugin-sdk/src/host/**/*",
-    "packages/plugin-sdk/src/ui/**/*",
-    "plugins/*/src/ui/**/*"
+    "packages/plugin-sdk/src/api/**/*"
   ]
 }

@@ -6,10 +6,25 @@ import {
   isQrLoginChannel
 } from '@shared/data/api/schemas/agentChannels'
 
-import type { AvailableChannel, ChannelData } from './channelTypes'
+import type { AvailableChannel, ChannelData, ChannelUpdates } from './channelTypes'
 
 /** A channel being configured before its Agent exists; `id` is local only. */
 export type ChannelDraftItem = ChannelData & { type: AgentChannelType }
+
+export function applyChannelDraftUpdates(channel: ChannelDraftItem, updates: ChannelUpdates): ChannelDraftItem {
+  const { configPatch, config, ...fields } = updates
+  return {
+    ...channel,
+    ...fields,
+    type: channel.type,
+    config: configPatch
+      ? {
+          ...channel.config,
+          ...Object.fromEntries(Object.entries(configPatch).map(([key, value]) => [key, value === null ? '' : value]))
+        }
+      : (config ?? channel.config)
+  }
+}
 
 /** A new inactive draft named after its platform, numbered when the platform is already used. */
 export function createChannelDraft(

@@ -47,7 +47,6 @@ export function useTrailingEdgeSnap<T extends HTMLElement>(enabled = true) {
   const rowRef = useRef<T | null>(null)
   const snappedRef = useRef(false)
   const [snapped, setSnapped] = useState(false)
-  const measureRef = useRef<() => void>(() => {})
 
   useLayoutEffect(() => {
     const row = rowRef.current
@@ -79,22 +78,20 @@ export function useTrailingEdgeSnap<T extends HTMLElement>(enabled = true) {
       if (frame) return
       frame = requestAnimationFrame(measure)
     }
-    measureRef.current = schedule
-    measure()
+    // Defer initial and Activity-reappear reads to rAF so mount commits avoid forced reflows.
+    schedule()
 
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
-    observer?.observe(row)
-    observer?.observe(parent)
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    resizeObserver?.observe(row)
+    resizeObserver?.observe(parent)
+    const mutationObserver = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(schedule)
+    mutationObserver?.observe(row, { childList: true, characterData: true, subtree: true })
     return () => {
-      measureRef.current = () => {}
       if (frame) cancelAnimationFrame(frame)
-      observer?.disconnect()
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
     }
   }, [enabled])
-
-  useLayoutEffect(() => {
-    measureRef.current()
-  })
 
   return [rowRef, snapped] as const
 }

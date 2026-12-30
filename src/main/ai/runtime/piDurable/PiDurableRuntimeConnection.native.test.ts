@@ -64,6 +64,7 @@ import type {
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -131,7 +132,6 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
-import type { McpTool } from '@shared/types/mcp'
 
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
@@ -226,7 +226,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof GatewayBinding>()),
+  createPiGatewayModelBinding: mocks.binding
+}))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -450,7 +453,6 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
@@ -3203,12 +3205,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
+  it.each([{ modelLimit: 0 }, { modelLimit: 4096 }])(
     'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+    async ({ modelLimit }) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -3225,10 +3224,11 @@ describe('desktop Pi Durable connection', () => {
 
       await expect(connection.compact!()).resolves.toEqual({
         status: 'confirmed',
-        value: { compacted: true, summary: 'Compacted history' }
+        value: { compacted: true, summary: 'Compacted history', firstKeptMessageId: expect.any(String) }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      // Pi Durable 1.12+ leaves summary maxTokens unset so the provider sizes output from the model limit (#13546).
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 

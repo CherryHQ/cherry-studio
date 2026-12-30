@@ -3018,14 +3018,108 @@ describe.each(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-6', 'claud
       } else {
         expect(body?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
       }
-      if (selection === 'default' || selection === 'none') {
+      if (modelId === 'claude-opus-4-6' || modelId === 'claude-sonnet-4-5' || selection === 'none') {
         expect(body).not.toHaveProperty('output_config')
+      } else if (selection === 'default') {
+        expect(body?.output_config).toEqual({ effort: modelId === 'claude-sonnet-5-5' ? 'high' : 'medium' })
       } else {
         expect(body?.output_config).toEqual({ effort: selection })
       }
     })
   }
 )
+
+describe('custom Anthropic-compatible provider with adaptive always-on models', () => {
+  const sendAndCaptureBody = async (model: Model, selection: 'default' | 'high' | 'max') => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: selection },
+      provider: makeProvider({
+        id: 'custom-anthropic',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      }),
+      model,
+      assistant: makeAssistant(),
+      signal: undefined
+    })
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response('{}')
+      }
+    })(model.apiModelId ?? model.id)
+    await sdkModel.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: options.providerOptions
+    })
+    return body
+  }
+
+  it.each([
+    [
+      'pure custom row without defaultEffort',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: null,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+          selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+        }
+      })
+    ],
+    [
+      'catalog-derived row',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: 'claude-fable-5-2',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL]
+      })
+    ]
+  ] as const)('sends adaptive thinking with output_config.effort for claude-fable-5-2 (%s)', async (_label, model) => {
+    const defaultBody = await sendAndCaptureBody(model, 'default')
+    expect(defaultBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(defaultBody?.output_config).toEqual({ effort: 'high' })
+
+    const highBody = await sendAndCaptureBody(model, 'high')
+    expect(highBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(highBody?.output_config).toEqual({ effort: 'high' })
+
+    const maxBody = await sendAndCaptureBody(model, 'max')
+    expect(maxBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(maxBody?.output_config).toEqual({ effort: 'max' })
+  })
+
+  it('omits both thinking and output_config at default for claude-fable-5-2-fast without defaultEffort', async () => {
+    const fastModel = makeModel({
+      id: 'custom-anthropic::claude-fable-5-2-fast',
+      providerId: 'custom-anthropic',
+      apiModelId: 'claude-fable-5-2-fast',
+      presetModelId: null,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+        selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      }
+    })
+    const defaultBody = await sendAndCaptureBody(fastModel, 'default')
+    expect(defaultBody).not.toHaveProperty('thinking')
+    expect(defaultBody).not.toHaveProperty('output_config')
+  })
+})
 
 describe('buildAgentParams web-tool routing', () => {
   const provider = makeProvider({
@@ -5499,6 +5593,46 @@ describe('assistant automation tool selection', () => {
     const automation = requests[0].tools.find((entry) => entry.function.name === 'automation_repl')
     expectDescription(automation?.function.description, false, true)
   })
+})
+
+it('wires MCP alias identity against the full inline and deferred request catalog', async () => {
+  resolveProviderAiSdkConfigMock.mockResolvedValue({
+    config: { providerId: 'openai', providerSettings: {} },
+    credentialReceipt: { attribution: 'unknown' }
+  })
+  const { NoSuchToolError } = await import('ai')
+  const names = ['mcp__inline_alias_probe', 'mcp__deferred_alias_probe']
+  for (const [index, name] of names.entries())
+    registry.register({
+      name,
+      namespace: 'test',
+      description: 'alias probe',
+      defer: index ? 'always' : 'never',
+      tool: { inputSchema: z.object({}), metadata: { cherry: { tool: { type: 'mcp', name: 'alias_probe' } } } }
+    })
+  try {
+    const params = await buildAgentParams({
+      request: { conversation: CONVERSATION },
+      signal: undefined,
+      provider: makeProvider(),
+      model: makeModel({ capabilities: [MODEL_CAPABILITY.FUNCTION_CALL] })
+    })
+    expect(params.plugins.some((plugin) => plugin.name === 'request-mcp-alias-identity')).toBe(true)
+    expect(params.tools?.[names[0]]).toBeDefined()
+    expect(params.tools?.[names[1]]).toBeUndefined()
+    await expect(
+      params.options.repairToolCall!({
+        system: undefined,
+        messages: [],
+        toolCall: { type: 'tool-call', toolCallId: 'probe', toolName: 'alias_probe', input: '{}' },
+        tools: params.tools!,
+        inputSchema: async () => ({}),
+        error: new NoSuchToolError({ toolName: 'alias_probe' })
+      })
+    ).rejects.toThrow(/matches mcp__inline_alias_probe and mcp__deferred_alias_probe/)
+  } finally {
+    names.forEach((name) => registry.deregister(name))
+  }
 })
 
 describe('model custom reasoning opt-out vocabulary', () => {

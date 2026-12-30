@@ -120,7 +120,7 @@ function AgentTurnDrawer({ range, agentKey }: { range: BoundedTimeRange; agentKe
                 </div>
                 <time
                   dateTime={reportedDate.toISOString()}
-                  className="mt-0.5 block text-[11px] tabular-nums text-foreground-tertiary">
+                  className="mt-0.5 block text-[11px] text-foreground-tertiary tabular-nums">
                   {timeLabel}
                 </time>
               </div>
@@ -209,14 +209,14 @@ function AgentSummaryRow({
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate text-sm leading-5 font-semibold text-foreground">{agent.agentName}</span>
               {agent.nativeTurnCount > 0 ? (
-                <Tooltip content={t('settings.usage.local.unknown')}>
+                <Tooltip asChild content={t('settings.usage.local.unknown')}>
                   <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[11px] leading-4 text-muted-foreground">
                     {t('settings.usage.local.agentReported')}
                   </span>
                 </Tooltip>
               ) : null}
               {agent.gatewayTurnCount > 0 ? (
-                <Tooltip content={t('settings.usage.local.correlated')}>
+                <Tooltip asChild content={t('settings.usage.local.correlated')}>
                   <span className="inline-flex shrink-0 items-center rounded-full bg-info-subtle px-2 py-0.5 text-[11px] leading-4 text-info-subtle-foreground">
                     {t('code.api_gateway.title')}
                   </span>
@@ -246,7 +246,7 @@ function AgentSummaryRow({
         </div>
 
         <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div className={cn('h-full rounded-full transition-all', colorClass)} style={{ width: `${barWidth}%` }} />
+          <div className={cn('h-full rounded-full transition-[width]', colorClass)} style={{ width: `${barWidth}%` }} />
         </div>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -265,7 +265,7 @@ function AgentSummaryRow({
             {agent.sessionCosts.map((cost) => (
               <span
                 key={cost.currency}
-                className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium tabular-nums text-foreground">
+                className="inline-flex items-center rounded-md bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-foreground tabular-nums">
                 {new Intl.NumberFormat(locale, {
                   style: 'currency',
                   currency: cost.currency,
@@ -275,7 +275,7 @@ function AgentSummaryRow({
             ))}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-foreground-tertiary tabular-nums">
             <span>{t('settings.usage.local.turnCount', { count: agent.turnCount })}</span>
             <span>↑ {formatCompactNumber(agent.inputTokens)}</span>
             <span>↓ {formatCompactNumber(agent.outputTokens)}</span>
@@ -302,7 +302,7 @@ function AgentSummaryRow({
                         {cleanModelDisplay(entry.model)}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3 tabular-nums text-muted-foreground">
+                    <div className="flex shrink-0 items-center gap-3 text-muted-foreground tabular-nums">
                       <span>{t('settings.usage.local.turnCount', { count: entry.turnCount })}</span>
                       <span className="font-medium text-foreground">{formatCompactNumber(entry.totalTokens)}</span>
                       <span className="w-10 text-right">{percentFormatter.format(modelShare)}</span>
@@ -377,32 +377,32 @@ function LocalAgentSummaryPanel({ range }: { range: BoundedTimeRange }) {
       <div className="grid min-w-0 grid-cols-2 gap-px border-b border-border bg-border @[640px]/usage:grid-cols-4">
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.local.activeAgents')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">{totals.agentCount}</div>
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">{totals.agentCount}</div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.local.totalTurns')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {formatCompactNumber(totals.turnCount)}
           </div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.cards.totalTokens')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {formatCompactNumber(totals.totalTokens)}
           </div>
-          <div className="mt-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+          <div className="mt-0.5 text-[11px] text-foreground-tertiary tabular-nums">
             ↑ {formatCompactNumber(totals.inputTokens)} · ↓ {formatCompactNumber(totals.outputTokens)}
           </div>
         </div>
         <div className="bg-background px-4 py-3">
           <div className="text-xs text-muted-foreground">{t('settings.usage.cards.cacheHitRate')}</div>
-          <div className="mt-1 text-lg font-semibold tabular-nums text-foreground">
+          <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
             {totalCacheHitRate !== undefined
               ? hitRateFormatter.format(totalCacheHitRate)
               : t('settings.usage.cards.none')}
           </div>
           {totalCacheHitRate !== undefined ? (
-            <div className="mt-0.5 text-[11px] tabular-nums text-foreground-tertiary">
+            <div className="mt-0.5 text-[11px] text-foreground-tertiary tabular-nums">
               {t('settings.usage.cards.cacheObservedTokens', {
                 tokens: formatCompactNumber(totals.noCacheTokens + totals.cacheReadTokens + totals.cacheWriteTokens)
               })}
@@ -535,6 +535,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                     ) : null}
                     {item.scope === 'turn' ? (
                       <Tooltip
+                        asChild
                         content={t(isGateway ? 'settings.usage.local.correlated' : 'settings.usage.local.unknown')}>
                         <span
                           className={cn(
@@ -574,7 +575,7 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                 {scope === 'turn' ? (
                   <>
                     <div
-                      className="text-sm leading-5 font-semibold whitespace-nowrap tabular-nums text-foreground"
+                      className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums"
                       title={tokenDisplay?.title}>
                       {tokenDisplay ? (
                         <>
@@ -588,14 +589,14 @@ function Observations({ range, scope }: { range: BoundedTimeRange; scope: LocalA
                       )}
                     </div>
                     {item.summary ? (
-                      <div className="mt-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums text-foreground-tertiary">
+                      <div className="mt-0.5 text-[11px] leading-4 whitespace-nowrap text-foreground-tertiary tabular-nums">
                         ↑ {formatCompactNumber(item.summary.usage.inputTokens)} · ↓{' '}
                         {formatCompactNumber(item.summary.usage.outputTokens)}
                       </div>
                     ) : null}
                   </>
                 ) : (
-                  <div className="text-sm leading-5 font-semibold whitespace-nowrap tabular-nums text-foreground">
+                  <div className="text-sm leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums">
                     {item.cost
                       ? new Intl.NumberFormat(locale, {
                           style: 'currency',

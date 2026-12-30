@@ -82,6 +82,8 @@ For a TypeScript expression rather than a JSON literal, use the generator's
 }
 ```
 
+For credential fields, declare `sensitive` before generation and follow the [vault field checklist](../security/credential-vault.md#add-a-sensitive-field).
+
 ## Generate and Use
 
 Run the supported generator pipeline from its package directory:

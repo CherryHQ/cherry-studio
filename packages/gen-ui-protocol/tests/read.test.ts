@@ -87,6 +87,14 @@ describe('lenient reading', () => {
     expect(built.nodes.row.children).toEqual(['text'])
   })
 
+  it('keeps local icon hints without letting paths, URLs or unbounded text through', () => {
+    const icon = (symbol: string) => view([{ id: 'i', type: 'Icon', props: { name: 'code', symbol } }]).nodes.i
+    expect(icon('git-branch').props).toMatchObject({ name: 'code', symbol: 'git-branch' })
+    for (const value of ['../logo', 'https://example.com/a', 'a'.repeat(65)]) {
+      expect(icon(value).props).not.toHaveProperty('symbol')
+    }
+  })
+
   it('keeps a Button whose action it does not recognize', () => {
     const { nodes } = view([{ id: 'b', type: 'Button', props: { label: 'Open', action: { url: 'x' } } }])
     expect(nodes.b.props).toEqual({ label: 'Open', variant: 'primary' })

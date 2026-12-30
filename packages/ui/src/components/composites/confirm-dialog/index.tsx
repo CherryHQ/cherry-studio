@@ -16,6 +16,8 @@ interface ConfirmDialogProps {
   open?: boolean
   /** Callback when open state changes */
   onOpenChange?: (open: boolean) => void
+  /** Require a button choice when dismissing the dialog would commit a decision. */
+  guardDismiss?: boolean
   /** Dialog title */
   title: React.ReactNode
   /** Dialog description */
@@ -45,6 +47,7 @@ interface ConfirmDialogProps {
 function ConfirmDialog({
   open,
   onOpenChange,
+  guardDismiss = false,
   title,
   description,
   content,
@@ -79,7 +82,7 @@ function ConfirmDialog({
       open={open}
       onOpenChange={(next) => (next || (!confirmLoading && !confirming.current)) && onOpenChange?.(next)}>
       <DialogContent
-        guardDismiss={busy}
+        guardDismiss={guardDismiss || busy}
         motion="fade-scale"
         showCloseButton={false}
         size="compact"

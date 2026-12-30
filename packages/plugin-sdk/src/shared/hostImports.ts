@@ -1,27 +1,25 @@
-const shared = ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/api'] as const
 const hostImports = {
   server: [
-    ...shared,
+    '@cherrystudio/plugin-sdk',
+    '@cherrystudio/plugin-sdk/api',
     '@cherrystudio/plugin-sdk/gen-ui',
     '@cherrystudio/plugin-sdk/gen-ui/jsx-runtime',
     '@cherrystudio/plugin-sdk/gen-ui/jsx-dev-runtime',
     '@cherrystudio/plugin-sdk/server',
     '@cherrystudio/plugin-sdk/server/agent',
+    '@modelcontextprotocol/server',
+    '@modelcontextprotocol/server/ext/events',
+    '@modelcontextprotocol/server/ext/skills',
+    '@modelcontextprotocol/server/ext/tasks',
     'node:child_process',
     'node:crypto',
     'node:fs',
     'node:fs/promises',
+    'node:os',
     'node:path',
-    'node:string_decoder'
-  ],
-  ui: [
-    ...shared,
-    '@cherrystudio/plugin-sdk/ui',
-    '@cherrystudio/plugin-sdk/ui/agent',
-    '@cherrystudio/ui',
-    'react',
-    'react-dom',
-    'react/jsx-runtime'
+    'node:string_decoder',
+    'node:url',
+    'node:util'
   ]
 } as const
 
@@ -33,7 +31,11 @@ export function allowedImports(side: PluginSide): ReadonlySet<string> {
   return new Set(hostImports[side])
 }
 
-/** Prefix document-wide CSS names. Plugin IDs cannot contain underscores. */
-export function pluginCssPrefix(pluginId: string) {
-  return pluginId.replaceAll('.', '_') + '__'
-}
+/** The builder and archive reader must agree on every executable entry. */
+export const namespace = 'com.cherryai.studio'
+export const officialPagePath = `${namespace}/apps/index.html`
+export const nativeEntries = {
+  server: `./${namespace}/server/index.mjs`,
+  ui: `./${namespace}/ui/index.mjs`
+} as const
+export const workerEntry = <T extends string>(slot: T) => `./${namespace}/workers/${slot}.mjs` as const

@@ -99,6 +99,7 @@ const translations: Record<string, string> = {
   'library.config.tools.mode.disabled.label': 'Disabled',
   'library.config.tools.mode.manual.label': 'Manual',
   'agent.settings.tooling.mcp.toggle': 'Toggle MCP server',
+  'common.enabled': 'Enabled',
   'common.save_failed': 'Save failed',
   'settings.quickPanel.mcp.disabled': 'MCP is disabled for this assistant',
   'settings.quickPanel.mcp.manageCurrentAgent': 'Manage current Agent MCP servers',
@@ -154,6 +155,25 @@ describe('mcpStatusTool', () => {
     mocks.mcpServerOptions = []
     mocks.updateAgent.mockResolvedValue({})
     mocks.updateAssistant.mockResolvedValue({})
+  })
+
+  it('offers installed review tools to Agent sessions but never to manual or auto chats', () => {
+    const options = {
+      mcpServers: [
+        server({ id: 'review', name: 'GitHub', type: 'inMemory', sourcePluginId: 'cherry.github', isActive: true }),
+        server({ id: 'local', name: 'GitHub', type: 'stdio', sourcePluginId: 'local', isActive: true })
+      ],
+      mcpStatuses: { review: status('ready') },
+      t
+    }
+    const rows = buildMcpStatusItems({ ...options, scope: TopicType.Session })
+    expect(rows.map((item) => item.id)).toEqual(['mcp-status:review', 'mcp-status:local'])
+    expect(rows[0].description).toBe('Enabled')
+    for (const mcpMode of ['auto', 'manual'] as const) {
+      const assistant = { settings: { mcpMode }, mcpServerIds: ['review'] } as Assistant
+      const items = buildMcpStatusItems({ ...options, scope: TopicType.Chat, assistant })
+      expect(items.map((item) => item.id)).toEqual(['mcp-status:local'])
+    }
   })
 
   it('builds chat manual mode rows from all installed servers and marks assistant bindings', () => {

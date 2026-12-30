@@ -7,6 +7,7 @@
 import type { McpSdkServerConfigWithInstance, McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 
 import { application } from '@application'
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { type BuiltinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
@@ -23,7 +24,6 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
-import type { McpTool } from '@shared/types/mcp'
 import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { McpToolDisplayMetadata } from './types'
@@ -170,7 +170,7 @@ export async function buildMcpToolMetadata(
       const server = mcpServerService.findByIdOrName(mcpId)
       if (!server) continue
 
-      const tools = mcpService.listTools(server.id, { audience: 'model' })
+      const tools = mcpService.listTools(server.id, { audience: 'model', includeDisabled: false })
       for (const tool of tools) {
         addMcpToolMetadataAliases(metadataByName, ambiguousKeys, server, tool)
       }

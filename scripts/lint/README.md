@@ -139,6 +139,14 @@ re-export chains, imported class maps, unknown function results, or runtime muta
 It cannot decide whether an ancestor's inset is intentional. It reports without an automatic fix:
 class movement can affect nested layouts, virtual lists, and scroll anchoring.
 
+The `no-viewport-overflow-hide` rule prevents desynchronizing Radix custom scrollbars from
+viewport scrollability. It rejects hiding overflow (`overflow-hidden`, `overflow-clip`,
+`overflow-y-hidden`, `overflow-x-hidden`, or equivalent inline styles) on an active scroll axis of
+`ScrollArea`, `SettingsContentColumn`, or virtual list wrappers, and rejects CSS slot overrides
+that hide `[data-slot="scroll-area-scrollbar"]` or hide overflow on `[data-slot="scroll-area-viewport"]`.
+Pass `orientation="none"` (or narrow `orientation` to the active scroll axis) so Radix unmounts
+inactive scrollbars and sets viewport overflow atomically.
+
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/scroll-area.test.ts`.
 Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 
@@ -148,6 +156,8 @@ Use `pnpm exec oxlint --deny-warnings <changed-files>` for integration checks.
 - `cherry-ui/dropdown-consistent-inset` requires `inset` (or a leading icon child) on plain `<DropdownMenuSubTrigger>` / `<DropdownMenuItem>` siblings inside any `<DropdownMenuContent>` or `<DropdownMenuSubContent>` that also renders `<DropdownMenuCheckboxItem>` or `<DropdownMenuRadioItem>`, keeping text aligned on one left axis.
 - `cherry-ui/no-header-in-setting-group` rejects `<SettingsPageHeader>` nested inside `<SettingGroup>`; render `<SettingsPageHeader>` directly inside `<SettingsContentColumn>` above the first card.
 - `cherry-ui/no-dark-variant-shadowing` rejects bare `dark:<color>` utilities paired with un-darked interactive/state utilities on the same color property slot (`bg`, `text`, `border`, `ring`, `fill`, `stroke`) without a matching `dark:<state>` override, because `@custom-variant dark (&:is(.dark *))` shadows state variants in dark mode. Scope the dark base to the mutually exclusive state (e.g., `dark:data-[state=off]:...`), add a paired `dark:<state>` utility, or use a semantic token.
+- `cherry-ui/no-bare-span-element-wrapper` rejects unstyled `<span>` wrappers around JSX elements (or local JSX variables) inside flex containers or non-`asChild` `<Tooltip>` components, where the blockified `<span>` creates an inline formatting context with an inherited `line-height` strut that shifts `inline-flex`/icon children vertically. Remove the redundant `<span>` or style it as `inline-flex items-center`.
+- `cherry-ui/no-inline-box-in-nonflex-wrapper` rejects wrapping explicit `inline-flex` or `inline-block` elements inside a non-flex `<div>`/`<span>` wrapper (in horizontal flex rows or `inline-block` wrappers) or a default `inline-block` non-`asChild` `<Tooltip>`. Add `flex items-center` / `inline-flex items-center` to the wrapper, pass `asChild` / `classNames={{ placeholder: '... inline-flex items-center' }}` on `<Tooltip>`, or remove the wrapper.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/ui-composition.test.ts`.
 
@@ -171,6 +181,21 @@ The shadcn plugin is installed and enforces `shadcn/no-restyle` contracts on flo
 `derived-state.mjs` rejects effect bodies that call a `useState` setter whose state was initialized from a prop when the effect depends on that prop, including components wrapped in `memo(...)`. Derive the value during render (for example `const active = activated || selected`) or reset the state with a `key`; keep `useEffect` for external synchronization. Existing occurrences are recorded in `derived-state-baseline.mjs`; remove entries when their owner migrates.
 
 Run the rule tests with `pnpm test:scripts scripts/lint/__tests__/derived-state.test.ts`.
+
+## Renderer performance guardrails
+
+`renderer-perf.mjs` enforces six static performance and memory guardrails across `src/renderer/**`, `packages/ui/src/**`, and `packages/file-preview/src/**` (existing pre-ratchet occurrences and per-cluster ceilings live in `renderer-perf-baseline.mjs`; remove entries or lower ceilings as owners migrate and never add new entries or raise ceilings; see [Renderer performance guardrails Agent Note](../../.agents/notes/implemented/process/2026-12-30-renderer-perf-guardrails.md)):
+
+- `renderer-perf/no-broad-transition-or-layer-promotion` rejects `transition-all` (including conditional and static array-join expressions such as `[...].filter(Boolean).join(' ')`) and unconditional compositor layer-promotion utilities (`will-change-transform`, `will-change-scroll`, `will-change-contents`, non-variable arbitrary `will-change-[...]`, `transform-[translateZ(0)]`, `[transform:translateZ(0)]`, `translate-z-0`, `transform-gpu`). Narrow transitions to explicit properties (`transition-colors`, `transition-opacity`, `transition-[color,background-color,opacity]`), and gate `will-change` via a visibility CSS variable (`will-change-[var(--visible-animation-will-change,auto)]`) or a runtime active-motion condition (such as `isDragging && 'will-change-transform'`).
+- `renderer-perf/no-sync-layout-read-in-layout-effect` rejects synchronous DOM geometry/style reads (`getBoundingClientRect`, `getClientRects`, `getComputedStyle`, `offset*`, `client*`, `scrollWidth`, `scrollHeight`) inside `useLayoutEffect` (following synchronously invoked same-file local, enclosing `useCallback`, and module helpers while allowing deferred `requestAnimationFrame` / `ResizeObserver` callbacks) and rejects dependency-less `useLayoutEffect` calls whose bodies perform work beyond pure `.current = ...` ref synchronization. Defer layout measurements into `requestAnimationFrame`, `ResizeObserver`, or `useEffect`.
+- `renderer-perf/no-chained-callback-cluster` rejects single components or hooks defining 8 or more `useCallback` declarations with 4 or more distinct intra-component callback-to-callback references, which can create V8 shared-context closure chains retaining stale renders. Baselined clusters record `{ callbacks, refs }` ceilings and reject growth above either count. Extract action factories to module scope with a single `depsRef` or isolate state in a child component/store.
+- `renderer-perf/no-constructed-context-value` rejects unmemoized objects, arrays, functions, or `new` instances constructed during render and passed to React 19 `<*Context value={...}>` or React 18 `<*.Provider value={...}>` providers (including local render-scope variables bound to constructed literals). Wrap context values in `useMemo` or hoist static constants to module scope.
+- `renderer-perf/no-render-phase-ref-mutation` rejects unconditional `ref.current` / `ref.current.*` mutations during render (including inside `useMemo`) and synchronous render-phase calls to `depsRef`-backed controller instances, which violate React 19 Concurrent Mode and `<Activity>` render purity or read stale previous-commit values. Sync refs inside `useLayoutEffect` with explicit dependencies (or guard one-time lazy initialization with `if (!ref.current)` / `??=`), and compute render-phase derivations via pure module functions.
+- `renderer-perf/prefer-class-for-stateful-controller` rejects module-scope stateful controller factories that close over 3 or more mutable `let` bindings across 8 or more nested/returned closures (returning at least 2 methods). Use a prototype `class` so methods share one V8 prototype and instances appear by class name in heap snapshots.
+
+CSS compositor animations across `src/renderer/**/*.css` and `packages/ui/src/**/*.css` are guarded by `src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts`, which `scripts/validation/plan.mjs` automatically selects as the `css-compositor` repository check whenever any audited stylesheet or the contract test changes.
+
+Run the rule and contract tests with `pnpm test:scripts scripts/lint/__tests__/renderer-perf.test.ts` and `pnpm test:renderer src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts`.
 
 ## Tool media persistence boundary
 
@@ -201,9 +226,9 @@ repository configuration coverage.
 ## Plugin client ownership and host boundaries
 
 `plugin-contract/client-owner` reserves client factories and Host API domain contract declarations (`AgentHostContract`, `WorkspaceHostContract`, `HostApiContract`) for `packages/plugin-sdk/src/api`.
-Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host-assembly symbols re-exported from `plugin-sdk/src/ui`, and host-assembly symbols imported by plugins.
+Host adapters supply a typed `HostApiTransport` to `createPluginApi`. The rule flags known factory declarations, retired flat host interfaces (`AgentHost`, `WorkspaceHost`, `PluginHost`), inline client objects combining Agent sessions and turns with Workspace, retired client aliases in SDK declarations and exports, retired plugin escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`), host providers re-exported from any SDK module, and host-assembly symbols imported by plugins.
 
-`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing `@cherrystudio/plugin-sdk/host`, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
+`plugin-contract/contract-owner` and `import-boundaries` also block plugins from importing renderer modules or retired SDK UI entries, using `window.dispatchEvent`, or reading `window.localStorage` in production plugin modules.
 
 `plugin-contract/host-boundary` enforces host runtime and transport boundaries:
 - Keeps `PluginRegistryService.ts`, `serverPluginApi.ts`, `src/main/services/plugins/host/runtime.ts`, `src/main/services/plugins/host/ipcTransport.ts`, `src/main/ipc/handlers/plugin.ts`, `rendererPluginApi.ts`, and `hostApiTransport.ts` free of concrete host business-domain imports (only `src/main/services/plugins/host/hostApi.ts` statically composes domain routers).
@@ -221,3 +246,22 @@ Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts) and [SD
 - `session-readiness/no-raw-readiness-cache` rejects direct `AGENT_SESSION_READINESS_CACHE_KEY` access in production Renderer modules outside `useAgentSessionReadiness.ts`.
 
 Run `pnpm test:scripts scripts/lint/__tests__/session-readiness-boundary.test.ts` to verify the rule fixtures.
+
+## MCP catalog warming boundary
+
+`mcp-warm-boundary.mjs` prevents AI runtime and tool-resolution paths from awaiting `McpCatalogService.warmToolsCache()` directly (upstream MCP connect timeout floor is 180 s):
+
+- `mcp-warm/no-direct-warm-tools-cache` rejects `.warmToolsCache(...)` calls across production `src/main/ai/**` modules outside `McpCatalogService.ts` and the audited bounded warmers (`agentMcpServers.ts`, `claudeCode/mcpCatalog.ts`, `resolveAssistantMcpTools.ts`). Use `warmAgentMcpToolCatalogs(mcpIds, { timeoutMs })` and handle pending servers lazily.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-warm-boundary.test.ts` to verify the rule fixtures.
+
+## MCP runtime and catalog contract boundaries
+
+`mcp-contract-boundary.mjs` enforces four MCP safety invariants across Main and Pi runtime adapters:
+
+- `mcp-contract/no-connecting-mcp-in-hot-path` rejects connecting MCP queries (`getServerCapabilities`, `getServerVersion`, and `application.get('McpRuntimeService').listTools`) in `src/main/ai/runtime/**`, `src/main/ai/toolApproval/**`, and `src/main/ai/tools/**`; use cache-only `McpCatalogService.listTools` or `getConnectedServerCapabilities` instead.
+- `mcp-contract/no-raw-mcp-tools-cache` rejects direct `CacheService` access to `mcp.tools.*` keys outside `McpCatalogService.ts` so `audience` and `includeDisabled` filtering cannot be bypassed.
+- `mcp-contract/require-call-tool-timeout` requires MCP SDK `client.callTool(...)` forwarding calls in `src/main/ai/**` and `packages/agent-runtime-pi/src/**` to pass an explicit `timeout` option (e.g. `MCP_FORWARDING_TIMEOUT_MS`) instead of relying on the SDK's silent 60 s default.
+- `mcp-contract/no-discarded-mcp-subscription` rejects discarded return values from `onToolsCacheUpdated`, `onCatalogChanged`, and `onResourceUpdated` across production Main modules so listener `Disposable` handles are stored or registered for teardown.
+
+Run `pnpm test:scripts scripts/lint/__tests__/mcp-contract-boundary.test.ts` to verify the rule fixtures.

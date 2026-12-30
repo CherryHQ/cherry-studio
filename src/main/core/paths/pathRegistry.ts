@@ -173,6 +173,9 @@ export function buildPathRegistry() {
     // Local embedding model cache (transformers.js HF cache root, downloaded on first use)
     'feature.embedding.models': path.join(appUserDataRuntime, 'models', 'qwen3-embedding'),
 
+    // Local privacy redaction NER model weights (downloaded on demand)
+    'feature.redaction.models': path.join(appUserDataRuntime, 'models', 'astrlink-guard-int8'),
+
     'feature.claude_code.binary': path.join(appUserDataToolchain, 'claude-agent-sdk'),
 
     // Managed Windows PowerShell 7 portable runtime, downloaded silently when missing on Windows.
@@ -319,6 +322,7 @@ export function buildPathRegistry() {
     // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.legacy_worktrees': path.join(appUserDataData, 'Plugins', 'builtin.vcs', 'worktrees'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.user_assets.worktrees': path.join(CHERRY_HOME, 'worktrees'),
     'feature.plugins.user_assets.repos': path.join(CHERRY_HOME, 'repos'),
@@ -457,6 +461,7 @@ export function buildPathRegistry() {
     'external.glm_acp.config': path.join(sysHome, '.config', 'glm-acp-agent'),
     'external.cline.data': path.join(sysHome, '.cline', 'data'),
     'external.kilo.config': path.join(sysHome, '.config', 'kilo'),
+    'external.mimocode.config': path.join(sysHome, '.config', 'mimocode'),
     'external.goose.config': isWin
       ? path.join(sysHome, 'AppData', 'Roaming', 'Block', 'goose', 'config')
       : path.join(sysHome, '.config', 'goose'),
@@ -620,6 +625,7 @@ const NO_ENSURE = [
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
   'feature.plugins.cache',
   'feature.plugins.data',
+  'feature.plugins.legacy_worktrees',
   'feature.plugins.user_assets',
   'feature.plugins.user_assets.worktrees',
   'feature.plugins.user_assets.repos',

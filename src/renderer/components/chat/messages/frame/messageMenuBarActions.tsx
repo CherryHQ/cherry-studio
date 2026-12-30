@@ -84,6 +84,7 @@ export interface MessageMenuBarActionContext {
   isGrouped?: boolean
   isLastMessage: boolean
   isProcessing: boolean
+  isRegenerating: boolean
   isTranslating: boolean
   hasTranslationBlocks: boolean
   isUserMessage: boolean
@@ -159,6 +160,7 @@ function messageMenuState(context: MessageMenuBarActionContext) {
     isGrouped: context.isGrouped,
     isUserMessage: context.isUserMessage,
     isProcessing: context.isProcessing,
+    isRegenerating: context.isRegenerating,
     isEditable: context.isEditable,
     editUnavailableReason: context.editUnavailableReason,
     hasTranslationBlocks: context.hasTranslationBlocks,
@@ -188,7 +190,10 @@ function toolbarAvailability(
     const visible = isVisible(context)
     return {
       visible,
-      enabled: visible && !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
+      enabled:
+        visible &&
+        !(id === 'assistant-regenerate' && context.isRegenerating) &&
+        !(context.isProcessing && STREAMING_DISABLED_BUTTON_IDS.has(id))
     }
   }
 }
@@ -700,11 +705,14 @@ const allowedCommand = indexMenuItems(items)
 
 export function resolveMessageInvocation(context: MessageMenuBarActionContext, id: string, args: unknown) {
   if (typeof args !== 'string' || allowedCommand(args, messageMenuState(context)) !== id) return
-  const { menuConfig, t } = context
+  const { actions, menuConfig, message, t } = context
+  const deleteDescription =
+    id === 'message.delete' ? actions.getDeleteMessageConfirmationDescription?.(message) : undefined
   const confirm =
-    id === 'message.delete' && menuConfig.confirmDeleteMessage
+    id === 'message.delete' && (menuConfig.confirmDeleteMessage || deleteDescription !== undefined)
       ? {
           title: t('message.message.delete.content'),
+          description: deleteDescription,
           confirmText: t('common.delete'),
           cancelText: t('common.cancel'),
           destructive: true
