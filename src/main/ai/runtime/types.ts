@@ -515,6 +515,12 @@ export interface RuntimeCommandContext {
   branchHead?: string
 }
 
+export interface ValidateSessionOptions {
+  useAgentDefaultModel?: boolean
+  /** Explicitly retry a cached runtime-installation error (e.g. user-triggered retry). Defaults to false. */
+  retryRuntime?: boolean
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation?: boolean
   readonly type: string
@@ -540,8 +546,9 @@ export interface AgentSessionRuntimeDriver {
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
+   * `retryRuntime` opts into retrying a cached runtime-installation error (defaults to false).
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a
