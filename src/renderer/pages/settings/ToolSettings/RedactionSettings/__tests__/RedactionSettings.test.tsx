@@ -1,16 +1,23 @@
 import '@testing-library/jest-dom/vitest'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
+import type { PropsWithChildren } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import en from '@renderer/i18n/locales/en-us.json'
+import { getSettingDomId } from '@renderer/pages/settings/settingsSearch/types'
+import { Route as RedactionRoute } from '@renderer/routes/settings/redaction'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
+import { entries, route } from '../redaction.search'
 import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
+import { RulesConfigTab } from '../RulesConfigTab'
 
 const { mockIpcRequest, mockToastSuccess, mockToastError, mockUseLocalModel } = vi.hoisted(() => ({
   mockIpcRequest: vi.fn(),
@@ -36,11 +43,30 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 const i18n = createInstance()
-const page = () => (
-  <I18nextProvider i18n={i18n}>
-    <RedactionSettingsPage />
-  </I18nextProvider>
-)
+
+function Locale({ children }: PropsWithChildren) {
+  return <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
+}
+
+function openPage(href = route) {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const root = createRootRoute()
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/redaction',
+    validateSearch: RedactionRoute.options.validateSearch,
+    component: RedactionSettingsPage
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: [href] })
+  })
+  render(<RouterProvider router={router} />, { wrapper: Locale })
+}
+
+function Config() {
+  return <RulesConfigTab controller={useRedactionSettings()} />
+}
 
 describe('RedactionSettings', () => {
   beforeAll(async () => {
@@ -81,12 +107,36 @@ describe('RedactionSettings', () => {
     })
   })
 
+  it('moves keyboard focus to Back and restores it to the configuration button on return', async () => {
+    const user = userEvent.setup()
+    openPage()
+    const config = { name: en['settings.redaction.tabs.config'] }
+    const trigger = await screen.findByRole('button', config)
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', { name: en['common.back'] })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('button', config)).toHaveFocus()
+  })
+
+  it.each(['layers', 'custom_rules', 'whitelist', 'exemptions', 'reliability'])(
+    'opens the %s settings search result at its configuration group',
+    async (group) => {
+      const titleKey = `settings.redaction.${group}.title`
+      const target = entries.find((entry) => entry.titleKey === titleKey)!
+      openPage(target.panel ? route + '?panel=' + target.panel : route)
+      const heading = await screen.findByRole('heading', { name: i18n.t(titleKey) })
+      expect(document.getElementById(getSettingDomId(route, target.anchorId))).toContainElement(heading)
+    }
+  )
+
   it('sends independent edits before preferences refresh and enables layers on the committed update', async () => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<void>()
     mockIpcRequest.mockReturnValue(pending.promise)
-    const { rerender } = render(page())
-    const secretsSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })
+    openPage()
+    await user.click(await screen.findByRole('button', { name: en['settings.redaction.tabs.config'] }))
+    const secretsSwitch = await screen.findByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })
     expect(secretsSwitch).toBeDisabled()
 
     await user.click(screen.getByRole('switch', { name: en['settings.redaction.master_toggle'] }))
@@ -101,20 +151,22 @@ describe('RedactionSettings', () => {
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', { action: 'retentionDays', value: 7 })
 
     pending.resolve()
-    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
       enabled: true,
       failureMode: 'fail-closed',
       retentionDays: 7
     })
-    rerender(page())
-    expect(secretsSwitch).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: en['common.back'] }))
+    await user.click(await screen.findByRole('button', { name: en['settings.redaction.tabs.config'] }))
+    expect(await screen.findByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })).toBeEnabled()
+    expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
   })
 
   it('reports failed strict-mode changes and keeps the saved mode selected', async () => {
     const user = userEvent.setup()
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
-    render(page())
+    render(<Config />, { wrapper: Locale })
 
     await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
 
@@ -139,19 +191,19 @@ describe('RedactionSettings', () => {
     })
     mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
 
-    const { rerender } = render(page())
+    const { rerender } = render(<Config />, { wrapper: Locale })
     await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.download_model'] }))
     expect(download).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
 
     mockUseLocalModel.mockReturnValue({ status: 'downloading', percent: 42, download, cancel, remove })
-    rerender(page())
+    rerender(<Config />)
     expect(screen.getAllByText('42%').length).toBeGreaterThanOrEqual(1)
     await user.click(screen.getByRole('button', { name: en['settings.dependencies.localModels.cancel'] }))
     expect(cancel).toHaveBeenCalledTimes(1)
 
     mockUseLocalModel.mockReturnValue({ status: 'ready', percent: 100, download, cancel, remove })
-    rerender(page())
+    rerender(<Config />)
     const localModelSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })
     expect(localModelSwitch).toBeEnabled()
     await user.click(localModelSwitch)
@@ -167,7 +219,7 @@ describe('RedactionSettings', () => {
       layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: true }
     })
 
-    rerender(page())
+    rerender(<Config />)
     const removeButton = screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] })
     await user.click(removeButton)
     await user.click(screen.getByRole('button', { name: en['common.cancel'] }))
@@ -204,7 +256,7 @@ describe('RedactionSettings', () => {
 
   it('validates regex syntax and preserves pattern whitespace across a failed save and retry', async () => {
     const user = userEvent.setup()
-    render(page())
+    render(<Config />, { wrapper: Locale })
     const name = screen.getByPlaceholderText(en['settings.redaction.custom_rules.name_placeholder'])
     const pattern = screen.getByPlaceholderText(en['settings.redaction.custom_rules.pattern_placeholder'])
     const add = screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] })
@@ -233,7 +285,7 @@ describe('RedactionSettings', () => {
 
   it('retains both whitelist fields after a failed save and allows retry', async () => {
     const user = userEvent.setup()
-    render(page())
+    render(<Config />, { wrapper: Locale })
     const value = screen.getByPlaceholderText(en['settings.redaction.whitelist.value_placeholder'])
     const note = screen.getByPlaceholderText(en['settings.redaction.whitelist.note_placeholder'])
     const add = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
@@ -258,11 +310,14 @@ describe('RedactionSettings', () => {
   it('clears logs and shows the recorded overview while paused', async () => {
     const user = userEvent.setup()
     mockIpcRequest.mockResolvedValueOnce({ deletedCount: 4 })
-    render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] }))
+    openPage()
+    await user.click(await screen.findByRole('button', { name: en['settings.redaction.tabs.config'] }))
+    await user.click(
+      await screen.findByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] })
+    )
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs')
-    await user.click(screen.getByRole('tab', { name: en['settings.redaction.tabs.overview'] }))
-    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
+    await user.click(screen.getByRole('button', { name: en['common.back'] }))
+    expect((await screen.findAllByText('12')).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: en['settings.redaction.overview.enable_cta'] })).toBeEnabled()
   })
 })
