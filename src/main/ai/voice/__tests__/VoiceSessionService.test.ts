@@ -1851,6 +1851,41 @@ describe('VoiceSessionService file and admission contract', () => {
       expect(native.install).toHaveBeenCalledTimes(1)
     })
 
+    it('keeps reporting a running installation once the system reports the download itself', async () => {
+      const pending = pendingInstall()
+      native.resolveTranscription.mockResolvedValueOnce(missing('zh-CN'))
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() => expect(pending.signals).toHaveLength(1))
+
+      native.resolveTranscription.mockResolvedValue({
+        ...missing('zh-CN'),
+        status: { status: 'installing', reason: 'asset_required' }
+      })
+      await expect(service.prepareTranscriptionLocale(a, preferences)).resolves.toBe('preparing')
+
+      expect(preparations()).toEqual({ [`${APPLE_ASR_MODEL_ID}:zh-cn`]: { status: 'installing' } })
+      expect(native.install).toHaveBeenCalledTimes(1)
+      pending.finish()
+      await vi.waitFor(() => expect(preparations()).toEqual({}))
+    })
+
+    it.each([
+      ['Auto on Windows', 'win32', undefined],
+      ['a selected model without language installs', 'darwin', FUNASR_MODEL_ID]
+    ] as const)('does not probe the recogniser for %s', async (_name, platform, modelId) => {
+      if (platform === 'win32')
+        vi.stubGlobal(
+          'process',
+          Object.defineProperties(Object.create(process), { platform: { value: 'win32' }, arch: { value: 'x64' } })
+        )
+      native.resolveTranscription.mockResolvedValue({ status: { status: 'ready' } })
+
+      await expect(service.prepareTranscriptionLocale(a, { ...preferences, modelId })).resolves.toBe('unavailable')
+
+      expect(native.resolveTranscription).not.toHaveBeenCalled()
+      expect(native.install).not.toHaveBeenCalled()
+    })
+
     it('does not start a second installation while an explicit one is running', async () => {
       const pending = pendingInstall()
       native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
@@ -1881,6 +1916,29 @@ describe('VoiceSessionService file and admission contract', () => {
 
       await vi.waitFor(() => expect(native.install).toHaveBeenCalledTimes(2))
       await vi.waitFor(() => expect(preparations()).toEqual({}))
+    })
+
+    it('replaces an earlier failure with the reason a later explicit installation failed for', async () => {
+      native.resolveTranscription.mockResolvedValue(missing('zh-CN'))
+      native.install.mockRejectedValueOnce(new VoiceRuntimeError('timeout'))
+      await service.prepareTranscriptionLocale(a, preferences)
+      await vi.waitFor(() =>
+        expect(Object.values(preparations() ?? {})).toEqual([{ status: 'failed', reason: 'timeout' }])
+      )
+      native.install.mockRejectedValueOnce(new VoiceRuntimeError('locale_limit_reached'))
+
+      await expect(
+        service.installAsset(a, {
+          sessionId: randomUUID(),
+          requestId: randomUUID(),
+          modelId: APPLE_ASR_MODEL_ID,
+          language: 'zh-CN'
+        })
+      ).rejects.toMatchObject({ reason: 'locale_limit_reached' })
+
+      expect(preparations()).toEqual({
+        [`${APPLE_ASR_MODEL_ID}:zh-cn`]: { status: 'failed', reason: 'locale_limit_reached' }
+      })
     })
 
     it('forgets a failure once the language no longer needs installing', async () => {

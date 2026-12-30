@@ -783,6 +783,14 @@ export class VoiceSessionService extends BaseService {
         try {
           await installVoiceLocale(input.modelId, input.language, signal)
           this.publishLocalePreparation(key, undefined)
+        } catch (error) {
+          // An earlier background failure would otherwise keep showing its own, outdated reason.
+          if (!signal.aborted && this.localePreparationState(key)?.status === 'failed')
+            this.publishLocalePreparation(key, {
+              status: 'failed',
+              reason: error instanceof VoiceRuntimeError ? error.reason : 'operation_failed'
+            })
+          throw error
         } finally {
           this.explicitLocaleInstalls.delete(key)
         }
@@ -798,6 +806,13 @@ export class VoiceSessionService extends BaseService {
   ): Promise<OutputFor<'ai.transcription.asset.prepare'>> {
     this.requireAdmission()
     this.requireOwner(owner)
+    // Resolving starts the system recogniser, which is wasted work where no candidate has anything to install.
+    const canInstall = listVoiceModels().models.some(
+      (model) =>
+        (!input.modelId || model.id === input.modelId) &&
+        model.resourceOperations.includes(VoiceResourceOperation.InstallLocale)
+    )
+    if (!canInstall) return 'unavailable'
     const lookup = new AbortController()
     const resolving = resolveTranscriptionConfiguration(input, lookup.signal)
     this.localePreparationLookups.set(resolving, lookup)
@@ -815,6 +830,8 @@ export class VoiceSessionService extends BaseService {
     if (!modelId || !language || !('locale' in language)) return status.status === 'ready' ? 'ready' : 'unavailable'
     const key = voiceLocalePreparationKey(modelId, language.locale)
     const running = this.localePreparations.has(key) || this.explicitLocaleInstalls.has(key)
+    // The system stops reporting the asset as missing while it downloads.
+    if (running && status.status !== 'ready') return 'preparing'
     const installable =
       status.status === 'not_installed' &&
       status.reason === 'asset_required' &&
@@ -824,7 +841,6 @@ export class VoiceSessionService extends BaseService {
       if (!running) this.publishLocalePreparation(key, undefined)
       return status.status === 'ready' ? 'ready' : 'unavailable'
     }
-    if (running) return 'preparing'
     this.startLocalePreparation(key, modelId, language.locale)
     return 'preparing'
   }
@@ -867,6 +883,10 @@ export class VoiceSessionService extends BaseService {
     // Nobody may be joined, so the failure is already reported through the shared state.
     promise.catch(() => undefined)
     this.localePreparations.set(key, { controller, promise })
+  }
+
+  private localePreparationState(key: string): VoiceLocalePreparationState | undefined {
+    return application.get('CacheService').getShared(VOICE_LOCALE_PREPARATIONS_CACHE_KEY)?.[key]
   }
 
   private publishLocalePreparation(key: string, state: VoiceLocalePreparationState | undefined): void {
