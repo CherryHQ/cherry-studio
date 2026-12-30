@@ -20,7 +20,7 @@ Status: proposed
 - 插槽传入 `authForHost` 时会绕过工作区缓存。[智能体上下文](../../../../plugins/github/src/server/agentContext.ts)另外维护一份映射，适配器的全局计数器一变就丢弃所有工作区的记录。
 - 插件专用的 SWR 桥接只在单个窗口内共享状态。最后两个消费者是[快捷操作](../../../../src/renderer/components/plugins/versionControl/useVcsActions.ts)和[变更区](../../../../src/renderer/components/plugins/versionControl/VcsChangesSection.tsx)。两者都读状态，变更区还读取工作树文件。隔离的 WebView 有自己的运行环境。关闭所有窗口后，工具调用仍需要数据，此时两者都无法提供。
 - [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) 公开 `ctx.memoryCache`、`ctx.persistCache` 和 `ctx.cache`。[注册服务](../../../../src/main/services/plugins/PluginRegistryService.ts)用前两个句柄构造第三个入口。[命名缓存](../../../../packages/plugin-sdk/src/server/cache.ts)已经负责加载数据、合并请求和控制刷新顺序。[SDK 指南](../../../../packages/plugin-sdk/README.md)要求开发者自行协调失效、事件和 `shouldRefresh`。
-- [Git 分支选择器](../../../../plugins/vcs/src/server/gitRefReader.ts)在内存中保留探测任务和在途请求。[回合快照](../../../../plugins/vcs/src/server/turnSnapshots.ts)、[GitHub 列表偏好](../../../../plugins/github/src/server/pages.ts)和[评审会话关联](../../../../plugins/github/src/server/pageAgent.ts)直接使用持久缓存句柄。GitHub 保存仓库列表首页供预览，创建工作区时会拒绝过期结果。
+- [Git 分支选择器](../../../../plugins/vcs/src/server/gitRefReader.ts)在内存中保留探测任务和在途请求。[回合快照](../../../../plugins/vcs/src/server/turnSnapshots.ts)和 [GitHub 列表偏好](../../../../plugins/github/src/server/pages.ts)直接使用持久缓存句柄。[评审会话关联](../../../../plugins/github/src/server/pageAgent.ts)保存在插件存储中，决定当前 PR 能打开或删除哪些会话。GitHub 保存仓库列表首页供预览，创建工作区时会拒绝过期结果。
 
 ## 限界上下文与领域模型
 
@@ -47,7 +47,7 @@ GitHub 在同一次激活期间按已验证的主机和登录周期隔离查询�
 | --- | --- | --- |
 | 共享异步读取，来源变化后重新查询 | `ctx.query` | 本地分支、PR 详情、仓库列表 |
 | 主动记录一个值，清缓存时允许丢失 | `ctx.cache` | 回合快照、上次列表偏好、仓库预览 |
-| 清缓存后仍需保留业务状态 | `ctx.storage` | 插件配置与会话的目标分支 |
+| 清缓存后仍需保留业务状态 | `ctx.storage` | 插件配置、目标分支和 PR 评审会话关联 |
 | 保存凭据 | `ctx.secrets` | 插件访问令牌 |
 
 ```mermaid
@@ -66,7 +66,7 @@ flowchart LR
   Lifecycle -->|guard access and purge| KV
   KV -->|memory per activation| Memory["CacheService private scope"]
   KV -->|opt in| Disk["PluginPersistCacheStore per plugin"]
-  Server -->|business state| Storage["ctx.storage"]
+  Server -->|settings and PR session links| Storage["ctx.storage"]
   Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
   Server -->|notify affected reader| Host
@@ -156,7 +156,7 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 
 - **GitHub 查询。** 收件箱、Issue、详情、制品和工作区状态由 `ctx.query` 共享。智能体上下文从对应的工作区查询结果生成。冷读取仍最多等待 400 毫秒，结果在 60 秒内有效，回退到旧结果的时限仍为 10 分钟。身份变化或显式失效后禁止回退到之前的结果。
 - **仓库选择器。** 实时查询各页。仅将校验通过的首页预览存入 `ctx.cache`，最多保留 24 小时，按已验证的账号、主机、仓库根目录和每页数量隔离。重新检查本地克隆状态。恢复的预览在实时读取成功前始终标为过期。只有通过账号校验的最新结果才能生成可选的工作区来源。
-- **GitHub 页面。** 列表偏好按账号和路由保存，评审会话关联按账号和 PR 保存，分别使用开启持久化的 `ctx.cache` 命名空间。使用前校验会话。清除关联不会删除会话。
+- **GitHub 页面。** 列表偏好按账号和路由保存在开启持久化的 `ctx.cache` 命名空间。评审会话元数据及其与账号、PR 的关联继续保存在 `ctx.storage`。打开或删除会话前校验关联。只有确认会话不存在时才移除失效的关联，暂时读取失败时保留关联以便重试。
 - **本地 Git。** 分支选择器共享的探测请求和引用列表迁到 `ctx.query`。保留列表 5 秒有效期和最多 4 个工作区的限制。修改工作树前重新检查 Git。每轮的树对象 ID 和改动摘要通过持久化的 `ctx.cache` 保存，按工作树和会话区分。宿主继续管理工作树归属，插件配置和目标分支仍由 `ctx.storage` 保存。
 
 原生控件的两类读取都迁到服务端后，退役 `usePluginQuery`、`useHostPluginQuery`、`PluginQueryHostManager`、插件专用的 SWR Provider、专属类型和事件触发缓存刷新的逻辑。独立消费者共用的事件通道与宿主自身的 `useDataApi` 等 SWR 用法保留。渲染进程再维护一套查询缓存会让各窗口重新分管同一份数据。
@@ -177,7 +177,7 @@ SDK 为 `staleTime`、`gcTime` 和读取重试次数设置有限的默认值，�
 - AC10 — SDK 使用方能存取有类型的快照，全程不触发加载。公开类型和打包后的服务端都不再暴露底层句柄或缓存加载器。Git 和 GitHub 只用这套契约即可构建和激活。（验证：SDK 正反类型用例与打包激活测试）
 - AC11 — 重启后只有未过期的持久条目仍可读取。过期、删除、清空命名空间或替换被拒后，旧值不会重新出现。采集期间清缓存会阻止迟到的写入，下次采集可以正常保存。配置、工作树绑定、凭据和其他插件不受影响。插件内存条目在零时长和到期瞬间均不可读。回滚和停用会释放作用域，其他宿主调用方的过期规则不变。（验证：宿主缓存、注册服务和磁盘测试覆盖作用域隔离、过期边界、重启、配额不足和延迟写入）
 - AC12 — 无网络时两个选择器共享一次本地分支读取，切换分支后都显示新分支。重开同一会话可恢复回合快照。保存失败不发送成功通知。清除快照不改变工作树。（验证：真实 Git 仓库与回合钩子测试）
-- AC13 — 重启后只有匹配的账号可见过期的首页预览。预览不能授权克隆。退出或切换账号会移除预览，实时刷新会替换预览。列表偏好与关联会话只对匹配的账号恢复。清除关联后会话仍在。（验证：仓库选择器、工作区和评审页面集成测试）
+- AC13 — 重启后只有匹配的账号可见过期的首页预览。预览不能授权克隆。退出或切换账号会移除预览，实时刷新会替换预览。列表偏好与关联会话只对匹配的账号恢复。清缓存会删除列表偏好，保留评审会话和关联。其他账号或 PR 不能使用该关联。（验证：仓库选择器、工作区和评审页面集成测试）
 - AC14 — 同一工作树的两个原生控件和第二个窗口共用一次并发状态读取。写入部分成功时，只刷新该工作树的状态和文件，各读取一次。其他工作树没有额外读取。切换工作区、重新挂载或外部编辑后返回都能读到最新状态。清缓存或停用后的旧响应不能覆盖新状态。刷新保留提交草稿和文件选择。插件专用 SWR 桥接已移除，宿主原有 SWR 仍正常工作。（验证：Git RPC 调用计数、原生控件生命周期和宿主数据测试）
 
 ## 风险

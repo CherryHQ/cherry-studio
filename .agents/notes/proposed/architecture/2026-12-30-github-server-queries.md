@@ -20,7 +20,7 @@ The [two-window replay](https://github.com/CherryHQ/cherry-studio/pull/31144/art
 - The slot path passes `authForHost` and bypasses the workspace cache. [Agent context](../../../../plugins/github/src/server/agentContext.ts) keeps a second map and drops every workspace when the adapter's global counter changes.
 - The plugin SWR bridge shares state inside one window. Its last consumers are [quick actions](../../../../src/renderer/components/plugins/versionControl/useVcsActions.ts) and the [changes section](../../../../src/renderer/components/plugins/versionControl/VcsChangesSection.tsx). Both read status. The section also reads working files. An isolated WebView has its own runtime. Neither can serve a tool call with all windows closed.
 - [ServerPluginContext](../../../../packages/plugin-sdk/src/server/index.ts) exposes `ctx.memoryCache`, `ctx.persistCache` and `ctx.cache`. The [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) builds the third from the first two. [Named caches](../../../../packages/plugin-sdk/src/server/cache.ts) already load data, coalesce requests and order refreshes. The [SDK guide](../../../../packages/plugin-sdk/README.md) leaves invalidation, events and `shouldRefresh` to authors.
-- The [Git branch picker](../../../../plugins/vcs/src/server/gitRefReader.ts) keeps probes and pending reads in memory. [Turn snapshots](../../../../plugins/vcs/src/server/turnSnapshots.ts), [GitHub list preferences](../../../../plugins/github/src/server/pages.ts) and [review session links](../../../../plugins/github/src/server/pageAgent.ts) use the raw persistent handle. GitHub saves the first repository page for previews. Its workspace source rejects stale results.
+- The [Git branch picker](../../../../plugins/vcs/src/server/gitRefReader.ts) keeps probes and pending reads in memory. [Turn snapshots](../../../../plugins/vcs/src/server/turnSnapshots.ts) and [GitHub list preferences](../../../../plugins/github/src/server/pages.ts) use the raw persistent handle. [Review session links](../../../../plugins/github/src/server/pageAgent.ts) live in plugin storage. They determine which sessions a PR can open or delete. GitHub saves the first repository page for previews. Its workspace source rejects stale results.
 
 ## Bounded context and domain model
 
@@ -47,7 +47,7 @@ The host controls activation, authorization, cache clears and view lifetimes. Th
 | --- | --- | --- |
 | Share an asynchronous read and refresh it when the source changes | `ctx.query` | Local branch, PR details, repository list |
 | Save a value explicitly and tolerate its loss on Clear Cache | `ctx.cache` | Turn snapshot, last list preferences, repository preview |
-| Keep business state through Clear Cache | `ctx.storage` | Plugin settings and the session’s target branch |
+| Keep business state through Clear Cache | `ctx.storage` | Plugin settings, target branch and PR session links |
 | Store a credential | `ctx.secrets` | Plugin access token |
 
 ```mermaid
@@ -66,7 +66,7 @@ flowchart LR
   Lifecycle -->|guard access and purge| KV
   KV -->|memory per activation| Memory["CacheService private scope"]
   KV -->|opt in| Disk["PluginPersistCacheStore per plugin"]
-  Server -->|business state| Storage["ctx.storage"]
+  Server -->|settings and PR session links| Storage["ctx.storage"]
   Server -->|credentials| Secrets["ctx.secrets"]
   Client -->|changed result| Server
   Server -->|notify affected reader| Host
@@ -156,7 +156,7 @@ Migrate one resource family at a time from the [current cache](../../implemented
 
 - **GitHub queries.** Share the inbox, Issues, details, artifacts and workspace status through `ctx.query`. Derive Agent context from the matching workspace query. Preserve the 400 ms cold wait, 60 s freshness and 10 min stale limit. Never carry a fallback across an identity change or explicit invalidation.
 - **Repository picker.** Query live pages. Save only a validated first-page preview in `ctx.cache` for up to 24 hours, scoped to the verified viewer, host, repository root and limit. Recheck local clone state. Mark restored previews stale until a live read succeeds. Only a fresh, account-checked result can issue a workspace choice.
-- **GitHub pages.** Save list preferences by account and route, and review session links by account and PR, in separate persistent `ctx.cache` namespaces. Validate the session before use. Clearing a link leaves the underlying session intact.
+- **GitHub pages.** Save list preferences by account and route in a persistent `ctx.cache` namespace. Keep the account and PR association in `ctx.storage` alongside the review session metadata. Check the link before opening or deleting a session. A confirmed missing session removes its link. A temporary read failure preserves it for retry.
 - **Local Git.** Move the branch picker’s shared probes and ref lists to `ctx.query`. Preserve the five-second list freshness and four-workspace bound. Recheck Git before modifying a checkout. Save per-turn tree IDs and change summaries through persistent `ctx.cache`, scoped by checkout and session. The host keeps worktree ownership. Plugin settings and target branches stay in `ctx.storage`.
 
 When both native readers use the Server, retire `usePluginQuery`, `useHostPluginQuery`, `PluginQueryHostManager`, the plugin-only SWR provider, its types and its event-to-cache refresh logic. Keep the shared event transport for independent consumers and the host’s own SWR uses such as `useDataApi`. A second renderer query cache would split ownership across windows again.
@@ -177,7 +177,7 @@ Compare each packaged change against the baseline. Keep React views, Worker layo
 - AC10 — An SDK consumer can store and retrieve a typed snapshot without running a loader. The public types and packaged Server expose neither raw handles nor cache loaders. Git and GitHub build and activate through this contract alone. (verification: positive and negative SDK type fixtures and packaged activation)
 - AC11 — Only unexpired persistent entries survive restart. Expiry, deletion, namespace clear and a rejected replacement cannot resurrect an older value. Clear Cache during capture blocks the late write. The next capture succeeds. Settings, worktree bindings, secrets and other plugins remain intact. Plugin memory entries expire at the deadline, including a zero TTL. Rollback and deactivation release the scope. Existing host expiry rules stay intact. (verification: host cache, registry and disk tests covering scope isolation, expiry boundaries, restart, quota failure and delayed writes)
 - AC12 — Without a network, two pickers share a local branch read. After checkout both show the new branch. Reopening the same session restores its turn snapshots. A failed save sends no success notification. Clearing snapshots leaves the checkout untouched. (verification: real Git fixture and turn hook tests)
-- AC13 — On restart only the matching viewer can see a stale first-page preview. It cannot authorize a clone. Logging out or changing accounts removes it. A live refresh replaces it. List preferences and linked sessions return only for the right account. Clearing a link preserves the session. (verification: repository picker, workspace and review page integration)
+- AC13 — On restart only the matching viewer can see a stale first-page preview. It cannot authorize a clone. Logging out or changing accounts removes it. A live refresh replaces it. List preferences and linked sessions return only for the right account. Clear Cache removes the list preferences and preserves both the review session and its link. Another account or PR cannot use that link. (verification: repository picker, workspace and review page integration)
 - AC14 — Two native controls and a second window share concurrent status reads for one checkout. A partial write refreshes that checkout’s status and files once per projection. Another checkout incurs no extra read. Switching workspaces, remounting or returning after an external edit reads current state. Old replies after Clear Cache or disable cannot overwrite it. The commit draft and file choices survive refresh. The plugin-only SWR bridge is gone and ordinary host SWR still works. (verification: Git RPC counters, native control lifecycle and host data tests)
 
 ## Risks
