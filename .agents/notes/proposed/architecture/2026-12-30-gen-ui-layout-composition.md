@@ -30,7 +30,7 @@ For PR 42, the title, number and check status describe one action. The filter be
 ## Ownership and boundaries
 
 - The [plugin server](../../../../packages/plugin-sdk/src/server/genUi.ts) supplies localized facts, the static fallback and current action bindings from one reading. Main retains the targets and validates each selection.
-- The approved Worker chooses the visible rows and their internal layout with ordinary React and TSX. A plugin-local component disappears into catalog nodes before transmission. The Worker receives neither a DOM handle nor a renderer import.
+- The approved Worker chooses the visible rows and their internal layout with ordinary React and TSX. The server and Worker SDKs translate typed props and plugin-local components into catalog nodes before transmission. The Worker receives neither a DOM handle nor a renderer import.
 - The [protocol](../../../../packages/gen-ui-protocol/README.md) owns portable values, legal child roles, reading order and text projection. Chat owns the original `render_ui` input and message submission.
 - The [renderer](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) maps nodes to Cherry controls. It measures, wraps, applies [design tokens](../../../../DESIGN.md), manages keyboard behavior and positions overlays. The [host extension protocol](../../implemented/architecture/2026-12-28-plugin-host-extensions.md) retains placement and permissions.
 
@@ -45,9 +45,9 @@ For PR 42, the title, number and check status describe one action. The filter be
 
 ```mermaid
 flowchart TD
-  S[Server reading] --> F[Validated fallback and bindings]
+  S[Server reading] -->|Server SDK resolves TSX| F[Validated fallback and bindings]
   S -->|Display props| W[Approved Worker]
-  W -->|Complete frame| V[Check layout and bind actions]
+  W -->|Worker SDK emits complete catalog frame| V[Check layout and bind actions]
   F --> V
   V -->|Accepted| P[Portable reader]
   V -->|Invalid current frame| D[Retire Worker and use current fallback]
@@ -72,7 +72,9 @@ A narrow review row and a task row should use identical primitives with differen
 
 ## Alternatives considered
 
-A host template per plugin can reproduce today's review row but couples later arrangements to desktop releases. A second layout tree duplicates the document's child references and checks. Raw CSS and arbitrary component paths bypass host sizing and portability. Shopify Remote UI or Remote DOM would change synchronization and event handling without solving which content may be bound to a click. Keep self-styled editors in the existing WebView.
+A Tailwind subset would give authors familiar spelling, but the SDK would have to parse classes, variants and conflicts. For example, the [renderer](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) already maps `gap="sm"` to `gap-2`. Translating that class back to a token adds no layout capability. Keep Tailwind and DOM components in the renderer and in self-styled WebView pages.
+
+A host template per plugin can reproduce today's review row but couples later arrangements to desktop releases. A second layout tree duplicates the document's child references and checks. Raw CSS and arbitrary component paths bypass host sizing and portability. Shopify Remote UI or Remote DOM would change synchronization and event handling without solving which content may be bound to a click.
 
 ## Proposal
 
@@ -91,23 +93,29 @@ A parent sets `gap`, alignment and wrapping. Its children can opt into `grow`, `
 
 Only `Scroll`, `Popover` and `Menu` need new node kinds. A popover takes a label and body children. A menu takes a label and one or more direct `Button` children. The host owns hover, focus, keyboard navigation, popup positioning and dismissal. A menu item uses the existing click route. `Input` keeps its [local form state](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx). Worker-controlled input would require a separate typed change event and a concrete consumer. This proposal adds no such event, general RPC, DOM proxy, service or package permission.
 
-### Let a button contain a layout
+### Author layouts with typed TSX props
 
-This proposed Worker example uses the existing wire names. The plugin derives the IDs and localized values from the same reading as its fallback. The host knows nothing about reviews.
+Derive the props for both SDK entry points from the [catalog](../../../../packages/gen-ui-protocol/src/catalog.ts). Offer only the tokens applicable to each node. Keep `className`, raw `style` and HTML elements out of both TSX APIs and the write schema. The host can change its theme or CSS without changing a plugin document.
+
+- Expand `Row` to `Stack` with `direction="horizontal"`. Reject a conflicting direction. Resolve the other shortcuts in the table before validation. Only catalog names reach the wire.
+- Accept plain string children on `Text` and `Badge` as shorthand for `text` and `label` respectively. Keep the explicit props valid. Reject both forms together and nested elements in either leaf. The SDK consumes the string before the renderer can create a text node.
+- Only passive layout wrappers (`Box`, `Row`, `Stack`, `Grid`, `Spacer`) may omit `id`. Reserve explicit IDs first, then assign unique document-local IDs to those wrappers. Preserve explicit IDs and reject duplicates. Actions, stateful controls and the approved leaves of a bound action keep stable explicit IDs across filtering and regrouping. Neither array position nor React `key` supplies that identity.
+
+In this proposed Worker example, the reading supplies the action, stable leaf IDs and localized values for both the live row and its fallback. The author can move the metadata into another group without renaming a fact.
 
 ```tsx
-<ui.Button id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
-  <ui.Grid id={id + '-row'} columns={2} widths={['content', 'fill']} gap="sm">
-    <ui.Icon id={id + '-icon'} name="code" symbol="pull-request" />
-    <ui.Stack id={id + '-body'} gap="xs">
-      <ui.Text id={id + '-title'} text={title} lineClamp={2} />
-      <ui.Stack id={id + '-meta'} direction="horizontal" gap="sm" wrap>
-        <ui.Text id={id + '-number'} text={numberLabel} tone="muted" />
-        <ui.Badge id={id + '-checks'} label={checkLabel} />
-      </ui.Stack>
+<ui.Pressable id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
+  <ui.Grid columns={2} widths={['content', 'fill']} gap="sm">
+    <ui.Icon id={iconId} name="code" symbol="pull-request" />
+    <ui.Stack gap="xs">
+      <ui.Text id={titleId} lineClamp={2}>{title}</ui.Text>
+      <ui.Row gap="sm" align="center" wrap>
+        <ui.Text id={numberId} tone="muted">{numberLabel}</ui.Text>
+        <ui.Badge id={checksId}>{checkLabel}</ui.Badge>
+      </ui.Row>
     </ui.Stack>
   </ui.Grid>
-</ui.Button>
+</ui.Pressable>
 ```
 
 Extend [composition](../../implemented/architecture/2026-12-27-gen-ui-composition.md) recursively. Inside a button, allow passive `Stack` and `Grid` groups around `Text`, `Icon` and `Badge`. Reject any nested action, field, scroll area or overlay at any depth. Render one actual button with valid inline descendants styled for layout. Its full area responds to pointer, Enter and Space. Put an independent menu beside it.
@@ -130,13 +138,14 @@ For GitHub, derive the original title, number and localized check status separat
 
 ## Acceptance criteria
 
-- AC1 — A review row and a task with a due date each pass validation both as model JSON with a message and as server TSX with a binding. SDK shortcuts produce the same tree as their catalog equivalents. Invalid tokens, controls inside buttons, broken trees and over-budget projected content fail before activation. (verification: protocol and SDK unit tests)
+- AC1 — A review row and a task with a due date each pass validation both as model JSON with a message and as server TSX with a binding. Invalid tokens, controls inside buttons, broken trees and over-budget projected content fail before activation. (verification: protocol and SDK unit tests)
 - AC2 — At 260 and 420 CSS pixels in light and dark themes, a long English or Chinese title occupies at most two lines. Number and checks remain readable, focus is visible and the row has no horizontal overflow. The entire row exposes one accessible action. (verification: renderer and packaged Electron screenshots)
 - AC3 — A current row opens PR 42 once by pointer, Enter or Space. After reordering, a stale click opens nothing. Regrouping approved leaves succeeds. Swapped targets, altered labels and substituted descendants at any depth never dispatch. (verification: Worker, renderer and main integration tests)
 - AC4 — In two mounts, resizing, scrolling, editing a field, filtering and opening or closing a popup affect only the originating view and trigger zero extra plugin reads. Resizing requires no new Worker frame. Escape restores focus. A retired menu item cannot fire. (verification: renderer and Electron)
 - AC5 — With default placements, a single PR appears once. In a longer live list, filtering and expansion work without changing the badge. With Worker approval withheld or a current frame rejected, the full static row still opens the right PR. A failed read disables it. (verification: packaged GitHub trial with before and after captures)
 - AC6 — A saved answer and an interrupted stream remain readable without plugin code. Existing fixtures, explicit chat sends, text export and compact read-only fallbacks retain their behavior. A nested button in malformed history never fires. No saved or model-supplied reference can navigate. (verification: protocol fixtures, tool and renderer tests)
 - AC7 — A host missing the new layout vocabulary excludes the dependent package. A compatible host can install a subsequent layout-only update and display it without a client upgrade. (verification: package compatibility tests and isolated update trial)
+- AC8 — Server and Worker TSX produce the same catalog tree as explicit nodes, up to generated wrapper IDs. Adding a wrapper never collides with an explicit ID or changes the action and leaf IDs. Both SDKs reject conflicting props, missing action IDs, `className` and raw `style`. The write schema rejects class and style injection even when types are bypassed. (verification: SDK type tests, emitted documents and Worker frames, protocol tests)
 
 ## Risks
 

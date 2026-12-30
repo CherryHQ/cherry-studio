@@ -30,7 +30,7 @@ Status: proposed
 ## 所有权与边界
 
 - [插件服务端](../../../../packages/plugin-sdk/src/server/genUi.ts)从同一次读取中提供本地化事实、静态降级文档和当前动作绑定。主进程保管目标并校验每次选择。
-- 获准运行的 Worker 用常规 React 和 TSX 决定显示哪些行、行内如何布局。插件自己的组件在传输前展开为目录节点。Worker 拿不到 DOM 句柄，也不能导入渲染进程组件。
+- 获准运行的 Worker 用常规 React 和 TSX 决定显示哪些行、行内如何布局。服务端和 Worker 的 SDK 在传输前将类型安全的属性和插件自定义组件展开为目录节点。Worker 拿不到 DOM 句柄，也不能导入渲染进程组件。
 - [协议](../../../../packages/gen-ui-protocol/README.md)负责可移植的值、合法的子节点角色、阅读顺序和文本投影。对话负责保存原始 `render_ui` 输入和提交消息。
 - [渲染器](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx)把节点映射成 Cherry 控件，负责测量、换行、应用[设计令牌](../../../../DESIGN.md)、键盘操作和浮层定位。[宿主扩展协议](../../implemented/architecture/2026-12-28-plugin-host-extensions.md)继续负责展示位置和权限。
 
@@ -45,9 +45,9 @@ Status: proposed
 
 ```mermaid
 flowchart TD
-  S[Server reading] --> F[Validated fallback and bindings]
+  S[Server reading] -->|Server SDK resolves TSX| F[Validated fallback and bindings]
   S -->|Display props| W[Approved Worker]
-  W -->|Complete frame| V[Check layout and bind actions]
+  W -->|Worker SDK emits complete catalog frame| V[Check layout and bind actions]
   F --> V
   V -->|Accepted| P[Portable reader]
   V -->|Invalid current frame| D[Retire Worker and use current fallback]
@@ -72,7 +72,9 @@ Worker 未获批准时，渲染当前降级文档。丢弃迟到的旧帧。当�
 
 ## 考虑过的替代方案
 
-为每个插件预设宿主模板能还原当前评审行，但此后调整排版都依赖桌面端发版。另建布局树会重复文档的父子引用和校验。原始 CSS 和任意组件路径会绕过宿主的尺寸约束，影响可移植性。引入 Shopify Remote UI 或 Remote DOM 会改变同步和事件机制，仍需决定哪些内容能绑定到一次点击。自带样式的编辑器继续使用现有 WebView。
+Tailwind 子集能让作者沿用熟悉的写法，但 SDK 需要解析类名、处理变体和冲突。例如，[渲染器](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx)已经将 `gap="sm"` 映射为 `gap-2`。把这个类名再翻译回令牌不会增加布局能力。Tailwind 和 DOM 组件留在渲染器和自带样式的 WebView 页面中。
+
+为每个插件预设宿主模板能还原当前评审行，但此后调整排版都依赖桌面端发版。另建布局树会重复文档的父子引用和校验。原始 CSS 和任意组件路径会绕过宿主的尺寸约束，影响可移植性。引入 Shopify Remote UI 或 Remote DOM 会改变同步和事件机制，仍需决定哪些内容能绑定到一次点击。
 
 ## 提案
 
@@ -91,23 +93,29 @@ Worker 未获批准时，渲染当前降级文档。丢弃迟到的旧帧。当�
 
 只有 `Scroll`、`Popover` 和 `Menu` 需要新增节点类型。弹出框接收标签和内容子节点。菜单接收标签，直接子节点为一个或多个 `Button`。悬停、焦点、键盘导航、浮层定位和关闭都由宿主处理。菜单项沿用现有点击路径。`Input` 保留[本地表单状态](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx)。若将来确有场景需要 Worker 控制输入值，再单独定义带类型的变更事件。本提案不新增此类事件、通用 RPC、DOM 代理、服务或插件包权限。
 
-### 让一个按钮容纳布局
+### 用类型安全的 TSX 属性编写布局
 
-下面是拟支持的 Worker 写法，沿用现有协议节点名。插件从生成降级文档的同一份读取结果中取得 ID 和本地化值。宿主无需了解评审业务。
+两个 SDK 入口都从[组件目录](../../../../packages/gen-ui-protocol/src/catalog.ts)推导属性类型。每种节点只暴露适用的令牌。两套 TSX 接口和写入格式均不接受 `className`、原始 `style` 或 HTML 元素。宿主可以调整主题或 CSS，无需改动插件文档。
+
+- 将 `Row` 展开为带 `direction="horizontal"` 的 `Stack`，方向冲突时拒绝写入。表中其他便捷写法也在校验前展开。传输时只使用目录中的节点名。
+- `Text` 和 `Badge` 可以直接接收字符串子节点，分别简写 `text` 和 `label`。原有显式属性继续有效。两种写法不能并用，这两种叶节点里也不能嵌套元素。SDK 在渲染器创建文本节点之前将字符串转换为属性。
+- 只有纯布局容器（`Box`、`Row`、`Stack`、`Grid`、`Spacer`）可以省略 `id`。SDK 先保留显式 ID，再为这些容器分配文档内唯一的 ID。显式 ID 保持原值，重复时校验失败。动作、有状态控件和已绑定动作中获批的叶节点在筛选和重新分组后都要保留稳定的显式 ID。数组位置和 React `key` 都不能充当这些 ID。
+
+在下面拟支持的 Worker 写法中，实时行和降级文档从同一次读取中取得动作、稳定的叶节点 ID 和本地化值。作者可以把编号和检查状态移到另一组，无需更改它们的 ID。
 
 ```tsx
-<ui.Button id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
-  <ui.Grid id={id + '-row'} columns={2} widths={['content', 'fill']} gap="sm">
-    <ui.Icon id={id + '-icon'} name="code" symbol="pull-request" />
-    <ui.Stack id={id + '-body'} gap="xs">
-      <ui.Text id={id + '-title'} text={title} lineClamp={2} />
-      <ui.Stack id={id + '-meta'} direction="horizontal" gap="sm" wrap>
-        <ui.Text id={id + '-number'} text={numberLabel} tone="muted" />
-        <ui.Badge id={id + '-checks'} label={checkLabel} />
-      </ui.Stack>
+<ui.Pressable id={id} label={label} actionRef={openRef} variant="ghost" width="fill" align="start">
+  <ui.Grid columns={2} widths={['content', 'fill']} gap="sm">
+    <ui.Icon id={iconId} name="code" symbol="pull-request" />
+    <ui.Stack gap="xs">
+      <ui.Text id={titleId} lineClamp={2}>{title}</ui.Text>
+      <ui.Row gap="sm" align="center" wrap>
+        <ui.Text id={numberId} tone="muted">{numberLabel}</ui.Text>
+        <ui.Badge id={checksId}>{checkLabel}</ui.Badge>
+      </ui.Row>
     </ui.Stack>
   </ui.Grid>
-</ui.Button>
+</ui.Pressable>
 ```
 
 将[组合规则](../../implemented/architecture/2026-12-27-gen-ui-composition.md)扩展到整棵子树。按钮内允许用纯布局的 `Stack` 和 `Grid` 组合 `Text`、`Icon` 和 `Badge`。任何深度都不能嵌套动作、字段、滚动区或浮层。只渲染一个真实按钮，内部使用合法的行内容器，通过样式完成布局。整行都可点击，Enter 和空格也能激活。同一行的独立菜单放在按钮旁边。
@@ -130,13 +138,14 @@ GitHub 从现有读取结果中分别提供原始标题、编号和本地化检�
 
 ## 验收标准
 
-- AC1 — 评审行和带截止日期的任务行，无论用含消息的模型 JSON 还是带绑定的服务端 TSX 表达，均能通过校验。SDK 便捷写法与对应的目录节点产生相同的树。无效令牌、按钮中嵌套的控件、损坏的树和超预算的投影内容在激活前被拒绝。 (verification: protocol and SDK unit tests)
+- AC1 — 评审行和带截止日期的任务行，无论用含消息的模型 JSON 还是带绑定的服务端 TSX 表达，均能通过校验。无效令牌、按钮中嵌套的控件、损坏的树和超预算的投影内容在激活前被拒绝。 (verification: protocol and SDK unit tests)
 - AC2 — 在 260 和 420 CSS 像素宽、浅色和深色主题下，中英文长标题最多占两行。编号与检查状态可读，焦点可见，整行不横向溢出，无障碍树中只有一个行操作。 (verification: renderer and packaged Electron screenshots)
 - AC3 — 分别通过指针、Enter 或空格激活当前行，每次只打开一次 PR 42。重排后的过期点击无效。对已批准叶节点重新分组可以通过，交换目标、篡改标签或在任意深度替换内容都不能触发动作。 (verification: Worker, renderer and main integration tests)
 - AC4 — 两个挂载实例并存时，调整尺寸、滚动、编辑字段、筛选和开关浮层只影响当前视图，插件额外读取次数为零。调整尺寸无需新的 Worker 帧。Escape 恢复焦点。已失效的菜单项不能触发动作。 (verification: renderer and Electron)
 - AC5 — 采用默认展示位置时，单条 PR 在概览中仅展示一次。实时长列表中的筛选和展开不会改变徽标。Worker 未获批准或当前帧被拒绝时，完整静态行仍能打开正确的 PR。读取失败时禁用动作。 (verification: packaged GitHub trial with before and after captures)
 - AC6 — 已保存的回答和中断的流无需插件代码即可阅读。原有样例、对话显式发送、文本导出和紧凑只读内容降级保留原行为。异常历史数据中的嵌套按钮不能触发动作。已保存的引用或模型提供的引用均不能触发导航。 (verification: protocol fixtures, tool and renderer tests)
 - AC7 — 缺少新布局能力的宿主排除依赖它的插件包。兼容宿主可以安装后续仅调整布局的插件更新，无需升级客户端即可显示新布局。 (verification: package compatibility tests and isolated update trial)
+- AC8 — 除自动生成的容器 ID 外，服务端和 Worker 的 TSX 与显式目录节点产生相同的树。新增容器不会与显式 ID 冲突，也不会改变动作和叶节点的 ID。两个 SDK 入口都拒绝属性冲突、缺少动作 ID、`className` 和原始 `style`。即使绕过类型检查，写入校验也会拒绝注入类名和样式。 (verification: SDK type tests, emitted documents and Worker frames, protocol tests)
 
 ## 风险
 
