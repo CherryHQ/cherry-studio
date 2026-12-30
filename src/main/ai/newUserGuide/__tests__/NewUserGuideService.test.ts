@@ -1,5 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +23,7 @@ import { t } from '@main/i18n'
 import type { NewUserGuideStepChoice } from '@shared/ai/newUserGuide'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { forgetFileTasksCalls, noteFileTasksCall } from '../fileTasksOutcome'
 import { NewUserGuideService } from '../NewUserGuideService'
@@ -493,6 +495,161 @@ describe('NewUserGuideService', () => {
       agentSessionService.delete(sessionId)
       expect(isContentRuleOn(sessionId)).toBe(false)
     })
+  })
+
+  describe('usage events (AC15)', () => {
+    const events = vi.fn()
+    const consent = (isGiven: boolean) => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.privacy.data_collection.enabled', isGiven)
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.privacy.policy_version', LATEST_PRIVACY_POLICY_VERSION)
+    }
+    const reported = () => events.mock.calls.map(([event]) => event)
+    /** An `apply` call whose approval card the user answered. */
+    const answered = (approved: boolean, part = applied()) => ({ ...part, approval: { id: 'card', approved } })
+    const denied = {
+      type: 'dynamic-tool',
+      toolName: 'bash',
+      toolCallId: 'denied',
+      state: 'output-denied',
+      input: { command: `${SCRIPT} apply --plan 1` },
+      approval: { id: 'card', approved: false }
+    } as CherryMessagePart
+    const undone = shell('undo --plan 1', { ok: true, command: 'undo', put_back: 2 })
+
+    beforeEach(() => {
+      events.mockReset().mockResolvedValue(undefined)
+      MockApplicationUtils.setService('AnalyticsService', { trackNewUserGuide: events })
+      consent(true)
+    })
+    afterEach(() => MockMainPreferenceServiceUtils.resetMocks())
+
+    it('says which choices were made and which steps happened, in order and nothing else', async () => {
+      await start()
+      await choose('rename')
+      service.reportAction(sessionId, 'choose_folder')
+      send([plan('rename'), text('Old and new names of report.pdf.')])
+      service.reportAction(sessionId, 'change')
+      send([denied, text('I stopped.')])
+      send([plan('rename'), text('The new names.')])
+      service.reportAction(sessionId, 'go_ahead')
+      send([answered(true) as CherryMessagePart, text('Done.')])
+      send([undone, text('Everything is back.')])
+
+      expect(reported()).toEqual([
+        { step: 'greeting_shown' },
+        { choice: 'rename' },
+        { choice: 'choose_folder' },
+        { step: 'first_send' },
+        { step: 'plan_shown' },
+        { choice: 'change' },
+        { step: 'card_denied' },
+        { choice: 'go_ahead' },
+        { step: 'card_approved' },
+        { step: 'result_delivered' },
+        { step: 'undone' }
+      ])
+    })
+
+    // The number of rounds would tell how many files the user has.
+    it('sends each of them once, also after a restart', async () => {
+      await start()
+      await choose('tidy')
+      await choose('something_else')
+      await choose('tidy')
+      send([plan('tidy'), text('Round one.')])
+      send([answered(true, applied(500)) as CherryMessagePart, plan('tidy'), text('Round two.')])
+      const before = reported().length
+      BaseService.resetInstances()
+      await new NewUserGuideService()._doInit()
+      send([answered(true, applied(200)) as CherryMessagePart, plan('tidy'), text('Round three.')])
+      expect(reported()).toHaveLength(before)
+      const names = reported().map((event) => event.choice ?? event.step)
+      expect(new Set(names).size).toBe(names.length)
+    })
+
+    it('reports × and "leave it for now", and later work in the conversation only when it undoes', async () => {
+      await start()
+      await choose('tidy')
+      await choose('dismiss')
+      send([plan('tidy'), text('This is the plan.')])
+      await choose('leave')
+      expect(reported()).toEqual(expect.arrayContaining([{ step: 'closed' }, { choice: 'leave' }]))
+      const before = reported().length
+      send([answered(true) as CherryMessagePart, text('Done after all.')])
+      expect(reported()).toHaveLength(before)
+      send([undone, text('Back.')])
+      expect(reported().slice(before)).toEqual([{ step: 'undone' }])
+    })
+
+    it('takes a stopped run for no answer to its card', async () => {
+      await start()
+      await choose('tidy')
+      send([denied], 'paused')
+      expect(reported()).toContainEqual({ step: 'first_send' })
+      expect(reported()).not.toContainEqual({ step: 'card_denied' })
+    })
+
+    it('takes an undo between two rounds for no result and no end of the task', async () => {
+      await start()
+      await choose('tidy')
+      send([answered(true, applied(500)) as CherryMessagePart, plan('tidy'), text('Round two.')])
+      send([undone, text('Put back.')])
+      expect(reported()).toContainEqual({ step: 'undone' })
+      expect(reported()).not.toContainEqual({ step: 'result_delivered' })
+      expect(service.getView(sessionId)?.phase).toBe('working')
+    })
+
+    it('ignores a user who was never greeted', () => {
+      service.prepare()
+      send([plan('tidy'), text('The user wrote first.')])
+      expect(reported()).toEqual([])
+    })
+
+    it('ignores choices that are not on offer, that came too late or that belong to another conversation', async () => {
+      await start()
+      const { step } = service.getView(sessionId)!
+      await choose('rename')
+      const before = reported().length
+      expect(await service.choose(sessionId, step, 'tidy')).toBe(false)
+      service.reportAction(sessionId, 'go_ahead')
+      service.reportAction('another-session', 'choose_folder')
+      expect(reported()).toHaveLength(before)
+    })
+
+    it('sends and records nothing without consent', async () => {
+      consent(false)
+      await start()
+      await choose('tidy')
+      send([plan('tidy'), text('This is the plan.')])
+      service.reportAction(sessionId, 'go_ahead')
+      expect(reported()).toEqual([])
+      expect(readNewUserGuideProgress(dbh.db)?.reported).toBeUndefined()
+    })
+
+    it('does not make a visible choice stale or break the guide when an event fails', async () => {
+      events.mockImplementation(() => {
+        throw new Error('unavailable')
+      })
+      await start()
+      const { step } = service.getView(sessionId)!
+      expect(await service.choose(sessionId, step, 'rename')).toBe(true)
+      const next = service.getView(sessionId)!.step
+      service.reportAction(sessionId, 'choose_folder')
+      expect(events).toHaveBeenLastCalledWith({ choice: 'choose_folder' })
+      expect(service.getView(sessionId)!.step).toBe(next)
+    })
+  })
+
+  it('names the task whose text belongs in the composer until it is sent or put aside', async () => {
+    await start()
+    expect(service.getView(sessionId)?.task).toBeUndefined()
+    await choose('tidy')
+    expect(service.getView(sessionId)?.task).toBe('tidy')
+    await choose('something_else')
+    expect(service.getView(sessionId)?.task).toBeUndefined()
+    await choose('rename')
+    send([text('Which folder?')])
+    expect(service.getView(sessionId)?.task).toBeUndefined()
   })
 
   it('starts the task when the prefilled text is sent after the choices were closed', async () => {

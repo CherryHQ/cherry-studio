@@ -12,6 +12,7 @@ import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import {
   NEW_USER_GUIDE_TASKS,
+  type NewUserGuideAction,
   type NewUserGuideChoice,
   type NewUserGuideStepChoice,
   type NewUserGuideTask,
@@ -23,6 +24,9 @@ const logger = loggerService.withContext('useNewUserGuide')
 
 /** A preset line appears after a short pause, so the user sees that somebody answers. */
 const TYPING_MS = 700
+
+/** Conversations whose composer got a text in this window. A draft does not survive a restart. */
+const prefilledSessions = new Set<string>()
 
 const isTask = (choice: NewUserGuideChoice): choice is NewUserGuideTask =>
   NEW_USER_GUIDE_TASKS.some((task) => task === choice)
@@ -121,26 +125,39 @@ export function useNewUserGuide({
     [refresh, sessionId, view, withTyping]
   )
 
+  useEffect(() => {
+    if (!sessionId || !view?.task || prefilledSessions.has(sessionId)) return
+    prefilledSessions.add(sessionId)
+    requestComposerPrefill(buildAgentSessionTopicId(sessionId), { ...prefillOf(view, view.task, false), onlyOwn: true })
+  }, [sessionId, view])
+
   const choose = useCallback<NewUserGuide['choose']>(
     async (choice, { keepFocus }) => {
       if (!sessionId || !view) return
       const topicId = buildAgentSessionTopicId(sessionId)
       const label = view.choices.find(({ id }) => id === choice)?.label ?? ''
+      const report = (action: NewUserGuideAction) =>
+        void ipcApi.request('ai.agent.guide.report_action', { sessionId, action }).catch(() => undefined)
       switch (choice) {
         case 'choose_invoices':
+          report(choice)
           return attachInvoices(topicId)
         case 'choose_folder':
+          report(choice)
           return attachFolder(topicId)
         case 'change':
+          report(choice)
           void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, { topicId })
           return
         case 'go_ahead':
+          report(choice)
           await sendMessage({ text: label })
           return
         case 'leave':
           if (await answer('leave')) await sendMessage({ text: label })
           return
         default:
+          prefilledSessions.add(sessionId)
           if (!(await answer(choice))) return
           requestComposerPrefill(topicId, prefillOf(view, isTask(choice) ? choice : undefined, !keepFocus))
       }

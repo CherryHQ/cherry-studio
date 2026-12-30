@@ -9,6 +9,7 @@ import {
   isNewUserGuideOver,
   type NewUserGuideProgress,
   readNewUserGuideProgress,
+  recordNewUserGuideEventTx,
   writeNewUserGuideProgressTx
 } from '@data/services/newUserGuideProgress'
 import { providerService } from '@data/services/ProviderService'
@@ -17,12 +18,15 @@ import { saveMessagesTxWithoutToolMedia } from '@main/ai/agentSession/persistenc
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
+import { hasAnalyticsConsent } from '@main/services/analytics/config'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import {
   NEW_USER_GUIDE_TASKS,
+  type NewUserGuideAction,
   type NewUserGuideChoice,
+  type NewUserGuideEvent,
   type NewUserGuideStepChoice,
   type NewUserGuideTask,
   type NewUserGuideView
@@ -30,7 +34,7 @@ import {
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { isFunctionCallingModel } from '@shared/utils/model'
 
-import { forgetFileTasksCalls, isFileTasksCallNoted, readFileTasksOutcome } from './fileTasksOutcome'
+import { fileTasksStepsOf, forgetFileTasksCalls, isFileTasksCallNoted, readFileTasksOutcome } from './fileTasksOutcome'
 
 const logger = loggerService.withContext('NewUserGuideService')
 
@@ -77,8 +81,8 @@ export class NewUserGuideService extends BaseService {
   protected onInit(): void {
     const runtime = application.get('AgentSessionRuntimeService')
     this.registerDisposable(
-      runtime.onTurnTerminal(({ boundary, sessionId }) => {
-        if (boundary === 'turn') this.settle(sessionId)
+      runtime.onTurnTerminal(({ assistantMessageId, boundary, sessionId }) => {
+        if (boundary === 'turn') this.settle(sessionId, assistantMessageId)
       })
     )
     this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.settle(sessionId)))
@@ -115,12 +119,14 @@ export class NewUserGuideService extends BaseService {
       drafts:
         progress.phase === 'talking' ? Object.fromEntries(offeredTasks().map((task) => [task, DRAFTS[task]()])) : {},
       skill: { name: t('new_user_guide.skill'), filename: SKILL, builtinRole: BUILTIN_AGENT_ROLE.ASSISTANT },
+      ...(progress.phase === 'talking' && progress.menu === 'task' ? { task: progress.task } : {}),
       isTaskSent: progress.isTaskSent
     }
   }
 
   /** Writes the greeting once. A conversation that is already in use, or a model without tools, gets none. */
   async greet(sessionId: string): Promise<NewUserGuideView | null> {
+    let isGreeted = false
     await this.change(sessionId, (tx, progress) => {
       if (progress.phase !== 'pending') return false
       const { agentId } = agentSessionService.getById(sessionId)
@@ -131,14 +137,16 @@ export class NewUserGuideService extends BaseService {
       }
       this.saveLines(tx, sessionId, [{ role: 'assistant', text: t('new_user_guide.greeting') }])
       writeNewUserGuideProgressTx(tx, { ...progress, phase: 'talking' })
+      isGreeted = true
       return true
     })
+    if (isGreeted) this.report(sessionId, { step: 'greeting_shown' })
     return this.getView(sessionId)
   }
 
   /** Records a choice and answers it. One made on a step that has already passed is ignored. */
   async choose(sessionId: string, step: number, choice: NewUserGuideStepChoice): Promise<boolean> {
-    return this.change(sessionId, (tx, progress) => {
+    const isAccepted = await this.change(sessionId, (tx, progress) => {
       if (progress.step !== step || progress.phase === 'ended' || progress.phase === 'pending') return false
       if (choice === 'dismiss' || choice === 'leave') {
         if (choice === 'leave' && progress.phase !== 'working') return false
@@ -155,6 +163,26 @@ export class NewUserGuideService extends BaseService {
       writeNewUserGuideProgressTx(tx, { ...progress, ...afterChoice(choice, progress) })
       return true
     })
+    if (isAccepted) this.report(sessionId, choice === 'dismiss' ? { step: 'closed' } : { choice })
+    return isAccepted
+  }
+
+  /** The renderer carried out a choice that needs no preset line. */
+  reportAction(sessionId: string, action: NewUserGuideAction): void {
+    const progress = readNewUserGuideProgress(application.get('DbService').getDb())
+    if (progress && choicesOf(progress).includes(action)) this.report(sessionId, { choice: action })
+  }
+
+  /** Sends each choice and step at most once, so nothing tells how often it happened. */
+  private report(sessionId: string, event: NewUserGuideEvent): void {
+    try {
+      if (!hasAnalyticsConsent()) return
+      const name = 'choice' in event ? event.choice : event.step
+      const isNew = application.get('DbService').withWriteTx((tx) => recordNewUserGuideEventTx(tx, sessionId, name))
+      if (isNew) void application.get('AnalyticsService').trackNewUserGuide(event)
+    } catch (error) {
+      logger.warn('A usage event of the new-user guide was not sent', error as Error)
+    }
   }
 
   /** Waits for a send that is being accepted, so a preset line never lands behind a real message. */
@@ -186,10 +214,11 @@ export class NewUserGuideService extends BaseService {
   }
 
   /** Ends the guide once its task is finished and nothing of the run is left, a background subagent included. */
-  private settle(sessionId: string): void {
+  private settle(sessionId: string, replyId?: string): void {
     try {
       const dbService = application.get('DbService')
-      if (readNewUserGuideProgress(dbService.getDb())?.sessionId !== sessionId) return
+      const before = readNewUserGuideProgress(dbService.getDb())
+      if (before?.sessionId !== sessionId) return
       if (!isRunning(sessionId))
         dbService.withWriteTx((tx) => {
           const progress = readNewUserGuideProgress(tx)
@@ -197,10 +226,22 @@ export class NewUserGuideService extends BaseService {
           writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
           forgetFileTasksCalls(sessionId)
         })
+      if (replyId) this.reportRun(before, replyId)
       this.notifyChanged(sessionId)
     } catch (error) {
       logger.warn('A finished run could not be matched with the new-user guide', error as Error)
     }
+  }
+
+  /** `before` is the guide as the run found it. */
+  private reportRun(before: NewUserGuideProgress, replyId: string): void {
+    const { isTaskSent, reported, sessionId } = before
+    // A user who wrote before the greeting never saw the guide.
+    if (reported?.includes('greeting_shown')) this.report(sessionId, { step: 'first_send' })
+    if (!isTaskSent) return
+    // Undoing usually comes after the guide is over; anything else is no longer about its task.
+    for (const step of fileTasksStepsOf(agentSessionMessageService.getSessionMessage(sessionId, replyId)))
+      if (step === 'undone' || !isNewUserGuideOver(before)) this.report(sessionId, { step })
   }
 
   private notifyChanged(sessionId: string): void {

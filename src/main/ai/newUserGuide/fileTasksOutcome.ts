@@ -16,9 +16,16 @@ const resultSchema = z.discriminatedUnion('command', [
     remaining: z.number().optional(),
     list: z.string().optional()
   }),
-  z.object({ ok: z.literal(true), command: z.literal('sheet'), file: z.string() })
+  z.object({ ok: z.literal(true), command: z.literal('sheet'), file: z.string() }),
+  z.object({ ok: z.literal(true), command: z.literal('undo') })
 ])
 type FileTasksResult = z.infer<typeof resultSchema>
+
+/** An `apply` call whose approval card was answered. */
+const cardSchema = z.object({
+  input: z.object({ command: z.string().regex(/file-tasks\.mjs['"]?\s+apply\b/) }),
+  approval: z.object({ approved: z.boolean() })
+})
 
 /**
  * What the newest plan, `apply` or finished sheet of a conversation means for the user's next step.
@@ -78,7 +85,10 @@ export function readAppliedFileTasks(sessionId: string): { isApplied: boolean; l
 /** Undefined when the reply holds no result of the script. A run that failed or was stopped settles nothing. */
 export function outcomeOf(message: AgentSessionMessageEntity): FileTasksOutcome | undefined {
   const parts = message.data.parts ?? []
-  const index = parts.findLastIndex((part) => resultOf(part))
+  const index = parts.findLastIndex((part) => {
+    const command = resultOf(part)?.command
+    return command && command !== 'undo'
+  })
   const result = index < 0 ? undefined : resultOf(parts[index])
   if (!result) return undefined
   if (message.status !== 'success') return { kind: 'other' }
@@ -88,6 +98,23 @@ export function outcomeOf(message: AgentSessionMessageEntity): FileTasksOutcome 
       : { kind: 'other' }
   const hasReply = parts.slice(index + 1).some((part) => part.type === 'text' && part.text.trim())
   return hasReply ? { kind: 'waiting', task: result.task } : { kind: 'other' }
+}
+
+/** What a run did that the usage events of the guide name. Stopping a run also closes its card, which is no answer. */
+export function fileTasksStepsOf(message: AgentSessionMessageEntity) {
+  const parts = message.data.parts ?? []
+  const answers = parts.flatMap((part) => {
+    const card = cardSchema.safeParse(part).data
+    return card ? [card.approval.approved] : []
+  })
+  const outcome = outcomeOf(message)?.kind
+  return [
+    ...(outcome === 'waiting' ? (['plan_shown'] as const) : []),
+    ...(answers.includes(true) ? (['card_approved'] as const) : []),
+    ...(answers.includes(false) && message.status !== 'paused' ? (['card_denied'] as const) : []),
+    ...(outcome === 'finished' ? (['result_delivered'] as const) : []),
+    ...(parts.some((part) => resultOf(part)?.command === 'undo') ? (['undone'] as const) : [])
+  ]
 }
 
 function resultOf(part: CherryMessagePart): (FileTasksResult & { call: string }) | undefined {

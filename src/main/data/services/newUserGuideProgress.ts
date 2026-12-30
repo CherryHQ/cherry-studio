@@ -22,7 +22,9 @@ const progressSchema = z.object({
   menu: z.enum(['tasks', 'task']),
   /** Tidy or Rename was picked at least once, so the user has read that file contents are not sent. */
   promisedNoContents: z.boolean(),
-  isTaskSent: z.boolean()
+  isTaskSent: z.boolean(),
+  /** Choices and steps that a usage event was sent for. */
+  reported: z.array(z.string()).optional()
 })
 export type NewUserGuideProgress = z.infer<typeof progressSchema>
 
@@ -66,6 +68,15 @@ export function writeNewUserGuideProgressTx(
     .values({ key: KEY, value })
     .onConflictDoUpdate({ target: appStateTable.key, set: { value, updatedAt: Date.now() } })
     .run()
+}
+
+/** False when it was recorded before. It leaves `step` alone, because the choices on the screen do not change. */
+export function recordNewUserGuideEventTx(tx: DbOrTx, sessionId: string, event: string): boolean {
+  const progress = readNewUserGuideProgress(tx)
+  if (progress?.sessionId !== sessionId || progress.reported?.includes(event)) return false
+  const value: NewUserGuideProgress = { ...progress, reported: [...(progress.reported ?? []), event] }
+  tx.update(appStateTable).set({ value, updatedAt: Date.now() }).where(eq(appStateTable.key, KEY)).run()
+  return true
 }
 
 /**

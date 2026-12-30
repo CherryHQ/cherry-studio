@@ -25,7 +25,7 @@ import {
   type LocalAgentDetection
 } from '@shared/ai/localAgent'
 import type { ProjectionNotification, MessageProjectionView, ProjectionTarget } from '@shared/ai/messageProjection'
-import { NEW_USER_GUIDE_STEPS, type NewUserGuideView } from '@shared/ai/newUserGuide'
+import { NEW_USER_GUIDE_ACTIONS, NEW_USER_GUIDE_STEPS, type NewUserGuideView } from '@shared/ai/newUserGuide'
 import { ProfileStarterModeSchema, ProfileStartersSchema } from '@shared/ai/profileStarters'
 import type {
   AiStreamAttachResponse,
@@ -446,6 +446,11 @@ export const aiRequestSchemas = {
       choice: z.enum(NEW_USER_GUIDE_STEPS)
     }),
     output: z.boolean()
+  }),
+  /** Only counts the choice. The renderer carries it out, whatever happens here. */
+  'ai.agent.guide.report_action': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), action: z.enum(NEW_USER_GUIDE_ACTIONS) }),
+    output: z.void()
   }),
   'ai.agent.attachment_selections.list': defineRoute({
     input: z.object({ sessionId: z.string() }),
