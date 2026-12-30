@@ -310,14 +310,22 @@ describe('working tree changes', () => {
 
 describe('renderer locale fast-path preview', () => {
   it.each([
-    ['existing text values', '{"common.copy":"Copy text"}', false, true],
-    ['new key', '{"common.copy":"Copy text","common.paste":"Paste"}', false, false],
+    ['existing text values', '{"common.copy":"$t(common.title) <strong>Copy {{count}} files</strong>"}', false, true],
+    ['changed interpolation', '{"common.copy":"<strong>Copy {{total}}</strong> $t(common.title)"}', false, false],
+    ['removed markup', '{"common.copy":"Copy {{count}} $t(common.title)"}', false, false],
+    ['changed nested reference', '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.paste)"}', false, false],
+    [
+      'new key',
+      '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.title)","common.paste":"Paste"}',
+      false,
+      false
+    ],
     ['deleted key', '{}', false, false],
     ['non-string value', '{"common.copy":1}', false, false],
     ['malformed catalog', '{', false, false],
     ['removed catalog', null, false, false],
-    ['code and locale mixture', '{"common.copy":"Copy text"}', true, false],
-    ['formatting only', '{ "common.copy": "Copy" }', false, false]
+    ['code and locale mixture', '{"common.copy":"<strong>Copy text {{count}}</strong> $t(common.title)"}', true, false],
+    ['formatting only', '{ "common.copy": "<strong>Copy {{count}}</strong> $t(common.title)" }', false, false]
   ] as const)('classifies %s using the committed first-parent diff', (_label, locale, withCode, expected) => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-validation-locale-'))
     directories.push(cwd)
@@ -328,7 +336,7 @@ describe('renderer locale fast-path preview', () => {
     git('config', 'user.email', 'test@example.com')
     git('config', 'user.name', 'Test')
     mkdirSync(folder, { recursive: true })
-    writeFileSync(catalog, '{"common.copy":"Copy"}')
+    writeFileSync(catalog, '{"common.copy":"<strong>Copy {{count}}</strong> $t(common.title)"}')
     git('add', '.')
     git('-c', 'commit.gpgsign=false', 'commit', '-qm', 'base')
     if (locale === null) rmSync(catalog)
