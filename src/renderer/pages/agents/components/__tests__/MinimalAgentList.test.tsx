@@ -66,12 +66,10 @@ const sessions = [
 
 function Harness({
   loadLatestSession,
-  createSession = async (agentId) => session(`new:${agentId}`, agentId, '2026-03-01'),
   initialSessionId = 'none',
   externalDestination
 }: {
   loadLatestSession: (agentId?: string | null) => Promise<AgentSessionEntity | null>
-  createSession?: (agentId: string) => Promise<AgentSessionEntity>
   initialSessionId?: string
   externalDestination?: string
 }) {
@@ -89,7 +87,7 @@ function Harness({
     enabled: true,
     activeSessionId,
     loadLatestSession,
-    onCreate: createSession,
+    onCreate: async (agentId) => session(`new:${agentId}`, agentId, '2026-03-01'),
     onSelect: (selected) => setSelection(selected.id)
   })
   return (
@@ -143,46 +141,17 @@ it('lists only this agent’s conversations newest first and opens the selected 
   await waitFor(() => expect(drawer).not.toBeInTheDocument())
 })
 
-it('filters the session list by title, hides empty time groups and clears the search', async () => {
+it('shows one ungrouped conversation list without a search or create toolbar', async () => {
   const user = userEvent.setup()
   const { t } = getI18n()
   render(<Harness initialSessionId="latest" loadLatestSession={async () => sessions[1]} />)
   const drawer = await openSessionList(user, 'Writer')
-  const search = within(drawer).getByRole('searchbox')
-  expect(within(drawer).getByText(t('agent.session.group.today'))).toBeVisible()
-  await user.type(search, 'OLD')
-  expect(within(drawer).queryByText(t('agent.session.group.today'))).not.toBeInTheDocument()
-  expect(within(drawer).getByText(t('agent.session.group.earlier'))).toBeVisible()
-  expect(within(drawer).getByRole('button', { name: 'old' })).toBeVisible()
-  await user.type(search, 'x')
-  expect(within(drawer).getByRole('status')).toHaveTextContent(t('common.no_results'))
-  await user.click(within(drawer).getByRole('button', { name: t('globalSearch.clear') }))
-  expect(within(drawer).getAllByRole('listitem')).toHaveLength(2)
-})
-
-it('keeps a later sidebar selection after an earlier drawer creation finishes', async () => {
-  const user = userEvent.setup()
-  const creation = Promise.withResolvers<AgentSessionEntity>()
-  const started = Promise.withResolvers<void>()
-  render(
-    <Harness
-      initialSessionId="latest"
-      loadLatestSession={async (id) => (id === 'b' ? sessions[2] : null)}
-      createSession={() => {
-        started.resolve()
-        return creation.promise
-      }}
-    />
-  )
-  const drawer = await openSessionList(user, 'Writer')
-  await user.click(within(drawer).getByRole('button', { name: getI18n().t('chat.add.topic.title') }))
-  await started.promise
-  await waitFor(() => expect(drawer).not.toBeInTheDocument())
-  await user.click(getAgentButton('Researcher'))
-  await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other'))
-
-  await act(async () => creation.resolve(session('new:a', 'a', '2026-03-01')))
-  expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
+  const list = within(drawer)
+  expect(list.queryByRole('searchbox')).not.toBeInTheDocument()
+  expect(list.queryByRole('button', { name: t('chat.add.topic.title') })).not.toBeInTheDocument()
+  expect(list.queryByRole('heading', { name: t('agent.session.group.today') })).not.toBeInTheDocument()
+  expect(list.queryByRole('heading', { name: t('agent.session.group.earlier') })).not.toBeInTheDocument()
+  expect(within(list.getByRole('list')).getAllByRole('listitem')).toHaveLength(2)
 })
 
 it('resumes the latest conversation without opening the profile when the selected agent is clicked', async () => {
@@ -303,8 +272,8 @@ it('opens actions for the right-clicked agent without changing the current conve
     const drawer = await openSessionList(user, 'Researcher')
     expect(within(drawer).getByRole('button', { name: /other/ })).toBeVisible()
     expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest')
-    await user.click(within(drawer).getByRole('button', { name: t('chat.add.topic.title') }))
-    await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('new:b'))
+    await user.click(within(drawer).getByRole('button', { name: 'other' }))
+    await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other'))
     await waitFor(() => expect(drawer).not.toBeInTheDocument())
   } finally {
     unsubscribe()

@@ -35,11 +35,10 @@ export function useMinimalAgentSessionNavigation({
   const canShowSession = pages.length > 0 || !!historyError
   const opening = resolvingSession || !!pendingSession
   const { activateOwnerResource, cancelOwnerResourceActivation } = useOwnerResourceActivation<
-    { agentId: string; target: 'latest' | 'new' | AgentSessionEntity },
+    { agentId: string; target: 'latest' | AgentSessionEntity },
     { session: AgentSessionEntity; created: boolean }
   >({
     loadResourceForOwner: async ({ agentId, target }) => {
-      if (target === 'new') return null
       const session = target === 'latest' ? await loadLatestSession(agentId) : target
       return session ? { session, created: false } : null
     },
@@ -89,10 +88,10 @@ export function useMinimalAgentSessionNavigation({
       if (enabled && !opening) setDrawerAgentId(agentId)
     },
     closeSessionList: () => setDrawerAgentId(null),
-    selectFromSessionList: (target: AgentSessionEntity | 'new') => {
+    selectFromSessionList: (session: AgentSessionEntity) => {
       if (!enabled || !drawerAgentId) return
       setDrawerAgentId(null)
-      void activateOwnerResource({ agentId: drawerAgentId, target })
+      void activateOwnerResource({ agentId: drawerAgentId, target: session })
     }
   }
 }
