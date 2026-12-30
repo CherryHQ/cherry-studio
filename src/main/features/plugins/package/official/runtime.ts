@@ -22,7 +22,8 @@ export function officialHost(): OfficialHost | undefined {
   return {
     platform: platform.data,
     channel: 'stable',
-    cherry: app.getVersion(),
+    // The Preview workflow appends the source commit to the desktop version that defines plugin compatibility.
+    cherry: app.getVersion().replace(/^(\d+\.\d+\.\d+)-preview-[0-9a-f]{7}$/, '$1'),
     sdk: '1.0.0'
   }
 }
