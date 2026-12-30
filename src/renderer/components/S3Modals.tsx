@@ -121,14 +121,7 @@ interface UseS3RestoreModalProps {
   root?: string | undefined
 }
 
-export function useS3RestoreModal({
-  endpoint,
-  region,
-  bucket,
-  accessKeyId,
-  secretAccessKey,
-  root
-}: UseS3RestoreModalProps) {
+export function useS3RestoreModal({ endpoint, region, bucket, accessKeyId, secretAccessKey }: UseS3RestoreModalProps) {
   const [isRestoreModalVisible, setIsRestoreModalVisible] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
@@ -145,24 +138,14 @@ export function useS3RestoreModal({
     setIsRestoreModalVisible(true)
     setLoadingFiles(true)
     try {
-      const files = await window.api.backup.listS3Files({
-        endpoint,
-        region,
-        bucket,
-        accessKeyId,
-        secretAccessKey,
-        root,
-        autoSync: false,
-        syncInterval: 0,
-        maxBackups: 0
-      })
+      const files = await window.api.backup.listS3Files()
       setBackupFiles(files)
     } catch {
       toast.error(t('settings.data.s3.manager.files.fetch.error', { message: t('error.unknown') }))
     } finally {
       setLoadingFiles(false)
     }
-  }, [endpoint, region, bucket, accessKeyId, secretAccessKey, root, t])
+  }, [endpoint, region, bucket, accessKeyId, secretAccessKey, t])
 
   const handleRestore = useCallback(async () => {
     if (!selectedFile || !endpoint || !region || !bucket || !accessKeyId || !secretAccessKey) {
@@ -183,18 +166,7 @@ export function useS3RestoreModal({
 
     setRestoring(true)
     try {
-      await window.api.backup.restoreFromS3({
-        endpoint,
-        region,
-        bucket,
-        accessKeyId,
-        secretAccessKey,
-        root,
-        fileName: selectedFile,
-        autoSync: false,
-        syncInterval: 0,
-        maxBackups: 0
-      })
+      await window.api.backup.restoreFromS3({ fileName: selectedFile })
       toast.success(t('message.restore.success'))
       setIsRestoreModalVisible(false)
     } catch (error) {
@@ -207,7 +179,7 @@ export function useS3RestoreModal({
     } finally {
       setRestoring(false)
     }
-  }, [selectedFile, endpoint, region, bucket, accessKeyId, secretAccessKey, root, t])
+  }, [selectedFile, endpoint, region, bucket, accessKeyId, secretAccessKey, t])
 
   const handleCancel = () => {
     setIsRestoreModalVisible(false)

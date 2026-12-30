@@ -23,7 +23,7 @@ function parseMode(value: unknown): WorktreeProjectMode {
   return raw === 'worktree' ? 'worktree' : 'current'
 }
 
-function normalizeDefaultBase(value: unknown): WorktreeProjectDefaultBase | undefined {
+export function normalizeDefaultBase(value: unknown): WorktreeProjectDefaultBase | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const record = value as Record<string, unknown>
   const baseRef = typeof record.baseRef === 'string' && record.baseRef.trim() ? record.baseRef.trim() : undefined

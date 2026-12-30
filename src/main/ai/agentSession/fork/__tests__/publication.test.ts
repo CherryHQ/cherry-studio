@@ -720,6 +720,30 @@ describe('Agent fork publication', () => {
     expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
   })
 
+  it('keeps the compaction summary and unsummarized turns in a rebuilt fork', async () => {
+    const kept = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: messageId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Keep this turn' }] } }
+    })
+    const anchor = {
+      type: 'data-compaction-anchor',
+      data: { phase: 'agent-session', status: 'done', summary: 'Earlier decision', firstKeptMessageId: kept.id }
+    } as const
+    const reply = agentSessionMessageService.saveMessage({
+      sessionId,
+      parentId: kept.id,
+      message: { role: 'assistant', status: 'success', data: { parts: [anchor] } }
+    })
+
+    const child = await new AgentSessionForkOperations().fork(sessionId, reply.id)
+    const history = await readSessionHistory(child, agentSessionMessageService.captureHead(child), undefined, true)
+    const text = history?.[0]?.type === 'text' ? history[0].text : ''
+    expect(text).toContain('Earlier decision')
+    expect(text).toContain('Keep this turn')
+    expect(text).not.toContain('Preserved answer')
+  })
+
   it('rebuilds a failed assistant reply from product history when native fork is unavailable', async () => {
     let nativeForkCalled = false
     beforeForkResult = async () => {

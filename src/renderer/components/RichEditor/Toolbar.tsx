@@ -1,6 +1,6 @@
-import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import type { LucideProps } from 'lucide-react'
+import { RovingFocus as RovingFocusGroup } from 'radix-ui/internal'
 import type { ForwardRefExoticComponent, RefAttributes } from 'react'
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../src/main/features/plugins/package/official/manifest'
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
+import { checkListing } from './target'
 
 async function run([command, ...args]: string[]) {
   const channel = args[0] === '--community' ? 'community' : 'official'
@@ -22,7 +23,7 @@ async function run([command, ...args]: string[]) {
   }
   if (!path || path.startsWith('--') || rest.length || !['schemas', 'validate'].includes(command)) {
     throw new Error(
-      'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json>'
+      'Expected plugin:pack [--community] <build> <output> | plugin:verify [--community] <package.tgz> [integrity] | plugin:schemas [--community] <directory> | plugin:validate [--community] <plugin.json or directory>'
     )
   }
   if (command === 'schemas') {
@@ -34,8 +35,10 @@ async function run([command, ...args]: string[]) {
     }
   } else {
     const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
-    const { pluginId, version } = parse(readFileSync(path))
-    console.log(`Valid manifest for ${pluginId}@${version}`)
+    const directory = statSync(path).isDirectory()
+    const { pluginId, version } = parse(readFileSync(directory ? join(path, 'plugin.json') : path))
+    if (directory) checkListing(path, version)
+    console.log(`Valid ${directory ? 'plugin listing' : 'manifest'} for ${pluginId}@${version}`)
   }
 }
 

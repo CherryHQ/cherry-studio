@@ -12,16 +12,11 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import {
-  type PluginSettingsComponentProps,
-  usePluginRpcClient,
-  usePluginTranslation,
-  useWindow
-} from '@cherrystudio/plugin-sdk/ui'
+import { PluginErrorCode, type VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type { VcsEnvironment } from '@cherrystudio/protocol/domain/version-control'
 import { Button, Tooltip } from '@cherrystudio/ui'
-
-import type { VcsEnvStatus, VcsRpcContract } from './contract'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@renderer/hooks/plugins/pluginScope'
+import type { PluginSettingsComponentProps } from '@renderer/utils/pluginUi'
 
 const TONE = {
   neutral: { band: 'border-border-subtle bg-muted/40', chip: 'border-border-subtle text-muted-foreground' },
@@ -33,10 +28,10 @@ const TONE = {
 export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
   const windowApi = useWindow()
-  const client = usePluginRpcClient<VcsRpcContract>()
+  const client = usePluginRpcClient<VersionControlContract>()
   const [loading, setLoading] = useState(enabled)
   const [pluginDisabled, setPluginDisabled] = useState(!enabled)
-  const [status, setStatus] = useState<VcsEnvStatus | null>(null)
+  const [status, setStatus] = useState<VcsEnvironment | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [copiedCommand, setCopiedCommand] = useState(false)
   const requestIdRef = useRef(0)
@@ -84,7 +79,8 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
 
   const handleCopyInstallCommand = async () => {
     try {
-      await navigator.clipboard?.writeText('xcode-select --install')
+      if (!status?.copyText) return
+      await navigator.clipboard.writeText(status.copyText)
       setCopiedCommand(true)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => {
@@ -98,16 +94,20 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
 
   const checking = enabled && !pluginDisabled && loading && !status
 
+  const helpUrl = status?.helpUrl?.startsWith('https://') ? status.helpUrl : undefined
   const state =
     pluginDisabled || !enabled
       ? { tone: 'neutral' as const, Icon: PowerOff, spin: false, label: t('settings.status.disabled_badge') }
       : checking
         ? { tone: 'neutral' as const, Icon: Loader2, spin: true, label: t('common.loading') }
-        : status?.installed
-          ? { tone: 'success' as const, Icon: CheckCircle2, spin: false, label: t('settings.status.ready') }
-          : status?.reason === 'macos_clt_missing'
-            ? { tone: 'warning' as const, Icon: AlertTriangle, spin: false, label: t('settings.status.clt_missing') }
-            : { tone: 'error' as const, Icon: XCircle, spin: false, label: t('settings.status.missing') }
+        : status
+          ? {
+              tone: status.tone,
+              Icon: { success: CheckCircle2, warning: AlertTriangle, error: XCircle }[status.tone],
+              spin: false,
+              label: t(status.labelKey)
+            }
+          : { tone: 'error' as const, Icon: XCircle, spin: false, label: t('settings.status.title') }
 
   return (
     <div className="overflow-hidden rounded-xl border border-border/60 dark:border-border/80">
@@ -123,16 +123,18 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Tooltip title={t('settings.status.install_docs')} asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-              aria-label={t('settings.status.install_docs')}
-              onClick={() => void windowApi?.openExternalUrl('https://git-scm.com/downloads').catch(() => {})}>
-              <ExternalLink className="size-3.5" />
-            </Button>
-          </Tooltip>
+          {helpUrl && (
+            <Tooltip title={t('settings.status.install_docs')} asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground hover:text-foreground"
+                aria-label={t('settings.status.install_docs')}
+                onClick={() => void windowApi?.openExternalUrl(helpUrl).catch(() => {})}>
+                <ExternalLink className="size-3.5" />
+              </Button>
+            </Tooltip>
+          )}
           <Button variant="outline" size="sm" disabled={loading || !enabled} onClick={() => void refresh()}>
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
             <span>{t('settings.status.recheck')}</span>
@@ -160,44 +162,26 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
 
         {!pluginDisabled && enabled && status && (
           <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-            <div className="min-w-0">
-              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.version_label')}</div>
-              <div className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground">
-                {status.version ? `v${status.version}` : '—'}
+            {status.fields.map((field) => (
+              <div key={field.labelKey} className={field.wide ? 'min-w-0 sm:col-span-2' : 'min-w-0'}>
+                <div className="text-xs leading-4 text-muted-foreground">{t(field.labelKey)}</div>
+                <div className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground" title={field.value}>
+                  {field.value}
+                </div>
               </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.binary_label')}</div>
-              <div
-                className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
-                title={status.binaryPath ?? undefined}>
-                {status.binaryPath ?? '—'}
-              </div>
-            </div>
-            <div className="min-w-0 sm:col-span-2">
-              <div className="text-xs leading-4 text-muted-foreground">{t('settings.status.worktrees_root_label')}</div>
-              <div
-                className="mt-0.5 truncate font-mono text-[13px] leading-4.5 text-foreground"
-                title={status.worktreesRoot}>
-                {status.worktreesRoot}
-              </div>
-            </div>
+            ))}
           </div>
         )}
 
-        {!pluginDisabled && enabled && status && !status.installed && (
+        {!pluginDisabled && enabled && status?.hintKey && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-muted-foreground">
-            <span>
-              {status.reason === 'macos_clt_missing'
-                ? t('settings.status.clt_hint')
-                : t('settings.status.missing_hint')}
-            </span>
-            {status.reason === 'macos_clt_missing' && (
+            <span>{t(status.hintKey)}</span>
+            {status.copyText && (
               <button
                 type="button"
                 onClick={() => void handleCopyInstallCommand()}
                 className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted/60">
-                <span>xcode-select --install</span>
+                <span>{status.copyText}</span>
                 {copiedCommand ? (
                   <Check className="size-3 text-success" />
                 ) : (

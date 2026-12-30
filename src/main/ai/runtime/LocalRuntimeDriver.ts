@@ -25,6 +25,12 @@ import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { resolveLocalLaunch, type LocalLaunchTarget } from '../agentSession/localContext'
+import {
+  buildCachedAcpSessionInfo,
+  getCachedAcpCapabilities,
+  invalidateAcpCapabilities,
+  invalidateAcpCapabilitiesByPreset
+} from './acp/AcpCapabilityCache'
 import { buildAcpIdleSessionView } from './acp/acpPermissionPolicy'
 import { prepareAgentSessionWorkspaceDirectory } from './agentSessionWorkspace'
 import type { CliLaunchPolicy } from './cli/cliProgram'
@@ -40,12 +46,13 @@ import type {
 
 export type LocalAgentIdleSessionView = Pick<
   Extract<LocalAgentSessionView, { info: null }>,
-  'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
+  'cachedInfo' | 'connecting' | 'permissionUnavailable' | 'idleMode' | 'idleHostPermission' | 'idleLaunchPermission'
 >
 
 export type LocalAgentIdleSessionContext = {
   isOrdinaryConversation: boolean
   isConnecting: boolean
+  preferredModelId?: string
 }
 
 export type ResolvedLocalTerminalAuth = Pick<
@@ -60,6 +67,12 @@ interface LocalRuntimeAdapter {
     config: LocalAgentRuntime,
     cwd: string
   ): ReturnType<AgentSessionRuntimeDriver['connect']>
+  prewarm?(
+    input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
+    config: LocalAgentRuntime,
+    cwd: string
+  ): Promise<void>
+  closeWarmPools?(): Promise<void>
   listModels(config: LocalAgentConfiguration): Promise<LocalAgentModelCatalog>
   bindAccount?(config: LocalAgentConfiguration): RuntimeAccountAccess | Promise<RuntimeAccountAccess>
   check(config: LocalAgentConfiguration): Promise<LocalAgentProtocolInfo | void>
@@ -77,7 +90,11 @@ const idleSessionViewBuilders: Record<
   LocalAgentProtocol,
   (config: LocalAgentRuntime, context: LocalAgentIdleSessionContext) => LocalAgentIdleSessionView
 > = {
-  acp: buildAcpIdleSessionView,
+  acp: (config, context) => {
+    const cached = getCachedAcpCapabilities(config)
+    const cachedInfo = cached ? buildCachedAcpSessionInfo(cached, context.preferredModelId) : undefined
+    return buildAcpIdleSessionView(config, { ...context, cachedInfo })
+  },
   claude: (config) => ({ idleMode: getLocalAgentLaunchMode(config) }),
   codex: (config) => ({ idleMode: getLocalAgentLaunchMode(config) }),
   cursor: (config) => ({ idleMode: getLocalAgentLaunchMode(config) })
@@ -88,6 +105,46 @@ export function buildLocalIdleSessionView(
   context: LocalAgentIdleSessionContext
 ): LocalAgentIdleSessionView {
   return idleSessionViewBuilders[getLocalAgentProtocol(config.presetId)](config, context)
+}
+
+export function invalidateLocalAgentCapabilities(config: LocalAgentConfiguration): void {
+  if (getLocalAgentProtocol(config.presetId) === 'acp') {
+    invalidateAcpCapabilities(config)
+  }
+}
+
+export function invalidateLocalPresetCapabilities(presetId: string): void {
+  if (getLocalAgentProtocol(presetId) === 'acp') {
+    invalidateAcpCapabilitiesByPreset(presetId)
+  }
+}
+
+export function supportsLocalInteractivePrewarm(presetId?: string): boolean {
+  return getLocalAgentProtocol(presetId) === 'acp'
+}
+
+export async function prewarmLocalRuntimeSession(
+  input: Pick<LocalRuntimeConnectInput, 'sessionId' | 'agentId' | 'localPermissionMode' | 'localTarget'>,
+  config: LocalAgentRuntime,
+  cwd: string
+): Promise<void> {
+  const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+  await adapter.prewarm?.(input, config, cwd)
+}
+
+export async function closeLocalRuntimeWarmSession(sessionId: string, cwd?: string): Promise<void> {
+  const { closeWarmSession } = await import('./acp/acpDriver')
+  await closeWarmSession(sessionId, cwd)
+}
+
+export async function closeLocalRuntimeWarmPools(): Promise<void> {
+  const { closeWarmPools } = await import('./acp/acpDriver')
+  await closeWarmPools()
+}
+
+export async function invalidateLocalWarmAgent(agentId: string): Promise<void> {
+  const { invalidateWarmAgent } = await import('./acp/acpDriver')
+  await invalidateWarmAgent(agentId)
 }
 
 const localRuntimeAdapters: Record<LocalAgentProtocol, () => Promise<LocalRuntimeAdapter>> = {
@@ -110,6 +167,10 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
   }
   readonly type = 'local'
   readonly capabilities = ['agent-session'] as const
+  async retryWorkspaceCleanup(usageId: string): Promise<boolean> {
+    const { retryWarmWorkspaceCleanup } = await import('./acp/acpDriver')
+    return retryWarmWorkspaceCleanup(usageId)
+  }
   validateSession(session: AgentSessionEntity) {
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     if (!agent?.localRuntime?.enabled) throw new Error('Local agent is disabled')
@@ -132,6 +193,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       } catch (error) {
         if (target.kind !== 'resume' || !(error instanceof LocalAgentSessionRestoreError)) throw error
         released = false
+        input.onConnectionStage?.({ phase: 'rebuilding', startedAt: Date.now() })
         return await connect({ ...target, kind: 'new', replaces: target.context })
       }
     } catch (error) {
@@ -161,7 +223,6 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         'The native conversation cannot be restored; create a new session to continue'
       )
     }
-    await prepareAgentSessionWorkspaceDirectory(session)
     const { config, target } = launch
     const agent = session.agentId ? agentService.getAgent(session.agentId) : undefined
     const promptModelName =
@@ -170,11 +231,14 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       (!input.headless ? session.model : undefined) ??
       agent?.modelName ??
       undefined
-    const resolvedInstructions = agent?.instructions?.trim()
-      ? await replacePromptVariables(agent.instructions, promptModelName)
-      : undefined
+    const [, resolvedInstructions, adapter] = await Promise.all([
+      prepareAgentSessionWorkspaceDirectory(session),
+      agent?.instructions?.trim()
+        ? replacePromptVariables(agent.instructions, promptModelName)
+        : Promise.resolve(undefined),
+      localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
+    ])
     const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
-    const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
       return adapter.connect(

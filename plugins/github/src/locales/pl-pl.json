@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Opublikuj gałąź",
   "header.quick.pull": "Pobierz",
   "header.quick.push": "Wypchnij",
-  "header.quick.view_pr": "Wyświetl PR",
   "header.status.conflicts": "Rozwiąż konflikty przed zatwierdzeniem lub pobraniem",
   "header.status.dirty_count": "{{count}} zmian",
   "header.status.synced": "Aktualna",

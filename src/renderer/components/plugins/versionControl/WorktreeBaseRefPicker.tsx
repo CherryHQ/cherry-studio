@@ -1,24 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceProvisionerOptionsProps } from '@cherrystudio/plugin-sdk/ui/agent'
-import { Selector, Switch } from '@cherrystudio/ui'
+import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
+import type {
+  VcsBaseSelection,
+  VcsRefItem,
+  VersionControlOperations
+} from '@cherrystudio/protocol/domain/version-control'
+import { Button, Selector, Switch } from '@cherrystudio/ui'
+import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
+import type { AgentWorkspaceProvisionerOptionsProps } from '@renderer/utils/agentPluginSlots'
 
-import type { GitRefItem, VcsRpcContract } from './contract'
-import { GitRefPicker, useGitRefPicker } from './GitRefPickerPopover'
-import { formatRefDisplayName, toQualifiedLocalRef } from './groupGitRefs'
 import { useWorkspaceBranch } from './useWorkspaceBranch'
+import type { ChangeEvent } from './vcsChangesEvents'
+import { VcsRefPicker, useVcsRefPicker } from './VcsRefPickerPopover'
 
-function remoteSourceForItem(item: GitRefItem): { remote: string; ref: string } | undefined {
-  // Server resolves upstream for both local branches and remote-tracking refs via configured fetch refspecs.
-  return item.upstream
-}
-
-function WorktreeUpstreamHint({ item }: { readonly item: GitRefItem }) {
-  if (item.kind !== 'local' || !item.upstream) return null
-  const upstreamBranch = formatRefDisplayName(item.upstream.ref)
-  const source = item.upstream.remote + '/' + upstreamBranch
-  const hint = upstreamBranch === item.name ? item.upstream.remote : source
+function WorktreeUpstreamHint({ item }: { readonly item: VcsRefItem }) {
+  if (item.kind !== 'local' || !item.remote) return null
+  const { name: source, hint } = item.remote
   return (
     <span className="max-w-28 truncate text-[11px] text-muted-foreground" title={source}>
       {hint}
@@ -27,25 +25,18 @@ function WorktreeUpstreamHint({ item }: { readonly item: GitRefItem }) {
 }
 
 function WorktreeRemoteFooter({
-  activeRef,
-  fetchRemote,
-  fetchRef,
+  selection,
   onToggle
 }: {
-  readonly activeRef?: string
-  readonly fetchRemote?: string
-  readonly fetchRef?: string
-  readonly onToggle: (item: GitRefItem, wantRemote: boolean) => void
+  readonly selection?: VcsBaseSelection
+  readonly onToggle: (item: VcsRefItem, wantRemote: boolean) => void
 }) {
   const { t } = usePluginTranslation()
-  const { state } = useGitRefPicker()
+  const { state } = useVcsRefPicker()
   const item = state.activeItem
-  if (!item) return null
-  const remoteSource = remoteSourceForItem(item)
-  if (!remoteSource) return null
-  const source = remoteSource.remote + '/' + formatRefDisplayName(remoteSource.ref)
-  const label = t('worktree.options.use_upstream', { ref: source })
-  const checked = activeRef === item.ref && remoteSource.remote === fetchRemote && remoteSource.ref === fetchRef
+  if (!item?.remote) return null
+  const label = t('worktree.options.use_upstream', { ref: item.remote.name })
+  const checked = selection?.ref === item.ref && selection.usingRemote && selection.label === item.remote.name
 
   return (
     <Selector.Footer>
@@ -62,122 +53,89 @@ function WorktreeRemoteFooter({
  * selector. Lists unified local and remote refs with search, status tags, and a
  * persistent remote-fetch preference inherited across branch selections.
  */
-export function WorktreeBaseRefPicker(props: AgentWorkspaceProvisionerOptionsProps) {
-  return <WorkspaceBaseRefPicker key={`${props.workspaceId ?? ''}:${props.parentPath}`} {...props} />
+type Props = AgentWorkspaceProvisionerOptionsProps & { changeEvent?: ChangeEvent }
+
+export function WorktreeBaseRefPicker(props: Props) {
+  return (
+    <WorkspaceBaseRefPicker key={`${props.intent ?? ''}:${props.workspaceId ?? ''}:${props.parentPath}`} {...props} />
+  )
 }
 
-function WorkspaceBaseRefPicker({
-  workspaceId,
-  parentPath,
-  intent,
-  value,
-  onChange,
-  disabled
-}: AgentWorkspaceProvisionerOptionsProps) {
+function WorkspaceBaseRefPicker({ workspaceId, changeEvent, parentPath, intent, value, onChange, disabled }: Props) {
   const { t } = usePluginTranslation()
-  const rpc = usePluginRpcClient<VcsRpcContract>()
-  const [currentBranch, setCurrentBranch] = useWorkspaceBranch(parentPath, true)
-  const [defaultPreferRemote, setDefaultPreferRemote] = useState(false)
-  const valueRef = useRef(value)
-  valueRef.current = value
+  const rpc = usePluginRpcClient<VersionControlContract>()
+  const [currentBranch, setCurrentBranch] = useWorkspaceBranch(parentPath, true, changeEvent)
+  type Defaults = VersionControlOperations['refs']['getBaseDefaults']['output']
+  const [selection, setSelection] = useState<Defaults | null>()
+  const [attempt, retry] = useState(0)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
-  const requestedDefaultRef = useRef(false)
-
-  const readValue = (current: unknown) =>
-    typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : null
+  const published = useRef<unknown>(null)
 
   useEffect(() => {
-    if (requestedDefaultRef.current || intent === 'fork') return
-    requestedDefaultRef.current = true
-    const initial = readValue(valueRef.current)
-    if ((typeof initial?.baseRef === 'string' && initial.baseRef) || typeof initial?.fetchRef === 'string') return
+    if (value && value === published.current) return
+    published.current = null
+    setSelection(undefined)
+    const options =
+      value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
     const controller = new AbortController()
-    void rpc.worktree
-      .getBaseDefaults({ parentPath, ...(workspaceId ? { workspaceId } : {}) }, { signal: controller.signal })
+    void rpc.refs
+      .getBaseDefaults({ parentPath, workspaceId, intent, options }, { signal: controller.signal })
       .then((defaults) => {
         if (controller.signal.aborted) return
-        const resolvedPreferRemote = defaults.preferRemote ?? defaults.startFromRemote
-        setDefaultPreferRemote(resolvedPreferRemote)
-        if (!defaults.baseRef && !defaults.remote) return
-        const latest = readValue(valueRef.current)
-        if ((typeof latest?.baseRef === 'string' && latest.baseRef) || typeof latest?.fetchRef === 'string') return
-        const next: Record<string, unknown> = { ...latest }
-        if (defaults.baseRef) next.baseRef = defaults.baseRef
-        if (defaults.remote) {
-          next.fetchRemote = defaults.remote.remote
-          next.fetchRef = defaults.remote.ref
-        }
-        if (defaults.preferRemote !== undefined) next.preferRemote = defaults.preferRemote
-        else if (defaults.remote) next.preferRemote = true
-        onChangeRef.current(next)
+        setSelection(defaults)
+        if (!defaults.defaulted || !defaults.options) return
+        published.current = { ...defaults.retained, ...defaults.options }
+        onChangeRef.current(published.current)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!controller.signal.aborted) setSelection(null)
+      })
     return () => controller.abort()
-  }, [intent, parentPath, rpc, workspaceId])
+  }, [attempt, intent, parentPath, rpc, workspaceId, value])
 
-  const valueObj = readValue(value)
-  const selectedBaseRef = typeof valueObj?.baseRef === 'string' && valueObj.baseRef ? valueObj.baseRef : undefined
-  const activeRef = selectedBaseRef ?? (currentBranch ? toQualifiedLocalRef(currentBranch) : undefined)
-  const fetchRemote = typeof valueObj?.fetchRemote === 'string' ? valueObj.fetchRemote : undefined
-  const fetchRef = typeof valueObj?.fetchRef === 'string' ? valueObj.fetchRef : undefined
-  const remoteBase =
-    fetchRemote && fetchRef && fetchRef.startsWith('refs/heads/')
-      ? fetchRemote + '/' + formatRefDisplayName(fetchRef)
-      : undefined
-  const preferRemote =
-    typeof valueObj?.preferRemote === 'boolean' ? valueObj.preferRemote : Boolean(remoteBase) || defaultPreferRemote
-
-  const selectBase = (item: GitRefItem, wantRemote: boolean) => {
-    const remoteSource = wantRemote ? remoteSourceForItem(item) : undefined
-    const options = { ...valueObj, baseRef: item.ref, preferRemote: wantRemote } as Record<string, unknown>
-    delete options.fetchRemote
-    delete options.fetchRef
-    if (remoteSource) {
-      options.fetchRemote = remoteSource.remote
-      options.fetchRef = remoteSource.ref
-    }
-    onChange(options)
-    if (intent !== 'fork' && workspaceId) {
-      void rpc.worktree
-        .setBaseDefault?.({
-          workspaceId,
-          baseRef: item.ref,
-          fetchRemote: remoteSource?.remote,
-          fetchRef: remoteSource?.ref,
-          preferRemote: wantRemote
-        })
-        .catch(() => {})
-    }
+  if (selection === null) {
+    return (
+      <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => retry((n) => n + 1)}>
+        {t('changes.refresh')}
+      </Button>
+    )
   }
 
-  const displayRef =
-    remoteBase ?? (selectedBaseRef ? formatRefDisplayName(selectedBaseRef) : (currentBranch ?? undefined))
-  const triggerText = displayRef
-    ? t('worktree.options.based_on', { ref: displayRef })
-    : t('worktree.options.select_base')
+  const selectBase = (item: VcsRefItem, wantRemote: boolean) => {
+    const next = wantRemote ? item.preferredBase : item.base
+    if (!selection || !next.options) return
+    setSelection({ ...next, retained: selection.retained, persist: selection.persist })
+    published.current = { ...selection.retained, ...next.options }
+    onChange(published.current)
+    if (selection.persist && workspaceId) {
+      void rpc.refs.setBaseDefault({ workspaceId, options: next.options }).catch(() => {})
+    }
+  }
+  const preferRemote = selection?.preferRemote ?? false
+  const displayRef = selection?.label ?? currentBranch
+  const triggerText = !selection
+    ? t('common.loading')
+    : displayRef
+      ? t('worktree.options.based_on', { ref: displayRef })
+      : t('worktree.options.select_base')
 
   return (
-    <GitRefPicker.Root
+    <VcsRefPicker.Root
       parentPath={parentPath}
-      activeRef={activeRef}
-      disabled={disabled}
+      activeRef={selection?.ref}
+      disabled={disabled || !selection}
       onCurrentBranchChange={setCurrentBranch}
       onSelect={(item) => selectBase(item, preferRemote)}>
-      <GitRefPicker.Trigger text={triggerText} testId="worktree-base-ref-trigger" />
-      <GitRefPicker.Content side="top">
-        <GitRefPicker.List>
+      <VcsRefPicker.Trigger text={triggerText} testId="worktree-base-ref-trigger" />
+      <VcsRefPicker.Content side="top">
+        <VcsRefPicker.List>
           {(row) => (
-            <GitRefPicker.BranchRow row={row} hint={preferRemote ? <WorktreeUpstreamHint item={row.item} /> : null} />
+            <VcsRefPicker.BranchRow row={row} hint={preferRemote ? <WorktreeUpstreamHint item={row.item} /> : null} />
           )}
-        </GitRefPicker.List>
-        <WorktreeRemoteFooter
-          activeRef={activeRef}
-          fetchRemote={fetchRemote}
-          fetchRef={fetchRef}
-          onToggle={selectBase}
-        />
-      </GitRefPicker.Content>
-    </GitRefPicker.Root>
+        </VcsRefPicker.List>
+        <WorktreeRemoteFooter selection={selection} onToggle={selectBase} />
+      </VcsRefPicker.Content>
+    </VcsRefPicker.Root>
   )
 }

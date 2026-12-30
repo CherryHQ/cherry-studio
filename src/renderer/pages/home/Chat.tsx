@@ -394,7 +394,10 @@ const Chat: FC<Props> = (props) => {
         }
         topBarCenter={
           activeTopic && showIdentityCapsule ? (
-            <ConversationIdentityCapsule name={assistantName} title={topicName || undefined}>
+            <ConversationIdentityCapsule
+              name={assistantName}
+              title={topicName || undefined}
+              titleAction={{ label: `${t('chat.topics.edit.title')}: ${topicName}`, onClick: handleOpenRenameDialog }}>
               {({ iconOnly, nameRef }) => (
                 <ChatAssistantControl
                   assistantId={assistantContext.assistant?.id ?? null}

@@ -13,6 +13,8 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
 
 let currentLanguage = 'en'
+let sidebarWidth = 0
+const navigationListeners = new Map<string, (payload: unknown) => void>()
 
 const PINNED_FILES_TAB: Tab = {
   id: 'files',
@@ -89,7 +91,7 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useCache', () => ({
-  usePersistCacheReader: () => readPinnedTabsMock,
+  usePersistCacheReader: (key: string) => (key === 'ui.sidebar.width' ? () => sidebarWidth : readPinnedTabsMock),
   usePersistCache: (key: string) => {
     if (key === 'ui.tab.normal_tabs') return [normalTabsValue, setNormalTabsMock]
     if (key === 'ui.tab.active_tab_id') return [activeTabIdValue, setActiveTabIdMock]
@@ -120,8 +122,8 @@ vi.mock('@renderer/utils/routeTitle', async () => {
 })
 
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: vi.fn() },
-  useIpcOn: vi.fn()
+  ipcApi: { request: vi.fn().mockResolvedValue(undefined) },
+  useIpcOn: (event: string, listener: (payload: unknown) => void) => navigationListeners.set(event, listener)
 }))
 
 vi.mock('@renderer/hooks/useWindowInitData', () => ({
@@ -129,6 +131,7 @@ vi.mock('@renderer/hooks/useWindowInitData', () => ({
 }))
 
 import { useCloseConversationTabs, useMainWindowNavigation, useTabsContext } from '@renderer/hooks/tab'
+import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
 import { ipcApi } from '@renderer/ipc'
 
@@ -436,6 +439,8 @@ function TransientMiniAppPinner() {
 
 beforeEach(() => {
   currentLanguage = 'en'
+  sidebarWidth = 0
+  navigationListeners.clear()
   pinnedTabsValue = [PINNED_FILES_TAB]
   normalTabsValue = []
   activeTabIdValue = ''
@@ -448,6 +453,106 @@ afterEach(() => {
 })
 
 describe('TabsProvider', () => {
+  it.each([
+    ['navigation.open_route_requested', { to: '/app/knowledge?baseId=kb-1' }, '/app/knowledge?baseId=kb-1'],
+    [
+      'navigation.open_route_requested',
+      { to: '/settings/scheduled-tasks/task-1?runId=run-1' },
+      '/settings/scheduled-tasks/task-1?runId=run-1'
+    ],
+    [
+      'navigation.conversation_focus_or_open_requested',
+      {
+        requestId: 'notification',
+        target: { conversationType: 'agent', conversationId: 'session-1' },
+        title: 'Session',
+        messageId: 'older-message'
+      },
+      '/app/agents?sessionId=session-1'
+    ]
+  ] as const)('reuses the active sidebar tab for %s', (event, payload, destination) => {
+    sidebarWidth = 48
+    function Navigation() {
+      useMainWindowNavigation()
+      const { activeTab } = useTabsContext()
+      const conversationId = activeTab?.url === '/app/agents?sessionId=session-1' ? 'session-1' : undefined
+      const { locateMessageId } = useConversationLocateRequest({
+        navigationTabId: activeTab?.id,
+        activeConversationId: conversationId,
+        visibleConversationId: conversationId
+      })
+      return (
+        <>
+          <TabSnapshot />
+          <output aria-label="Message to locate">{locateMessageId}</output>
+        </>
+      )
+    }
+    render(
+      <TabsProvider initialDefaultTab={HOME_TAB}>
+        <Navigation />
+      </TabsProvider>
+    )
+
+    act(() => navigationListeners.get(event)!(payload))
+
+    expect(screen.getByTestId('tab-ids').textContent).toBe('files,home')
+    expect(screen.getByTestId('active-tab-id').textContent).toBe('home')
+    expect(screen.getByTestId('tab-urls').textContent).toBe(`/app/files,${destination}`)
+    if ('messageId' in payload) expect(screen.getByLabelText('Message to locate')).toHaveTextContent(payload.messageId)
+  })
+
+  it.each([
+    ['top-tab mode', 0, 'home'],
+    ['a pinned sidebar tab', 48, 'files']
+  ] as const)('keeps the source when navigating from %s', (_, width, sourceId) => {
+    sidebarWidth = width
+    activeTabIdValue = sourceId
+    function Navigation() {
+      useMainWindowNavigation()
+      return <TabSnapshot />
+    }
+    render(
+      <TabsProvider initialDefaultTab={HOME_TAB}>
+        <Navigation />
+      </TabsProvider>
+    )
+
+    act(() => navigationListeners.get('navigation.open_route_requested')!({ to: '/app/knowledge?baseId=kb-1' }))
+
+    const ids = screen.getByTestId('tab-ids').textContent.split(',')
+    expect(ids).toHaveLength(3)
+    expect(screen.getByTestId('active-tab-id').textContent).not.toBe(sourceId)
+    expect(screen.getByTestId('tab-urls').textContent.split(',')).toEqual(
+      expect.arrayContaining(['/app/files', '/app/chat', '/app/knowledge?baseId=kb-1'])
+    )
+  })
+
+  it('keeps explicit new-tab actions in sidebar mode', async () => {
+    sidebarWidth = 48
+    function Navigation() {
+      const { openConversationTab } = useConversationNavigation('agents')
+      return (
+        <>
+          <button type="button" onClick={() => openConversationTab('session-1')}>
+            Open in new tab
+          </button>
+          <TabSnapshot />
+        </>
+      )
+    }
+    render(
+      <TabsProvider initialDefaultTab={HOME_TAB}>
+        <Navigation />
+      </TabsProvider>
+    )
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open in new tab' }))
+
+    expect(screen.getByTestId('tab-ids').textContent.split(',')).toHaveLength(3)
+    expect(screen.getByTestId('tab-urls').textContent).toBe('/app/files,/app/chat,/app/agents?sessionId=session-1')
+  })
+
   it('preserves Settings on failed detach and selects the requested survivor only after success', async () => {
     function Navigation() {
       const { openTab, detachTab, activeTabId, tabs } = useTabsContext()

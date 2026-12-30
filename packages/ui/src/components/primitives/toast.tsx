@@ -83,6 +83,9 @@ const getToastLabels = (labels?: ToastLabelsInput): ToastLabels => ({
   ...resolveToastLabels(labels)
 })
 
+// Occurrence numbers only have to be unique, so every store can share one counter.
+let nextOccurrence = 1
+
 const createToastStore = () => {
   let toastQueue: ToastRecord[] = []
   const listeners = new Set<() => void>()
@@ -91,7 +94,6 @@ const createToastStore = () => {
   const remaining = new Map<string, number>()
   let paused = false
   const loadingTokens = new Map<string, symbol>()
-  let nextOccurrence = 1
 
   const notify = () => {
     listeners.forEach((listener) => listener())

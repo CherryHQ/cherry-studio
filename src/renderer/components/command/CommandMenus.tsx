@@ -1,5 +1,5 @@
-import { Slot } from '@radix-ui/react-slot'
 import { Check, Copy, Folder, ExternalLink, Pencil, Plus, Search, Settings } from 'lucide-react'
+import { Slot } from 'radix-ui/slot'
 import React, { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
