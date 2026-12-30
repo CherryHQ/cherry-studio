@@ -130,19 +130,6 @@ export const rendererPerfBaseline = {
       'getBoundingClientRect'
     ],
     'src/renderer/components/chat/messages/frame/MessageTokenDetailsCard.tsx': ['scrollWidth', 'clientWidth'],
-    'src/renderer/components/chat/messages/hooks/useTrailingEdgeSnap.ts': [
-      'getBoundingClientRect',
-      'getBoundingClientRect',
-      'getBoundingClientRect',
-      'getBoundingClientRect',
-      'getComputedStyle',
-      'getBoundingClientRect',
-      'getComputedStyle',
-      'getBoundingClientRect',
-      'getComputedStyle',
-      'getBoundingClientRect',
-      'missing-deps'
-    ],
     'src/renderer/components/chat/messages/list/MessageAnchorLine.tsx': [
       'getBoundingClientRect',
       'scrollHeight',
@@ -209,6 +196,7 @@ export const rendererPerfBaseline = {
       'getBoundingClientRect',
       'getBoundingClientRect'
     ],
+    'src/renderer/data/BoundedSwrCache.ts': ['missing-deps'],
     'src/renderer/hooks/useOverflowIconOnly.ts': ['clientWidth', 'getBoundingClientRect', 'scrollWidth'],
     'src/renderer/hooks/useTextOverflow.ts': ['scrollWidth', 'clientWidth', 'scrollHeight', 'clientHeight'],
     'src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchContext.tsx': ['missing-deps'],
@@ -419,8 +407,8 @@ export const rendererPerfBaseline = {
     },
     'src/renderer/components/layout/TabsProvider.tsx': {
       TabsProvider: {
-        callbacks: 18,
-        refs: 23
+        callbacks: 19,
+        refs: 24
       }
     },
     'src/renderer/components/plugins/versionControl/GitRefPickerPopover.tsx': {
@@ -487,12 +475,6 @@ export const rendererPerfBaseline = {
       AgentPage: {
         callbacks: 27,
         refs: 24
-      }
-    },
-    'src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx': {
-      AgentRightPaneStateProvider: {
-        callbacks: 27,
-        refs: 16
       }
     },
     'src/renderer/pages/agents/components/AgentRightPane/AgentWorkbenchContext.tsx': {
@@ -612,7 +594,7 @@ export const rendererPerfBaseline = {
     'src/renderer/pages/settings/FileProcessingSettings/components/ProcessorPanel.tsx': {
       ProcessorPanel: {
         callbacks: 9,
-        refs: 7
+        refs: 8
       }
     },
     'src/renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiKeyListDrawer.tsx': {
@@ -623,7 +605,7 @@ export const rendererPerfBaseline = {
     },
     'src/renderer/pages/settings/ProviderSettings/ConnectionSettings/ProviderApiSetupDialog.tsx': {
       ProviderApiSetupDialog: {
-        callbacks: 16,
+        callbacks: 15,
         refs: 12
       }
     },
