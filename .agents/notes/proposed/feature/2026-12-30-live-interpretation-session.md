@@ -65,13 +65,15 @@ A session is `starting`, `running`, `paused`, `reconnecting` or `stopping`, and 
 | Start with an unknown or unready engine, or an unsupported direction | Refused with a reason; the previous transcript stays | Prepare the engine or choose another |
 | Start while dictating, or while another interpretation is active | Refused as busy | Finish the other one first |
 | Start while text is being read aloud | Read-aloud stops, then the session starts | Start read-aloud again later |
-| Pause | Audio is no longer accepted; the engine finishes the open segment | Resume |
+| Pause | `paused` with reason `user`; audio is no longer accepted; the engine finishes the open segment | Resume |
 | The engine loses its connection | `reconnecting`; when the engine returns it reports the gap, then `running` | Automatic, or stop |
 | The engine fails or gives up | `failed` with a reason; the transcript stays | Start again, with the same or another engine |
 | Stop | The engine settles its last segment, then `stopped`; an engine that takes longer than five seconds is aborted | None needed |
-| The system sleeps or the screen locks | `paused` | Resume; it never resumes by itself |
+| The system sleeps or the screen locks | `paused` with reason `system-sleep` or `screen-locked` | Resume; it never resumes by itself |
 | A window opens in the middle of a session | It reads the snapshot and applies events with a higher sequence | None needed |
 | The application quits | The engine is aborted and the transcript is lost | None in this layer |
+
+The reason names what paused the session, so a window can say why captions stopped and offer to continue. It stays until the session is resumed: when the user pauses and the screen then locks, the reason is still `user`.
 
 The transcript stays in memory after a session ends so it can be read and copied. The next session replaces it.
 
@@ -117,6 +119,7 @@ No stored data, preference or existing route changes. Dictation and read-aloud b
 - AC8 — System sleep or a locked screen pauses the session until someone resumes it, and the computer is kept awake only while the session is working. (verification: unit)
 - AC9 — In development the scripted engines replay corrected words, a change of speaker, silence, a connection gap and an error; a packaged application contains no scripted engine. (verification: packaged artifact)
 - AC10 — In the running application, two windows show the same captions for one session, including a window opened after it started. (verification: Electron)
+- AC11 — A paused session and its snapshot say whether the user, a locked screen or system sleep paused it, and a later cause does not replace that reason before the session is resumed. (verification: unit)
 
 ## Risks
 
