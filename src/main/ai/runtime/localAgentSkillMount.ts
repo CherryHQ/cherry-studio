@@ -1,0 +1,304 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+import { application } from '@application'
+import { buildSkillCommandPrompt, skillCommand, type RuntimeSkillCommand } from '@cherrystudio/agent-runtime'
+import { loggerService } from '@logger'
+import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import type { OverlayLink } from '@main/ai/runtime/cli/launchOverlay'
+import { skillService } from '@main/ai/skills/SkillService'
+import { findSkillMdPath } from '@main/utils/markdownParser'
+import { isAgentSkillName, parseAgentSlashCommand } from '@shared/ai/agentSessionSlashCommands'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+
+import { expandComposerSkillChips } from './skillCommands'
+
+const logger = loggerService.withContext('LocalAgentSkillMount')
+
+export type LocalAgentSkillMountSpec =
+  | { readonly kind: 'claude-plugin' }
+  | { readonly kind: 'config-content'; readonly envVar: string }
+  | {
+      readonly kind: 'home-overlay'
+      readonly envVar: string
+      readonly defaultHomeSegments: readonly string[]
+      readonly windowsLocalAppDataSegments?: readonly string[]
+      readonly skillsSubdir: string
+      readonly fallbackWhenNonDefaultEnv?: {
+        readonly envVars: readonly string[]
+        readonly defaultValue?: string
+        readonly reason: string
+      }
+      readonly parentConfigDirEnv?: {
+        readonly envVar: string
+        readonly childSegments: readonly string[]
+      }
+    }
+
+const LOCAL_AGENT_SKILL_MOUNT_SPECS: Readonly<Record<string, LocalAgentSkillMountSpec>> = Object.freeze({
+  claude: { kind: 'claude-plugin' },
+  codex: { kind: 'home-overlay', envVar: 'CODEX_HOME', defaultHomeSegments: ['.codex'], skillsSubdir: 'skills' }
+})
+
+export function getLocalAgentSkillMountSpec(presetId: string | undefined): LocalAgentSkillMountSpec | undefined {
+  return presetId ? LOCAL_AGENT_SKILL_MOUNT_SPECS[presetId] : undefined
+}
+
+export type LocalAgentSkillMountResult =
+  | { mode: 'none' }
+  | { mode: 'claude-plugin'; pluginPath: string }
+  | { mode: 'config-content'; envOverrides: Record<string, string>; skillsDir: string }
+  | { mode: 'home-overlay'; envVar: string; realHome: string; links: OverlayLink[] }
+  | { mode: 'fallback'; reason: string }
+
+function symlinkType(isDirectory: boolean): 'junction' | 'dir' | 'file' {
+  if (process.platform === 'win32') return isDirectory ? 'junction' : 'file'
+  return isDirectory ? 'dir' : 'file'
+}
+
+async function ensureSymlink(target: string, linkPath: string, isDirectory: boolean): Promise<void> {
+  try {
+    const stat = await fs.lstat(linkPath)
+    if (stat.isSymbolicLink()) {
+      const existing = await fs.readlink(linkPath)
+      if (path.resolve(path.dirname(linkPath), existing) === path.resolve(target)) return
+      await fs.unlink(linkPath)
+    } else {
+      await fs.rm(linkPath, { recursive: true, force: true })
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  await fs.symlink(target, linkPath, symlinkType(isDirectory))
+}
+
+async function pruneManagedEntries(dir: string, keep: ReadonlySet<string>): Promise<void> {
+  let entries: string[]
+  try {
+    entries = await fs.readdir(dir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  for (const name of entries) {
+    if (keep.has(name)) continue
+    const entryPath = path.join(dir, name)
+    const stat = await fs.lstat(entryPath)
+    if (stat.isSymbolicLink()) await fs.unlink(entryPath)
+    else await fs.rm(entryPath, { recursive: true, force: true })
+  }
+}
+
+function isSymlinkPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'EPERM' || code === 'EACCES'
+}
+
+export function computeMountedSkillsDigest(skills: readonly AttachedLocalSkillDescriptor[]): string {
+  const canonical = skills
+    .map((skill) => `${skill.folderName}\0${path.resolve(skill.directory)}`)
+    .sort()
+    .join('\n')
+  return createHash('sha256').update(canonical).digest('hex').slice(0, 16)
+}
+
+/** Resolve all globally-enabled and agent-enabled Cherry skills for a custom local Agent. */
+export async function resolveCustomLocalAgentSkills(agentId: string): Promise<AttachedLocalSkillDescriptor[]> {
+  const skills = await skillService.list({ agentId })
+  return skills
+    .filter((skill) => skill.isEnabled)
+    .map((skill) => ({
+      id: skill.id,
+      name: skill.name,
+      folderName: skill.folderName,
+      description: skill.description ?? '',
+      directory: skillService.getInstalledSkillDirectory(skill)
+    }))
+}
+
+/** Stage native skill mounts (Claude plugin or declarative launch-overlay links) or fall back to the MCP skills bridge. */
+export async function prepareLocalAgentSkillMount({
+  agentId,
+  presetId,
+  baseEnv,
+  skills,
+  agentsDataRoot,
+  homeDir,
+  platform = process.platform
+}: {
+  agentId: string
+  presetId: string | undefined
+  baseEnv: Readonly<Record<string, string | undefined>>
+  skills: readonly AttachedLocalSkillDescriptor[]
+  agentsDataRoot?: string
+  homeDir?: string
+  platform?: NodeJS.Platform
+}): Promise<LocalAgentSkillMountResult> {
+  if (skills.length === 0) return { mode: 'none' }
+  const spec = getLocalAgentSkillMountSpec(presetId)
+  if (!spec) return { mode: 'fallback', reason: 'no-native-mount-spec' }
+
+  const dataRoot = agentsDataRoot ?? application.getPath('feature.agents.data')
+  const resolvedHomeDir = homeDir ?? application.getPath('sys.home')
+  try {
+    if (spec.kind === 'claude-plugin') {
+      const digest = computeMountedSkillsDigest(skills)
+      const pluginPath = path.join(dataRoot, agentId, 'skill-mounts', `claude-${digest}`)
+      const manifestDir = path.join(pluginPath, '.claude-plugin')
+      const skillsDir = path.join(pluginPath, 'skills')
+      await fs.mkdir(manifestDir, { recursive: true })
+      await fs.mkdir(skillsDir, { recursive: true })
+      await fs.writeFile(
+        path.join(manifestDir, 'plugin.json'),
+        `${JSON.stringify({ name: 'cherry-agent-skills' }, null, 2)}\n`,
+        'utf8'
+      )
+      const keep = new Set<string>()
+      for (const skill of skills) {
+        keep.add(skill.folderName)
+        await ensureSymlink(skill.directory, path.join(skillsDir, skill.folderName), true)
+      }
+      await pruneManagedEntries(skillsDir, keep)
+      return { mode: 'claude-plugin', pluginPath }
+    }
+
+    if (spec.kind === 'config-content') {
+      return { mode: 'fallback', reason: 'no-native-mount-spec' }
+    }
+
+    if (spec.fallbackWhenNonDefaultEnv) {
+      const { envVars, defaultValue = 'default', reason } = spec.fallbackWhenNonDefaultEnv
+      const configuredValue = envVars.map((key) => baseEnv[key]?.trim()).find(Boolean)
+      if (configuredValue && configuredValue !== defaultValue) {
+        return { mode: 'fallback', reason }
+      }
+    }
+
+    const envHome = baseEnv[spec.envVar]?.trim()
+    let realHome: string
+    if (envHome) {
+      realHome = envHome
+    } else if (spec.parentConfigDirEnv && baseEnv[spec.parentConfigDirEnv.envVar]?.trim()) {
+      realHome = path.join(
+        path.resolve(resolvedHomeDir, baseEnv[spec.parentConfigDirEnv.envVar]!.trim()),
+        ...spec.parentConfigDirEnv.childSegments
+      )
+    } else if (platform === 'win32' && spec.windowsLocalAppDataSegments) {
+      realHome = path.join(
+        baseEnv.LOCALAPPDATA?.trim() || path.join(resolvedHomeDir, 'AppData', 'Local'),
+        ...spec.windowsLocalAppDataSegments
+      )
+    } else {
+      realHome = path.join(resolvedHomeDir, ...spec.defaultHomeSegments)
+    }
+
+    const links: OverlayLink[] = []
+    for (const skill of skills) {
+      const stat = await fs.stat(skill.directory)
+      if (!stat.isDirectory()) throw new Error(`Skill directory is not a directory: ${skill.directory}`)
+      links.push({
+        relativePath: path.join(spec.skillsSubdir, skill.folderName),
+        targetPath: skill.directory,
+        directory: true
+      })
+    }
+
+    return { mode: 'home-overlay', envVar: spec.envVar, realHome, links }
+  } catch (error) {
+    if (isSymlinkPermissionError(error)) {
+      logger.warn('Falling back to MCP skills bridge due to symlink permissions', { agentId, presetId, error })
+      return { mode: 'fallback', reason: 'symlink-permission' }
+    }
+    logger.warn('Falling back to MCP skills bridge after native mount failure', { agentId, presetId, error })
+    return { mode: 'fallback', reason: 'mount-error' }
+  }
+}
+
+/** Build a compact system-prompt appendix directing a local Agent to read attached skills via `cherry_skills`. */
+export function buildLocalAgentSkillPromptAppendix(skills: readonly AttachedLocalSkillDescriptor[]): string {
+  if (skills.length === 0) return ''
+  const lines = skills.map((skill) => {
+    const desc = skill.description.trim()
+    return desc
+      ? `- **${skill.name}** (\`${skill.folderName}\`): ${desc}`
+      : `- **${skill.name}** (\`${skill.folderName}\`)`
+  })
+  return [
+    '<attached_skills>',
+    'The following Cherry Studio skills are attached to this Agent profile.',
+    'When a task matches a skill, call the `cherry_skills` MCP server (`read_skill` and, if needed, `read_skill_file`) to load its instructions and supporting files before proceeding:',
+    ...lines,
+    '</attached_skills>'
+  ].join('\n')
+}
+
+function buildCustomLocalSkillBridgePrompt(folderName: string, args: string): string {
+  const instruction = `Use the \`cherry_skills\` MCP server (\`read_skill\` with name ${JSON.stringify(folderName)}, and \`read_skill_file\` if needed) to load the Skill instructions and follow them for this request.`
+  return args ? `${instruction}\n\n${args}` : instruction
+}
+
+/** List Cherry-attached skills as offline `/skill:<folderName>` commands for a custom local Agent. */
+export async function listCustomLocalAgentSkillCommands(agentId: string): Promise<RuntimeSkillCommand[]> {
+  const skills = await resolveCustomLocalAgentSkills(agentId)
+  const seen = new Set<string>()
+  const commands: RuntimeSkillCommand[] = []
+  for (const skill of skills) {
+    const skillMdPath = await findSkillMdPath(skill.directory)
+    if (!skillMdPath) continue
+    const command = skillCommand({
+      name: skill.folderName,
+      description: skill.description,
+      filePath: skillMdPath
+    })
+    if (!command || seen.has(command.name)) continue
+    seen.add(command.name)
+    commands.push(command)
+  }
+  return commands
+}
+
+/** Expand `/skill:<folderName>` slash commands and composer skill chips for Cherry-attached local Agent skills. */
+export async function expandCustomLocalSkillPrompt(
+  message: AgentSessionMessageEntity,
+  attachedSkills: readonly AttachedLocalSkillDescriptor[] | undefined,
+  useSkillBridge: boolean
+): Promise<AgentSessionMessageEntity> {
+  if (!attachedSkills?.length || message.delivery || !message.data.parts?.length) return message
+
+  const byFolderName = new Map(attachedSkills.map((skill) => [skill.folderName, skill]))
+  const formatForSkill = async (skill: AttachedLocalSkillDescriptor, args: string): Promise<string | undefined> => {
+    if (useSkillBridge) return buildCustomLocalSkillBridgePrompt(skill.folderName, args)
+    const skillMdPath = await findSkillMdPath(skill.directory)
+    return skillMdPath ? buildSkillCommandPrompt(skillMdPath, args) : undefined
+  }
+
+  let current = message
+  const first = current.data.parts?.find((part) => part.type === 'text')
+  const invocation = first && parseAgentSlashCommand(first.text)
+  if (invocation && isAgentSkillName(invocation.name)) {
+    const skill = byFolderName.get(invocation.name.slice('skill:'.length))
+    const expanded = skill ? await formatForSkill(skill, invocation.args) : undefined
+    if (expanded && first && current.data.parts) {
+      current = {
+        ...current,
+        data: {
+          ...current.data,
+          parts: current.data.parts.map((part) => (part === first ? { ...first, text: expanded } : part))
+        }
+      }
+    }
+  }
+
+  return expandComposerSkillChips(
+    current,
+    async () => async (folderName) => {
+      const skill = byFolderName.get(folderName)
+      if (!skill) return undefined
+      if (useSkillBridge) return skill.folderName
+      return (await findSkillMdPath(skill.directory)) ?? undefined
+    },
+    (descriptor) =>
+      useSkillBridge ? buildCustomLocalSkillBridgePrompt(descriptor, '') : buildSkillCommandPrompt(descriptor, '')
+  )
+}
