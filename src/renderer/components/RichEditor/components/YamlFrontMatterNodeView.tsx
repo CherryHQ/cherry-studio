@@ -1,6 +1,6 @@
 import { type NodeViewProps, NodeViewWrapper } from '@tiptap/react'
 import { Calendar, Check, FileText, Hash, MoreHorizontal, Plus, Tag as TagIcon, Trash2, Type, X } from 'lucide-react'
-import React, { use, useCallback, useId, useMemo, useRef, useState } from 'react'
+import React, { use, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { type Document, isMap, parseDocument, stringify } from 'yaml'
@@ -19,6 +19,132 @@ interface ParsedProperty {
   key: string
   value: any
   type: 'string' | 'array' | 'date' | 'number' | 'boolean'
+}
+
+interface YamlFrontMatterActionDeps {
+  doc: Document | null
+  duplicateKey: boolean
+  editor: NodeViewProps['editor']
+  getPos: NodeViewProps['getPos']
+  newKey: string
+  nodeAttrs: NodeViewProps['node']['attrs']
+  parsedProperties: ParsedProperty[]
+  setArrayInputValues: React.Dispatch<React.SetStateAction<Record<string, string>>>
+  setEditingProperty: React.Dispatch<React.SetStateAction<string | null>>
+  setNewPropertyName: React.Dispatch<React.SetStateAction<string>>
+  setShowAddProperty: React.Dispatch<React.SetStateAction<boolean>>
+  setShowArrayInput: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
+  updateAttributes: NodeViewProps['updateAttributes']
+}
+
+function createYamlFrontMatterActions(depsRef: { current: YamlFrontMatterActionDeps }) {
+  const updateYaml = (value: Document | Record<string, unknown>) => {
+    const { editor, getPos, nodeAttrs, updateAttributes } = depsRef.current
+    try {
+      const contentWithFence = stringify(value) + '---'
+      const pos = typeof getPos === 'function' ? getPos() : undefined
+      if (typeof pos === 'number') {
+        const attrs = editor.state.doc.nodeAt(pos)?.attrs ?? nodeAttrs
+        editor.view.dispatch(
+          editor.state.tr
+            .setNodeMarkup(pos, undefined, { ...attrs, content: contentWithFence })
+            .setMeta(RICH_EDITOR_USER_COMMAND_META, true)
+        )
+      } else {
+        updateAttributes({ content: contentWithFence })
+      }
+    } catch (error) {
+      logger.error('Failed to update YAML:', error as Error)
+    }
+  }
+
+  const updateYamlFromProperties = (properties: ParsedProperty[]) =>
+    updateYaml(Object.fromEntries(properties.map(({ key, value }) => [key, value])))
+
+  const handlePropertyChange = (key: string, newValue: any) => {
+    const { parsedProperties, setEditingProperty } = depsRef.current
+    const updatedProperties = parsedProperties.map((prop) => (prop.key === key ? { ...prop, value: newValue } : prop))
+    updateYamlFromProperties(updatedProperties)
+    setEditingProperty(null)
+  }
+
+  const handleRemoveArrayItem = (key: string, index: number) => {
+    const { parsedProperties } = depsRef.current
+    const property = parsedProperties.find((p) => p.key === key)
+    if (property && Array.isArray(property.value)) {
+      const newArray = property.value.filter((_, i) => i !== index)
+      handlePropertyChange(key, newArray)
+    }
+  }
+
+  const handleAddArrayItem = (key: string, value: string) => {
+    if (!value.trim()) return
+
+    const { parsedProperties, setArrayInputValues, setShowArrayInput } = depsRef.current
+    const property = parsedProperties.find((p) => p.key === key)
+    if (property && Array.isArray(property.value)) {
+      const newArray = [...property.value, value.trim()]
+      handlePropertyChange(key, newArray)
+      setArrayInputValues((prev) => ({ ...prev, [key]: '' }))
+      setShowArrayInput((prev) => ({ ...prev, [key]: false }))
+    }
+  }
+
+  const handleAddProperty = () => {
+    const { doc, duplicateKey, newKey, setNewPropertyName, setShowAddProperty } = depsRef.current
+    if (doc && newKey && !duplicateKey) {
+      const next = doc.clone()
+      next.set(newKey, '')
+      updateYaml(next)
+    }
+    setNewPropertyName('')
+    setShowAddProperty(false)
+  }
+
+  const handleDeleteProperty = (propertyKey: string) => {
+    const { parsedProperties } = depsRef.current
+    const updatedProperties = parsedProperties.filter((prop) => prop.key !== propertyKey)
+    updateYamlFromProperties(updatedProperties)
+  }
+
+  const handleChangePropertyType = (propertyKey: string, newType: ParsedProperty['type']) => {
+    const { parsedProperties } = depsRef.current
+    const updatedProperties = parsedProperties.map((prop) => {
+      if (prop.key === propertyKey) {
+        let newValue = prop.value
+        // Convert value based on new type
+        switch (newType) {
+          case 'array':
+            newValue = Array.isArray(prop.value) ? prop.value : [String(prop.value)]
+            break
+          case 'number':
+            newValue = typeof prop.value === 'number' ? prop.value : Number(String(prop.value)) || 0
+            break
+          case 'boolean':
+            newValue = typeof prop.value === 'boolean' ? prop.value : String(prop.value).toLowerCase() === 'true'
+            break
+          case 'string':
+            newValue = String(prop.value)
+            break
+          case 'date':
+            newValue = prop.value instanceof Date ? prop.value.toISOString().split('T')[0] : String(prop.value)
+            break
+        }
+        return { ...prop, type: newType, value: newValue }
+      }
+      return prop
+    })
+    updateYamlFromProperties(updatedProperties)
+  }
+
+  return {
+    handleAddArrayItem,
+    handleAddProperty,
+    handleChangePropertyType,
+    handleDeleteProperty,
+    handlePropertyChange,
+    handleRemoveArrayItem
+  }
 }
 
 const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, selected, getPos }) => {
@@ -111,125 +237,66 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
     [t]
   )
 
-  const updateYaml = useCallback(
-    (value: Document | Record<string, unknown>) => {
-      try {
-        const contentWithFence = stringify(value) + '---'
-        const pos = typeof getPos === 'function' ? getPos() : undefined
-        if (typeof pos === 'number') {
-          const attrs = editor.state.doc.nodeAt(pos)?.attrs ?? node.attrs
-          editor.view.dispatch(
-            editor.state.tr
-              .setNodeMarkup(pos, undefined, { ...attrs, content: contentWithFence })
-              .setMeta(RICH_EDITOR_USER_COMMAND_META, true)
-          )
-        } else {
-          updateAttributes({ content: contentWithFence })
-        }
-      } catch (error) {
-        logger.error('Failed to update YAML:', error as Error)
-      }
-    },
-    [editor, getPos, node.attrs, updateAttributes]
-  )
-
-  const updateYamlFromProperties = useCallback(
-    (properties: ParsedProperty[]) => updateYaml(Object.fromEntries(properties.map(({ key, value }) => [key, value]))),
-    [updateYaml]
-  )
-
-  // Handle property value change
-  const handlePropertyChange = useCallback(
-    (key: string, newValue: any) => {
-      const updatedProperties = parsedProperties.map((prop) => (prop.key === key ? { ...prop, value: newValue } : prop))
-      updateYamlFromProperties(updatedProperties)
-      setEditingProperty(null)
-    },
-    [parsedProperties, updateYamlFromProperties]
-  )
-
-  // Handle array item removal
-  const handleRemoveArrayItem = useCallback(
-    (key: string, index: number) => {
-      const property = parsedProperties.find((p) => p.key === key)
-      if (property && Array.isArray(property.value)) {
-        const newArray = property.value.filter((_, i) => i !== index)
-        handlePropertyChange(key, newArray)
-      }
-    },
-    [parsedProperties, handlePropertyChange]
-  )
-
-  // Handle array item addition
-  const handleAddArrayItem = useCallback(
-    (key: string, value: string) => {
-      if (!value.trim()) return
-
-      const property = parsedProperties.find((p) => p.key === key)
-      if (property && Array.isArray(property.value)) {
-        const newArray = [...property.value, value.trim()]
-        handlePropertyChange(key, newArray)
-        setArrayInputValues((prev) => ({ ...prev, [key]: '' }))
-        setShowArrayInput((prev) => ({ ...prev, [key]: false }))
-      }
-    },
-    [parsedProperties, handlePropertyChange]
-  )
-
-  // Add new property
   const newKey = newPropertyName.trim()
   const duplicateKey = parsedProperties.some((property) => property.key === newKey)
-  const handleAddProperty = useCallback(() => {
-    if (doc && newKey && !duplicateKey) {
-      const next = doc.clone()
-      next.set(newKey, '')
-      updateYaml(next)
+  const [depsRef] = useState<{ current: YamlFrontMatterActionDeps }>(() => ({
+    current: {
+      doc,
+      duplicateKey,
+      editor,
+      getPos,
+      newKey,
+      nodeAttrs: node.attrs,
+      parsedProperties,
+      setArrayInputValues,
+      setEditingProperty,
+      setNewPropertyName,
+      setShowAddProperty,
+      setShowArrayInput,
+      updateAttributes
     }
-    setNewPropertyName('')
-    setShowAddProperty(false)
-  }, [doc, newKey, duplicateKey, updateYaml])
-
-  // Delete property
-  const handleDeleteProperty = useCallback(
-    (propertyKey: string) => {
-      const updatedProperties = parsedProperties.filter((prop) => prop.key !== propertyKey)
-      updateYamlFromProperties(updatedProperties)
-    },
-    [parsedProperties, updateYamlFromProperties]
-  )
-
-  // Change property type
-  const handleChangePropertyType = useCallback(
-    (propertyKey: string, newType: ParsedProperty['type']) => {
-      const updatedProperties = parsedProperties.map((prop) => {
-        if (prop.key === propertyKey) {
-          let newValue = prop.value
-          // Convert value based on new type
-          switch (newType) {
-            case 'array':
-              newValue = Array.isArray(prop.value) ? prop.value : [String(prop.value)]
-              break
-            case 'number':
-              newValue = typeof prop.value === 'number' ? prop.value : Number(String(prop.value)) || 0
-              break
-            case 'boolean':
-              newValue = typeof prop.value === 'boolean' ? prop.value : String(prop.value).toLowerCase() === 'true'
-              break
-            case 'string':
-              newValue = String(prop.value)
-              break
-            case 'date':
-              newValue = prop.value instanceof Date ? prop.value.toISOString().split('T')[0] : String(prop.value)
-              break
-          }
-          return { ...prop, type: newType, value: newValue }
-        }
-        return prop
-      })
-      updateYamlFromProperties(updatedProperties)
-    },
-    [parsedProperties, updateYamlFromProperties]
-  )
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      doc,
+      duplicateKey,
+      editor,
+      getPos,
+      newKey,
+      nodeAttrs: node.attrs,
+      parsedProperties,
+      setArrayInputValues,
+      setEditingProperty,
+      setNewPropertyName,
+      setShowAddProperty,
+      setShowArrayInput,
+      updateAttributes
+    }
+  }, [
+    depsRef,
+    doc,
+    duplicateKey,
+    editor,
+    getPos,
+    newKey,
+    node.attrs,
+    parsedProperties,
+    setArrayInputValues,
+    setEditingProperty,
+    setNewPropertyName,
+    setShowAddProperty,
+    setShowArrayInput,
+    updateAttributes
+  ])
+  const [actions] = useState(() => createYamlFrontMatterActions(depsRef))
+  const {
+    handleAddArrayItem,
+    handleAddProperty,
+    handleChangePropertyType,
+    handleDeleteProperty,
+    handlePropertyChange,
+    handleRemoveArrayItem
+  } = actions
 
   const buildPropertyMenuItems = (property: ParsedProperty): MenuAction[] => [
     {
@@ -442,7 +509,7 @@ const YamlFrontMatterNodeView: React.FC<NodeViewProps> = ({ node, updateAttribut
         ))}
 
         {!doc ? (
-          <pre className="whitespace-pre-wrap wrap-anywhere">{yamlContent}</pre>
+          <pre className="wrap-anywhere whitespace-pre-wrap">{yamlContent}</pre>
         ) : showAddProperty ? (
           <div className="flex min-h-8 items-center rounded-md px-2 py-1.5 hover:bg-accent">
             <div className="mr-2 flex size-6 shrink-0 items-center justify-center text-muted-foreground">

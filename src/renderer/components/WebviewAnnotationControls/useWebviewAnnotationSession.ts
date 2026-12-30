@@ -1,6 +1,6 @@
 import type { WebviewTag } from 'electron'
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
@@ -22,6 +22,7 @@ interface SessionState {
   count: number
   copying: boolean
   documentSessionId: string | null
+  provisionalNavigation: boolean
   editor: EditorState | null
 }
 
@@ -35,7 +36,14 @@ interface EditorState {
 
 type SessionStateUpdate = SessionState | ((current: SessionState) => SessionState)
 
-const EMPTY_STATE: SessionState = { enabled: false, count: 0, copying: false, documentSessionId: null, editor: null }
+const EMPTY_STATE: SessionState = {
+  enabled: false,
+  count: 0,
+  copying: false,
+  documentSessionId: null,
+  provisionalNavigation: false,
+  editor: null
+}
 
 function createSessionStore() {
   let snapshot = EMPTY_STATE
@@ -54,6 +62,7 @@ function createSessionStore() {
         snapshot.count === next.count &&
         snapshot.copying === next.copying &&
         snapshot.documentSessionId === next.documentSessionId &&
+        snapshot.provisionalNavigation === next.provisionalNavigation &&
         snapshot.editor === next.editor)
     ) {
       return
@@ -64,6 +73,8 @@ function createSessionStore() {
 
   return { getSnapshot, subscribe, setState }
 }
+
+type SessionStore = ReturnType<typeof createSessionStore>
 
 export interface WebviewAnnotationSavedPayload {
   updated: boolean
@@ -111,6 +122,16 @@ interface ProvisionalNavigation {
   restoreEnabled: boolean
 }
 
+interface WebviewAnnotationSessionDeps {
+  accent: string
+  accentForeground: string
+  isHostActive: boolean
+  locale: WebviewAnnotationLocale
+  onAnnotationSaved?: (payload: WebviewAnnotationSavedPayload) => void
+  target: WebviewAnnotationTarget
+  theme: 'light' | 'dark'
+}
+
 const snapshotEnvelope = (value: unknown) => {
   if (!value || typeof value !== 'object') return null
   const envelope = value as Record<string, unknown>
@@ -122,6 +143,226 @@ const snapshotEnvelope = (value: unknown) => {
     return null
   }
   return { sessionId: envelope.sessionId, requestId: envelope.requestId }
+}
+
+class WebviewAnnotationSessionController {
+  binding: Binding | null = null
+  sessionId: string | null = null
+  retiredSessions = new Set<string>()
+  pendingSnapshot: PendingSnapshot | null = null
+  operation: CopyOperation | null = null
+  provisionalNavigation: ProvisionalNavigation | null = null
+  copyInFlight = false
+  generation = 0
+
+  constructor(
+    private readonly store: SessionStore,
+    private readonly depsRef: { current: WebviewAnnotationSessionDeps }
+  ) {}
+
+  getConfiguration() {
+    const { accent, accentForeground, locale, theme } = this.depsRef.current
+    return { locale, theme, accent, accentForeground }
+  }
+
+  async sendCommand(attachedWebview: WebviewTag, command: WebviewAnnotationHostCommand): Promise<boolean> {
+    try {
+      await attachedWebview.send(WEBVIEW_ANNOTATION_BRIDGE_CHANNEL, command)
+      return true
+    } catch (error) {
+      logger.debug('Failed to send webview annotation command', { error })
+      return false
+    }
+  }
+
+  rejectPendingSnapshot(message: string) {
+    const pending = this.pendingSnapshot
+    if (!pending) return
+    this.pendingSnapshot = null
+    clearTimeout(pending.timeout)
+    pending.reject(new Error(message))
+  }
+
+  invalidateOperation(message: string) {
+    this.generation++
+    this.rejectPendingSnapshot(message)
+  }
+
+  isSessionCurrent(binding: Binding, sessionId: string, generation: number) {
+    return (
+      this.binding === binding &&
+      this.sessionId === sessionId &&
+      !this.provisionalNavigation &&
+      this.generation === generation &&
+      this.depsRef.current.isHostActive
+    )
+  }
+
+  requestSnapshot(operation: CopyOperation) {
+    return new Promise<WebviewAnnotation[]>((resolve, reject) => {
+      const requestId = crypto.randomUUID()
+      const timeout = setTimeout(() => {
+        const pending = this.pendingSnapshot
+        if (!pending || pending.sessionId !== operation.sessionId || pending.requestId !== requestId) return
+        this.pendingSnapshot = null
+        reject(new Error('Timed out waiting for webview annotation snapshot'))
+      }, SNAPSHOT_TIMEOUT_MS)
+      const pending = { sessionId: operation.sessionId, requestId, resolve, reject, timeout }
+      this.pendingSnapshot = pending
+      void this.sendCommand(operation.webview, {
+        type: 'request_snapshot',
+        sessionId: operation.sessionId,
+        requestId
+      }).then((sent) => {
+        if (sent || this.pendingSnapshot !== pending) return
+        this.pendingSnapshot = null
+        clearTimeout(timeout)
+        reject(new Error('Failed to request webview annotation snapshot'))
+      })
+    })
+  }
+
+  isOperationCurrent(operation: CopyOperation) {
+    const binding = this.binding
+    if (
+      this.operation !== operation ||
+      !binding ||
+      binding.webview !== operation.webview ||
+      binding.webviewId !== operation.webviewId ||
+      this.sessionId !== operation.sessionId ||
+      this.generation !== operation.generation ||
+      this.depsRef.current.target.id !== operation.target.id
+    ) {
+      return false
+    }
+    if (this.provisionalNavigation) return false
+    try {
+      return operation.webview.getWebContentsId() === operation.webviewId
+    } catch {
+      return false
+    }
+  }
+
+  async toggle() {
+    const binding = this.binding
+    const sessionId = this.sessionId
+    if (!binding || !sessionId) return false
+    const generation = this.generation
+    const enabled = !this.store.getSnapshot().enabled
+    if (!(await this.sendCommand(binding.webview, { type: 'set_enabled', sessionId, enabled }))) return false
+    if (!this.isSessionCurrent(binding, sessionId, generation)) return false
+    this.store.setState((current) => ({ ...current, enabled, editor: enabled ? current.editor : null }))
+    return true
+  }
+
+  setEditorDraft(draft: string) {
+    this.store.setState((current) => (current.editor ? { ...current, editor: { ...current.editor, draft } } : current))
+  }
+
+  async saveEditor() {
+    const binding = this.binding
+    const sessionId = this.sessionId
+    const editor = this.store.getSnapshot().editor
+    const comment = editor?.draft.trim()
+    if (!binding || !sessionId || !editor || editor.error || !comment) return false
+    const generation = this.generation
+    const sent = await this.sendCommand(binding.webview, {
+      type: 'save_editor',
+      sessionId,
+      requestId: editor.requestId,
+      comment
+    })
+    return sent && this.isSessionCurrent(binding, sessionId, generation)
+  }
+
+  async cancelEditor() {
+    const binding = this.binding
+    const sessionId = this.sessionId
+    const editor = this.store.getSnapshot().editor
+    if (!binding || !sessionId || !editor) return false
+    const generation = this.generation
+    if (!(await this.sendCommand(binding.webview, { type: 'cancel_editor', sessionId, requestId: editor.requestId }))) {
+      return false
+    }
+    if (!this.isSessionCurrent(binding, sessionId, generation)) return false
+    this.store.setState((current) =>
+      current.editor?.requestId === editor.requestId ? { ...current, editor: null } : current
+    )
+    return true
+  }
+
+  async deleteEditor() {
+    const binding = this.binding
+    const sessionId = this.sessionId
+    const editor = this.store.getSnapshot().editor
+    if (!binding || !sessionId || !editor?.canDelete) return false
+    const generation = this.generation
+    const sent = await this.sendCommand(binding.webview, {
+      type: 'delete_editor',
+      sessionId,
+      requestId: editor.requestId
+    })
+    return sent && this.isSessionCurrent(binding, sessionId, generation)
+  }
+
+  async copy() {
+    if (this.copyInFlight || this.provisionalNavigation || this.store.getSnapshot().count === 0) return false
+    const binding = this.binding
+    const sessionId = this.sessionId
+    if (!binding || !binding.webviewId || !sessionId) return false
+    const operation: CopyOperation = {
+      ...binding,
+      sessionId,
+      target: { ...this.depsRef.current.target },
+      generation: this.generation
+    }
+    this.operation = operation
+    this.copyInFlight = true
+    this.store.setState((current) => ({ ...current, copying: true }))
+    try {
+      const annotations = await this.requestSnapshot(operation)
+      if (annotations.length === 0 || !this.isOperationCurrent(operation))
+        throw new Error('Annotation snapshot is stale')
+      const markdown = await ipcApi.request('webview.export_annotations', {
+        webviewId: operation.webviewId,
+        documentSessionId: operation.sessionId,
+        target: operation.target,
+        annotations
+      })
+      if (!markdown || !this.isOperationCurrent(operation)) throw new Error('Annotation export is stale')
+      await navigator.clipboard.writeText(markdown)
+      return true
+    } finally {
+      if (this.operation === operation) this.operation = null
+      this.copyInFlight = false
+      this.store.setState((current) => ({ ...current, copying: false }))
+    }
+  }
+
+  async clear() {
+    const binding = this.binding
+    const sessionId = this.sessionId
+    if (!binding || !sessionId) return false
+    const generation = this.generation
+    if (!(await this.sendCommand(binding.webview, { type: 'clear', sessionId }))) return false
+    if (this.isSessionCurrent(binding, sessionId, generation)) {
+      this.invalidateOperation('Annotations cleared')
+      this.store.setState((current) => ({ ...current, count: 0, editor: null }))
+    }
+    return true
+  }
+
+  createPublicActions() {
+    return {
+      cancelEditor: () => this.cancelEditor(),
+      clear: () => this.clear(),
+      copy: () => this.copy(),
+      deleteEditor: () => this.deleteEditor(),
+      saveEditor: () => this.saveEditor(),
+      setEditorDraft: (draft: string) => this.setEditorDraft(draft),
+      toggle: () => this.toggle()
+    }
+  }
 }
 
 export function useWebviewAnnotationSession({
@@ -136,55 +377,18 @@ export function useWebviewAnnotationSession({
   onAnnotationSaved
 }: Options) {
   const webview = webviewRef.current
-  const storeRef = useRef<ReturnType<typeof createSessionStore> | null>(null)
-  if (!storeRef.current) storeRef.current = createSessionStore()
-  const store = storeRef.current
+  const [store] = useState(createSessionStore)
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  const bindingRef = useRef<Binding | null>(null)
-  const sessionRef = useRef<string | null>(null)
-  const retiredSessionsRef = useRef(new Set<string>())
-  const pendingSnapshotRef = useRef<PendingSnapshot | null>(null)
-  const operationRef = useRef<CopyOperation | null>(null)
-  const provisionalNavigationRef = useRef<ProvisionalNavigation | null>(null)
-  const copyInFlightRef = useRef(false)
-  const generationRef = useRef(0)
-  const targetRef = useRef(target)
-  const hostActiveRef = useRef(isHostActive)
-  const configurationRef = useRef({ locale, theme, accent, accentForeground })
-  const onAnnotationSavedRef = useRef(onAnnotationSaved)
-  targetRef.current = target
-  hostActiveRef.current = isHostActive
-  configurationRef.current = { locale, theme, accent, accentForeground }
-  onAnnotationSavedRef.current = onAnnotationSaved
-
-  const sendCommand = useCallback(
-    async (attachedWebview: WebviewTag, command: WebviewAnnotationHostCommand): Promise<boolean> => {
-      try {
-        await attachedWebview.send(WEBVIEW_ANNOTATION_BRIDGE_CHANNEL, command)
-        return true
-      } catch (error) {
-        logger.debug('Failed to send webview annotation command', { error })
-        return false
-      }
-    },
-    []
-  )
-
-  const rejectPendingSnapshot = useCallback((message: string) => {
-    const pending = pendingSnapshotRef.current
-    if (!pending) return
-    pendingSnapshotRef.current = null
-    clearTimeout(pending.timeout)
-    pending.reject(new Error(message))
-  }, [])
-
-  const invalidateOperation = useCallback(
-    (message: string) => {
-      generationRef.current++
-      rejectPendingSnapshot(message)
-    },
-    [rejectPendingSnapshot]
-  )
+  const [depsRef] = useState<{ current: WebviewAnnotationSessionDeps }>(() => ({
+    current: { accent, accentForeground, isHostActive, locale, onAnnotationSaved, target, theme }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = { accent, accentForeground, isHostActive, locale, onAnnotationSaved, target, theme }
+  }, [depsRef, accent, accentForeground, isHostActive, locale, onAnnotationSaved, target, theme])
+  const [{ controller, publicActions }] = useState(() => {
+    const nextController = new WebviewAnnotationSessionController(store, depsRef)
+    return { controller: nextController, publicActions: nextController.createPublicActions() }
+  })
 
   useLayoutEffect(() => {
     if (!webview) return
@@ -195,28 +399,28 @@ export function useWebviewAnnotationSession({
     } catch {
       // A concrete but not-yet-attached webview has no usable id yet.
     }
-    invalidateOperation('Webview binding changed')
-    bindingRef.current = { webview: attachedWebview, webviewId }
-    sessionRef.current = null
-    retiredSessionsRef.current = new Set()
-    provisionalNavigationRef.current = null
+    controller.invalidateOperation('Webview binding changed')
+    controller.binding = { webview: attachedWebview, webviewId }
+    controller.sessionId = null
+    controller.retiredSessions = new Set()
+    controller.provisionalNavigation = null
     store.setState(EMPTY_STATE)
 
     const retireSession = (clear: boolean, message: string) => {
-      const sessionId = sessionRef.current
-      provisionalNavigationRef.current = null
-      invalidateOperation(message)
+      const sessionId = controller.sessionId
+      controller.provisionalNavigation = null
+      controller.invalidateOperation(message)
       if (sessionId) {
-        void sendCommand(attachedWebview, { type: 'deactivate', sessionId })
-        if (clear) void sendCommand(attachedWebview, { type: 'clear', sessionId })
-        retiredSessionsRef.current.add(sessionId)
+        void controller.sendCommand(attachedWebview, { type: 'deactivate', sessionId })
+        if (clear) void controller.sendCommand(attachedWebview, { type: 'clear', sessionId })
+        controller.retiredSessions.add(sessionId)
       }
-      sessionRef.current = null
+      controller.sessionId = null
       store.setState(EMPTY_STATE)
     }
 
     const configureSession = (sessionId: string) => {
-      void sendCommand(attachedWebview, { type: 'configure', sessionId, ...configurationRef.current })
+      void controller.sendCommand(attachedWebview, { type: 'configure', sessionId, ...controller.getConfiguration() })
     }
 
     const handleGuestMessage = (event: Electron.IpcMessageEvent) => {
@@ -224,21 +428,21 @@ export function useWebviewAnnotationSession({
       if (event.channel !== WEBVIEW_ANNOTATION_BRIDGE_CHANNEL) return
       const rawGuestEvent = event.args[0]
       const envelope = snapshotEnvelope(rawGuestEvent)
-      const pending = pendingSnapshotRef.current
+      const pending = controller.pendingSnapshot
       if (
         envelope &&
         pending &&
-        sessionRef.current === envelope.sessionId &&
+        controller.sessionId === envelope.sessionId &&
         pending.sessionId === envelope.sessionId &&
         pending.requestId === envelope.requestId
       ) {
         const parsedSnapshot = WebviewAnnotationGuestEventSchema.safeParse(rawGuestEvent)
         if (!parsedSnapshot.success || parsedSnapshot.data.type !== 'snapshot_ready') {
           logger.debug('Rejected malformed webview annotation snapshot', { error: parsedSnapshot.error })
-          rejectPendingSnapshot('Invalid webview annotation snapshot')
+          controller.rejectPendingSnapshot('Invalid webview annotation snapshot')
           return
         }
-        pendingSnapshotRef.current = null
+        controller.pendingSnapshot = null
         clearTimeout(pending.timeout)
         pending.resolve(parsedSnapshot.data.annotations)
         return
@@ -253,7 +457,7 @@ export function useWebviewAnnotationSession({
       }
 
       if (guestEvent.type === 'editor_requested') {
-        if (sessionRef.current !== guestEvent.sessionId || !hostActiveRef.current) return
+        if (controller.sessionId !== guestEvent.sessionId || !depsRef.current.isHostActive) return
         store.setState((current) => ({
           ...current,
           editor: {
@@ -268,7 +472,7 @@ export function useWebviewAnnotationSession({
       }
 
       if (guestEvent.type === 'editor_anchor_changed') {
-        if (sessionRef.current !== guestEvent.sessionId) return
+        if (controller.sessionId !== guestEvent.sessionId) return
         store.setState((current) =>
           current.editor?.requestId === guestEvent.requestId
             ? { ...current, editor: { ...current.editor, anchor: guestEvent.anchor } }
@@ -278,7 +482,7 @@ export function useWebviewAnnotationSession({
       }
 
       if (guestEvent.type === 'editor_saved') {
-        if (sessionRef.current !== guestEvent.sessionId || !hostActiveRef.current) return
+        if (controller.sessionId !== guestEvent.sessionId || !depsRef.current.isHostActive) return
         let url = ''
         let title = ''
         try {
@@ -287,7 +491,7 @@ export function useWebviewAnnotationSession({
         } catch {
           // Page metadata is best-effort; the annotation itself is already saved.
         }
-        onAnnotationSavedRef.current?.({
+        depsRef.current.onAnnotationSaved?.({
           annotation: guestEvent.annotation,
           updated: guestEvent.updated,
           page: { url, title }
@@ -296,7 +500,7 @@ export function useWebviewAnnotationSession({
       }
 
       if (guestEvent.type === 'editor_closed') {
-        if (sessionRef.current !== guestEvent.sessionId) return
+        if (controller.sessionId !== guestEvent.sessionId) return
         store.setState((current) =>
           current.editor?.requestId === guestEvent.requestId ? { ...current, editor: null } : current
         )
@@ -304,7 +508,7 @@ export function useWebviewAnnotationSession({
       }
 
       if (guestEvent.type === 'editor_error') {
-        if (sessionRef.current !== guestEvent.sessionId) return
+        if (controller.sessionId !== guestEvent.sessionId) return
         store.setState((current) =>
           current.editor?.requestId === guestEvent.requestId
             ? { ...current, editor: { ...current.editor, error: guestEvent.reason } }
@@ -313,72 +517,83 @@ export function useWebviewAnnotationSession({
         return
       }
 
-      if (retiredSessionsRef.current.has(guestEvent.sessionId)) return
-      const currentSessionId = sessionRef.current
+      if (controller.retiredSessions.has(guestEvent.sessionId)) return
+      const currentSessionId = controller.sessionId
       if (currentSessionId !== guestEvent.sessionId) {
-        if (currentSessionId) retiredSessionsRef.current.add(currentSessionId)
-        invalidateOperation('Annotation session changed')
-        sessionRef.current = guestEvent.sessionId
+        if (currentSessionId) controller.retiredSessions.add(currentSessionId)
+        controller.invalidateOperation('Annotation session changed')
+        controller.sessionId = guestEvent.sessionId
         try {
-          bindingRef.current = { webview: attachedWebview, webviewId: attachedWebview.getWebContentsId() }
+          controller.binding = { webview: attachedWebview, webviewId: attachedWebview.getWebContentsId() }
         } catch {
-          bindingRef.current = { webview: attachedWebview, webviewId: 0 }
+          controller.binding = { webview: attachedWebview, webviewId: 0 }
         }
         configureSession(guestEvent.sessionId)
       }
 
-      const enabled = !provisionalNavigationRef.current && hostActiveRef.current && guestEvent.enabled
+      const enabled = !controller.provisionalNavigation && depsRef.current.isHostActive && guestEvent.enabled
       store.setState((current) => ({
         ...current,
         enabled,
         count: guestEvent.count,
         documentSessionId: guestEvent.sessionId,
+        provisionalNavigation: Boolean(controller.provisionalNavigation),
         editor: enabled ? current.editor : null
       }))
-      if (!hostActiveRef.current && guestEvent.enabled) {
-        void sendCommand(attachedWebview, { type: 'deactivate', sessionId: guestEvent.sessionId })
+      if (!depsRef.current.isHostActive && guestEvent.enabled) {
+        void controller.sendCommand(attachedWebview, { type: 'deactivate', sessionId: guestEvent.sessionId })
       }
     }
 
     const handleNavigation = (event: Electron.DidStartNavigationEvent) => {
       if (!event.isMainFrame || event.isInPlace) return
-      const current = provisionalNavigationRef.current
-      provisionalNavigationRef.current = {
+      const current = controller.provisionalNavigation
+      controller.provisionalNavigation = {
         url: event.url,
-        sessionId: sessionRef.current,
-        restoreEnabled: current?.sessionId === sessionRef.current ? current.restoreEnabled : store.getSnapshot().enabled
+        sessionId: controller.sessionId,
+        restoreEnabled:
+          current?.sessionId === controller.sessionId ? current.restoreEnabled : store.getSnapshot().enabled
       }
-      invalidateOperation('Webview navigation started')
-      const sessionId = sessionRef.current
-      if (sessionId) void sendCommand(attachedWebview, { type: 'deactivate', sessionId })
-      store.setState((state) => ({ ...state, enabled: false, editor: null }))
+      controller.invalidateOperation('Webview navigation started')
+      const sessionId = controller.sessionId
+      if (sessionId) void controller.sendCommand(attachedWebview, { type: 'deactivate', sessionId })
+      store.setState((currentState) => ({
+        ...currentState,
+        enabled: false,
+        provisionalNavigation: true,
+        editor: null
+      }))
     }
     const handleRedirect = (event: Electron.DidRedirectNavigationEvent) => {
-      const provisional = provisionalNavigationRef.current
+      const provisional = controller.provisionalNavigation
       if (provisional && event.isMainFrame && !event.isInPlace) provisional.url = event.url
     }
     const handleDidNavigate = (event: Electron.DidNavigateEvent) => {
-      const provisional = provisionalNavigationRef.current
+      const provisional = controller.provisionalNavigation
       if (!provisional || event.url !== provisional.url) return
       retireSession(true, 'Webview document changed')
     }
     const handleDidFailLoad = (event: Electron.DidFailLoadEvent) => {
-      const provisional = provisionalNavigationRef.current
+      const provisional = controller.provisionalNavigation
       if (!provisional || !event.isMainFrame || event.validatedURL !== provisional.url) return
-      provisionalNavigationRef.current = null
-      const sessionId = sessionRef.current
+      controller.provisionalNavigation = null
+      const sessionId = controller.sessionId
       const restoreEnabled = Boolean(
-        sessionId && sessionId === provisional.sessionId && provisional.restoreEnabled && hostActiveRef.current
+        sessionId && sessionId === provisional.sessionId && provisional.restoreEnabled && depsRef.current.isHostActive
       )
-      store.setState((state) => ({ ...state, enabled: restoreEnabled }))
+      store.setState((currentState) => ({
+        ...currentState,
+        enabled: restoreEnabled,
+        provisionalNavigation: false
+      }))
       if (sessionId && restoreEnabled) {
-        void sendCommand(attachedWebview, { type: 'set_enabled', sessionId, enabled: true })
+        void controller.sendCommand(attachedWebview, { type: 'set_enabled', sessionId, enabled: true })
       }
-      void sendCommand(attachedWebview, { type: 'request_state' })
+      void controller.sendCommand(attachedWebview, { type: 'request_state' })
     }
     const handleRenderProcessGone = () => retireSession(false, 'Webview render process exited')
     const requestState = () => {
-      void sendCommand(attachedWebview, { type: 'request_state' })
+      void controller.sendCommand(attachedWebview, { type: 'request_state' })
     }
 
     attachedWebview.addEventListener('ipc-message', handleGuestMessage)
@@ -391,12 +606,12 @@ export function useWebviewAnnotationSession({
     requestState()
 
     return () => {
-      invalidateOperation('Webview annotation controls detached')
-      const sessionId = sessionRef.current
-      if (bindingRef.current?.webview === attachedWebview) {
-        if (sessionId) void sendCommand(attachedWebview, { type: 'deactivate', sessionId })
-        bindingRef.current = null
-        sessionRef.current = null
+      controller.invalidateOperation('Webview annotation controls detached')
+      const sessionId = controller.sessionId
+      if (controller.binding?.webview === attachedWebview) {
+        if (sessionId) void controller.sendCommand(attachedWebview, { type: 'deactivate', sessionId })
+        controller.binding = null
+        controller.sessionId = null
       }
       attachedWebview.removeEventListener('ipc-message', handleGuestMessage)
       attachedWebview.removeEventListener('did-start-navigation', handleNavigation)
@@ -406,218 +621,51 @@ export function useWebviewAnnotationSession({
       attachedWebview.removeEventListener('render-process-gone', handleRenderProcessGone)
       attachedWebview.removeEventListener('dom-ready', requestState)
     }
-  }, [invalidateOperation, rejectPendingSnapshot, sendCommand, store, webview, webviewRef, webviewRevision])
+  }, [controller, depsRef, store, webview, webviewRevision])
 
   const previousTargetIdRef = useRef(target.id)
   useEffect(() => {
     const previousTargetId = previousTargetIdRef.current
     previousTargetIdRef.current = target.id
     if (previousTargetId === target.id) return
-    invalidateOperation('Annotation target changed')
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    if (binding && sessionId) void sendCommand(binding.webview, { type: 'clear', sessionId })
+    controller.invalidateOperation('Annotation target changed')
+    const binding = controller.binding
+    const sessionId = controller.sessionId
+    if (binding && sessionId) void controller.sendCommand(binding.webview, { type: 'clear', sessionId })
     store.setState((current) => ({ ...current, enabled: false, count: 0, editor: null }))
-  }, [invalidateOperation, sendCommand, store, target.id])
+  }, [controller, store, target.id])
 
   useEffect(() => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
+    const binding = controller.binding
+    const sessionId = controller.sessionId
     if (!binding || !sessionId) return
-    void sendCommand(binding.webview, { type: 'configure', sessionId, ...configurationRef.current })
-  }, [accent, accentForeground, locale, sendCommand, target.label, theme])
+    void controller.sendCommand(binding.webview, { type: 'configure', sessionId, ...controller.getConfiguration() })
+  }, [accent, accentForeground, controller, locale, target.label, theme])
 
   useEffect(() => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
+    const binding = controller.binding
+    const sessionId = controller.sessionId
     if (!binding || !sessionId) return
     if (!isHostActive) {
-      void sendCommand(binding.webview, { type: 'deactivate', sessionId })
+      void controller.sendCommand(binding.webview, { type: 'deactivate', sessionId })
       store.setState((current) => ({ ...current, enabled: false, editor: null }))
     } else {
-      void sendCommand(binding.webview, { type: 'request_state' })
+      void controller.sendCommand(binding.webview, { type: 'request_state' })
     }
-  }, [isHostActive, sendCommand, store])
-
-  const isSessionCurrent = useCallback((binding: Binding, sessionId: string, generation: number) => {
-    return (
-      bindingRef.current === binding &&
-      sessionRef.current === sessionId &&
-      !provisionalNavigationRef.current &&
-      generationRef.current === generation &&
-      hostActiveRef.current
-    )
-  }, [])
-
-  const toggle = useCallback(async () => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    if (!binding || !sessionId) return false
-    const generation = generationRef.current
-    const enabled = !state.enabled
-    if (!(await sendCommand(binding.webview, { type: 'set_enabled', sessionId, enabled }))) return false
-    if (!isSessionCurrent(binding, sessionId, generation)) return false
-    store.setState((current) => ({ ...current, enabled, editor: enabled ? current.editor : null }))
-    return true
-  }, [isSessionCurrent, sendCommand, state.enabled, store])
-
-  const setEditorDraft = useCallback(
-    (draft: string) =>
-      store.setState((current) => (current.editor ? { ...current, editor: { ...current.editor, draft } } : current)),
-    [store]
-  )
-
-  const saveEditor = useCallback(async () => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    const editor = store.getSnapshot().editor
-    const comment = editor?.draft.trim()
-    if (!binding || !sessionId || !editor || editor.error || !comment) return false
-    const generation = generationRef.current
-    const sent = await sendCommand(binding.webview, {
-      type: 'save_editor',
-      sessionId,
-      requestId: editor.requestId,
-      comment
-    })
-    return sent && isSessionCurrent(binding, sessionId, generation)
-  }, [isSessionCurrent, sendCommand, store])
-
-  const cancelEditor = useCallback(async () => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    const editor = store.getSnapshot().editor
-    if (!binding || !sessionId || !editor) return false
-    const generation = generationRef.current
-    if (!(await sendCommand(binding.webview, { type: 'cancel_editor', sessionId, requestId: editor.requestId }))) {
-      return false
-    }
-    if (!isSessionCurrent(binding, sessionId, generation)) return false
-    store.setState((current) =>
-      current.editor?.requestId === editor.requestId ? { ...current, editor: null } : current
-    )
-    return true
-  }, [isSessionCurrent, sendCommand, store])
-
-  const deleteEditor = useCallback(async () => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    const editor = store.getSnapshot().editor
-    if (!binding || !sessionId || !editor?.canDelete) return false
-    const generation = generationRef.current
-    const sent = await sendCommand(binding.webview, {
-      type: 'delete_editor',
-      sessionId,
-      requestId: editor.requestId
-    })
-    return sent && isSessionCurrent(binding, sessionId, generation)
-  }, [isSessionCurrent, sendCommand, store])
-
-  const requestSnapshot = useCallback(
-    (operation: CopyOperation) =>
-      new Promise<WebviewAnnotation[]>((resolve, reject) => {
-        const requestId = crypto.randomUUID()
-        const timeout = setTimeout(() => {
-          const pending = pendingSnapshotRef.current
-          if (!pending || pending.sessionId !== operation.sessionId || pending.requestId !== requestId) return
-          pendingSnapshotRef.current = null
-          reject(new Error('Timed out waiting for webview annotation snapshot'))
-        }, SNAPSHOT_TIMEOUT_MS)
-        const pending = { sessionId: operation.sessionId, requestId, resolve, reject, timeout }
-        pendingSnapshotRef.current = pending
-        void sendCommand(operation.webview, {
-          type: 'request_snapshot',
-          sessionId: operation.sessionId,
-          requestId
-        }).then((sent) => {
-          if (sent || pendingSnapshotRef.current !== pending) return
-          pendingSnapshotRef.current = null
-          clearTimeout(timeout)
-          reject(new Error('Failed to request webview annotation snapshot'))
-        })
-      }),
-    [sendCommand]
-  )
-
-  const isOperationCurrent = useCallback((operation: CopyOperation) => {
-    const binding = bindingRef.current
-    if (
-      operationRef.current !== operation ||
-      !binding ||
-      binding.webview !== operation.webview ||
-      binding.webviewId !== operation.webviewId ||
-      sessionRef.current !== operation.sessionId ||
-      generationRef.current !== operation.generation ||
-      targetRef.current.id !== operation.target.id
-    ) {
-      return false
-    }
-    if (provisionalNavigationRef.current) return false
-    try {
-      return operation.webview.getWebContentsId() === operation.webviewId
-    } catch {
-      return false
-    }
-  }, [])
-
-  const copy = useCallback(async () => {
-    if (copyInFlightRef.current || provisionalNavigationRef.current || state.count === 0) return false
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    if (!binding || !binding.webviewId || !sessionId) return false
-    const operation: CopyOperation = {
-      ...binding,
-      sessionId,
-      target: { ...targetRef.current },
-      generation: generationRef.current
-    }
-    operationRef.current = operation
-    copyInFlightRef.current = true
-    store.setState((current) => ({ ...current, copying: true }))
-    try {
-      const annotations = await requestSnapshot(operation)
-      if (annotations.length === 0 || !isOperationCurrent(operation)) throw new Error('Annotation snapshot is stale')
-      const markdown = await ipcApi.request('webview.export_annotations', {
-        webviewId: operation.webviewId,
-        documentSessionId: operation.sessionId,
-        target: operation.target,
-        annotations
-      })
-      if (!markdown || !isOperationCurrent(operation)) throw new Error('Annotation export is stale')
-      await navigator.clipboard.writeText(markdown)
-      return true
-    } finally {
-      if (operationRef.current === operation) operationRef.current = null
-      copyInFlightRef.current = false
-      store.setState((current) => ({ ...current, copying: false }))
-    }
-  }, [isOperationCurrent, requestSnapshot, state.count, store])
-
-  const clear = useCallback(async () => {
-    const binding = bindingRef.current
-    const sessionId = sessionRef.current
-    if (!binding || !sessionId) return false
-    const generation = generationRef.current
-    if (!(await sendCommand(binding.webview, { type: 'clear', sessionId }))) return false
-    if (isSessionCurrent(binding, sessionId, generation)) {
-      invalidateOperation('Annotations cleared')
-      store.setState((current) => ({ ...current, count: 0, editor: null }))
-    }
-    return true
-  }, [invalidateOperation, isSessionCurrent, sendCommand, store])
+  }, [controller, isHostActive, store])
 
   return {
     enabled: state.enabled,
     count: state.count,
-    ready: Boolean(webview && state.documentSessionId && !provisionalNavigationRef.current),
+    ready: Boolean(webview && state.documentSessionId && !state.provisionalNavigation),
     copying: state.copying,
     editor: state.editor,
-    toggle,
-    setEditorDraft,
-    saveEditor,
-    cancelEditor,
-    deleteEditor,
-    clear,
-    copy
+    toggle: publicActions.toggle,
+    setEditorDraft: publicActions.setEditorDraft,
+    saveEditor: publicActions.saveEditor,
+    cancelEditor: publicActions.cancelEditor,
+    deleteEditor: publicActions.deleteEditor,
+    clear: publicActions.clear,
+    copy: publicActions.copy
   }
 }

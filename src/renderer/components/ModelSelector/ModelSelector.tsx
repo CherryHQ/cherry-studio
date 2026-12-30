@@ -10,9 +10,12 @@ import { useSortable } from '@dnd-kit/react/sortable'
 import { first } from 'es-toolkit/compat'
 import { CircleSlash, GripVertical, ListFilter, Star, Settings2 } from 'lucide-react'
 import {
+  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEventHandler,
   type ReactNode,
+  type RefObject,
+  type SetStateAction,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -552,6 +555,594 @@ export function ModelSelectorFilterToggleButton({
   )
 }
 
+function isModelSelectionDisabled(
+  model: Model,
+  provider: Provider | undefined,
+  getModelPresentation: ReturnType<typeof useModelSelectorData>['getModelPresentation'],
+  isModelDisabled?: ModelSelectorProps['isModelDisabled']
+) {
+  return (
+    Boolean(provider && getModelPresentation(model, provider).disabled) || Boolean(isModelDisabled?.(model, provider))
+  )
+}
+
+interface ModelSelectorActionDeps {
+  deferredSearchText: string
+  focusScrollFrameRef: RefObject<number | null>
+  getModelPresentation: ReturnType<typeof useModelSelectorData>['getModelPresentation']
+  hasActiveTagFilterRef: RefObject<boolean>
+  ignoreNextMultiSelectCloseRef: RefObject<boolean>
+  ignoreNextMultiSelectCloseTimerRef: RefObject<ReturnType<typeof setTimeout> | null>
+  isDraggingPinned: boolean
+  isFilterExpanded: boolean
+  isModelDisabled?: ModelSelectorProps['isModelDisabled']
+  isPinActionDisabled: boolean
+  isProgrammaticScrollRef: RefObject<boolean>
+  isScrollingRef: RefObject<boolean>
+  keyboardTargetRef: RefObject<UniqueModelId | null>
+  lastPointerRef: RefObject<{ x: number; y: number } | null>
+  listItems: FlatListItem[]
+  mountStrategy: NonNullable<ModelSelectorProps['mountStrategy']>
+  multiple: boolean
+  multiSelectModeProp: ModelSelectorProps['multiSelectMode']
+  multiSelectModeRef: RefObject<boolean>
+  navigableItems: ModelSelectorNavigableItem[]
+  needsFocusScrollRef: RefObject<boolean>
+  onMultiSelectModeChange?: ModelSelectorProps['onMultiSelectModeChange']
+  onOpenChange?: ModelSelectorProps['onOpenChange']
+  onSettingsNavigate?: ModelSelectorProps['onSettingsNavigate']
+  open: boolean
+  openProp: ModelSelectorProps['open']
+  pendingCloseActionRef: RefObject<(() => void) | null>
+  pinnedIndexes: ReadonlyMap<UniqueModelId, number>
+  pinScrollAnchorRef: RefObject<{
+    anchorKey: string
+    scrollTopBefore: number
+    anchorViewportOffset: number | null
+    pinnedSectionHeightBefore: number
+  } | null>
+  programmaticScrollTimerRef: RefObject<ReturnType<typeof setTimeout> | null>
+  props: ModelSelectorProps
+  rawSelectedModelIds: UniqueModelId[]
+  reorderPinnedModel: ReturnType<typeof useModelSelectorData>['reorderPinnedModel']
+  resetSuppressionTimer: RefObject<number | undefined>
+  resolvedSelectedModelIds: UniqueModelId[]
+  scrollIdleTimerRef: RefObject<ReturnType<typeof setTimeout> | null>
+  searchText: string
+  selectableModelsById: ReadonlyMap<UniqueModelId, Model>
+  setActiveDraggedPinnedId: Dispatch<SetStateAction<UniqueModelId | null>>
+  setFilterExpandedOverride: Dispatch<SetStateAction<boolean | null>>
+  setFocusedItemKeyRaw: Dispatch<SetStateAction<string>>
+  setInternalMultiSelectMode: Dispatch<SetStateAction<boolean>>
+  setInternalOpen: Dispatch<SetStateAction<boolean>>
+  setKeyboardTarget: Dispatch<SetStateAction<UniqueModelId | null>>
+  setRecoveryProviderId: Dispatch<SetStateAction<string | undefined>>
+  setShellKey: Dispatch<SetStateAction<number>>
+  shouldSyncPointerOnScrollIdleRef: RefObject<boolean>
+  showPinnedModels: boolean
+  suppressSelectAfterDragRef: RefObject<boolean>
+  t: (key: string) => string
+  togglePin: ReturnType<typeof useModelSelectorData>['togglePin']
+  virtualList: DynamicVirtualListRef | null
+  visiblePinnedIds: UniqueModelId[]
+}
+
+function createModelSelectorActions(depsRef: { current: ModelSelectorActionDeps }) {
+  // 用 startTransition 包裹：滚动时虚拟列表内部可能已进入 layout lifecycle（flushSync），
+  // 此时 onMouseEnter 同步 setState 会与之冲突，转为 transition 避免竞争。
+  const setFocusedItemKey = (key: string) => {
+    startTransition(() => depsRef.current.setFocusedItemKeyRaw(key))
+  }
+
+  const clearProgrammaticScroll = () => {
+    const { isProgrammaticScrollRef, programmaticScrollTimerRef } = depsRef.current
+    if (programmaticScrollTimerRef.current) clearTimeout(programmaticScrollTimerRef.current)
+    programmaticScrollTimerRef.current = null
+    isProgrammaticScrollRef.current = false
+  }
+
+  const markProgrammaticScroll = () => {
+    const { isProgrammaticScrollRef, programmaticScrollTimerRef, shouldSyncPointerOnScrollIdleRef } = depsRef.current
+    clearProgrammaticScroll()
+    isProgrammaticScrollRef.current = true
+    shouldSyncPointerOnScrollIdleRef.current = false
+    programmaticScrollTimerRef.current = setTimeout(clearProgrammaticScroll, SCROLL_IDLE_MS)
+  }
+
+  const endScroll = () => {
+    const { isScrollingRef, scrollIdleTimerRef, shouldSyncPointerOnScrollIdleRef } = depsRef.current
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = null
+    isScrollingRef.current = false
+    shouldSyncPointerOnScrollIdleRef.current = false
+  }
+
+  const resetScroll = () => {
+    const { focusScrollFrameRef, lastPointerRef } = depsRef.current
+    endScroll()
+    clearProgrammaticScroll()
+    lastPointerRef.current = null
+    if (focusScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusScrollFrameRef.current)
+      focusScrollFrameRef.current = null
+    }
+  }
+
+  const disposeTimers = () => {
+    const { ignoreNextMultiSelectCloseTimerRef } = depsRef.current
+    resetScroll()
+    if (ignoreNextMultiSelectCloseTimerRef.current) clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
+  }
+
+  const setOpen = (nextOpen: boolean) => {
+    const {
+      ignoreNextMultiSelectCloseRef,
+      ignoreNextMultiSelectCloseTimerRef,
+      onOpenChange,
+      openProp,
+      setInternalOpen
+    } = depsRef.current
+    if (!nextOpen && ignoreNextMultiSelectCloseRef.current) {
+      ignoreNextMultiSelectCloseRef.current = false
+      if (ignoreNextMultiSelectCloseTimerRef.current) {
+        clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
+        ignoreNextMultiSelectCloseTimerRef.current = null
+      }
+      return
+    }
+
+    if (openProp === undefined) {
+      setInternalOpen(nextOpen)
+    }
+    onOpenChange?.(nextOpen)
+  }
+
+  const handleShortcut = (args?: unknown) => {
+    depsRef.current.setRecoveryProviderId(
+      typeof args === 'object' && args !== null && 'providerId' in args && typeof args.providerId === 'string'
+        ? args.providerId
+        : undefined
+    )
+    setOpen(true)
+  }
+
+  const setMultiSelectMode = (nextEnabled: boolean) => {
+    const { multiple, multiSelectModeProp, multiSelectModeRef, onMultiSelectModeChange, setInternalMultiSelectMode } =
+      depsRef.current
+    if (!multiple) {
+      return
+    }
+
+    multiSelectModeRef.current = nextEnabled
+    if (multiSelectModeProp === undefined) {
+      setInternalMultiSelectMode(nextEnabled)
+    }
+    onMultiSelectModeChange?.(nextEnabled)
+  }
+
+  const resetKeyboardDrag = () => {
+    const { keyboardTargetRef, setKeyboardTarget } = depsRef.current
+    keyboardTargetRef.current = null
+    setKeyboardTarget(null)
+  }
+
+  const revealPin = (id: UniqueModelId) => {
+    const { pinnedIndexes, virtualList } = depsRef.current
+    const index = pinnedIndexes.get(id)
+    if (index === undefined) return
+    markProgrammaticScroll()
+    virtualList?.scrollToIndex(index, { align: 'auto' })
+  }
+
+  const handleDragStart = ({ operation }: DragStartEvent) => {
+    const { resetSuppressionTimer, setActiveDraggedPinnedId, suppressSelectAfterDragRef } = depsRef.current
+    const modelId = operation.source?.data.modelId
+    if (!isUniqueModelId(modelId)) return
+    window.clearTimeout(resetSuppressionTimer.current)
+    resetKeyboardDrag()
+    const keyboard = operation.activatorEvent instanceof KeyboardEvent
+    suppressSelectAfterDragRef.current = !keyboard
+    setActiveDraggedPinnedId(modelId)
+    if (keyboard) revealPin(modelId)
+  }
+
+  const handleDragMove = (event: DragMoveEvent) => {
+    const { keyboardTargetRef, setKeyboardTarget, visiblePinnedIds } = depsRef.current
+    if (!(event.nativeEvent instanceof KeyboardEvent) || !event.by) return
+    event.preventDefault()
+    const current = keyboardTargetRef.current ?? event.operation.source?.data.modelId
+    if (!event.by.y || !isUniqueModelId(current)) return
+    const index = visiblePinnedIds.indexOf(current)
+    if (index < 0) return
+    const next = visiblePinnedIds[index + Math.sign(event.by.y)] ?? current
+    keyboardTargetRef.current = next
+    setKeyboardTarget(next)
+    revealPin(next)
+  }
+
+  const handleDragEnd = ({ operation, canceled }: DragEndEvent) => {
+    const {
+      keyboardTargetRef,
+      pinnedIndexes,
+      reorderPinnedModel,
+      resetSuppressionTimer,
+      setActiveDraggedPinnedId,
+      suppressSelectAfterDragRef,
+      t
+    } = depsRef.current
+    const stepTarget = keyboardTargetRef.current
+    resetKeyboardDrag()
+    setActiveDraggedPinnedId(null)
+    window.clearTimeout(resetSuppressionTimer.current)
+    if (canceled || operation.activatorEvent instanceof KeyboardEvent) {
+      suppressSelectAfterDragRef.current = false
+    } else {
+      resetSuppressionTimer.current = window.setTimeout(() => {
+        suppressSelectAfterDragRef.current = false
+      }, 250)
+    }
+    if (canceled) return
+    const source = operation.source?.data.modelId
+    const target = stepTarget ?? operation.target?.data.modelId
+    if (!isUniqueModelId(source) || !isUniqueModelId(target)) return
+    const side = stepTarget
+      ? keyboardInsertionSide(pinnedIndexes.get(source) ?? -1, pinnedIndexes.get(target) ?? -1)
+      : getInsertionSide(operation)
+    if (!side) return
+    reorderPinnedModel(source, target, side).catch((error) => {
+      logger.error('Failed to reorder pinned model', error as Error, { source, target })
+      toast.error(t('common.error'))
+    })
+  }
+
+  const emitSelection = (nextSelectedIds: UniqueModelId[]) => {
+    const { props, selectableModelsById } = depsRef.current
+    // Switch on the discriminator pair; TS narrows `props` (and therefore
+    // `props.onSelect`) to the matching variant in each branch. No casts.
+    if (props.multiple) {
+      if (props.selectionType === 'id') {
+        props.onSelect(nextSelectedIds)
+        return
+      }
+
+      props.onSelect(modelsFromSelectedIds(nextSelectedIds, selectableModelsById))
+      return
+    }
+
+    const nextSelectedId = nextSelectedIds[0]
+    if (props.selectionType === 'id') {
+      props.onSelect(nextSelectedId)
+      return
+    }
+
+    props.onSelect(nextSelectedId ? selectableModelsById.get(nextSelectedId) : undefined)
+  }
+
+  const focusItem = (key: string, align: ModelSelectorScrollAlign = 'auto') => {
+    const { focusScrollFrameRef, listItems, virtualList } = depsRef.current
+    setFocusedItemKey(key)
+    const index = listItems.findIndex((item) => item.key === key)
+    if (index >= 0) {
+      if (focusScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(focusScrollFrameRef.current)
+      }
+      markProgrammaticScroll()
+      focusScrollFrameRef.current = window.requestAnimationFrame(() => {
+        focusScrollFrameRef.current = null
+        markProgrammaticScroll()
+        virtualList?.scrollToIndex(index, { align })
+      })
+    }
+  }
+
+  const focusItemBeforePaint = (key: string, align: ModelSelectorScrollAlign = 'auto') => {
+    const { focusScrollFrameRef, listItems, virtualList } = depsRef.current
+    setFocusedItemKey(key)
+    const index = listItems.findIndex((item) => item.key === key)
+    if (index < 0) return
+
+    if (focusScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusScrollFrameRef.current)
+      focusScrollFrameRef.current = null
+    }
+    markProgrammaticScroll()
+    virtualList?.scrollToIndex(index, { align })
+  }
+
+  const handleSelectItem = (item: ModelSelectorNavigableItem) => {
+    const {
+      getModelPresentation,
+      ignoreNextMultiSelectCloseRef,
+      ignoreNextMultiSelectCloseTimerRef,
+      isDraggingPinned,
+      isModelDisabled,
+      multiple,
+      multiSelectModeRef,
+      rawSelectedModelIds,
+      resetSuppressionTimer,
+      suppressSelectAfterDragRef
+    } = depsRef.current
+    if (isDraggingPinned) return
+    if (suppressSelectAfterDragRef.current) {
+      suppressSelectAfterDragRef.current = false
+      window.clearTimeout(resetSuppressionTimer.current)
+      return
+    }
+    if (item.type === 'action') {
+      setOpen(false)
+      item.onAction()
+      return
+    }
+    if (isModelSelectionDisabled(item.model, item.provider, getModelPresentation, isModelDisabled)) return
+    const { onAction } = getModelPresentation(item.model, item.provider)
+    if (onAction) {
+      setOpen(false)
+      onAction()
+      return
+    }
+
+    if (multiple && multiSelectModeRef.current) {
+      ignoreNextMultiSelectCloseRef.current = true
+      if (ignoreNextMultiSelectCloseTimerRef.current) {
+        clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
+      }
+      ignoreNextMultiSelectCloseTimerRef.current = setTimeout(() => {
+        ignoreNextMultiSelectCloseRef.current = false
+        ignoreNextMultiSelectCloseTimerRef.current = null
+      }, 0)
+      emitSelection(computeToggledSelection(rawSelectedModelIds, item.modelId))
+      return
+    }
+
+    emitSelection([item.modelId])
+    setOpen(false)
+  }
+
+  const handleClose = () => {
+    setOpen(false)
+  }
+
+  const runPendingCloseAction = () => {
+    const { pendingCloseActionRef } = depsRef.current
+    const action = pendingCloseActionRef.current
+    if (!action) return
+
+    pendingCloseActionRef.current = null
+    action()
+  }
+
+  const closeBeforeAction = (action: () => void) => {
+    const { hasActiveTagFilterRef, mountStrategy, open, pendingCloseActionRef, setShellKey } = depsRef.current
+    pendingCloseActionRef.current = action
+    if (!open) {
+      setShellKey((key) => key + 1)
+      runPendingCloseAction()
+      return
+    }
+
+    if (mountStrategy !== 'lazy-keep' || !hasActiveTagFilterRef.current) {
+      setShellKey((key) => key + 1)
+    }
+    setOpen(false)
+  }
+
+  const closeBeforeSettingsNavigation = (path: SettingsPath) => {
+    const { onSettingsNavigate } = depsRef.current
+    closeBeforeAction(() => {
+      const navigate = () => openSettingsTab(path)
+      if (onSettingsNavigate) {
+        onSettingsNavigate(navigate)
+        return
+      }
+
+      navigate()
+    })
+  }
+
+  const handleNavigateToProviderSettings = (providerId: string) => {
+    closeBeforeSettingsNavigation(`/settings/provider?id=${encodeURIComponent(providerId)}`)
+  }
+
+  const handleNavigateToWebSearchSettings = () => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }
+
+  const handleNavigateToCustomModelSettings = () => {
+    closeBeforeSettingsNavigation('/settings/provider')
+  }
+
+  const handleSelectNone = () => {
+    emitSelection([])
+    setOpen(false)
+  }
+
+  const handleTogglePin = (modelId: UniqueModelId, itemKey: string, groupKind: ModelSelectorModelItem['groupKind']) => {
+    const {
+      deferredSearchText,
+      isPinActionDisabled,
+      listItems,
+      pinScrollAnchorRef,
+      searchText,
+      showPinnedModels,
+      t,
+      togglePin,
+      virtualList
+    } = depsRef.current
+    if (isPinActionDisabled) {
+      return
+    }
+
+    const scrollEl = virtualList?.scrollElement?.()
+    if (
+      groupKind === 'provider' &&
+      scrollEl &&
+      showPinnedModels &&
+      searchText.length === 0 &&
+      deferredSearchText.length === 0
+    ) {
+      const anchorIndex = listItems.findIndex((entry) => entry.key === itemKey)
+      const virtualRow = virtualList?.getVirtualItems?.().find((entry) => entry.index === anchorIndex)
+      pinScrollAnchorRef.current = {
+        anchorKey: itemKey,
+        scrollTopBefore: scrollEl.scrollTop,
+        anchorViewportOffset: virtualRow ? virtualRow.start - scrollEl.scrollTop : null,
+        pinnedSectionHeightBefore: getLeadingPinnedSectionHeight(listItems)
+      }
+    } else {
+      pinScrollAnchorRef.current = null
+    }
+
+    togglePin(modelId).catch((error) => {
+      pinScrollAnchorRef.current = null
+      logger.error('Failed to toggle model pin', error as Error, { modelId })
+      toast.error(t('common.error'))
+    })
+  }
+
+  const handleMultiSelectModeChange = (nextEnabled: boolean) => {
+    const { multiple, rawSelectedModelIds, resolvedSelectedModelIds } = depsRef.current
+    if (!multiple) {
+      return
+    }
+
+    setMultiSelectMode(nextEnabled)
+
+    // 只在关闭方向回写业务 value：塌缩到首个有效 ID，保证 UI 和 value 一致（稳定性诉求）。
+    // 打开方向不 emit —— 业务 value 保持原样，由 visibleSelectedModelIdSet 自行决定 UI 显示。
+    if (nextEnabled) {
+      return
+    }
+
+    const collapsed = computeCollapsedSelection(resolvedSelectedModelIds, rawSelectedModelIds)
+    if (collapsed !== null) {
+      emitSelection(collapsed)
+    }
+  }
+
+  const isListItemIndexVisible = (index: number) => {
+    const { listItems, virtualList } = depsRef.current
+    const scrollEl = virtualList?.scrollElement?.()
+    const virtualItems = virtualList?.getVirtualItems?.()
+    if (!scrollEl || !virtualItems || scrollEl.clientHeight <= 0) return true
+    const row = virtualItems.find((entry) => entry.index === index)
+    if (!row) return false
+
+    // The active row stays mounted for aria-activedescendant even behind the sticky header or outside the viewport.
+    const hasPrecedingGroup = listItems.slice(0, index).some((entry) => entry.type === 'group')
+    const visibleTop = scrollEl.scrollTop + (hasPrecedingGroup ? GROUP_HEADER_HEIGHT : 0)
+    const visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight
+    const overlap = Math.min(row.end, visibleBottom) - Math.max(row.start, visibleTop)
+    return overlap >= Math.min(row.size / 2, Math.max(1, (visibleBottom - visibleTop) / 2))
+  }
+
+  const resolvePointerNavigableItem = (): ModelSelectorNavigableItem | null => {
+    const { lastPointerRef, listItems, navigableItems, virtualList } = depsRef.current
+    const scrollEl = virtualList?.scrollElement?.()
+    if (!scrollEl) return null
+    const pointer = lastPointerRef.current
+    let row: HTMLElement | null
+    if (pointer && typeof document.elementFromPoint === 'function') {
+      const hit = document.elementFromPoint(pointer.x, pointer.y)
+      if (!hit || !scrollEl.contains(hit)) return null
+      row = hit.closest<HTMLElement>('[data-model-selector-item-key]')
+    } else {
+      try {
+        row = scrollEl.querySelector<HTMLElement>('[data-model-selector-item-key]:hover')
+      } catch {
+        return null
+      }
+    }
+    if (!row || !scrollEl.contains(row)) return null
+    const key = row.dataset.modelSelectorItemKey
+    const item = navigableItems.find((entry) => entry.key === key)
+    if (!item) return null
+    const index = listItems.findIndex((entry) => entry.key === key)
+    return isListItemIndexVisible(index) ? item : null
+  }
+
+  const handleListScroll = () => {
+    const {
+      isProgrammaticScrollRef,
+      isScrollingRef,
+      needsFocusScrollRef,
+      scrollIdleTimerRef,
+      shouldSyncPointerOnScrollIdleRef
+    } = depsRef.current
+    isScrollingRef.current = true
+    if (!isProgrammaticScrollRef.current) {
+      needsFocusScrollRef.current = false
+      shouldSyncPointerOnScrollIdleRef.current = true
+    }
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = setTimeout(() => {
+      const syncPointer = shouldSyncPointerOnScrollIdleRef.current
+      endScroll()
+      if (!syncPointer) return
+      const hoveredItem = resolvePointerNavigableItem()
+      if (hoveredItem) setFocusedItemKey(hoveredItem.key)
+    }, SCROLL_IDLE_MS)
+  }
+
+  const handleKeyboardSelectItem = (item: ModelSelectorNavigableItem) => {
+    const { listItems, setFocusedItemKeyRaw, shouldSyncPointerOnScrollIdleRef } = depsRef.current
+    if (shouldSyncPointerOnScrollIdleRef.current) {
+      endScroll()
+      const pointerItem = resolvePointerNavigableItem()
+      if (pointerItem) {
+        setFocusedItemKeyRaw(pointerItem.key)
+        handleSelectItem(pointerItem)
+        return
+      }
+    }
+    const index = listItems.findIndex((entry) => entry.key === item.key)
+    if (!isListItemIndexVisible(index)) {
+      focusItemBeforePaint(item.key, 'center')
+      return
+    }
+    handleSelectItem(item)
+  }
+
+  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (MODEL_SELECTOR_NAVIGATION_KEYS.has(event.key)) {
+      event.preventDefault()
+    }
+  }
+
+  const handleToggleFilterExpanded = () => {
+    const { isFilterExpanded, setFilterExpandedOverride } = depsRef.current
+    setFilterExpandedOverride(!isFilterExpanded)
+  }
+
+  return {
+    clearProgrammaticScroll,
+    disposeTimers,
+    focusItem,
+    focusItemBeforePaint,
+    handleClose,
+    handleDragEnd,
+    handleDragMove,
+    handleDragStart,
+    handleKeyboardSelectItem,
+    handleListScroll,
+    handleMultiSelectModeChange,
+    handleNavigateToCustomModelSettings,
+    handleNavigateToProviderSettings,
+    handleNavigateToWebSearchSettings,
+    handleSearchKeyDown,
+    handleSelectItem,
+    handleSelectNone,
+    handleShortcut,
+    handleToggleFilterExpanded,
+    handleTogglePin,
+    markProgrammaticScroll,
+    resetKeyboardDrag,
+    resetScroll,
+    runPendingCloseAction,
+    setFocusedItemKey,
+    setOpen
+  }
+}
+
 export function ModelSelector(props: ModelSelectorProps) {
   const {
     trigger,
@@ -582,7 +1173,6 @@ export function ModelSelector(props: ModelSelectorProps) {
   const [savedPresentation, setPresentation] = usePersistCache('ui.model_selector.presentation')
   const presentation = allowPresentationSwitch ? savedPresentation : 'popover'
   const presentationRef = useRef(presentation)
-  presentationRef.current = presentation
   const isDialog = presentation === 'dialog'
   const [filterExpandedOverride, setFilterExpandedOverride] = useState<boolean | null>(null)
   const isFilterExpanded = filterExpandedOverride ?? isDialog
@@ -603,11 +1193,6 @@ export function ModelSelector(props: ModelSelectorProps) {
   const deferredSearchText = useDeferredValue(searchText)
   const [focusedItemKey, _setFocusedItemKey] = useState('')
   const [hasActivatedLazyData, setHasActivatedLazyData] = useState(openProp === true && mountStrategy === 'lazy-keep')
-  // 用 startTransition 包裹：滚动时虚拟列表内部可能已进入 layout lifecycle（flushSync），
-  // 此时 onMouseEnter 同步 setState 会与之冲突，转为 transition 避免竞争。
-  const setFocusedItemKey = useCallback((key: string) => {
-    startTransition(() => _setFocusedItemKey(key))
-  }, [])
   const inputRef = useRef<HTMLInputElement>(null)
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
   const needsFocusScrollRef = useRef(true)
@@ -638,43 +1223,7 @@ export function ModelSelector(props: ModelSelectorProps) {
   const isProgrammaticScrollRef = useRef(false)
   const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const shouldSyncPointerOnScrollIdleRef = useRef(false)
-
-  const clearProgrammaticScroll = useCallback(() => {
-    if (programmaticScrollTimerRef.current) clearTimeout(programmaticScrollTimerRef.current)
-    programmaticScrollTimerRef.current = null
-    isProgrammaticScrollRef.current = false
-  }, [])
-
-  const markProgrammaticScroll = useCallback(() => {
-    clearProgrammaticScroll()
-    isProgrammaticScrollRef.current = true
-    shouldSyncPointerOnScrollIdleRef.current = false
-    programmaticScrollTimerRef.current = setTimeout(clearProgrammaticScroll, SCROLL_IDLE_MS)
-  }, [clearProgrammaticScroll])
-
-  const endScroll = useCallback(() => {
-    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
-    scrollIdleTimerRef.current = null
-    isScrollingRef.current = false
-    shouldSyncPointerOnScrollIdleRef.current = false
-  }, [])
-
-  const resetScroll = useCallback(() => {
-    endScroll()
-    clearProgrammaticScroll()
-    lastPointerRef.current = null
-    if (focusScrollFrameRef.current !== null) {
-      window.cancelAnimationFrame(focusScrollFrameRef.current)
-      focusScrollFrameRef.current = null
-    }
-  }, [clearProgrammaticScroll, endScroll])
-
-  useEffect(() => {
-    return () => {
-      resetScroll()
-      if (ignoreNextMultiSelectCloseTimerRef.current) clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
-    }
-  }, [resetScroll])
+  const pendingCloseActionRef = useRef<(() => void) | null>(null)
 
   const open = openProp ?? internalOpen
   const dataEnabled = open || (mountStrategy === 'lazy-keep' && hasActivatedLazyData)
@@ -692,60 +1241,14 @@ export function ModelSelector(props: ModelSelectorProps) {
   const multiSelectMode = multiple ? (multiSelectModeProp ?? internalMultiSelectMode) : false
   const multiSelectModeRef = useRef(multiSelectMode)
   const wasDataEnabledRef = useRef(false)
-  multiSelectModeRef.current = multiSelectMode
-
-  const setOpen = useCallback(
-    (nextOpen: boolean) => {
-      if (!nextOpen && ignoreNextMultiSelectCloseRef.current) {
-        ignoreNextMultiSelectCloseRef.current = false
-        if (ignoreNextMultiSelectCloseTimerRef.current) {
-          clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
-          ignoreNextMultiSelectCloseTimerRef.current = null
-        }
-        return
-      }
-
-      if (openProp === undefined) {
-        setInternalOpen(nextOpen)
-      }
-      onOpenChange?.(nextOpen)
-    },
-    [onOpenChange, openProp]
-  )
 
   const [recoveryProviderId, setRecoveryProviderId] = useState<string>()
-  const handleShortcut = useCallback(
-    (args?: unknown) => {
-      setRecoveryProviderId(
-        typeof args === 'object' && args !== null && 'providerId' in args && typeof args.providerId === 'string'
-          ? args.providerId
-          : undefined
-      )
-      setOpen(true)
-    },
-    [setOpen]
-  )
   useEffect(() => {
     if (!open) setRecoveryProviderId(undefined)
   }, [open])
   const recoveryFilter = useCallback<ModelSelectorFilter>(
     (model) => !recoveryProviderId || model.providerId === recoveryProviderId,
     [recoveryProviderId]
-  )
-
-  const setMultiSelectMode = useCallback(
-    (nextEnabled: boolean) => {
-      if (!multiple) {
-        return
-      }
-
-      multiSelectModeRef.current = nextEnabled
-      if (multiSelectModeProp === undefined) {
-        setInternalMultiSelectMode(nextEnabled)
-      }
-      onMultiSelectModeChange?.(nextEnabled)
-    },
-    [multiSelectModeProp, multiple, onMultiSelectModeChange]
   )
 
   const rawSelectedModelIds = useMemo(
@@ -791,19 +1294,8 @@ export function ModelSelector(props: ModelSelectorProps) {
     composition,
     actionVisibilityFilter
   })
-  const isSelectionDisabled = useCallback(
-    (model: Model, provider?: Provider) =>
-      Boolean(provider && getModelPresentation(model, provider).disabled) ||
-      Boolean(isModelDisabled?.(model, provider)),
-    [getModelPresentation, isModelDisabled]
-  )
-  const listItemsRef = useRef(listItems)
   const navigableItemsRef = useRef(navigableItems)
   const visibleSelectedModelIdSetRef = useRef(visibleSelectedModelIdSet)
-  listItemsRef.current = listItems
-  navigableItemsRef.current = navigableItems
-  visibleSelectedModelIdSetRef.current = visibleSelectedModelIdSet
-  hasActiveTagFilterRef.current = selectedTags.length > 0
 
   const listHeight = useMemo(
     () => MODEL_SELECTOR_LIST_VERTICAL_PADDING + Math.max(1, listItems.length) * ITEM_HEIGHT,
@@ -826,10 +1318,6 @@ export function ModelSelector(props: ModelSelectorProps) {
   useEffect(() => () => window.clearTimeout(resetSuppressionTimer.current), [])
   const [keyboardTarget, setKeyboardTarget] = useState<UniqueModelId | null>(null)
   const keyboardTargetRef = useRef<UniqueModelId | null>(null)
-  const resetKeyboardDrag = useCallback(() => {
-    keyboardTargetRef.current = null
-    setKeyboardTarget(null)
-  }, [])
 
   const pinnedIndexes = useMemo(() => {
     const indexes = new Map<UniqueModelId, number>()
@@ -846,377 +1334,194 @@ export function ModelSelector(props: ModelSelectorProps) {
     return [...new Set([focusedListItemIndex, draggedIndex, targetIndex].filter((index) => index >= 0))]
   }, [focusedListItemIndex, draggedIndex, targetIndex])
 
-  const revealPin = useCallback(
-    (id: UniqueModelId) => {
-      const index = pinnedIndexes.get(id)
-      if (index === undefined) return
-      markProgrammaticScroll()
-      virtualList?.scrollToIndex(index, { align: 'auto' })
-    },
-    [markProgrammaticScroll, pinnedIndexes, virtualList]
-  )
-
-  const handleDragStart = useCallback(
-    ({ operation }: DragStartEvent) => {
-      const modelId = operation.source?.data.modelId
-      if (!isUniqueModelId(modelId)) return
-      window.clearTimeout(resetSuppressionTimer.current)
-      resetKeyboardDrag()
-      const keyboard = operation.activatorEvent instanceof KeyboardEvent
-      suppressSelectAfterDragRef.current = !keyboard
-      setActiveDraggedPinnedId(modelId)
-      if (keyboard) revealPin(modelId)
-    },
-    [resetKeyboardDrag, revealPin]
-  )
-
-  const handleDragMove = useCallback(
-    (event: DragMoveEvent) => {
-      if (!(event.nativeEvent instanceof KeyboardEvent) || !event.by) return
-      event.preventDefault()
-      const current = keyboardTargetRef.current ?? event.operation.source?.data.modelId
-      if (!event.by.y || !isUniqueModelId(current)) return
-      const index = visiblePinnedIds.indexOf(current)
-      if (index < 0) return
-      const next = visiblePinnedIds[index + Math.sign(event.by.y)] ?? current
-      keyboardTargetRef.current = next
-      setKeyboardTarget(next)
-      revealPin(next)
-    },
-    [visiblePinnedIds, revealPin]
-  )
-
-  const handleDragEnd = useCallback(
-    ({ operation, canceled }: DragEndEvent) => {
-      const stepTarget = keyboardTargetRef.current
-      resetKeyboardDrag()
-      setActiveDraggedPinnedId(null)
-      window.clearTimeout(resetSuppressionTimer.current)
-      if (canceled || operation.activatorEvent instanceof KeyboardEvent) {
-        suppressSelectAfterDragRef.current = false
-      } else {
-        resetSuppressionTimer.current = window.setTimeout(() => {
-          suppressSelectAfterDragRef.current = false
-        }, 250)
-      }
-      if (canceled) return
-      const source = operation.source?.data.modelId
-      const target = stepTarget ?? operation.target?.data.modelId
-      if (!isUniqueModelId(source) || !isUniqueModelId(target)) return
-      const side = stepTarget
-        ? keyboardInsertionSide(pinnedIndexes.get(source) ?? -1, pinnedIndexes.get(target) ?? -1)
-        : getInsertionSide(operation)
-      if (!side) return
-      reorderPinnedModel(source, target, side).catch((error) => {
-        logger.error('Failed to reorder pinned model', error as Error, { source, target })
-        toast.error(t('common.error'))
-      })
-    },
-    [pinnedIndexes, reorderPinnedModel, resetKeyboardDrag, t]
-  )
-
-  const emitSelection = useCallback(
-    (nextSelectedIds: UniqueModelId[]) => {
-      // Switch on the discriminator pair; TS narrows `props` (and therefore
-      // `props.onSelect`) to the matching variant in each branch. No casts.
-      if (props.multiple) {
-        if (props.selectionType === 'id') {
-          props.onSelect(nextSelectedIds)
-          return
-        }
-
-        props.onSelect(modelsFromSelectedIds(nextSelectedIds, selectableModelsById))
-        return
-      }
-
-      const nextSelectedId = nextSelectedIds[0]
-      if (props.selectionType === 'id') {
-        props.onSelect(nextSelectedId)
-        return
-      }
-
-      props.onSelect(nextSelectedId ? selectableModelsById.get(nextSelectedId) : undefined)
-    },
-    // Narrow deps to the actual reads — `props` as a whole is a fresh
-    // object reference every render, which would cancel memoisation.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional narrow
-    [props.multiple, props.selectionType, props.onSelect, selectableModelsById]
-  )
-
-  const focusItem = useCallback(
-    (key: string, align: ModelSelectorScrollAlign = 'auto') => {
-      setFocusedItemKey(key)
-      const index = listItemsRef.current.findIndex((item) => item.key === key)
-      if (index >= 0) {
-        if (focusScrollFrameRef.current !== null) {
-          window.cancelAnimationFrame(focusScrollFrameRef.current)
-        }
-        markProgrammaticScroll()
-        focusScrollFrameRef.current = window.requestAnimationFrame(() => {
-          focusScrollFrameRef.current = null
-          markProgrammaticScroll()
-          virtualList?.scrollToIndex(index, { align })
-        })
-      }
-    },
-    [markProgrammaticScroll, setFocusedItemKey, virtualList]
-  )
-
-  const focusItemBeforePaint = useCallback(
-    (key: string, align: ModelSelectorScrollAlign = 'auto') => {
-      setFocusedItemKey(key)
-      const index = listItemsRef.current.findIndex((item) => item.key === key)
-      if (index < 0) return
-
-      if (focusScrollFrameRef.current !== null) {
-        window.cancelAnimationFrame(focusScrollFrameRef.current)
-        focusScrollFrameRef.current = null
-      }
-      markProgrammaticScroll()
-      virtualList?.scrollToIndex(index, { align })
-    },
-    [markProgrammaticScroll, setFocusedItemKey, virtualList]
-  )
-
-  const handleSelectItem = useCallback(
-    (item: ModelSelectorNavigableItem) => {
-      if (isDraggingPinned) return
-      if (suppressSelectAfterDragRef.current) {
-        suppressSelectAfterDragRef.current = false
-        window.clearTimeout(resetSuppressionTimer.current)
-        return
-      }
-      if (item.type === 'action') {
-        setOpen(false)
-        item.onAction()
-        return
-      }
-      if (isSelectionDisabled(item.model, item.provider)) return
-      const { onAction } = getModelPresentation(item.model, item.provider)
-      if (onAction) {
-        setOpen(false)
-        onAction()
-        return
-      }
-
-      if (multiple && multiSelectModeRef.current) {
-        ignoreNextMultiSelectCloseRef.current = true
-        if (ignoreNextMultiSelectCloseTimerRef.current) {
-          clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
-        }
-        ignoreNextMultiSelectCloseTimerRef.current = setTimeout(() => {
-          ignoreNextMultiSelectCloseRef.current = false
-          ignoreNextMultiSelectCloseTimerRef.current = null
-        }, 0)
-        emitSelection(computeToggledSelection(rawSelectedModelIds, item.modelId))
-        return
-      }
-
-      emitSelection([item.modelId])
-      setOpen(false)
-    },
-    [emitSelection, getModelPresentation, isDraggingPinned, isSelectionDisabled, multiple, rawSelectedModelIds, setOpen]
-  )
-
-  const handleClose = useCallback(() => {
-    setOpen(false)
-  }, [setOpen])
-
-  const pendingCloseActionRef = useRef<(() => void) | null>(null)
-  const runPendingCloseAction = useCallback(() => {
-    const action = pendingCloseActionRef.current
-    if (!action) return
-
-    pendingCloseActionRef.current = null
-    action()
-  }, [])
-  const closeBeforeAction = useCallback(
-    (action: () => void) => {
-      pendingCloseActionRef.current = action
-      if (!open) {
-        setShellKey((key) => key + 1)
-        runPendingCloseAction()
-        return
-      }
-
-      if (mountStrategy !== 'lazy-keep' || !hasActiveTagFilterRef.current) {
-        setShellKey((key) => key + 1)
-      }
-      setOpen(false)
-    },
-    [mountStrategy, open, runPendingCloseAction, setOpen]
-  )
-
-  const closeBeforeSettingsNavigation = useCallback(
-    (path: SettingsPath) => {
-      closeBeforeAction(() => {
-        const navigate = () => openSettingsTab(path)
-        if (onSettingsNavigate) {
-          onSettingsNavigate(navigate)
-          return
-        }
-
-        navigate()
-      })
-    },
-    [closeBeforeAction, onSettingsNavigate]
-  )
-
-  const handleNavigateToProviderSettings = useCallback(
-    (providerId: string) => {
-      closeBeforeSettingsNavigation(`/settings/provider?id=${encodeURIComponent(providerId)}`)
-    },
-    [closeBeforeSettingsNavigation]
-  )
-
-  const handleNavigateToWebSearchSettings = useCallback(() => {
-    closeBeforeSettingsNavigation('/settings/websearch')
-  }, [closeBeforeSettingsNavigation])
-
-  const handleNavigateToCustomModelSettings = useCallback(() => {
-    closeBeforeSettingsNavigation('/settings/provider')
-  }, [closeBeforeSettingsNavigation])
-
-  const handleSelectNone = useCallback(() => {
-    emitSelection([])
-    setOpen(false)
-  }, [emitSelection, setOpen])
-
-  const handleTogglePin = useCallback(
-    (modelId: UniqueModelId, itemKey: string, groupKind: ModelSelectorModelItem['groupKind']) => {
-      if (isPinActionDisabled) {
-        return
-      }
-
-      const scrollEl = virtualList?.scrollElement?.()
-      if (
-        groupKind === 'provider' &&
-        scrollEl &&
-        showPinnedModels &&
-        searchText.length === 0 &&
-        deferredSearchText.length === 0
-      ) {
-        const anchorIndex = listItemsRef.current.findIndex((entry) => entry.key === itemKey)
-        const virtualRow = virtualList?.getVirtualItems?.().find((entry) => entry.index === anchorIndex)
-        pinScrollAnchorRef.current = {
-          anchorKey: itemKey,
-          scrollTopBefore: scrollEl.scrollTop,
-          anchorViewportOffset: virtualRow ? virtualRow.start - scrollEl.scrollTop : null,
-          pinnedSectionHeightBefore: getLeadingPinnedSectionHeight(listItemsRef.current)
-        }
-      } else {
-        pinScrollAnchorRef.current = null
-      }
-
-      togglePin(modelId).catch((error) => {
-        pinScrollAnchorRef.current = null
-        logger.error('Failed to toggle model pin', error as Error, { modelId })
-        toast.error(t('common.error'))
-      })
-    },
-    [deferredSearchText, isPinActionDisabled, searchText, showPinnedModels, t, togglePin, virtualList]
-  )
-
-  const handleMultiSelectModeChange = useCallback(
-    (nextEnabled: boolean) => {
-      if (!multiple) {
-        return
-      }
-
-      setMultiSelectMode(nextEnabled)
-
-      // 只在关闭方向回写业务 value：塌缩到首个有效 ID，保证 UI 和 value 一致（稳定性诉求）。
-      // 打开方向不 emit —— 业务 value 保持原样，由 visibleSelectedModelIdSet 自行决定 UI 显示。
-      if (nextEnabled) {
-        return
-      }
-
-      const collapsed = computeCollapsedSelection(resolvedSelectedModelIds, rawSelectedModelIds)
-      if (collapsed !== null) {
-        emitSelection(collapsed)
-      }
-    },
-    [emitSelection, multiple, rawSelectedModelIds, resolvedSelectedModelIds, setMultiSelectMode]
-  )
-
-  const isListItemIndexVisible = useCallback(
-    (index: number) => {
-      const scrollEl = virtualList?.scrollElement?.()
-      const virtualItems = virtualList?.getVirtualItems?.()
-      if (!scrollEl || !virtualItems || scrollEl.clientHeight <= 0) return true
-      const row = virtualItems.find((entry) => entry.index === index)
-      if (!row) return false
-
-      // The active row stays mounted for aria-activedescendant even behind the sticky header or outside the viewport.
-      const hasPrecedingGroup = listItemsRef.current.slice(0, index).some((entry) => entry.type === 'group')
-      const visibleTop = scrollEl.scrollTop + (hasPrecedingGroup ? GROUP_HEADER_HEIGHT : 0)
-      const visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight
-      const overlap = Math.min(row.end, visibleBottom) - Math.max(row.start, visibleTop)
-      return overlap >= Math.min(row.size / 2, Math.max(1, (visibleBottom - visibleTop) / 2))
-    },
-    [virtualList]
-  )
-
-  const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
-    const scrollEl = virtualList?.scrollElement?.()
-    if (!scrollEl) return null
-    const pointer = lastPointerRef.current
-    let row: HTMLElement | null
-    if (pointer && typeof document.elementFromPoint === 'function') {
-      const hit = document.elementFromPoint(pointer.x, pointer.y)
-      if (!hit || !scrollEl.contains(hit)) return null
-      row = hit.closest<HTMLElement>('[data-model-selector-item-key]')
-    } else {
-      try {
-        row = scrollEl.querySelector<HTMLElement>('[data-model-selector-item-key]:hover')
-      } catch {
-        return null
-      }
+  const [depsRef] = useState<{ current: ModelSelectorActionDeps }>(() => ({
+    current: {
+      deferredSearchText,
+      focusScrollFrameRef,
+      getModelPresentation,
+      hasActiveTagFilterRef,
+      ignoreNextMultiSelectCloseRef,
+      ignoreNextMultiSelectCloseTimerRef,
+      isDraggingPinned,
+      isFilterExpanded,
+      isModelDisabled,
+      isPinActionDisabled,
+      isProgrammaticScrollRef,
+      isScrollingRef,
+      keyboardTargetRef,
+      lastPointerRef,
+      listItems,
+      mountStrategy,
+      multiple,
+      multiSelectModeProp,
+      multiSelectModeRef,
+      navigableItems,
+      needsFocusScrollRef,
+      onMultiSelectModeChange,
+      onOpenChange,
+      onSettingsNavigate,
+      open,
+      openProp,
+      pendingCloseActionRef,
+      pinnedIndexes,
+      pinScrollAnchorRef,
+      programmaticScrollTimerRef,
+      props,
+      rawSelectedModelIds,
+      reorderPinnedModel,
+      resetSuppressionTimer,
+      resolvedSelectedModelIds,
+      scrollIdleTimerRef,
+      searchText,
+      selectableModelsById,
+      setActiveDraggedPinnedId,
+      setFilterExpandedOverride,
+      setFocusedItemKeyRaw: _setFocusedItemKey,
+      setInternalMultiSelectMode,
+      setInternalOpen,
+      setKeyboardTarget,
+      setRecoveryProviderId,
+      setShellKey,
+      shouldSyncPointerOnScrollIdleRef,
+      showPinnedModels,
+      suppressSelectAfterDragRef,
+      t,
+      togglePin,
+      virtualList,
+      visiblePinnedIds
     }
-    if (!row || !scrollEl.contains(row)) return null
-    const key = row.dataset.modelSelectorItemKey
-    const item = navigableItemsRef.current.find((entry) => entry.key === key)
-    if (!item) return null
-    const index = listItemsRef.current.findIndex((entry) => entry.key === key)
-    return isListItemIndexVisible(index) ? item : null
-  }, [isListItemIndexVisible, virtualList])
-
-  const handleListScroll = useCallback(() => {
-    isScrollingRef.current = true
-    if (!isProgrammaticScrollRef.current) {
-      needsFocusScrollRef.current = false
-      shouldSyncPointerOnScrollIdleRef.current = true
+  }))
+  useLayoutEffect(() => {
+    presentationRef.current = presentation
+    multiSelectModeRef.current = multiSelectMode
+    navigableItemsRef.current = navigableItems
+    visibleSelectedModelIdSetRef.current = visibleSelectedModelIdSet
+    hasActiveTagFilterRef.current = selectedTags.length > 0
+    depsRef.current = {
+      deferredSearchText,
+      focusScrollFrameRef,
+      getModelPresentation,
+      hasActiveTagFilterRef,
+      ignoreNextMultiSelectCloseRef,
+      ignoreNextMultiSelectCloseTimerRef,
+      isDraggingPinned,
+      isFilterExpanded,
+      isModelDisabled,
+      isPinActionDisabled,
+      isProgrammaticScrollRef,
+      isScrollingRef,
+      keyboardTargetRef,
+      lastPointerRef,
+      listItems,
+      mountStrategy,
+      multiple,
+      multiSelectModeProp,
+      multiSelectModeRef,
+      navigableItems,
+      needsFocusScrollRef,
+      onMultiSelectModeChange,
+      onOpenChange,
+      onSettingsNavigate,
+      open,
+      openProp,
+      pendingCloseActionRef,
+      pinnedIndexes,
+      pinScrollAnchorRef,
+      programmaticScrollTimerRef,
+      props,
+      rawSelectedModelIds,
+      reorderPinnedModel,
+      resetSuppressionTimer,
+      resolvedSelectedModelIds,
+      scrollIdleTimerRef,
+      searchText,
+      selectableModelsById,
+      setActiveDraggedPinnedId,
+      setFilterExpandedOverride,
+      setFocusedItemKeyRaw: _setFocusedItemKey,
+      setInternalMultiSelectMode,
+      setInternalOpen,
+      setKeyboardTarget,
+      setRecoveryProviderId,
+      setShellKey,
+      shouldSyncPointerOnScrollIdleRef,
+      showPinnedModels,
+      suppressSelectAfterDragRef,
+      t,
+      togglePin,
+      virtualList,
+      visiblePinnedIds
     }
-    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
-    scrollIdleTimerRef.current = setTimeout(() => {
-      const syncPointer = shouldSyncPointerOnScrollIdleRef.current
-      endScroll()
-      if (!syncPointer) return
-      const hoveredItem = resolvePointerNavigableItem()
-      if (hoveredItem) setFocusedItemKey(hoveredItem.key)
-    }, SCROLL_IDLE_MS)
-  }, [endScroll, resolvePointerNavigableItem, setFocusedItemKey])
+  }, [
+    depsRef,
+    deferredSearchText,
+    getModelPresentation,
+    isDraggingPinned,
+    isFilterExpanded,
+    isModelDisabled,
+    isPinActionDisabled,
+    listItems,
+    mountStrategy,
+    multiple,
+    multiSelectMode,
+    multiSelectModeProp,
+    navigableItems,
+    onMultiSelectModeChange,
+    onOpenChange,
+    onSettingsNavigate,
+    open,
+    openProp,
+    pinnedIndexes,
+    presentation,
+    props,
+    rawSelectedModelIds,
+    reorderPinnedModel,
+    resolvedSelectedModelIds,
+    searchText,
+    selectableModelsById,
+    selectedTags.length,
+    showPinnedModels,
+    t,
+    togglePin,
+    virtualList,
+    visiblePinnedIds,
+    visibleSelectedModelIdSet
+  ])
+  const [actions] = useState(() => createModelSelectorActions(depsRef))
+  const {
+    clearProgrammaticScroll,
+    disposeTimers,
+    focusItem,
+    focusItemBeforePaint,
+    handleClose,
+    handleDragEnd,
+    handleDragMove,
+    handleDragStart,
+    handleKeyboardSelectItem,
+    handleListScroll,
+    handleMultiSelectModeChange,
+    handleNavigateToCustomModelSettings,
+    handleNavigateToProviderSettings,
+    handleNavigateToWebSearchSettings,
+    handleSearchKeyDown,
+    handleSelectItem,
+    handleSelectNone,
+    handleShortcut,
+    handleToggleFilterExpanded,
+    handleTogglePin,
+    markProgrammaticScroll,
+    resetKeyboardDrag,
+    resetScroll,
+    runPendingCloseAction,
+    setFocusedItemKey,
+    setOpen
+  } = actions
 
-  const handleKeyboardSelectItem = useCallback(
-    (item: ModelSelectorNavigableItem) => {
-      if (shouldSyncPointerOnScrollIdleRef.current) {
-        endScroll()
-        const pointerItem = resolvePointerNavigableItem()
-        if (pointerItem) {
-          _setFocusedItemKey(pointerItem.key)
-          handleSelectItem(pointerItem)
-          return
-        }
-      }
-      const index = listItemsRef.current.findIndex((entry) => entry.key === item.key)
-      if (!isListItemIndexVisible(index)) {
-        focusItemBeforePaint(item.key, 'center')
-        return
-      }
-      handleSelectItem(item)
-    },
-    [endScroll, focusItemBeforePaint, handleSelectItem, isListItemIndexVisible, resolvePointerNavigableItem]
-  )
+  useEffect(() => {
+    return () => {
+      disposeTimers()
+    }
+  }, [disposeTimers])
 
   useModelListKeyboardNav({
     open: open && !isDraggingPinned,
@@ -1453,7 +1758,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         <ModelRow
           isDraggingPinned={isDraggingPinned}
           item={item}
-          disabled={isSelectionDisabled(item.model, item.provider)}
+          disabled={isModelSelectionDisabled(item.model, item.provider, getModelPresentation, isModelDisabled)}
           badge={presentation.badge}
           endBadge={presentation.endBadge}
           onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
@@ -1496,8 +1801,8 @@ export function ModelSelector(props: ModelSelectorProps) {
       handleSelectItem,
       handleTogglePin,
       getModelPresentation,
+      isModelDisabled,
       isPinActionDisabled,
-      isSelectionDisabled,
       listboxId,
       multiple,
       multiSelectMode,
@@ -1508,16 +1813,6 @@ export function ModelSelector(props: ModelSelectorProps) {
       visibleSelectedModelIdSet
     ]
   )
-
-  const handleSearchKeyDown = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (MODEL_SELECTOR_NAVIGATION_KEYS.has(event.key)) {
-      event.preventDefault()
-    }
-  }, [])
-
-  const handleToggleFilterExpanded = useCallback(() => {
-    setFilterExpandedOverride(!isFilterExpanded)
-  }, [isFilterExpanded])
 
   const initialListHeight = Math.min(listHeight, MODEL_SELECTOR_CONTENT_HEIGHT)
 

@@ -1,9 +1,20 @@
 import { t } from 'i18next'
 import { Loader2 } from 'lucide-react'
-import React, { use, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  use,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
-import { useLatest } from '@renderer/hooks/useLatest'
 import { isMac } from '@renderer/utils/platform'
 import { classNames } from '@renderer/utils/style'
 
@@ -98,6 +109,529 @@ function getButtonTrackedSearchText(
 
 interface Props {
   inputAdapter?: QuickPanelInputAdapter
+}
+
+type QuickPanelContextValue = NonNullable<React.ContextType<typeof QuickPanelContext>>
+
+interface QuickPanelViewActionDeps {
+  activeIndex: number
+  activeSearchQuery: string
+  closePanel: QuickPanelContextValue['close']
+  consumableSearchQueryRef: RefObject<string>
+  ctx: QuickPanelContextValue
+  footerActions: QuickPanelFooterAction[]
+  footerRef: RefObject<HTMLDivElement | null>
+  inputAdapter?: QuickPanelInputAdapter
+  inputQueryConsumedRef: RefObject<boolean>
+  inputTriggerConsumedRef: RefObject<boolean>
+  inputTriggerSymbol?: string
+  isMouseOver: boolean
+  isPanelVisible: boolean
+  isTrackedInputPanel: boolean
+  leftoverSuffixRef: RefObject<string>
+  list: QuickPanelListItem[]
+  navigationItems: QuickPanelListItem[]
+  openedWithPlaceholderRef: RefObject<boolean>
+  openingSelectionRef: RefObject<{ text: string; from: number; to: number } | undefined>
+  queryAnchorRef: RefObject<number | undefined>
+  readOnlyHeaderRef: RefObject<HTMLDivElement | null>
+  scrollTriggerRef: RefObject<QuickPanelScrollTrigger>
+  setActiveIndex: Dispatch<SetStateAction<number>>
+  setInputSearchText: Dispatch<SetStateAction<string>>
+  setIsAssistiveKeyPressed: Dispatch<SetStateAction<boolean>>
+  setIsKeyboardNavigating: Dispatch<SetStateAction<boolean>>
+  setIsMouseOver: Dispatch<SetStateAction<boolean>>
+}
+
+function createQuickPanelViewActions(depsRef: { current: QuickPanelViewActionDeps }) {
+  const consumeInputQuery = () => {
+    const { consumableSearchQueryRef, ctx, inputAdapter, isTrackedInputPanel, queryAnchorRef } = depsRef.current
+    if (!inputAdapter || !isTrackedInputPanel) return
+
+    const queryAnchor = queryAnchorRef.current ?? ctx.queryAnchor
+    if (queryAnchor === undefined) return
+
+    const text = inputAdapter.getText()
+    if (ctx.triggerInfo?.type === 'button') {
+      const searchQuery = consumableSearchQueryRef.current
+      if (!searchQuery) return
+      const queryEnd = queryAnchor + searchQuery.length
+      if (text.slice(queryAnchor, queryEnd) !== searchQuery) return
+      inputAdapter.deleteTriggerRange({ from: queryAnchor, to: queryEnd })
+      return
+    }
+
+    const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
+    if (cursorOffset <= queryAnchor) return
+    inputAdapter.deleteTriggerRange({ from: queryAnchor, to: cursorOffset })
+  }
+
+  const consumeInputQueryOnce = () => {
+    const { inputQueryConsumedRef } = depsRef.current
+    if (inputQueryConsumedRef.current) return
+    inputQueryConsumedRef.current = true
+    consumeInputQuery()
+  }
+
+  const getCurrentPanelOptions = (defaultIndex?: number): QuickPanelOpenOptions => {
+    const { activeSearchQuery, ctx, queryAnchorRef } = depsRef.current
+    return {
+      title: ctx.title,
+      footerTitle: ctx.footerTitle,
+      list: ctx.list,
+      isLoading: ctx.isLoading,
+      footerActions: ctx.footerActions,
+      symbol: ctx.symbol,
+      multiple: ctx.multiple,
+      readOnly: ctx.readOnly,
+      defaultIndex,
+      pageSize: ctx.pageSize,
+      queryAnchor: queryAnchorRef.current ?? ctx.queryAnchor,
+      parentPanel: ctx.parentPanel,
+      triggerInfo: ctx.triggerInfo,
+      trackInputQuery: ctx.trackInputQuery,
+      consumeQueryOnDismiss: ctx.consumeQueryOnDismiss,
+      initialSearchText: activeSearchQuery,
+      beforeAction: ctx.beforeAction,
+      afterAction: ctx.afterAction,
+      onClose: ctx.onClose,
+      manageListExternally: ctx.manageListExternally,
+      filterFn: ctx.filterFn,
+      sortFn: ctx.sortFn
+    }
+  }
+
+  const handleClose = (action?: QuickPanelCloseAction) => {
+    const { activeSearchQuery, ctx, scrollTriggerRef } = depsRef.current
+    if (ctx.consumeQueryOnDismiss) {
+      consumeInputQueryOnce()
+    }
+    const cleanSearchText = activeSearchQuery.trim()
+    ctx.close(action, cleanSearchText)
+    scrollTriggerRef.current = 'initial'
+  }
+
+  const handleItemAction = (item: QuickPanelListItem, action?: QuickPanelCloseAction, isFooterAction = false) => {
+    const {
+      activeIndex,
+      activeSearchQuery,
+      ctx,
+      inputAdapter,
+      inputQueryConsumedRef,
+      inputTriggerConsumedRef,
+      queryAnchorRef,
+      setInputSearchText
+    } = depsRef.current
+    // Read-only panels (e.g. MCP status) stay non-interactive, except for pinned footer actions
+    // like "open config" which are the panel's one intentional affordance.
+    if (ctx.readOnly && !isFooterAction) return
+    if (item.disabled) return
+    const cleanSearchText = activeSearchQuery
+    const parentPanel = getCurrentPanelOptions(activeIndex)
+    const queryAnchor = queryAnchorRef.current ?? ctx.queryAnchor
+    const panelGenerationBeforeAction = ctx.getPanelGeneration()
+
+    // In multi-select mode, update selection state first.
+    if (ctx.multiple && !item.isMenu && !isFooterAction) {
+      const newSelectedState = !item.isSelected
+      ctx.updateItemSelection(item, newSelectedState)
+
+      // Create the updated item object for callbacks.
+      const updatedItem = { ...item, isSelected: newSelectedState }
+      const quickPanelCallBackOptions: QuickPanelCallBackOptions = {
+        context: ctx,
+        action,
+        item: updatedItem,
+        parentPanel,
+        queryAnchor,
+        searchText: cleanSearchText,
+        inputAdapter
+      }
+
+      // Button-tracked queries are live filters. Keep them through multi-select picks.
+      const keepLiveFilter = Boolean(ctx.trackInputQuery && ctx.triggerInfo?.type === 'button')
+      if (!keepLiveFilter) {
+        consumeInputQueryOnce()
+      }
+      ctx.beforeAction?.(quickPanelCallBackOptions)
+      item?.action?.(quickPanelCallBackOptions)
+      ctx.afterAction?.(quickPanelCallBackOptions)
+      if (!keepLiveFilter) {
+        queryAnchorRef.current = inputAdapter?.getCursorOffset?.() ?? queryAnchor
+        setInputSearchText('')
+      }
+      return
+    }
+
+    const quickPanelCallBackOptions: QuickPanelCallBackOptions = {
+      context: ctx,
+      action,
+      item,
+      parentPanel,
+      queryAnchor,
+      searchText: cleanSearchText,
+      inputAdapter
+    }
+
+    if (item.isMenu) {
+      if (ctx.triggerInfo?.type === 'button' && ctx.trackInputQuery) {
+        consumeInputQueryOnce()
+      } else {
+        // Drop the whole trigger query so the submenu starts with an empty search.
+        inputTriggerConsumedRef.current = true
+        consumeInputQuery()
+      }
+    } else if (item.keepOpenOnAction) {
+      // Keep-open actions can receive a new filter after each pick.
+      consumeInputQuery()
+      inputQueryConsumedRef.current = false
+      queryAnchorRef.current = inputAdapter?.getCursorOffset?.() ?? queryAnchor
+      setInputSearchText('')
+    } else {
+      consumeInputQueryOnce()
+    }
+    ctx.beforeAction?.(quickPanelCallBackOptions)
+    item?.action?.(quickPanelCallBackOptions)
+    ctx.afterAction?.(quickPanelCallBackOptions)
+
+    if (item.isMenu) {
+      return
+    }
+
+    // Keep multi-select list items open; footer actions remain commands unless explicitly retained.
+    if ((!isFooterAction && ctx.multiple) || item.keepOpenOnAction) return
+
+    if (ctx.getPanelGeneration() !== panelGenerationBeforeAction) {
+      return
+    }
+
+    handleClose(action)
+  }
+
+  const updateSearchFromInput = () => {
+    const {
+      closePanel,
+      ctx,
+      inputAdapter,
+      inputQueryConsumedRef,
+      inputTriggerConsumedRef,
+      inputTriggerSymbol,
+      isPanelVisible,
+      isTrackedInputPanel,
+      leftoverSuffixRef,
+      openingSelectionRef,
+      queryAnchorRef,
+      setInputSearchText
+    } = depsRef.current
+    if (!isPanelVisible || !inputAdapter || !isTrackedInputPanel) return
+
+    const queryAnchor = queryAnchorRef.current
+    if (queryAnchor === undefined) return
+
+    const text = inputAdapter.getText()
+    const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
+    const selectionEndOffset = inputAdapter.getSelectionEndOffset?.() ?? cursorOffset
+    const openingSelection = openingSelectionRef.current
+    if (
+      openingSelection &&
+      (text !== openingSelection.text ||
+        cursorOffset !== openingSelection.from ||
+        selectionEndOffset !== openingSelection.to)
+    ) {
+      inputQueryConsumedRef.current = true
+      closePanel('input_session_invalid')
+      return
+    }
+    const shouldRequireInputTrigger = ctx.triggerInfo?.type === 'input' && inputTriggerSymbol !== undefined
+
+    if (cursorOffset < queryAnchor) {
+      closePanel('input_session_invalid')
+      return
+    }
+
+    if (ctx.triggerInfo?.type === 'input' && !isInputQueryAnchorAllowed(text, queryAnchor)) {
+      closePanel('input_prefix_invalid')
+      return
+    }
+
+    if (
+      shouldRequireInputTrigger &&
+      !inputTriggerConsumedRef.current &&
+      text.slice(queryAnchor, queryAnchor + inputTriggerSymbol.length) !== inputTriggerSymbol
+    ) {
+      closePanel('input_trigger_removed')
+      return
+    }
+
+    const nextSearchText =
+      ctx.triggerInfo?.type === 'button' && ctx.consumeQueryOnDismiss
+        ? getButtonTrackedSearchText(text, queryAnchor, cursorOffset, leftoverSuffixRef.current)
+        : text.slice(queryAnchor, cursorOffset)
+    if (nextSearchText === undefined) {
+      closePanel('input_session_invalid')
+      return
+    }
+    if (ctx.triggerInfo?.type === 'input' && isInputQueryTerminated(nextSearchText)) {
+      closePanel('input_query_terminated')
+      return
+    }
+
+    if (ctx.triggerInfo?.type === 'input' && isInputQueryRestarted(nextSearchText, inputTriggerSymbol)) {
+      closePanel('input_trigger_restarted')
+      return
+    }
+
+    if (ctx.triggerInfo?.type === 'input' && !isInputQueryCursorAtEnd(text, cursorOffset)) {
+      closePanel('input_cursor_invalid')
+      return
+    }
+
+    setInputSearchText(
+      getTrackedInputSearchText({
+        triggerType: ctx.triggerInfo?.type,
+        inputSearchText: nextSearchText,
+        initialSearchText: ctx.initialSearchText
+      })
+    )
+  }
+
+  const handlePanelKeyDown = (e: QuickPanelKeyDownEvent) => {
+    const {
+      activeIndex,
+      activeSearchQuery,
+      ctx,
+      footerActions,
+      footerRef,
+      isMouseOver,
+      list,
+      navigationItems,
+      openedWithPlaceholderRef,
+      readOnlyHeaderRef,
+      scrollTriggerRef,
+      setActiveIndex,
+      setIsAssistiveKeyPressed,
+      setIsKeyboardNavigating,
+      setIsMouseOver
+    } = depsRef.current
+    const isReadOnlyHeaderButton =
+      ctx.readOnly && e.target instanceof HTMLButtonElement && readOnlyHeaderRef.current?.contains(e.target)
+    if (isReadOnlyHeaderButton && ['Enter', 'NumpadEnter', 'Tab'].includes(e.key)) return false
+    const isReadOnlyFooterButton =
+      ctx.readOnly && e.target instanceof HTMLButtonElement && footerRef.current?.contains(e.target)
+    if (isReadOnlyFooterButton && e.key === 'Tab' && e.shiftKey) return false
+
+    const assistivePressed = isMac ? e.metaKey : e.ctrlKey
+
+    if (assistivePressed) {
+      setIsAssistiveKeyPressed(true)
+    }
+
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Escape'].includes(e.key)) {
+      e.preventDefault()
+      e.stopPropagation()
+      setIsMouseOver(false)
+    }
+    if (e.key === 'ArrowRight' && assistivePressed) {
+      e.preventDefault()
+      e.stopPropagation()
+      setIsMouseOver(false)
+    }
+    if (ctx.readOnly) {
+      const footerNavItems = [
+        ...list.map(() => ({ disabled: true })),
+        ...footerActions.map((item) => ({ disabled: !item.action || item.disabled }))
+      ]
+      const hasFooterAction = footerNavItems.some((item) => !item.disabled)
+      if (hasFooterAction && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setIsMouseOver(false)
+        setIsKeyboardNavigating(true)
+        const dir = e.key === 'ArrowUp' || e.key === 'PageUp' ? -1 : 1
+        setActiveIndex((prev) => moveQuickPanelSelectableIndex(footerNavItems, prev, dir, { wrap: true }))
+        return true
+      }
+      if (hasFooterAction && !e.shiftKey && ['Enter', 'NumpadEnter', 'Tab'].includes(e.key)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setIsMouseOver(false)
+        const activeItem = footerActions[activeIndex - list.length]
+        if (activeItem) handleItemAction(activeItem, 'enter', true)
+        return true
+      }
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter'].includes(e.key)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setIsMouseOver(false)
+        return true
+      }
+      if (e.key === 'ArrowRight' && assistivePressed) {
+        e.preventDefault()
+        e.stopPropagation()
+        setIsMouseOver(false)
+        return true
+      }
+    }
+
+    switch (e.key) {
+      case 'ArrowUp':
+        scrollTriggerRef.current = 'keyboard'
+        setIsKeyboardNavigating(true)
+        setActiveIndex((prev) =>
+          moveQuickPanelSelectableIndex(navigationItems, prev, assistivePressed ? -ctx.pageSize : -1, { wrap: true })
+        )
+        return true
+
+      case 'ArrowDown':
+        scrollTriggerRef.current = 'keyboard'
+        setIsKeyboardNavigating(true)
+        setActiveIndex((prev) =>
+          moveQuickPanelSelectableIndex(navigationItems, prev, assistivePressed ? ctx.pageSize : 1, { wrap: true })
+        )
+        return true
+
+      case 'PageUp':
+        scrollTriggerRef.current = 'keyboard'
+        setIsKeyboardNavigating(true)
+        setActiveIndex((prev) => moveQuickPanelSelectableIndex(navigationItems, prev, -ctx.pageSize, { wrap: false }))
+        return true
+
+      case 'PageDown':
+        scrollTriggerRef.current = 'keyboard'
+        setIsKeyboardNavigating(true)
+        setActiveIndex((prev) => moveQuickPanelSelectableIndex(navigationItems, prev, ctx.pageSize, { wrap: false }))
+        return true
+
+      case 'ArrowRight':
+        if (!assistivePressed) return false
+        if (!list?.[activeIndex]?.isMenu) return false
+        scrollTriggerRef.current = 'initial'
+        handleItemAction(list[activeIndex], 'enter')
+        return true
+
+      case 'Tab': {
+        const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
+        if (isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false
+
+        e.preventDefault()
+        e.stopPropagation()
+        setIsMouseOver(false)
+
+        const hasSearch = activeSearchQuery.length > 0
+        const nonPinnedCount = list.filter((i) => !i.alwaysVisible).length
+        const isCollapsed = !ctx.manageListExternally && hasSearch && nonPinnedCount === 0
+        const activeItem = navigationItems[activeIndex]
+        const isFooterAction = activeIndex >= list.length
+        if ((!isCollapsed || isFooterAction) && activeItem) {
+          handleItemAction(activeItem, 'enter', isFooterAction)
+        } else if (
+          activeIndex === -1 &&
+          isMouseOver &&
+          openedWithPlaceholderRef.current &&
+          !hasSearch &&
+          !ctx.multiple &&
+          list.length === 1 &&
+          list[0].action &&
+          !list[0].isMenu &&
+          !list[0].keepOpenOnAction
+        ) {
+          // Only a one-shot selection can be confirmed without an active row.
+          handleItemAction(list[0], 'enter')
+        }
+        return true
+      }
+
+      case 'Enter':
+      case 'NumpadEnter': {
+        const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
+        if (isComposing) return false
+
+        if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          setIsMouseOver(false)
+          return false
+        }
+
+        // Intercept while collapsed/soft-hidden so query input is not sent as a message.
+        const hasSearch = activeSearchQuery.length > 0
+        const nonPinnedCount = list.filter((i) => !i.alwaysVisible).length
+        const isCollapsed = !ctx.manageListExternally && hasSearch && nonPinnedCount === 0
+        const activeItem = navigationItems[activeIndex]
+        const isFooterAction = activeIndex >= list.length
+        if (isCollapsed && !isFooterAction) {
+          e.preventDefault()
+          e.stopPropagation()
+          setIsMouseOver(false)
+          return true
+        }
+
+        // When visible and not collapsed, intercept every Enter variant.
+        // Plain Enter selects an item; modified Enter is only intercepted.
+        if (e.ctrlKey || e.metaKey || e.altKey) {
+          e.preventDefault()
+          e.stopPropagation()
+          setIsMouseOver(false)
+          return true
+        }
+
+        if (activeItem) {
+          e.preventDefault()
+          e.stopPropagation()
+          setIsMouseOver(false)
+
+          handleItemAction(activeItem, 'enter', isFooterAction)
+        } else {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+        return true
+      }
+      case 'Escape':
+        e.preventDefault()
+        e.stopPropagation()
+        handleClose('esc')
+        return true
+    }
+
+    return false
+  }
+
+  const handlePanelKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isMac ? !e.metaKey : !e.ctrlKey) {
+      depsRef.current.setIsAssistiveKeyPressed(false)
+    }
+  }
+
+  const focusFooterAction = (item: QuickPanelFooterAction) => {
+    const { footerActions, list, setActiveIndex } = depsRef.current
+    setActiveIndex(list.length + footerActions.indexOf(item))
+  }
+
+  const selectFooterAction = (item: QuickPanelFooterAction) => {
+    focusFooterAction(item)
+    handleItemAction(item, 'click', true)
+  }
+
+  const handlePanelMouseMove = () => {
+    const { ctx, scrollTriggerRef, setActiveIndex, setIsKeyboardNavigating, setIsMouseOver } = depsRef.current
+    scrollTriggerRef.current = 'initial'
+    if (!ctx.readOnly) {
+      setActiveIndex((active) => (active === -1 ? active : -1))
+    }
+    setIsKeyboardNavigating(false)
+    setIsMouseOver((prev) => (prev ? prev : true))
+  }
+
+  return {
+    consumeInputQueryOnce,
+    focusFooterAction,
+    handleClose,
+    handleItemAction,
+    handlePanelKeyDown,
+    handlePanelKeyUp,
+    handlePanelMouseMove,
+    selectFooterAction,
+    updateSearchFromInput
+  }
 }
 
 /**
@@ -208,32 +742,94 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
   )
   const navigationItems = useMemo<QuickPanelListItem[]>(() => [...list, ...footerActions], [footerActions, list])
 
-  const consumeInputQuery = useCallback(() => {
-    if (!inputAdapter || !isTrackedInputPanel) return
-
-    const queryAnchor = queryAnchorRef.current ?? ctx.queryAnchor
-    if (queryAnchor === undefined) return
-
-    const text = inputAdapter.getText()
-    if (ctx.triggerInfo?.type === 'button') {
-      const searchQuery = consumableSearchQueryRef.current
-      if (!searchQuery) return
-      const queryEnd = queryAnchor + searchQuery.length
-      if (text.slice(queryAnchor, queryEnd) !== searchQuery) return
-      inputAdapter.deleteTriggerRange({ from: queryAnchor, to: queryEnd })
-      return
+  const [depsRef] = useState<{ current: QuickPanelViewActionDeps }>(() => ({
+    current: {
+      activeIndex,
+      activeSearchQuery,
+      closePanel,
+      consumableSearchQueryRef,
+      ctx,
+      footerActions,
+      footerRef,
+      inputAdapter,
+      inputQueryConsumedRef,
+      inputTriggerConsumedRef,
+      inputTriggerSymbol,
+      isMouseOver,
+      isPanelVisible,
+      isTrackedInputPanel,
+      leftoverSuffixRef,
+      list,
+      navigationItems,
+      openedWithPlaceholderRef,
+      openingSelectionRef,
+      queryAnchorRef,
+      readOnlyHeaderRef,
+      scrollTriggerRef,
+      setActiveIndex,
+      setInputSearchText,
+      setIsAssistiveKeyPressed,
+      setIsKeyboardNavigating,
+      setIsMouseOver
     }
-
-    const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
-    if (cursorOffset <= queryAnchor) return
-    inputAdapter.deleteTriggerRange({ from: queryAnchor, to: cursorOffset })
-  }, [ctx.queryAnchor, ctx.triggerInfo?.type, inputAdapter, isTrackedInputPanel])
-
-  const consumeInputQueryOnce = useCallback(() => {
-    if (inputQueryConsumedRef.current) return
-    inputQueryConsumedRef.current = true
-    consumeInputQuery()
-  }, [consumeInputQuery])
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeIndex,
+      activeSearchQuery,
+      closePanel,
+      consumableSearchQueryRef,
+      ctx,
+      footerActions,
+      footerRef,
+      inputAdapter,
+      inputQueryConsumedRef,
+      inputTriggerConsumedRef,
+      inputTriggerSymbol,
+      isMouseOver,
+      isPanelVisible,
+      isTrackedInputPanel,
+      leftoverSuffixRef,
+      list,
+      navigationItems,
+      openedWithPlaceholderRef,
+      openingSelectionRef,
+      queryAnchorRef,
+      readOnlyHeaderRef,
+      scrollTriggerRef,
+      setActiveIndex,
+      setInputSearchText,
+      setIsAssistiveKeyPressed,
+      setIsKeyboardNavigating,
+      setIsMouseOver
+    }
+  }, [
+    depsRef,
+    activeIndex,
+    activeSearchQuery,
+    closePanel,
+    ctx,
+    footerActions,
+    inputAdapter,
+    inputTriggerSymbol,
+    isMouseOver,
+    isPanelVisible,
+    isTrackedInputPanel,
+    list,
+    navigationItems
+  ])
+  const [actions] = useState(() => createQuickPanelViewActions(depsRef))
+  const {
+    consumeInputQueryOnce,
+    focusFooterAction,
+    handleClose,
+    handleItemAction,
+    handlePanelKeyDown,
+    handlePanelKeyUp,
+    handlePanelMouseMove,
+    selectFooterAction,
+    updateSearchFromInput
+  } = actions
 
   const scrollToActiveRow = useEffectEvent((index: number) => {
     if (!ctx.isVisible || ctx.readOnly || !listRef.current || index < 0 || index >= list.length) return
@@ -372,227 +968,6 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
     navigationItems
   ])
 
-  const getCurrentPanelOptions = useCallback(
-    (defaultIndex?: number): QuickPanelOpenOptions => ({
-      title: ctx.title,
-      footerTitle: ctx.footerTitle,
-      list: ctx.list,
-      isLoading: ctx.isLoading,
-      footerActions: ctx.footerActions,
-      symbol: ctx.symbol,
-      multiple: ctx.multiple,
-      readOnly: ctx.readOnly,
-      defaultIndex,
-      pageSize: ctx.pageSize,
-      queryAnchor: queryAnchorRef.current ?? ctx.queryAnchor,
-      parentPanel: ctx.parentPanel,
-      triggerInfo: ctx.triggerInfo,
-      trackInputQuery: ctx.trackInputQuery,
-      consumeQueryOnDismiss: ctx.consumeQueryOnDismiss,
-      initialSearchText: activeSearchQuery,
-      beforeAction: ctx.beforeAction,
-      afterAction: ctx.afterAction,
-      onClose: ctx.onClose,
-      manageListExternally: ctx.manageListExternally,
-      filterFn: ctx.filterFn,
-      sortFn: ctx.sortFn
-    }),
-    [activeSearchQuery, ctx]
-  )
-
-  const handleClose = useCallback(
-    (action?: QuickPanelCloseAction) => {
-      if (ctx.consumeQueryOnDismiss) {
-        consumeInputQueryOnce()
-      }
-      const cleanSearchText = activeSearchQuery.trim()
-      ctx.close(action, cleanSearchText)
-      scrollTriggerRef.current = 'initial'
-    },
-    [activeSearchQuery, consumeInputQueryOnce, ctx]
-  )
-
-  const handleItemAction = useCallback(
-    (item: QuickPanelListItem, action?: QuickPanelCloseAction, isFooterAction = false) => {
-      // Read-only panels (e.g. MCP status) stay non-interactive, except for pinned footer actions
-      // like "open config" which are the panel's one intentional affordance.
-      if (ctx.readOnly && !isFooterAction) return
-      if (item.disabled) return
-      const cleanSearchText = activeSearchQuery
-      const parentPanel = getCurrentPanelOptions(activeIndex)
-      const queryAnchor = queryAnchorRef.current ?? ctx.queryAnchor
-      const panelGenerationBeforeAction = ctx.getPanelGeneration()
-
-      // In multi-select mode, update selection state first.
-      if (ctx.multiple && !item.isMenu && !isFooterAction) {
-        const newSelectedState = !item.isSelected
-        ctx.updateItemSelection(item, newSelectedState)
-
-        // Create the updated item object for callbacks.
-        const updatedItem = { ...item, isSelected: newSelectedState }
-        const quickPanelCallBackOptions: QuickPanelCallBackOptions = {
-          context: ctx,
-          action,
-          item: updatedItem,
-          parentPanel,
-          queryAnchor,
-          searchText: cleanSearchText,
-          inputAdapter
-        }
-
-        // Button-tracked queries are live filters. Keep them through multi-select picks.
-        const keepLiveFilter = Boolean(ctx.trackInputQuery && ctx.triggerInfo?.type === 'button')
-        if (!keepLiveFilter) {
-          consumeInputQueryOnce()
-        }
-        ctx.beforeAction?.(quickPanelCallBackOptions)
-        item?.action?.(quickPanelCallBackOptions)
-        ctx.afterAction?.(quickPanelCallBackOptions)
-        if (!keepLiveFilter) {
-          queryAnchorRef.current = inputAdapter?.getCursorOffset?.() ?? queryAnchor
-          setInputSearchText('')
-        }
-        return
-      }
-
-      const quickPanelCallBackOptions: QuickPanelCallBackOptions = {
-        context: ctx,
-        action,
-        item,
-        parentPanel,
-        queryAnchor,
-        searchText: cleanSearchText,
-        inputAdapter
-      }
-
-      if (item.isMenu) {
-        if (ctx.triggerInfo?.type === 'button' && ctx.trackInputQuery) {
-          consumeInputQueryOnce()
-        } else {
-          // Drop the whole trigger query so the submenu starts with an empty search.
-          inputTriggerConsumedRef.current = true
-          consumeInputQuery()
-        }
-      } else if (item.keepOpenOnAction) {
-        // Keep-open actions can receive a new filter after each pick.
-        consumeInputQuery()
-        inputQueryConsumedRef.current = false
-        queryAnchorRef.current = inputAdapter?.getCursorOffset?.() ?? queryAnchor
-        setInputSearchText('')
-      } else {
-        consumeInputQueryOnce()
-      }
-      ctx.beforeAction?.(quickPanelCallBackOptions)
-      item?.action?.(quickPanelCallBackOptions)
-      ctx.afterAction?.(quickPanelCallBackOptions)
-
-      if (item.isMenu) {
-        return
-      }
-
-      // Keep multi-select list items open; footer actions remain commands unless explicitly retained.
-      if ((!isFooterAction && ctx.multiple) || item.keepOpenOnAction) return
-
-      if (ctx.getPanelGeneration() !== panelGenerationBeforeAction) {
-        return
-      }
-
-      handleClose(action)
-    },
-    [
-      ctx,
-      activeSearchQuery,
-      getCurrentPanelOptions,
-      activeIndex,
-      consumeInputQuery,
-      consumeInputQueryOnce,
-      inputAdapter,
-      handleClose
-    ]
-  )
-
-  const updateSearchFromInput = useCallback(() => {
-    if (!isPanelVisible || !inputAdapter || !isTrackedInputPanel) return
-
-    const queryAnchor = queryAnchorRef.current
-    if (queryAnchor === undefined) return
-
-    const text = inputAdapter.getText()
-    const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
-    const selectionEndOffset = inputAdapter.getSelectionEndOffset?.() ?? cursorOffset
-    const openingSelection = openingSelectionRef.current
-    if (
-      openingSelection &&
-      (text !== openingSelection.text ||
-        cursorOffset !== openingSelection.from ||
-        selectionEndOffset !== openingSelection.to)
-    ) {
-      inputQueryConsumedRef.current = true
-      closePanel('input_session_invalid')
-      return
-    }
-    const shouldRequireInputTrigger = ctx.triggerInfo?.type === 'input' && inputTriggerSymbol !== undefined
-
-    if (cursorOffset < queryAnchor) {
-      closePanel('input_session_invalid')
-      return
-    }
-
-    if (ctx.triggerInfo?.type === 'input' && !isInputQueryAnchorAllowed(text, queryAnchor)) {
-      closePanel('input_prefix_invalid')
-      return
-    }
-
-    if (
-      shouldRequireInputTrigger &&
-      !inputTriggerConsumedRef.current &&
-      text.slice(queryAnchor, queryAnchor + inputTriggerSymbol.length) !== inputTriggerSymbol
-    ) {
-      closePanel('input_trigger_removed')
-      return
-    }
-
-    const nextSearchText =
-      ctx.triggerInfo?.type === 'button' && ctx.consumeQueryOnDismiss
-        ? getButtonTrackedSearchText(text, queryAnchor, cursorOffset, leftoverSuffixRef.current)
-        : text.slice(queryAnchor, cursorOffset)
-    if (nextSearchText === undefined) {
-      closePanel('input_session_invalid')
-      return
-    }
-    if (ctx.triggerInfo?.type === 'input' && isInputQueryTerminated(nextSearchText)) {
-      closePanel('input_query_terminated')
-      return
-    }
-
-    if (ctx.triggerInfo?.type === 'input' && isInputQueryRestarted(nextSearchText, inputTriggerSymbol)) {
-      closePanel('input_trigger_restarted')
-      return
-    }
-
-    if (ctx.triggerInfo?.type === 'input' && !isInputQueryCursorAtEnd(text, cursorOffset)) {
-      closePanel('input_cursor_invalid')
-      return
-    }
-
-    setInputSearchText(
-      getTrackedInputSearchText({
-        triggerType: ctx.triggerInfo?.type,
-        inputSearchText: nextSearchText,
-        initialSearchText: ctx.initialSearchText
-      })
-    )
-  }, [
-    closePanel,
-    ctx.consumeQueryOnDismiss,
-    ctx.initialSearchText,
-    ctx.triggerInfo?.type,
-    inputAdapter,
-    inputTriggerSymbol,
-    isPanelVisible,
-    isTrackedInputPanel
-  ])
-
   useEffect(() => {
     if (!ctx.isVisible) return
 
@@ -725,202 +1100,6 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
     scrollToActiveRow(activeIndex)
   }, [activeIndex])
 
-  const handlePanelKeyDown = useCallback(
-    (e: QuickPanelKeyDownEvent) => {
-      const isReadOnlyHeaderButton =
-        ctx.readOnly && e.target instanceof HTMLButtonElement && readOnlyHeaderRef.current?.contains(e.target)
-      if (isReadOnlyHeaderButton && ['Enter', 'NumpadEnter', 'Tab'].includes(e.key)) return false
-      const isReadOnlyFooterButton =
-        ctx.readOnly && e.target instanceof HTMLButtonElement && footerRef.current?.contains(e.target)
-      if (isReadOnlyFooterButton && e.key === 'Tab' && e.shiftKey) return false
-
-      const assistivePressed = isMac ? e.metaKey : e.ctrlKey
-
-      if (assistivePressed) {
-        setIsAssistiveKeyPressed(true)
-      }
-
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Escape'].includes(e.key)) {
-        e.preventDefault()
-        e.stopPropagation()
-        setIsMouseOver(false)
-      }
-      if (e.key === 'ArrowRight' && assistivePressed) {
-        e.preventDefault()
-        e.stopPropagation()
-        setIsMouseOver(false)
-      }
-      if (ctx.readOnly) {
-        const footerNavItems = [
-          ...list.map(() => ({ disabled: true })),
-          ...footerActions.map((item) => ({ disabled: !item.action || item.disabled }))
-        ]
-        const hasFooterAction = footerNavItems.some((item) => !item.disabled)
-        if (hasFooterAction && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) {
-          e.preventDefault()
-          e.stopPropagation()
-          setIsMouseOver(false)
-          setIsKeyboardNavigating(true)
-          const dir = e.key === 'ArrowUp' || e.key === 'PageUp' ? -1 : 1
-          setActiveIndex((prev) => moveQuickPanelSelectableIndex(footerNavItems, prev, dir, { wrap: true }))
-          return true
-        }
-        if (hasFooterAction && !e.shiftKey && ['Enter', 'NumpadEnter', 'Tab'].includes(e.key)) {
-          e.preventDefault()
-          e.stopPropagation()
-          setIsMouseOver(false)
-          const activeItem = footerActions[activeIndex - list.length]
-          if (activeItem) handleItemAction(activeItem, 'enter', true)
-          return true
-        }
-        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter'].includes(e.key)) {
-          e.preventDefault()
-          e.stopPropagation()
-          setIsMouseOver(false)
-          return true
-        }
-        if (e.key === 'ArrowRight' && assistivePressed) {
-          e.preventDefault()
-          e.stopPropagation()
-          setIsMouseOver(false)
-          return true
-        }
-      }
-
-      switch (e.key) {
-        case 'ArrowUp':
-          scrollTriggerRef.current = 'keyboard'
-          setIsKeyboardNavigating(true)
-          setActiveIndex((prev) =>
-            moveQuickPanelSelectableIndex(navigationItems, prev, assistivePressed ? -ctx.pageSize : -1, { wrap: true })
-          )
-          return true
-
-        case 'ArrowDown':
-          scrollTriggerRef.current = 'keyboard'
-          setIsKeyboardNavigating(true)
-          setActiveIndex((prev) =>
-            moveQuickPanelSelectableIndex(navigationItems, prev, assistivePressed ? ctx.pageSize : 1, { wrap: true })
-          )
-          return true
-
-        case 'PageUp':
-          scrollTriggerRef.current = 'keyboard'
-          setIsKeyboardNavigating(true)
-          setActiveIndex((prev) => moveQuickPanelSelectableIndex(navigationItems, prev, -ctx.pageSize, { wrap: false }))
-          return true
-
-        case 'PageDown':
-          scrollTriggerRef.current = 'keyboard'
-          setIsKeyboardNavigating(true)
-          setActiveIndex((prev) => moveQuickPanelSelectableIndex(navigationItems, prev, ctx.pageSize, { wrap: false }))
-          return true
-
-        case 'ArrowRight':
-          if (!assistivePressed) return false
-          if (!list?.[activeIndex]?.isMenu) return false
-          scrollTriggerRef.current = 'initial'
-          handleItemAction(list[activeIndex], 'enter')
-          return true
-
-        case 'Tab': {
-          const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
-          if (isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false
-
-          e.preventDefault()
-          e.stopPropagation()
-          setIsMouseOver(false)
-
-          const hasSearch = activeSearchQuery.length > 0
-          const nonPinnedCount = list.filter((i) => !i.alwaysVisible).length
-          const isCollapsed = !ctx.manageListExternally && hasSearch && nonPinnedCount === 0
-          const activeItem = navigationItems[activeIndex]
-          const isFooterAction = activeIndex >= list.length
-          if ((!isCollapsed || isFooterAction) && activeItem) {
-            handleItemAction(activeItem, 'enter', isFooterAction)
-          } else if (
-            activeIndex === -1 &&
-            isMouseOver &&
-            openedWithPlaceholderRef.current &&
-            !hasSearch &&
-            !ctx.multiple &&
-            list.length === 1 &&
-            list[0].action &&
-            !list[0].isMenu &&
-            !list[0].keepOpenOnAction
-          ) {
-            // Only a one-shot selection can be confirmed without an active row.
-            handleItemAction(list[0], 'enter')
-          }
-          return true
-        }
-
-        case 'Enter':
-        case 'NumpadEnter': {
-          const isComposing = 'nativeEvent' in e ? e.nativeEvent.isComposing : e.isComposing
-          if (isComposing) return false
-
-          if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            setIsMouseOver(false)
-            return false
-          }
-
-          // Intercept while collapsed/soft-hidden so query input is not sent as a message.
-          const hasSearch = activeSearchQuery.length > 0
-          const nonPinnedCount = list.filter((i) => !i.alwaysVisible).length
-          const isCollapsed = !ctx.manageListExternally && hasSearch && nonPinnedCount === 0
-          const activeItem = navigationItems[activeIndex]
-          const isFooterAction = activeIndex >= list.length
-          if (isCollapsed && !isFooterAction) {
-            e.preventDefault()
-            e.stopPropagation()
-            setIsMouseOver(false)
-            return true
-          }
-
-          // When visible and not collapsed, intercept every Enter variant.
-          // Plain Enter selects an item; modified Enter is only intercepted.
-          if (e.ctrlKey || e.metaKey || e.altKey) {
-            e.preventDefault()
-            e.stopPropagation()
-            setIsMouseOver(false)
-            return true
-          }
-
-          if (activeItem) {
-            e.preventDefault()
-            e.stopPropagation()
-            setIsMouseOver(false)
-
-            handleItemAction(activeItem, 'enter', isFooterAction)
-          } else {
-            e.preventDefault()
-            e.stopPropagation()
-          }
-          return true
-        }
-        case 'Escape':
-          e.preventDefault()
-          e.stopPropagation()
-          handleClose('esc')
-          return true
-      }
-
-      return false
-    },
-    [
-      activeIndex,
-      ctx,
-      footerActions,
-      list,
-      navigationItems,
-      handleItemAction,
-      handleClose,
-      activeSearchQuery,
-      isMouseOver
-    ]
-  )
-
   useLayoutEffect(() => {
     if (!isPanelVisible) return
     return registerKeyDownHandler(handlePanelKeyDown)
@@ -937,12 +1116,6 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
     window.addEventListener('keydown', handleGlobalEscape, true)
     return () => window.removeEventListener('keydown', handleGlobalEscape, true)
   }, [handlePanelKeyDown, isPanelVisible])
-
-  const handlePanelKeyUp = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isMac ? !e.metaKey : !e.ctrlKey) {
-      setIsAssistiveKeyPressed(false)
-    }
-  }, [])
 
   useEffect(() => {
     if (!ctx.isVisible) {
@@ -1105,27 +1278,6 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
     () => ({ pointerEvents: ctx.isVisible && isMouseOver ? 'auto' : 'none' }),
     [ctx.isVisible, isMouseOver]
   )
-  const onItemAction = useLatest(handleItemAction)
-  const focusFooterAction = useCallback(
-    (item: QuickPanelFooterAction) => setActiveIndex(list.length + footerActions.indexOf(item)),
-    [footerActions, list.length]
-  )
-  const selectFooterAction = useCallback(
-    (item: QuickPanelFooterAction) => {
-      focusFooterAction(item)
-      onItemAction.current(item, 'click', true)
-    },
-    [focusFooterAction, onItemAction]
-  )
-
-  const handlePanelMouseMove = useCallback(() => {
-    scrollTriggerRef.current = 'initial'
-    if (!ctx.readOnly) {
-      setActiveIndex((active) => (active === -1 ? active : -1))
-    }
-    setIsKeyboardNavigating(false)
-    setIsMouseOver((prev) => (prev ? prev : true))
-  }, [ctx.readOnly])
 
   const rowRenderer = useCallback(
     (item: QuickPanelListItem, itemIndex: number) => {
@@ -1146,11 +1298,11 @@ export const QuickPanelView = React.memo(function QuickPanelView({ inputAdapter 
           readOnly={ctx.readOnly}
           reserveIconSlot
           selected={!ctx.readOnly && item.isSelected}
-          onSelect={() => onItemAction.current(item, 'click')}
+          onSelect={() => handleItemAction(item, 'click')}
         />
       )
     },
-    [activeIndex, ctx.readOnly, onItemAction, isKeyboardNavigating, isMouseOver]
+    [activeIndex, ctx.readOnly, handleItemAction, isKeyboardNavigating, isMouseOver]
   )
 
   return (

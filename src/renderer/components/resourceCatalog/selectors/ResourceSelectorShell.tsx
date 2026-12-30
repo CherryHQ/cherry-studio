@@ -1,13 +1,16 @@
 import { Pin, Plus, SquarePen } from 'lucide-react'
 import {
+  type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   memo,
   type ReactElement,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -333,6 +336,201 @@ function ResourceSelectorOptionRowComponent<T extends ResourceSelectorShellItem>
 
 const ResourceSelectorOptionRow = memo(ResourceSelectorOptionRowComponent) as typeof ResourceSelectorOptionRowComponent
 
+interface ResourceSelectorShellActionDeps<T extends ResourceSelectorShellItem> {
+  activeIndex: number
+  firstEnabledIndex: number
+  flatItems: T[]
+  isPinActionDisabled: boolean
+  items: T[]
+  multiEnabled: boolean
+  onOpenChangeProp?: (open: boolean) => void
+  onTogglePin: (id: string) => void | Promise<void>
+  open: boolean
+  openProp?: boolean
+  pendingActiveScrollBlockRef: RefObject<ScrollLogicalPosition | null>
+  pendingCloseActionRef: RefObject<(() => void) | null>
+  props: ResourceSelectorShellProps<T>
+  selectedSet: ReadonlySet<string>
+  setActiveIndex: Dispatch<SetStateAction<number>>
+  setInternalOpen: Dispatch<SetStateAction<boolean>>
+  setMultiEnabledLocal: Dispatch<SetStateAction<boolean>>
+  setShellKey: Dispatch<SetStateAction<number>>
+  setUserOptedOut: Dispatch<SetStateAction<boolean>>
+  valueIds: string[]
+}
+
+function createResourceSelectorShellActions<T extends ResourceSelectorShellItem>(depsRef: {
+  current: ResourceSelectorShellActionDeps<T>
+}) {
+  const handleOpenChange = (next: boolean) => {
+    const { onOpenChangeProp, openProp, setInternalOpen } = depsRef.current
+    if (openProp === undefined) setInternalOpen(next)
+    onOpenChangeProp?.(next)
+  }
+
+  const runPendingCloseAction = () => {
+    const { pendingCloseActionRef } = depsRef.current
+    const action = pendingCloseActionRef.current
+    if (!action) return
+
+    pendingCloseActionRef.current = null
+    action()
+  }
+
+  const closeBeforeAction = (action: () => void) => {
+    const { open, pendingCloseActionRef, setShellKey } = depsRef.current
+    pendingCloseActionRef.current = action
+    if (!open) {
+      setShellKey((key) => key + 1)
+      runPendingCloseAction()
+      return
+    }
+
+    setShellKey((key) => key + 1)
+    handleOpenChange(false)
+  }
+
+  const initActiveIndex = () => {
+    const { firstEnabledIndex, flatItems, selectedSet, setActiveIndex } = depsRef.current
+    const selectedIdx = flatItems.findIndex((item) => selectedSet.has(item.id) && !item.disabled)
+    setActiveIndex(selectedIdx >= 0 ? selectedIdx : firstEnabledIndex)
+  }
+
+  const emitChange = (ids: string[]) => {
+    const { items, props } = depsRef.current
+    if (props.multi === true) {
+      if (props.selectionType === 'item') {
+        const byId = new Map<string, T>(items.map((item) => [item.id, item]))
+        const mapped = ids.map((id) => byId.get(id)).filter(Boolean) as T[]
+        props.onChange(mapped)
+      } else {
+        props.onChange(ids)
+      }
+      return
+    }
+
+    const id = ids[0] ?? null
+    if (props.selectionType === 'item') {
+      const item = id ? (items.find((candidate) => candidate.id === id) ?? null) : null
+      props.onChange(item)
+    } else {
+      props.onChange(id)
+    }
+  }
+
+  const handleSelectItem = (item: T) => {
+    if (item.disabled) return
+
+    const { multiEnabled, props, valueIds } = depsRef.current
+    if (props.multi === true) {
+      if (multiEnabled) {
+        const next = new Set(valueIds)
+        if (next.has(item.id)) next.delete(item.id)
+        else next.add(item.id)
+        emitChange(Array.from(next))
+      } else {
+        emitChange([item.id])
+        handleOpenChange(false)
+      }
+      return
+    }
+
+    emitChange([item.id])
+    handleOpenChange(false)
+  }
+
+  const step = (from: number, direction: 1 | -1): number => {
+    const { flatItems } = depsRef.current
+    if (flatItems.length === 0) return -1
+    const total = flatItems.length
+    let index = from
+    for (let count = 0; count < total; count += 1) {
+      index = (index + direction + total) % total
+      if (!flatItems[index]?.disabled) return index
+    }
+    return -1
+  }
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Skip during IME composition: some browsers only signal via keyCode 229.
+    // oxlint-disable-next-line no-deprecated
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+
+    const { activeIndex, flatItems, pendingActiveScrollBlockRef, setActiveIndex } = depsRef.current
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        pendingActiveScrollBlockRef.current = 'nearest'
+        setActiveIndex((index) => step(index < 0 ? -1 : index, 1))
+        return
+      case 'ArrowUp':
+        event.preventDefault()
+        pendingActiveScrollBlockRef.current = 'nearest'
+        setActiveIndex((index) => step(index < 0 ? flatItems.length : index, -1))
+        return
+      case 'Home':
+        if (flatItems.length === 0) return
+        event.preventDefault()
+        pendingActiveScrollBlockRef.current = 'nearest'
+        setActiveIndex(step(-1, 1))
+        return
+      case 'End':
+        if (flatItems.length === 0) return
+        event.preventDefault()
+        pendingActiveScrollBlockRef.current = 'nearest'
+        setActiveIndex(step(0, -1))
+        return
+      case 'Enter': {
+        if (activeIndex < 0) return
+        const item = flatItems[activeIndex]
+        if (!item || item.disabled) return
+        event.preventDefault()
+        handleSelectItem(item)
+        return
+      }
+    }
+  }
+
+  const togglePin = (id: string) => {
+    const { isPinActionDisabled, onTogglePin } = depsRef.current
+    if (isPinActionDisabled) return
+    void onTogglePin(id)
+  }
+
+  const handleRowFocus = (index: number) => {
+    const { pendingActiveScrollBlockRef, setActiveIndex } = depsRef.current
+    pendingActiveScrollBlockRef.current = null
+    setActiveIndex(index)
+  }
+
+  const handleMultiEnabledChange = (next: boolean) => {
+    const { items, props, setMultiEnabledLocal, setUserOptedOut, valueIds } = depsRef.current
+    setMultiEnabledLocal(next)
+    setUserOptedOut(!next)
+    if (next || props.multi !== true || valueIds.length < 2) return
+
+    const firstId = valueIds[0]
+    if (props.selectionType === 'item') {
+      const firstItem = items.find((item) => item.id === firstId) ?? null
+      props.onChange(firstItem ? [firstItem] : [])
+    } else {
+      props.onChange([firstId])
+    }
+  }
+
+  return {
+    closeBeforeAction,
+    handleKeyDown,
+    handleMultiEnabledChange,
+    handleOpenChange,
+    handleRowFocus,
+    handleSelectItem,
+    initActiveIndex,
+    runPendingCloseAction,
+    togglePin
+  }
+}
+
 export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props: ResourceSelectorShellProps<T>) {
   const { t } = useTranslation()
   const {
@@ -358,41 +556,12 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
   } = props
 
   const isMulti = props.multi === true
-  const isItemType = 'selectionType' in props && props.selectionType === 'item'
 
   const [internalOpen, setInternalOpen] = useState(false)
   const [shellKey, setShellKey] = useState(0)
   const open = openProp ?? internalOpen
-  const handleOpenChange = useCallback(
-    (next: boolean) => {
-      if (openProp === undefined) setInternalOpen(next)
-      onOpenChangeProp?.(next)
-    },
-    [openProp, onOpenChangeProp]
-  )
 
   const pendingCloseActionRef = useRef<(() => void) | null>(null)
-  const runPendingCloseAction = useCallback(() => {
-    const action = pendingCloseActionRef.current
-    if (!action) return
-
-    pendingCloseActionRef.current = null
-    action()
-  }, [])
-  const closeBeforeAction = useCallback(
-    (action: () => void) => {
-      pendingCloseActionRef.current = action
-      if (!open) {
-        setShellKey((key) => key + 1)
-        runPendingCloseAction()
-        return
-      }
-
-      setShellKey((key) => key + 1)
-      handleOpenChange(false)
-    },
-    [handleOpenChange, open, runPendingCloseAction]
-  )
 
   const [searchValue, setSearchValue] = useState('')
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
@@ -401,14 +570,6 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
   const searchInputRef = useRef<HTMLInputElement>(null)
   const pendingActiveScrollBlockRef = useRef<ScrollLogicalPosition | null>(null)
   const wasOpenForActiveScrollRef = useRef(false)
-
-  useEffect(() => {
-    if (open) return
-
-    setSearchValue('')
-    const frameId = window.requestAnimationFrame(runPendingCloseAction)
-    return () => window.cancelAnimationFrame(frameId)
-  }, [open, runPendingCloseAction])
 
   const onOpenRef = useRef(onOpen)
   useEffect(() => {
@@ -490,10 +651,90 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
 
   const firstEnabledIndex = useMemo(() => flatItems.findIndex((item) => !item.disabled), [flatItems])
   const [activeIndex, setActiveIndex] = useState(-1)
-  const initActiveIndex = useCallback(() => {
-    const selectedIdx = flatItems.findIndex((item) => selectedSet.has(item.id) && !item.disabled)
-    setActiveIndex(selectedIdx >= 0 ? selectedIdx : firstEnabledIndex)
-  }, [firstEnabledIndex, flatItems, selectedSet])
+
+  const [depsRef] = useState<{ current: ResourceSelectorShellActionDeps<T> }>(() => ({
+    current: {
+      activeIndex,
+      firstEnabledIndex,
+      flatItems,
+      isPinActionDisabled,
+      items,
+      multiEnabled,
+      onOpenChangeProp,
+      onTogglePin,
+      open,
+      openProp,
+      pendingActiveScrollBlockRef,
+      pendingCloseActionRef,
+      props,
+      selectedSet,
+      setActiveIndex,
+      setInternalOpen,
+      setMultiEnabledLocal,
+      setShellKey,
+      setUserOptedOut,
+      valueIds
+    }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      activeIndex,
+      firstEnabledIndex,
+      flatItems,
+      isPinActionDisabled,
+      items,
+      multiEnabled,
+      onOpenChangeProp,
+      onTogglePin,
+      open,
+      openProp,
+      pendingActiveScrollBlockRef,
+      pendingCloseActionRef,
+      props,
+      selectedSet,
+      setActiveIndex,
+      setInternalOpen,
+      setMultiEnabledLocal,
+      setShellKey,
+      setUserOptedOut,
+      valueIds
+    }
+  }, [
+    depsRef,
+    activeIndex,
+    firstEnabledIndex,
+    flatItems,
+    isPinActionDisabled,
+    items,
+    multiEnabled,
+    onOpenChangeProp,
+    onTogglePin,
+    open,
+    openProp,
+    props,
+    selectedSet,
+    valueIds
+  ])
+  const [actions] = useState(() => createResourceSelectorShellActions(depsRef))
+  const {
+    closeBeforeAction,
+    handleKeyDown,
+    handleMultiEnabledChange,
+    handleOpenChange,
+    handleRowFocus,
+    handleSelectItem,
+    initActiveIndex,
+    runPendingCloseAction,
+    togglePin
+  } = actions
+
+  useEffect(() => {
+    if (open) return
+
+    setSearchValue('')
+    const frameId = window.requestAnimationFrame(runPendingCloseAction)
+    return () => window.cancelAnimationFrame(frameId)
+  }, [open, runPendingCloseAction])
 
   useEffect(() => {
     if (!open) {
@@ -505,110 +746,7 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
     pendingActiveScrollBlockRef.current = wasOpenForActiveScrollRef.current ? 'nearest' : 'start'
     initActiveIndex()
     wasOpenForActiveScrollRef.current = true
-  }, [flatItems, firstEnabledIndex, initActiveIndex, open])
-
-  const emitChange = useCallback(
-    (ids: string[]) => {
-      if (isMulti) {
-        if (isItemType) {
-          const byId = new Map<string, T>(items.map((item) => [item.id, item]))
-          const mapped = ids.map((id) => byId.get(id)).filter(Boolean) as T[]
-          props.onChange(mapped)
-        } else {
-          props.onChange(ids)
-        }
-        return
-      }
-
-      const id = ids[0] ?? null
-      if (isItemType) {
-        const item = id ? (items.find((candidate) => candidate.id === id) ?? null) : null
-        props.onChange(item)
-      } else {
-        props.onChange(id)
-      }
-    },
-    [isItemType, isMulti, items, props]
-  )
-
-  const handleSelectItem = useCallback(
-    (item: T) => {
-      if (item.disabled) return
-
-      if (isMulti) {
-        if (multiEnabled) {
-          const next = new Set(valueIds)
-          if (next.has(item.id)) next.delete(item.id)
-          else next.add(item.id)
-          emitChange(Array.from(next))
-        } else {
-          emitChange([item.id])
-          handleOpenChange(false)
-        }
-        return
-      }
-
-      emitChange([item.id])
-      handleOpenChange(false)
-    },
-    [emitChange, handleOpenChange, isMulti, multiEnabled, valueIds]
-  )
-
-  const step = useCallback(
-    (from: number, direction: 1 | -1): number => {
-      if (flatItems.length === 0) return -1
-      const total = flatItems.length
-      let index = from
-      for (let count = 0; count < total; count += 1) {
-        index = (index + direction + total) % total
-        if (!flatItems[index]?.disabled) return index
-      }
-      return -1
-    },
-    [flatItems]
-  )
-
-  const handleKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      // Skip during IME composition: some browsers only signal via keyCode 229.
-      // oxlint-disable-next-line no-deprecated
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return
-
-      switch (event.key) {
-        case 'ArrowDown':
-          event.preventDefault()
-          pendingActiveScrollBlockRef.current = 'nearest'
-          setActiveIndex((index) => step(index < 0 ? -1 : index, 1))
-          return
-        case 'ArrowUp':
-          event.preventDefault()
-          pendingActiveScrollBlockRef.current = 'nearest'
-          setActiveIndex((index) => step(index < 0 ? flatItems.length : index, -1))
-          return
-        case 'Home':
-          if (flatItems.length === 0) return
-          event.preventDefault()
-          pendingActiveScrollBlockRef.current = 'nearest'
-          setActiveIndex(step(-1, 1))
-          return
-        case 'End':
-          if (flatItems.length === 0) return
-          event.preventDefault()
-          pendingActiveScrollBlockRef.current = 'nearest'
-          setActiveIndex(step(0, -1))
-          return
-        case 'Enter': {
-          if (activeIndex < 0) return
-          const item = flatItems[activeIndex]
-          if (!item || item.disabled) return
-          event.preventDefault()
-          handleSelectItem(item)
-          return
-        }
-      }
-    },
-    [activeIndex, flatItems, handleSelectItem, step]
-  )
+  }, [flatItems, firstEnabledIndex, initActiveIndex, open, selectedSet])
 
   useEffect(() => {
     if (activeIndex < 0) return
@@ -623,14 +761,6 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
 
   const activeOptionDomId =
     activeIndex >= 0 && flatItems[activeIndex] ? `${listboxId}-opt-${flatItems[activeIndex].id}` : undefined
-
-  const togglePin = useCallback(
-    (id: string) => {
-      if (isPinActionDisabled) return
-      void onTogglePin(id)
-    },
-    [isPinActionDisabled, onTogglePin]
-  )
 
   const renderPinAction = useCallback(
     (item: T) => {
@@ -673,30 +803,8 @@ export function ResourceSelectorShell<T extends ResourceSelectorShellItem>(props
     [closeBeforeAction, labels.edit, onEditItem]
   )
 
-  const handleRowFocus = useCallback((index: number) => {
-    pendingActiveScrollBlockRef.current = null
-    setActiveIndex(index)
-  }, [])
-
   const multiToggleLabel = 'multiToggleLabel' in props ? props.multiToggleLabel : null
   const multiToggleHint = 'multiToggleHint' in props ? props.multiToggleHint : undefined
-
-  const handleMultiEnabledChange = useCallback(
-    (next: boolean) => {
-      setMultiEnabledLocal(next)
-      setUserOptedOut(!next)
-      if (next || !isMulti || valueIds.length < 2) return
-
-      const firstId = valueIds[0]
-      if (isItemType) {
-        const firstItem = items.find((item) => item.id === firstId) ?? null
-        props.onChange(firstItem ? [firstItem] : [])
-      } else {
-        props.onChange([firstId])
-      }
-    },
-    [isItemType, isMulti, items, props, valueIds]
-  )
 
   const filterContent =
     groupOptions.length > 0 ? (

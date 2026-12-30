@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
@@ -10,6 +10,162 @@ import { download as downloadFile } from '@renderer/utils/download'
 import { resolveElementSurfaceBackground, svgToPngBlob, svgToSvgBlob } from '@renderer/utils/image'
 
 const logger = loggerService.withContext('usePreviewToolHandlers')
+
+interface ImageToolsActionDeps {
+  containerRef: RefObject<HTMLDivElement | null>
+  imgSelector: string
+  prefix: string
+  t: (key: string) => string
+  transformRef: RefObject<{ scale: number; x: number; y: number }>
+}
+
+function createImageToolsActions(depsRef: { current: ImageToolsActionDeps }) {
+  const getImgElement = (): SVGElement | null => {
+    const { containerRef, imgSelector } = depsRef.current
+    if (!containerRef.current) return null
+
+    // 优先尝试从 Shadow DOM 中查找
+    const shadowRoot = containerRef.current.shadowRoot
+    if (shadowRoot) {
+      return shadowRoot.querySelector<SVGElement>(imgSelector)
+    }
+
+    // 降级到常规 DOM 查找
+    return containerRef.current.querySelector<SVGElement>(imgSelector)
+  }
+
+  const getCleanImgElement = (): SVGElement | null => {
+    const imgElement = getImgElement()
+    if (!imgElement) return null
+
+    const clonedElement = imgElement.cloneNode(true) as SVGElement
+    clonedElement.style.transform = ''
+    clonedElement.style.transformOrigin = ''
+    return clonedElement
+  }
+
+  const getCurrentPosition = () => {
+    const { transformRef } = depsRef.current
+    const imgElement = getImgElement()
+    if (!imgElement) return transformRef.current
+
+    const transform = imgElement.style.transform
+    if (!transform || transform === 'none') return transformRef.current
+
+    // 使用CSS矩阵解析
+    const matrix = new DOMMatrix(transform)
+    return { x: matrix.m41, y: matrix.m42 }
+  }
+
+  const applyTransform = (element: SVGElement | null, x: number, y: number, scale: number) => {
+    if (!element) return
+    element.style.transformOrigin = 'top left'
+    element.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
+  }
+
+  const pan = (dx: number, dy: number, absolute = false) => {
+    const { transformRef } = depsRef.current
+    const currentPos = getCurrentPosition()
+    const newX = absolute ? dx : currentPos.x + dx
+    const newY = absolute ? dy : currentPos.y + dy
+
+    transformRef.current.x = newX
+    transformRef.current.y = newY
+
+    const imgElement = getImgElement()
+    applyTransform(imgElement, newX, newY, transformRef.current.scale)
+  }
+
+  const zoom = (delta: number, absolute = false) => {
+    const { transformRef } = depsRef.current
+    const newScale = absolute
+      ? Math.max(0.1, Math.min(3, delta))
+      : Math.max(0.1, Math.min(3, transformRef.current.scale + delta))
+
+    transformRef.current.scale = newScale
+
+    const imgElement = getImgElement()
+    applyTransform(imgElement, transformRef.current.x, transformRef.current.y, newScale)
+  }
+
+  const copy = async () => {
+    const { t } = depsRef.current
+    try {
+      const imgElement = getCleanImgElement()
+      if (!imgElement) return false
+
+      const blob = await svgToPngBlob(imgElement)
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      toast.success(t('message.copy.success'))
+      return true
+    } catch (error) {
+      logger.error('Copy failed:', error as Error)
+      toast.error(t('message.copy.failed'))
+      return false
+    }
+  }
+
+  const download = async (format: 'svg' | 'png') => {
+    const { prefix, t } = depsRef.current
+    try {
+      const imgElement = getCleanImgElement()
+      if (!imgElement) return
+
+      const timestamp = Date.now()
+
+      if (format === 'svg') {
+        const blob = svgToSvgBlob(imgElement)
+        const url = URL.createObjectURL(blob)
+        await downloadFile(url, `${prefix}-${timestamp}.svg`)
+        URL.revokeObjectURL(url)
+      } else {
+        const blob = await svgToPngBlob(imgElement)
+        const pngUrl = URL.createObjectURL(blob)
+        await downloadFile(pngUrl, `${prefix}-${timestamp}.png`)
+        URL.revokeObjectURL(pngUrl)
+      }
+    } catch (error) {
+      logger.error('Download failed:', error as Error)
+      toast.error(t('message.download.failed'))
+    }
+  }
+
+  const dialog = async () => {
+    const { t } = depsRef.current
+    try {
+      const liveElement = getImgElement()
+      const imgElement = getCleanImgElement()
+      if (!liveElement || !imgElement) return
+
+      const backgroundColor = resolveElementSurfaceBackground(liveElement)
+      await ImagePreviewService.show(imgElement, { format: 'svg', backgroundColor })
+    } catch (error) {
+      logger.error('Dialog preview failed:', error as Error)
+      toast.error(t('message.dialog.failed'))
+    }
+  }
+
+  const getCurrentTransform = () => {
+    const { transformRef } = depsRef.current
+    return {
+      scale: transformRef.current.scale,
+      x: transformRef.current.x,
+      y: transformRef.current.y
+    }
+  }
+
+  return {
+    applyTransform,
+    copy,
+    dialog,
+    download,
+    getCurrentPosition,
+    getCurrentTransform,
+    getImgElement,
+    pan,
+    zoom
+  }
+}
 
 /**
  * 使用图像处理工具的自定义Hook
@@ -29,77 +185,13 @@ export const useImageTools = (
   const { t } = useTranslation()
   const { theme } = useTheme()
 
-  // 创建选择器函数
-  const getImgElement = useCallback((): SVGElement | null => {
-    if (!containerRef.current) return null
-
-    // 优先尝试从 Shadow DOM 中查找
-    const shadowRoot = containerRef.current.shadowRoot
-    if (shadowRoot) {
-      return shadowRoot.querySelector<SVGElement>(imgSelector)
-    }
-
-    // 降级到常规 DOM 查找
-    return containerRef.current.querySelector<SVGElement>(imgSelector)
-  }, [containerRef, imgSelector])
-
-  // 获取原始图像元素（移除所有变换）
-  const getCleanImgElement = useCallback((): SVGElement | null => {
-    const imgElement = getImgElement()
-    if (!imgElement) return null
-
-    const clonedElement = imgElement.cloneNode(true) as SVGElement
-    clonedElement.style.transform = ''
-    clonedElement.style.transformOrigin = ''
-    return clonedElement
-  }, [getImgElement])
-
-  // 查询当前位置
-  const getCurrentPosition = useCallback(() => {
-    const imgElement = getImgElement()
-    if (!imgElement) return transformRef.current
-
-    const transform = imgElement.style.transform
-    if (!transform || transform === 'none') return transformRef.current
-
-    // 使用CSS矩阵解析
-    const matrix = new DOMMatrix(transform)
-    return { x: matrix.m41, y: matrix.m42 }
-  }, [getImgElement])
-
-  /**
-   * 平移缩放变换
-   * @param element 要应用变换的元素
-   * @param x X轴偏移量
-   * @param y Y轴偏移量
-   * @param scale 缩放比例
-   */
-  const applyTransform = useCallback((element: SVGElement | null, x: number, y: number, scale: number) => {
-    if (!element) return
-    element.style.transformOrigin = 'top left'
-    element.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
-  }, [])
-
-  /**
-   * 平移函数 - 按指定方向和距离移动图像
-   * @param dx X轴偏移量（正数向右，负数向左）
-   * @param dy Y轴偏移量（正数向下，负数向上）
-   * @param absolute 是否为绝对位置（true）或相对偏移（false）
-   */
-  const pan = useCallback(
-    (dx: number, dy: number, absolute = false) => {
-      const currentPos = getCurrentPosition()
-      const newX = absolute ? dx : currentPos.x + dx
-      const newY = absolute ? dy : currentPos.y + dy
-
-      transformRef.current.x = newX
-      transformRef.current.y = newY
-
-      const imgElement = getImgElement()
-      applyTransform(imgElement, newX, newY, transformRef.current.scale)
-    },
-    [getCurrentPosition, getImgElement, applyTransform]
-  )
+  const [depsRef] = useState<{ current: ImageToolsActionDeps }>(() => ({
+    current: { containerRef, imgSelector, prefix, t, transformRef }
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = { containerRef, imgSelector, prefix, t, transformRef }
+  }, [depsRef, containerRef, imgSelector, prefix, t])
+  const [actions] = useState(() => createImageToolsActions(depsRef))
 
   // 拖拽平移支持
   useEffect(() => {
@@ -116,9 +208,9 @@ export const useImageTools = (
       const newX = transformRef.current.x + dx
       const newY = transformRef.current.y + dy
 
-      const imgElement = getImgElement()
+      const imgElement = actions.getImgElement()
       // 实时应用变换，但不更新 ref，避免累积误差
-      applyTransform(imgElement, newX, newY, transformRef.current.scale)
+      actions.applyTransform(imgElement, newX, newY, transformRef.current.scale)
       e.preventDefault()
     }
 
@@ -139,7 +231,7 @@ export const useImageTools = (
       if (e.button !== 0) return // 只响应左键
 
       // 每次拖拽开始时，都以 ref 中当前的位置为基准
-      const currentPos = getCurrentPosition()
+      const currentPos = actions.getCurrentPosition()
       transformRef.current.x = currentPos.x
       transformRef.current.y = currentPos.y
 
@@ -161,25 +253,7 @@ export const useImageTools = (
       document.removeEventListener('mousemove', handleMouseMove)
       document.removeEventListener('mouseup', handleMouseUp)
     }
-  }, [containerRef, getImgElement, applyTransform, getCurrentPosition, enableDrag])
-
-  /**
-   * 缩放
-   * @param delta 缩放增量（正值放大，负值缩小）
-   */
-  const zoom = useCallback(
-    (delta: number, absolute = false) => {
-      const newScale = absolute
-        ? Math.max(0.1, Math.min(3, delta))
-        : Math.max(0.1, Math.min(3, transformRef.current.scale + delta))
-
-      transformRef.current.scale = newScale
-
-      const imgElement = getImgElement()
-      applyTransform(imgElement, transformRef.current.x, transformRef.current.y, newScale)
-    },
-    [getImgElement, applyTransform]
-  )
+  }, [actions, containerRef, enableDrag])
 
   // 滚轮缩放支持
   useEffect(() => {
@@ -194,108 +268,27 @@ export const useImageTools = (
           e.preventDefault()
           e.stopPropagation()
           const delta = e.deltaY < 0 ? 0.1 : -0.1
-          zoom(delta)
+          actions.zoom(delta)
         }
       }
     }
 
     container.addEventListener('wheel', handleWheel, { passive: false })
     return () => container.removeEventListener('wheel', handleWheel)
-  }, [containerRef, zoom, enableWheelZoom])
-
-  /**
-   * 复制图像
-   *
-   * 目前使用了清理变换后的图像，因此不适用于画布
-   */
-  const copy = useCallback(async () => {
-    try {
-      const imgElement = getCleanImgElement()
-      if (!imgElement) return false
-
-      const blob = await svgToPngBlob(imgElement)
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      toast.success(t('message.copy.success'))
-      return true
-    } catch (error) {
-      logger.error('Copy failed:', error as Error)
-      toast.error(t('message.copy.failed'))
-      return false
-    }
-  }, [getCleanImgElement, t])
-
-  /**
-   * 下载图像
-   *
-   * 目前使用了清理变换后的图像，因此不适用于画布
-   */
-  const download = useCallback(
-    async (format: 'svg' | 'png') => {
-      try {
-        const imgElement = getCleanImgElement()
-        if (!imgElement) return
-
-        const timestamp = Date.now()
-
-        if (format === 'svg') {
-          const blob = svgToSvgBlob(imgElement)
-          const url = URL.createObjectURL(blob)
-          await downloadFile(url, `${prefix}-${timestamp}.svg`)
-          URL.revokeObjectURL(url)
-        } else {
-          const blob = await svgToPngBlob(imgElement)
-          const pngUrl = URL.createObjectURL(blob)
-          await downloadFile(pngUrl, `${prefix}-${timestamp}.png`)
-          URL.revokeObjectURL(pngUrl)
-        }
-      } catch (error) {
-        logger.error('Download failed:', error as Error)
-        toast.error(t('message.download.failed'))
-      }
-    },
-    [getCleanImgElement, prefix, t]
-  )
-
-  /**
-   * 预览 dialog
-   *
-   * 目前使用了清理变换后的图像，因此不适用于画布
-   */
-  const dialog = useCallback(async () => {
-    try {
-      const liveElement = getImgElement()
-      const imgElement = getCleanImgElement()
-      if (!liveElement || !imgElement) return
-
-      const backgroundColor = resolveElementSurfaceBackground(liveElement)
-      await ImagePreviewService.show(imgElement, { format: 'svg', backgroundColor })
-    } catch (error) {
-      logger.error('Dialog preview failed:', error as Error)
-      toast.error(t('message.dialog.failed'))
-    }
-  }, [getImgElement, getCleanImgElement, t])
-
-  // 获取当前变换状态
-  const getCurrentTransform = useCallback(() => {
-    return {
-      scale: transformRef.current.scale,
-      x: transformRef.current.x,
-      y: transformRef.current.y
-    }
-  }, [transformRef])
+  }, [actions, containerRef, enableWheelZoom])
 
   // 切换主题时重置变换
   useEffect(() => {
-    pan(0, 0, true)
-    zoom(1, true)
-  }, [pan, zoom, theme])
+    actions.pan(0, 0, true)
+    actions.zoom(1, true)
+  }, [actions, containerRef, imgSelector, theme])
 
   return {
-    zoom,
-    pan,
-    copy,
-    download,
-    dialog,
-    getCurrentTransform
+    zoom: actions.zoom,
+    pan: actions.pan,
+    copy: actions.copy,
+    download: actions.download,
+    dialog: actions.dialog,
+    getCurrentTransform: actions.getCurrentTransform
   }
 }

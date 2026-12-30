@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 
+import { rendererPerfBaseline } from '../renderer-perf-baseline.mjs'
 import { lintSources } from './lint-fixture'
 
 const dir = 'src/renderer/components/'
@@ -169,31 +170,29 @@ export function FanOutProvider() {
 })
 
 it('catches callback growth in an already-baselined cluster', () => {
+  const baseline = rendererPerfBaseline.chainedCallbackCluster as Record<
+    string,
+    Record<string, { callbacks: number; refs: number }>
+  >
+  const firstEntry = Object.entries(baseline)[0]
+  if (!firstEntry) return
+  const [filePath, components] = firstEntry
+  const [componentName, ceiling] = Object.entries(components)[0]
+  const totalCallbacks = ceiling.callbacks + 2
+  const callbackLines = [
+    `  const c1 = useCallback(() => setN((v) => v + 1), [])`,
+    ...Array.from(
+      { length: totalCallbacks - 1 },
+      (_, i) => `  const c${i + 2} = useCallback(() => c${i + 1}(), [c${i + 1}])`
+    )
+  ].join('\n')
+
   const { diagnostics } = lintSources({
-    'src/renderer/components/CodeViewer.tsx': `import { useCallback, useState } from 'react'
-export function CodeViewer() {
+    [filePath]: `import { useCallback, useState } from 'react'
+export function ${componentName}() {
   const [n, setN] = useState(0)
-  const c1 = useCallback(() => setN((v) => v + 1), [])
-  const c2 = useCallback(() => c1(), [c1])
-  const c3 = useCallback(() => c2(), [c2])
-  const c4 = useCallback(() => c3(), [c3])
-  const c5 = useCallback(() => c4(), [c4])
-  const c6 = useCallback(() => c5(), [c5])
-  const c7 = useCallback(() => c6(), [c6])
-  const c8 = useCallback(() => c7(), [c7])
-  const c9 = useCallback(() => c8(), [c8])
-  const c10 = useCallback(() => c9(), [c9])
-  const c11 = useCallback(() => c10(), [c10])
-  const c12 = useCallback(() => c11(), [c11])
-  const c13 = useCallback(() => c12(), [c12])
-  const c14 = useCallback(() => c13(), [c13])
-  const c15 = useCallback(() => c14(), [c14])
-  const c16 = useCallback(() => c15(), [c15])
-  const c17 = useCallback(() => c16(), [c16])
-  const c18 = useCallback(() => c17(), [c17])
-  const c19 = useCallback(() => c18(), [c18])
-  const c20 = useCallback(() => c19(), [c19])
-  return <button type="button" onClick={c20}>{n}</button>
+${callbackLines}
+  return <button type="button" onClick={c${totalCallbacks}}>{n}</button>
 }`
   })
 

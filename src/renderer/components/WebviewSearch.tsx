@@ -1,7 +1,7 @@
 import type { WebviewTag } from 'electron'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import type { FC } from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Dispatch, FC, RefObject, SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Input } from '@cherrystudio/ui'
@@ -27,6 +27,170 @@ const logger = loggerService.withContext('WebviewSearch')
 
 const OVERLAY_SELECTOR = '[data-webview-search-overlay]'
 
+interface WebviewSearchActionDeps {
+  attachedWebviewRef: RefObject<WebviewTag | null>
+  focusFrameRef: RefObject<number | null>
+  inputRef: RefObject<HTMLInputElement | null>
+  isWebviewReady: boolean
+  query: string
+  setActiveIndex: Dispatch<SetStateAction<number>>
+  setIsVisible: Dispatch<SetStateAction<boolean>>
+  setMatchCount: Dispatch<SetStateAction<number>>
+  setQuery: Dispatch<SetStateAction<string>>
+  t: (key: string) => string
+  targetId: string
+  webviewRef: RefObject<WebviewTag | null>
+}
+
+function createWebviewSearchActions(depsRef: { current: WebviewSearchActionDeps }) {
+  const focusInput = () => {
+    const { focusFrameRef, inputRef } = depsRef.current
+    if (focusFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusFrameRef.current)
+      focusFrameRef.current = null
+    }
+    focusFrameRef.current = window.requestAnimationFrame(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select()
+    })
+  }
+
+  const resetSearchState = (options?: { keepQuery?: boolean }) => {
+    const { setActiveIndex, setMatchCount, setQuery } = depsRef.current
+    if (!options?.keepQuery) {
+      setQuery('')
+    }
+    setMatchCount(0)
+    setActiveIndex(0)
+  }
+
+  const ensureWebviewReady = (candidate: WebviewTag | null) => {
+    const { targetId } = depsRef.current
+    if (!candidate) return null
+    try {
+      const webContentsId = candidate.getWebContentsId?.()
+      if (!webContentsId) {
+        logger.debug('WebviewSearch: missing webContentsId before action', { targetId })
+        return null
+      }
+    } catch (error) {
+      logger.debug('WebviewSearch: getWebContentsId failed before action', { targetId, error })
+      return null
+    }
+
+    return candidate
+  }
+
+  const stopFindOnWebview = (webview: WebviewTag | null) => {
+    const { targetId } = depsRef.current
+    const usable = ensureWebviewReady(webview)
+    if (!usable) return false
+    try {
+      usable.stopFindInPage('clearSelection')
+      return true
+    } catch (error) {
+      logger.debug('stopFindInPage failed', { targetId, error })
+      return false
+    }
+  }
+
+  const getUsableWebview = () => {
+    const { attachedWebviewRef, webviewRef } = depsRef.current
+    const candidates = [webviewRef.current, attachedWebviewRef.current]
+
+    for (const candidate of candidates) {
+      const usable = ensureWebviewReady(candidate)
+      if (usable) {
+        return usable
+      }
+    }
+
+    return null
+  }
+
+  const stopSearch = () => {
+    const target = getUsableWebview()
+    if (!target) return
+    stopFindOnWebview(target)
+  }
+
+  const closeSearch = () => {
+    depsRef.current.setIsVisible(false)
+    stopSearch()
+    resetSearchState({ keepQuery: true })
+  }
+
+  const performSearch = (text: string, options?: Electron.FindInPageOptions) => {
+    const { t } = depsRef.current
+    const target = getUsableWebview()
+    if (!target) {
+      logger.debug('Skip performSearch: webview not attached')
+      return
+    }
+    if (!text) {
+      stopSearch()
+      resetSearchState({ keepQuery: true })
+      return
+    }
+    try {
+      target.findInPage(text, options)
+    } catch (error) {
+      logger.error('findInPage failed', { error })
+      toast.error(t('common.error'))
+    }
+  }
+
+  const handleFoundInPage = (event: Event & { result?: FoundInPageResult }) => {
+    if (!event.result) return
+
+    const { setActiveIndex, setMatchCount } = depsRef.current
+    const { activeMatchOrdinal, matches } = event.result
+
+    if (matches !== undefined) {
+      setMatchCount(matches)
+    }
+
+    if (activeMatchOrdinal !== undefined) {
+      setActiveIndex(activeMatchOrdinal)
+    }
+  }
+
+  const openSearch = () => {
+    const { isWebviewReady, setIsVisible } = depsRef.current
+    if (!isWebviewReady) {
+      logger.debug('Skip openSearch: webview not ready')
+      return
+    }
+    setIsVisible(true)
+    focusInput()
+  }
+
+  const goToNext = () => {
+    const { query } = depsRef.current
+    if (!query) return
+    performSearch(query, { forward: true, findNext: true })
+  }
+
+  const goToPrevious = () => {
+    const { query } = depsRef.current
+    if (!query) return
+    performSearch(query, { forward: false, findNext: true })
+  }
+
+  return {
+    closeSearch,
+    focusInput,
+    goToNext,
+    goToPrevious,
+    handleFoundInPage,
+    openSearch,
+    performSearch,
+    resetSearchState,
+    stopFindOnWebview,
+    stopSearch
+  }
+}
+
 const WebviewSearch: FC<WebviewSearchProps> = ({
   webviewRef,
   isWebviewReady,
@@ -45,138 +209,51 @@ const WebviewSearch: FC<WebviewSearchProps> = ({
   const attachedWebviewRef = useRef<WebviewTag | null>(null)
   const activeWebview = webviewRef.current ?? null
 
-  const focusInput = useCallback(() => {
-    if (focusFrameRef.current !== null) {
-      window.cancelAnimationFrame(focusFrameRef.current)
-      focusFrameRef.current = null
+  const [depsRef] = useState<{ current: WebviewSearchActionDeps }>(() => ({
+    current: {
+      attachedWebviewRef,
+      focusFrameRef,
+      inputRef,
+      isWebviewReady,
+      query,
+      setActiveIndex,
+      setIsVisible,
+      setMatchCount,
+      setQuery,
+      t,
+      targetId,
+      webviewRef
     }
-    focusFrameRef.current = window.requestAnimationFrame(() => {
-      inputRef.current?.focus()
-      inputRef.current?.select()
-    })
-  }, [])
-
-  const resetSearchState = useCallback((options?: { keepQuery?: boolean }) => {
-    if (!options?.keepQuery) {
-      setQuery('')
+  }))
+  useLayoutEffect(() => {
+    depsRef.current = {
+      attachedWebviewRef,
+      focusFrameRef,
+      inputRef,
+      isWebviewReady,
+      query,
+      setActiveIndex,
+      setIsVisible,
+      setMatchCount,
+      setQuery,
+      t,
+      targetId,
+      webviewRef
     }
-    setMatchCount(0)
-    setActiveIndex(0)
-  }, [])
-
-  const ensureWebviewReady = useCallback(
-    (candidate: WebviewTag | null) => {
-      if (!candidate) return null
-      try {
-        const webContentsId = candidate.getWebContentsId?.()
-        if (!webContentsId) {
-          logger.debug('WebviewSearch: missing webContentsId before action', { targetId })
-          return null
-        }
-      } catch (error) {
-        logger.debug('WebviewSearch: getWebContentsId failed before action', { targetId, error })
-        return null
-      }
-
-      return candidate
-    },
-    [targetId]
-  )
-
-  const stopFindOnWebview = useCallback(
-    (webview: WebviewTag | null) => {
-      const usable = ensureWebviewReady(webview)
-      if (!usable) return false
-      try {
-        usable.stopFindInPage('clearSelection')
-        return true
-      } catch (error) {
-        logger.debug('stopFindInPage failed', { targetId, error })
-        return false
-      }
-    },
-    [targetId, ensureWebviewReady]
-  )
-
-  const getUsableWebview = useCallback(() => {
-    const candidates = [webviewRef.current, attachedWebviewRef.current]
-
-    for (const candidate of candidates) {
-      const usable = ensureWebviewReady(candidate)
-      if (usable) {
-        return usable
-      }
-    }
-
-    return null
-  }, [ensureWebviewReady, webviewRef])
-
-  const stopSearch = useCallback(() => {
-    const target = getUsableWebview()
-    if (!target) return
-    stopFindOnWebview(target)
-  }, [getUsableWebview, stopFindOnWebview])
-
-  const closeSearch = useCallback(() => {
-    setIsVisible(false)
-    stopSearch()
-    resetSearchState({ keepQuery: true })
-  }, [resetSearchState, stopSearch])
-
-  const performSearch = useCallback(
-    (text: string, options?: Electron.FindInPageOptions) => {
-      const target = getUsableWebview()
-      if (!target) {
-        logger.debug('Skip performSearch: webview not attached')
-        return
-      }
-      if (!text) {
-        stopSearch()
-        resetSearchState({ keepQuery: true })
-        return
-      }
-      try {
-        target.findInPage(text, options)
-      } catch (error) {
-        logger.error('findInPage failed', { error })
-        toast.error(t('common.error'))
-      }
-    },
-    [getUsableWebview, resetSearchState, stopSearch, t]
-  )
-
-  const handleFoundInPage = useCallback((event: Event & { result?: FoundInPageResult }) => {
-    if (!event.result) return
-
-    const { activeMatchOrdinal, matches } = event.result
-
-    if (matches !== undefined) {
-      setMatchCount(matches)
-    }
-
-    if (activeMatchOrdinal !== undefined) {
-      setActiveIndex(activeMatchOrdinal)
-    }
-  }, [])
-
-  const openSearch = useCallback(() => {
-    if (!isWebviewReady) {
-      logger.debug('Skip openSearch: webview not ready')
-      return
-    }
-    setIsVisible(true)
-    focusInput()
-  }, [focusInput, isWebviewReady])
-
-  const goToNext = useCallback(() => {
-    if (!query) return
-    performSearch(query, { forward: true, findNext: true })
-  }, [performSearch, query])
-
-  const goToPrevious = useCallback(() => {
-    if (!query) return
-    performSearch(query, { forward: false, findNext: true })
-  }, [performSearch, query])
+  }, [depsRef, isWebviewReady, query, t, targetId, webviewRef])
+  const [actions] = useState(() => createWebviewSearchActions(depsRef))
+  const {
+    closeSearch,
+    focusInput,
+    goToNext,
+    goToPrevious,
+    handleFoundInPage,
+    openSearch,
+    performSearch,
+    resetSearchState,
+    stopFindOnWebview,
+    stopSearch
+  } = actions
 
   useEffect(() => {
     attachedWebviewRef.current = activeWebview
@@ -311,7 +388,7 @@ const WebviewSearch: FC<WebviewSearchProps> = ({
         className="h-8 w-60 border-0 bg-transparent px-2 py-0 shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none"
       />
       <span
-        className="text-muted-foreground min-w-11 text-center text-sm tabular-nums"
+        className="min-w-11 text-center text-sm text-muted-foreground tabular-nums"
         title={noResultTitle}
         role="status"
         aria-live="polite"

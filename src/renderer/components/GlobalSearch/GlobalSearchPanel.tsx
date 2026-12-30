@@ -1,5 +1,16 @@
 import { ChevronDown, Clock3, CornerDownLeft, Search, X } from 'lucide-react'
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  lazy,
+  type SetStateAction,
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -311,6 +322,494 @@ function TimeFilterDropdown({
   )
 }
 
+interface GlobalSearchPanelActionDeps {
+  activeItemId: string | undefined
+  activeTab: ReturnType<typeof useTabs>['activeTab']
+  agentNav: ReturnType<typeof useConversationNavigation>
+  chatNav: ReturnType<typeof useConversationNavigation>
+  debouncedQuery: string
+  deferredQuery: string
+  error: unknown
+  invalidateCache: ReturnType<typeof useInvalidateCache>
+  isEntitySearchRefreshing: boolean
+  isLoadingMoreMessageResults: boolean
+  isMessageSearchFetching: boolean
+  isMessageSearchMode: boolean
+  keyboardItems: ReturnType<typeof useGlobalSearchKeyboard>['keyboardItems']
+  loadMoreMessageResults: () => void
+  messageError: unknown
+  messagePreviewTarget: GlobalSearchMessagePreviewTarget | null
+  minimal: boolean
+  moveActiveItem: ReturnType<typeof useGlobalSearchKeyboard>['moveActiveItem']
+  onClose: () => void
+  openTab: ReturnType<typeof useTabs>['openTab']
+  replaceActiveRoute: ReturnType<typeof useTabs>['replaceActiveRoute']
+  setActiveTab: ReturnType<typeof useTabs>['setActiveTab']
+  setEditDialogTarget: Dispatch<SetStateAction<ResourceEditDialogTarget | null>>
+  setExpandedMessageParentIds: Dispatch<SetStateAction<ReadonlySet<string>>>
+  setExpandedSearchGroupIds: Dispatch<SetStateAction<ReadonlySet<GlobalSearchPanelGroup['id']>>>
+  setFilter: Dispatch<SetStateAction<GlobalSearchFilter>>
+  setMessagePreviewTarget: Dispatch<SetStateAction<GlobalSearchMessagePreviewTarget | null>>
+  setMessageSourceFilter: Dispatch<SetStateAction<GlobalMessageSearchSourceFilter>>
+  setPanelMode: Dispatch<SetStateAction<GlobalSearchPanelMode>>
+  setQuery: Dispatch<SetStateAction<string>>
+  setTimeFilter: Dispatch<SetStateAction<GlobalSearchTimeFilter>>
+  t: (key: string) => string
+  tabs: ReturnType<typeof useTabs>['tabs']
+  updateTab: ReturnType<typeof useTabs>['updateTab']
+}
+
+function createGlobalSearchPanelActions(depsRef: { current: GlobalSearchPanelActionDeps }) {
+  const commitQueryValue = (rawValue: string) => {
+    const { setMessagePreviewTarget, setPanelMode, setQuery } = depsRef.current
+    const nextQuery = rawValue.trimStart()
+    setQuery(nextQuery)
+    setPanelMode((current) => (!nextQuery ? 'search' : current))
+    setMessagePreviewTarget(null)
+  }
+
+  const handleSearchScopeChange = (nextScope: GlobalSearchScope) => {
+    const { setMessagePreviewTarget, setPanelMode } = depsRef.current
+    setPanelMode(nextScope === 'messages' ? 'message-search' : 'search')
+    setMessagePreviewTarget(null)
+  }
+
+  const openTopic = async (topicId: string) => {
+    const { chatNav, onClose } = depsRef.current
+    const apiTopic = await dataApiService.get(`/topics/${topicId}`)
+    const topic = mapApiTopicToRendererTopic(apiTopic)
+    const targetTabId = chatNav.navigateToConversation(topic.id)
+    if (!targetTabId) {
+      logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
+      onClose()
+      return
+    }
+    emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
+    window.requestAnimationFrame(() => {
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+        {
+          targetTabId,
+          topic
+        } satisfies GlobalSearchTopicSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
+          targetTabId,
+          topicId
+        }
+      )
+    })
+    onClose()
+  }
+
+  const getSessionTargetTabId = (sessionId: string) => {
+    const { activeTab, agentNav, minimal } = depsRef.current
+    // Let the mounted agent page handle selection through its unsaved-file guard.
+    if (minimal && activeTab?.type === 'route' && getMinimalFeatureKey(activeTab.url) === '/app/agents') {
+      return activeTab.id
+    }
+    return agentNav.navigateToConversation(sessionId, undefined, { forceNew: !minimal })
+  }
+
+  const openSession = (sessionId: string) => {
+    const { onClose } = depsRef.current
+    const targetTabId = getSessionTargetTabId(sessionId)
+    if (!targetTabId) {
+      logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, sessionId })
+      onClose()
+      return
+    }
+    emitResourceListReveal({ source: 'agents', tabId: targetTabId })
+    window.requestAnimationFrame(() => {
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
+        {
+          sessionId,
+          targetTabId
+        } satisfies GlobalSearchAgentSessionSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
+          sessionId,
+          targetTabId
+        }
+      )
+    })
+    onClose()
+  }
+
+  const openTopicMessageById = async (topicId: string, messageId: string) => {
+    const { chatNav, invalidateCache, onClose } = depsRef.current
+    const messagePathEndpoint = `/topics/${topicId}/path` as const
+    const [apiTopic, messagePath] = await Promise.all([
+      dataApiService.get(`/topics/${topicId}`),
+      dataApiService.get(messagePathEndpoint, { query: { nodeId: messageId } })
+    ])
+    const activeNodeId = Array.isArray(messagePath) ? (messagePath[messagePath.length - 1]?.id ?? messageId) : messageId
+    const topic = {
+      ...mapApiTopicToRendererTopic(apiTopic),
+      activeNodeId
+    }
+
+    if (apiTopic.activeNodeId !== activeNodeId) {
+      await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
+    }
+    await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
+    const targetTabId = chatNav.navigateToConversation(topic.id)
+    if (!targetTabId) {
+      logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, messageId, topicId })
+      onClose()
+      return
+    }
+    emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
+    window.requestAnimationFrame(() => {
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
+        { messageId, targetTabId, topic } satisfies GlobalSearchTopicMessageSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
+          messageId,
+          targetTabId,
+          topicId
+        }
+      )
+    })
+    onClose()
+  }
+
+  const openSessionMessageById = async (sessionId: string, messageId: string) => {
+    const { invalidateCache, onClose } = depsRef.current
+    await invalidateCache(['/agent-sessions', `/agent-sessions/${sessionId}`, `/agent-sessions/${sessionId}/messages`])
+    const targetTabId = getSessionTargetTabId(sessionId)
+    if (!targetTabId) {
+      logMissingSelectionTarget({
+        eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
+        messageId,
+        sessionId
+      })
+      onClose()
+      return
+    }
+    emitResourceListReveal({ source: 'agents', tabId: targetTabId })
+    window.requestAnimationFrame(() => {
+      emitGlobalSearchSelection(
+        EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
+        { messageId, sessionId, targetTabId } satisfies GlobalSearchAgentSessionMessageSelectionPayload,
+        {
+          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
+          messageId,
+          sessionId,
+          targetTabId
+        }
+      )
+    })
+    onClose()
+  }
+
+  const openKnowledgeBase = (knowledgeBaseId: string) => {
+    const { minimal, onClose, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab } = depsRef.current
+    const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
+    if (replaceActiveRoute(url)) {
+      onClose()
+      return
+    }
+    if (minimal) {
+      const existing = findMinimalFeatureTab(tabs, url)
+      if (existing) {
+        updateTab(existing.id, { url })
+        setActiveTab(existing.id)
+      } else openTab(url)
+      onClose()
+      return
+    }
+    openTab('/app/knowledge')
+    window.requestAnimationFrame(() => {
+      emitGlobalSearchSelection(EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE, knowledgeBaseId, {
+        eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE,
+        knowledgeBaseId
+      })
+    })
+    onClose()
+  }
+
+  const jumpToMessage = (target: GlobalSearchMessageJumpTarget) => {
+    const { t } = depsRef.current
+    if (target.sourceType === 'topic') {
+      void openTopicMessageById(target.topicId, target.messageId).catch((error) => {
+        logOpenFailure(error, target)
+        toast.error(t('globalSearch.open_failed'))
+      })
+      return
+    }
+
+    void openSessionMessageById(target.sessionId, target.messageId).catch((error) => {
+      logOpenFailure(error, target)
+      toast.error(t('globalSearch.open_failed'))
+    })
+  }
+
+  const openMessagePanelItem = (item: GlobalMessageSearchPanelItem) => {
+    const { setExpandedMessageParentIds, setMessagePreviewTarget } = depsRef.current
+    if (item.kind === 'more') {
+      setExpandedMessageParentIds((current) => {
+        const next = new Set(current)
+        next.add(item.parentId)
+        return next
+      })
+      return
+    }
+
+    if (item.result.sourceType === 'topic') {
+      setMessagePreviewTarget({
+        sourceType: 'topic',
+        topicId: item.result.topicId,
+        title: item.result.topicName,
+        messageId: item.result.messageId,
+        assistantId: item.result.topicAssistantId,
+        createdAt: item.result.topicCreatedAt,
+        updatedAt: item.result.topicUpdatedAt
+      })
+      return
+    }
+
+    setMessagePreviewTarget({
+      sourceType: 'session',
+      sessionId: item.result.sessionId,
+      title: item.result.sessionName,
+      messageId: item.result.messageId,
+      agentId: item.result.agentId,
+      createdAt: item.result.createdAt
+    })
+  }
+
+  const jumpMessagePanelItem = (item: GlobalMessageSearchPanelItem) => {
+    if (item.kind === 'more') {
+      openMessagePanelItem(item)
+      return
+    }
+
+    jumpToMessage(getMessageSearchResultJumpTarget(item.result))
+  }
+
+  const openMessagePreviewMessage = (messageId: string) => {
+    const { messagePreviewTarget } = depsRef.current
+    if (!messagePreviewTarget) return
+
+    jumpToMessage(getPreviewMessageJumpTarget(messagePreviewTarget, messageId))
+  }
+
+  const openGlobalSearchFooter = (footer: GlobalSearchPanelGroupFooter) => {
+    const { setExpandedSearchGroupIds, setMessagePreviewTarget, setMessageSourceFilter, setPanelMode } = depsRef.current
+    if (footer.kind === 'expand-results') {
+      setExpandedSearchGroupIds((current) => {
+        const next = new Set(current)
+        next.add(footer.groupId)
+        return next
+      })
+      return
+    }
+
+    setMessageSourceFilter('all')
+    setMessagePreviewTarget(null)
+    setPanelMode('message-search')
+  }
+
+  const handleLoadMoreMessageResults = () => {
+    const { isLoadingMoreMessageResults, loadMoreMessageResults } = depsRef.current
+    if (isLoadingMoreMessageResults) return
+    loadMoreMessageResults()
+  }
+
+  const openPanelItem = async (item: GlobalSearchKeyboardItem) => {
+    const {
+      minimal,
+      onClose,
+      openTab,
+      replaceActiveRoute,
+      setEditDialogTarget,
+      setMessageSourceFilter,
+      setPanelMode,
+      t
+    } = depsRef.current
+    try {
+      if (item.kind === 'footer') {
+        openGlobalSearchFooter(item.footer)
+        return
+      }
+
+      if (item.kind === 'message') {
+        setMessageSourceFilter('all')
+        setPanelMode('message-search')
+        openMessagePanelItem(item)
+        return
+      }
+
+      if (item.kind === 'recent') {
+        switch (item.recent.kind) {
+          case 'route': {
+            const options = { title: item.recent.title, icon: item.recent.icon }
+            if (!replaceActiveRoute(item.recent.url, options)) openTab(item.recent.url, options)
+            onClose()
+            return
+          }
+          case 'topic':
+            await openTopic(item.recent.topicId)
+            return
+          case 'session':
+            openSession(item.recent.sessionId)
+            return
+        }
+      }
+
+      const result = item.result
+
+      switch (result.type) {
+        case 'assistant': {
+          const assistantId = getAssistantTargetId(result.target)
+          if (!assistantId) return
+          setEditDialogTarget({ kind: 'assistant', id: assistantId })
+          return
+        }
+        case 'agent': {
+          const agentId = getAgentTargetId(result.target)
+          if (!agentId) return
+          if (minimal) {
+            const sessionId = await resolveAgentEntrySessionIdForAgent(agentId)
+            if (sessionId) openSession(sessionId)
+            else {
+              const url = `/app/agents?agentId=${encodeURIComponent(agentId)}`
+              if (!replaceActiveRoute(url)) openTab(url)
+              onClose()
+            }
+            return
+          }
+          setEditDialogTarget({ kind: 'agent', id: agentId })
+          return
+        }
+        case 'topic': {
+          const topicId = getTopicTargetId(result.target)
+          if (!topicId) return
+          await openTopic(topicId)
+          return
+        }
+        case 'session': {
+          const sessionId = getSessionTargetId(result.target)
+          if (!sessionId) return
+          openSession(sessionId)
+          return
+        }
+        case 'knowledge-base': {
+          const knowledgeBaseId = getKnowledgeBaseTargetId(result.target)
+          if (!knowledgeBaseId) return
+          openKnowledgeBase(knowledgeBaseId)
+          return
+        }
+        default:
+          return
+      }
+    } catch (error) {
+      logOpenFailure(error, getOpenItemLogContext(item))
+      toast.error(t('globalSearch.open_failed'))
+    }
+  }
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // IME candidate confirmation still emits keydown; do not let panel shortcuts intercept it.
+    // oxlint-disable-next-line no-deprecated
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+
+    const {
+      activeItemId,
+      debouncedQuery,
+      deferredQuery,
+      error,
+      isEntitySearchRefreshing,
+      isMessageSearchFetching,
+      isMessageSearchMode,
+      keyboardItems,
+      messageError,
+      moveActiveItem,
+      onClose
+    } = depsRef.current
+
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      onClose()
+      return
+    }
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      moveActiveItem(1)
+      return
+    }
+
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      moveActiveItem(-1)
+      return
+    }
+
+    if (event.key === 'Enter') {
+      // Swallow Enter while the rendered results still belong to a previous
+      // query: while the queries misalign (DOM value, debounce, deferred lane),
+      // while the fetch for the aligned query is still in flight, or when that
+      // fetch failed (keepPreviousData leaves the stale list rendered); read
+      // the input's DOM value, as the state can lag it by a frame.
+      const inputValue = event.currentTarget.value.trim()
+      const resultsInFlight = isMessageSearchMode ? isMessageSearchFetching : isEntitySearchRefreshing
+      const resultsErrored = isMessageSearchMode ? messageError != null : error != null
+      if (inputValue !== debouncedQuery || debouncedQuery !== deferredQuery || resultsInFlight || resultsErrored) {
+        event.preventDefault()
+        return
+      }
+      const item = keyboardItems.find((candidate) => candidate.id === activeItemId)
+      if (!item) return
+      event.preventDefault()
+      if (isMessageSearchMode) {
+        if (item.kind === 'message-load-more') {
+          handleLoadMoreMessageResults()
+          return
+        }
+        openMessagePanelItem(item as GlobalMessageSearchPanelItem)
+        return
+      }
+      void openPanelItem(item as GlobalSearchKeyboardItem)
+    }
+  }
+
+  const handleFilterSelect = (nextFilter: Exclude<GlobalSearchFilter, 'all'>) => {
+    depsRef.current.setFilter((current) => (current === nextFilter ? 'all' : nextFilter))
+  }
+
+  const handleTimeFilterSelect = (nextFilter: GlobalSearchTimeFilter) => {
+    const { setMessagePreviewTarget, setTimeFilter } = depsRef.current
+    setTimeFilter(nextFilter)
+    setMessagePreviewTarget(null)
+  }
+
+  const handleMessageSourceFilterSelect = (nextFilter: Exclude<GlobalMessageSearchSourceFilter, 'all'>) => {
+    const { setExpandedMessageParentIds, setMessagePreviewTarget, setMessageSourceFilter } = depsRef.current
+    setMessageSourceFilter((current) => (current === nextFilter ? 'all' : nextFilter))
+    setExpandedMessageParentIds(new Set())
+    setMessagePreviewTarget(null)
+  }
+
+  return {
+    commitQueryValue,
+    handleFilterSelect,
+    handleInputKeyDown,
+    handleLoadMoreMessageResults,
+    handleMessageSourceFilterSelect,
+    handleSearchScopeChange,
+    handleTimeFilterSelect,
+    jumpMessagePanelItem,
+    openGlobalSearchFooter,
+    openMessagePanelItem,
+    openMessagePreviewMessage,
+    openPanelItem
+  }
+}
+
 export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const { t, i18n } = useTranslation()
   const { activeTab, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab } = useTabs()
@@ -331,12 +830,59 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const [expandedMessageParentIds, setExpandedMessageParentIds] = useState<ReadonlySet<string>>(() => new Set())
   const [messagePreviewTarget, setMessagePreviewTarget] = useState<GlobalSearchMessagePreviewTarget | null>(null)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
-  const commitQueryValue = useCallback((rawValue: string) => {
-    const nextQuery = rawValue.trimStart()
-    setQuery(nextQuery)
-    setPanelMode((current) => (!nextQuery ? 'search' : current))
-    setMessagePreviewTarget(null)
-  }, [])
+  const [depsRef] = useState<{ current: GlobalSearchPanelActionDeps }>(() => ({
+    current: {
+      activeItemId: undefined,
+      activeTab,
+      agentNav,
+      chatNav,
+      debouncedQuery: '',
+      deferredQuery: '',
+      error: undefined,
+      invalidateCache,
+      isEntitySearchRefreshing: false,
+      isLoadingMoreMessageResults: false,
+      isMessageSearchFetching: false,
+      isMessageSearchMode: false,
+      keyboardItems: [],
+      loadMoreMessageResults: () => {},
+      messageError: undefined,
+      messagePreviewTarget,
+      minimal: false,
+      moveActiveItem: () => {},
+      onClose,
+      openTab,
+      replaceActiveRoute,
+      setActiveTab,
+      setEditDialogTarget,
+      setExpandedMessageParentIds,
+      setExpandedSearchGroupIds,
+      setFilter,
+      setMessagePreviewTarget,
+      setMessageSourceFilter,
+      setPanelMode,
+      setQuery,
+      setTimeFilter,
+      t,
+      tabs,
+      updateTab
+    }
+  }))
+  const [actions] = useState(() => createGlobalSearchPanelActions(depsRef))
+  const {
+    commitQueryValue,
+    handleFilterSelect,
+    handleInputKeyDown,
+    handleLoadMoreMessageResults,
+    handleMessageSourceFilterSelect,
+    handleSearchScopeChange,
+    handleTimeFilterSelect,
+    jumpMessagePanelItem,
+    openGlobalSearchFooter,
+    openMessagePanelItem,
+    openMessagePreviewMessage,
+    openPanelItem
+  } = actions
   // Debounce the backend query, freezing it during IME composition;
   // `useDeferredValue` stays downstream to schedule heavy result renders.
   const { committedValue: debouncedQuery, compositionHandlers: searchInputCompositionHandlers } =
@@ -503,458 +1049,71 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     setMessagePreviewTarget(null)
   }, [deferredQuery, filter, updatedAtFrom])
 
-  const handleSearchScopeChange = useCallback((nextScope: GlobalSearchScope) => {
-    setPanelMode(nextScope === 'messages' ? 'message-search' : 'search')
-    setMessagePreviewTarget(null)
-  }, [])
-
-  const openTopic = useCallback(
-    async (topicId: string) => {
-      const apiTopic = await dataApiService.get(`/topics/${topicId}`)
-      const topic = mapApiTopicToRendererTopic(apiTopic)
-      const targetTabId = chatNav.navigateToConversation(topic.id)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC, topicId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-          {
-            targetTabId,
-            topic
-          } satisfies GlobalSearchTopicSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC,
-            targetTabId,
-            topicId
-          }
-        )
-      })
-      onClose()
-    },
-    [onClose, chatNav]
-  )
-
-  const getSessionTargetTabId = useCallback(
-    (sessionId: string) => {
-      // Let the mounted agent page handle selection through its unsaved-file guard.
-      if (minimal && activeTab?.type === 'route' && getMinimalFeatureKey(activeTab.url) === '/app/agents') {
-        return activeTab.id
-      }
-      return agentNav.navigateToConversation(sessionId, undefined, { forceNew: !minimal })
-    },
-    [activeTab, agentNav, minimal]
-  )
-
-  const openSession = useCallback(
-    (sessionId: string) => {
-      const targetTabId = getSessionTargetTabId(sessionId)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, sessionId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'agents', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
-          {
-            sessionId,
-            targetTabId
-          } satisfies GlobalSearchAgentSessionSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION,
-            sessionId,
-            targetTabId
-          }
-        )
-      })
-      onClose()
-    },
-    [onClose, getSessionTargetTabId]
-  )
-
-  const openTopicMessageById = useCallback(
-    async (topicId: string, messageId: string) => {
-      const messagePathEndpoint = `/topics/${topicId}/path` as const
-      const [apiTopic, messagePath] = await Promise.all([
-        dataApiService.get(`/topics/${topicId}`),
-        dataApiService.get(messagePathEndpoint, { query: { nodeId: messageId } })
-      ])
-      const activeNodeId = Array.isArray(messagePath)
-        ? (messagePath[messagePath.length - 1]?.id ?? messageId)
-        : messageId
-      const topic = {
-        ...mapApiTopicToRendererTopic(apiTopic),
-        activeNodeId
-      }
-
-      if (apiTopic.activeNodeId !== activeNodeId) {
-        await dataApiService.put(`/topics/${topicId}/active-node`, { body: { nodeId: activeNodeId } })
-      }
-      await invalidateCache([`/topics/${topicId}/messages`, `/topics/${topicId}/tree`])
-      const targetTabId = chatNav.navigateToConversation(topic.id)
-      if (!targetTabId) {
-        logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE, messageId, topicId })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'assistants', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-          { messageId, targetTabId, topic } satisfies GlobalSearchTopicMessageSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE,
-            messageId,
-            targetTabId,
-            topicId
-          }
-        )
-      })
-      onClose()
-    },
-    [invalidateCache, onClose, chatNav]
-  )
-
-  const openSessionMessageById = useCallback(
-    async (sessionId: string, messageId: string) => {
-      await invalidateCache([
-        '/agent-sessions',
-        `/agent-sessions/${sessionId}`,
-        `/agent-sessions/${sessionId}/messages`
-      ])
-      const targetTabId = getSessionTargetTabId(sessionId)
-      if (!targetTabId) {
-        logMissingSelectionTarget({
-          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
-          messageId,
-          sessionId
-        })
-        onClose()
-        return
-      }
-      emitResourceListReveal({ source: 'agents', tabId: targetTabId })
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(
-          EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
-          { messageId, sessionId, targetTabId } satisfies GlobalSearchAgentSessionMessageSelectionPayload,
-          {
-            eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
-            messageId,
-            sessionId,
-            targetTabId
-          }
-        )
-      })
-      onClose()
-    },
-    [invalidateCache, onClose, getSessionTargetTabId]
-  )
-
-  const openKnowledgeBase = useCallback(
-    (knowledgeBaseId: string) => {
-      const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
-      if (replaceActiveRoute(url)) {
-        onClose()
-        return
-      }
-      if (minimal) {
-        const existing = findMinimalFeatureTab(tabs, url)
-        if (existing) {
-          updateTab(existing.id, { url })
-          setActiveTab(existing.id)
-        } else openTab(url)
-        onClose()
-        return
-      }
-      openTab('/app/knowledge')
-      window.requestAnimationFrame(() => {
-        emitGlobalSearchSelection(EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE, knowledgeBaseId, {
-          eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE,
-          knowledgeBaseId
-        })
-      })
-      onClose()
-    },
-    [minimal, onClose, openTab, replaceActiveRoute, setActiveTab, tabs, updateTab]
-  )
-
-  const jumpToMessage = useCallback(
-    (target: GlobalSearchMessageJumpTarget) => {
-      if (target.sourceType === 'topic') {
-        void openTopicMessageById(target.topicId, target.messageId).catch((error) => {
-          logOpenFailure(error, target)
-          toast.error(t('globalSearch.open_failed'))
-        })
-        return
-      }
-
-      void openSessionMessageById(target.sessionId, target.messageId).catch((error) => {
-        logOpenFailure(error, target)
-        toast.error(t('globalSearch.open_failed'))
-      })
-    },
-    [openSessionMessageById, openTopicMessageById, t]
-  )
-
-  const openMessagePanelItem = useCallback((item: GlobalMessageSearchPanelItem) => {
-    if (item.kind === 'more') {
-      setExpandedMessageParentIds((current) => {
-        const next = new Set(current)
-        next.add(item.parentId)
-        return next
-      })
-      return
-    }
-
-    if (item.result.sourceType === 'topic') {
-      setMessagePreviewTarget({
-        sourceType: 'topic',
-        topicId: item.result.topicId,
-        title: item.result.topicName,
-        messageId: item.result.messageId,
-        assistantId: item.result.topicAssistantId,
-        createdAt: item.result.topicCreatedAt,
-        updatedAt: item.result.topicUpdatedAt
-      })
-      return
-    }
-
-    setMessagePreviewTarget({
-      sourceType: 'session',
-      sessionId: item.result.sessionId,
-      title: item.result.sessionName,
-      messageId: item.result.messageId,
-      agentId: item.result.agentId,
-      createdAt: item.result.createdAt
-    })
-  }, [])
-
-  const jumpMessagePanelItem = useCallback(
-    (item: GlobalMessageSearchPanelItem) => {
-      if (item.kind === 'more') {
-        openMessagePanelItem(item)
-        return
-      }
-
-      jumpToMessage(getMessageSearchResultJumpTarget(item.result))
-    },
-    [jumpToMessage, openMessagePanelItem]
-  )
-
-  const openMessagePreviewMessage = useCallback(
-    (messageId: string) => {
-      if (!messagePreviewTarget) return
-
-      jumpToMessage(getPreviewMessageJumpTarget(messagePreviewTarget, messageId))
-    },
-    [jumpToMessage, messagePreviewTarget]
-  )
-
-  const openGlobalSearchFooter = useCallback((footer: GlobalSearchPanelGroupFooter) => {
-    if (footer.kind === 'expand-results') {
-      setExpandedSearchGroupIds((current) => {
-        const next = new Set(current)
-        next.add(footer.groupId)
-        return next
-      })
-      return
-    }
-
-    setMessageSourceFilter('all')
-    setMessagePreviewTarget(null)
-    setPanelMode('message-search')
-  }, [])
-
-  const handleLoadMoreMessageResults = useCallback(() => {
-    if (isLoadingMoreMessageResults) return
-    loadMoreMessageResults()
-  }, [isLoadingMoreMessageResults, loadMoreMessageResults])
-
-  const openPanelItem = useCallback(
-    async (item: GlobalSearchKeyboardItem) => {
-      try {
-        if (item.kind === 'footer') {
-          openGlobalSearchFooter(item.footer)
-          return
-        }
-
-        if (item.kind === 'message') {
-          setMessageSourceFilter('all')
-          setPanelMode('message-search')
-          openMessagePanelItem(item)
-          return
-        }
-
-        if (item.kind === 'recent') {
-          switch (item.recent.kind) {
-            case 'route': {
-              const options = { title: item.recent.title, icon: item.recent.icon }
-              if (!replaceActiveRoute(item.recent.url, options)) openTab(item.recent.url, options)
-              onClose()
-              return
-            }
-            case 'topic':
-              await openTopic(item.recent.topicId)
-              return
-            case 'session':
-              openSession(item.recent.sessionId)
-              return
-          }
-        }
-
-        const result = item.result
-
-        switch (result.type) {
-          case 'assistant': {
-            const assistantId = getAssistantTargetId(result.target)
-            if (!assistantId) return
-            setEditDialogTarget({ kind: 'assistant', id: assistantId })
-            return
-          }
-          case 'agent': {
-            const agentId = getAgentTargetId(result.target)
-            if (!agentId) return
-            if (minimal) {
-              const sessionId = await resolveAgentEntrySessionIdForAgent(agentId)
-              if (sessionId) openSession(sessionId)
-              else {
-                const url = `/app/agents?agentId=${encodeURIComponent(agentId)}`
-                if (!replaceActiveRoute(url)) openTab(url)
-                onClose()
-              }
-              return
-            }
-            setEditDialogTarget({ kind: 'agent', id: agentId })
-            return
-          }
-          case 'topic': {
-            const topicId = getTopicTargetId(result.target)
-            if (!topicId) return
-            await openTopic(topicId)
-            return
-          }
-          case 'session': {
-            const sessionId = getSessionTargetId(result.target)
-            if (!sessionId) return
-            openSession(sessionId)
-            return
-          }
-          case 'knowledge-base': {
-            const knowledgeBaseId = getKnowledgeBaseTargetId(result.target)
-            if (!knowledgeBaseId) return
-            openKnowledgeBase(knowledgeBaseId)
-            return
-          }
-          default:
-            return
-        }
-      } catch (error) {
-        logOpenFailure(error, getOpenItemLogContext(item))
-        toast.error(t('globalSearch.open_failed'))
-      }
-    },
-    [
-      minimal,
-      onClose,
-      openGlobalSearchFooter,
-      openKnowledgeBase,
-      openMessagePanelItem,
-      openSession,
-      openTab,
-      replaceActiveRoute,
-      openTopic,
-      t
-    ]
-  )
-
-  const handleInputKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLInputElement>) => {
-      // IME candidate confirmation still emits keydown; do not let panel shortcuts intercept it.
-      // oxlint-disable-next-line no-deprecated
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return
-
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-        return
-      }
-
-      if (event.key === 'ArrowDown') {
-        event.preventDefault()
-        moveActiveItem(1)
-        return
-      }
-
-      if (event.key === 'ArrowUp') {
-        event.preventDefault()
-        moveActiveItem(-1)
-        return
-      }
-
-      if (event.key === 'Enter') {
-        // Swallow Enter while the rendered results still belong to a previous
-        // query: while the queries misalign (DOM value, debounce, deferred lane),
-        // while the fetch for the aligned query is still in flight, or when that
-        // fetch failed (keepPreviousData leaves the stale list rendered); read
-        // the input's DOM value, as the state can lag it by a frame.
-        const inputValue = event.currentTarget.value.trim()
-        const resultsInFlight = isMessageSearchMode ? isMessageSearchFetching : isEntitySearchRefreshing
-        const resultsErrored = isMessageSearchMode ? messageError != null : error != null
-        if (inputValue !== debouncedQuery || debouncedQuery !== deferredQuery || resultsInFlight || resultsErrored) {
-          event.preventDefault()
-          return
-        }
-        const item = keyboardItems.find((candidate) => candidate.id === activeItemId)
-        if (!item) return
-        event.preventDefault()
-        if (isMessageSearchMode) {
-          if (item.kind === 'message-load-more') {
-            handleLoadMoreMessageResults()
-            return
-          }
-          openMessagePanelItem(item as GlobalMessageSearchPanelItem)
-          return
-        }
-        void openPanelItem(item as GlobalSearchKeyboardItem)
-      }
-    },
-    [
+  useLayoutEffect(() => {
+    depsRef.current = {
       activeItemId,
+      activeTab,
+      agentNav,
+      chatNav,
       debouncedQuery,
       deferredQuery,
       error,
-      handleLoadMoreMessageResults,
+      invalidateCache,
       isEntitySearchRefreshing,
+      isLoadingMoreMessageResults,
       isMessageSearchFetching,
       isMessageSearchMode,
       keyboardItems,
+      loadMoreMessageResults,
       messageError,
+      messagePreviewTarget,
+      minimal,
       moveActiveItem,
       onClose,
-      openMessagePanelItem,
-      openPanelItem
-    ]
-  )
-
-  const handleFilterSelect = useCallback((nextFilter: Exclude<GlobalSearchFilter, 'all'>) => {
-    setFilter((current) => (current === nextFilter ? 'all' : nextFilter))
-  }, [])
-
-  const handleTimeFilterSelect = useCallback((nextFilter: GlobalSearchTimeFilter) => {
-    setTimeFilter(nextFilter)
-    setMessagePreviewTarget(null)
-  }, [])
-
-  const handleMessageSourceFilterSelect = useCallback((nextFilter: Exclude<GlobalMessageSearchSourceFilter, 'all'>) => {
-    setMessageSourceFilter((current) => (current === nextFilter ? 'all' : nextFilter))
-    setExpandedMessageParentIds(new Set())
-    setMessagePreviewTarget(null)
-  }, [])
+      openTab,
+      replaceActiveRoute,
+      setActiveTab,
+      setEditDialogTarget,
+      setExpandedMessageParentIds,
+      setExpandedSearchGroupIds,
+      setFilter,
+      setMessagePreviewTarget,
+      setMessageSourceFilter,
+      setPanelMode,
+      setQuery,
+      setTimeFilter,
+      t,
+      tabs,
+      updateTab
+    }
+  }, [
+    depsRef,
+    activeItemId,
+    activeTab,
+    agentNav,
+    chatNav,
+    debouncedQuery,
+    deferredQuery,
+    error,
+    invalidateCache,
+    isEntitySearchRefreshing,
+    isLoadingMoreMessageResults,
+    isMessageSearchFetching,
+    isMessageSearchMode,
+    keyboardItems,
+    loadMoreMessageResults,
+    messageError,
+    messagePreviewTarget,
+    minimal,
+    moveActiveItem,
+    onClose,
+    openTab,
+    replaceActiveRoute,
+    setActiveTab,
+    t,
+    tabs,
+    updateTab
+  ])
 
   const showEmptyState = !isLoading && !error && selectableItems.length === 0
   const showMessageEmptyState =

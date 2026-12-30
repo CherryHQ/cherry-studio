@@ -161,78 +161,6 @@ export const rendererPerfBaseline = {
     'src/renderer/windows/screenshot/components/OcrTextOverlay.tsx': ['scrollWidth']
   },
   chainedCallbackCluster: {
-    'packages/file-preview/src/plugins/pdf/PdfFilePreview.tsx': {
-      PdfFilePreview: {
-        callbacks: 9,
-        refs: 4
-      }
-    },
-    'packages/file-preview/src/plugins/spreadsheet/XlsxGrid.tsx': {
-      XlsxGrid: {
-        callbacks: 24,
-        refs: 35
-      }
-    },
-    'packages/ui/src/components/composites/image-preview/use-image-preview-transform.ts': {
-      useImagePreviewTransform: {
-        callbacks: 8,
-        refs: 6
-      }
-    },
-    'src/renderer/components/ActionTools/hooks/useImageTools.tsx': {
-      useImageTools: {
-        callbacks: 10,
-        refs: 11
-      }
-    },
-    'src/renderer/components/CodeViewer.tsx': {
-      CodeViewer: {
-        callbacks: 12,
-        refs: 7
-      }
-    },
-    'src/renderer/components/GlobalSearch/GlobalSearchPanel.tsx': {
-      GlobalSearchPanel: {
-        callbacks: 19,
-        refs: 15
-      }
-    },
-    'src/renderer/components/ModelSelector/ModelSelector.tsx': {
-      ModelSelector: {
-        callbacks: 39,
-        refs: 42
-      }
-    },
-    'src/renderer/components/QuickPanel/QuickPanelView.tsx': {
-      QuickPanelView: {
-        callbacks: 12,
-        refs: 9
-      }
-    },
-    'src/renderer/components/RichEditor/components/YamlFrontMatterNodeView.tsx': {
-      YamlFrontMatterNodeView: {
-        callbacks: 8,
-        refs: 7
-      }
-    },
-    'src/renderer/components/VirtualList/GroupedSortableVirtualList.tsx': {
-      GroupedSortableVirtualList: {
-        callbacks: 14,
-        refs: 11
-      }
-    },
-    'src/renderer/components/WebviewAnnotationControls/useWebviewAnnotationSession.ts': {
-      useWebviewAnnotationSession: {
-        callbacks: 13,
-        refs: 15
-      }
-    },
-    'src/renderer/components/WebviewSearch.tsx': {
-      WebviewSearch: {
-        callbacks: 12,
-        refs: 12
-      }
-    },
     'src/renderer/components/chat/messages/MessageList.tsx': {
       MessageList: {
         callbacks: 21,
@@ -357,12 +285,6 @@ export const rendererPerfBaseline = {
       QuickAssistantView: {
         callbacks: 13,
         refs: 6
-      }
-    },
-    'src/renderer/components/resourceCatalog/selectors/ResourceSelectorShell.tsx': {
-      ResourceSelectorShell: {
-        callbacks: 13,
-        refs: 8
       }
     },
     'src/renderer/components/terminal/useTerminalView.ts': {
@@ -561,12 +483,6 @@ export const rendererPerfBaseline = {
       TranslatePage: {
         callbacks: 27,
         refs: 23
-      }
-    },
-    'src/renderer/windows/screenshot/CaptureOverlay.tsx': {
-      CaptureOverlay: {
-        callbacks: 9,
-        refs: 5
       }
     }
   }
