@@ -2,8 +2,9 @@ import { ArrowLeftToLine, ArrowRightToLine } from 'lucide-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ScrollArea, Sortable, Tooltip } from '@cherrystudio/ui'
+import { ScrollArea, Sortable } from '@cherrystudio/ui'
 import MiniAppLogoAvatar from '@renderer/components/icons/MiniAppLogoAvatar'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { MiniApp } from '@shared/data/types/miniApp'
 
 interface Props {
@@ -42,46 +43,52 @@ const MiniAppListColumn: FC<Props> = ({ title, count, apps, onToggle, onReorder,
           {emptyText}
         </div>
       ) : (
-        <ScrollArea viewportProps={{ className: 'overflow-x-hidden' }} className="min-h-0 flex-1">
+        // Full-width rows: cancelled side padding plus end padding keep their halos inside the scroll clip.
+        <ScrollArea
+          viewportProps={{ className: 'overflow-x-hidden' }}
+          contentProps={{ className: 'p-[3px]' }}
+          className="-mx-[3px] min-h-0 flex-1">
           <Sortable
             items={apps}
             itemKey="appId"
             onSortEnd={({ oldIndex, newIndex }) => onReorder(oldIndex, newIndex)}
             gap={2}
+            // The row wrapper is the keyboard drag stop; match the row's rounded-md so its focus halo follows the row.
+            itemStyle={{ borderRadius: 'var(--radius-md)' }}
             renderItem={(app) => {
               const displayName = app.nameKey ? t(app.nameKey) : app.name
 
               return (
-                <Tooltip content={displayName} placement="left" fullWidthTrigger>
-                  <div
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-0.5 transition-[color] hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        onToggle(app)
-                      }
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation()
+                <div
+                  className="group flex w-full items-center gap-1.5 rounded-md px-2 py-0.5 transition-[color] hover:bg-accent/40 focus-visible:bg-accent"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
                       onToggle(app)
-                    }}
-                    aria-label={getToggleLabel(displayName)}>
-                    {/*
-                     * Preset rows carry the logo ID (e.g. "moonshot") on `app.logo`;
-                     * custom rows carry a main-resolved image URL on `app.logoSrc` —
-                     * MiniAppLogoAvatar branches between the brand icon and the image.
-                     */}
-                    <MiniAppLogoAvatar logo={app.logoSrc ?? app.logo} size={16} alt="" />
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggle(app)
+                  }}
+                  aria-label={getToggleLabel(displayName)}>
+                  {/*
+                   * Preset rows carry the logo ID (e.g. "moonshot") on `app.logo`;
+                   * custom rows carry a main-resolved image URL on `app.logoSrc` —
+                   * MiniAppLogoAvatar branches between the brand icon and the image.
+                   */}
+                  <MiniAppLogoAvatar logo={app.logoSrc ?? app.logo} size={16} alt="" />
+                  <OverflowTooltip content={displayName} placement="left" asChild>
                     <span className="min-w-0 flex-1 truncate text-left text-foreground text-sm">{displayName}</span>
-                    <span
-                      className="flex size-6 shrink-0 items-center justify-center text-foreground-tertiary"
-                      aria-hidden="true">
-                      <Icon className="size-3.5" />
-                    </span>
-                  </div>
-                </Tooltip>
+                  </OverflowTooltip>
+                  <span
+                    className="flex size-6 shrink-0 items-center justify-center text-foreground-tertiary group-focus-visible:text-foreground"
+                    aria-hidden="true">
+                    <Icon className="size-3.5" />
+                  </span>
+                </div>
               )
             }}
           />

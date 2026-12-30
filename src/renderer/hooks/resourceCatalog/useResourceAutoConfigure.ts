@@ -5,7 +5,6 @@ import { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { permissionModeCards } from '@renderer/utils/agent'
 import { fetchGenerate } from '@renderer/utils/aiGeneration'
 import {
   type AutoConfigCatalogs,
@@ -19,7 +18,7 @@ import {
   toFeaturedMcpId
 } from '@renderer/utils/resourceCatalog'
 import type { AgentType } from '@shared/data/types/agent'
-import { isBrowserMcpServer } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 
 /** What a streaming auto create has produced so far, named for display. */
 export type AutoConfigProgressView = {
@@ -51,7 +50,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       knowledgeBases: bases.map(({ id, name }) => ({ id, name })),
       mcpServers: [
         ...mcpServers
-          .filter((server) => server.isActive && !isBrowserMcpServer(server))
+          .filter((server) => server.isActive && canSelectMcpServer(server, 'auto'))
           .map(({ id, name, description }) => ({ id, name, description })),
         ...featured.map((preset) => ({
           id: toFeaturedMcpId(preset.name),
@@ -80,7 +79,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       let streamed = ''
       const text = await fetchGenerate({
         prompt: RESOURCE_AUTO_CONFIG_SYSTEM_PROMPT,
-        content: buildAutoConfigInput({ kind, catalogs, ...input }),
+        content: buildAutoConfigInput({ kind, catalogs, purpose: input.purpose, name: input.name }),
         throwOnError: true,
         signal,
         utilityTask: true,
@@ -88,7 +87,6 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
           ? (delta) => {
               streamed += delta
               const { prompt, promptDone, tools, skills } = readAutoConfigProgress(streamed, kind)
-              const permission = permissionModeCards.find((card) => card.mode === tools.permissionMode)
               onProgress({
                 prompt,
                 promptDone,
@@ -96,7 +94,6 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
                   done: tools.done,
                   picks: [
                     ...nameOf(catalogs.mcpServers, tools.mcpServerIds),
-                    ...(permission ? [t(permission.titleKey)] : []),
                     ...(tools.enableWebSearch ? [t('library.config.dialogs.create.result.web_search')] : [])
                   ]
                 },
@@ -105,7 +102,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
             }
           : undefined
       })
-      return parseAutoConfigDraft(text, { kind, agentType: input.agentType, catalogs })
+      return parseAutoConfigDraft(text, { kind, catalogs })
     },
     [catalogs, kind, t]
   )

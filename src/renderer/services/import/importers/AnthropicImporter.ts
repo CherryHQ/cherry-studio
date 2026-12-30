@@ -46,7 +46,7 @@ interface AnthropicToolUseBlock {
 interface AnthropicToolResultBlock {
   type: 'tool_result'
   tool_use_id: string | null
-  content: AnthropicToolResultContent[]
+  content?: string | AnthropicToolResultContent[] | null
   is_error: boolean
 }
 
@@ -73,8 +73,8 @@ interface AnthropicMessage {
 
 interface AnthropicConversation {
   uuid: string
-  name: string
-  summary: string
+  name?: string | null
+  summary?: string | null
   created_at: string
   updated_at?: string
   model?: string | null
@@ -181,7 +181,16 @@ export class AnthropicImporter implements ConversationImporter {
    * Extract text from tool_result content items
    */
   private extractToolResultContent(block: AnthropicToolResultBlock): string {
-    return block.content.map((item) => item.text).join('\n\n')
+    if (typeof block.content === 'string') {
+      return block.content
+    }
+    if (!Array.isArray(block.content)) {
+      return ''
+    }
+    return block.content
+      .map((item) => (typeof item?.text === 'string' ? item.text : ''))
+      .filter(Boolean)
+      .join('\n\n')
   }
 
   /**
@@ -353,7 +362,9 @@ export class AnthropicImporter implements ConversationImporter {
     }
 
     const name =
-      conversation.name.trim() || conversation.summary.trim() || i18n.t('import.claude.untitled_conversation')
+      (typeof conversation.name === 'string' ? conversation.name.trim() : '') ||
+      (typeof conversation.summary === 'string' ? conversation.summary.trim() : '') ||
+      i18n.t('import.claude.untitled_conversation')
 
     const messagesById = new Map(conversation.chat_messages.map((message) => [message.uuid, message]))
     const usableMessageIds = new Set(usableMessages.map((message) => message.uuid))

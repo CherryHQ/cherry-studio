@@ -3,11 +3,12 @@ import { CompactionTask, defineExtension, defineTool, hook } from '@earendil-wor
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it } from 'vitest'
 
-import { encodeEntry, type Key, type ConversationFacts, type UsageFact } from '@cherrystudio/agent-behavior'
-import { type ContractHarness } from '@cherrystudio/agent-behavior/testing'
-
+import { encodeEntry } from '../src/behavior/core/entryCodec'
+import type { ConversationFacts, UsageFact } from '../src/behavior/core/facts'
+import type { Key } from '../src/behavior/core/keys'
 import { conversationId, pages } from '../src/behavior/history'
 import { openDurableHarness } from './behaviorHarness'
+import type { ContractHarness } from './contract/harness'
 
 const usage: UsageFact = { input: 11, output: 6, cacheRead: 0, cacheWrite: 0, totalTokens: 17, costUsd: 0.002 }
 

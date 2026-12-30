@@ -6,6 +6,65 @@
 
 - Include a package-local MIT license file and correct the README license link.
 
+## 2.6.10
+
+### Patch Changes
+
+- [#30172](https://github.com/CherryHQ/cherry-studio/pull/30172) [`841e25f`](https://github.com/CherryHQ/cherry-studio/commit/841e25f1bb89b5da395a64e7811fbee7df0639eb) Thanks [@1lck](https://github.com/1lck)! - Keep tool-output truncation from emitting half a surrogate pair.
+
+## 2.6.9
+
+### Patch Changes
+
+- [#29885](https://github.com/CherryHQ/cherry-studio/pull/29885) [`ae61882`](https://github.com/CherryHQ/cherry-studio/commit/ae6188232a0779d53f9be9996f39443ab137f517) Thanks [@1lck](https://github.com/1lck)! - Keep the complete trailing line when context truncation lands exactly on a line boundary.
+
+## 2.6.8
+
+### Patch Changes
+
+- Updated dependencies [[`73f78c7`](https://github.com/CherryHQ/cherry-studio/commit/73f78c7fe9559a229005028aeb5a81ce5bcb64f1)]:
+  - @cherrystudio/ai-sdk-provider@0.1.18
+
+## 2.6.7
+
+### Patch Changes
+
+- [#29802](https://github.com/CherryHQ/cherry-studio/pull/29802) [`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362) Thanks [@DeJeune](https://github.com/DeJeune)! - Align `@ai-sdk/*` provider dependencies to `ai-v6` (`@ai-sdk/provider@3.0.19` and `@ai-sdk/provider-utils@4.0.69`) to support cross-provider streaming `tool_calls` compatibility.
+- Updated dependencies [[`68383b6`](https://github.com/CherryHQ/cherry-studio/commit/68383b660b17d50d585453df53f732c78f218362)]:
+  - @cherrystudio/ai-sdk-provider@0.1.17
+
+## 2.6.6
+
+### Patch Changes
+
+- [#27971](https://github.com/CherryHQ/cherry-studio/pull/27971) [`5db1a6b`](https://github.com/CherryHQ/cherry-studio/commit/5db1a6b05bb9ca2e067c2901aaa3eb7765bcf9d3) Thanks [@DeJeune](https://github.com/DeJeune)! - Ask the history summarizer to retain methods the user explicitly required or ruled out for the active task.
+
+## 2.6.5
+
+### Patch Changes
+
+- [#24571](https://github.com/CherryHQ/cherry-studio/pull/24571) [`1fa4611`](https://github.com/CherryHQ/cherry-studio/commit/1fa4611dbb5ad63a71de45b3086f9963d8ec29a0) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Keep exact paid and free provider offers separate and refresh the verified Qwen4 Max and Nemotron 3.5 Lightning catalog entries.
+  
+  Add verified CherryIN prices, model endpoints, and limits, including exact free routes and per-image billing.
+  
+  Use the published CherryIN fixed and context-tier prices for their exact routes. Preserve image usage metadata per provider call and include Gemini tool prompt tokens in the input count. Route Gemini chat and image generation with their exact CherryIN IDs.
+- Updated dependencies [[`d0ed2b2`](https://github.com/CherryHQ/cherry-studio/commit/d0ed2b2418f02e1d570ca23458a204e9e2591de8), [`1fa4611`](https://github.com/CherryHQ/cherry-studio/commit/1fa4611dbb5ad63a71de45b3086f9963d8ec29a0)]:
+  - @cherrystudio/ai-sdk-provider@0.1.16
+
+## 2.6.4
+
+### Patch Changes
+
+- Updated dependencies [[`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6)]:
+  - @cherrystudio/ai-sdk-provider@0.1.15
+
+## 2.6.3
+
+### Patch Changes
+
+- Updated dependencies [[`7b8ddea`](https://github.com/CherryHQ/cherry-studio/commit/7b8ddea46be0ae4a2ab5a7b2f6e2731e1fe18b9f)]:
+  - @cherrystudio/ai-sdk-provider@0.1.14
+
 ## 2.6.2
 
 ### Patch Changes

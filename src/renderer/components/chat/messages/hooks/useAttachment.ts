@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
+import { readTextFile } from '@renderer/utils/file'
 import { FILE_TYPE, type FileType } from '@shared/types/file'
 
 const logger = loggerService.withContext('FileAction')
@@ -16,16 +17,16 @@ const logger = loggerService.withContext('FileAction')
 export function useAttachment() {
   const { t } = useTranslation()
   const preview = useCallback(
-    async (path: string, title: string, fileType: FileType, extension?: string) => {
+    async (path: string, title: string, fileType: FileType, extension?: string, opener?: HTMLElement) => {
       try {
         if (fileType === FILE_TYPE.TEXT) {
-          const content = await window.api.fs.readText(path)
+          const content = await readTextFile(path, { detectEncoding: true })
           let ext = extension
           if (ext?.startsWith('.')) {
             ext = ext.replace('.', '')
           }
           const { default: TextFilePreviewPopup } = await import('@renderer/components/TextFilePreviewPopup')
-          void TextFilePreviewPopup.show(content, title, ext)
+          void TextFilePreviewPopup.show(content, title, ext, opener)
         } else {
           void ipcApi.request('system.shell.open_path', path)
         }

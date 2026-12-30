@@ -102,15 +102,15 @@ vi.mock('@shared/data/presets/miniApps', async (importOriginal) => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: React.PropsWithChildren<{
-    extraItems?: Array<{ type: string; id: string; label: string; onSelect?: () => void }>
+    contributions?: Array<{ type: string; id: string; label: string; run?: () => void }>
   }>) => (
     <div>
       {children}
-      {extraItems?.map((item) =>
-        item.type === 'item' ? (
-          <button key={item.id} type="button" onClick={item.onSelect}>
+      {contributions?.map((item) =>
+        item.type === 'command' ? (
+          <button key={item.id} type="button" onClick={item.run}>
             {item.label}
           </button>
         ) : null

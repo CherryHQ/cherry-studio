@@ -19,6 +19,7 @@ const mockRenderConfig = vi.hoisted(() => ({
 }))
 const imagePreviewShowMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const openExternalUrl = vi.hoisted(() => vi.fn())
+const openArtifactFile = vi.hoisted(() => vi.fn())
 
 const mockTranslations = vi.hoisted(() => ({
   'message.message.user_content.expand': 'Expand',
@@ -27,7 +28,7 @@ const mockTranslations = vi.hoisted(() => ({
 
 vi.mock('../../MessageListProvider', () => ({
   useMessageRenderConfig: () => mockRenderConfig,
-  useOptionalMessageListActions: () => ({ openExternalUrl })
+  useOptionalMessageListActions: () => ({ openExternalUrl, openArtifactFile })
 }))
 
 vi.mock('@renderer/services/ImagePreviewService', () => ({
@@ -409,9 +410,10 @@ describe('MainTextBlock', () => {
       const markdown = getRenderedMarkdown()!
       expect(markdown).toBeInTheDocument()
 
-      expect(markdown).toHaveTextContent('Quote')
+      expect(markdown).toHaveTextContent('quoted line')
       expect(markdown).toHaveTextContent('Reply')
       expect(markdown).not.toHaveTextContent('> quoted line')
+      expect(markdown).not.toHaveTextContent('Quote')
       expect(markdown.querySelector('[data-composer-token-kind="quote"]')).toBeInTheDocument()
     })
 
@@ -472,6 +474,40 @@ describe('MainTextBlock', () => {
 
       expect(screen.getByTestId('composer-message-token-tooltip-content')).toHaveTextContent('Selected message text')
       expect(screen.getByTestId('composer-message-token-tooltip-content')).not.toHaveTextContent('<blockquote>')
+    })
+
+    it('should render a reply token as one chip with its quote and reply preview', () => {
+      mockRenderConfig.renderInputMessageAsMarkdown = true
+      const promptText = '<blockquote>\n\nSelected message text\n</blockquote>\nMy reply'
+      renderMainTextBlock({
+        content: promptText,
+        role: 'user',
+        composer: {
+          version: 1,
+          tokens: [
+            {
+              id: 'reply-1',
+              kind: 'reply',
+              label: 'Reply',
+              description: 'Selected message text',
+              index: 0,
+              textOffset: 0,
+              promptText
+            }
+          ]
+        }
+      })
+
+      const chip = screen
+        .getByText('My reply', { selector: '[data-composer-token-preview="reply"]' })
+        .closest('[data-composer-token-kind="reply"]')
+      expect(chip).toBeInTheDocument()
+      expect(chip).not.toHaveTextContent('Selected message text')
+      expect(chip).not.toHaveTextContent('Reply')
+      const tooltip = screen.getByTestId('composer-message-token-tooltip-content')
+      expect(tooltip).toHaveTextContent('Selected message text')
+      expect(tooltip).toHaveTextContent('My reply')
+      expect(tooltip).not.toHaveTextContent('<blockquote>')
     })
 
     it('should render stale quote composer metadata as plain text in markdown mode', () => {
@@ -799,7 +835,7 @@ Hidden answer
         expect(tooltipContent.querySelector('[data-token-path]')).toHaveTextContent(
           '/internal/message-files/report.pdf'
         )
-        expect(tooltipContent.querySelector('[data-token-size]')).toHaveTextContent('2.0 KB')
+        expect(tooltipContent.querySelector('[data-token-size]')).toHaveTextContent('2.0 KiB (2,048 B)')
         expect(document.body).not.toHaveTextContent('/Users/jd/private/report.pdf')
 
         token.focus()
@@ -898,7 +934,11 @@ Hidden answer
         configurable: true,
         value: {
           ...window.api,
-          fs: { ...window.api?.fs, readText }
+          ipcApi: {
+            ...window.api.ipcApi,
+            request: async (route: string, input: { path: string }) =>
+              route === 'file.read_text' ? { ok: true, data: await readText(input.path) } : undefined
+          }
         }
       })
 
@@ -1067,6 +1107,45 @@ Hidden answer
       renderMainTextBlock({ content: 'What does [cite:2598d0ab-1] mean?', role: 'user' })
 
       expect(getRenderedMarkdown()).toHaveAttribute('data-content', 'What does [cite:2598d0ab-1] mean?')
+    })
+
+    it('renders user-pasted [HOST MCP TASK NOTIFICATION] text as normal user text without host wakeup framing', () => {
+      renderMainTextBlock({
+        id: 'user-paste-1',
+        content: '[HOST MCP TASK NOTIFICATION]\ntaskId=t1 server="S" tool="T" status=completed',
+        role: 'user'
+      })
+
+      expect(screen.queryByTestId('mcp-wakeup-task-user-paste-1')).not.toBeInTheDocument()
+      expect(getRenderedPlainText()?.textContent).toContain('[HOST MCP TASK NOTIFICATION]')
+    })
+
+    it('opens the target file range when clicking a sent line-comment chip', () => {
+      openArtifactFile.mockClear()
+      mockRenderConfig.renderInputMessageAsMarkdown = false
+      const promptText = '`/workspace/demo.md:4-8`\n```\nline 4\n```\nReview range'
+      renderMainTextBlock({
+        content: promptText,
+        role: 'user',
+        composer: {
+          version: 1,
+          tokens: [
+            {
+              id: 'line-comment:/workspace/demo.md:1',
+              kind: 'reference',
+              icon: 'comment',
+              label: 'demo.md · L4–8',
+              description: 'Review range',
+              index: 0,
+              textOffset: 0,
+              promptText
+            }
+          ]
+        } as never
+      })
+
+      fireEvent.click(screen.getByRole('link', { name: 'demo.md · L4–8' }))
+      expect(openArtifactFile).toHaveBeenCalledExactlyOnceWith('/workspace/demo.md', { line: 4, endLine: 8 })
     })
   })
 })

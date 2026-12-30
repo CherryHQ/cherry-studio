@@ -1,5 +1,5 @@
 ---
-description: Cross-process architecture entry point covering the Electron process model, data flow, data systems, and monorepo map
+description: Cross-process architecture domain contract — process ownership, data flow, monorepo boundaries, lint/sandbox invariants, anti-patterns, and navigation
 sources:
   - src/main
   - src/renderer
@@ -7,125 +7,69 @@ sources:
   - src/shared
 ---
 
-# Architecture Overview
+# Architecture Reference
 
-This is the cross-process entry point to Cherry Studio's architecture: the Electron process model, data flow, the data systems, the monorepo structure, and a map to the detailed per-process and per-subsystem references. Per-process directory layout and dependency rules live in their own documents — this page does not duplicate them.
+English | [中文](README.zh.md)
 
-## Process Model
+This is the cross-process architecture contract for Cherry Studio: the Electron process model, data flow, data systems, monorepo structure, and enforced boundary invariants. Per-process directory layouts and dependency rules live in their own child references.
 
-Cherry Studio is an Electron app with two app processes (plus preload), each mapping to a `src/` root and its top-level directories:
+## Ownership & ACL
 
-```
-═══ Main Process · Node.js · src/main/ ══════════════════════════════════
+- **Main Process (`src/main/`)**: Node.js runtime authority organized into `core/` (IoC lifecycle, paths, logger, windows, scheduler/jobs), `data/` (Db, Cache, Preference, DataApi, BootConfig), `ai/` (providers, middleware, MCP, agents, streams), `features/` (cohesive domain modules), `services/` (small business services), and `ipc/` (`IpcApi` boundary). Also hosts the Unified Gateway HTTP server, MCP servers, and knowledge/RAG pipelines.
+- **Preload (`src/preload/`)**: Minimal sandboxed `contextBridge` forwarders; never imports main business logic or renderer UI modules.
+- **Renderer Process (`src/renderer/`)**: Chromium React 19 UI organized into `windows/` (per-window entry roots), `pages/` (route views), `features/` (domain UI modules), shared type-buckets (`components/`, `hooks/`, `services/`, `utils/`), and `data/` hooks (`useQuery`, `useMutation`, `usePreference`, `useCache`).
+- **Shared Layer (`src/shared/`)**: Cross-process primitives — types, Zod schemas/contracts, and pure logic importable by **both** `main` and `renderer`, with zero dependency on app-process code.
+- **Workspace Packages (`packages/`)**: Reusable packages (`@cherrystudio/ui`, `@cherrystudio/ai-core`, custom AI SDK providers, provider registry, TipTap extensions) keeping host/plugin contracts decoupled.
 
-  core/       app runtime — IoC container, paths, logger, window, scheduler/jobs
-  data/       data layer — Db, Cache, Preference, DataApi, BootConfig
-  ai/         AI subsystem — providers, middleware, MCP, agents, streams
-  features/   large domain modules    ·    services/  small business services
-  ipc/        IpcApi — the typed boundary to the renderer
-  (also hosts: Express API server · MCP servers · knowledge / RAG)
-
-                   ↕   IPC over contextBridge   ·   src/preload/
-
-═══ Renderer Process · Chromium · src/renderer/ ═════════════════════════
-
-  windows/     per-window entry roots — Main, Sub, Selection, …
-  pages/       route views — Chat, Agent, Settings, …
-  features/    domain UI modules
-  data hooks   useQuery / useMutation / usePreference / useCache
-  ai core      provider middleware
-  UI           React 19 · Shadcn UI · Tailwind · TipTap
-```
-
-## Data Flow
-
-A typical user interaction follows this path:
+## Domain model
 
 ```
-User Input (React UI)
-  │
-  ├── Chat Message ──→ AI Core (provider middleware) ──→ LLM API
-  │                        │
-  │                        ├── Stream chunks ──→ renderer chat state ──→ UI update
-  │                        └── Message blocks ──→ DataApi ──→ SQLite (persist)
-  │
-  ├── Setting Change ──→ usePreference ──→ IPC ──→ PreferenceService ──→ SQLite
-  │                                                    └── broadcast to all windows
-  │
-  └── Business Data ──→ useQuery / useMutation ──→ IPC ──→ DataApi handler
-       (topics, files)                                       │
-                                                             ├── Service layer
-                                                             ├── Repository layer
-                                                             └── SQLite (Drizzle ORM)
+Main Process (Node.js · src/main/)
+  core/ · data/ · ai/ · features/ · services/ · ipc/
+         ↕  IPC over contextBridge (src/preload/)
+Renderer Process (Chromium · src/renderer/)
+  windows/ · pages/ · features/ · data hooks · React 19 + @cherrystudio/ui
 ```
 
-## Four Data Systems
+- **Request & state flow**: Chat turns open streams into Main (`AiStreamManager`) and persist blocks through DataApi into SQLite; setting changes write via `usePreference` → `PreferenceService` (broadcasting across windows); business records flow via `useQuery`/`useMutation` → DataApi handler → Service → Repository → Drizzle/SQLite.
+- **Four data systems**: `BootConfig` (sync JSON pre-lifecycle), `Cache` (Memory / Main-relayed Shared / Persist), `Preference` (SQLite user settings), and `DataApi` (SQLite Drizzle business records).
+- **Feature vs. type-bucket placement**: High-cohesion domains live in `features/`; small independent pieces live in type-buckets (`services/`, `utils/`, `components/`, `hooks/`); see [Naming Conventions §4.10](./naming-conventions.md). Multi-window lifecycles are owned by `WindowManager`.
 
-Cherry Studio uses four data systems, each optimized for different data characteristics:
+| Layer | Directory | Allowed Dependencies |
+| --- | --- | --- |
+| Main Process | `src/main/` | `src/shared/`, workspace packages, Node/Electron |
+| Preload | `src/preload/` | `src/shared/`, sandbox-permitted `electron` APIs |
+| Renderer Process | `src/renderer/` | `src/shared/`, `@cherrystudio/ui`, preload bridge |
+| Shared Primitives | `src/shared/` | Pure libraries only (zero `main`/`renderer` imports) |
 
-| System | Storage | Timing | Use Case |
-|--------|---------|--------|----------|
-| [**BootConfig**](../data/boot-config-overview.md) | JSON file | Pre-lifecycle (sync) | Chromium flags, hardware accel |
-| [**Cache**](../data/cache-overview.md) | Memory (per-process) / Shared (Main-relayed) / Persist (renderer localStorage or independent main JSON) | Runtime | Temp data, UI state, cross-window coordination |
-| [**Preference**](../data/preference-overview.md) | SQLite | Post-lifecycle | User settings (theme, language) |
-| [**DataApi**](../data/data-api-overview.md) | SQLite (Drizzle) | Post-lifecycle | Business data (topics, messages) |
+## Invariants
 
-See [Data System Reference](../data/README.md) for detailed architecture, decision flowcharts, and usage patterns.
+- `INV-ARCHITECTURE-01` — Main and preload processes never import renderer code (`@renderer/**`), and `src/shared/` remains strictly cross-process with no dependency on `main` or `renderer` app code. (Enforced by: `scripts/lint/import-boundaries.mjs`)
+- `INV-ARCHITECTURE-02` — Renderer layering forbids upward imports from shared buckets (`components/`, `hooks/`, `services/`, `utils/`) into `pages/`, isolates sibling page domains, and limits external consumers of topic service directories to their curated `index.ts` barrel. (Enforced by: `scripts/lint/import-boundaries.mjs`)
+- `INV-ARCHITECTURE-03` — Built sandboxed preload bundles load only Chromium sandbox-permitted modules (`electron`) and never pull unbundled Node or main-process internals. (Enforced by: `scripts/__tests__/preload-sandbox.test.ts`)
+- `INV-ARCHITECTURE-04` — Files, directories, barrels, and import ordering across processes conform to the repository naming and module-layout lint gates. (Enforced by: `scripts/lint/naming.mjs`, `scripts/lint/barrel.mjs`, `scripts/lint/__tests__/import-layout.test.ts`)
+- `INV-ARCHITECTURE-05` — Host and plugin packages enforce strict isolation boundaries so plugins cannot bypass peer dependencies or reach into private host internals. (Enforced by: `scripts/lint/__tests__/plugin-isolation-boundary.test.ts`, `scripts/lint/plugin-contract.mjs`)
 
-## Service Lifecycle
+## Deprecated & Anti-patterns
 
-Main-process services that own long-lived resources or persistent side effects run on an IoC container with a phased bootstrap (Background → BeforeReady → WhenReady), registered one line each in `src/main/core/application/serviceRegistry.ts` and resolved via `application.get('ServiceName')`. See [Lifecycle Reference](../lifecycle/README.md) for the phases, decorators, and migration guide; see [Main Process Architecture](./main-process.md) for where services sit in the directory layout.
+- **No cross-process leakage**: Never import `@renderer/**` from `src/main/` or `src/preload/`, and never place single-process types or utilities in `src/shared/`.
+- **No cross-page or deep service-topic coupling**: Never import one `src/renderer/pages/<page>/` domain from another or bypass a `src/renderer/services/<topic>/index.ts` barrel.
+- **No ad-hoc IPC channels**: Route SQLite CRUD through DataApi, settings through Preference, transient/shared state through Cache, and commands through IpcApi.
+- **No mis-scoped lifecycle or bundling**: Keep stateless services out of the IoC container and follow `AGENTS.md` main-process bundling rules (`devDependencies` vs. native `dependencies`).
 
-## AI Core Architecture
-
-The AI pipeline selects a provider, runs a middleware chain (context, knowledge, tools), streams via the Vercel AI SDK, and emits typed message blocks (text, code, image, tool-call). See [AI Reference](../ai/README.md) for the full pipeline and data flow.
-
-## Monorepo Structure
-
-```
-cherry-studio
-├── src/
-│   ├── main/                    # Main process (Node.js) — directory layout in ./main-process.md
-│   │
-│   ├── renderer/                # Renderer process (React) — directory layout in ./renderer.md
-│   │
-│   ├── preload/                 # Preload scripts (IPC bridge)
-│   │
-│   └── shared/                  # Cross-process primitives: types, schemas/contracts, pure logic — layout in ./shared-layer.md
-│
-├── packages/
-│   ├── ui/                      #   @cherrystudio/ui (Shadcn + Tailwind)
-│   ├── aiCore/                  #   @cherrystudio/ai-core
-│   ├── ai-sdk-provider/         #   Custom AI SDK providers
-│   ├── provider-registry/       #   Provider registry
-│   └── extension-table-plus/    #   TipTap table extension
-│
-├── docs/                        # Documentation (this directory)
-│   ├── contrib/                 #   Process & repo engineering
-│   └── references/              #   Technical references
-│
-└── scripts/                     # Build, lint, i18n, and CI scripts
-```
-
-Main-process and renderer code is organized by **feature** (`features/` — high-cohesion domain modules) versus **type-bucket** (`services/`, `utils/`, `components/`, `hooks/` — small, independent pieces); see [Naming Conventions §4.10](./naming-conventions.md) for the placement rule. `src/shared/` is the **cross-process primitive layer** — types, schemas/contracts, and pure logic importable by **both** `main` and `renderer`, depending on no app code (being cross-process is the entry gate). Full layering and dependency rules live in the per-process docs below.
-
-## Reference Map
-
-Where to go for detail. The three process docs own per-process directory layout and dependency rules; subsystem internals live in their own references.
+## Documentation map
 
 | Area | Reference |
-|---|---|
+| --- | --- |
 | Main-process directory charters & dependency rules | [Main Process Architecture](./main-process.md) |
 | Renderer directory layering & dependency rules | [Renderer Architecture](./renderer.md) |
 | Cross-process primitives (`@shared`) | [Shared Layer Architecture](./shared-layer.md) |
 | Naming (files, directories, identifiers) | [Naming Conventions](./naming-conventions.md) |
+| Utility processes (crash isolation, lifecycle, entry builds) | [Utility Process Architecture](./utility-process.md) |
 | Data systems (BootConfig / Cache / Preference / DataApi) | [Data System Reference](../data/README.md) |
-| IPC (IpcApi) | [IPC Reference](../ipc/README.md) |
+| IPC (`IpcApi`) | [IPC Reference](../ipc/README.md) |
 | Service lifecycle (IoC, phased bootstrap) | [Lifecycle Reference](../lifecycle/README.md) |
 | Window manager (multi-window, pooling) | [Window Manager Reference](../window-manager/README.md) |
-| Utility processes (crash isolation, lifecycle, entry builds) | [Utility Process Architecture](./utility-process.md) |
 | Scheduler & jobs | [Job & Scheduler Reference](../job-and-scheduler/README.md) |
 | AI subsystem | [AI Reference](../ai/README.md) |
 | Path registry | [paths/README](../../../../src/main/core/paths/README.md) |
-
-Cherry Studio runs multiple windows (main window, sub-windows, selection toolbar, …), all managed by `WindowManager` and communicating through IPC and shared state (Cache, Preference); see the [Window Manager Reference](../window-manager/README.md).

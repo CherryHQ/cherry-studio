@@ -366,6 +366,13 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
     expect(ctxRows['ctx-dangling']).toMatchObject({ status: 'reclaimable' })
     expect(ctxRows['ctx-pi-ret']).toBeUndefined()
     expect(ctxRows['ctx-child']).toMatchObject({ status: 'active' })
+    expect(
+      sqlite
+        .prepare(
+          "SELECT id FROM agent_session_context WHERE projection_state IS NOT NULL AND json_extract(projection_state, '$.referenceHistory') IS NOT NULL"
+        )
+        .all()
+    ).toEqual([])
 
     // Message context_id attribution:
     const msgContexts = Object.fromEntries(
@@ -446,5 +453,12 @@ describe('agent thread model multi-version populated upgrade & dirty-data matrix
       handoff_cutoff_message_id: 'm-44-1',
       handoff_status: 'pending'
     })
+    expect(
+      sqlite
+        .prepare(
+          "SELECT json_extract(projection_state, '$.referenceHistory') AS legacy FROM agent_session_context WHERE id = 'ctx-loc-pending'"
+        )
+        .get()
+    ).toEqual({ legacy: null })
   })
 })

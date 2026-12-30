@@ -88,8 +88,9 @@ test('Querit fetch check distinguishes page failure, usable content and HTTP fai
       .getByRole('button', { name: 'Web Search', exact: true })
       .click()
 
-    const section = page.locator('section[aria-labelledby="web-search-fetchUrls-title"]')
+    const section = page.getByRole('region', { name: 'Read web pages', exact: true })
     await expect(section).toBeVisible({ timeout: 60_000 })
+    await section.getByRole('button', { name: 'Configure Read web pages', exact: true }).click()
     await section.getByRole('combobox').click()
     await page.getByRole('option', { name: /Querit/ }).click()
     await expect(section.getByRole('combobox')).toContainText('Querit')
@@ -109,7 +110,7 @@ test('Querit fetch check distinguishes page failure, usable content and HTTP fai
     await testInfo.attach('querit-api-host.json', {
       body: JSON.stringify(
         {
-          selector: 'section[aria-labelledby="web-search-fetchUrls-title"] input[placeholder="API Host"]',
+          locator: 'Read web pages region → API Host input',
           ...hostValidation
         },
         null,

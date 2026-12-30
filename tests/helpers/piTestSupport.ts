@@ -23,7 +23,14 @@ import {
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { onTestFinished } from 'vitest'
 
-import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
+import type { DurableThreadHost } from '@cherrystudio/agent-runtime-pi-durable'
+
+import { gateHandlers } from '../../packages/agent-runtime-pi-durable/src/behavior/orchestration/gate'
+import { createFakeHarness } from '../../packages/agent-runtime-pi-durable/tests/fake/fakeHarness'
+import { createScriptedHost } from '../../packages/agent-runtime-pi-durable/tests/fake/scriptedHost'
+
+export { callKeyOf } from '../../packages/agent-runtime-pi-durable/src/behavior/core/facts'
+export { encodeEntry } from '../../packages/agent-runtime-pi-durable/src/behavior/core/entryCodec'
 
 export type AgentRuntimeModel = Model<Api>
 
@@ -184,7 +191,6 @@ export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | '
         goalDefaults: { maxGoalRounds: 3, maxGoalRoundsCeiling: 50, blockedAfter: 3 },
         autonomy: 'auto',
         permissionMode: 'auto',
-        attendance: 'stream',
         maxBackground: 4,
         offloadThreshold: 20_000
       },
@@ -192,6 +198,11 @@ export function createTestBehavior(model: Pick<AgentRuntimeModel, 'provider' | '
     }),
     configureChild: () => ({})
   }
+}
+
+export function createPiTestGate(interactions: Pick<DurableThreadHost, 'questions' | 'approvals'>) {
+  const { host } = createTestBehavior()
+  return { fake: createFakeHarness(), gate: gateHandlers({ ...host, ...interactions }) }
 }
 
 export interface RoutedCall {

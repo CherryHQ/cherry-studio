@@ -2,8 +2,9 @@ import { defineExtension, defineTool, type EntryRecord, type SubmissionRecord } 
 import { obj } from '@earendil-works/pi-schema'
 import { expect, it, vi } from 'vitest'
 
-import type { ToolDefinition } from '@cherrystudio/agent-behavior'
 import type { Thread } from '@cherrystudio/agent-runtime'
+
+import type { ToolDefinition } from '../src/behavior/ports/harness'
 
 import { conversationId } from '../src/behavior/history'
 import {
@@ -30,7 +31,6 @@ const tool = (run: ToolDefinition['run'] = vi.fn(async () => ({ text: 'echo', is
   replay: 'safe',
   executionMode: 'sequential',
   availability: 'all',
-  modelOnly: true,
   run
 })
 const read = (h: Awaited<ReturnType<typeof openDurableHarness>>, thread: Parameters<typeof h.harness.withCall>[0]) =>
@@ -84,7 +84,7 @@ it('ends a denial-only loop before request 21 and carries the limit error', asyn
     ports.tools.register(tool())
     ports.toolGate.register({ before: async () => ({ block: 'denied' }), after: async () => undefined })
     ports.requestMeter.register({
-      allow: (_thread, requests) => {
+      allow: (requests) => {
         seen.push(requests)
         return { ok: true }
       }

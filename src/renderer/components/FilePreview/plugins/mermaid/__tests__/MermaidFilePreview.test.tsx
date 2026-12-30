@@ -9,7 +9,7 @@ import MermaidFilePreview from '../MermaidFilePreview'
 
 const mocks = vi.hoisted(() => ({
   readText: vi.fn(),
-  preview: { pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn() }
+  preview: { pan: vi.fn(), zoom: vi.fn(), copy: vi.fn(), download: vi.fn(), dialog: vi.fn() }
 }))
 
 vi.mock('@renderer/components/Preview/MermaidPreview', () => ({
@@ -47,7 +47,17 @@ const renderPreview = () =>
 describe('MermaidFilePreview', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    Object.defineProperty(window, 'api', { configurable: true, value: { fs: { readText: mocks.readText } } })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        ipcApi: {
+          request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+            if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
+            return { ok: true, data: await mocks.readText(input.path) }
+          }
+        }
+      }
+    })
   })
 
   it('renders the file’s source as a diagram that fills the preview', async () => {
@@ -64,16 +74,19 @@ describe('MermaidFilePreview', () => {
     mocks.readText.mockReturnValue(new Promise<string>((resolve) => (finishRead = resolve)))
     renderPreview()
     expect(screen.getByRole('button', { name: 'preview.zoom_in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'preview.dialog' })).toBeDisabled()
 
     finishRead('flowchart LR\nA-->B')
     await screen.findByTestId('diagram')
     fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
     fireEvent.click(screen.getByRole('button', { name: 'preview.reset' }))
+    fireEvent.click(screen.getByRole('button', { name: 'preview.dialog' }))
     fireEvent.click(screen.getByRole('button', { name: 'code_block.download.png' }))
 
     expect(mocks.preview.zoom).toHaveBeenNthCalledWith(1, 0.1)
     expect(mocks.preview.pan).toHaveBeenCalledWith(0, 0, true)
     expect(mocks.preview.zoom).toHaveBeenLastCalledWith(1, true)
+    expect(mocks.preview.dialog).toHaveBeenCalledOnce()
     expect(mocks.preview.download).toHaveBeenCalledWith('png')
   })
 

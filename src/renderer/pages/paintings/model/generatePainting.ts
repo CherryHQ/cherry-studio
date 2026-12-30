@@ -37,6 +37,8 @@ export interface GeneratePaintingOptions {
   readonly requestTimeoutMs?: number
   /** Attached input images, already encoded as `data:` URL strings. */
   readonly inputImages?: string[]
+  /** Hard edit mask for the first input image, encoded as a `data:` URL. */
+  readonly mask?: string
 }
 
 export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMetadata[]> {
@@ -60,7 +62,8 @@ export function generatePainting(opts: GeneratePaintingOptions): Promise<FileMet
           ...(opts.requestTimeoutMs && { requestTimeoutMs: opts.requestTimeoutMs }),
           // Painting-owned images: reaped once no painting references them (file-entry-cleanup.md §4.1).
           cleanupPolicy: 'delete_when_unreferenced',
-          ...(opts.inputImages && opts.inputImages.length > 0 && { inputImages: opts.inputImages })
+          ...(opts.inputImages && opts.inputImages.length > 0 && { inputImages: opts.inputImages }),
+          ...(opts.mask && { mask: opts.mask })
         }
       })
       // A failure now crosses IpcApi as an IpcError (name 'IpcError'), so an abort would

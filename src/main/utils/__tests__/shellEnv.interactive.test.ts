@@ -7,12 +7,13 @@ import type * as ShellEnv from '../shellEnv'
 const state = vi.hoisted(() => ({ children: [] as any[] }))
 vi.mock('@main/core/platform', () => ({ isWin: false, isMac: true }))
 vi.mock('child_process', () => ({
-  spawn: (_file: string, args: string[]) => {
+  spawn: (_file: string, args: string[], options?: { signal?: AbortSignal }) => {
     const child = Object.assign(new EventEmitter(), {
       stdout: new EventEmitter(),
       stderr: new EventEmitter(),
       kill: vi.fn(),
-      args
+      args,
+      signal: options?.signal
     })
     state.children.push(child)
     return child
@@ -91,5 +92,86 @@ describe('interactive shell fallback', () => {
     await vi.waitFor(() => expect(state.children).toHaveLength(4))
     complete(3, '\0PATH=/new-interactive/bin\n\0')
     expect((await next).PATH).toBe('/fresh/bin:/new-interactive/bin')
+  })
+})
+
+describe('shared raw shell capture cancellation and refresh', () => {
+  it('detaches an aborted capture immediately so a subsequent signal caller spawns a fresh shell', async () => {
+    const firstController = new AbortController()
+    const secondController = new AbortController()
+    const first = shell.getRawShellEnv(firstController.signal)
+    expect(state.children).toHaveLength(1)
+
+    const abortReason = new DOMException('preempted by foreground startup', 'AbortError')
+    firstController.abort(abortReason)
+    await expect(first).rejects.toBe(abortReason)
+    expect(state.children[0].signal?.aborted).toBe(true)
+
+    // Next caller arrives before the killed child process finishes exiting.
+    const second = shell.getRawShellEnv(secondController.signal)
+    expect(state.children).toHaveLength(2)
+
+    state.children[0].emit('error', abortReason)
+    complete(1, 'PATH=/opt/homebrew/bin:/usr/bin\nHOME=/home/test\n')
+
+    expect(await second).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/home/test' })
+    expect(await shell.getRawShellEnv()).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/home/test' })
+  })
+
+  it('does not poison cachedEnv with process.env when a non-signal caller arrives right after an abort', async () => {
+    const probeController = new AbortController()
+    const probe = shell.getRawShellEnv(probeController.signal)
+    expect(state.children).toHaveLength(1)
+
+    const abortReason = new DOMException('probe cancelled', 'AbortError')
+    probeController.abort(abortReason)
+    await expect(probe).rejects.toBe(abortReason)
+
+    // Unsignaled caller arrives before the aborted child exits.
+    const load = shell.getRawShellEnv()
+    expect(state.children).toHaveLength(2)
+
+    state.children[0].emit('error', abortReason)
+    complete(1, 'PATH=/opt/homebrew/bin:/usr/bin\nLOGIN_SHELL_ONLY=1\n')
+
+    expect(await load).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', LOGIN_SHELL_ONLY: '1' })
+    expect(await shell.getRawShellEnv()).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', LOGIN_SHELL_ONLY: '1' })
+  })
+
+  it('keeps the shared capture alive when one waiter aborts while another waiter remains', async () => {
+    const firstController = new AbortController()
+    const secondController = new AbortController()
+    const first = shell.getRawShellEnv(firstController.signal)
+    const second = shell.getRawShellEnv(secondController.signal)
+    expect(state.children).toHaveLength(1)
+
+    const abortReason = new DOMException('first cancelled', 'AbortError')
+    firstController.abort(abortReason)
+    await expect(first).rejects.toBe(abortReason)
+    expect(state.children[0].signal?.aborted).toBe(false)
+
+    complete(0, 'PATH=/shared/bin\n')
+    expect(await second).toEqual({ PATH: '/shared/bin' })
+    expect(state.children).toHaveLength(1)
+  })
+
+  it('refreshShellEnv detaches an in-flight signal capture and prevents stale cache writes', async () => {
+    const staleController = new AbortController()
+    const stale = shell.getRawShellEnv(staleController.signal)
+    expect(state.children).toHaveLength(1)
+
+    const refreshed = shell.refreshShellEnv()
+    expect(state.children).toHaveLength(2)
+
+    // Pre-refresh capture completes first; it must not populate cachedEnv ahead of the refresh.
+    complete(0, 'PATH=/stale/bin\n')
+    expect(await stale).toEqual({ PATH: '/stale/bin' })
+
+    // A caller arriving while refresh is still running must join the refresh, not see the stale snapshot.
+    const concurrent = shell.getRawShellEnv()
+    complete(1, 'PATH=/fresh/bin\n')
+    expect((await refreshed).PATH).toContain('/fresh/bin')
+    expect(await concurrent).toEqual({ PATH: '/fresh/bin' })
+    expect(await shell.getRawShellEnv()).toEqual({ PATH: '/fresh/bin' })
   })
 })

@@ -14,9 +14,11 @@ export type { PersistAssistantInput, PersistedAssistant, PersistenceBackend } fr
 export {
   dropEmptyContentParts,
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   stripTransientStatusParts
 } from './persistence/PersistenceBackend'
 export type {
+  ActiveAgentExecution,
   ActiveStream,
   AiStreamSource,
   AgentPartChange,

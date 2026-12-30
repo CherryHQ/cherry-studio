@@ -11,8 +11,10 @@ vi.mock('../attachmentWorkerClient', async () => {
 import type { UIMessage } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { NativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
+import { makeModel, makeProvider } from '@main/ai/__tests__/fixtures'
+import { type NativeFileSupport, resolveNativeFileSupport } from '@main/ai/runtime/aiSdk/params/nativeFileSupport'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -169,21 +171,39 @@ describe('prepareChatMessages — routing', () => {
     expect(ocrMock).not.toHaveBeenCalled()
   })
 
-  it('rejects before native materialization when OCR finds no text', async () => {
+  it('omits an image with no readable text instead of blocking the turn', async () => {
     getByIdMock.mockResolvedValueOnce({ ext: 'png' })
     ocrMock.mockResolvedValueOnce('   ')
 
-    // The detail key tells an empty OCR result apart from a failing OCR path (#20343).
-    // The reason rides the i18n fields, never `message`: provider-flavored wording in
-    // the message would hand the error to the chat provider's auth classifier.
-    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
-      name: 'NonVisionImageOcrError',
-      i18nKey: 'image_unreadable_for_non_vision_model',
-      detailI18nKey: 'ocr_detail_empty',
-      message: expect.not.stringContaining('OCR')
-    })
+    // A picture with no text is a normal outcome, not a failure. It must not
+    // make the conversation unsendable (#24989), especially when the image is
+    // historical and the current message has no attachment at all.
+    const [out] = await run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)
+    expect(textOf(out.parts)).toEqual(['[image attachment "a.png" omitted: this model does not accept image input]'])
 
     expect(resolveMock).not.toHaveBeenCalled()
+  })
+
+  it('does not let a historical no-text image block a later text-only turn', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    ocrMock.mockResolvedValueOnce('')
+
+    const past = userMessage([
+      composerText('look at this', 'source-1'),
+      fileWithEntry('e1', 'old.png', 'image/png', 'source-1')
+    ])
+    const current = userMessage([{ type: 'text', text: 'now answer without images' }])
+    const messages = [past, current] as UIMessage[]
+
+    const out = await prepareChatMessages(messages, {
+      attachments: collectFileAttachments(messages),
+      nativeSupport: NONE,
+      isToolCapable: true
+    })
+
+    expect(out).toHaveLength(2)
+    expect(textOf(out[1].parts)).toEqual(['now answer without images'])
+    expect(ocrMock).toHaveBeenCalledOnce()
   })
 
   it('rejects before native materialization when OCR is unconfigured or fails', async () => {
@@ -198,6 +218,16 @@ describe('prepareChatMessages — routing', () => {
     })
 
     expect(resolveMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps a surrogate pair intact when capping a long OCR failure reason', async () => {
+    getByIdMock.mockResolvedValueOnce({ ext: 'png' })
+    const prefix = 'x'.repeat(499)
+    ocrMock.mockRejectedValueOnce(new Error(`${prefix}😀tail`))
+
+    await expect(run([fileWithEntry('e1', 'a.png', 'image/png')], NONE)).rejects.toMatchObject({
+      detailI18nValues: { reason: prefix }
+    })
   })
 
   it('inlines extracted text for office docs', async () => {
@@ -450,5 +480,75 @@ describe('collectFileAttachments', () => {
       { fileEntryId: 'live', handle: 'live.png', displayName: 'live.png' },
       { fileEntryId: 'legacy', handle: 'legacy.png', displayName: 'legacy.png' }
     ])
+  })
+})
+
+describe('OpenAI audio route restrictions', () => {
+  it.each([
+    ['audio/ogg', 'ogg', false],
+    ['audio/x-flac', 'flac', false],
+    ['audio/aac', 'aac', false],
+    ['audio/wav', 'wav', true],
+    ['audio/mpeg', 'mp3', true],
+    ['audio/mp3', 'mp3', true]
+  ] as const)('keeps Chat Completions history sendable with %s', async (mediaType, ext, supported) => {
+    const support = resolveNativeFileSupport(makeProvider(), makeModel({ inputModalities: ['text', 'audio'] }), {
+      aiSdkProviderId: 'openai-chat',
+      runtimeProviderId: 'openai-chat',
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+    const part = { type: 'file' as const, filename: 'recording', mediaType, url: `data:${mediaType};base64,QUFB` }
+    resolveMock.mockResolvedValue(part)
+    getByIdMock.mockResolvedValue({ ext })
+    for (const source of [part, fileWithEntry('audio-entry', 'recording', mediaType)]) {
+      const [out] = await run([source, { type: 'text', text: 'Continue' }], support)
+      if (supported) expect(out.parts[0]).toEqual(part)
+      else expect(out.parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('omitted') })
+      expect(textOf(out.parts)).toContain('Continue')
+    }
+  })
+
+  it.each(['audio/aac', 'audio/flac', 'audio/wav'])(
+    'omits unsupported or oversized historical %s files and keeps the next turn sendable',
+    async (mediaType) => {
+      const data = mediaType === 'audio/wav' ? Buffer.alloc(40 * 1024 * 1024) : Buffer.from('recording')
+      const part = {
+        type: 'file' as const,
+        filename: 'recording',
+        mediaType,
+        url: `data:${mediaType};base64,${data.toString('base64')}`
+      }
+      resolveMock.mockResolvedValue(part)
+      getByIdMock.mockResolvedValue({ ext: mediaType === 'audio/wav' ? 'wav' : mediaType.split('/')[1] })
+      for (const source of [part, fileWithEntry('audio-entry', 'recording', mediaType)]) {
+        const [out] = await run([source, { type: 'text', text: 'Continue' }], {
+          ...ALL,
+          audioInputPolicy: 'openai-responses'
+        })
+        expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+        expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
+        expect(textOf(out.parts)).toContain('Continue')
+      }
+      const [gemini] = await run([part], ALL)
+      expect(gemini.parts[0].type).toBe('file')
+    }
+  )
+
+  it('omits oversized inline audio whose data URL scheme is mixed-case', async () => {
+    const data = Buffer.alloc(40 * 1024 * 1024)
+    const part = {
+      type: 'file' as const,
+      filename: 'recording',
+      mediaType: 'audio/wav',
+      url: `DATA:audio/wav;base64,${data.toString('base64')}`
+    }
+    resolveMock.mockResolvedValue(part)
+    const [out] = await run([part, { type: 'text', text: 'Continue' }], {
+      ...ALL,
+      audioInputPolicy: 'openai-responses'
+    })
+    expect(out.parts.some((p) => p.type === 'file')).toBe(false)
+    expect(textOf(out.parts).join(' ')).toMatch(/audio.*omitted/)
+    expect(textOf(out.parts)).toContain('Continue')
   })
 })

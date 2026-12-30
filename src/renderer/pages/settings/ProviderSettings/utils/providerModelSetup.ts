@@ -1,6 +1,6 @@
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
-import { serializeHealthCheckError } from '@renderer/utils/error'
-import { classifyError } from '@renderer/utils/errorClassifier'
+import { providerErrorText, serializeHealthCheckError } from '@renderer/utils/error'
+import { classifyError, getErrorHttpStatus } from '@renderer/utils/errorClassifier'
 import type { BulkUpdateModelsDto, CreateModelsDto } from '@shared/data/api/schemas/models'
 import { MODELS_BATCH_MAX_ITEMS, MODELS_BULK_UPDATE_MAX_ITEMS } from '@shared/data/api/schemas/models'
 import type { Model } from '@shared/data/types/model'
@@ -67,16 +67,34 @@ export async function persistProviderModels({
   return uniqueSelectedModels.map((model) => persistedModels.get(model.id) as Model)
 }
 
+export const MIN_MASKABLE_SECRET_LENGTH = 4
+
 export function getProviderSetupErrorDetails(error: unknown, secrets: Iterable<string>) {
   const serializedError = serializeHealthCheckError(error)
   const classification = classifyError(serializedError)
-  let summary = healthCheckErrorToDisplayString(serializedError)
-  for (const secret of secrets) {
-    const normalizedSecret = secret.trim()
-    if (normalizedSecret) summary = summary.replaceAll(normalizedSecret, '••••')
+  const statusCode = getErrorHttpStatus(serializedError)
+  const maskValues = [...secrets]
+    .map((secret) => secret.trim())
+    .filter((secret) => secret.length >= MIN_MASKABLE_SECRET_LENGTH)
+    .sort((a, b) => b.length - a.length)
+  let summary =
+    statusCode === undefined
+      ? healthCheckErrorToDisplayString(serializedError)
+      : providerErrorText(serializedError).trim()
+  // Truncation may have cut a credential before it can be matched.
+  if (maskValues.length > 0 && summary.endsWith('…')) {
+    summary = ''
+  } else {
+    for (const value of maskValues) {
+      summary = summary.replaceAll(value, '••••')
+    }
+  }
+  if (statusCode !== undefined && /^HTTP (\d{3})\b/i.exec(summary)?.[1] !== String(statusCode)) {
+    summary = summary ? `HTTP ${statusCode}: ${summary}` : `HTTP ${statusCode}`
   }
   return {
     i18nKey: classification.category === 'unknown' ? null : classification.i18nKey,
-    summary
+    summary,
+    statusCode
   }
 }

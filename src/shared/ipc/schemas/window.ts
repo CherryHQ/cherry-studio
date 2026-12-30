@@ -51,15 +51,20 @@ export const windowRequestSchemas = {
     input: z.enum(['mounted', 'painted', 'failed']),
     output: z.void()
   }),
-  'window.main.reload': defineRoute({ input: z.void(), output: z.void() })
+  'window.main.reload': defineRoute({ input: z.void(), output: z.void() }),
+  // Quote selected text into a composer: the caller's own when it hosts one (a detached
+  // sub window or a selection agent window), otherwise the main window's.
+  'window.main.quote': defineRoute({ input: z.string(), output: z.void() })
 }
 
 // ── Event: main→renderer pushes (pure types, never parsed) ──
-// All three are sent *directed* to the affected window (IpcApiService.send), never
+// All of them are sent *directed* to the affected window (IpcApiService.send), never
 // broadcast — a window only cares about its own state transitions.
 export type WindowEventSchemas = {
   'window.maximized_changed': boolean
   'window.fullscreen_changed': boolean
   // Payload = the initData passed to open()/pushInitData(); opaque, consumer casts.
   'window.reused': unknown
+  // Payload = the raw text a `window.main.quote` call asked this window's composer to quote.
+  'window.quote_received': string
 }

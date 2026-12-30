@@ -1,21 +1,37 @@
 import type { RefObject } from 'react'
-import { useEffect, useEffectEvent, useId } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox } from '@cherrystudio/ui'
+import { Checkbox, ControlRow } from '@cherrystudio/ui'
 import { cacheService } from '@renderer/data/CacheService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
+import type { CacheComposerDraftBase } from '@shared/data/cache/cacheValueTypes'
 
 import { useComposerLayerActive } from '../../ComposerContext'
 import type { ComposerSurfaceActions } from '../../ComposerSurfaceRuntime'
+import type { ComposerSerializedDraft } from '../../tokens'
 
 type PrefillActions = Pick<ComposerSurfaceActions, 'getDraft' | 'focus'>
 
 type ComposerPrefillOptions = {
   topicId: string
   enabled: boolean
+  revision?: object
+  hiddenDraft?: CacheComposerDraftBase
   replaceDraft: (text: string) => void
+}
+
+// An empty queue editor can still cover a draft that the replacement would overwrite.
+export function hasDraftToReplace(visible: ComposerSerializedDraft, stored?: CacheComposerDraftBase) {
+  return Boolean(
+    visible.text.trim() ||
+    visible.tokens.length ||
+    stored?.text.trim() ||
+    stored?.tokens.length ||
+    stored?.files.length ||
+    stored?.knowledgeBaseIds.length
+  )
 }
 
 /**
@@ -37,35 +53,48 @@ const pendingPrefills = new Map<string, string>()
  */
 export function useComposerPrefill(
   actionsRef: RefObject<PrefillActions>,
-  { topicId, enabled, replaceDraft }: ComposerPrefillOptions
+  { topicId, enabled, revision, hiddenDraft, replaceDraft }: ComposerPrefillOptions
 ): void {
   const { t } = useTranslation()
   const layerActive = useComposerLayerActive()
   const dontAskId = useId()
 
+  const generation = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      generation.current++
+    },
+    [enabled, hiddenDraft, layerActive, revision, topicId]
+  )
+
   const prefill = useEffectEvent(async (text: string) => {
+    const target = generation.current
     const draft = actionsRef.current.getDraft()
-    const focusComposer = () => actionsRef.current.focus('end')
-    const hasDraft = draft.text.trim() || draft.tokens.length > 0
-    if (hasDraft && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
+    const focusComposer = () => {
+      if (generation.current === target) actionsRef.current.focus('end')
+    }
+    if (hasDraftToReplace(draft, hiddenDraft) && !cacheService.getPersist('ui.composer.prefill_confirm_hidden')) {
       let hideNextTime = false
       const confirmed = await popup.confirm({
         title: t('chat.input.prefill.replace_title'),
         content: (
           <div className="flex flex-col gap-3">
             <span>{t('chat.input.prefill.replace_content')}</span>
-            <div className="flex items-center gap-2">
-              <Checkbox id={dontAskId} size="sm" onCheckedChange={(checked) => (hideNextTime = checked === true)} />
-              <label htmlFor={dontAskId} className="cursor-pointer text-foreground text-sm leading-none">
+            <ControlRow
+              as="div"
+              control={
+                <Checkbox id={dontAskId} size="sm" onCheckedChange={(checked) => (hideNextTime = checked === true)} />
+              }>
+              <label htmlFor={dontAskId} className="cursor-pointer text-foreground">
                 {t('chat.input.prefill.dont_ask_again')}
               </label>
-            </div>
+            </ControlRow>
           </div>
         ),
         okText: t('chat.input.prefill.replace'),
         focusOnClose: focusComposer
       })
-      if (!confirmed) return
+      if (!confirmed || generation.current !== target) return
       // Only a confirmed replace remembers the choice; cancelling keeps asking.
       if (hideNextTime) cacheService.setPersist('ui.composer.prefill_confirm_hidden', true)
     }

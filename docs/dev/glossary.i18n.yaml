@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write docs/dev/glossary.md
+glossary.md: f3b339cfac29b0250ab3d14600a458ace8a21209
+glossary.zh.md: 005b6d73d2f70146720821bd7dcca634a0fd71f8

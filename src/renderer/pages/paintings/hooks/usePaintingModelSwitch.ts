@@ -9,7 +9,7 @@ import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { createDefaultPainting } from '../model/paintingPipeline'
 import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
-import { computeModelFieldReset } from '../utils/computeModelFieldReset'
+import { computeModelFieldReset, resolvePaintingModeForModel } from '../utils/computeModelFieldReset'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 
 const logger = loggerService.withContext('paintings/usePaintingModelSwitch')
@@ -45,7 +45,11 @@ export function usePaintingModelSwitch({
 
   return useCallback(
     async ({ providerId, modelId }: PaintingModelSelection) => {
+      // A mask is drawn for one model's edit flow; never carry it to another model.
+      const clearMask = painting.maskDataUrl ? { maskDataUrl: undefined } : {}
+
       if (providerId === currentProviderId) {
+        const mode = await resolvePaintingModeForModel({ providerId, modelId, mode: painting.mode })
         // Reset stale fields the old model wrote but the new one doesn't
         // accept — the form writes into `painting.params`, so the reset
         // patch lives there too. Form-hiding is driven by the new model's
@@ -57,7 +61,8 @@ export function usePaintingModelSwitch({
           newProviderId: currentProviderId,
           oldModelId: painting.model,
           newModelId: modelId,
-          mode: tabToImageGenerationMode(painting.mode),
+          mode: tabToImageGenerationMode(mode),
+          oldMode: tabToImageGenerationMode(painting.mode),
           currentValues: painting.params ?? {}
         })
         // Drop attached input images when the target model can't accept them:
@@ -70,6 +75,8 @@ export function usePaintingModelSwitch({
         onPaintingChange({
           params: { ...painting.params, ...resetPatch },
           model: modelId,
+          ...(mode !== painting.mode && { mode }),
+          ...clearMask,
           ...(keepInputFiles ? {} : { inputFiles: [] })
         })
         return
@@ -92,12 +99,14 @@ export function usePaintingModelSwitch({
       // current mode, and keep input files unless the target model
       // positively can't accept them.
       if (painting.model !== undefined && painting.model === modelId) {
+        const mode = await resolvePaintingModeForModel({ providerId, modelId, mode: painting.mode })
         const resetPatch = await computeModelFieldReset({
           oldProviderId: currentProviderId,
           newProviderId: providerId,
           oldModelId: painting.model,
           newModelId: modelId,
-          mode: tabToImageGenerationMode(painting.mode),
+          mode: tabToImageGenerationMode(mode),
+          oldMode: tabToImageGenerationMode(painting.mode),
           currentValues: painting.params ?? {}
         })
         const targetModel = resolveTargetModel(targetCatalog, models, providerId, modelId)
@@ -109,6 +118,8 @@ export function usePaintingModelSwitch({
           params: { ...painting.params, ...resetPatch },
           providerId,
           model: modelId,
+          ...(mode !== painting.mode && { mode }),
+          ...clearMask,
           ...(keepInputFiles ? {} : { inputFiles: [] })
         })
         return
@@ -124,6 +135,7 @@ export function usePaintingModelSwitch({
         providerId,
         mode: 'generate',
         model: modelId,
+        ...clearMask,
         // Switching providers resets the form context; never carry input
         // images across to a different provider's model.
         inputFiles: []

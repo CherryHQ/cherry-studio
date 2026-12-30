@@ -48,7 +48,7 @@ describe('conversation language changes', () => {
     ['sessions', useLocalizedSessions]
   ] as const)('starts a fresh localized page chain for %s', async (_name, useList) => {
     const { Wrapper } = createSWRTestWrapper()
-    const { result } = renderHook(useList, { wrapper: Wrapper })
+    const { result } = renderHook<readonly { name: string }[], unknown>(useList, { wrapper: Wrapper })
     await waitFor(() => expect(result.current.map((row) => row.name)).toEqual(['阿', '八', '中']))
     await act(async () => {
       await i18n.changeLanguage('zh-TW')

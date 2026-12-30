@@ -89,9 +89,16 @@ vi.mock('@renderer/components/chat/messages/frame/MessageContent', () => ({
   )
 }))
 
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
-  toMessageListItem: (message: any) => message
-}))
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async () => {
+  const { scheduledRunFromParts } = await import('@renderer/components/chat/messages/utils/scheduledRunReport')
+  return {
+    toMessageListItem: (message: any) => ({
+      ...message,
+      delivery: message.metadata?.delivery,
+      scheduledRunReport: scheduledRunFromParts(message.parts)
+    })
+  }
+})
 
 vi.mock('@renderer/components/VirtualList', async () => {
   const { useImperativeHandle } = await import('react')
@@ -139,6 +146,7 @@ vi.mock('react-i18next', () => ({
         'common.no_results': 'No results',
         'common.open': 'Open',
         'common.unnamed': 'Unnamed',
+        'agent.session_delivery.scheduled_run.label': 'Scheduled task',
         'globalSearch.error': 'Search failed',
         'globalSearch.messageSearch.roles.assistant': 'Assistant',
         'globalSearch.messageSearch.roles.system': 'System',
@@ -168,6 +176,8 @@ const SESSION_TARGET = {
   title: 'Session A',
   messageId: 'session-message-1'
 } satisfies GlobalSearchMessagePreviewTarget
+
+const REPORT_RUN = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
 
 function createTopicMessage(overrides: Record<string, unknown> = {}) {
   return {
@@ -504,6 +514,38 @@ describe('GlobalSearchMessagePreviewPanel', () => {
 
     expect(await screen.findByText('System')).toBeInTheDocument()
     expect(screen.queryByText('User')).not.toBeInTheDocument()
+  })
+
+  // The conversation collapses a report behind its marker, so the preview shows only its marker too.
+  it.each([
+    ['delivered report', { delivery: { scheduledRun: REPORT_RUN } }],
+    [
+      'forked copy of a report',
+      { data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] } }
+    ]
+  ])('previews a %s as its marker instead of its text', async (_case, fields) => {
+    mocks.topicPages = []
+    mocks.sessionPages = [
+      {
+        items: [
+          {
+            ...createSessionMessage(),
+            id: 'report-message',
+            role: 'user',
+            data: { parts: [{ type: 'data-scheduled-run-report', data: { ...REPORT_RUN, report: 'raw report' } }] },
+            ...fields
+          },
+          createSessionMessage()
+        ]
+      }
+    ]
+
+    renderPreview(SESSION_TARGET)
+
+    expect(await screen.findByTestId('global-search-preview-report')).toHaveTextContent('Scheduled task Digest')
+    expect(screen.queryByText('message-content:report-message')).not.toBeInTheDocument()
+    expect(screen.queryByText('User')).not.toBeInTheDocument()
+    expect(screen.getByText('message-content:session-message-1')).toBeInTheDocument()
   })
 
   it('uses the tool role label for tool preview messages', async () => {

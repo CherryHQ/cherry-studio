@@ -7,6 +7,7 @@ import { Accordion, Button, Tooltip } from '@cherrystudio/ui'
 import { DiagnosticsPanel } from '@renderer/components/DiagnosticsPanel'
 import { DoctorAgentAccordionItem, DoctorCheckAccordionItems, DoctorCheckNotices } from '@renderer/components/doctor'
 import type { DoctorController } from '@renderer/hooks/doctor'
+import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
@@ -73,7 +74,10 @@ export function ErrorDiagnosisPanel({ doctorController, subject, incident }: Err
           : t('error.diagnostics.preparing_result')
 
   const providerId = subject.kind !== 'global' ? subject.providerId : undefined
-  const providerName = providerId ? t(getProviderLabelKey(providerId, providerId)) : ''
+  // A custom provider id is not a translation key; its configured name comes from settings.
+  const providerDisplayName = useProviderDisplayName(providerId)
+  const providerLabelKey = providerId ? getProviderLabelKey(providerId, '') : ''
+  const providerName = providerDisplayName || (providerLabelKey ? t(providerLabelKey) : (providerId ?? ''))
   const extraRows =
     !isDoctorPending && doctorController.viewModel.status === 'completed'
       ? actionRequiredRows(doctorController).map((row) => {

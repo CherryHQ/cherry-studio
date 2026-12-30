@@ -98,6 +98,7 @@ describe('AgentProfilePane', () => {
     MockUseCacheUtils.resetMocks()
     fetchGenerate.mockReset()
     vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'skill.list_for_agent') return { ok: true, data: [] }
       if (route !== 'ai.profile_starters.generate') return undefined
       const { mode, system, prompt } = aiRequestSchemas['ai.profile_starters.generate'].input.parse(input)
       return { ok: true, data: parseProfileStarters(await fetchGenerate({ prompt: system, content: prompt }), mode) }

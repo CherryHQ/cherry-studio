@@ -10,10 +10,14 @@ export interface RuntimeCommand {
   builtin?: boolean
   /** Send the command as a regular message when it includes input. */
   argsAsMessage?: true
+  /** Always send the command as a regular user message, even without arguments. */
+  submitAsMessage?: true
   aliases?: readonly string[]
   subcommands?: readonly string[]
   /** The harness provides native goal snapshots for this /goal command. */
   goalStatus?: true
+  /** Require the session to be idle before executing this command. */
+  requiresIdle?: true
 }
 
 export interface RuntimeCommandCatalog<OfflineInput = never> {
