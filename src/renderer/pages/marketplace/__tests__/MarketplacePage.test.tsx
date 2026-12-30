@@ -90,11 +90,39 @@ it('shows a standalone plugin manifest without an official badge, download actio
   const dialog = within(await screen.findByRole('dialog', { name: 'Reader' }))
   expect(dialog.getByText('3.2.0')).toBeVisible()
   expect(dialog.getByText('A reader')).toBeVisible()
+  expect(dialog.queryByRole('button', { name: 'Technical details' })).toBeNull()
   expect(dialog.queryByText('Official')).toBeNull()
   expect(dialog.queryByRole('button', { name: 'Download' })).toBeNull()
   expect(marketplaceState.request).not.toHaveBeenCalled()
   await user.click(dialog.getByRole('button', { name: 'View repository' }))
   expect(marketplaceState.request.mock.calls).toEqual([['system.shell.open_external_website', repository]])
+})
+
+it('summarizes exactly the requested access before revealing the technical names', async () => {
+  const user = userEvent.setup()
+  const hostAccess = ['workspace.list', 'agent.sessions.archive', 'agent.sessions.get', 'ui.worker', 'workspace.list']
+  render(
+    <Dialog open>
+      <MarketplacePluginDetails
+        manifest={{ name: 'example.reviews', display: { displayName: 'Reviews' }, hostAccess }}
+      />
+    </Dialog>
+  )
+  const detail = await screen.findByRole('dialog', { name: 'Reviews' })
+  const dialog = within(detail)
+  expect(detail).toHaveTextContent('List workspaces')
+  expect(detail).toHaveTextContent('Read session details')
+  expect(detail).toHaveTextContent('Archive sessions')
+  expect(detail).toHaveTextContent('Show interactive controls with separate approval')
+  expect(detail).not.toHaveTextContent(/Worker|Create sessions|Send requests|Add workspaces|workspace\.list/)
+  const toggle = dialog.getByRole('button', { name: 'Technical details' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(toggle)
+  for (const permission of new Set(hostAccess)) expect(dialog.getByText(permission)).toBeVisible()
+  expect(dialog.getByText('Run interactive UI in a separately approved Worker')).toBeVisible()
+  await user.keyboard('{Enter}')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(marketplaceState.request).not.toHaveBeenCalled()
 })
 
 it('browses localized plugin guides on demand and filters them locally without downloading a package', async () => {
@@ -141,15 +169,13 @@ it('browses localized plugin guides on demand and filters them locally without d
   await user.click(git.getByRole('button', { name: 'Git' }))
   const detail = await screen.findByRole('dialog', { name: 'Git' })
   const dialog = within(detail)
-  for (const field of [
-    'CherryHQ',
-    'MIT',
-    'branches',
-    '>=2.2.12 <3',
-    '^1.0.0',
-    '向智能体提供上下文',
-    'unsupported.example'
-  ]) {
+  for (const field of ['CherryHQ', 'MIT', 'branches', '向智能体提供相关信息', '未识别的权限', 'unsupported.example']) {
+    expect(dialog.getByText(field)).toBeVisible()
+  }
+  expect(detail).not.toHaveTextContent(/插件 SDK|agent\.context\.provide|\^1\.0\.0|>=2\.2\.12/)
+  expect(dialog.queryByText('查看信息')).toBeNull()
+  await user.click(dialog.getByRole('button', { name: '技术详情' }))
+  for (const field of ['>=2.2.12 <3', '^1.0.0', '向智能体提供上下文', 'agent.context.provide']) {
     expect(dialog.getByText(field)).toBeVisible()
   }
   expect(detail).toHaveAccessibleDescription(introduction.summary)
