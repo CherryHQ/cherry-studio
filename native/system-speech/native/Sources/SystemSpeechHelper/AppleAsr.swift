@@ -73,10 +73,10 @@ enum AppleAsr {
                 _ = try await AssetInventory.reserve(locale: supported)
                 return supported.identifier
             case .supported, .downloading:
-                guard let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) else {
-                    throw HelperError(code: .assetInstallationFailed)
+                // No request means the assets are already on disk and only the locale reservation is missing.
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    try await request.downloadAndInstall()
                 }
-                try await request.downloadAndInstall()
             @unknown default:
                 throw HelperError(code: .assetInstallationFailed)
             }
