@@ -1,8 +1,8 @@
 {
-  "extends": "./tsconfig.ui.json",
+  "extends": "./tsconfig.shared.json",
   "compilerOptions": {
     "lib": ["ES2022", "WebWorker"],
-    "types": []
+    "jsx": "react-jsx"
   },
-  "include": ["src/worker/**/*.ts", "src/worker/**/*.tsx"]
+  "include": ["src/worker/**/*.ts", "src/worker/**/*.tsx", "tests/boundary/worker.consumer.tsx"]
 }
