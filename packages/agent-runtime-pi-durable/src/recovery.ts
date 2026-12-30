@@ -86,6 +86,8 @@ export interface DurableRecoveryWork {
   readonly executingRoots: ReadonlySet<ThreadId>
   readonly abandoned: Set<TaskId>
   readonly modelRefs: ReadonlyMap<ThreadId, ModelRef[]>
+  /** Roots dropped in resume scope because their product host is gone; their native work is left untouched. */
+  readonly unhostedRoots: ReadonlySet<ThreadId>
 }
 
 export const nonterminalTaskStates = [
@@ -191,6 +193,10 @@ export async function readDurableWork(
     } while (cursor)
   }
   const roots = new Map<ThreadId, ThreadId>()
+  const unhosted = new Set<ThreadId>()
+  // Resume only adopts roots that still have a product host: an orphaned fork (deleted session, retired context)
+  // must not block the store it shares with healthy roots, and nothing here deletes or rewrites its native work.
+  const dropUnhosted = scope === 'resume'
   async function resolve(id: ConversationId, skipUnhosted: boolean): Promise<ThreadId | undefined> {
     const thread = runtimeId<'thread'>(String(id))
     const known = roots.get(thread)
@@ -198,7 +204,11 @@ export async function readDurableWork(
     const conversation = await storage.conversation(id, ctx)
     if (!conversation) throw new Error('Durable work lost its original conversation')
     const root = conversation.owner ? await resolve(conversation.owner.conversationId, skipUnhosted) : thread
-    if (!root || (skipUnhosted && !conversation.owner && !hasProductHost(root))) return
+    if (!root) return
+    if (!conversation.owner && (skipUnhosted || dropUnhosted) && !hasProductHost(root)) {
+      unhosted.add(root)
+      return
+    }
     roots.set(thread, root)
     return root
   }
@@ -215,7 +225,9 @@ export async function readDurableWork(
   const modelRefs = new Map<ThreadId, ModelRef[]>()
   const owners = new Map<string, { root: ThreadId; modelId: string }>()
   for (const { conversation, model } of pinnedModels) {
-    const root = roots.get(runtimeId<'thread'>(String(conversation)))!
+    const root = roots.get(runtimeId<'thread'>(String(conversation)))
+    // A pinned checkpoint on a root that resume dropped (no product host) has no owner to restore.
+    if (!root) continue
     const previous = owners.get(model.provider)
     if (previous) {
       if (previous.root !== root || previous.modelId !== model.modelId)
@@ -233,6 +245,7 @@ export async function readDurableWork(
     abandoned,
     modelRefs,
     legacyBehavior,
+    unhostedRoots: unhosted,
     needsInventory: doc?.value.initialized !== true
   }
 }

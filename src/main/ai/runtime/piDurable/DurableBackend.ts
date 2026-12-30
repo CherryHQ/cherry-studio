@@ -108,9 +108,21 @@ export class DurableBackend {
     }
   }
 
+  private static readonly warnedUnhosted = new Set<string>()
+
   static async readWork(backendId: string, storage: Storage) {
     const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
-    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
+    const work = await readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
+    for (const root of work.unhostedRoots) {
+      const key = `${backendId}:${root}`
+      if (DurableBackend.warnedUnhosted.has(key)) continue
+      DurableBackend.warnedUnhosted.add(key)
+      logger.warn('Unfinished Durable work has no product host; leaving it untouched and not resuming it', {
+        durableStoreId: backendId,
+        nativeThreadId: root
+      })
+    }
+    return work
   }
 
   static async open(
@@ -148,9 +160,19 @@ export class DurableBackend {
       const recovery = discovered ?? (await DurableBackend.readWork(durableStoreId, root.storage))
       const pending: DurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
+      const skipped = new Set<ThreadId>()
       for (const nativeId of new Set(recovery.roots.values())) {
         const binding = contexts.rootForThread(durableStoreId, nativeId)
-        if (!binding) throw new Error('Unfinished Durable conversation has no product host')
+        if (!binding) {
+          // Its product host is gone (deleted session, retired context). Leave the native work untouched and keep
+          // the remaining roots of this store open instead of failing the whole durable store.
+          logger.warn('Skipping unfinished Durable conversation without a product host', {
+            durableStoreId,
+            nativeThreadId: nativeId
+          })
+          skipped.add(nativeId)
+          continue
+        }
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
@@ -172,7 +194,16 @@ export class DurableBackend {
         pending.push(prepared)
       }
       if (!pending.some((host) => host.context.id === context.id)) await owner.prepare(input, context)
-      for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
+      // A skipped root must not reach the native runtime through `behavior.recovery` or the child list.
+      const work: DurableRecoveryWork = skipped.size
+        ? {
+            ...recovery,
+            roots: new Map([...recovery.roots].filter(([, nativeId]) => !skipped.has(nativeId))),
+            executingRoots: new Set([...recovery.executingRoots].filter((nativeId) => !skipped.has(nativeId))),
+            modelRefs: new Map([...recovery.modelRefs].filter(([nativeId]) => !skipped.has(nativeId)))
+          }
+        : recovery
+      for (const [thread, nativeId] of work.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
       const created = await createPiDurableRuntime({
         backendId: runtimeId(durableStoreId),
@@ -223,7 +254,7 @@ export class DurableBackend {
               }
             }
           },
-          recovery,
+          recovery: work,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
           configureChild: async ({ thread, parent, modelKey, fork }) => {
@@ -281,7 +312,7 @@ export class DurableBackend {
           owner.deferredReclaims.clear()
         }
       })
-      for (const refs of recovery.modelRefs.values())
+      for (const refs of work.modelRefs.values())
         for (const ref of refs)
           if (!owner.models!.getModel(ref.provider, ref.modelId))
             throw new Error('Durable checkpoint model binding is unavailable')
@@ -301,7 +332,7 @@ export class DurableBackend {
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
-      return { owner, pending, root: host, recovery }
+      return { owner, pending, root: host, recovery: work }
     } catch (error) {
       try {
         if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
