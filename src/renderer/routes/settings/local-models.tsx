@@ -6,12 +6,8 @@ import LocalModelsSection from '@renderer/pages/settings/DependenciesSettings/Lo
 const LocalModelsSettings = () => {
   const hash = useLocation({ select: (location) => location.hash })
   return (
-    <SettingsContentColumn
-      width="wide"
-      className="bg-transparent"
-      contentProps={{ className: 'h-full' }}
-      innerClassName="h-full">
-      <LocalModelsSection key={hash} initialId={hash} initialCategory={hash ? 'audio' : 'llm'} />
+    <SettingsContentColumn className="bg-transparent" contentProps={{ className: 'h-full' }} innerClassName="h-full">
+      <LocalModelsSection key={hash} initialId={hash} initialCategory={hash ? 'audio' : undefined} />
     </SettingsContentColumn>
   )
 }

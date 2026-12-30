@@ -73,10 +73,7 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   available: T[],
   statuses: Statuses,
   tab: CategoryTab,
-  query: string,
-  showIncompatible: boolean,
-  gpuVendor: ListedModels['host']['gpuVendor'],
-  includeUnmatchedVendor = false
+  query: string
 ) {
   const isDownloaded = (model: ListedModel) => statuses[model.id] === 'ready'
   // Language models come first: they are what most people open this page for.
@@ -86,38 +83,19 @@ export function filterCatalog<T extends ListedModel & { search: string; normaliz
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
   const rawQuery = query.trim().toLowerCase()
   const normalizedQuery = normalizeSearchText(rawQuery)
-  // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded, already in Local, or searched explicitly.
-  const scoped =
-    rawQuery || includeUnmatchedVendor
-      ? available
-      : available.filter(
-          (model) => model.task !== 'llm' || !model.tunedFor || model.tunedFor === gpuVendor || isDownloaded(model)
-        )
-  const byCategory = groupBy(scoped, (model) => categoryOf(model.task))
-  const inTab = activeTab === 'all' ? scoped : (byCategory[activeTab] ?? [])
-  const incompatible = (model: ListedModel) =>
-    model.task === 'llm' &&
-    !isDownloaded(model) &&
-    (statuses[model.id] === 'unsupported' || model.memory?.fit === 'not_recommended')
+  const inTab = activeTab === 'all' ? available : available.filter((model) => categoryOf(model.task) === activeTab)
   const filtered = rawQuery
     ? inTab.filter(
         ({ search, normalizedSearch }) =>
           search.includes(rawQuery) || (normalizedQuery.length > 0 && normalizedSearch.includes(normalizedQuery))
       )
     : inTab
-  // Searching is an explicit ask, so it never hides incompatible models.
-  const hidesIncompatible = !showIncompatible && !rawQuery
-  const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
-  const hiddenCount = filtered.length - visible.length
-
-  const byTask = groupBy(visible, (model) => model.task)
+  const byTask = groupBy(filtered, (model) => model.task)
   return {
     categories,
     activeTab,
     models: SECTION_ORDER.flatMap((task) => byTask[task] ?? []),
-    hiddenCount,
-    showReveal: hiddenCount > 0 || (showIncompatible && !normalizedQuery && filtered.some(incompatible)),
-    empty: visible.length === 0 && hiddenCount === 0,
+    empty: filtered.length === 0,
     firstDownloaded: available.find(isDownloaded)?.id
   }
 }

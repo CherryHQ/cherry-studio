@@ -5,6 +5,7 @@ import {
   ScanText,
   ShieldCheck,
   ArrowUpDown,
+  ChevronRight,
   ChevronsUpDown,
   Download,
   Heart,
@@ -13,20 +14,15 @@ import {
   File,
   Cpu,
   ExternalLink,
-  Search,
   SlidersHorizontal
 } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 import * as z from 'zod'
 
 import {
-  MenuItem,
-  MenuList,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
+  PageSidePanel,
   DropdownMenuSeparator,
   DropdownMenuCheckboxItem,
   Markdown,
@@ -38,16 +34,19 @@ import {
   TabsList,
   TabsTrigger,
   TabsContent,
+  Tooltip,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem
 } from '@cherrystudio/ui'
 import { resolveProviderIconRef, useIcon } from '@cherrystudio/ui/icons'
+import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { ipcApi } from '@renderer/ipc'
 import { formatFileSize } from '@renderer/utils/file'
 import { getModelDisplayCapabilityTags, getModelLogoRef } from '@renderer/utils/model'
+import { cn } from '@renderer/utils/style'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
 import { CATEGORY_LABEL_KEYS, type CategoryTab, GROUP_TITLE_KEYS, type ListedModel } from './localModelCatalog'
@@ -57,6 +56,7 @@ type Release = NonNullable<NonNullable<ListedModel['versions']>['available']>
 const releaseFor = ({ versions }: BrowserEntry) => versions?.installed ?? versions?.pending ?? versions?.available
 const publisher = ({ display }: BrowserEntry) =>
   display?.repository?.split('/')[0] ?? display?.repoLinks?.[0]?.split('/')[0] ?? display?.vendor
+
 function Logo({ model, size }: { model: BrowserEntry; size: number }) {
   const logo = model.display?.logo
   const Icon = useIcon((logo && resolveProviderIconRef(logo)) || getModelLogoRef(model))
@@ -154,14 +154,14 @@ function ModelIntroduction({ url, summary, pending }: { url?: string; summary?: 
   return (
     <Markdown
       id="local-model-readme"
-      className="min-w-0 text-sm wrap-anywhere [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_p:empty]:hidden [&_p]:whitespace-normal! [&_img]:max-w-full [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:my-0.5! [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:align-middle"
+      className="min-w-0 text-sm wrap-anywhere [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:my-0.5! [&_[data-streamdown=link]>[data-streamdown=image-wrapper]]:align-middle [&_h1]:mt-1! [&_h1]:text-lg! [&_h2]:text-base! [&_img]:max-w-full [&_p]:whitespace-normal! [&_p:empty]:hidden"
       disallowedElements={['style', 'script', 'iframe', 'form', 'video', 'audio']}>
       {data}
     </Markdown>
   )
 }
 
-function Variant({ model, release, showSize = false }: { model: BrowserEntry; release?: Release; showSize?: boolean }) {
+function Variant({ model, release }: { model: BrowserEntry; release?: Release }) {
   const { display, weightBytes } = model
   const engine = release?.engine ?? display?.engine
   return (
@@ -174,7 +174,7 @@ function Variant({ model, release, showSize = false }: { model: BrowserEntry; re
         </span>
       )}
       {display?.adaptedBy && <span className="truncate text-xs">{display.adaptedBy}</span>}
-      {showSize && weightBytes != null && (
+      {weightBytes != null && (
         <span className="ms-auto shrink-0 text-xs tabular-nums">{formatFileSize(weightBytes)}</span>
       )}
     </>
@@ -186,6 +186,7 @@ export function LocalModelDetail({
   release,
   variants,
   select,
+  more,
   actions,
   children
 }: {
@@ -193,6 +194,7 @@ export function LocalModelDetail({
   release?: Release
   variants: BrowserEntry[]
   select: (id: string) => void
+  more: ReactNode
   actions: ReactNode
   children: ReactNode
 }) {
@@ -225,9 +227,9 @@ export function LocalModelDetail({
     <article
       id={model.id}
       aria-label={name}
-      className="flex min-h-0 min-w-0 flex-col gap-4 [&>header]:shrink-0 [&>section]:shrink-0">
-      <header className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-1 basis-52 items-center gap-3">
+      className="flex h-full min-h-0 min-w-0 flex-col gap-4 [&>header]:shrink-0 [&>section]:shrink-0">
+      <header className="@container flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <Logo model={model} size={44} />
           <div className="min-w-0 space-y-1">
             <h3 className="text-lg leading-tight font-semibold wrap-anywhere">{name}</h3>
@@ -249,41 +251,41 @@ export function LocalModelDetail({
             </div>
           </div>
         </div>
-        {actions}
+        {(locating || repository) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground tabular-nums @max-lg:order-last @max-lg:basis-full">
+            {(isLoading || locating) && (
+              <>
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-4 w-12" />
+                <Skeleton className="h-4 w-16" />
+              </>
+            )}
+            {error && (
+              <Button variant="ghost" size="sm" onClick={() => void mutate()}>
+                {china ? 'ModelScope' : 'Hugging Face'} {t('common.retry')}
+              </Button>
+            )}
+            {data?.downloads != null && (
+              <span
+                className="inline-flex items-center gap-1"
+                title={
+                  china ? t('marketplace.downloads') : t('settings.usage.window.30d') + ' ' + t('marketplace.downloads')
+                }>
+                <Download size={14} />
+                {data.downloads.toLocaleString()}
+              </span>
+            )}
+            {data?.likes != null && (
+              <span className="inline-flex items-center gap-1">
+                <Heart size={14} aria-label={t('settings.dependencies.localModels.likes')} />
+                {data.likes.toLocaleString()}
+              </span>
+            )}
+            {data?.lastModified && <Updated value={data.lastModified} />}
+          </div>
+        )}
+        {more}
       </header>
-      {(locating || repository) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] tabular-nums">
-          {(isLoading || locating) && (
-            <>
-              <Skeleton className="h-4 w-20" />
-              <Skeleton className="h-4 w-12" />
-              <Skeleton className="h-4 w-16" />
-            </>
-          )}
-          {error && (
-            <Button variant="ghost" size="sm" onClick={() => void mutate()}>
-              {china ? 'ModelScope' : 'Hugging Face'} {t('common.retry')}
-            </Button>
-          )}
-          {data?.downloads != null && (
-            <span
-              className="inline-flex items-center gap-1"
-              title={
-                china ? t('marketplace.downloads') : t('settings.usage.window.30d') + ' ' + t('marketplace.downloads')
-              }>
-              <Download size={14} />
-              {data.downloads.toLocaleString()}
-            </span>
-          )}
-          {data?.likes != null && (
-            <span className="inline-flex items-center gap-1">
-              <Heart size={14} aria-label={t('settings.dependencies.localModels.likes')} />
-              {data.likes.toLocaleString()}
-            </span>
-          )}
-          {data?.lastModified && <Updated value={data.lastModified} />}
-        </div>
-      )}
       {(scale || display?.format || tags.length > 0 || context) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {scale && <Badge variant="secondary">{scale}</Badge>}
@@ -300,37 +302,38 @@ export function LocalModelDetail({
           ))}
         </div>
       )}
-      <section className="space-y-2">
+      <section className="space-y-2.5 rounded-xl border border-border/70 bg-muted/40 p-3 @4xl:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-semibold">{t('settings.dependencies.localModels.plan')}</h4>
+          {children}
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
           {variants.length === 1 ? (
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
               <Variant model={model} release={release} />
             </div>
           ) : (
-            <h4 className="text-sm font-semibold">{t('settings.dependencies.localModels.plan')}</h4>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="h-8 min-w-0 flex-1 basis-72 justify-start gap-2 px-3">
+                  <Variant model={model} release={release} />
+                  <ChevronsUpDown className="shrink-0" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width)">
+                {variants.map((v) => (
+                  <DropdownMenuItem key={v.id} onSelect={() => select(v.id)} className="gap-3 py-2.5">
+                    <Variant model={v} release={v.id === model.id ? release : releaseFor(v)} />
+                    <Check className={v.id === model.id ? '' : 'invisible'} />
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
-          {children}
+          {actions}
         </div>
-        {variants.length > 1 && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="min-h-11 h-auto w-full justify-start gap-3 px-3 py-2">
-                <Variant model={model} release={release} />
-                <ChevronsUpDown className="ms-auto shrink-0" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width)">
-              {variants.map((v) => (
-                <DropdownMenuItem key={v.id} onSelect={() => select(v.id)} className="gap-3 py-2.5">
-                  <Variant model={v} showSize release={v.id === model.id ? release : releaseFor(v)} />
-                  <Check className={v.id === model.id ? '' : 'invisible'} />
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </section>
       <Tabs defaultValue="intro" variant="underline" className="min-h-44 flex-1 gap-2">
         <div className="flex items-center justify-between pe-2 has-[[role=tab]:first-child[data-state=active]]:[&>span]:hidden">
@@ -346,15 +349,15 @@ export function LocalModelDetail({
         </div>
         <TabsContent value="intro" className="min-h-0">
           <ScrollArea
-            className="h-72 @2xl:h-full"
+            className="h-full"
             viewportProps={{ className: 'overscroll-contain [overflow-anchor:none]' }}
             contentProps={{ className: 'pe-3' }}>
             <ModelIntroduction url={readme} summary={summary} pending={locating} />
           </ScrollArea>
         </TabsContent>
-        <TabsContent value="files" className="min-h-0 data-[state=active]:flex flex-col gap-2">
+        <TabsContent value="files" className="min-h-0 flex-col gap-2 data-[state=active]:flex">
           <ScrollArea
-            className="max-h-72 @2xl:max-h-none @2xl:flex-1"
+            className="flex-1"
             viewportProps={{ className: 'overscroll-contain' }}
             contentProps={{ className: 'space-y-2 pe-2' }}>
             {files.map((file) => (
@@ -375,40 +378,125 @@ export function LocalModelDetail({
   )
 }
 
-export function LocalModelBrowser<T extends BrowserEntry>({
-  models,
-  statuses,
-  local,
-  searching,
-  loaded,
-  selected,
-  select,
+const columns =
+  'grid grid-cols-[minmax(0,1fr)_minmax(4rem,28%)_1rem] items-center gap-3 px-2 @xl:grid-cols-[minmax(0,2fr)_1fr_1fr_1rem] @2xl:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_1fr_1rem]'
+
+function modelSize(group: BrowserEntry[]) {
+  const bytes = group.flatMap((model) => (model.weightBytes == null ? [] : [model.weightBytes]))
+  if (!bytes.length) return '—'
+  const min = formatFileSize(Math.min(...bytes))
+  const max = formatFileSize(Math.max(...bytes))
+  return min === max ? min : `${min} – ${max}`
+}
+
+type PreferredFit = 'recommended' | 'runnable'
+
+export function LocalModelToolbar({
   query,
   setQuery,
   categories,
   category,
   setCategory,
-  footer,
-  renderDetail
+  preferred,
+  recommended,
+  setRecommended,
+  bySize,
+  setBySize
 }: {
-  models: T[]
-  statuses: Record<string, LocalModelStatusSnapshot['status']>
-  local: boolean
-  searching: boolean
-  loaded?: string
-  selected?: string
-  select: (id: string) => void
   query: string
   setQuery: (query: string) => void
   categories: Exclude<CategoryTab, 'all'>[]
   category: CategoryTab
   setCategory: (category: CategoryTab) => void
-  footer: ReactNode
+  preferred?: PreferredFit
+  recommended: boolean
+  setRecommended: (value: boolean) => void
+  bySize: boolean
+  setBySize: (value: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const categoryLabel = category === 'all' ? t('common.all') : t(CATEGORY_LABEL_KEYS[category])
+  const sortLabel = `${t('chat.list.sort.title')} · ${t('files.size')}`
+  return (
+    <>
+      <CollapsibleSearchBar
+        value={query}
+        onSearch={setQuery}
+        placeholder={t('models.search.placeholder')}
+        label={t('common.search')}
+        clearLabel={t('common.clear')}
+        variant="settings"
+      />
+      <DropdownMenu modal={false}>
+        <Tooltip title={`${t('models.filter')} · ${categoryLabel}`} asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-8 text-muted-foreground"
+              aria-label={t('models.filter')}>
+              <SlidersHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+        </Tooltip>
+        <DropdownMenuContent align="end">
+          {(['all', ...categories] as const).map((item) => (
+            <DropdownMenuItem inset key={item} onSelect={() => setCategory(item)}>
+              {item === 'all' ? t('common.all') : t(CATEGORY_LABEL_KEYS[item])}
+              {category === item && <Check className="ms-auto" />}
+            </DropdownMenuItem>
+          ))}
+          {preferred && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem checked={recommended} onCheckedChange={setRecommended}>
+                {t(
+                  preferred === 'recommended'
+                    ? 'settings.dependencies.localModels.fit.recommended'
+                    : 'settings.dependencies.localModels.fit.runnable'
+                )}
+              </DropdownMenuCheckboxItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Tooltip title={sortLabel} asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-8 text-muted-foreground aria-pressed:text-foreground"
+          aria-label={sortLabel}
+          aria-pressed={bySize}
+          onClick={() => setBySize(!bySize)}>
+          <ArrowUpDown />
+        </Button>
+      </Tooltip>
+    </>
+  )
+}
+
+export function LocalModelBrowser<T extends BrowserEntry>({
+  models,
+  statuses,
+  bySize,
+  fit,
+  loaded,
+  selected,
+  select,
+  renderStatus,
+  renderDetail
+}: {
+  models: T[]
+  statuses: Record<string, LocalModelStatusSnapshot['status']>
+  bySize: boolean
+  fit?: PreferredFit
+  loaded?: string
+  selected?: string
+  select: (id: string | undefined) => void
+  renderStatus: (model: T, installed: boolean) => ReactNode
   renderDetail: (model: T, variants: T[]) => ReactNode
 }) {
   const { t } = useTranslation()
-  const [recommended, setRecommended] = useState(true)
-  const [bySize, setBySize] = useState(false)
   const groups = useMemo(() => {
     const families = Map.groupBy(models, (m) => m.display?.modelId ?? m.id)
     const result = Array.from(families.values())
@@ -422,121 +510,87 @@ export function LocalModelBrowser<T extends BrowserEntry>({
     if (bySize) result.sort(([a], [b]) => (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity))
     return result
   }, [models, bySize])
-  const preferred = groups.some((group) => group.some((m) => m.memory?.fit === 'recommended'))
-    ? 'recommended'
-    : 'runnable'
-  const picks = groups.filter((group) => group.some((m) => m.memory?.fit === preferred))
-  const filtering = !local && !searching && recommended && picks.length > 0
-  const visible = filtering ? groups.filter((group) => group[0].task !== 'llm' || picks.includes(group)) : groups
-  const variants = visible.find((group) => group.some((m) => m.id === selected)) ?? visible[0]
-  const current = variants?.find((m) => m.id === selected) ?? variants?.[0]
+  const visible = fit
+    ? groups.filter((group) => group[0].task !== 'llm' || group.some((m) => m.memory?.fit === fit))
+    : groups
+  const variants = visible.find((group) => group.some((model) => model.id === selected))
+  const current = variants?.find((model) => model.id === selected)
   return (
-    <div className={models.length ? '@container min-h-0 flex-1 px-4' : '@container px-4'}>
-      <div className="grid gap-4 @2xl:h-full @2xl:grid-rows-[minmax(0,1fr)] @2xl:grid-cols-[minmax(14rem,32%)_minmax(0,1fr)] @4xl:gap-7">
-        <div className="min-w-0 @2xl:flex @2xl:min-h-0 @2xl:flex-col">
-          <div className="mb-2 flex items-center gap-1">
-            <InputGroup className="h-8 min-w-0 flex-1">
-              <InputGroupAddon>
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                placeholder={t('models.search.placeholder')}
-                aria-label={t('models.search.placeholder')}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <InputGroupAddon align="inline-end" className="text-xs tabular-nums">
-                {visible.length}
-              </InputGroupAddon>
-            </InputGroup>
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" aria-label={t('models.filter')}>
-                  <SlidersHorizontal />
-                  {category === 'all' ? t('common.all') : t(CATEGORY_LABEL_KEYS[category])}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {(['all', ...categories] as const).map((item) => (
-                  <DropdownMenuItem inset key={item} onSelect={() => setCategory(item)}>
-                    {item === 'all' ? t('common.all') : t(CATEGORY_LABEL_KEYS[item])}
-                    {category === item && <Check className="ms-auto" />}
-                  </DropdownMenuItem>
-                ))}
-                {!local && !searching && picks.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuCheckboxItem checked={filtering} onCheckedChange={setRecommended}>
-                      {t(
-                        preferred === 'recommended'
-                          ? 'settings.dependencies.localModels.fit.recommended'
-                          : 'settings.dependencies.localModels.fit.runnable'
-                      )}
-                    </DropdownMenuCheckboxItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground aria-pressed:text-foreground"
-              aria-label={t('files.size')}
-              aria-pressed={bySize}
-              onClick={() => setBySize(!bySize)}>
-              <ArrowUpDown />
-            </Button>
+    <div className={cn('@container flex min-h-0 flex-col px-4', models.length > 0 && 'flex-1')}>
+      {visible.length > 0 && (
+        <>
+          <div className={cn(columns, 'shrink-0 border-b border-border/55 py-2 text-xs text-muted-foreground')}>
+            <span>{t('common.model')}</span>
+            <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.runtimes')}</span>
+            <span className="hidden @2xl:block">{t('settings.dependencies.localModels.machine.ram')}</span>
+            <span className="hidden @xl:block">{t('files.size')}</span>
+            <span>{t('agent.session.display.status')}</span>
           </div>
-          <ScrollArea
-            className="max-h-48 @2xl:max-h-none @2xl:flex-1"
-            viewportProps={{ className: 'overscroll-contain' }}>
-            <MenuList role="list" className="pe-2">
+          <ScrollArea className="min-h-0 flex-1" viewportProps={{ className: 'overscroll-contain' }}>
+            <ul>
               {visible.map((group) => {
-                const active = group === variants
-                const model = active && current ? current : group[0]
+                const downloading = group.find((m) => statuses[m.id] === 'downloading')
+                const resident = group.find((m) => m.id === loaded)
                 const installed = group.some((m) => statuses[m.id] === 'ready')
-                const size =
-                  group.length > 1 && !active
-                    ? group.length + ' ' + t('settings.dependencies.localModels.variants')
-                    : model.weightBytes != null
-                      ? formatFileSize(model.weightBytes)
-                      : null
+                const model = downloading ?? resident ?? group[0]
+                const engine = releaseFor(model)?.engine ?? model.display?.engine
+                const runtime = engine === 'mlx' ? 'MLX' : engine
+                const memory = model.memory?.bytes != null ? formatFileSize(model.memory.bytes) : undefined
+                const size = modelSize(group)
+                const source = model.task === 'llm' ? publisher(model) : t(GROUP_TITLE_KEYS[model.task])
                 return (
-                  <div role="listitem" key={model.display?.modelId ?? model.id}>
-                    <MenuItem
-                      active={active}
-                      aria-pressed={active}
+                  <li key={model.display?.modelId ?? model.id} className="relative border-b border-border/70 py-1">
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
                       onClick={() => select(model.id)}
-                      icon={<Logo model={model} size={30} />}
-                      label={model.name}
-                      title={model.name}
-                      labelClassName={active ? 'font-semibold' : undefined}
-                      description={model.task === 'llm' ? publisher(model) : t(GROUP_TITLE_KEYS[model.task])}
-                      descriptionClassName="truncate text-xs"
-                      suffix={
-                        <>
-                          <span className="text-xs text-muted-foreground tabular-nums">{size}</span>
-                          {group.some((m) => m.id === loaded) ? (
-                            <span
-                              className="ms-2 size-2 rounded-full bg-success"
-                              aria-label={t('settings.dependencies.localModels.loaded')}
-                            />
-                          ) : installed ? (
-                            <Check className="ms-2 size-4 text-success" />
-                          ) : null}
-                        </>
-                      }
-                    />
-                  </div>
+                      className={cn(
+                        columns,
+                        'w-full cursor-pointer rounded-lg py-2.5 text-start text-sm tabular-nums -outline-offset-3 before:absolute before:inset-0 hover:bg-accent focus-visible:bg-accent'
+                      )}>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Logo model={model} size={34} />
+                        <span className="min-w-0 space-y-0.5">
+                          <span className="block font-medium wrap-anywhere">{model.name}</span>
+                          <span className="block text-xs wrap-anywhere text-muted-foreground">
+                            {[
+                              source,
+                              group.length > 1 && group.length + ' ' + t('settings.dependencies.localModels.variants')
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                          <span className="block text-xs wrap-anywhere text-muted-foreground @2xl:hidden">
+                            {[runtime, memory && t('settings.dependencies.localModels.memoryNeed', { size: memory })]
+                              .filter(Boolean)
+                              .join(' · ')}
+                            <span className="block @xl:hidden">{size}</span>
+                          </span>
+                        </span>
+                      </span>
+                      <span className="hidden wrap-anywhere @2xl:block">{runtime ?? '—'}</span>
+                      <span className="hidden @2xl:block">{memory ?? '—'}</span>
+                      <span className="hidden @xl:block">{size}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+                        {renderStatus(model, installed)}
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+                    </button>
+                  </li>
                 )
               })}
-            </MenuList>
+            </ul>
           </ScrollArea>
-          {footer}
-        </div>
-        {current && renderDetail(current, variants)}
-      </div>
+        </>
+      )}
+      <PageSidePanel
+        open={!!current}
+        onClose={() => select(undefined)}
+        title={t('common.detail')}
+        closeLabel={t('common.close')}
+        contentClassName="w-[38rem]">
+        {current && variants && renderDetail(current, variants)}
+      </PageSidePanel>
     </div>
   )
 }

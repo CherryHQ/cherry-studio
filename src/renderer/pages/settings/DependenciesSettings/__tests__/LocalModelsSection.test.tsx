@@ -25,11 +25,11 @@ import {
 
 import LocalModelsSection from '../LocalModelsSection'
 
-function renderSection(mode: WindowFrameMode = 'embedded') {
+function renderSection(mode: WindowFrameMode = 'embedded', initialId?: string) {
   return render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <WindowFrameContext value={{ mode }}>
-        <LocalModelsSection />
+        <LocalModelsSection initialId={initialId} />
       </WindowFrameContext>
     </SWRConfig>
   )
@@ -136,6 +136,22 @@ function mockRoutes(handler: (route: string, input?: { id: string }) => unknown)
 const cardNamed = (name: string) => screen.getByRole('article', { name })
 const embeddingCard = () => cardNamed('Qwen3 Embedding 0.6B')
 
+async function openSearch(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'common.search' }))
+  return screen.getByRole('searchbox', { name: 'common.search' })
+}
+
+async function openModel(name?: string) {
+  const list = within(await screen.findByRole('list'))
+  await userEvent.click(name ? list.getByText(name) : list.getAllByRole('button')[0])
+  return screen.findByRole('article', { name })
+}
+
+async function closeModel() {
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument())
+}
+
 async function openMonitor(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.monitor' }))
 }
@@ -157,25 +173,46 @@ describe('LocalModelsSection', () => {
     ])
   })
 
+  it('keeps search and keyboard focus when closing the selected model drawer', async () => {
+    mockRoutes(() => undefined)
+    const user = userEvent.setup()
+    renderSection()
+    const search = await openSearch(user)
+    await user.type(search, 'PP-OCR')
+    const row = within(screen.getByRole('list')).getByRole('button', { name: /PP-OCRv6 medium/ })
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    await user.click(row)
+    expect(within(await screen.findByRole('dialog')).getByRole('article', { name: 'PP-OCRv6 medium' })).toBeVisible()
+    await closeModel()
+    expect(search).toHaveValue('PP-OCR')
+    await waitFor(() => expect(row).toHaveFocus())
+  })
+
+  it('opens a linked model directly without defaulting to the first row', async () => {
+    mockRoutes(() => undefined)
+    renderSection('embedded', OCR)
+    expect(within(await screen.findByRole('dialog')).getByRole('article', { name: 'PP-OCRv6 medium' })).toBeVisible()
+  })
+
   it('offers discovery without an empty toolbar and keeps search editable when there are no matches', async () => {
     mockRoutes(() => undefined)
     const user = userEvent.setup()
     renderSection()
     await user.click(await screen.findByRole('tab', { name: 'settings.skills.source.local' }))
     expect(screen.getByRole('status')).toHaveTextContent('settings.dependencies.localModels.emptyLocal')
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.search' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'extensions.nav.discover' }))
-    const search = screen.getByRole('searchbox')
+    const search = await openSearch(user)
     await user.type(search, 'no-such-model')
     expect(screen.getByRole('status')).toHaveTextContent('settings.dependencies.localModels.noMatches')
     await user.clear(search)
-    expect(embeddingCard()).toBeVisible()
+    expect(screen.getByText('Qwen3 Embedding 0.6B')).toBeVisible()
   })
 
   it('shows the engine and files for an embedding model without a chat release', async () => {
     mockRoutes(() => undefined)
     renderSection()
-    const detail = within(await screen.findByRole('article', { name: 'Qwen3 Embedding 0.6B' }))
+    const detail = within(await openModel())
     expect(detail.getByText('ONNX')).toBeVisible()
     expect(detail.getByText('transformers')).toBeVisible()
     expect(detail.getByText('Q8')).toBeVisible()
@@ -194,8 +231,9 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list' ? { models: [{ id: 'qwen3.5-4b-q4_k_m', task: 'llm', display }] } : undefined
     )
     renderSection()
-    await userEvent.setup().type(await screen.findByRole('searchbox'), 'CustomQuant')
-    expect(screen.getByRole('article', { name: display.name })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.type(await openSearch(user), 'CustomQuant')
+    await openModel(display.name)
     expect(screen.getByText(display.summary)).toBeInTheDocument()
   })
 
@@ -212,7 +250,7 @@ describe('LocalModelsSection', () => {
       route === 'local_model.list' ? { host: HOST, models: [model] } : undefined
     )
     renderSection()
-    const card = await screen.findByRole('article', { name: 'Qwen Flash' })
+    const card = await openModel()
     expect(within(card).getByTitle('agent.right_pane.info.context')).toHaveTextContent('32K')
   })
 
@@ -238,7 +276,7 @@ describe('LocalModelsSection', () => {
         : {}
     )
     renderSection()
-    await screen.findByRole('article', { name: 'Installed' })
+    await openModel()
     expect(within(cardNamed('Installed')).getByText('32K')).toBeInTheDocument()
     act(() => publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0 }))
     expect(await screen.findByText('64K')).toBeInTheDocument()
@@ -247,9 +285,9 @@ describe('LocalModelsSection', () => {
   it('finds the original OCR model name from the localized download instructions', async () => {
     mockRoutes(() => ({ supported: false }))
     renderSection()
-    const search = await screen.findByRole('searchbox')
-    await userEvent.type(search, 'settings.dependencies.localModels.ocr.name')
-    expect(cardNamed('PP-OCRv6 medium')).toBeVisible()
+    const user = userEvent.setup()
+    await user.type(await openSearch(user), 'settings.dependencies.localModels.ocr.name')
+    expect(screen.getByText('PP-OCRv6 medium')).toBeVisible()
     expect(screen.queryByText('Qwen3 Embedding 0.6B')).not.toBeInTheDocument()
   })
 
@@ -278,7 +316,7 @@ describe('LocalModelsSection', () => {
     mockRoutes((route) => (route === 'local_model.remove' ? { removed: false } : undefined))
     vi.mocked(popup.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     renderSection()
-    await screen.findAllByRole('listitem')
+    await openModel()
     const uninstall = async () => {
       await user.click(within(embeddingCard()).getByRole('button', { name: /common\.more/ }))
       const item = await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
@@ -314,6 +352,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     const user = userEvent.setup()
     renderSection()
+    await openModel()
     await user.click(await screen.findByRole('button', { name: /common\.more/ }))
     expect(
       await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' })
@@ -446,10 +485,10 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(OCR, { status: 'ready', percent: 100 })
     publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 12 })
     renderSection()
-    await screen.findByText('12%')
+    await screen.findByText(/12%/)
     reads.mockClear()
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 37 }))
-    expect(screen.getByText('37%')).toBeInTheDocument()
+    expect(screen.getByText(/37%/)).toBeInTheDocument()
     expect(reads).not.toHaveBeenCalledWith(OCR)
     expect(reads).toHaveBeenCalledWith(EMBEDDING)
   })
@@ -469,16 +508,17 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
 
     renderSection()
-    await screen.findAllByRole('listitem')
+    await openModel()
 
     await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.download'))
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 0 }))
-    const cancel = await within(embeddingCard()).findByRole('button', {
-      name: 'settings.dependencies.localModels.cancel'
-    })
+    await closeModel()
 
     act(() => publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 45 }))
+    expect(within(screen.getByRole('list')).getByText(/45%/)).toBeVisible()
+    await openModel('Qwen3 Embedding 0.6B')
     expect(within(embeddingCard()).getByText('45%')).toBeInTheDocument()
+    const cancel = within(embeddingCard()).getByRole('button', { name: 'settings.dependencies.localModels.cancel' })
 
     await user.click(cancel)
     await waitFor(() => expect(mockRequest).toHaveBeenCalledWith('local_model.cancel', { id: EMBEDDING }))
@@ -499,7 +539,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
 
     renderSection()
-    await screen.findAllByRole('listitem')
+    await openModel()
 
     await user.click(within(embeddingCard()).getByText('settings.dependencies.localModels.download'))
 
@@ -521,9 +561,8 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    await screen.findAllByRole('listitem')
-    await userEvent.click(screen.getByRole('button', { name: /PP-OCRv6 medium/ }))
-    const modelCard = cardNamed('PP-OCRv6 medium')
+    expect(await screen.findByText('settings.dependencies.localModels.notice.short.missingRuntime')).toBeVisible()
+    const modelCard = await openModel('PP-OCRv6 medium')
 
     expect(
       within(modelCard).getByText('settings.dependencies.localModels.notice.short.missingRuntime')
@@ -551,6 +590,7 @@ describe('LocalModelsSection', () => {
     })
 
     renderSection()
+    await openModel()
 
     await waitFor(() =>
       expect(
@@ -576,6 +616,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(EMBEDDING, { status: 'error', percent: 0, errorCode: 'incomplete_cache' })
 
     renderSection()
+    await openModel()
     await waitFor(() =>
       expect(
         within(embeddingCard()).getByText('settings.dependencies.localModels.notice.short.incompleteCache')
@@ -601,6 +642,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(EMBEDDING, { status: 'error', percent: 0, errorCode: 'incomplete_cache' })
 
     renderSection()
+    await openModel()
 
     await waitFor(() =>
       expect(
@@ -620,7 +662,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(EMBEDDING, { status: 'downloading', percent: 5, stage: 'runtime', source: 'stale.example' })
 
     renderSection()
-    await screen.findAllByRole('listitem')
+    await openModel()
 
     expect(
       await within(embeddingCard()).findByText('settings.dependencies.localModels.stage.runtime')
@@ -691,7 +733,7 @@ describe('LocalModelsSection', () => {
     })
 
     renderSection()
-    await screen.findAllByRole('listitem')
+    await openModel()
 
     expect(
       await within(embeddingCard()).findByText('settings.dependencies.localModels.notice.short.partial')
@@ -717,7 +759,7 @@ describe('LocalModelsSection', () => {
     vi.mocked(popup.confirm).mockResolvedValueOnce(true)
 
     renderSection()
-    const card = await screen.findByRole('article', { name: 'Qwen3.5 4B' })
+    const card = await openModel()
     expect(within(card).getByText('settings.dependencies.localModels.notice.short.partial')).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: /common\.more/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
@@ -741,7 +783,7 @@ describe('LocalModelsSection', () => {
     vi.mocked(popup.confirm).mockResolvedValueOnce(true)
 
     renderSection()
-    const card = await screen.findByRole('article', { name: 'Qwen3 Embedding 0.6B' })
+    const card = await openModel()
     await user.click(within(card).getByRole('button', { name: /common\.more/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'settings.dependencies.localModels.uninstall' }))
 
@@ -772,7 +814,7 @@ describe('LocalModelsSection', () => {
       return undefined
     })
     renderSection()
-    const card = await screen.findByRole('article')
+    const card = await openModel()
     expect(within(card).getByText('settings.voice.model.funasr')).toBeInTheDocument()
     await userEvent
       .setup()
@@ -805,6 +847,13 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
+    expect(await screen.findAllByRole('listitem')).toHaveLength(5)
+    expect(screen.queryByText('5')).not.toBeInTheDocument()
+    for (const key of ['embedding', 'ocr', 'asr', 'tts']) {
+      expect(
+        within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
+      ).toBeInTheDocument()
+    }
     await userEvent.click(await screen.findByRole('button', { name: 'models.filter' }))
     const tabs = within(await screen.findByRole('menu'))
     expect(tabs.getAllByRole('menuitem').map((tab) => tab.textContent?.replace(/\d+$/, ''))).toEqual([
@@ -814,14 +863,6 @@ describe('LocalModelsSection', () => {
       'settings.dependencies.localModels.category.ocr',
       'settings.dependencies.localModels.category.audio'
     ])
-    await userEvent.click(tabs.getByRole('menuitem', { name: /^common\.all/ }))
-    for (const key of ['embedding', 'ocr', 'asr', 'tts']) {
-      expect(
-        within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
-      ).toBeInTheDocument()
-    }
-    // Speech recognition and synthesis share the audio tab, each card still saying which it is.
-    await userEvent.click(screen.getByRole('button', { name: 'models.filter' }))
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)
     expect(audio).toHaveLength(2)
@@ -829,10 +870,8 @@ describe('LocalModelsSection', () => {
     expect(audio.some((text) => text?.includes('settings.dependencies.localModels.group.tts'))).toBe(true)
     await userEvent.click(screen.getByRole('button', { name: 'models.filter' }))
     await userEvent.click(screen.getByRole('menuitem', { name: /^common\.all/ }))
-    // A chat model this platform cannot run is tucked away, not offered as a download.
-    expect(screen.queryByText('settings.dependencies.localModels.fit.not_recommended')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))
     expect(await screen.findByText('settings.dependencies.localModels.fit.not_recommended')).toBeInTheDocument()
+    await openModel('Qwen3.5 4B')
     expect(
       within(cardNamed('Qwen3.5 4B')).getByRole('button', { name: 'settings.dependencies.localModels.download' })
     ).toBeDisabled()
@@ -873,6 +912,7 @@ describe('LocalModelsSection', () => {
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     renderSection()
+    await openModel()
     await userEvent.click(await screen.findByRole('button', { name: /common\.more/ }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /updateRuntime.*0.1.3/ }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.update_runtime', { id })
@@ -946,10 +986,11 @@ describe('LocalModelsSection', () => {
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     renderSection()
-
+    await openModel()
     await userEvent.click(await screen.findByRole('button', { name: /common\.more/ }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'library.skill_detail.open_folder' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.open_folder', { id })
+    await userEvent.click(await screen.findByRole('button', { name: 'common.close' }))
 
     await userEvent.click(
       await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
@@ -980,6 +1021,7 @@ describe('LocalModelsSection', () => {
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     renderSection()
+    await openModel()
     await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.load' }))
     await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.unload' }))
     expect(await screen.findByRole('button', { name: 'settings.dependencies.localModels.load' })).toBeEnabled()
@@ -1002,12 +1044,13 @@ describe('LocalModelsSection', () => {
     getModelOrProvider.mockResolvedValue({ isEnabled: true })
     publishLocalModelStatus(chat, { status, percent: installed ? 100 : 0 })
     renderSection(mode)
+    await openModel()
     await user.click(
       await screen.findByRole('button', {
         name: installed ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download'
       })
     )
-    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
+    expect(await screen.findByText('local-llm::' + chat)).toBeVisible()
     expect(mockRequest.mock.calls.filter(([route]) => route === 'local_model.download')).toHaveLength(installed ? 0 : 1)
 
     await user.click(screen.getByRole('button', { name: 'Start conversation' }))
@@ -1034,14 +1077,15 @@ describe('LocalModelsSection', () => {
     getModelOrProvider.mockResolvedValue({ isEnabled: true })
     publishLocalModelStatus(id, { status: 'ready', percent: 100, missingAccelerator })
     renderSection()
+    await openModel()
     const repair = await screen.findByRole('button', { name: 'settings.dependencies.localModels.repair' })
     await user.click(repair)
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, repairAccelerator: true })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start conversation' })).not.toBeInTheDocument()
     mockRequest.mockImplementationOnce(async () => ({ status: 'ready', missingAccelerator: true }))
     missingAccelerator = false
     await user.click(repair)
-    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + id)
+    expect(await screen.findByText('local-llm::' + id)).toBeVisible()
   })
 
   it('offers a new runtime for the installed weights without opening another Agent', async () => {
@@ -1055,11 +1099,12 @@ describe('LocalModelsSection', () => {
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     renderSection()
+    await openModel()
     const more = await screen.findByRole('button', { name: /common.more/ })
     await user.click(more)
     await user.click(await screen.findByRole('menuitem', { name: /settings.dependencies.update/ }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id, releaseId: 'new' })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start conversation' })).not.toBeInTheDocument()
   })
 
   it('returns to download after uninstalling a disabled chat model from the menu', async () => {
@@ -1077,6 +1122,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     vi.mocked(popup.confirm).mockResolvedValueOnce(true)
     renderSection()
+    await openModel()
     await user.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.use' }))
     await screen.findByRole('button', { name: 'settings.dependencies.localModels.enable' })
     await user.click(screen.getByRole('button', { name: /common\.more/ }))
@@ -1094,16 +1140,17 @@ describe('LocalModelsSection', () => {
     getModelOrProvider.mockResolvedValueOnce({ isEnabled: true }).mockResolvedValueOnce({ isEnabled: false })
     publishLocalModelStatus(chat, { status: 'ready', percent: 100 })
     renderSection()
+    await openModel()
 
     await userEvent.click(await screen.findByRole('button', { name: 'settings.dependencies.localModels.use' }))
     expect(
       await screen.findByText('settings.dependencies.localModels.notice.short.modelUnavailable')
     ).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start conversation' })).not.toBeInTheDocument()
 
     getModelOrProvider.mockResolvedValue({ isEnabled: true })
     await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.enable' }))
-    expect(await screen.findByRole('dialog')).toHaveTextContent('local-llm::' + chat)
+    expect(await screen.findByText('local-llm::' + chat)).toBeVisible()
   })
 
   it('offers deployment for an unrated model and places a larger downloaded model ahead of it', async () => {
@@ -1123,7 +1170,9 @@ describe('LocalModelsSection', () => {
     renderSection()
     const [cached, option] = await screen.findAllByRole('listitem')
     expect(within(cached).getByText('Qwen3.5 4B')).toBeInTheDocument()
+    await userEvent.click(within(cached).getByRole('button'))
     expect(screen.getByRole('button', { name: 'settings.dependencies.localModels.use' })).toBeEnabled()
+    await closeModel()
     await userEvent.click(within(option).getByRole('button'))
     const card = screen.getByRole('article')
     expect(within(card).getByText('LFM2.5-1.2B-Instruct')).toBeInTheDocument()
@@ -1139,7 +1188,7 @@ describe('LocalModelsSection', () => {
     )
     publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, remainingDownloadBytes: weightBytes + 1024 })
     renderSection()
-    const detail = await screen.findByRole('article')
+    const detail = await openModel()
     expect(detail).not.toHaveTextContent('settings.dependencies.localModels.remainingDownload')
     act(() => publishLocalModelStatus(id, { status: 'not_downloaded', percent: 0, remainingDownloadBytes: 1024 ** 3 }))
     await waitFor(() => expect(detail).toHaveTextContent('settings.dependencies.localModels.remainingDownload'))
@@ -1159,20 +1208,20 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    await screen.findAllByRole('listitem')
-    const chatCard = cardNamed('Qwen3.5 9B')
+    const chatCard = await openModel('Qwen3.5 9B')
 
     expect(within(chatCard).getByText('settings.dependencies.localModels.fit.runnable')).toBeInTheDocument()
     expect(
       within(chatCard).getByText('Use its long context to ask follow-up questions about a document.')
     ).toBeInTheDocument()
+    await closeModel()
     await userEvent.click(screen.getByRole('button', { name: 'models.filter' }))
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.embedding/ }))
-    const embedding = cardNamed('Qwen3 Embedding 0.6B')
+    const embedding = await openModel('Qwen3 Embedding 0.6B')
     expect(within(embedding).queryByText(/settings\.dependencies\.localModels\.fit\./)).not.toBeInTheDocument()
   })
 
-  it('hides chat models that exceed this machine until asked, but always finds them by search', async () => {
+  it('defaults to recommended models in Discover and allows searching for or showing other models', async () => {
     const user = userEvent.setup()
     const fits = 'qwen3.5-4b-q4_k_m'
     const tooLarge = 'qwen3.8-flash-next-iq4_nl'
@@ -1189,25 +1238,33 @@ describe('LocalModelsSection', () => {
     )
     renderSection()
 
-    await screen.findAllByRole('listitem')
+    expect(await screen.findByText('Qwen3.5 4B')).toBeVisible()
     expect(screen.queryByText('Qwen3.8-Flash-Next')).not.toBeInTheDocument()
-    expect(screen.getByText('settings.dependencies.localModels.hiddenIncompatible')).toBeInTheDocument()
 
-    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'flash')
-    expect(await screen.findByRole('article', { name: 'Qwen3.8-Flash-Next' })).toBeInTheDocument()
+    await user.type(await openSearch(user), 'flash')
+    expect(screen.getByText('Qwen3.8-Flash-Next')).toBeVisible()
     expect(screen.queryByText('Qwen3.5 4B')).not.toBeInTheDocument()
 
-    await user.clear(screen.getByRole('searchbox', { name: 'models.search.placeholder' }))
-    await user.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' }))
+    await user.clear(screen.getByRole('searchbox'))
+    expect(screen.queryByText('Qwen3.8-Flash-Next')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'models.filter' }))
+    await user.click(
+      screen.getByRole('menuitemcheckbox', { name: 'settings.dependencies.localModels.fit.recommended', checked: true })
+    )
     await user.click(screen.getByRole('button', { name: /Qwen3.8-Flash-Next/ }))
     expect(
       within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
         name: 'settings.dependencies.localModels.download'
       })
     ).toBeEnabled()
+    await closeModel()
+    await user.click(screen.getByRole('tab', { name: 'settings.skills.source.local' }))
+    await user.click(screen.getByRole('tab', { name: 'extensions.nav.discover' }))
+    expect(screen.getByText('Qwen3.5 4B')).toBeVisible()
+    expect(screen.queryByText('Qwen3.8-Flash-Next')).not.toBeInTheDocument()
   })
 
-  it('sorts downloaded models before non-downloaded models, drops the vendor/status dropdown, and shows vendor-tuned models when matched, downloaded, or searched', async () => {
+  it('lists vendor-tuned variants by default and keeps downloaded models first', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus('qwen3.5-9b-q4_k_m', { status: 'ready', percent: 100 })
     publishLocalModelStatus('qwen3.5-9b-q4_0', { status: 'ready', percent: 100 })
@@ -1250,10 +1307,13 @@ describe('LocalModelsSection', () => {
     const rows = screen.getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(within(rows[0]).getByText('Qwen3.5 9B')).toBeInTheDocument()
+    expect(within(rows[1]).getByText(/2 settings.dependencies.localModels.variants/)).toBeVisible()
+    await openModel('Qwen3.5 9B')
     await user.click(screen.getByRole('button', { name: /Q4_0/ }))
     await user.click(screen.getByRole('menuitem', { name: /Q4_K_M/ }))
     expect(screen.getByRole('button', { name: /Q4_K_M/ })).toHaveAttribute('aria-expanded', 'false')
-    await user.type(screen.getByRole('searchbox'), 'Q4_0')
+    await closeModel()
+    await user.type(await openSearch(user), 'Q4_0')
     await user.click(screen.getByRole('button', { name: /Qwen3.5 4B/ }))
     expect(within(screen.getByRole('article')).getByText('Q4_0')).toBeInTheDocument()
   })
@@ -1292,6 +1352,7 @@ describe('LocalModelsSection', () => {
           : null
     )
     renderSection()
+    await openModel()
     expect(await screen.findByText('Model guide')).toBeInTheDocument()
     expect(screen.queryByText(/license: hidden/)).not.toBeInTheDocument()
     expect(request).toHaveBeenCalledWith(
@@ -1321,6 +1382,7 @@ describe('LocalModelsSection', () => {
           : null
     )
     renderSection()
+    await openModel()
     expect(await screen.findByText('Offline summary')).toBeInTheDocument()
     expect(request).toHaveBeenCalledWith('https://huggingface.co/owner/model/raw/pin/README.md', expect.anything())
     expect(screen.getByRole('button', { name: 'settings.dependencies.localModels.download' })).toBeEnabled()
@@ -1353,14 +1415,14 @@ describe('LocalModelsSection', () => {
         : null
     )
     renderSection()
-    const trigger = await screen.findByRole('button', { name: /ryzen-hybrid-bridge/ })
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Other')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'models.filter' }))
-    await user.click(
-      screen.getByRole('menuitemcheckbox', { name: 'settings.dependencies.localModels.fit.recommended', checked: true })
+    await screen.findByText('Example')
+
+    expect(within(screen.getByRole('list')).queryByText('Other')).not.toBeInTheDocument()
+    const detail = await openModel('Example')
+    expect(within(detail).getByRole('button', { name: /ryzen-hybrid-bridge/ })).toHaveAttribute(
+      'aria-expanded',
+      'false'
     )
-    expect(within(screen.getByRole('list')).getByText('Other')).toBeVisible()
     expect(screen.queryByText('Q3.gguf')).not.toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: /title\.files/ }))
     expect(screen.getByText('Q3.gguf')).toBeInTheDocument()
@@ -1368,7 +1430,9 @@ describe('LocalModelsSection', () => {
     await user.click(screen.getByRole('menuitem', { name: /Q4/ }))
     await user.click(screen.getByRole('tab', { name: /title\.files/ }))
     expect(screen.getByText('Q4.gguf')).toBeInTheDocument()
+    await closeModel()
     await user.click(screen.getByRole('tab', { name: 'settings.skills.source.local' }))
+    await openModel('Example')
     expect(within(screen.getByRole('article')).getByText('Q4')).toBeVisible()
     expect(screen.queryByRole('button', { name: /Q4/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Q3.gguf')).not.toBeInTheDocument()
@@ -1434,12 +1498,12 @@ describe('LocalModelsSection', () => {
     )
     renderSection()
     const row = await screen.findByRole('listitem')
-    const detail = screen.getByRole('article', { name: 'Liquid Instruct' })
+    await user.type(await openSearch(user), 'short chats')
+    const detail = await openModel('Liquid Instruct')
     expect(within(row).getByText('Liquid Instruct')).toBeInTheDocument()
     expect(within(detail).getByText('For short chats.')).toBeInTheDocument()
     expect(within(detail).getByText('Q5_K_M')).toBeInTheDocument()
-    await user.type(screen.getByRole('searchbox'), 'short chats')
-    expect(screen.getByRole('listitem')).toBeInTheDocument()
+
     await user.click(within(detail).getByRole('button', { name: /more/i }))
     expect(await screen.findByRole('menuitem', { name: 'LiquidAI/current' })).toHaveAttribute(
       'href',
@@ -1481,14 +1545,16 @@ describe('LocalModelsSection', () => {
 
     const rows = await screen.findAllByRole('listitem')
     expect(within(rows[0]).getByText('Qwen4 35B A3B')).toBeInTheDocument()
+    await openModel('Qwen4 35B A3B')
     expect(screen.getByText('UD-Q4_K_M')).toBeInTheDocument()
     expect(
       within(screen.getByRole('article')).getByText('settings.dependencies.localModels.fit.recommended')
     ).toBeInTheDocument()
+    await closeModel()
 
-    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'UD-Q4_K_M')
+    await user.type(await openSearch(user), 'UD-Q4_K_M')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.getByRole('article', { name: 'Qwen4 35B A3B' })).toBeInTheDocument()
+    expect(screen.getByText('Qwen4 35B A3B')).toBeVisible()
   })
 
   it('lists a detected NPU under advanced and leaves the row out when none was found', async () => {
@@ -1543,6 +1609,7 @@ describe('LocalModelsSection', () => {
     await user.click(screen.getByRole('button', { name: 'models.filter' }))
     await user.click(screen.getByRole('menuitem', { name: /settings\.dependencies\.localModels\.category\.ocr/ }))
     expect(screen.queryByText('Q4_0')).not.toBeInTheDocument()
+    await openModel('PP-OCRv6 medium')
 
     await user.click(
       within(cardNamed('PP-OCRv6 medium')).getByRole('button', {
@@ -1550,9 +1617,9 @@ describe('LocalModelsSection', () => {
       })
     )
 
-    const qwenItem = (await screen.findAllByRole('listitem')).find((el) => within(el).queryByText('Qwen3.5 4B'))!
-    await user.click(within(qwenItem).getByRole('button'))
+    await openModel('Qwen3.5 4B')
     await waitFor(() => expect(screen.getByText('Q4_0')).toBeInTheDocument())
+    await closeModel()
     expect(screen.getByRole('tab', { name: 'settings.skills.source.local' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('Qwen3 Embedding 0.6B')).toBeInTheDocument()
   })
@@ -1584,6 +1651,33 @@ describe('LocalModelsSection', () => {
     expect(container.querySelector('[aria-busy="true"]')).not.toBeInTheDocument()
   })
 
+  it('shows hardware without empty inference cards until a model has run', async () => {
+    mockRoutes((route) =>
+      route === 'local_model.get_monitor' ? { cpu: 42, availableBytes: 1024, recent: [] } : undefined
+    )
+    renderSection()
+    await openMonitor(userEvent.setup())
+    await waitFor(() => expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('42%'))
+    for (const name of ['settings.usage.table.tps', 'settings.usage.table.ttft', 'agent.right_pane.info.context']) {
+      expect(screen.queryByRole('region', { name })).not.toBeInTheDocument()
+    }
+  })
+
+  it('keeps the latest request visible after the model is unloaded', async () => {
+    mockRoutes((route) =>
+      route === 'local_model.get_monitor'
+        ? {
+            availableBytes: 1024,
+            recent: [{ id: 'qwen', timeFirstTokenMs: 125, timeCompletionMs: 350, outputTokens: 4 }]
+          }
+        : undefined
+    )
+    renderSection()
+    await openMonitor(userEvent.setup())
+    expect(await screen.findByText('settings.dependencies.localModels.machine.recent')).toBeVisible()
+    expect(screen.getByRole('region', { name: 'settings.usage.table.ttft' })).toHaveTextContent('125 ms')
+  })
+
   it('shows only the resident model metrics and distinguishes an idle GPU from a missing reading', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     mockRoutes((route) => {
@@ -1593,6 +1687,8 @@ describe('LocalModelsSection', () => {
         return {
           gpu: 0,
           availableBytes: 1024,
+          diskTotalBytes: 1000 * 1024 ** 3,
+          diskFreeBytes: 250 * 1024 ** 3,
           recent: [
             { id, inputTokens: 10, outputTokens: 20, timeFirstTokenMs: 150, timeCompletionMs: 1150, contextSize: 100 },
             { id: 'other', timeFirstTokenMs: 777, timeCompletionMs: 900, outputTokens: 10, contextSize: 200 }
@@ -1607,6 +1703,10 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('777 ms')).not.toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'GPU' })).toHaveTextContent('0%')
     expect(screen.getByRole('progressbar', { name: 'agent.right_pane.info.context' })).toHaveAttribute('value', '30')
+    expect(screen.getByRole('region', { name: 'agent.right_pane.info.context' })).toHaveTextContent('30%')
+    expect(screen.getByRole('region', { name: 'settings.dependencies.localModels.machine.storage' })).toHaveTextContent(
+      '75%'
+    )
   })
 
   it('shows system thermal pressure without inventing sensor temperatures or NPU utilization', async () => {
@@ -1640,7 +1740,7 @@ describe('LocalModelsSection', () => {
     expect(screen.getByRole('region', { name: 'CPU' })).toHaveTextContent('30%')
   })
 
-  it('places temperature readings on the corresponding processor cards and hides coarse thermal state', async () => {
+  it('places temperature readings on the corresponding processor rows and hides coarse thermal state', async () => {
     mockRoutes((route) =>
       route === 'local_model.get_monitor'
         ? { availableBytes: 1024, cores: 10, thermal: 'fair', cpuTemp: 63, gpuTemp: 52, recent: [] }
@@ -1779,8 +1879,8 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(OCR, { status: 'unsupported', percent: 0 })
     publishLocalModelStatus('funasr-nano-int8', { status: 'not_downloaded', percent: 0 })
     renderSection()
-    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1))
-    expect(cardNamed('settings.voice.model.funasr')).toBeInTheDocument()
+    const row = await screen.findByRole('listitem')
+    expect(within(row).getByText('settings.voice.model.funasr')).toBeVisible()
   })
 
   it('lets a memory-constrained model resume a partial download', async () => {
@@ -1793,9 +1893,7 @@ describe('LocalModelsSection', () => {
     )
 
     renderSection()
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'settings.dependencies.localModels.showIncompatible' })
-    )
+    await openModel()
     expect(
       within(cardNamed('Qwen3.8-Flash-Next')).getByRole('button', {
         name: 'settings.dependencies.localModels.resume'
@@ -1825,6 +1923,7 @@ describe('LocalModelsSection', () => {
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
     const user = userEvent.setup()
     renderSection()
+    await openModel()
 
     await user.click(await screen.findByRole('button', { name: /common\.more/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'common.settings' }))
@@ -1885,7 +1984,7 @@ describe('LocalModelsSection', () => {
     })
 
     renderSection()
-    expect(await screen.findByRole('article', { name: 'Qwen3.5 4B' })).toBeInTheDocument()
+    expect(await screen.findByText('Qwen3.5 4B')).toBeVisible()
     expect(screen.queryByText('Qwen3 4B Instruct 2507')).not.toBeInTheDocument()
 
     includeDynamic = true
@@ -1896,8 +1995,8 @@ describe('LocalModelsSection', () => {
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
     expect(within(screen.getAllByRole('listitem')[0]).getByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()
 
-    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'Qwen3-4B-Instruct-2507')
+    await user.type(await openSearch(user), 'Qwen3-4B-Instruct-2507')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.getByRole('article', { name: 'Qwen3 4B Instruct 2507' })).toBeInTheDocument()
+    expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeVisible()
   })
 })
