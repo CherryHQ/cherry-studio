@@ -16,7 +16,11 @@ export function omitEmptyPausedTurns<T extends Pick<Message, 'role' | 'status' |
             reply.role === 'assistant' &&
             reply.status === 'paused' &&
             dropEmptyContentParts(stripTransientStatusParts(reply.data.parts ?? [])).every(
-              (part) => part.type === 'step-start'
+              (part) =>
+                part.type === 'step-start' ||
+                (part.type === 'data-compaction-anchor' &&
+                  part.data.status === 'failed' &&
+                  part.data.trigger !== 'manual')
             )
         )
       ) {

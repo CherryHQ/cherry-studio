@@ -43,6 +43,19 @@ describe('omitEmptyPausedTurns', () => {
     expect(history).toHaveLength(7)
   })
 
+  it('ignores an automatic compression warning only when the paused turn has no other output', () => {
+    const warning: CherryMessagePart = {
+      type: 'data-compaction-anchor',
+      data: { phase: 'in-loop', status: 'failed', reason: 'summary-failed' }
+    }
+    const paused = message('answer', 'assistant', 'paused', [warning])
+    expect(omitEmptyPausedTurns([question, paused, greeting])).toEqual([greeting])
+
+    const partial = message('partial', 'assistant', 'paused', [warning, { type: 'text', text: 'First stop' }])
+    const history = [question, partial, greeting]
+    expect(omitEmptyPausedTurns(history)).toEqual(history)
+  })
+
   it.each<CherryMessagePart[]>([
     [{ type: 'text', text: 'Partial trip answer' }],
     [{ type: 'reasoning', text: 'Planning the response' }],
