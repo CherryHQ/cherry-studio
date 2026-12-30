@@ -1,3 +1,7 @@
+import { McpServer, Server } from '@modelcontextprotocol/server'
+import { EventsExtension } from '@modelcontextprotocol/server/ext/events'
+import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'
+import { TasksExtension } from '@modelcontextprotocol/server/ext/tasks'
 import { expect, it } from 'vitest'
 
 import * as sdk from '@cherrystudio/plugin-sdk/server'
@@ -18,6 +22,23 @@ it('uses the host SDK and resolves all bindings before evaluating an entry', () 
   expect(() => instantiatePluginModule(entry, new Map())).toThrow('Missing host export')
 })
 
+it('links a packaged server and its extensions to the same SDK instances the transport recognizes', () => {
+  const entry = linkPluginEntry(`
+    import { Server, McpServer } from '@modelcontextprotocol/server'
+    import { EventsExtension } from '@modelcontextprotocol/server/ext/events'
+    import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'
+    import { TasksExtension } from '@modelcontextprotocol/server/ext/tasks'
+    export default [Server, McpServer, EventsExtension, SkillsExtension, TasksExtension]
+  `)
+  expect(instantiatePluginModule(entry, new Map(Object.entries(serverHostModules)))).toEqual([
+    Server,
+    McpServer,
+    EventsExtension,
+    SkillsExtension,
+    TasksExtension
+  ])
+})
+
 it.each([
   'import { createHmac as hash } from "node:crypto"',
   'import { userInfo } from "node:os"',
@@ -29,14 +50,18 @@ it.each([
   expect(() => linkPluginEntry(statement + '; throw Error("ran"); export default {}')).toThrow('Missing host export')
 })
 
-it.each(['node:net', 'react', '@cherrystudio/plugin-sdk/build', '@cherrystudio/plugin-cli/vite'])(
-  'rejects unsupported server imports even when a build skips the Vite adapter: %s',
-  (id) => {
-    expect(() => linkPluginEntry(`import * as mod from '${id}'; export default mod`)).toThrow(
-      'Unexpected external import: ' + id
-    )
-  }
-)
+it.each([
+  '@modelcontextprotocol/server/stdio',
+  '@modelcontextprotocol/server/ext/skills/node',
+  'node:net',
+  'react',
+  '@cherrystudio/plugin-sdk/build',
+  '@cherrystudio/plugin-cli/vite'
+])('rejects unsupported server imports even when a build skips the Vite adapter: %s', (id) => {
+  expect(() => linkPluginEntry(`import * as mod from '${id}'; export default mod`)).toThrow(
+    'Unexpected external import: ' + id
+  )
+})
 
 it.each([
   'import x from "@cherrystudio/plugin-sdk/ui"',

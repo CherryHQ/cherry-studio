@@ -2881,6 +2881,9 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
     devDependencies:
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
@@ -2908,6 +2911,9 @@ importers:
 
   packages/protocol:
     devDependencies:
+      '@modelcontextprotocol/core':
+        specifier: 2.6.0
+        version: 2.6.0
       '@typescript/native':
         specifier: npm:typescript@7.1.2
         version: typescript@7.1.2
@@ -3353,6 +3359,12 @@ importers:
       '@cherrystudio/plugin-cli':
         specifier: workspace:*
         version: link:../../packages/plugin-cli
+      '@modelcontextprotocol/client':
+        specifier: 2.6.0
+        version: 2.6.0(patch_hash=3b59f4cd2e054af09bd3b7773dafb88526c0ae400373c74824bc09b79de1d1c0)
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4

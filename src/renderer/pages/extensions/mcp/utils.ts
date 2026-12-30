@@ -1,7 +1,7 @@
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import { loggerService } from '@logger'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('McpSettings/utils')
 

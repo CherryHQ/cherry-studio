@@ -14,6 +14,10 @@
       "types": "./src/domain/entity.ts",
       "default": "./src/domain/entity.ts"
     },
+    "./domain/mcp": {
+      "types": "./src/domain/mcp.ts",
+      "default": "./src/domain/mcp.ts"
+    },
     "./domain/plugin-event": {
       "types": "./src/domain/pluginEvent.ts",
       "default": "./src/domain/pluginEvent.ts"
@@ -44,6 +48,7 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/protocol/tsconfig.json"
   },
   "devDependencies": {
+    "@modelcontextprotocol/core": "2.6.0",
     "@typescript/native": "npm:typescript@7.1.2",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"

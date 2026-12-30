@@ -1103,7 +1103,8 @@ const AgentComposerInner = ({
   } = useAvailableSkills(agentId, userWorkspacePath, { enabled: skillsDataEnabled })
   const remoteSkillCatalogs = useMcpSkills(
     agent?.mcps ?? [],
-    supportsCherryMcp && (rootPanelVisible || skillsPanelVisible)
+    supportsCherryMcp && (rootPanelVisible || skillsPanelVisible),
+    { owner: { agentId, sessionId } }
   )
   const skillByFilename = useMemo(
     () => new Map(availableSkills.map((skill) => [skill.filename, skill])),

@@ -69,6 +69,7 @@
     "@standard-schema/spec": "1.1.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
     "@types/react-reconciler": "0.34.1",

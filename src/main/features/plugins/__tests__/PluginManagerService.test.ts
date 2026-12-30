@@ -1,22 +1,23 @@
+import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import { McpServer as SdkServer, Server } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import JSZip from 'jszip'
-import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import {
-  defineProvider,
-  defineServerPlugin,
-  type PluginMcpCall,
-  type ServerPluginContext
-} from '@cherrystudio/plugin-sdk/server'
+import { defineProvider, defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+import { mcpAutomationHandlers } from '@data/api/handlers/mcpAutomations'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
@@ -32,8 +33,12 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
+import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
+import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
+import { registerRemoteMcpSkills } from '@main/ai/mcp/servers/skills'
+import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { buildAgentMcpServers } from '@main/ai/runtime/agentMcpServers'
 import { buildClaudeCodeHooks } from '@main/ai/runtime/claudeCode/hooks'
 import { decisionToPermissionResult } from '@main/ai/runtime/claudeCode/ToolApprovalRegistry'
@@ -47,6 +52,7 @@ import {
   createClaudeAgentToolPolicySnapshot
 } from '@main/ai/tools/adapters/claudeCode/agentTools'
 import { BaseService } from '@main/core/lifecycle'
+import { mcpHandlers } from '@main/ipc/handlers/mcp'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
@@ -151,6 +157,7 @@ describe('PluginManagerService (SQLite integration)', () => {
   let listToolsSpy: MockInstance<McpRuntimeService['listTools']>
   let runtime: McpRuntimeService
   let catalogServiceOverride: McpCatalogService | null
+  const hostedServices = new Map<string, unknown>()
   const getToolPolicySnapshot = vi.fn<() => ClaudeAgentToolPolicySnapshot>()
   let sharedCache: Map<string, unknown>
   let deniedAccess: Record<string, string[]>
@@ -166,6 +173,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     deniedAccess = {}
     volatileCache = new Map()
     catalogServiceOverride = null
+    hostedServices.clear()
     getToolPolicySnapshot.mockReset()
     closeConnectionsSpy = vi.fn().mockResolvedValue(undefined)
     refreshToolsSpy = vi.fn().mockResolvedValue(undefined)
@@ -185,10 +193,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doInit()
     const container = application.getContainer()
     const resolveService = (name: string) => {
+      if (hostedServices.has(name)) return hostedServices.get(name)
       if (name === 'WindowManager') {
         const subscribe = () => ({ dispose() {} })
         return {
-          getWindow: (id: string) => (id === 'closed' ? null : { isDestroyed: () => false }),
+          getWindow: (id: string) =>
+            id === 'closed' ? null : Object.assign(new EventEmitter(), { isDestroyed: () => false }),
           onWindowDestroyed: subscribe,
           onWindowRendererReset: subscribe,
           onWindowReleasedToPool: subscribe
@@ -196,7 +206,10 @@ describe('PluginManagerService (SQLite integration)', () => {
       }
       if (name === 'ClaudeCodeSessionStateService') return { getToolPolicySnapshot }
       if (name === 'AgentSessionRuntimeService')
-        return { getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }) }
+        return {
+          getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          getMcpInteractionHost: () => undefined
+        }
       if (name === 'PluginRegistryService') return registry
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') return runtime
@@ -1131,10 +1144,11 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, root, file, update, restart }
   }
 
-  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer, setup = '') {
+  async function liveUpdate(prepare: PrepareOfficialPlugin = prepareOfficialServer, setup = '', imports = '') {
     const fixture = await officialFixture({
       server: (version) => `
         import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+        ${imports}
         export default defineServerPlugin({ id:'cherry.github', version:'${version}', setup(ctx) {
           ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
           ${setup}
@@ -1165,22 +1179,28 @@ describe('PluginManagerService (SQLite integration)', () => {
     return { ...fixture, entries, preview, confirm, retry }
   }
 
-  async function hostedBridge() {
+  const serverImports = `import { Server, McpServer, inputRequired } from '@modelcontextprotocol/server'`
+
+  async function hostedBridge(
+    setup = `
+      ctx.registerMcpServer('review',async () => {
+        const server = new Server({name:'review',version:ctx.version}, {capabilities:{tools:{}}})
+        server.setRequestHandler('tools/list', async () => ({
+          tools:[{name:'get_pull_request', inputSchema:{type:'object'}, annotations:{readOnlyHint:true}}]
+        }))
+        server.setRequestHandler('tools/call', async ({params}, {mcpReq}) => {
+          if (!mcpReq.inputResponses) return inputRequired({inputRequests:{workspace:inputRequired.listRoots()}})
+          const uri = mcpReq.inputResponses.workspace.roots[0].uri
+          return {content:[], structuredContent:{pluginId:ctx.pluginId, uri, number:params.arguments.number}}
+        })
+        return server
+      })`,
+    imports = ''
+  ) {
     listToolsSpy.mockRestore()
     restoreClose()
     const catalog = (catalogServiceOverride = new McpCatalogService())
-    const update = await liveUpdate(
-      prepareOfficialServer,
-      `
-      ctx.registerMcpServer('review',()=>({
-        listTools:()=>[{name:'get_pull_request',inputSchema:{type:'object'}}],
-        async callTool(name, input, scope){
-          await Promise.resolve()
-          return {content:[{type:'text',text:[name,scope.pluginId,scope.agentId,scope.sessionId,scope.workspacePath,input.number].join('|')}]}
-        }
-      }))
-    `
-    )
+    const update = await liveUpdate(prepareOfficialServer, setup, serverImports + '\n' + imports)
     const { id } = update
     const [server] = mcpServerService.listBySourcePluginId(id)
     const a = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -1205,13 +1225,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       sid: string,
       agentId: string,
       copied = false,
-      authorize?: Parameters<typeof buildAgentMcpServers>[12]
+      authorize?: Parameters<typeof buildAgentMcpServers>[12],
+      target = server.id
     ) => {
       const agent = agentService.getAgent(agentId)!
       return buildAgentMcpServers(
         agentSessionService.getById(sid),
         copied ? { ...agent, mcps: [server.id] } : agent,
-        new Set(),
+        new Set([target]),
         undefined,
         null,
         undefined,
@@ -1222,10 +1243,569 @@ describe('PluginManagerService (SQLite integration)', () => {
         undefined,
         undefined,
         authorize
-      )[server.id]
+      )[target]
     }
     return { ...update, server, a, b, bridge, catalog }
   }
+
+  async function connectBridge(endpoint: ReturnType<typeof buildAgentMcpServers>[string], legacy = false) {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const client = new Client(
+      { name: 'mounted-agent', version: '1' },
+      {
+        versionNegotiation: legacy
+          ? { mode: 'legacy' }
+          : { mode: { pin: '2026-07-28' }, probe: { timeoutMs: 1000, maxRetries: 0 } }
+      }
+    )
+    await endpoint.connect(serverTransport)
+    try {
+      await client.connect(clientTransport)
+      return client
+    } catch (error) {
+      await client.close()
+      throw error
+    }
+  }
+
+  function deliveryHarness() {
+    const delivery = new AgentSessionDeliveryService()
+    vi.spyOn(delivery, 'kick').mockImplementation(() => {})
+    const accept = vi.spyOn(delivery, 'accept')
+    hostedServices.set('AgentSessionDeliveryService', delivery)
+    hostedServices.set('AiStreamManager', { isWriteQuiesced: false })
+    hostedServices.set('AgentSessionRuntimeService', {
+      ...application.get('AgentSessionRuntimeService'),
+      getExecutionHead: () => undefined,
+      getMcpInteractionHost: (sessionId: string) => ({ windowId: 'main', topicId: sessionId, model: 'test' })
+    })
+    return accept
+  }
+
+  it('resumes an approved hosted Events watch from its checkpoint and pauses a changed descriptor', async () => {
+    const { id, server, a, b, bridge, preview, confirm, catalog } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', () => {
+        const events=new EventsExtension({checkIntervalMs:40})
+        events.registerEvent('review.finished',{
+          inputSchema:fromJsonSchema({type:'object',properties:{number:{type:'integer'}},required:['number']}),
+          payloadSchema:fromJsonSchema({type:'object',properties:{result:{type:ctx.version==='1.2.0'?'boolean':'string'}}}),
+          check(_ctx,{number},cursor) {
+            if(cursor===null) return {events:[],cursor:'start'}
+            const event={eventId:'original',data:{result:'PR '+number}}
+            if(cursor==='start') return {events:[event,event],cursor:'42'}
+            if(cursor==='42' && ctx.version==='1.1.0') return {events:[event,{eventId:'next',data:{result:'Rechecked'}}],cursor:'43',truncated:true}
+            return {events:[],cursor}
+          }
+        })
+        return new McpServer({name:'checks',version:ctx.version},{extensions:[events]})
+      })
+    `,
+      `import { fromJsonSchema } from '@modelcontextprotocol/server'
+      import { EventsExtension } from '@modelcontextprotocol/server/ext/events'`
+    )
+    const delivery = deliveryHarness()
+    const service = new McpEventSubscriptionService()
+    hostedServices.set('McpEventSubscriptionService', service)
+    await service._doInit()
+    const select = (active: boolean) => agentService.updateAgent(a, { mcps: active ? [server.id] : [] })
+    select(true)
+    const extensions = (agentId: string, sid: string) => bridge(sid, agentId, false, undefined, 'extensions')
+    const one = await connectBridge(extensions(a, 'one'))
+    const other = await connectBridge(extensions(b, 'other'))
+    const events = async (client: Client) => {
+      const list = await client.callTool({ name: 'mcp_events_list', arguments: { server_id: server.id } })
+      if (list.content[0]?.type !== 'text') throw new Error('Missing events catalog')
+      return JSON.parse(list.content[0].text).events
+    }
+    const args = {
+      server_id: server.id,
+      event_name: 'review.finished',
+      instruction: 'Watch PR',
+      lifecycle: 'persistent',
+      arguments: { number: 42 },
+      debounce_ms: 200
+    }
+    const approve = vi.fn()
+    const request = async (mode: 'deny' | 'unmount' | 'allow') => {
+      const mcp = await createDurableMcp({ extensions: extensions(a, 'one') })
+      try {
+        const tool = mcp.extension.tools!.find((tool) => tool.name === 'mcp__extensions__mcp_events_watch')!
+        const thread = runtimeId<'thread'>('root')
+        const signal = new AbortController().signal
+        const gate = createPiInteractionPorts({
+          root: () => thread,
+          approval: {
+            sessionId: 'one',
+            workspacePath: path.join(tempRoot, 'one'),
+            agentDataPath: tempRoot,
+            additionalReadOnlyRoots: [],
+            getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+            getPermissionMode: () => 'default',
+            isDisabled: () => false,
+            mcp: mcp.metadata,
+            mountedServers: new Set(['extensions'])
+          },
+          toolCallIdentity: async () => ({ toolCallId: mode }),
+          emit(event) {
+            if (event.type !== 'tool-approval-request') return
+            approve(mode)
+            if (mode === 'unmount') {
+              select(false)
+              select(true)
+            }
+            toolApprovalRegistry.dispatch(event.request.approvalId, { approved: mode !== 'deny' })
+          }
+        })
+        const key = callKeyOf(mode)
+        const result = await gate.approvals.authorize(
+          { thread, key, tool: tool.name, args, nested: false, signal },
+          async () => false,
+          (ask) => ask()
+        )
+        if (result.kind !== 'granted') return false
+        await tool.execute(args, { conversationId: thread, taskId: key } as never, { abortSignal: signal } as never)
+        return true
+      } finally {
+        await mcp.close()
+      }
+    }
+    try {
+      await catalog.refreshTools(server.id)
+      expect(catalog.listTools(server.id, { includeDisabled: false, audience: 'model' })).toEqual([])
+      expect(await service.listCatalog(server.id)).toEqual([])
+      await expect(runtime.listEvents(server.id)).rejects.toThrow()
+      expect(await events(one)).toMatchObject([{ name: 'review.finished', serverId: server.id, supported: true }])
+      expect(await events(other)).toEqual([])
+      expect((await other.callTool({ name: 'mcp_events_watch', arguments: args })).isError).toBe(true)
+      expect(
+        (await one.callTool({ name: 'mcp_events_watch', arguments: { ...args, arguments: { number: 'wrong' } } }))
+          .isError
+      ).toBe(true)
+      expect(await request('deny')).toBe(false)
+      expect(await request('unmount')).toBe(false)
+      expect(service.listSubscriptions()).toEqual([])
+      expect(delivery).not.toHaveBeenCalled()
+      expect(await request('allow')).toBe(true)
+      expect(approve.mock.calls.flat()).toEqual(['deny', 'unmount', 'allow'])
+      expect(service.listSubscriptions()).toMatchObject([{ status: 'active', agentId: a, sessionId: 'one' }])
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(1), { timeout: 3500 })
+      expect(delivery.mock.calls[0][0]).toMatchObject({
+        receiverSessionId: 'one',
+        wakeupKind: 'mcp-events',
+        readonlyEventTurn: true,
+        autoApproveHeadlessTools: false
+      })
+      expect(delivery.mock.calls[0][0].content?.match(/PR 42/g)).toHaveLength(1)
+      const upgrade = await preview()
+      expect(await confirm(upgrade)).toMatchObject({ version: '1.1.0' })
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(2), { timeout: 3500 })
+      const next = delivery.mock.calls[1][0].content
+      expect(next).toContain('truncated=true')
+      expect(next).toContain('Rechecked')
+      expect(next).not.toContain('PR 42')
+      const incompatible = await preview('1.2.0', { version: upgrade.version, digest: upgrade.digest })
+      expect(await confirm(incompatible)).toMatchObject({ version: '1.2.0' })
+      await vi.waitFor(() =>
+        expect(service.listSubscriptions()).toMatchObject([{ status: 'paused', lastErrorCode: 'server_changed' }])
+      )
+      expect(await request('allow')).toBe(true)
+      select(false)
+      select(true)
+      service.recoverActiveSubscriptions()
+      expect(service.listSubscriptions().map((row) => row.status)).toEqual(['paused', 'paused'])
+      expect(delivery).toHaveBeenCalledTimes(2)
+    } finally {
+      await Promise.all([one.close(), other.close()])
+      await service._doStop()
+      await manager.setEnabled(id, false)
+    }
+  }, 15000)
+
+  it('coordinates hosted Tasks on the issuing connection and delivers input and results only to their owner', async () => {
+    const { id, server, a, b, bridge, catalog } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', () => {
+        const store=new InMemoryTaskStore()
+        const tasks=new TasksExtension(store)
+        const events=new EventsExtension()
+        events.registerEvent('review.finished',{emitOnly:true,payloadSchema:fromJsonSchema({type:'object'})})
+        const skills=new SkillsExtension({source:{async list(){return {skills:[]}},async get(){},async read(){}}})
+        const mcp=new McpServer({name:'reviews',version:ctx.version},{extensions:[events,skills,tasks]})
+        mcp.server.onclose=()=>store.close()
+        mcp.registerPrompt('review',{},async()=>({messages:[{role:'user',content:{type:'text',text:'Review this'}}]}))
+        mcp.registerTool('now',{},async()=>({content:[{type:'text',text:'inline'}]}))
+        mcp.registerTool('review', {inputSchema:fromJsonSchema({type:'object',properties:{ask:{type:'boolean'}}})},async ({ask},request)=>{
+          const task = await tasks.create(request,{pollIntervalMs:1000,ttlMs:60000})
+          const handle=store.handle(task.taskId)
+          await handle.status('Checking')
+          if(ask) void handle.requireInput({workspace:inputRequired.listRoots(),confirm:{method:'elicitation/create',params:{
+            mode:'form',message:'Which team?',requestedSchema:{type:'object',properties:{team:{type:'string'}},required:['team']}
+          }}}).then(({confirm,workspace})=>handle.complete({content:[{type:'text',text:confirm.content.team}],structuredContent:{root:workspace.roots[0]?.uri}})).catch(()=>{})
+          return task
+        })
+        return mcp
+      })
+    `,
+      `import { fromJsonSchema } from '@modelcontextprotocol/server'
+      import { TasksExtension, InMemoryTaskStore } from '@modelcontextprotocol/server/ext/tasks'
+      import { EventsExtension } from '@modelcontextprotocol/server/ext/events'
+      import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills'`
+    )
+    const delivery = deliveryHarness()
+    const tasks = new McpTaskService()
+    MockApplicationUtils.setService('McpTaskService', tasks)
+    onTestFinished(() => MockApplicationUtils.clearService('McpTaskService'))
+    await tasks._doInit()
+    tasks.setFastPathMsForTesting(0)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    agentService.updateAgent(b, { mcps: [server.id] })
+    const [one, other] = await Promise.all([connectBridge(bridge('one', a)), connectBridge(bridge('other', b), true)])
+    const cancel = vi.spyOn(runtime, 'cancelTask')
+    const reply = Promise.withResolvers<Awaited<ReturnType<McpRuntimeService['requestInteraction']>>>()
+    const interaction = vi.spyOn(runtime, 'requestInteraction').mockReturnValue(reply.promise)
+    const start = async (client: Client, ask = false) => {
+      const result = await client.callTool({ name: 'review', arguments: { ask } })
+      const block = result.content[0]
+      if (block.type !== 'text') throw new Error('Expected task summary')
+      const { mcpTask } = JSON.parse(block.text)
+      expect(mcpTask).toMatchObject({ serverId: server.id, detached: true })
+      return mcpTask.taskId as string
+    }
+    try {
+      await catalog.refreshTools(server.id)
+      expect(runtime.getConnectedServerCapabilities(server.id)).toMatchObject({
+        tools: {},
+        resources: {},
+        prompts: {},
+        extensions: {
+          'io.modelcontextprotocol/events': {},
+          'io.modelcontextprotocol/skills': {},
+          'io.modelcontextprotocol/tasks': {}
+        }
+      })
+      expect((await one.callTool({ name: 'now', arguments: {} })).content).toEqual([{ type: 'text', text: 'inline' }])
+      expect(tasks.listTasks({ includeTerminal: true })).toEqual([])
+      const [first, second] = await Promise.all([start(one, true), start(other)])
+      const detail = (sessionId?: string) =>
+        mcpAutomationHandlers['/mcp-tasks/:id'].GET({
+          params: { id: first },
+          query: sessionId ? { sessionId } : undefined,
+          body: undefined
+        })
+      const sender = { senderId: 'desktop' }
+      expect(await detail()).toBeNull()
+      expect(await detail('other')).toBeNull()
+      expect(await detail('one')).toMatchObject({ id: first, sessionId: 'one', agentId: a })
+      expect(await tasks.getTask(first, { sessionId: 'two', refresh: true })).toBeNull()
+      expect(await tasks.getTask(first)).toBeNull()
+      expect(tasks.listTasks()).toEqual([])
+      expect(await mcpHandlers['mcp.task.cancel']({ taskId: first }, sender)).toBe(false)
+      expect(await tasks.cancelTask(first, { sessionId: 'other' })).toBe(false)
+      expect(await tasks.getTask(second, { sessionId: 'other', refresh: true })).toMatchObject({
+        status: 'working',
+        statusMessage: 'Checking',
+        agentId: b
+      })
+      const pending = await tasks.getTask(first, { sessionId: 'one', refresh: true })
+      expect(pending).toMatchObject({ status: 'input_required', sessionId: 'one', agentId: a })
+      expect(interaction).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: first, topicId: 'one', kind: 'elicitation' })
+      )
+      const foreignAnswer = {
+        taskId: first,
+        decision: 'accept' as const,
+        questionDigest: pending?.questionDigest ?? undefined,
+        value: { team: 'wrong' }
+      }
+      expect(await mcpHandlers['mcp.task.respond_input'](foreignAnswer, sender)).toBe(false)
+      expect(await mcpHandlers['mcp.task.respond_input']({ ...foreignAnswer, sessionId: 'other' }, sender)).toBe(false)
+      await expect(
+        tasks.respondToTaskInput({
+          taskId: first,
+          sessionId: 'one',
+          decision: 'accept',
+          value: { team: 'wrong' },
+          questionDigest: 'stale'
+        })
+      ).rejects.toThrow(/changed/)
+      reply.resolve({ requestId: 'team', decision: 'accept', value: { team: 'Reviewers' } })
+      await vi.waitFor(
+        async () =>
+          expect(await tasks.getTask(first, { sessionId: 'one', refresh: true })).toMatchObject({
+            status: 'completed',
+            result: {
+              content: [{ text: 'Reviewers' }],
+              structuredContent: { root: pathToFileURL(path.join(tempRoot, 'one')).href }
+            }
+          }),
+        { timeout: 3000 }
+      )
+      expect(delivery).toHaveBeenCalledWith(
+        expect.objectContaining({ receiverSessionId: 'one', wakeupKind: 'mcp-task' })
+      )
+      expect(interaction).toHaveBeenCalledTimes(1)
+      const count = delivery.mock.calls.length
+      const third = await start(one)
+      const active = await tasks.getTask(third, { sessionId: 'one' })
+      agentService.updateAgent(a, { mcps: [] })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith(server.id, active?.remoteTaskId, expect.anything()))
+      expect(await tasks.getTask(third, { sessionId: 'one', refresh: true })).toMatchObject({
+        status: 'cancelled',
+        result: null
+      })
+      expect(tasks.listTasks({ sessionId: 'other' })).toMatchObject([{ id: second, status: 'working' }])
+      tasks.flushPendingWakeups()
+      expect(delivery.mock.calls).toHaveLength(count)
+      expect(await mcpHandlers['mcp.task.cancel']({ taskId: second, sessionId: 'other' }, sender)).toBe(true)
+      expect(await tasks.getTask(second, { sessionId: 'other' })).toMatchObject({ status: 'cancelled' })
+      const last = await start(other)
+      const before = delivery.mock.calls.length
+      await manager.setEnabled(id, false)
+      await manager.setEnabled(id, true)
+      await catalog.refreshTools(server.id)
+      expect(await tasks.getTask(last, { sessionId: 'other', refresh: true })).toMatchObject({
+        status: 'cancelled',
+        result: null
+      })
+      tasks.flushPendingWakeups()
+      expect(delivery.mock.calls).toHaveLength(before)
+    } finally {
+      reply.resolve({ requestId: 'team', decision: 'cancel' })
+      await Promise.all([one.close(), other.close()])
+      await tasks._doStop()
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('loads paginated hosted Skills through the Agent tools and never exposes their template to direct reads', async () => {
+    const { id, server, a, b, bridge } = await hostedBridge(
+      `
+      ctx.registerMcpServer('review', async () => {
+        const files = {
+          'SKILL.md':'---\\nname: review\\ndescription: Review a patch\\n---\\nRead references/info.md.',
+          'references/info.md':'Only the verified attachment.'
+        }
+        const baseUri = 'docs://workflows/'
+        const entry = await skillEntry('review',files,{baseUri})
+        const skills = new SkillsExtension({baseUri,source:{
+          async list({cursor}) {return cursor === 'page-2' ? {skills:[entry]} : {skills:[],nextCursor:'page-2'}},
+          async get(uri) {return uri === entry.uri ? entry : undefined},
+          async listResources() { return [{name:'review',uri:entry.uri}] },
+          async read(uri) {return {text:files[uri.slice((baseUri+'review/').length)] ?? 'not in the manifest'}}
+        }})
+        return new McpServer({name:'workflows',version:ctx.version},{extensions:[skills]})
+      })
+    `,
+      `import { SkillsExtension, skillEntry } from '@modelcontextprotocol/server/ext/skills'`
+    )
+    agentService.updateAgent(a, { mcps: [server.id] })
+    const agentSkills = (agentId: string, sessionId: string) =>
+      connectMcpTestClient(() => {
+        const tools = new SdkServer({ name: 'extensions', version: '1' })
+        registerRemoteMcpSkills(tools, agentId, sessionId)
+        return tools
+      })
+    const [one, other, direct] = await Promise.all([
+      agentSkills(a, 'one'),
+      agentSkills(b, 'other'),
+      connectBridge(bridge('one', a))
+    ])
+    const skillUri = 'docs://workflows/review/SKILL.md'
+    const fileUri = 'docs://workflows/review/references/info.md'
+    const identity = { server_id: server.id, skill_uri: skillUri }
+    const discover = (owner?: { agentId: string; sessionId: string }, includeDisabled = false) =>
+      mcpHandlers['mcp.server.list_skills'](
+        { serverId: server.id, requestId: crypto.randomUUID(), owner, includeDisabled },
+        { senderId: 'desktop' }
+      )
+    const owner = { agentId: a, sessionId: 'one' }
+    const read = (uri: string, client = one) =>
+      client.callTool({ name: 'read_mcp_skill_file', arguments: { ...identity, resource_uri: uri } })
+    const list = (client: Client) => client.callTool({ name: 'list_mcp_skills', arguments: {} })
+    const parse = (result: Awaited<ReturnType<typeof list>>) => {
+      expect(result.isError).not.toBe(true)
+      const block = result.content[0]
+      if (block.type !== 'text') throw new Error('Missing skill response')
+      return JSON.parse(block.text)
+    }
+    try {
+      expect((await direct.listTools()).tools).toEqual([])
+      expect((await direct.listResources()).resources).toEqual([])
+      expect((await direct.listResourceTemplates()).resourceTemplates).toEqual([])
+      expect(await discover()).toEqual([])
+      expect(await discover({ agentId: b, sessionId: 'other' })).toEqual([])
+      expect(await discover({ agentId: b, sessionId: 'one' })).toEqual([])
+      expect(await discover(owner)).toMatchObject([{ serverId: server.id, uri: skillUri }])
+      expect(parse(await list(one))).toMatchObject([{ serverId: server.id, skills: [{ ...identity, name: 'review' }] }])
+      expect(parse(await list(other))).toEqual([])
+      expect((await read(fileUri, other)).isError).toBe(true)
+      expect(parse(await one.callTool({ name: 'load_mcp_skill', arguments: identity }))).toMatchObject({
+        entry: { serverId: server.id, uri: skillUri },
+        content: { text: expect.stringContaining('Read references/info.md.') }
+      })
+      expect(parse(await read(fileUri))).toMatchObject({
+        origin: { serverId: server.id, skillUri },
+        content: { text: 'Only the verified attachment.' }
+      })
+      for (const uri of ['docs://workflows/review/unlisted.md', 'docs://workflows/review/%2e%2e/other.md']) {
+        expect((await read(uri)).isError).toBe(true)
+      }
+      for (const uri of [skillUri, fileUri]) await expect(direct.readResource({ uri })).rejects.toThrow()
+      await expect(runtime.getSkill(server.id, skillUri)).rejects.toThrow()
+      const get = runtime.getSkill.bind(runtime)
+      vi.spyOn(runtime, 'getSkill').mockImplementationOnce(async (...args) => {
+        const entry = await get(...args)
+        agentService.updateAgent(a, { mcps: [] })
+        agentService.updateAgent(a, { mcps: [server.id] })
+        return entry
+      })
+      expect((await read(fileUri)).isError).toBe(true)
+      expect(parse(await read(fileUri))).toMatchObject({ content: { text: 'Only the verified attachment.' } })
+      mcpServerService.update(server.id, { skillPermissions: { [skillUri]: 'disabled' } })
+      expect(await discover(owner, true)).toEqual([])
+      expect(parse(await list(one))).toEqual([{ serverId: server.id, skills: [] }])
+      expect((await read(fileUri)).isError).toBe(true)
+    } finally {
+      await Promise.all([one.close(), other.close(), direct.close()])
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('admits only published hosted resources and prompts and invalidates old mounts', async () => {
+    const { id, server, a, b, bridge } = await hostedBridge(`
+      ctx.registerMcpServer('review', () => {
+        const server = new Server({name:'docs',version:'1'}, {capabilities:{
+          resources:{subscribe:true, listChanged:true}, prompts:{listChanged:true}
+        }})
+        server.setRequestHandler('resources/list', async () => ({resources:[
+          {name:'notes',uri:'docs://notes'}, {name:'app',uri:'ui://private/app'}
+        ]}))
+        server.setRequestHandler('resources/templates/list', async () => ({
+          resourceTemplates:[{name:'item',uriTemplate:'docs://items/{id}'}]
+        }))
+        server.setRequestHandler('resources/read', async ({params:{uri}}) => {
+          if (uri === 'docs://items/change') {
+            await server.sendResourceUpdated({uri:'docs://notes'})
+            await server.sendResourceListChanged()
+            await server.sendPromptListChanged()
+          }
+          return {contents:[{uri:uri === 'docs://items/mismatch' ? 'docs://other' : uri, text:uri}]}
+        })
+        server.setRequestHandler('prompts/list', async () => ({
+          prompts:[{name:'review',arguments:[{name:'id',required:true}]}]
+        }))
+        server.setRequestHandler('prompts/get', async ({params}) => ({
+          messages:[{role:'user',content:{type:'text',text:'Review '+params.arguments.id}}]
+        }))
+        return server
+      })
+    `)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    agentService.updateAgent(b, { mcps: [server.id] })
+    const one = await connectBridge(bridge('one', a), true)
+    const other = await connectBridge(bridge('other', b))
+    const read = (client: Client, uri: string) => client.readResource({ uri }, { cacheMode: 'refresh' })
+    const prompt = (client: Client, name: string) => client.getPrompt({ name, arguments: { id: '42' } })
+    try {
+      const window = { senderId: 'desktop' }
+      const source = { serverId: server.id, owner: { agentId: a, sessionId: 'one' } }
+      const foreign = { serverId: server.id, owner: { agentId: b, sessionId: 'one' } }
+      const preview = (input: typeof source, uri = 'docs://notes') =>
+        mcpHandlers['mcp.server.read_resource_preview']({ ...input, uri, maxChars: 4 }, window)
+      const render = (input: typeof source) =>
+        mcpHandlers['mcp.server.get_prompt']({ ...input, name: 'review', args: { id: '42' } }, window)
+      for (const input of [{ serverId: server.id }, foreign]) {
+        expect(await mcpHandlers['mcp.server.list_resources'](input, window)).toEqual([])
+        expect(await mcpHandlers['mcp.server.list_prompts'](input, window)).toEqual([])
+      }
+      expect(await mcpHandlers['mcp.server.list_resources'](source, window)).toMatchObject([
+        { serverId: server.id, uri: 'docs://notes' }
+      ])
+      expect(await mcpHandlers['mcp.server.list_prompts'](source, window)).toMatchObject([
+        { serverId: server.id, name: 'review' }
+      ])
+      expect(await preview(source)).toMatchObject({ text: 'docs', totalChars: 12 })
+      expect(await render(source)).toMatchObject({ messages: [{ content: { text: 'Review 42' } }] })
+      await expect(preview(source, 'ui://private/app')).rejects.toThrow()
+      await expect(preview(foreign)).rejects.toThrow()
+      await expect(render(foreign)).rejects.toThrow()
+      expect(one.getServerCapabilities()).toMatchObject({
+        resources: { subscribe: true },
+        prompts: { listChanged: true }
+      })
+      expect(one.getServerCapabilities()?.tools).toBeUndefined()
+      expect(other.getServerCapabilities()?.tools).toBeUndefined()
+      expect((await other.listTools()).tools).toEqual([])
+      expect((await one.listResources()).resources).toEqual([{ name: 'notes', uri: 'docs://notes' }])
+      expect((await other.listResourceTemplates()).resourceTemplates).toEqual([
+        { name: 'item', uriTemplate: 'docs://items/{id}' }
+      ])
+      expect(await read(one, 'docs://notes')).toMatchObject({ contents: [{ text: 'docs://notes' }] })
+      expect(await read(other, 'docs://items/42')).toMatchObject({ contents: [{ text: 'docs://items/42' }] })
+      expect((await other.listPrompts()).prompts).toMatchObject([
+        { name: 'review', arguments: [{ name: 'id', required: true }] }
+      ])
+      expect(await prompt(one, 'review')).toMatchObject({
+        messages: [{ role: 'user', content: { text: 'Review 42' } }]
+      })
+      for (const uri of ['docs://private', 'docs://items/mismatch', 'ui://private/app'])
+        await expect(read(one, uri)).rejects.toThrow()
+      await expect(prompt(other, 'private')).rejects.toThrow()
+      const modernUpdated = vi.fn()
+      const catalogChanged = vi.fn()
+      other.setNotificationHandler('notifications/resources/updated', ({ params }) => modernUpdated(params.uri))
+      other.setNotificationHandler('notifications/resources/list_changed', () => catalogChanged('resources'))
+      other.setNotificationHandler('notifications/prompts/list_changed', () => catalogChanged('prompts'))
+      const stream = await other.listen({
+        resourceSubscriptions: ['docs://notes', 'docs://private'],
+        resourcesListChanged: true,
+        promptsListChanged: true
+      })
+      expect(stream.honoredFilter.resourceSubscriptions).toEqual(['docs://notes'])
+      await read(other, 'docs://items/change')
+      await vi.waitFor(
+        () => {
+          expect(modernUpdated).toHaveBeenCalledWith('docs://notes')
+          expect(catalogChanged).toHaveBeenCalledWith('resources')
+          expect(catalogChanged).toHaveBeenCalledWith('prompts')
+        },
+        { timeout: 2500 }
+      )
+      await stream.close()
+      const updated = vi.fn()
+      one.setNotificationHandler('notifications/resources/updated', ({ params }) => updated(params.uri))
+      await expect(one.subscribeResource({ uri: 'docs://private' })).rejects.toThrow()
+      await one.subscribeResource({ uri: 'docs://notes' })
+      await read(other, 'docs://items/change')
+      await vi.waitFor(() => expect(updated).toHaveBeenCalledWith('docs://notes'))
+      await expect(
+        runtime.getResource({ serverId: server.id, uri: 'docs://notes', interactionContext: { sessionId: 'one' } })
+      ).rejects.toThrow()
+      await expect(runtime.getPrompt({ serverId: server.id, name: 'review', args: { id: '42' } })).rejects.toThrow()
+      expect(await runtime.listPrompts(server.id)).toEqual([])
+      expect(await runtime.listResources(server.id)).toEqual([])
+      agentService.updateAgent(a, { mcps: [] })
+      agentService.updateAgent(a, { mcps: [server.id] })
+      await expect(read(one, 'docs://notes')).rejects.toThrow()
+      await expect(prompt(one, 'review')).rejects.toThrow()
+      await read(other, 'docs://items/change')
+      expect(updated).toHaveBeenCalledTimes(1)
+      expect(modernUpdated).toHaveBeenCalledTimes(1)
+      expect(await prompt(other, 'review')).toMatchObject({ messages: [{ content: { text: 'Review 42' } }] })
+      const finalWatch = await other.listen({ resourceSubscriptions: ['docs://notes'] })
+      expect(finalWatch.honoredFilter.resourceSubscriptions).toEqual(['docs://notes'])
+      await manager.uninstall(id)
+      expect(mcpServerService.listBySourcePluginId(id)).toEqual([])
+      await expect(read(other, 'docs://notes')).rejects.toThrow()
+      await expect(prompt(other, 'review')).rejects.toThrow()
+      await finalWatch.close()
+    } finally {
+      await Promise.all([one.close(), other.close()])
+      if (registry.getHostedMcpServer(id, server.id)) await manager.setEnabled(id, false)
+    }
+  })
 
   it('binds each hosted bridge to the mounted Agent and session, independent of pages and other requests', async () => {
     const { id, server, a, b, bridge, catalog } = await hostedBridge()
@@ -1260,10 +1840,11 @@ describe('PluginManagerService (SQLite integration)', () => {
       const read = (client: Client) =>
         client.callTool({
           name: 'get_pull_request',
-          arguments: { number: 42, sessionId: 'other', workspacePath: 'forged' }
+          arguments: { number: 42, sessionId: 'other', workspacePath: 'forged' },
+          _meta: { agentId: b, sessionId: 'other', workspacePath: 'forged' }
         })
       const expected = (sid: string) => ({
-        content: [{ type: 'text', text: ['get_pull_request', id, a, sid, path.join(tempRoot, sid), 42].join('|') }]
+        structuredContent: { pluginId: id, uri: pathToFileURL(path.join(tempRoot, sid)).href, number: 42 }
       })
       expect(await Promise.all([read(one), read(two)])).toMatchObject([expected('one'), expected('two')])
       agentService.updateAgent(a, { mcps: [] })
@@ -1280,20 +1861,98 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('keeps the Agent available during a slow hosted handshake and negotiates all capabilities on reconnect', async () => {
+    const { id, server, a, bridge, catalog } = await hostedBridge(`
+      ctx.registerMcpServer('review', () => {
+        const mcp = new McpServer({name:'notes',version:ctx.version})
+        mcp.registerPrompt('review',{},async()=>({messages:[{role:'user',content:{type:'text',text:'Ready'}}]}))
+        return mcp
+      })
+    `)
+    agentService.updateAgent(a, { mcps: [server.id] })
+    const entry = registry.getHostedMcpServer(id, server.id)!
+    const open = entry.open.bind(entry)
+    const release = Promise.withResolvers<void>()
+    vi.spyOn(entry, 'open').mockImplementationOnce(async (context) => {
+      await release.promise
+      return open(context)
+    })
+    try {
+      const pending = await connectBridge(bridge('one', a))
+      try {
+        expect((await pending.listTools()).tools).toEqual([])
+        expect(pending.getServerCapabilities()?.prompts).toBeUndefined()
+      } finally {
+        await pending.close()
+      }
+      release.resolve()
+      await catalog.warmToolsCache(server.id)
+      const client = await connectBridge(bridge('one', a))
+      try {
+        expect(client.getServerCapabilities()?.tools).toBeUndefined()
+        expect(client.getServerCapabilities()?.resources).toBeUndefined()
+        expect((await client.listPrompts()).prompts).toMatchObject([{ name: 'review' }])
+      } finally {
+        await client.close()
+      }
+    } finally {
+      release.resolve()
+      await manager.setEnabled(id, false)
+    }
+  })
+
+  it('defers a live update while a hosted server factory is opening and closes the instance once', async () => {
+    const { id, server, catalog, preview, confirm, retry } = await hostedBridge()
+    const release = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const entry = registry.getHostedMcpServer(id, server.id)!
+    const open = entry.open.bind(entry)
+    const closed = vi.fn()
+    vi.spyOn(entry, 'open').mockImplementationOnce(async (context) => {
+      const instance = await open(context)
+      const protocol = 'server' in instance ? instance.server : instance
+      protocol.onclose = closed
+      started.resolve()
+      await release.promise
+      return instance
+    })
+    const upgrade = await preview()
+    const discovery = catalog.refreshTools(server.id)
+    try {
+      await started.promise
+      expect(await confirm(upgrade)).toMatchObject({ version: '1.0.0' })
+      expect((await manager.getCatalogItem(id))?.official?.pending?.timing).toBe('busy')
+      expect(entry.signal.aborted).toBe(false)
+      release.resolve()
+      await discovery
+      expect(await retry()).toMatchObject({ version: '1.1.0' })
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(entry.signal.aborted).toBe(true)
+    } finally {
+      release.resolve()
+      await discovery.catch(() => undefined)
+      await manager.setEnabled(id, false)
+    }
+  })
+
   it('cancels only the unmounted Agent and defers a live update until the other hosted call finishes', async () => {
     const { id, server, a, b, bridge, catalog, preview, confirm, retry } = await hostedBridge()
     const release = Promise.withResolvers<void>()
     const calls = new Map<string, AbortSignal>()
-    const callTool = vi.fn(async (_name: string, _args: unknown, scope: PluginMcpCall) => {
-      calls.set(scope.agentId, scope.signal)
+    const instance = new Server({ name: 'review', version: '1' }, { capabilities: { tools: {} } })
+    instance.setRequestHandler('tools/list', async () => ({
+      tools: [{ name: 'get_pull_request', inputSchema: { type: 'object' } }]
+    }))
+    const callTool = vi.fn(async (label: string, signal: AbortSignal) => {
+      calls.set(label, signal)
       await release.promise
-      return { content: [{ type: 'text' as const, text: scope.agentId }] }
+      return { content: [{ type: 'text' as const, text: label }] }
     })
+    instance.setRequestHandler('tools/call', ({ params }, ctx) =>
+      callTool(String(params.arguments?.label), ctx.mcpReq.signal)
+    )
     const endpoint = registry.getHostedMcpServer(id, server.id)!
-    vi.spyOn(endpoint, 'open').mockReturnValue({
-      listTools: () => [{ name: 'get_pull_request', inputSchema: { type: 'object' } }],
-      callTool
-    })
+    vi.spyOn(endpoint, 'open').mockReturnValue(instance)
     const clients: Client[] = []
     const connect = async (sid: string, agentId: string) => {
       agentService.updateAgent(agentId, { mcps: [server.id] })
@@ -1308,8 +1967,9 @@ describe('PluginManagerService (SQLite integration)', () => {
       await catalog.refreshTools(server.id)
       const update = await preview()
       const [one, other] = await Promise.all([connect('one', a), connect('other', b)])
-      const read = (client: Client) => client.callTool({ name: 'get_pull_request', arguments: { number: 42 } })
-      const outcomes = Promise.allSettled([read(one), read(other)])
+      const read = (client: Client, label: string) =>
+        client.callTool({ name: 'get_pull_request', arguments: { label } })
+      const outcomes = Promise.allSettled([read(one, a), read(other, b)])
       await vi.waitFor(() => expect(calls.size).toBe(2))
       agentService.updateAgent(a, { mcps: [] })
       expect(calls.get(a)!.aborted).toBe(true)
@@ -1322,7 +1982,7 @@ describe('PluginManagerService (SQLite integration)', () => {
         { status: 'fulfilled', value: { content: [{ text: b }] } }
       ])
       expect(await retry()).toMatchObject({ version: '1.1.0' })
-      await expect(read(other)).rejects.toThrow()
+      await expect(read(other, b)).rejects.toThrow()
       expect(callTool).toHaveBeenCalledTimes(2)
       expect(endpoint.signal.aborted).toBe(true)
     } finally {
@@ -1343,10 +2003,12 @@ describe('PluginManagerService (SQLite integration)', () => {
     const name = 'get_pull_request'
     const args = { number: 42 }
     const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'PR 42' }] }))
-    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue({
-      listTools: () => [{ name, inputSchema: { type: 'object' } }],
-      callTool
-    })
+    const instance = new Server({ name: 'review', version: '1' }, { capabilities: { tools: {} } })
+    instance.setRequestHandler('tools/list', async () => ({
+      tools: [{ name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }]
+    }))
+    instance.setRequestHandler('tools/call', callTool)
+    vi.spyOn(registry.getHostedMcpServer(id, server.id)!, 'open').mockReturnValue(instance)
     const select = (enabled: boolean) => agentService.updateAgent(a, { mcps: enabled ? [server.id] : [] })
     const configure = (enabled: boolean) =>
       mcpServerService.update(server.id, { toolSettings: { [name]: { autoApprove: false, enabled } } })
@@ -1524,17 +2186,17 @@ describe('PluginManagerService (SQLite integration)', () => {
       `
       if(ctx.version!=='1.2.0') ctx.registerMcpServer('review', () => {
         let fail = ctx.version === '1.1.0'
-        return {
-          listTools() {
-            if(fail) { fail=false; throw new Error('discovery offline') }
-            return [ctx.version==='1.0.0'?'before':'after','unchanged'].map(name=>({
-              name, inputSchema:{type:'object'},annotations:{readOnlyHint:true}
-            }))
-          },
-          async callTool(){return {content:[{type:'text',text:'unexpected'}]}}
-        }
+        const server = new Server({name:'review',version:ctx.version}, {capabilities:{tools:{}}})
+        server.setRequestHandler('tools/list', async () => {
+          if(fail) { fail=false; throw new Error('discovery offline') }
+          return {tools:[ctx.version==='1.0.0'?'before':'after','unchanged'].map(name=>({
+            name, inputSchema:{type:'object'},annotations:{readOnlyHint:true}
+          }))}
+        })
+        return server
       })
-    `
+    `,
+      serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
     const status = () => sharedCache.get(`mcp.status.${server.id}`)
@@ -1555,7 +2217,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const update = await preview()
     await confirm(update)
     expect(old.signal.aborted).toBe(true)
-    expect(() => old.open()).toThrow()
+    expect(() => old.open({ era: 'modern' })).toThrow()
     expect(status()).toMatchObject({ state: 'ready' })
     expect(tools()).toEqual([])
     await expect(catalog.refreshTools(server.id)).rejects.toThrow()
@@ -1591,11 +2253,17 @@ describe('PluginManagerService (SQLite integration)', () => {
       prepareOfficialServer,
       `
       let retry=false
-      ctx.registerMcpServer('review',()=>({
-        listTools(){return []},
-        close(){ if(!retry){retry=true;throw new Error("close failed")} }
-      }))
-    `
+      ctx.registerMcpServer('review',() => {
+        const server = new McpServer({ name:'review', version:ctx.version })
+        const close = server.close.bind(server)
+        server.close = async () => {
+          if (!retry) { retry=true; throw new Error('close failed') }
+          await close()
+        }
+        return server
+      })
+    `,
+      serverImports
     )
     const [server] = mcpServerService.listBySourcePluginId(id)
     await runtime.listTools(server.id)

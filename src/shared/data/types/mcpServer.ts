@@ -7,6 +7,8 @@
 
 import * as z from 'zod'
 
+import type * as Protocol from '@cherrystudio/protocol/domain/mcp'
+
 // ============================================================================
 // Shared Sub-Schemas
 // ============================================================================
@@ -20,8 +22,12 @@ export const McpConfigSampleSchema = z.object({
 export type McpConfigSample = z.infer<typeof McpConfigSampleSchema>
 
 /** MCP Server communication protocol */
-export const McpServerTypeSchema = z.enum(['stdio', 'sse', 'streamableHttp', 'inMemory'])
-export type McpServerType = z.infer<typeof McpServerTypeSchema>
+export const McpServerTypeSchema = z.enum([
+  'stdio',
+  'sse',
+  'streamableHttp',
+  'inMemory'
+]) satisfies z.ZodType<Protocol.McpServerType>
 
 /** MCP Server install source */
 export const McpServerInstallSourceSchema = z.enum([
@@ -31,8 +37,7 @@ export const McpServerInstallSourceSchema = z.enum([
   'protocol',
   'plugin',
   'unknown'
-])
-export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
+]) satisfies z.ZodType<Protocol.McpServerInstallSource>
 
 export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
@@ -180,6 +185,6 @@ export const McpServerSchema = z.strictObject({
   createdAt: z.iso.datetime().optional(),
   /** Last update timestamp (ISO string) */
   updatedAt: z.iso.datetime().optional()
-})
+}) satisfies z.ZodType<Protocol.McpServer>
 
-export type McpServer = z.infer<typeof McpServerSchema>
+export type McpServer = Protocol.McpServer & Omit<z.infer<typeof McpServerSchema>, keyof Protocol.McpServer>

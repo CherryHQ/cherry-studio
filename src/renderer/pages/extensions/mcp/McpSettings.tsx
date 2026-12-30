@@ -5,6 +5,13 @@ import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import type {
+  McpServerType,
+  McpPrompt,
+  McpResource,
+  McpResourceTemplate,
+  McpTool
+} from '@cherrystudio/protocol/domain/mcp'
 import {
   Alert,
   Button,
@@ -49,8 +56,7 @@ import { cn } from '@renderer/utils/style'
 import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
+import type { McpServer } from '@shared/data/types/mcpServer'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 import { encodeVaultSecretKey } from '@shared/utils/vault'
 
