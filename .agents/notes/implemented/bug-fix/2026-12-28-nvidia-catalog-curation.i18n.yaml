@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-28-nvidia-catalog-curation.md
+2026-12-28-nvidia-catalog-curation.md: 276e097d555fd048d1157c3d97d0e5fe96724d45
+2026-12-28-nvidia-catalog-curation.zh.md: 38302af38d53c8a58ed65445c7cf68311119416e

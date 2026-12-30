@@ -4,10 +4,14 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
+import { modelHandlers } from '@data/api/handlers/models'
+import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { mergePresetModel, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { isAudioModel, isVideoModel, isVisionModel } from '@shared/utils/model'
+
+import nvidiaLiveModels from '../../../../../packages/provider-registry/src/__tests__/fixtures/nvidia-live-models.json'
 
 describe('ProviderRegistryService explicit provider context', () => {
   const dbh = setupTestDatabase()
@@ -189,5 +193,118 @@ describe('ProviderRegistryService explicit provider context', () => {
         cacheWrite: free
       })
     }
+  })
+
+  it('resolves every live NVIDIA model to a preset and lists exactly the served models', async () => {
+    const context = {
+      id: 'nvidia',
+      presetProviderId: 'nvidia',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+    // Shared fixture (packages/provider-registry tests): live list verified
+    // against `GET /v1/models` on 2026-12-28. Decision-endpoint models stay
+    // resolvable via creator entries but are not offered as chat presets.
+    const liveModelIds: readonly string[] = nvidiaLiveModels.liveModelIds
+    const decisionModelIds: readonly string[] = nvidiaLiveModels.decisionModelIds
+    const resolveServed = (apiModelId: string) => {
+      const { presetModel, registryOverride, reasoningProfile } = providerRegistryService.resolveModel(
+        context,
+        apiModelId
+      )
+      if (!presetModel) throw new Error(`${apiModelId} did not match the registry`)
+      return {
+        presetModel,
+        merged: mergePresetModel(
+          presetModel,
+          registryOverride,
+          context.id,
+          reasoningProfile.wire,
+          reasoningProfile.support
+        )
+      }
+    }
+
+    for (const apiModelId of liveModelIds) {
+      expect(resolveServed(apiModelId).presetModel.id).toBeTruthy()
+    }
+
+    const cosmos = resolveServed('nvidia/cosmos-reason2-8b')
+    expect(cosmos.merged).toMatchObject({ name: 'Cosmos Reason2 8B', contextWindow: 256000 })
+    expect(cosmos.merged.capabilities).toContain('reasoning')
+    expect(isVisionModel(cosmos.merged)).toBe(true)
+    // The chat transport cannot deliver video parts to this host, so no
+    // NVIDIA offer may advertise video input — including offers whose base
+    // models claim video intrinsically (Qwen4, Kimi, GLM, MiniMax, Step,
+    // Nemotron Super VL / Nano Omni) and the video-only detector. The
+    // detector's only documented input is video, so its offer falls back to
+    // the text claim released v5 clients honor (never an empty list).
+    expect(isVideoModel(cosmos.merged)).toBe(false)
+    expect(cosmos.merged.inputModalities).toEqual(['text', 'image'])
+    for (const apiModelId of [
+      'qwen/qwen4-35b-a3b',
+      'moonshotai/kimi-k3.1-pro',
+      'minimaxai/minimax-m3.1-flash',
+      'z-ai/glm-5.3-flash',
+      'stepfun-ai/step-5-preview',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'
+    ]) {
+      const { merged } = resolveServed(apiModelId)
+      expect(isVideoModel(merged), apiModelId).toBe(false)
+      expect(merged.capabilities, apiModelId).not.toContain('video-recognition')
+      expect(merged.inputModalities, apiModelId).not.toContain('video')
+    }
+    // Nano Omni keeps its audio claim; only video is undeliverable here.
+    expect(resolveServed('nvidia/nemotron-3-nano-omni-30b-a3b-reasoning').merged.inputModalities).toEqual([
+      'text',
+      'image',
+      'audio'
+    ])
+    const detector = resolveServed('nvidia/ai-synthetic-video-detector')
+    expect(isVideoModel(detector.merged)).toBe(false)
+    expect(detector.merged.inputModalities).toEqual(['text'])
+    expect(detector.merged.capabilities).not.toContain('video-recognition')
+    expect(detector.merged.capabilities).not.toContain('file-input')
+
+    // The hosted endpoint is free; $0 override pricing must not leak the base
+    // models' paid rates from other providers (#28198 review).
+    for (const apiModelId of [
+      'moonshotai/kimi-k3.1-pro',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'z-ai/glm-5.3-flash',
+      'google/gemma-3-12b-it',
+      'qwen/qwen4-35b-a3b'
+    ]) {
+      const { merged } = resolveServed(apiModelId)
+      expect(merged.pricing?.input?.perMillionTokens).toBe(0)
+      expect(merged.pricing?.output?.perMillionTokens).toBe(0)
+    }
+
+    const listed = providerRegistryService.listProviderRegistryModels({
+      providerId: 'nvidia',
+      presetProviderId: 'nvidia'
+    })
+    expect(listed.map((model) => model.apiModelId).sort()).toEqual(
+      liveModelIds.filter((id) => !decisionModelIds.includes(id)).sort()
+    )
+    // Regression for #28198: a live id with an exact catalog entry must keep its preset link.
+    expect(listed.find((model) => model.apiModelId === 'nvidia/cosmos-reason2-8b')?.presetModelId).toBe(
+      'cosmos-reason2-8b'
+    )
+
+    // The listing assigns that link during projection, so also prove the
+    // reported `preset_model_id = NULL` symptom is gone on the real creation
+    // path (model handler -> ModelService.create -> persisted row).
+    dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'nvidia', presetProviderId: 'nvidia', name: 'NVIDIA', orderKey: 'a0' })
+      .run()
+    // Earlier tests in this file stub the global DB away; point it back at the test DB for creation.
+    vi.spyOn(application.get('DbService'), 'getDb').mockImplementation(() => dbh.db)
+    await modelHandlers['/models'].POST({
+      body: [{ providerId: 'nvidia', modelId: 'nvidia/cosmos-reason2-8b', name: 'Cosmos Reason2 8B' }]
+    })
+    const rows = dbh.db.select().from(userModelTable).all()
+    expect(rows.find((row) => row.modelId === 'nvidia/cosmos-reason2-8b')?.presetModelId).toBe('cosmos-reason2-8b')
   })
 })

@@ -17152,6 +17152,17 @@
       }
     },
     {
+      "capabilities": ["reasoning", "image-recognition", "video-recognition", "file-input"],
+      "contextWindow": 256000,
+      "id": "cosmos-reason2-8b",
+      "inputModalities": ["text", "image", "video"],
+      "metadata": {},
+      "name": "Cosmos Reason2 8B",
+      "openWeights": true,
+      "outputModalities": ["text"],
+      "ownedBy": "nvidia"
+    },
+    {
       "capabilities": ["embedding"],
       "id": "embed-qa-4",
       "inputModalities": ["text"],
@@ -17204,6 +17215,15 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [],
+      "id": "llama-3-1-nemoguard-8b-topic-control",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "Llama 3.1 NemoGuard 8B Topic Control",
+      "outputModalities": ["text"],
+      "ownedBy": "nvidia"
     },
     {
       "capabilities": [],
@@ -17334,6 +17354,18 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [],
+      "contextWindow": 131072,
+      "family": "nemotron",
+      "id": "nemotron-3-5-decision-8b",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "Nemotron 3.5 Decision 8B",
+      "openWeights": true,
+      "outputModalities": ["text"],
+      "ownedBy": "nvidia"
     },
     {
       "capabilities": ["embedding"],
@@ -21685,6 +21717,15 @@
           "perMillionTokens": 0
         }
       }
+    },
+    {
+      "capabilities": [],
+      "id": "pplx-decider-v1-3",
+      "inputModalities": ["text"],
+      "metadata": {},
+      "name": "Pplx Decider v1.3",
+      "outputModalities": ["text"],
+      "ownedBy": "perplexity"
     },
     {
       "capabilities": ["function-call", "reasoning", "image-recognition", "file-input"],
@@ -27178,5 +27219,5 @@
       "ownedBy": "zhipu"
     }
   ],
-  "version": "17b85a8b45b583e6"
+  "version": "80afd20bdc747bd7"
 }
