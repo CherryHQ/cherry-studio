@@ -98,7 +98,7 @@ async function renderPage({
   entries = [],
   work = [],
   workspaces = [],
-  settings = { mcps: [], disabledTools: [], permissionMode: 'auto', skills: [] },
+  settings = { mcps: [], knowledgeBaseIds: [], disabledTools: [], permissionMode: 'auto', skills: [] },
   ipcHandler
 }: {
   entries?: AssistantEntry[]
@@ -422,6 +422,7 @@ it('renders Memory and Quiet Hours tabs in SharedAssistantSettings and persists 
   const user = userEvent.setup()
   let currentSettings: PaSettings = {
     mcps: [],
+    knowledgeBaseIds: [],
     disabledTools: [],
     permissionMode: 'auto',
     skills: [],
@@ -607,7 +608,7 @@ it('manages MCP event subscriptions in SharedAssistantSettings Channels tab', as
   MockDataApiUtils.resetMocks()
   vi.mocked(dataApiService.get).mockImplementation(async (path) => {
     if (path === '/pa/settings') {
-      return { mcps: [], disabledTools: [], permissionMode: 'auto', skills: [] } as never
+      return { mcps: [], knowledgeBaseIds: [], disabledTools: [], permissionMode: 'auto', skills: [] } as never
     }
     if (path === '/mcp-servers') return { items: [], total: 0 } as never
     if (path === '/agent-channels') return [] as never

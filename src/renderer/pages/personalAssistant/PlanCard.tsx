@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp } from 'lucide-react'
-import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react'
+import { ChevronDown, ChevronUp, Radar } from 'lucide-react'
+import { type FormEvent, type ReactElement, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -867,7 +867,13 @@ function PlanEditFields({
   )
 }
 
-export function PlansPanel() {
+export function PlansPanel({
+  workspaceId,
+  onCreateAmbientWatch
+}: {
+  workspaceId?: string
+  onCreateAmbientWatch?: () => void
+} = {}) {
   const { t } = useTranslation()
   const pendingRuns = useRef(new Map<string, RunRequest>())
   const { data, error, isLoading, refetch } = useQuery('/pa/schedules', {
@@ -877,10 +883,33 @@ export function PlansPanel() {
     await refetch().catch(() => undefined)
   }
   useDataChange('/pa/schedules', () => void refresh())
+  const filteredPlans = useMemo(() => {
+    const list = data ?? []
+    return workspaceId ? list.filter((plan) => plan.workspaceId === workspaceId) : list
+  }, [data, workspaceId])
   return (
     <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'flex min-w-0 flex-col gap-3 p-3.5' }}>
+      {onCreateAmbientWatch ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-muted/30 px-3 py-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-xs font-medium text-foreground">
+              {t('personal_assistant.plan.ambient_watch.title')}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('personal_assistant.plan.ambient_watch.hint')}</p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onCreateAmbientWatch}
+            className="h-7 shrink-0 gap-1 text-xs">
+            <Radar aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{t('personal_assistant.plan.ambient_watch.action')}</span>
+          </Button>
+        </div>
+      ) : null}
       <PlanCards
-        plans={data ?? []}
+        plans={filteredPlans}
         failed={Boolean(error)}
         loading={isLoading || !data}
         emptyMessage={t('personal_assistant.plan.empty')}

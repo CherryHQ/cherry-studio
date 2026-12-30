@@ -84,6 +84,7 @@ describe('Personal Assistant shared settings', () => {
       expect(source).toEqual({
         agentId: global.agentId,
         mcps: [server.id],
+        knowledgeBaseIds: [],
         disabledTools: ['bash'],
         permissionMode: 'acceptEdits'
       })
@@ -199,6 +200,7 @@ describe('Personal Assistant shared settings', () => {
     expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
       agentId: global.agentId,
       mcps: [globalMcp.id],
+      knowledgeBaseIds: [],
       disabledTools: ['bash'],
       permissionMode: 'default'
     })
@@ -219,12 +221,14 @@ describe('Personal Assistant shared settings', () => {
     expect(getPaSettingsSource(global.mainSessionId, global.agentId)).toEqual({
       agentId: global.agentId,
       mcps: [globalMcp.id],
+      knowledgeBaseIds: [],
       disabledTools: ['bash'],
       permissionMode: 'acceptEdits'
     })
     expect(getPaSettingsSource(projectB.mainSessionId, projectB.agentId)).toEqual({
       agentId: global.agentId,
       mcps: [globalMcp.id],
+      knowledgeBaseIds: [],
       disabledTools: ['bash'],
       permissionMode: 'acceptEdits'
     })
@@ -248,6 +252,7 @@ describe('Personal Assistant shared settings', () => {
     expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
       agentId: global.agentId,
       mcps: [projectMcp.id],
+      knowledgeBaseIds: [],
       disabledTools: ['write'],
       permissionMode: 'auto'
     })
@@ -261,6 +266,7 @@ describe('Personal Assistant shared settings', () => {
     expect(getPaSettingsSource(projectA.mainSessionId, projectA.agentId)).toEqual({
       agentId: global.agentId,
       mcps: [globalMcp.id],
+      knowledgeBaseIds: [],
       disabledTools: ['bash'],
       permissionMode: 'acceptEdits'
     })

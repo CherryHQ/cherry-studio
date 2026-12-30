@@ -1,9 +1,10 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, inArray } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
+import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import type { DbOrTx } from '@data/db/types'
 import { t } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -41,6 +42,7 @@ function readSourceTx(tx: DbOrTx): PaSettingsSource {
     const defaults = parseBuiltinAgentDefaults(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT, definition)
     return {
       mcps: [],
+      knowledgeBaseIds: [],
       disabledTools: [...(defaults.disabledTools ?? [])],
       permissionMode: PaPermissionModeSchema.parse(defaults.configuration.permission_mode)
     }
@@ -60,7 +62,19 @@ function readSourceTx(tx: DbOrTx): PaSettingsSource {
     .where(eq(agentMcpServerTable.agentId, agentId))
     .orderBy(asc(agentMcpServerTable.createdAt))
     .all()
-  return { agentId, mcps: mcps.map(({ id }) => id), disabledTools: row.disabledTools, permissionMode: mode.data }
+  const knowledgeBaseIds = tx
+    .select({ id: agentKnowledgeBaseTable.knowledgeBaseId })
+    .from(agentKnowledgeBaseTable)
+    .where(eq(agentKnowledgeBaseTable.agentId, agentId))
+    .orderBy(asc(agentKnowledgeBaseTable.knowledgeBaseId))
+    .all()
+  return {
+    agentId,
+    mcps: mcps.map(({ id }) => id),
+    knowledgeBaseIds: knowledgeBaseIds.map(({ id }) => id),
+    disabledTools: row.disabledTools,
+    permissionMode: mode.data
+  }
 }
 
 export function getPaSettingsSource(sessionId: string, agentId: string): PaSettingsSource | undefined {
@@ -91,6 +105,7 @@ export function resolveSessionAgentSettings(sessionId: string, agent: AgentEntit
     agent: {
       ...agent,
       mcps: settings.mcps,
+      knowledgeBaseIds: settings.knowledgeBaseIds,
       disabledTools: settings.disabledTools,
       configuration: { ...agent.configuration, permission_mode: settings.permissionMode }
     }
@@ -125,6 +140,7 @@ export function readPaSettings(): PaSettings {
 
 export function updatePaSettings({
   mcps,
+  knowledgeBaseIds,
   skillUpdates,
   disabledTools,
   permissionMode,
@@ -152,6 +168,24 @@ export function updatePaSettings({
       }
       agentService.replaceMcpsTx(tx, id, mcps)
     }
+    if (knowledgeBaseIds !== undefined) {
+      if (knowledgeBaseIds.length > 0) {
+        const existing = tx
+          .select({ id: knowledgeBaseTable.id })
+          .from(knowledgeBaseTable)
+          .where(inArray(knowledgeBaseTable.id, knowledgeBaseIds))
+          .all()
+        const existingIds = new Set(existing.map((row) => row.id))
+        const missingId = knowledgeBaseIds.find((kbId) => !existingIds.has(kbId))
+        if (missingId) throw DataApiErrorFactory.notFound('KnowledgeBase', missingId)
+      }
+      tx.delete(agentKnowledgeBaseTable).where(eq(agentKnowledgeBaseTable.agentId, id)).run()
+      if (knowledgeBaseIds.length > 0) {
+        tx.insert(agentKnowledgeBaseTable)
+          .values(knowledgeBaseIds.map((knowledgeBaseId) => ({ agentId: id, knowledgeBaseId })))
+          .run()
+      }
+    }
     if (skillUpdates) {
       for (const update of skillUpdates) {
         if (update.isEnabled && !agentGlobalSkillService.getByIdTx(tx, update.skillId)?.isGlobalEnabled)
@@ -172,7 +206,13 @@ export function updatePaSettings({
     return { ...result, flushedBrief }
   })
   notifyCreated()
-  agentService.notifyAgentUpdated(binding.agentId, { mcps, skillUpdates, disabledTools, configuration })
+  agentService.notifyAgentUpdated(binding.agentId, {
+    mcps,
+    knowledgeBaseIds,
+    skillUpdates,
+    disabledTools,
+    configuration
+  })
   for (const { skillId } of skillUpdates ?? []) agentGlobalSkillService.notifyAgentSkillChange(skillId)
   notifyDataApiDataChange([
     { endpoint: '/pa/settings' },

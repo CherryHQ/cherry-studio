@@ -22,6 +22,7 @@ export const DEFAULT_PA_QUIET_HOURS: PaQuietHours = {
 
 export type PaSettings = {
   mcps: string[]
+  knowledgeBaseIds: string[]
   disabledTools: string[]
   permissionMode: PaPermissionMode
   skills: InstalledSkill[]
@@ -34,14 +35,19 @@ export const UpdatePaSettingsSchema = z
       .array(z.string().min(1))
       .transform((ids) => [...new Set(ids)])
       .optional(),
+    knowledgeBaseIds: z
+      .array(z.string().min(1))
+      .transform((ids) => [...new Set(ids)])
+      .optional(),
     disabledTools: AgentToolNameSetSchema.optional(),
     permissionMode: PaPermissionModeSchema.optional(),
     skillUpdates: AgentSkillUpdateListSchema.optional(),
     quietHours: PaQuietHoursSchema.optional()
   })
   .refine(
-    ({ mcps, disabledTools, permissionMode, skillUpdates, quietHours }) =>
+    ({ mcps, knowledgeBaseIds, disabledTools, permissionMode, skillUpdates, quietHours }) =>
       mcps !== undefined ||
+      knowledgeBaseIds !== undefined ||
       disabledTools !== undefined ||
       permissionMode !== undefined ||
       !!skillUpdates?.length ||

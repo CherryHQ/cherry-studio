@@ -475,6 +475,7 @@ export async function prepareDurableDesktop(
                 'reply',
                 'send_to_user',
                 'cancel_work',
+                'project',
                 CRON_TOOL_NAME,
                 'session_search',
                 'session_read'

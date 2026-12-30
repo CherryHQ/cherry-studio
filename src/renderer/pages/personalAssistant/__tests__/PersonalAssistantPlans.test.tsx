@@ -75,7 +75,7 @@ async function setup(schedulingEnabled?: true) {
   }
   const reads: Record<string, unknown> = {
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: null, configuration: {} },
-    '/pa/settings': { mcps: [], skills: [], disabledTools: [], permissionMode: 'auto' },
+    '/pa/settings': { mcps: [], knowledgeBaseIds: [], skills: [], disabledTools: [], permissionMode: 'auto' },
     '/providers': [],
     '/pa/conversation': {
       schedulingEnabled,

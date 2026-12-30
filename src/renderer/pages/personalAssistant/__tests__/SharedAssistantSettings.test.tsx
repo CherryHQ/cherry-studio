@@ -186,7 +186,13 @@ async function startPersonalAssistant(
 }
 
 it('saves individual composer changes to shared settings and adopts the returned bindings', async () => {
-  let shared: PaSettings = { mcps: ['mcp-report'], disabledTools: [], permissionMode: 'auto', skills: [skill] }
+  let shared: PaSettings = {
+    mcps: ['mcp-report'],
+    knowledgeBaseIds: [],
+    disabledTools: [],
+    permissionMode: 'auto',
+    skills: [skill]
+  }
   dataRequest.mockImplementation(async (req) => {
     if (req.path !== '/pa/settings') return missingFixture(req)
     if (req.method === 'PATCH')
@@ -212,7 +218,13 @@ it('saves individual composer changes to shared settings and adopts the returned
 })
 
 it('manages shared coordinator settings from Personal Assistant and syncs live updates', async () => {
-  let shared: PaSettings = { mcps: ['mcp-report'], disabledTools: [], permissionMode: 'auto', skills: [skill] }
+  let shared: PaSettings = {
+    mcps: ['mcp-report'],
+    knowledgeBaseIds: [],
+    disabledTools: [],
+    permissionMode: 'auto',
+    skills: [skill]
+  }
   const page = await startPersonalAssistant(async (req) => {
     if (req.path === '/pa/settings' && req.method === 'GET') return dataReply(req.id, shared)
     if (req.path === '/pa/settings' && req.method === 'PATCH') {
@@ -311,7 +323,13 @@ it('manages shared coordinator settings from Personal Assistant and syncs live u
 })
 
 it('manages projects directly inside Shared Assistant Settings', async () => {
-  const shared: PaSettings = { mcps: [], disabledTools: [], permissionMode: 'default', skills: [] }
+  const shared: PaSettings = {
+    mcps: [],
+    knowledgeBaseIds: [],
+    disabledTools: [],
+    permissionMode: 'default',
+    skills: []
+  }
   let scopes: ProjectScope[] = [alpha]
   const workspaces = [
     { id: alpha.workspaceId, name: alpha.name, path: '/tmp/alpha', type: 'user' as const },
@@ -381,4 +399,56 @@ it('manages projects directly inside Shared Assistant Settings', async () => {
       })
     ])
   )
+})
+
+it('authorizes knowledge bases in SharedAssistantSettings and exposes knowledge tools in Built-in tools', async () => {
+  let shared: PaSettings = {
+    mcps: [],
+    knowledgeBaseIds: [],
+    disabledTools: [],
+    permissionMode: 'auto',
+    skills: []
+  }
+  const page = await startPersonalAssistant(async (req) => {
+    if (req.path === '/pa/settings' && req.method === 'GET') return dataReply(req.id, shared)
+    if (req.path === '/pa/settings' && req.method === 'PATCH') {
+      shared = { ...shared, ...(req.body as Pick<UpdatePaSettings, 'knowledgeBaseIds'>) }
+      return dataReply(req.id, shared)
+    }
+    if (req.path === '/mcp-servers') return dataReply(req.id, { items: [], total: 0 })
+    if (req.path === '/knowledge-bases') {
+      return dataReply(req.id, {
+        items: [
+          { id: 'kb-docs', name: 'Product Docs', itemCount: 12, createdAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'kb-runbooks', name: 'Ops Runbooks', itemCount: 4, createdAt: '2026-01-02T00:00:00.000Z' }
+        ],
+        nextCursor: null
+      })
+    }
+    return undefined
+  })
+
+  await page.user.click(await screen.findByRole('button', { name: en['personal_assistant.shared_settings.title'] }))
+  const dialog = await screen.findByRole('dialog', { name: en['personal_assistant.shared_settings.title'] })
+
+  await page.user.click(within(dialog).getByRole('tab', { name: en['title.knowledge'] }))
+  expect(within(dialog).getByText(en['personal_assistant.shared_settings.knowledge_hint'])).toBeVisible()
+  const docsSwitch = await within(dialog).findByRole('switch', { name: 'Product Docs' })
+  await waitFor(() => expect(docsSwitch).toBeEnabled())
+  expect(docsSwitch).not.toBeChecked()
+  await page.user.click(docsSwitch)
+  expect(docsSwitch).toBeChecked()
+
+  await page.user.click(within(dialog).getByRole('button', { name: en['common.save'] }))
+  await waitFor(() =>
+    expect(page.requests.filter(({ method }) => method === 'PATCH')).toEqual([
+      expect.objectContaining({
+        path: '/pa/settings',
+        body: { knowledgeBaseIds: ['kb-docs'] }
+      })
+    ])
+  )
+
+  await page.user.click(within(dialog).getByRole('tab', { name: en['library.config.agent.section.tools.tab.tools'] }))
+  expect(await within(dialog).findByRole('switch', { name: en['agent.tools.builtin.kb_search.label'] })).toBeChecked()
 })
