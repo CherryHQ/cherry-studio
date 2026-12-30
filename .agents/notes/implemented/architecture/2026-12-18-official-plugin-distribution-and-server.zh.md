@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-18-official-plugin-distribution-and-server.md) | 中文
 
+[独立插件开发工具提案](../../proposed/architecture/2026-12-31-plugin-authoring-and-publication.md)计划让社区作者复用构建和压缩包校验能力。官方包身份、来源证明、目录签名和准入仍由本文约定。
+
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)允许经审批的版本在旧实例完整释放后免重启切换。签名发布、撤销、用户确认和重启恢复仍由本文约定。
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将官方包限定为服务端入口。分发信任与安装确认仍由本文约定。

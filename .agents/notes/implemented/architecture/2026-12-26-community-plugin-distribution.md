@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-26-community-plugin-distribution.zh.md)
 
+The [independent plugin tooling proposal](../../proposed/architecture/2026-12-31-plugin-authoring-and-publication.md) would move author commands out of the desktop checkout and replace the legacy community entry declarations and their preview fields for new releases. This decision continues to govern author identity, reviewed pins, unlisting and preview-only admission.
+
 ## Problem
 
 The [official plugin platform proposal](2026-12-18-official-plugin-distribution-and-server.md) defines first-party native plugin distribution for reviewed source under `plugins/`, but leaves independent community authors with no separate publication, review-pinning, or discovery contract. Merging every community plugin into the host repository couples independent releases to desktop releases, while letting community packages share official release jobs, naming, or catalog signing keys would collapse the trust boundary between first-party native code and third-party code.
