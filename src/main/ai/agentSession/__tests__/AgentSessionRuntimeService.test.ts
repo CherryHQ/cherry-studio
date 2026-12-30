@@ -180,7 +180,6 @@ vi.mock('@data/services/AgentSessionMessageService', async (importOriginal) => {
       hasSessionMessages: mocks.hasSessionMessages,
       hasSessionMessage: mocks.hasSessionMessage,
       stagedFollowups: mocks.stagedFollowups,
-      hasImportedToolHistoryTx: agentSessionMessageService.hasImportedToolHistoryTx.bind(agentSessionMessageService),
       applyToolApprovalDecision: mocks.applyToolApprovalDecision,
       applyPendingToolApprovalDecision: mocks.applyPendingToolApprovalDecision,
       retireAbandonedApproval: mocks.retireAbandonedApproval,

@@ -10,7 +10,7 @@ Pi Durable 的引导历史由 `projectionState.referenceHistory` 加上 `!hasCon
 
 ## Decision
 
-`handoffStatus` 与 `handoffCutoffMessageId` 是一次性产品历史交接的唯一状态。生产者只在存在 cutoff 时设为 `pending`（包括通过 `hasImportedToolHistoryTx` 识别的导入纯工具历史）；`projectionState.referenceHistory` 已从 schema 删除并由迁移从历史数据中剥离，`AgentSessionMessageService.hasContextModelInput` 也已移除。`resolveTurnHandover` 与 `resolvePendingSeedDirective` 统一承担全部交接判定（含 Pi Durable slash command），`readHistoryForDirective` 仅按指令纯序列化，不再二次检查 context 或消息代理谓词。
+`handoffStatus` 与 `handoffCutoffMessageId` 是一次性产品历史交接的唯一状态。生产者只在存在 cutoff（`hasVisibleHistory`）时设为 `pending`；`projectionState.referenceHistory` 已从 schema 删除并由迁移从历史数据中剥离，`AgentSessionMessageService.hasContextModelInput` 与特例性的 `hasImportedToolHistoryTx` 兜底也已移除。`resolveTurnHandover` 与 `resolvePendingSeedDirective` 统一承担全部交接判定（含 Pi Durable slash command），`readHistoryForDirective` 仅按指令纯序列化，不再二次检查 context 或消息代理谓词。
 
 Pi Durable 用两个经 `entry.admission` 串行化的操作替换 `initializeContext`：`seedReference(seedId, text)` 在单次 `native.commit()` 事务内原子检查 requestId、活跃 run、待处理 inbox 与已提交原生历史后再接纳带 `data: { seedId, headEligible: false }` 的 `cherry.reference-context` 写入，返回 `written`、`already-present` 或 `history-exists`；`syncDelta(deltaId, text)` 在任何时刻都允许带 `data: { deltaId, headEligible: false }` 的跨 agent 增量文本，并按 `deltaId` 幂等。无论 seed 已写入、已存在还是被拒绝，都确认 `handoffStatus` 为 `delivered`。被拒绝的 seed 返回 `handoffSuppressed`，宿主不再附加 `data-handoff` 分隔符；`contextMode` 显式传 `seed` 或 `delta`，不再从 requestId 字符串或序列化 header 推断。固定的 `@earendil-works/pi-durable` 补丁在 compaction `selectCut` 候选中排除了 `cherry.reference-context` 及任何 `data.headEligible === false` 的条目，使压缩能够摘要参考条目而不是把它钉为 `head`。
 
@@ -26,6 +26,6 @@ Pi Durable 用两个经 `entry.admission` 串行化的操作替换 `initializeCo
 
 - Regression — `packages/agent-runtime-pi-durable/tests/runtime.test.ts`：seed 接受、重复 seed 拒绝、并发 seed 原子串行化、原生用户输入或压缩后拒绝 seed、允许 delta 同步，以及 compaction 永不将 `cherry.reference-context` 的 seed/delta 条目选为 `head`。
 - Regression — `src/main/ai/agentSession/__tests__/sessionHistory.test.ts`：带有本地处理 `/goal` 命令和可见产品行的全新 Pi Durable 分支不会回放参考历史，且 `readHistoryForDirective` 严格按指令纯序列化。
-- Regression — `src/main/ai/agentSession/__tests__/sessionTransition.test.ts`：导入纯工具历史会设置 pending handoff cutoff，并在交付后停止回放，无需 `hasContextModelInput`。
+- Regression — `src/main/ai/agentSession/__tests__/sessionTransition.test.ts`：包含工具记录的导入历史会解析 pending handoff cutoff，并在交付后停止回放，无需 `hasContextModelInput`。
 - Regression — `src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.native.test.ts`：被拒绝的 seed 上报 `handoffSuppressed`，且不会把过期历史泄漏进原生请求。
 - Regression — `src/main/data/db/__tests__/agentThreadModelUpgrade.test.ts`：迁移移除 `projection_state.referenceHistory` 同时保留 handoff 字段。

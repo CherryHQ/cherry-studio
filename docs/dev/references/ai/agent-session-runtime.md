@@ -1566,8 +1566,7 @@ existing migration below.
 `AgentRuntimeCommand.context` when `resolveTurnHandover` (or `resolvePendingSeedDirective`,
 also used by `PiDurableRuntimeConnection.runSlashCommand`) emits a `full` or `delta`
 `HistoryDirective` (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`inspectTurnBranchTx`, `planSessionTransitionTx`, and branch reservation helpers, including
-imported tool-only transcripts via `hasImportedToolHistoryTx`). `readHistoryForDirective`
+`inspectTurnBranchTx`, `planSessionTransitionTx`, and branch reservation helpers). `readHistoryForDirective`
 delegates to the pure serializer in `sessionHistory.ts`, which walks `beforeMessageId`, clamps
 slices strictly to `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the
 current input and unfinished deliveries, folds only turns strictly before a verified

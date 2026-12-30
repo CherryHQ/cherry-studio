@@ -21,7 +21,6 @@ import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 import { DEFAULT_HANDOFF_MAX_TOKENS } from './sessionHistory'
 import {
   asProductMessageId,
-  hasImportedToolHistoryTx,
   isLiveRuntimeKind,
   planSessionTransitionTx,
   type ProductMessageId,
@@ -295,6 +294,8 @@ export function resolveTurnHandover(
     preTurnHead
   )
 
+  if (!hasVisibleHistory) return { history: { kind: 'none' } }
+
   if (effectiveContext?.handoffStatus === 'pending' && effectiveContext.handoffCutoffMessageId !== null) {
     return {
       history: {
@@ -302,23 +303,8 @@ export function resolveTurnHandover(
         cutoffMessageId: asProductMessageId(effectiveContext.handoffCutoffMessageId),
         maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
       },
-      ...(hasVisibleHistory
-        ? { handoff: buildContextHandoffData('full', lastCommittedAgent, latestContext, input.agent) }
-        : {})
+      handoff: buildContextHandoffData('full', lastCommittedAgent, latestContext, input.agent)
     }
-  }
-
-  if (!hasVisibleHistory) {
-    if (!effectiveContext && hasImportedToolHistoryTx(db, input.sessionId, preTurnHead)) {
-      return {
-        history: {
-          kind: 'full',
-          cutoffMessageId: asProductMessageId(preTurnHead),
-          maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
-        }
-      }
-    }
-    return { history: { kind: 'none' } }
   }
 
   if (

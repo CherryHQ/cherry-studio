@@ -17,7 +17,6 @@ import {
 } from '@shared/ai/localAgent'
 
 import {
-  hasImportedToolHistoryTx,
   inspectTurnBranchTx,
   planSessionTransitionTx,
   resolveBranchContextAllocationTx,
@@ -205,7 +204,7 @@ export function localContext(
         target.kind === 'new'
           ? target.handoffCutoffMessageId !== undefined
             ? target.handoffCutoffMessageId
-            : allocation.hasVisibleHistory || hasImportedToolHistoryTx(tx, sessionId, anchorMessageId)
+            : allocation.hasVisibleHistory
               ? anchorMessageId
               : null
           : null
