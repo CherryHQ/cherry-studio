@@ -595,6 +595,7 @@ function VoiceSettings() {
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return
     let current = true
+    // Any preparation refreshes the list: one can finish after the user has switched to another language.
     setAsrLocales(undefined)
     if (effectiveRecognitionModel && recognitionDescriptor?.localeSelection) {
       const inspection = voiceService.listTranscriptionLocales(effectiveRecognitionModel)
@@ -610,7 +611,7 @@ function VoiceSettings() {
     return () => {
       current = false
     }
-  }, [effectiveRecognitionModel, recognitionDescriptor, queryRevision, localePreparation])
+  }, [effectiveRecognitionModel, recognitionDescriptor, queryRevision, localePreparations])
 
   useEffect(() => {
     if (installingRecognitionLocaleRef.current) return

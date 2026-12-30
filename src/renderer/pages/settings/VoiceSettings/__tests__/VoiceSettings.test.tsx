@@ -1041,6 +1041,39 @@ describe('VoiceSettings', () => {
     expect(voice.install).not.toHaveBeenCalled()
   })
 
+  it('offers a language as installed after its background download finished while another one was selected', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.language', 'zh-CN')
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    const view = render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    expect(screen.getByRole('option', { name: /Chinese/ })).toHaveTextContent('Downloading…')
+    await user.click(screen.getByRole('option', { name: 'English (United States)' }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('en-US')
+    )
+    view.rerender(<VoiceSettings />)
+    expect(language).toHaveTextContent('English')
+
+    voice.listTranscriptionLocales.mockResolvedValue({
+      supported: ['en-US', 'zh-CN', 'ja-JP'],
+      installed: ['en-US', 'zh-CN']
+    })
+    publishLocalePreparation()
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+    const chinese = await screen.findByRole('option', { name: /Chinese/ })
+    expect(chinese).not.toHaveTextContent('Download')
+    await user.click(chinese)
+
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.language')).toBe('zh-CN')
+    )
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
   it('names the device language limit when it stops the background download', async () => {
     publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' })
     render(<VoiceSettings />)
