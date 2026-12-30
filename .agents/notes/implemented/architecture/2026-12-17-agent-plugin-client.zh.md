@@ -30,7 +30,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 `plugin-sdk/src/api` 只依赖 ES。每个领域声明一份操作契约（如 `AgentHostContract`），在 `HostApiContract` 中显式组合。操作路径是类型受限的元组，决定参数、返回值和进度类型。SDK 在提交时复制页面上下文，绑定取消信号，隔离进度回调异常。窗口方法由各领域组合，同时提供 [`api/window`](../../../../packages/plugin-sdk/src/api/window/index.ts)（`window.notify` 与 `window.openExternalUrl`），由渲染进程宿主适配器执行 Zod 校验。
 
-宿主装配 Provider 与底层桥接（`PluginUiHostProvider`、`PluginScopeProvider`、`useOptionalPluginUiHostBridge`、`usePluginScopeId`、`createPluginRpcClient`、`AgentSessionPluginProvider` 与 `AgentSurfaceProvider`）已拆至 `@cherrystudio/plugin-sdk/host`（通过自定义 `cherry-host` 导出条件隔离，插件默认无法解析）。`<PluginScopeProvider>` 在闭包中冻结按能力裁剪的 `BoundPluginScope`，因此 `@cherrystudio/plugin-sdk/ui` 中的 Hook 不再提供 `explicitPluginId` 越权参数；同时移除 `useHostActions`、`AgentSessionActions.sendAgentPrompt`、`PluginHostBridge` 与 `PluginSessionHost`。跨插件事件订阅与宿主事件广播使用不可伪造的 `defineEvent()` 令牌，并由 `PluginRegistryService` 校验事件归属。
+[插件 Provider](../../../../src/renderer/hooks/plugins/pluginScope.ts) 和 [Agent Provider](../../../../src/renderer/hooks/plugins/agentScope.ts) 归渲染进程所有。`PluginScopeProvider` 为每次激活冻结一个 `BoundPluginScope`。Hook 不能使用 `explicitPluginId` 覆盖作用域。SDK 不导出 React 桥接接口。`PluginRegistryService` 校验跨插件订阅与宿主广播的 `defineEvent()` 令牌。
 
 ### 宿主调用与扩展边界
 
@@ -42,7 +42,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
-渲染进程插件作用域内的 `usePluginApi`、`useAgent`、`useWorkspace` 和 `useWindow` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。
+插件作用域内的宿主组件通过 `usePluginApi`、`useAgent`、`useWorkspace` 和 `useWindow` 读取同一客户端。作用域未激活时返回 `null`。
 
 客户端实现在 `packages/plugin-sdk/src/api/` 下按领域组织。对外导入路径以包导出表为准。
 
@@ -52,8 +52,8 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 | `api/workspace` | `workspace.list` 和 `workspace.register`。通过 `agent.sessions.create` 请求环境，进度和取消只作用于该次操作 |
 | `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
 | `api/window` | 渲染进程通过 `useWindow()` 调用经 `rendererPluginApi` 校验的 `window.notify` 与 `window.openExternalUrl`，替代 `useHostActions()` |
-| `host` | 仅宿主使用的装配入口（受 `cherry-host` 条件保护的 `@cherrystudio/plugin-sdk/host`）：包含 `PluginUiHostProvider`、`PluginScopeProvider`、`AgentSessionPluginProvider`、`AgentSurfaceProvider`、`createPluginRpcClient`、`useOptionalPluginUiHostBridge` 与 `usePluginScopeId` |
-| `ui/agent` | 消费由 `host` 提供的上下文（`AgentSurfaceProvider` 只提供聊天组件）；插件作用域失效时，组件不能改用宿主页面权限 |
+| `src/renderer/hooks/plugins/pluginScope.ts` | 宿主装配与类型化 RPC — `PluginUiHostProvider`, `PluginScopeProvider`, `createPluginRpcClient`, `useOptionalPluginUiHostBridge`, `usePluginScopeId` |
+| `src/renderer/hooks/plugins/agentScope.ts` | `AgentSessionPluginProvider` 和 `AgentSurfaceProvider` 提供会话上下文与聊天组件。作用域失效后不能借用宿主权限。 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
 
 值类型由 `protocol` 定义，插件通过 `@cherrystudio/plugin-sdk/api` 引入。SDK 尚未发布，变更契约时同步迁移所有仓库内调用方。独立测试用模拟宿主验证客户端，无需 React、Electron 或数据库。
@@ -80,8 +80,8 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译各自的服务端和 UI，再验证禁止 `@cherrystudio/plugin-sdk/host` 与其他非法导入。
-- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入（含插件中禁止导入 `@cherrystudio/plugin-sdk/host`）、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约、`plugin-sdk/src/ui` 禁止导出宿主装配符号，以及已退役的兼容逃生出口（`useHostActions`、`PluginHostActions`、`sendAgentPrompt`、`PluginHostBridge`、`PluginSessionHost`、`useRegisterPluginSender`）。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
+- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译两个 Server 与 GitHub Worker，再验证宿主 Provider 等非法导入会被拒绝。
+- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约、SDK 模块导出宿主装配符号，以及已退役的兼容逃生出口（`useHostActions`、`PluginHostActions`、`sendAgentPrompt`、`PluginHostBridge`、`PluginSessionHost`、`useRegisterPluginSender`）。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
 - **验证行为**。用同一组输入核对服务端和窗口端的结果。让两个窗口跨越一次插件重启，验证新客户端可用、旧引用失效、进度只到达发起窗口。再验证校验中取消、执行中取消和已受理回合的不同结果。
 
 ## Alternatives considered
@@ -91,9 +91,9 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 ## Verification
 
 - AC1 — `packages/plugin-sdk/src/api/agent/index.ts`、`packages/plugin-sdk/src/api/index.ts` 与 `src/main/ai/agents/agentPluginApi.ts` 支持无聊天组件挂载时携带单回合 `AgentPageContext` 快照提交回合；由 `packages/plugin-sdk/tests/unit/api.test.ts` 覆盖。
-- AC2 — `plugins/github/src/ui/GitHubPrAgentDrawer.tsx` 与 `src/renderer/services/plugins/rendererPluginApi.ts` 复用共享会话与工作区契约并保留插件自有的 PR 流程；由 `plugins/github/src/ui/__tests__/GitHubInboxAndIssues.test.tsx` 与 `src/renderer/services/plugins/__tests__/pluginApi.test.ts` 覆盖。
+- AC2 — [PR 抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx)使用 [GitHub 页面契约](../../../../plugins/github/src/server/pageContract.ts)。[服务端](../../../../plugins/github/src/server/pageAgent.ts)调用 Agent 和工作区 API。桌面负责会话和用户确认。
 - AC3 — `scripts/lint/__tests__/plugin-isolation-boundary.test.ts`、`scripts/lint/__tests__/repository-rules.test.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts` 与 `plugins/github/src/server/__tests__/moduleBoundaries.test.ts` 校验禁止导入与单一宿主契约归属，同时放行插件扩展。
-- AC4 — `src/main/services/plugins/registerBuiltinPlugins.ts`、`src/renderer/components/diff/LazyPluginDiffView.tsx` 与 `plugins/github/src/ui/GitHubPrCodeTab.tsx` 保留 `CHERRY_HOME` 用户资产路径并复用宿主差异渲染；由 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 覆盖。
+- AC4 — `src/main/services/plugins/registerBuiltinPlugins.ts` 保留 `CHERRY_HOME` 用户资源路径。[差异视图决策](2026-12-15-host-diff-surface.md)区分宿主评审控件与隔离页面使用的公共补丁组件。
 - AC5 — `packages/plugin-sdk/src/api/index.ts`、`packages/plugin-sdk/src/api/contract.ts` 与 `packages/plugin-sdk/src/api/window/index.ts` 提供纯 ES 领域契约，并在无 React 环境下由 `packages/plugin-sdk/tests/boundary/api.consumer.ts` 与 `packages/plugin-sdk/tests/boundary/dependencies.test.ts` 验证。
 - AC6 — `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx`、`src/main/ai/agents/__tests__/WorkspaceEnvironmentService.test.ts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 验证在无 GitHub 或 Git 时会话、工作区、供应器与 Diff 数据源均保持可用。
 

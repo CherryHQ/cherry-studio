@@ -1,7 +1,16 @@
 import type { McpServerFactory } from '@modelcontextprotocol/server'
 import { ORPCError } from '@orpc/client'
-import { type AnyContractRouter, eventIterator, oc } from '@orpc/contract'
+import {
+  type AnyContractProcedure,
+  type AnyContractRouter,
+  type InferSchemaOutput,
+  eventIterator,
+  isContractProcedure,
+  oc,
+  type as rpcType
+} from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
+import type { QueryClient } from '@tanstack/query-core'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
@@ -23,21 +32,10 @@ import {
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
-import { createPluginCache, type PluginCacheFactory, type PluginCacheHandle } from './cache'
+import type { PluginCache } from './cache'
 import type { SurfaceProvider } from './surfaces'
 
-export {
-  createPluginCache,
-  call,
-  defineEvent,
-  defineEvents,
-  defineProvider,
-  eventIterator,
-  implement,
-  oc,
-  ORPCError,
-  os
-}
+export { call, defineEvent, defineEvents, defineProvider, eventIterator, implement, oc, rpcType, ORPCError, os }
 export type {
   AnyContractRouter,
   AnyRouter,
@@ -47,22 +45,17 @@ export type {
   PluginEventToken,
   ProviderToken
 }
-export type {
-  PluginCacheFactory,
-  PluginCacheFlightContext,
-  PluginCacheHandle,
-  PluginCacheHandles,
-  PluginCacheNamespace,
-  PluginCacheNamespaceOptions,
-  PluginCacheReadOptions,
-  PluginCacheReadResult
-} from './cache'
+export { CancelledError, type QueryClient, QueryObserver } from '@tanstack/query-core'
+export type { PluginCache, PluginCacheNamespace, PluginCacheNamespaceOptions } from './cache'
 export type {
   SurfaceAction,
   SurfaceDeclaration,
+  SurfaceEventTarget,
+  PageWindowAction,
   SurfacePageAction,
   SurfacePageRequest,
   SurfaceProvider,
+  SurfaceReader,
   SurfaceScope,
   SurfaceSnapshot,
   SurfaceWorkspaceChoice,
@@ -223,9 +216,10 @@ export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
-  readonly memoryCache: PluginCacheHandle
-  readonly persistCache: PluginCacheHandle
-  readonly cache: PluginCacheFactory
+  /** Share current reads from local or remote sources within this activation. Observe live views and invalidate after writes. */
+  readonly query: QueryClient
+  /** Explicit disposable values such as turn snapshots. Use query for loads, storage for durable state and secrets for credentials. */
+  readonly cache: PluginCache
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -295,7 +289,7 @@ export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule 
   return approved
 }
 
-export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
+function resolveMember(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -305,7 +299,39 @@ export function resolveRouterProcedure(router: unknown, path: readonly string[])
     }
     current = (current as Record<string, unknown>)[segment]
   }
+  return current
+}
+
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
+  const current = resolveMember(router, path)
   return isProcedure(current) ? current : undefined
+}
+
+/** A method and its validated input stay correlated when narrowing by method. */
+export type PageCall<C extends AnyContractRouter, Prefix extends string = ''> = {
+  [K in keyof C & string]: C[K] extends AnyContractProcedure
+    ? { method: `${Prefix}${K}`; input: InferSchemaOutput<C[K]['~orpc']['inputSchema']> }
+    : C[K] extends AnyContractRouter
+      ? PageCall<C[K], `${Prefix}${K}.`>
+      : never
+}[keyof C & string]
+
+/** Validate before preparing a preview. A page is allowed to ask only for procedures in its own contract. */
+export async function parsePageCall<C extends AnyContractRouter>(contract: C, request: unknown): Promise<PageCall<C>> {
+  if (
+    !request ||
+    typeof request !== 'object' ||
+    !('method' in request) ||
+    typeof request.method !== 'string' ||
+    !('input' in request) ||
+    Object.keys(request).length !== 2
+  )
+    throw new Error('Invalid page request')
+  const procedure = resolveMember(contract, request.method.split('.'))
+  if (!isContractProcedure(procedure) || !procedure['~orpc'].inputSchema) throw new Error('Unknown page method')
+  const result = await procedure['~orpc'].inputSchema['~standard'].validate(request.input)
+  if (result.issues) throw new Error('Invalid page input')
+  return { method: request.method, input: result.value } as PageCall<C>
 }
 
 function normalizeServerError(err: unknown, signal: AbortSignal): PluginError {

@@ -302,13 +302,32 @@ interface TopicsActionsDeps {
   updateTopicGroup: ReturnType<typeof useGroupMutations>['updateGroup']
 }
 
-function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
-  let deletingAssistantGroupId: string | null = null
-  let permanentDeleteLock = false
-  let assistantPermanentDeleteLock = false
+class TopicsActionsController {
+  private deletingAssistantGroupId: string | null = null
+  private permanentDeleteLock = false
+  private assistantPermanentDeleteLock = false
 
-  const handleToggleAssistantSidebar = (assistantId: string) => {
-    const { assistants, setSidebarShortcutPinned, sidebarAssistantFavoriteIdSet } = depsRef.current
+  constructor(private readonly depsRef: { current: TopicsActionsDeps }) {}
+
+  private updateTopic(topic: Topic) {
+    return this.depsRef.current.patchTopic(topic.id, {
+      name: topic.name,
+      isNameManuallyEdited: topic.isNameManuallyEdited
+    })
+  }
+
+  private async refreshAssistantResources() {
+    const { refreshAssistants, refreshTopics } = this.depsRef.current
+    const outcomes = await Promise.allSettled([refreshAssistants(), refreshTopics()])
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') {
+        logger.warn('Failed to refresh Assistant resources from topic group', { err: outcome.reason })
+      }
+    }
+  }
+
+  handleToggleAssistantSidebar = (assistantId: string) => {
+    const { assistants, setSidebarShortcutPinned, sidebarAssistantFavoriteIdSet } = this.depsRef.current
     const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.ASSISTANT, assistantId)
     setSidebarShortcutPinned(
       target,
@@ -317,8 +336,8 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     )
   }
 
-  const handleToggleTopicSidebar = (topic: Topic) => {
-    const { setSidebarShortcutPinned, sidebarTopicFavoriteIdSet, t } = depsRef.current
+  handleToggleTopicSidebar = (topic: Topic) => {
+    const { setSidebarShortcutPinned, sidebarTopicFavoriteIdSet, t } = this.depsRef.current
     const target = createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.TOPIC, topic.id)
     setSidebarShortcutPinned(
       target,
@@ -327,21 +346,15 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     )
   }
 
-  const handleTopicImageAction = (type: TopicImageActionType, topic: Topic) => {
-    const { queueImageCaptureTarget, t } = depsRef.current
+  handleTopicImageAction = (type: TopicImageActionType, topic: Topic) => {
+    const { queueImageCaptureTarget, t } = this.depsRef.current
     const request = requestTopicImageAction(type, topic, { emit: false })
     showImageActionFeedback(type, request, 'topic-image-export', t)
     queueImageCaptureTarget(request, topic)
   }
 
-  const updateTopic = (topic: Topic) =>
-    depsRef.current.patchTopic(topic.id, {
-      name: topic.name,
-      isNameManuallyEdited: topic.isNameManuallyEdited
-    })
-
-  const handleRenameTopic = (topicId: string, name: string) => {
-    const { renameTopicOptimistically, t, topics } = depsRef.current
+  handleRenameTopic = (topicId: string, name: string) => {
+    const { renameTopicOptimistically, t, topics } = this.depsRef.current
     const topic = topics.find((candidate) => candidate.id === topicId)
     const trimmedName = name.trim()
     if (!topic || !trimmedName || trimmedName === topic.name) {
@@ -349,7 +362,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
 
     void renameTopicOptimistically(topic, trimmedName, async () => {
-      await updateTopic({ ...topic, name: trimmedName, isNameManuallyEdited: true })
+      await this.updateTopic({ ...topic, name: trimmedName, isNameManuallyEdited: true })
       return true
     }).then(
       () => toast.success(t('common.saved')),
@@ -360,8 +373,8 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     )
   }
 
-  const handlePinTopic = async (topic: Topic) => {
-    const { listRef, toggleTopicPinned } = depsRef.current
+  handlePinTopic = async (topic: Topic) => {
+    const { listRef, toggleTopicPinned } = this.depsRef.current
     const nextPinned = !topic.pinned
     if (nextPinned) {
       setTimeout(() => listRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' }), 50)
@@ -374,13 +387,13 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleMoveTopicToAssistant = async (topic: Topic, assistantId: string) => {
+  handleMoveTopicToAssistant = async (topic: Topic, assistantId: string) => {
     if (topic.assistantId === assistantId) return
-    const { patchTopic, setActiveTopic, t } = depsRef.current
+    const { patchTopic, setActiveTopic, t } = this.depsRef.current
 
     try {
       await patchTopic(topic.id, { assistantId })
-      const currentActiveTopic = depsRef.current.activeTopic
+      const currentActiveTopic = this.depsRef.current.activeTopic
       if (currentActiveTopic?.id === topic.id) {
         setActiveTopic({ ...currentActiveTopic, assistantId })
       }
@@ -391,22 +404,22 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleOpenCreateGroupDialog = (topic?: Topic) => {
-    const { setCreateGroupDialogOpen, setPendingGroupTopicId } = depsRef.current
+  handleOpenCreateGroupDialog = (topic?: Topic) => {
+    const { setCreateGroupDialogOpen, setPendingGroupTopicId } = this.depsRef.current
     setPendingGroupTopicId(topic?.id ?? null)
     setCreateGroupDialogOpen(true)
   }
 
-  const handleCreateTopicGroup = async (name: string) => {
+  handleCreateTopicGroup = async (name: string) => {
     const { createTopicGroup, patchTopic, pendingGroupTopicId, setActiveTopic, setPendingGroupTopicId, t } =
-      depsRef.current
+      this.depsRef.current
     const created = await createTopicGroup(name)
     const targetTopicId = pendingGroupTopicId
     setPendingGroupTopicId(null)
     if (targetTopicId) {
       try {
         await patchTopic(targetTopicId, { groupId: created.id })
-        const currentActiveTopic = depsRef.current.activeTopic
+        const currentActiveTopic = this.depsRef.current.activeTopic
         if (currentActiveTopic?.id === targetTopicId) {
           setActiveTopic({ ...currentActiveTopic, groupId: created.id })
         }
@@ -420,8 +433,8 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     return created
   }
 
-  const handleRenameTopicGroup = async (name: string) => {
-    const { renamingTopicGroup, t, updateTopicGroup } = depsRef.current
+  handleRenameTopicGroup = async (name: string) => {
+    const { renamingTopicGroup, t, updateTopicGroup } = this.depsRef.current
     const target = renamingTopicGroup
     const trimmedName = name.trim()
     if (!target || !trimmedName || trimmedName === target.name) return
@@ -437,8 +450,8 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleDeleteTopicGroup = async (group: CustomGroupMenuTarget) => {
-    const { deleteTopicGroup, setActiveTopic, t } = depsRef.current
+  handleDeleteTopicGroup = async (group: CustomGroupMenuTarget) => {
+    const { deleteTopicGroup, setActiveTopic, t } = this.depsRef.current
     await ConfirmActionPopup.show({
       title: t('chat.list.custom_groups.delete_confirm_title'),
       content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
@@ -448,7 +461,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       action: async () => {
         try {
           await deleteTopicGroup(group.id)
-          const currentActiveTopic = depsRef.current.activeTopic
+          const currentActiveTopic = this.depsRef.current.activeTopic
           if (currentActiveTopic?.groupId === group.id) {
             setActiveTopic({ ...currentActiveTopic, groupId: undefined })
           }
@@ -461,13 +474,13 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     })
   }
 
-  const handleMoveTopicToCustomGroup = async (topic: Topic, groupId: string | null) => {
+  handleMoveTopicToCustomGroup = async (topic: Topic, groupId: string | null) => {
     if ((topic.groupId ?? null) === groupId) return
-    const { patchTopic, setActiveTopic, t } = depsRef.current
+    const { patchTopic, setActiveTopic, t } = this.depsRef.current
 
     try {
       await patchTopic(topic.id, { groupId })
-      const currentActiveTopic = depsRef.current.activeTopic
+      const currentActiveTopic = this.depsRef.current.activeTopic
       if (currentActiveTopic?.id === topic.id) {
         setActiveTopic({ ...currentActiveTopic, groupId: groupId ?? undefined })
       }
@@ -478,16 +491,16 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleDeleteTopicFromMenu = async (topic: Topic) => {
-    const { clearActiveTopic, deleteTopicById, refreshTopics, restoreTopic, setActiveTopic, t } = depsRef.current
-    const activeTopicIdAtStart = depsRef.current.activeTopic?.id ?? ''
+  handleDeleteTopicFromMenu = async (topic: Topic) => {
+    const { clearActiveTopic, deleteTopicById, refreshTopics, restoreTopic, setActiveTopic, t } = this.depsRef.current
+    const activeTopicIdAtStart = this.depsRef.current.activeTopic?.id ?? ''
     const wasActiveAtStart = topic.id === activeTopicIdAtStart
-    const assistantTopicsBeforeDelete = depsRef.current.topics.filter(
+    const assistantTopicsBeforeDelete = this.depsRef.current.topics.filter(
       (candidate) => candidate.assistantId === topic.assistantId
     )
     const replacement =
       pickNeighbourAfterRemoval(assistantTopicsBeforeDelete, topic.id) ??
-      findLatestActive(depsRef.current.topics.filter((candidate) => candidate.id !== topic.id))
+      findLatestActive(this.depsRef.current.topics.filter((candidate) => candidate.id !== topic.id))
 
     try {
       await deleteTopicById(topic.id)
@@ -502,7 +515,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     // A mid-delete switch to another topic must win. An empty ('') mirror only reselects
     // when the deleted topic was active at delete start (#19583 race collapse); deleting
     // with no selection at all stays a no-op.
-    const currentActiveTopicId = depsRef.current.activeTopic?.id ?? ''
+    const currentActiveTopicId = this.depsRef.current.activeTopic?.id ?? ''
     const shouldReplaceSelection = (!currentActiveTopicId && wasActiveAtStart) || currentActiveTopicId === topic.id
     if (shouldReplaceSelection) {
       if (replacement) setActiveTopic(replacement)
@@ -522,18 +535,18 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     })
   }
 
-  const handlePermanentDeleteTopic = async (topic: Topic) => {
-    if (permanentDeleteLock) return
-    permanentDeleteLock = true
+  handlePermanentDeleteTopic = async (topic: Topic) => {
+    if (this.permanentDeleteLock) return
+    this.permanentDeleteLock = true
     const { clearActiveTopic, deleteTopicById, onLocalPermanentDeletePendingChange, setActiveTopic, t } =
-      depsRef.current
+      this.depsRef.current
     try {
       await permanentDeletePopup.show({
         kind: 'conversation',
         target: 'topic',
         name: topic.name.trim() || t('chat.conversation.new'),
         action: async () => {
-          const liveTopic = depsRef.current.topics.find((candidate) => candidate.id === topic.id)
+          const liveTopic = this.depsRef.current.topics.find((candidate) => candidate.id === topic.id)
           if (liveTopic?.pinned) {
             throw new Error(t('recycle_bin.delete.pinned'))
           }
@@ -541,14 +554,14 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
             throw new Error(t('recycle_bin.delete.busy'))
           }
 
-          const activeTopicIdAtStart = depsRef.current.activeTopic?.id ?? ''
+          const activeTopicIdAtStart = this.depsRef.current.activeTopic?.id ?? ''
           const wasActiveAtStart = topic.id === activeTopicIdAtStart
-          const assistantTopicsBeforeDelete = depsRef.current.topics.filter(
+          const assistantTopicsBeforeDelete = this.depsRef.current.topics.filter(
             (candidate) => candidate.assistantId === (liveTopic?.assistantId ?? topic.assistantId)
           )
           const replacement =
             pickNeighbourAfterRemoval(assistantTopicsBeforeDelete, topic.id) ??
-            findLatestActive(depsRef.current.topics.filter((candidate) => candidate.id !== topic.id))
+            findLatestActive(this.depsRef.current.topics.filter((candidate) => candidate.id !== topic.id))
 
           onLocalPermanentDeletePendingChange?.(topic.id)
           try {
@@ -565,7 +578,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
               return
             }
 
-            const currentActiveTopicId = depsRef.current.activeTopic?.id ?? ''
+            const currentActiveTopicId = this.depsRef.current.activeTopic?.id ?? ''
             const shouldReplaceSelection =
               (!currentActiveTopicId && wasActiveAtStart) || currentActiveTopicId === topic.id
             if (shouldReplaceSelection) {
@@ -578,14 +591,14 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
         }
       })
     } finally {
-      permanentDeleteLock = false
+      this.permanentDeleteLock = false
     }
   }
 
-  const handleClearMessages = (topic: Topic) => depsRef.current.clearTopicMessages(topic.id)
+  handleClearMessages = (topic: Topic) => this.depsRef.current.clearTopicMessages(topic.id)
 
-  const handleAutoRename = async (topic: Topic) => {
-    const { t } = depsRef.current
+  handleAutoRename = async (topic: Topic) => {
+    const { t } = this.depsRef.current
     const messages = await getTopicMessages(topic.id)
     if (messages.length < 2) return
 
@@ -595,7 +608,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       const { text: summaryText, error: summaryError } = await fetchMessagesSummary({ messages })
       if (summaryText) {
         try {
-          await updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })
+          await this.updateTopic({ ...topic, name: summaryText, isNameManuallyEdited: false })
           didPersistRename = true
         } catch (err) {
           logger.error('Failed to save automatically renamed topic', { topicId: topic.id, err })
@@ -616,30 +629,30 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleGroupHeaderSelectTopic = (topicId: string) => {
-    const { activeTopic, filteredTopics, historyRecordsActive, setActiveTopic } = depsRef.current
+  handleGroupHeaderSelectTopic = (topicId: string) => {
+    const { activeTopic, filteredTopics, historyRecordsActive, setActiveTopic } = this.depsRef.current
     const topic = filteredTopics.find((candidate) => candidate.id === topicId)
     if (topic && (historyRecordsActive || topic.id !== (activeTopic?.id ?? ''))) {
       setActiveTopic(topic)
     }
   }
 
-  const openAssistantEditor = (assistantId: string, trigger: HTMLButtonElement | null = null) => {
-    const { editDialogTriggerRef, setEditDialogTarget } = depsRef.current
+  openAssistantEditor = (assistantId: string, trigger: HTMLButtonElement | null = null) => {
+    const { editDialogTriggerRef, setEditDialogTarget } = this.depsRef.current
     editDialogTriggerRef.current = trigger
     setEditDialogTarget({ kind: 'assistant', id: assistantId })
   }
 
-  const openTopicInNewTab = (topic: Topic) => {
-    depsRef.current.conversationNav.openConversationTab(topic.id, topic.name, { forceNew: true })
+  openTopicInNewTab = (topic: Topic) => {
+    this.depsRef.current.conversationNav.openConversationTab(topic.id, topic.name, { forceNew: true })
   }
 
-  const openTopicInNewWindow = (topic: Topic) => {
-    depsRef.current.conversationNav.openConversationWindow(topic.id, topic.name)
+  openTopicInNewWindow = (topic: Topic) => {
+    this.depsRef.current.conversationNav.openConversationWindow(topic.id, topic.name)
   }
 
-  const handleToggleAssistantPin = async (assistantId: string) => {
-    const { isAssistantPinActionDisabled, refreshAssistants, t, toggleAssistantPin } = depsRef.current
+  handleToggleAssistantPin = async (assistantId: string) => {
+    const { isAssistantPinActionDisabled, refreshAssistants, t, toggleAssistantPin } = this.depsRef.current
     if (isAssistantPinActionDisabled) return
 
     try {
@@ -651,8 +664,8 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     }
   }
 
-  const handleDeleteAssistantTopics = async (assistantId: string) => {
-    if (deletingAssistantGroupId) return
+  handleDeleteAssistantTopics = async (assistantId: string) => {
+    if (this.deletingAssistantGroupId) return
     const {
       clearActiveTopic,
       deleteTopicsByAssistantId,
@@ -661,23 +674,23 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       setActiveTopic,
       setDeletingAssistantGroupId,
       t
-    } = depsRef.current
+    } = this.depsRef.current
 
-    const targetTopics = depsRef.current.topics.filter((topic) => topic.assistantId === assistantId)
+    const targetTopics = this.depsRef.current.topics.filter((topic) => topic.assistantId === assistantId)
     if (targetTopics.length === 0) return
 
-    deletingAssistantGroupId = assistantId
+    this.deletingAssistantGroupId = assistantId
     setDeletingAssistantGroupId(assistantId)
 
     try {
       const latestTargetTopicIds = new Set(
-        depsRef.current.topics.filter((topic) => topic.assistantId === assistantId).map((topic) => topic.id)
+        this.depsRef.current.topics.filter((topic) => topic.assistantId === assistantId).map((topic) => topic.id)
       )
       if (latestTargetTopicIds.size === 0) return
-      const activeTopicId = depsRef.current.activeTopic?.id ?? ''
+      const activeTopicId = this.depsRef.current.activeTopic?.id ?? ''
       const deletedActiveTopicId = latestTargetTopicIds.has(activeTopicId) ? activeTopicId : null
       const replacement = deletedActiveTopicId
-        ? findLatestActive(depsRef.current.topics.filter((topic) => !latestTargetTopicIds.has(topic.id)))
+        ? findLatestActive(this.depsRef.current.topics.filter((topic) => !latestTargetTopicIds.has(topic.id)))
         : undefined
 
       const result = await deleteTopicsByAssistantId(assistantId)
@@ -708,7 +721,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       }
       // Reselect while the current selection is dead — empty, or switched mid-delete to
       // another topic of the same deleted set (it strands otherwise, #19583).
-      const currentActiveTopicId = depsRef.current.activeTopic?.id ?? ''
+      const currentActiveTopicId = this.depsRef.current.activeTopic?.id ?? ''
       if (deletedActiveTopicId && (!currentActiveTopicId || latestTargetTopicIds.has(currentActiveTopicId))) {
         if (replacement) setActiveTopic(replacement)
         else clearActiveTopic()
@@ -719,25 +732,15 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       else if (isTrashTargetNotFoundError(err)) toast.info(t('recycle_bin.already_moved'))
       else toast.error(t('chat.topics.manage.delete.error'))
     } finally {
-      deletingAssistantGroupId = null
+      this.deletingAssistantGroupId = null
       setDeletingAssistantGroupId(null)
     }
   }
 
-  const refreshAssistantResources = async () => {
-    const { refreshAssistants, refreshTopics } = depsRef.current
-    const outcomes = await Promise.allSettled([refreshAssistants(), refreshTopics()])
-    for (const outcome of outcomes) {
-      if (outcome.status === 'rejected') {
-        logger.warn('Failed to refresh Assistant resources from topic group', { err: outcome.reason })
-      }
-    }
-  }
-
-  const handleDeleteAssistant = async (assistantId: string, mode: 'archive' | 'permanent' = 'archive') => {
+  handleDeleteAssistant = async (assistantId: string, mode: 'archive' | 'permanent' = 'archive') => {
     if (mode === 'permanent') {
-      if (assistantPermanentDeleteLock) return
-      assistantPermanentDeleteLock = true
+      if (this.assistantPermanentDeleteLock) return
+      this.assistantPermanentDeleteLock = true
     }
 
     const {
@@ -750,7 +753,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       restoreTopic,
       setDeletingAssistantId,
       t
-    } = depsRef.current
+    } = this.depsRef.current
 
     try {
       if (deletingAssistantId) return
@@ -758,10 +761,10 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       const assistantName = assistantById.get(assistantId)?.name ?? t('common.unnamed')
       const performDelete = async (deleteTopics: boolean) => {
         if (mode === 'permanent') {
-          const liveAssistant = depsRef.current.assistantById.get(assistantId)
-          const childTopics = depsRef.current.topics.filter((topic) => topic.assistantId === assistantId)
+          const liveAssistant = this.depsRef.current.assistantById.get(assistantId)
+          const childTopics = this.depsRef.current.topics.filter((topic) => topic.assistantId === assistantId)
           if (!liveAssistant) {
-            await refreshAssistantResources()
+            await this.refreshAssistantResources()
             throw new Error(t('recycle_bin.delete.stale'))
           }
           if (childTopics.some((topic) => isTopicPermanentDeleteBusy(topic.id))) {
@@ -769,7 +772,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
           }
         }
 
-        const activeTopicIdAtStart = depsRef.current.activeTopic?.id ?? ''
+        const activeTopicIdAtStart = this.depsRef.current.activeTopic?.id ?? ''
         setDeletingAssistantId(assistantId)
         try {
           let result
@@ -780,16 +783,16 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
             )
           } catch (err) {
             if (mode === 'permanent') {
-              await refreshAssistantResources()
+              await this.refreshAssistantResources()
               throw new Error(permanentDeleteFailureMessage(err, t))
             }
             if (!isTrashTargetNotFoundError(err)) throw err
-            await refreshAssistantResources()
+            await this.refreshAssistantResources()
             toast.info(t('recycle_bin.already_moved'))
             return
           }
           if (!result.deleted) {
-            await refreshAssistantResources()
+            await this.refreshAssistantResources()
             if (mode === 'permanent') throw new Error(t('recycle_bin.delete.stale'))
             toast.info(t('recycle_bin.already_moved'))
             return
@@ -811,11 +814,11 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
                     restore: restoreTopic,
                     getActive: (id) => dataApiService.get(`/topics/${id}`)
                   },
-                  refresh: refreshAssistantResources
+                  refresh: () => this.refreshAssistantResources()
                 })
             })
           }
-          const latestActiveTopicId = depsRef.current.activeTopic?.id ?? ''
+          const latestActiveTopicId = this.depsRef.current.activeTopic?.id ?? ''
           if (deletedTopicIds.length > 0) closeConversationTabs('assistants', deletedTopicIds)
           const stillOnDeletedChild =
             (latestActiveTopicId !== '' && deletedTopicIds.includes(latestActiveTopicId)) ||
@@ -833,7 +836,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
             }
           }
 
-          await refreshAssistantResources()
+          await this.refreshAssistantResources()
         } catch (err) {
           if (mode === 'permanent') throw err
           logger.error('Failed to delete assistant from topic group', { assistantId, err })
@@ -862,41 +865,42 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
         action: performDelete
       })
     } finally {
-      if (mode === 'permanent') assistantPermanentDeleteLock = false
+      if (mode === 'permanent') this.assistantPermanentDeleteLock = false
     }
   }
 
-  const handlePermanentDeleteAssistant = (assistantId: string) => handleDeleteAssistant(assistantId, 'permanent')
+  handlePermanentDeleteAssistant = (assistantId: string) => this.handleDeleteAssistant(assistantId, 'permanent')
 
-  const deleteAssistantGroupPermanently = (group: { id: string }) => {
+  deleteAssistantGroupPermanently = (group: { id: string }) => {
     const assistantId = getAssistantIdFromTopicGroupId(group.id)
-    if (!assistantId || !depsRef.current.assistantById.has(assistantId)) return
-    return handlePermanentDeleteAssistant(assistantId)
+    if (!assistantId || !this.depsRef.current.assistantById.has(assistantId)) return
+    return this.handlePermanentDeleteAssistant(assistantId)
   }
 
-  const isAssistantGroupPermanentDeleteEligible = (group: { id: string }) => {
-    if (assistantPermanentDeleteLock || depsRef.current.deletingAssistantId !== null) return false
+  isAssistantGroupPermanentDeleteEligible = (group: { id: string }) => {
+    if (this.assistantPermanentDeleteLock || this.depsRef.current.deletingAssistantId !== null) return false
     const assistantId = getAssistantIdFromTopicGroupId(group.id)
-    return Boolean(assistantId && depsRef.current.assistantById.has(assistantId))
+    return Boolean(assistantId && this.depsRef.current.assistantById.has(assistantId))
   }
 
-  const handleTopicCollapsedStateChange = (nextCollapsedIds: string[]) => {
-    const { isAssistantDisplayMode, isRightPanel, setTopicExpansionAssistant, setTopicExpansionTime } = depsRef.current
+  handleTopicCollapsedStateChange = (nextCollapsedIds: string[]) => {
+    const { isAssistantDisplayMode, isRightPanel, setTopicExpansionAssistant, setTopicExpansionTime } =
+      this.depsRef.current
     if (isRightPanel) return
 
     if (isAssistantDisplayMode) setTopicExpansionAssistant(nextCollapsedIds)
     else setTopicExpansionTime(nextCollapsedIds)
   }
 
-  const handleRetryTopics = async () => {
-    const { error, refetchTopicGroups, refetchTopics, refreshError, topicGroupsError } = depsRef.current
+  handleRetryTopics = async () => {
+    const { error, refetchTopicGroups, refetchTopics, refreshError, topicGroupsError } = this.depsRef.current
     const tasks: Promise<unknown>[] = []
     if (refreshError || error || !topicGroupsError) tasks.push(refetchTopics())
     if (topicGroupsError) tasks.push(refetchTopicGroups())
     await Promise.all(tasks)
   }
 
-  const handleTopicDisplayModeChange = (nextMode: TopicDisplayMode) => {
+  handleTopicDisplayModeChange = (nextMode: TopicDisplayMode) => {
     const {
       activeTopic,
       filteredTopics,
@@ -904,7 +908,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       setTopicExpansionAssistant,
       topicExpansionAssistant,
       topicGroupById
-    } = depsRef.current
+    } = this.depsRef.current
     if (nextMode === 'assistant') {
       const activeAssistantGroupId = activeTopic ? getTopicAssistantDisplayGroupId(activeTopic) : undefined
       const preservedCustomGroupIds = (topicExpansionAssistant ?? []).filter((groupId) => {
@@ -925,7 +929,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
     void setTopicDisplayMode(nextMode)
   }
 
-  const handleTopicReorder = async (payload: ResourceListReorderPayload) => {
+  handleTopicReorder = async (payload: ResourceListReorderPayload) => {
     const {
       assistantById,
       assistantGroupById,
@@ -946,7 +950,7 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       topicPinIdByEntityId,
       topicSortBy,
       topics
-    } = depsRef.current
+    } = this.depsRef.current
 
     if (payload.type === 'group') {
       const activeCustomGroupId = getCustomGroupIdFromTopicGroupId(payload.activeGroupId)
@@ -1146,38 +1150,6 @@ function createTopicsActions(depsRef: { current: TopicsActionsDeps }) {
       setOptimisticMove(null)
       logger.error('Failed to reorder topic', { err, topicId: payload.activeId })
     }
-  }
-
-  return {
-    handleToggleAssistantSidebar,
-    handleToggleTopicSidebar,
-    handleTopicImageAction,
-    handleRenameTopic,
-    handlePinTopic,
-    handleMoveTopicToAssistant,
-    handleOpenCreateGroupDialog,
-    handleCreateTopicGroup,
-    handleRenameTopicGroup,
-    handleDeleteTopicGroup,
-    handleMoveTopicToCustomGroup,
-    handleDeleteTopicFromMenu,
-    handlePermanentDeleteTopic,
-    handleClearMessages,
-    handleAutoRename,
-    handleGroupHeaderSelectTopic,
-    openAssistantEditor,
-    openTopicInNewTab,
-    openTopicInNewWindow,
-    handleToggleAssistantPin,
-    handleDeleteAssistantTopics,
-    handleDeleteAssistant,
-    handlePermanentDeleteAssistant,
-    deleteAssistantGroupPermanently,
-    isAssistantGroupPermanentDeleteEligible,
-    handleTopicCollapsedStateChange,
-    handleRetryTopics,
-    handleTopicDisplayModeChange,
-    handleTopicReorder
   }
 }
 
@@ -1838,7 +1810,7 @@ export function Topics({
     topics,
     updateTopicGroup
   ])
-  const [actions] = useState(() => createTopicsActions(depsRef))
+  const [actions] = useState(() => new TopicsActionsController(depsRef))
 
   const getGroupHeaderClickBehavior = useCallback(
     (group: { id: string }) => {

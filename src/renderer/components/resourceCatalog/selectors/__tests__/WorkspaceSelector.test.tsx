@@ -4,11 +4,14 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
-import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import enUs from '@renderer/i18n/locales/en-us.json'
+import {
+  type AgentWorkspaceSourceDraft,
+  type AgentWorkspaceSourceProps,
+  agentWorkspaceSourceSlot
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 

@@ -2,16 +2,11 @@ import DOMPurify from 'dompurify'
 import { Puzzle } from 'lucide-react'
 import { type RefObject, useMemo, useRef } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import type { PluginIconComponent } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentRightPanelSlot,
-  type AgentRightPanelSlotContribution,
-  type AgentSessionScope
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { loggerService } from '@logger'
 import type { RightPanelCapability, RightPanelComponentProps } from '@renderer/components/chat/panes/Shell'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import {
   uiPluginRegistry,
   usePluginNamespaceTranslation,
@@ -19,6 +14,8 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@renderer/utils/agentPluginSlots'
+import type { PluginIconComponent } from '@renderer/utils/pluginUi'
 
 import { createPluginIconComponent } from './PluginIcon'
 

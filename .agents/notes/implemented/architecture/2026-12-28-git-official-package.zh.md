@@ -68,7 +68,7 @@ flowchart TD
 
 [Git](../../../../plugins/vcs/plugin.json) 以 `cherry.git` 的身份交付，归档 `@cherrystudio/official-git` 只含服务端入口。复用[分发契约](2026-12-18-official-plugin-distribution-and-server.md)和[宿主发布机制](2026-12-28-plugin-host-extensions.md)。宿主 SDK 1.0.0 已包含版本控制插槽。保留已有的 [Git 操作](../feature/2026-12-03-git-github-plugins.md)和[共享差异面板](2026-12-15-host-diff-surface.md)。
 
-[插件包](../../../../plugins/vcs/src/server/surfaces.ts)按需声明控件，提供 ID、顺序、标签和可见性。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)将它们绑定到已有扩展点、类型化操作和事件。Git 可执行文件的调用、文件系统检查和仓库决策由服务端负责。包在这一契约内可以独立更改配置和工作流。
+[插件包](../../../../plugins/vcs/src/server/surfaces.ts)按需声明控件，提供 ID、顺序、标签和可见性。插件服务端[决定分支和工作树选项](../../../../plugins/vcs/src/server/controls.ts)、[校验和执行操作](../../../../plugins/vcs/src/server/actions.ts)，并[管理差异范围](../../../../plugins/vcs/src/server/diffScopes.ts)。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)通过[共享契约](../../../../packages/protocol/src/domain/versionControl.ts)将已发布的入口绑定到原生控件，概览和文件列表在同一工作区共享一次状态查询，展示插件提供的动作，回传所选 ID 和原始目标。Git 在写入前重新核对目标，区分本地提交成功和推送失败。只有声明的事件会使相应视图失效。宿主不导入 Git 代码，也不拼装 Git 命令或差异范围 ID。
 
 ## 兼容性与迁移
 

@@ -668,153 +668,138 @@ interface ComposerTokenHoverPopoverDeps {
   triggerRef: RefObject<HTMLSpanElement | null>
 }
 
-function createComposerTokenHoverPopoverActions(depsRef: { current: ComposerTokenHoverPopoverDeps }) {
-  let openTimer: number | null = null
-  let closeTimer: number | null = null
-  let popoverOpenReason: TokenPopoverOpenReason = 'pointer'
+class ComposerTokenHoverPopoverController {
+  private openTimer: number | null = null
+  private closeTimer: number | null = null
+  private popoverOpenReason: TokenPopoverOpenReason = 'pointer'
 
-  const clearOpenTimer = () => {
-    if (openTimer === null) return
-    window.clearTimeout(openTimer)
-    openTimer = null
+  constructor(private readonly depsRef: { current: ComposerTokenHoverPopoverDeps }) {}
+
+  private clearOpenTimer() {
+    if (this.openTimer === null) return
+    window.clearTimeout(this.openTimer)
+    this.openTimer = null
   }
 
-  const clearCloseTimer = () => {
-    if (closeTimer === null) return
-    window.clearTimeout(closeTimer)
-    closeTimer = null
+  private openPopover(reason: TokenPopoverOpenReason = 'pointer') {
+    this.popoverOpenReason = reason
+    this.clearOpenTimer()
+    this.clearCloseTimer()
+    this.depsRef.current.setPopoverOpen(true)
   }
 
-  const openPopover = (reason: TokenPopoverOpenReason = 'pointer') => {
-    popoverOpenReason = reason
-    clearOpenTimer()
-    clearCloseTimer()
-    depsRef.current.setPopoverOpen(true)
-  }
-
-  const closePopover = () => {
-    clearOpenTimer()
-    clearCloseTimer()
-    depsRef.current.setPopoverOpen(false)
-  }
-
-  const openPointerPopover = () => {
-    openPopover('pointer')
-  }
-
-  const scheduleOpenPopover = () => {
-    clearCloseTimer()
-    if (depsRef.current.popoverOpen || openTimer !== null) return
-    popoverOpenReason = 'pointer'
-
-    openTimer = window.setTimeout(() => {
-      openTimer = null
-      depsRef.current.setPopoverOpen(true)
-    }, TOKEN_POPOVER_OPEN_DELAY_MS)
-  }
-
-  const scheduleClosePopover = () => {
-    clearOpenTimer()
-    clearCloseTimer()
-    closeTimer = window.setTimeout(() => {
-      depsRef.current.setPopoverOpen(false)
-      closeTimer = null
-    }, TOKEN_POPOVER_CLOSE_DELAY_MS)
-  }
-
-  const markPointerOpenReason = () => {
-    popoverOpenReason = 'pointer'
-  }
-
-  const handlePopoverOpenChange = (open: boolean) => {
-    if (open && popoverOpenReason !== 'keyboard') {
-      popoverOpenReason = 'pointer'
-    }
-    clearOpenTimer()
-    clearCloseTimer()
-    depsRef.current.setPopoverOpen(open)
-  }
-
-  const handlePopoverOpenAutoFocus = (event: Event) => {
-    if (popoverOpenReason !== 'keyboard') {
-      event.preventDefault()
-    }
-  }
-
-  const handlePopoverCloseAutoFocus = (event: Event) => {
-    if (popoverOpenReason !== 'keyboard') {
-      event.preventDefault()
-    }
-  }
-
-  const isFocusWithinPopover = (target: EventTarget | null) => {
+  private isFocusWithinPopover(target: EventTarget | null) {
     if (!(target instanceof Node)) return false
-    const { contentRef, triggerRef } = depsRef.current
+    const { contentRef, triggerRef } = this.depsRef.current
     return Boolean(triggerRef.current?.contains(target) || contentRef.current?.contains(target))
   }
 
-  const handleTriggerBlur = (event: ReactFocusEvent<HTMLElement>) => {
-    if (isFocusWithinPopover(event.relatedTarget)) return
-    scheduleClosePopover()
+  clearCloseTimer = () => {
+    if (this.closeTimer === null) return
+    window.clearTimeout(this.closeTimer)
+    this.closeTimer = null
   }
 
-  const handleContentBlur = (event: ReactFocusEvent<HTMLElement>) => {
-    if (isFocusWithinPopover(event.relatedTarget)) return
-    scheduleClosePopover()
+  closePopover = () => {
+    this.clearOpenTimer()
+    this.clearCloseTimer()
+    this.depsRef.current.setPopoverOpen(false)
   }
 
-  const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+  openPointerPopover = () => {
+    this.openPopover('pointer')
+  }
+
+  scheduleOpenPopover = () => {
+    this.clearCloseTimer()
+    if (this.depsRef.current.popoverOpen || this.openTimer !== null) return
+    this.popoverOpenReason = 'pointer'
+
+    this.openTimer = window.setTimeout(() => {
+      this.openTimer = null
+      this.depsRef.current.setPopoverOpen(true)
+    }, TOKEN_POPOVER_OPEN_DELAY_MS)
+  }
+
+  scheduleClosePopover = () => {
+    this.clearOpenTimer()
+    this.clearCloseTimer()
+    this.closeTimer = window.setTimeout(() => {
+      this.depsRef.current.setPopoverOpen(false)
+      this.closeTimer = null
+    }, TOKEN_POPOVER_CLOSE_DELAY_MS)
+  }
+
+  markPointerOpenReason = () => {
+    this.popoverOpenReason = 'pointer'
+  }
+
+  handlePopoverOpenChange = (open: boolean) => {
+    if (open && this.popoverOpenReason !== 'keyboard') {
+      this.popoverOpenReason = 'pointer'
+    }
+    this.clearOpenTimer()
+    this.clearCloseTimer()
+    this.depsRef.current.setPopoverOpen(open)
+  }
+
+  handlePopoverOpenAutoFocus = (event: Event) => {
+    if (this.popoverOpenReason !== 'keyboard') {
+      event.preventDefault()
+    }
+  }
+
+  handlePopoverCloseAutoFocus = (event: Event) => {
+    if (this.popoverOpenReason !== 'keyboard') {
+      event.preventDefault()
+    }
+  }
+
+  handleTriggerBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    if (this.isFocusWithinPopover(event.relatedTarget)) return
+    this.scheduleClosePopover()
+  }
+
+  handleContentBlur = (event: ReactFocusEvent<HTMLElement>) => {
+    if (this.isFocusWithinPopover(event.relatedTarget)) return
+    this.scheduleClosePopover()
+  }
+
+  handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement | null)?.closest('[data-composer-token-remove]')) return
 
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       event.stopPropagation()
-      const { onActivate } = depsRef.current
+      const { onActivate } = this.depsRef.current
       if (onActivate) {
-        closePopover()
+        this.closePopover()
         onActivate()
         return
       }
-      openPopover('keyboard')
+      this.openPopover('keyboard')
       return
     }
 
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      closePopover()
+      this.closePopover()
     }
   }
 
-  const handleTriggerClick = (event: ReactMouseEvent<HTMLElement>) => {
-    const { onActivate } = depsRef.current
+  handleTriggerClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const { onActivate } = this.depsRef.current
     if (!onActivate || (event.target as HTMLElement | null)?.closest('[data-composer-token-remove]')) return
 
     stopTokenActionEvent(event)
-    closePopover()
+    this.closePopover()
     onActivate()
   }
 
-  const cleanup = () => {
-    clearOpenTimer()
-    clearCloseTimer()
-  }
-
-  return {
-    clearCloseTimer,
-    closePopover,
-    openPointerPopover,
-    scheduleOpenPopover,
-    scheduleClosePopover,
-    markPointerOpenReason,
-    handlePopoverOpenChange,
-    handlePopoverOpenAutoFocus,
-    handlePopoverCloseAutoFocus,
-    handleTriggerBlur,
-    handleContentBlur,
-    handleTriggerKeyDown,
-    handleTriggerClick,
-    cleanup
+  cleanup = () => {
+    this.clearOpenTimer()
+    this.clearCloseTimer()
   }
 }
 
@@ -847,7 +832,7 @@ function ComposerTokenHoverPopover({
       triggerRef
     }
   }, [contentRef, depsRef, onActivate, popoverOpen, triggerRef])
-  const [actions] = useState(() => createComposerTokenHoverPopoverActions(depsRef))
+  const [actions] = useState(() => new ComposerTokenHoverPopoverController(depsRef))
 
   useEffect(() => actions.cleanup, [actions])
 

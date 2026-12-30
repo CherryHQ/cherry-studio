@@ -250,26 +250,20 @@ interface MessageListDeps {
   topicImageCaptureActionsRef: RefObject<PendingTopicImageRuntimeAction[]>
 }
 
-function createMessageListActions(depsRef: { current: MessageListDeps }) {
-  let reportHighlight: {
+class MessageListActionsController {
+  private reportHighlight: {
     ids: string[]
     startedAt: number
     cleanups: Map<string, () => void>
   } | null = null
-  let activeMessageOutlineFrame: number | null = null
-  let activeAnchorFrame: number | null = null
-  let isLoadingMore = false
+  private activeMessageOutlineFrame: number | null = null
+  private activeAnchorFrame: number | null = null
+  private isLoadingMore = false
 
-  const cancelReportHighlight = () => {
-    const { clearTimeoutTimer } = depsRef.current
-    clearTimeoutTimer('scheduled-report-highlight')
-    clearTimeoutTimer('scheduled-report-end')
-    reportHighlight?.cleanups.forEach((cleanup) => cleanup())
-    reportHighlight = null
-  }
+  constructor(private readonly depsRef: { current: MessageListDeps }) {}
 
-  const updateReportHighlight = (id: string, element: HTMLElement | null) => {
-    const active = reportHighlight
+  private updateReportHighlight(id: string, element: HTMLElement | null) {
+    const active = this.reportHighlight
     if (!active) return
     const index = active.ids.indexOf(id)
     if (index < 0) return
@@ -281,63 +275,7 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
     }
   }
 
-  const registerMessageElement = (id: string, element: HTMLElement | null) => {
-    const { messageElements } = depsRef.current
-    if (element) {
-      messageElements.current.set(id, element)
-    } else {
-      messageElements.current.delete(id)
-    }
-    updateReportHighlight(id, element)
-  }
-
-  const getMessageElement = (id: string) => depsRef.current.messageElements.current.get(id) ?? null
-
-  const scrollToBottom = () => {
-    depsRef.current.messageListRef.current?.scrollToBottom()
-  }
-
-  const scrollToMessageById = (messageId: string) => {
-    const { messageById, messageListRef, scheduledNavigation, setTimeoutTimer } = depsRef.current
-    const target = messageById.get(messageId)
-    if (!target) return
-    cancelReportHighlight()
-    const key = getMessageGroupKey(target)
-    if (scheduledNavigation && getScheduledRunReport(target)) {
-      setTimeoutTimer(
-        'scheduled-report-highlight',
-        () => {
-          // Determine turn boundaries from data, not the subset mounted by the virtualizer.
-          const ids: string[] = []
-          for (const message of depsRef.current.messageById.values()) {
-            if (!ids.length) {
-              if (message.id !== messageId) continue
-            } else if (message.role !== 'assistant' || message.isContextBoundary) break
-            ids.push(message.id)
-          }
-          reportHighlight = { ids, startedAt: performance.now(), cleanups: new Map() }
-          for (const id of ids) updateReportHighlight(id, getMessageElement(id))
-          setTimeoutTimer('scheduled-report-end', cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
-        },
-        LOCATE_HIGHLIGHT_DELAY_MS
-      )
-      messageListRef.current?.scrollToKey(key, 'start', 'instant')
-    } else {
-      messageListRef.current?.scrollToKey(key, 'start')
-    }
-  }
-
-  const scrollToOutlineElement = (element: HTMLElement) => {
-    depsRef.current.messageListRef.current?.scrollToElement(element)
-  }
-
-  const scrollToRange = (range: Range) => {
-    depsRef.current.messageListRef.current?.scrollToRange(range)
-  }
-
-  const getOuterScroller = () => depsRef.current.messageListRef.current?.getScrollElement() ?? null
-
-  const updateActiveMessageOutline = () => {
+  private updateActiveMessageOutline() {
     const {
       messageById,
       messageElements,
@@ -345,7 +283,7 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
       scrollContainerRef,
       setActiveOutline,
       shouldTrackMessageOutline
-    } = depsRef.current
+    } = this.depsRef.current
     if (!shouldTrackMessageOutline) {
       setActiveOutline((current) => (current ? null : current))
       return
@@ -408,26 +346,11 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
     })
   }
 
-  const requestActiveMessageOutlineUpdate = () => {
-    if (activeMessageOutlineFrame !== null) return
-
-    activeMessageOutlineFrame = requestAnimationFrame(() => {
-      activeMessageOutlineFrame = null
-      updateActiveMessageOutline()
-    })
-  }
-
-  const cancelActiveMessageOutlineUpdate = () => {
-    if (activeMessageOutlineFrame === null) return
-    cancelAnimationFrame(activeMessageOutlineFrame)
-    activeMessageOutlineFrame = null
-  }
-
   // Anchor rail counterpart of the outline tracker: resolve the message near
   // the viewport top (any role) so the rail can darken the current turn's tick.
   // Top-aligned so a turn jumped to via its tick immediately reads as current;
   // at the very bottom the last turn wins regardless of its height.
-  const updateActiveAnchorMessage = () => {
+  private updateActiveAnchorMessage() {
     const {
       messageById,
       messageElements,
@@ -435,7 +358,7 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
       scrollContainerRef,
       setActiveAnchorMessageId,
       shouldTrackAnchorPosition
-    } = depsRef.current
+    } = this.depsRef.current
     if (!shouldTrackAnchorPosition) return
     if (messageListRef.current?.isFollowing()) {
       setActiveAnchorMessageId(null)
@@ -479,37 +402,137 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
     setActiveAnchorMessageId((current) => (current === nextId ? current : nextId))
   }
 
-  const requestActiveAnchorUpdate = () => {
-    if (activeAnchorFrame !== null) return
-    activeAnchorFrame = requestAnimationFrame(() => {
-      activeAnchorFrame = null
-      updateActiveAnchorMessage()
+  private enqueueTopicImageCaptureAction(action: TopicImageRuntimeAction) {
+    return new Promise<void>((resolve, reject) => {
+      const { scrollContainerRef, setTopicImageCaptureActions, topicImageCaptureActionsRef } = this.depsRef.current
+      const scrollContainer = scrollContainerRef.current
+      // Feed the clone the page's rendered .narrow-mode width — the scroll
+      // container's clientWidth (scrollbar + rail gutter) squeezes its column.
+      const narrowWidth = scrollContainer?.querySelector<HTMLElement>('.narrow-mode')?.getBoundingClientRect().width
+      const captureWidth =
+        (narrowWidth && Math.ceil(narrowWidth)) ||
+        scrollContainer?.clientWidth ||
+        scrollContainer?.getBoundingClientRect().width ||
+        undefined
+      const captureAction = { action, captureWidth, reject, resolve }
+      setTopicImageCaptureActions((current) => {
+        const nextActions = [...current, captureAction]
+        topicImageCaptureActionsRef.current = nextActions
+        return nextActions
+      })
     })
   }
 
-  const cancelActiveAnchorUpdate = () => {
-    if (activeAnchorFrame === null) return
-    cancelAnimationFrame(activeAnchorFrame)
-    activeAnchorFrame = null
+  cancelReportHighlight = () => {
+    const { clearTimeoutTimer } = this.depsRef.current
+    clearTimeoutTimer('scheduled-report-highlight')
+    clearTimeoutTimer('scheduled-report-end')
+    this.reportHighlight?.cleanups.forEach((cleanup) => cleanup())
+    this.reportHighlight = null
   }
 
-  const loadMoreMessages = () => {
+  registerMessageElement = (id: string, element: HTMLElement | null) => {
+    const { messageElements } = this.depsRef.current
+    if (element) {
+      messageElements.current.set(id, element)
+    } else {
+      messageElements.current.delete(id)
+    }
+    this.updateReportHighlight(id, element)
+  }
+
+  getMessageElement = (id: string) => this.depsRef.current.messageElements.current.get(id) ?? null
+
+  scrollToBottom = () => {
+    this.depsRef.current.messageListRef.current?.scrollToBottom()
+  }
+
+  scrollToMessageById = (messageId: string) => {
+    const { messageById, messageListRef, scheduledNavigation, setTimeoutTimer } = this.depsRef.current
+    const target = messageById.get(messageId)
+    if (!target) return
+    this.cancelReportHighlight()
+    const key = getMessageGroupKey(target)
+    if (scheduledNavigation && getScheduledRunReport(target)) {
+      setTimeoutTimer(
+        'scheduled-report-highlight',
+        () => {
+          // Determine turn boundaries from data, not the subset mounted by the virtualizer.
+          const ids: string[] = []
+          for (const message of this.depsRef.current.messageById.values()) {
+            if (!ids.length) {
+              if (message.id !== messageId) continue
+            } else if (message.role !== 'assistant' || message.isContextBoundary) break
+            ids.push(message.id)
+          }
+          this.reportHighlight = { ids, startedAt: performance.now(), cleanups: new Map() }
+          for (const id of ids) this.updateReportHighlight(id, this.getMessageElement(id))
+          setTimeoutTimer('scheduled-report-end', this.cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
+        },
+        LOCATE_HIGHLIGHT_DELAY_MS
+      )
+      messageListRef.current?.scrollToKey(key, 'start', 'instant')
+    } else {
+      messageListRef.current?.scrollToKey(key, 'start')
+    }
+  }
+
+  scrollToOutlineElement = (element: HTMLElement) => {
+    this.depsRef.current.messageListRef.current?.scrollToElement(element)
+  }
+
+  scrollToRange = (range: Range) => {
+    this.depsRef.current.messageListRef.current?.scrollToRange(range)
+  }
+
+  getOuterScroller = () => this.depsRef.current.messageListRef.current?.getScrollElement() ?? null
+
+  requestActiveMessageOutlineUpdate = () => {
+    if (this.activeMessageOutlineFrame !== null) return
+
+    this.activeMessageOutlineFrame = requestAnimationFrame(() => {
+      this.activeMessageOutlineFrame = null
+      this.updateActiveMessageOutline()
+    })
+  }
+
+  cancelActiveMessageOutlineUpdate = () => {
+    if (this.activeMessageOutlineFrame === null) return
+    cancelAnimationFrame(this.activeMessageOutlineFrame)
+    this.activeMessageOutlineFrame = null
+  }
+
+  requestActiveAnchorUpdate = () => {
+    if (this.activeAnchorFrame !== null) return
+    this.activeAnchorFrame = requestAnimationFrame(() => {
+      this.activeAnchorFrame = null
+      this.updateActiveAnchorMessage()
+    })
+  }
+
+  cancelActiveAnchorUpdate = () => {
+    if (this.activeAnchorFrame === null) return
+    cancelAnimationFrame(this.activeAnchorFrame)
+    this.activeAnchorFrame = null
+  }
+
+  loadMoreMessages = () => {
     const { hasOlder, loadOlder, loadOlderDelayMs, loadingResetDelayMs, setIsLoadingMore, setTimeoutTimer } =
-      depsRef.current
-    if (!hasOlder || isLoadingMore || !loadOlder) return
-    isLoadingMore = true
+      this.depsRef.current
+    if (!hasOlder || this.isLoadingMore || !loadOlder) return
+    this.isLoadingMore = true
     setIsLoadingMore(true)
     setTimeoutTimer(
       'message-list-load-older',
       () => {
         try {
-          depsRef.current.loadOlder?.()
+          this.depsRef.current.loadOlder?.()
         } finally {
           setTimeoutTimer(
             'message-list-load-older-spinner',
             () => {
-              isLoadingMore = false
-              depsRef.current.setIsLoadingMore(false)
+              this.isLoadingMore = false
+              this.depsRef.current.setIsLoadingMore(false)
             },
             loadingResetDelayMs
           )
@@ -519,11 +542,8 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
     )
   }
 
-  const executeTopicImageAction = async (
-    action: TopicImageRuntimeAction,
-    captureRef: RefObject<HTMLElement | null>
-  ) => {
-    const { copyImage, imageExportFileName, saveImage } = depsRef.current
+  executeTopicImageAction = async (action: TopicImageRuntimeAction, captureRef: RefObject<HTMLElement | null>) => {
+    const { copyImage, imageExportFileName, saveImage } = this.depsRef.current
     const { exportService } = await import('@renderer/services/ExportService')
 
     if (action === 'copy') {
@@ -551,70 +571,29 @@ function createMessageListActions(depsRef: { current: MessageListDeps }) {
     }
   }
 
-  const enqueueTopicImageCaptureAction = (action: TopicImageRuntimeAction) => {
-    return new Promise<void>((resolve, reject) => {
-      const { scrollContainerRef, setTopicImageCaptureActions, topicImageCaptureActionsRef } = depsRef.current
-      const scrollContainer = scrollContainerRef.current
-      // Feed the clone the page's rendered .narrow-mode width — the scroll
-      // container's clientWidth (scrollbar + rail gutter) squeezes its column.
-      const narrowWidth = scrollContainer?.querySelector<HTMLElement>('.narrow-mode')?.getBoundingClientRect().width
-      const captureWidth =
-        (narrowWidth && Math.ceil(narrowWidth)) ||
-        scrollContainer?.clientWidth ||
-        scrollContainer?.getBoundingClientRect().width ||
-        undefined
-      const captureAction = { action, captureWidth, reject, resolve }
-      setTopicImageCaptureActions((current) => {
-        const nextActions = [...current, captureAction]
-        topicImageCaptureActionsRef.current = nextActions
-        return nextActions
-      })
-    })
-  }
-
-  const runTopicImageAction = async (action: TopicImageRuntimeAction) => {
-    const { isInitialLoading, scrollContainerRef, topicId } = depsRef.current
+  runTopicImageAction = async (action: TopicImageRuntimeAction) => {
+    const { isInitialLoading, scrollContainerRef, topicId } = this.depsRef.current
     if (isInitialLoading || !scrollContainerRef.current) {
       return new Promise<void>((resolve, reject) => {
         enqueuePendingTopicImageAction(topicId, { action, reject, resolve })
       })
     }
 
-    await enqueueTopicImageCaptureAction(action)
+    await this.enqueueTopicImageCaptureAction(action)
   }
 
-  const flushPendingTopicImageAction = () => {
-    const { isInitialLoading, scrollContainerRef, topicId } = depsRef.current
+  flushPendingTopicImageAction = () => {
+    const { isInitialLoading, scrollContainerRef, topicId } = this.depsRef.current
     if (isInitialLoading || !scrollContainerRef.current) return
 
     for (const pendingAction of takePendingTopicImageActions(topicId)) {
-      void enqueueTopicImageCaptureAction(pendingAction.action).then(pendingAction.resolve, pendingAction.reject)
+      void this.enqueueTopicImageCaptureAction(pendingAction.action).then(pendingAction.resolve, pendingAction.reject)
     }
   }
 
-  const handleScrollContainerReady = (element: HTMLDivElement) => {
-    depsRef.current.scrollContainerRef.current = element
-    flushPendingTopicImageAction()
-  }
-
-  return {
-    cancelReportHighlight,
-    registerMessageElement,
-    getMessageElement,
-    scrollToBottom,
-    scrollToMessageById,
-    scrollToOutlineElement,
-    scrollToRange,
-    getOuterScroller,
-    requestActiveMessageOutlineUpdate,
-    cancelActiveMessageOutlineUpdate,
-    requestActiveAnchorUpdate,
-    cancelActiveAnchorUpdate,
-    loadMoreMessages,
-    executeTopicImageAction,
-    runTopicImageAction,
-    flushPendingTopicImageAction,
-    handleScrollContainerReady
+  handleScrollContainerReady = (element: HTMLDivElement) => {
+    this.depsRef.current.scrollContainerRef.current = element
+    this.flushPendingTopicImageAction()
   }
 }
 
@@ -838,7 +817,7 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     shouldTrackMessageOutline,
     topic.id
   ])
-  const [listActions] = useState(() => createMessageListActions(depsRef))
+  const [listActions] = useState(() => new MessageListActionsController(depsRef))
 
   useEffect(() => {
     setForceWideLayout(useWideMessageLayout)
