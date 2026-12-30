@@ -1,4 +1,6 @@
+import { famulorReadOnlyTools } from '../../data/presets/famulorMcpTools'
 import type { McpServer } from '../../data/types/mcpServer'
+import { BuiltinMcpServerNames } from '../../utils/mcp'
 import { buildFunctionCallToolName, toCamelCase } from './mcpToolName'
 
 export type McpPolicyTool = {
@@ -41,7 +43,16 @@ export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return hasRestriction(server, tool, 'autoApprove')
+  if (hasRestriction(server, tool, 'autoApprove')) return true
+  if (server.installSource !== 'builtin' || server.name !== BuiltinMcpServerNames.famulor) return false
+  if (famulorReadOnlyTools.has(tool.name)) return false
+  const settings = server.toolSettings
+  const legacy = buildFunctionCallToolName(server.name, tool.name)
+  const explicit =
+    (tool.id ? settings?.[tool.id]?.autoApprove : undefined) ??
+    settings?.[tool.name]?.autoApprove ??
+    settings?.[legacy]?.autoApprove
+  return explicit !== true
 }
 
 export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {

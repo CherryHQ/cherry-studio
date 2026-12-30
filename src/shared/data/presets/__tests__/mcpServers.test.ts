@@ -154,6 +154,34 @@ describe('PRESET_MCP_SERVERS', () => {
     for (const tool of ['list_assistants', 'get_assistant', 'list_calls', 'get_call', 'get_balance']) {
       expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
     }
+    // Platform administration and tools added later must also ask for approval.
+    for (const tool of [
+      'save_platform_user_plan',
+      'cancel_platform_user_plan',
+      'register_platform_user',
+      'update_platform_default_limits',
+      'update_platform_welcome_credit_settings',
+      'create_platform_user_token',
+      'logout_platform_user',
+      'transfer_platform_credits',
+      'create_custom_payment',
+      'run_custom_payment_action',
+      'future_famulor_tool'
+    ]) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    expect(resolveMcpSourceToolAccess(installed, { name: 'list_platform_users' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
+    const unknownOverride = {
+      ...installed,
+      toolSettings: { ...installed.toolSettings, future_famulor_tool: { autoApprove: true } }
+    }
+    expect(resolveMcpSourceToolAccess(unknownOverride, { name: 'future_famulor_tool' })).toEqual({
+      enabled: true,
+      approval: 'auto'
+    })
     // A per-tool choice in MCP Settings still wins over the preset default.
     const overridden = { ...installed, toolSettings: { ...installed.toolSettings, make_call: { autoApprove: true } } }
     expect(resolveMcpSourceToolAccess(overridden, { name: 'make_call' })).toEqual({ enabled: true, approval: 'auto' })
