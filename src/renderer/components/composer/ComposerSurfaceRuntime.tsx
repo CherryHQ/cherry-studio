@@ -133,6 +133,7 @@ import {
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,
+  getComposerInputText,
   getComposerPositionAtTextOffset,
   getComposerSuggestionTriggerContext,
   hasComposerQuickPanelTriggerBoundary,
@@ -1458,7 +1459,10 @@ export default function ComposerSurfaceRuntime({
             if (action === 'esc' || action === 'outsideclick' || action === 'screenshot') exit()
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
-          if (completion || /\s/.test(query) || query.includes(char)) {
+          // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
+          const invalidRootQuery =
+            isCommandQuery && !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
                 quickPanel.isVisible &&
@@ -1521,12 +1525,8 @@ export default function ComposerSurfaceRuntime({
           )
             return
 
-          const inputAdapter = createComposerInputAdapter(editor)
-          // QuickPanel immediately closes a root query inside a word. Reopening it on each skill refresh loops.
-          if (isCommandQuery && /\S/.test(inputAdapter.getText().charAt(cursorOffset))) return
-
           openUnifiedComposerPanel({
-            inputAdapter,
+            inputAdapter: createComposerInputAdapter(editor),
             queryAnchor,
             onClose: isCommandQuery ? onClose : undefined,
             triggerInfo

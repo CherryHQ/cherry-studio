@@ -7,19 +7,14 @@ import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { QuickPanelProvider, useQuickPanelSession } from '@renderer/components/QuickPanel'
-import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 
 import { ComposerLayerActiveProvider } from '../ComposerContext'
 import ComposerSurface, { type ComposerSurfaceActions } from '../ComposerSurfaceRuntime'
-import {
-  ComposerToolMenu,
-  ComposerToolRuntimeProvider,
-  useComposerToolDispatch,
-  useComposerToolLauncherVersion
-} from '../ComposerToolRuntime'
+import { ComposerToolMenu, ComposerToolRuntimeProvider, useComposerToolDispatch } from '../ComposerToolRuntime'
 import { ComposerPanelSymbol } from '../quickPanel'
 import type { ComposerDraftToken } from '../tokens'
 import type { ComposerToolLauncher } from '../toolLauncher'
+import { useMcpSkillLauncherVersion } from './useMcpSkillLauncherVersion'
 
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 
@@ -50,9 +45,9 @@ function Composer({
   select,
   showScreenshot,
   promptSuggestion,
+  commands = COMMANDS,
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
-  commands = COMMANDS,
   hasAgentCommands = true
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
@@ -429,27 +424,7 @@ it.each([
 })
 
 function ComposerWithMcpSkills() {
-  const { toolsRegistry } = useComposerToolDispatch()
-  const version = useComposerToolLauncherVersion()
-  const { isVisible, symbol } = useQuickPanelSession()
-  const catalogs = useMcpSkills(['server'], isVisible && symbol === ComposerPanelSymbol.Root)
-
-  // AgentComposer registers new launchers when showing or hiding the cached skill catalog.
-  useEffect(
-    () =>
-      toolsRegistry.registerLaunchers(
-        'agent-skills',
-        catalogs.map(({ serverId }) => ({
-          id: serverId,
-          label: serverId,
-          kind: 'command',
-          icon: 'skill',
-          sources: ['root-panel']
-        }))
-      ),
-    [toolsRegistry, catalogs]
-  )
-
+  const version = useMcpSkillLauncherVersion()
   return <Composer select={vi.fn()} version={version} />
 }
 
@@ -491,6 +466,30 @@ it.each(['/', '/z'])('keeps "%s" editable before existing text with cached MCP s
   await user.keyboard(' ')
   expect(input.textContent).toBe(`${prefix} draft`)
   expect(request).not.toHaveBeenCalledWith('mcp.server.list_skills', expect.anything())
+})
+
+it.each(['/', '/gz'])('closes the /goal completion when editing /g to %s before existing text', async (prefix) => {
+  const user = userEvent.setup({ delay: 20 })
+  const { container } = render(createFixture(vi.fn()))
+  const input: TiptapEditorHTMLElement = focusEditor(container)
+  await user.keyboard('draft')
+  moveToDraftStart(input)
+  await user.keyboard('/g')
+  const panel = screen.getByTestId('quick-panel')
+  expect(await within(panel).findByText('goal')).toBeVisible()
+
+  if (prefix === '/') {
+    // jsdom does not apply a native Backspace inside a text node. Delete the g through Tiptap.
+    await act(async () => {
+      input.editor!.commands.deleteRange({ from: 2, to: 3 })
+    })
+  } else {
+    await user.keyboard('z')
+  }
+  expect(input.textContent).toBe(`${prefix}draft`)
+  await waitFor(() => expect(panel).toHaveAttribute('inert'))
+  await user.keyboard(' ')
+  expect(input.textContent).toBe(`${prefix} draft`)
 })
 
 it('completes a late slash command before existing text', async () => {
