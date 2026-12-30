@@ -38,9 +38,11 @@ from the plan. Test commands are one Vitest invocation with explicit
 projects; compilers run serially. Local Vitest defaults to two workers, overridable
 through the direct Vitest command or project wrappers' `--maxWorkers` option.
 
-Required workspace packages, including sandbox, are built before typechecks and tests. CI setup marks a
-successful workspace build with `VALIDATION_WORKSPACE_PREPARED=true`, so later groups
-reuse those exports in the same job. Unprepared local validation still builds them.
+Required workspace packages, including sandbox, are prepared before typechecks and tests.
+CI computes the workspace cache key before installation from the paths and contents of Git-tracked
+build inputs, excluding `dist` and `node_modules`. Renaming an input invalidates the cache.
+It restores cached exports or builds on a miss, then sets `VALIDATION_WORKSPACE_PREPARED=true`
+so later groups reuse them in the same job. Unprepared local validation still builds them.
 Do not run Electron development and Node tests concurrently in one
 worktree. Use isolated worktrees and dependency installations for concurrent agents.
 
@@ -53,7 +55,9 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
 remain covered. When the plan selects lint, affected Vitest tests run alongside the
-static checks. The PR diff's inserted and deleted lines determine the matrix size.
+static checks. Each selected PR test job uses three workers on the four-core Linux
+runner, leaving one core for timer and subprocess tests. The PR diff's inserted and
+deleted lines determine the matrix size.
 Changes below 500 lines use one shard, changes from 500 through 1,999 lines use two,
 and changes of 2,000 lines or more use three. `general-test` requires the matrix to
 succeed when selected. Pushes to `main`
@@ -61,6 +65,11 @@ compare the event's before/after range and run the planned static checks and
 repository guards. Release pushes, Nightly CI (02:17 Beijing time), and manual
 dispatch run the complete Linux plan. The release gate checks the exact branch
 and commit. The CI plan uses Linux runners for every event.
+
+To preview eligibility for the renderer translation fast path, run
+`pnpm check --preview-locale-fast-path --base HEAD^1`. The preview prints `candidate`
+only when the committed diff changes existing string values in renderer locale catalogs
+without changing their keys or touching other files. It does not alter CI selection.
 Concurrency groups are isolated by event and PR number or full ref. New PR runs
 replace earlier runs for that PR. New manual runs replace earlier manual runs for
 the same ref. Pushes run independently so each pushed range is checked.
@@ -145,7 +154,8 @@ The classification/preflight job declares its dependency-store cache state as
 
 The summary and 30-day JSON artifact preserve initial queue time, execution window,
 total elapsed time, and the sum of job durations. The latter is runner time, not billed
-minutes; the execution window includes later waits. Per-job created/start/end timestamps,
+minutes; the execution window includes later waits. The PR affected-test window runs from
+the first test shard's start to the last shard's completion, including setup and later shard waits. Per-job created/start/end timestamps,
 created-to-start scheduling waits, execution durations and P50/P90/max distributions expose
 later queues. Run-to-job-creation time includes dependencies and orchestration, not isolated
 dependency wait; scheduling intervals do not establish a runner-capacity cause. Without
@@ -158,9 +168,9 @@ installation/cache analysis.
 Baseline P50/P90 values use matching successful runs from the latest 20 successful
 runs of the same CI workflow/event, before the measured run. Comparisons require the
 same task/project scope hash, executed jobs, runner labels, and known cache states.
-Exact dependency-store hits are marked; misses, fallback restores, or missing cache
-instrumentation remain unknown and are excluded from baselines. Cache state here
-refers only to the pnpm store, not to every build/runtime cache. Old workflows without
+The pnpm store baseline still requires an exact hit or no store use. Workspace build
+cache states (`hit`, `miss`, `not-used`) must match separately. Legacy dependency-using
+jobs without a workspace cache marker are excluded from baselines. Old workflows without
 scope metadata are reported without comparison. Failed/cancelled runs never become
 baseline samples. The report shows sample size and applies no regression threshold.
 
