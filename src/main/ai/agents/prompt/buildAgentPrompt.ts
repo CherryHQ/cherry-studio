@@ -2,9 +2,10 @@ import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
-import { builtinMcpGuidanceWithServers } from '@main/services/plugins/builtinAgentPlugins'
+import { builtinMcpGuidanceWithServers, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { CONFIG_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -16,6 +17,18 @@ import { type AgentPromptBase, PromptBuilder } from './promptContext'
 const logger = loggerService.withContext('AgentPrompt')
 const MINIMAL_CHERRY_ASSISTANT_INSTRUCTIONS =
   'Within Cherry Studio, serve as Cherry Assistant, its built-in general-purpose Agent and onboarding guide. Help the user complete any request using the available tools.'
+
+function coordinatorSkillGuidance() {
+  const available = enabledRoleSkills(loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)?.skills)
+  return [
+    available.includes('cherry-assistant-guide') &&
+      'For Cherry Studio product questions and troubleshooting, follow the `cherry-assistant-guide` skill for verified product facts.',
+    available.includes('cherry-studio-feedback') &&
+      'Use `cherry-studio-feedback` for product feedback unless the user explicitly asks for a GitHub Issue.'
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 
 const AGENT_INSTRUCTION_PRECEDENCE_PROMPT = `## Instruction Precedence
 
@@ -60,6 +73,9 @@ export interface AgentRuntimePrompt {
 export interface BuildAgentPromptOptions {
   workspacePath: string
   workspaceType?: AgentWorkspaceType
+  /** Verified coordinator roots keep their own base prompt. */
+  workspaceSystemPromptEnabled?: boolean
+  coordinatorRoot?: boolean
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -96,6 +112,8 @@ const promptBuilder = new PromptBuilder()
 export async function buildAgentPrompt({
   workspacePath,
   workspaceType,
+  workspaceSystemPromptEnabled,
+  coordinatorRoot = false,
   agentDataPath,
   agent,
   referenceTool,
@@ -114,8 +132,9 @@ export async function buildAgentPrompt({
   overrides = agent.configuration?.prompt_overrides,
   pluginContext
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
-  const builtinRole = agent.configuration?.builtin_role as string | undefined
-  const isAssistant = builtinRole === 'assistant'
+  const builtinRole = agent.configuration?.builtin_role
+  const isAssistant = builtinRole === BUILTIN_AGENT_ROLE.ASSISTANT
+  const skillGuidance = builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT ? coordinatorSkillGuidance() : undefined
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
   // System sessions are private sandboxes, not user projects; skip project plugin context collection.
   const skipPluginContext = sealed || workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
@@ -142,7 +161,8 @@ export async function buildAgentPrompt({
     agent.name,
     // A runtime that cannot call config cannot complete onboarding. Omitted resolvers keep the default spelling.
     referenceTool ? (referenceTool(CHERRY_MCP_SERVER.WORKSPACE, CONFIG_TOOL_NAME) ?? null) : undefined,
-    memoryAvailable
+    memoryAvailable,
+    workspaceSystemPromptEnabled
   )
 
   const base: AgentPromptBase =
@@ -164,7 +184,7 @@ export async function buildAgentPrompt({
     overrides,
     channelLinked,
     genUiTool,
-    askTool: 'AskUserQuestion'
+    askTool: coordinatorRoot ? undefined : 'AskUserQuestion'
   })
   const guidance = guidanceEntries.map(([key, kind, text]) => [key, kind, text] as const)
 
@@ -172,13 +192,13 @@ export async function buildAgentPrompt({
   const blocks: AgentPromptBlock[] = (
     [
       ['instruction_precedence', 'guidance', hasAgentInstructions ? AGENT_INSTRUCTION_PRECEDENCE_PROMPT : undefined],
-      ['progress_commentary', 'guidance', AGENT_PROGRESS_COMMENTARY_PROMPT],
+      ['progress_commentary', 'guidance', coordinatorRoot ? undefined : AGENT_PROGRESS_COMMENTARY_PROMPT],
       ...guidance,
       [
         'instructions',
         'instructions',
         hasAgentInstructions
-          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions)
+          ? buildAgentInstructionsSection(instructionsSlot ?? resolvedInstructions, skillGuidance)
           : instructionsSlot
       ],
       ['memories', 'guidance', parts.memories],
@@ -219,14 +239,16 @@ export async function buildAgentPrompt({
   return { base, append, blocks, mcpInstructions, mcpInstructionsByServer }
 }
 
-function buildAgentInstructionsSection(instructions: string): string {
-  return `## Agent System Prompt
+function buildAgentInstructionsSection(instructions: string, skillGuidance?: string): string {
+  return (
+    `## Agent System Prompt
 
 The following Agent System Prompt is the authoritative user-configured definition of your role, goals, capability scope, and behavioral constraints.
 
 <agent_instructions>
 ${instructions}
-</agent_instructions>`
+</agent_instructions>` + (skillGuidance ? `\n\n${skillGuidance}` : '')
+  )
 }
 
 function getLanguageInstruction(agent: Pick<AgentEntity, 'configuration'>, effectiveLanguage?: string | null): string {

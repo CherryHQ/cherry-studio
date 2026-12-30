@@ -5,6 +5,7 @@ import { isErrorAttempt, type RetryContext } from 'ai-retry'
 import { loggerService } from '@logger'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
+import { privateModelRequestError } from '../../../utils/privateModelRequestError'
 import { getTerminalModelError } from '../../../utils/retryError'
 
 const logger = loggerService.withContext('ModelRetry')
@@ -12,7 +13,8 @@ const logger = loggerService.withContext('ModelRetry')
 export function createModelRetryEvents(
   publish: ((event: RetryPartData) => void) | undefined,
   diagnosticContext: Readonly<Record<string, unknown>> | undefined,
-  signal: AbortSignal | undefined
+  signal: AbortSignal | undefined,
+  privateDiagnostics?: true
 ) {
   let active = false
   let settled = false
@@ -40,7 +42,9 @@ export function createModelRetryEvents(
       const { current, attempts } = context
       const error = isErrorAttempt(current) ? current.error : undefined
       let reason = isErrorAttempt(current) ? 'unknown' : 'result rejected'
-      if (APICallError.isInstance(error) && error.statusCode !== undefined) {
+      if (privateDiagnostics && error !== undefined) {
+        reason = privateModelRequestError(error).message
+      } else if (APICallError.isInstance(error) && error.statusCode !== undefined) {
         reason = `http ${error.statusCode}: ${error.message}`
       } else if (error instanceof Error) {
         reason = `${error.name}: ${error.message}`

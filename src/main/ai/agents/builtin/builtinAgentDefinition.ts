@@ -4,8 +4,8 @@ import path from 'path'
 import { application } from '@application'
 import { type BuiltinAgentDefaults, parseBuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
 import { loggerService } from '@logger'
-import { getAppLanguage } from '@main/i18n'
-import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { getAppLanguage, resolveSystemLanguage, t } from '@main/i18n'
+import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 
 const logger = loggerService.withContext('BuiltinAgentDefinition')
 
@@ -15,13 +15,8 @@ export const BUILTIN_AGENT_PLUGIN_NAME = 'cherry-assistant-builtin'
 const TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
   [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
   [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-support',
-  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-doctor'
-}
-
-const PLUGIN_TEMPLATE_NAME_BY_ROLE: Record<string, string> = {
-  [BUILTIN_AGENT_ROLE.ASSISTANT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.SUPPORT]: 'cherry-assistant',
-  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-assistant'
+  [BUILTIN_AGENT_ROLE.DOCTOR]: 'cherry-doctor',
+  [BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT]: 'personal-assistant'
 }
 
 // No `description` here: the builtin agent's display/search description is owned by i18n
@@ -60,13 +55,12 @@ export function getBuiltinAgentTemplateDirectory(builtinRole: string): string | 
 }
 
 export function getBuiltinAgentPluginTemplateDirectory(builtinRole: string): string | undefined {
-  const templateName = PLUGIN_TEMPLATE_NAME_BY_ROLE[builtinRole]
-  if (!templateName) {
+  if (!isProtectedBuiltinAgentRole(builtinRole)) {
     logger.warn('Unknown builtin role, skipping plugin provisioning', { builtinRole })
     return undefined
   }
 
-  return path.join(application.getPath('feature.agents.builtin'), templateName)
+  return getBuiltinAgentTemplateDirectory(BUILTIN_AGENT_ROLE.ASSISTANT)
 }
 
 export function loadBuiltinAgentDefinition(
@@ -91,11 +85,18 @@ export function loadBuiltinAgentDefinition(
       }
     }
     return {
-      name: resolveLocalizedField(agentConfig.name, language),
+      name:
+        builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
+          ? t('agent.builtin.personal_assistant.name', undefined, resolveSystemLanguage(language))
+          : resolveLocalizedField(agentConfig.name, language),
       type: agentConfig.type,
       instructions: resolveLocalizedField(agentConfig.instructions, language),
       configuration: agentConfig.configuration,
-      skills: agentConfig.skills,
+      skills:
+        agentConfig.skills ??
+        (builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
+          ? loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.ASSISTANT, language)?.skills
+          : undefined),
       disabledTools: agentConfig.disabled_tools
     }
   } catch (error) {
