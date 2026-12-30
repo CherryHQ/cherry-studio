@@ -66,6 +66,23 @@ describe('validation selection', () => {
     expect(plan.projects).not.toContain('ui')
     expect(selectedGroups(plan).packages).toBe(false)
   })
+  it.each([
+    'src/renderer/assets/styles/markdown.css',
+    'src/renderer/windows/databaseUpgrade/databaseUpgrade.css',
+    'packages/ui/src/styles/theme.css',
+    'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+  ])('selects the CSS compositor contract repository check when audited CSS or its contract changes: %s', (file) => {
+    const plan = createPlan([file])
+    expect(plan.tasks).toContain('css-compositor')
+    expect(selectedGroups(plan).repository).toBe(true)
+  })
+  it.each(['src/renderer/pages/Chat.tsx', 'src/main/service.ts', 'packages/ui/src/components/primitives/button.tsx'])(
+    'does not add css-compositor check for non-CSS changes: %s',
+    (file) => {
+      const plan = createPlan([file])
+      expect(plan.tasks).not.toContain('css-compositor')
+    }
+  )
   it('keeps a complete translation pair out of code tests', () => {
     const plan = createPlan(['CONTRIBUTING.md', 'CONTRIBUTING.zh.md', 'CONTRIBUTING.i18n.yaml'])
     expect(plan.tasks).toEqual(['format', 'docs'])
