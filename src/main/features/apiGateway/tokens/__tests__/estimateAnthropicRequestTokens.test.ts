@@ -185,4 +185,13 @@ describe('estimateAnthropicRequestTokens', () => {
     const count = await estimateAnthropicRequestTokens(body(messages))
     expect(count).toBeLessThan(3000)
   })
+
+  it('measures a mixed-case data URL image by its real dimensions instead of the fallback constant', async () => {
+    resolveTo(visionModel)
+    const png1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    const url = `DATA:IMAGE/PNG;BASE64,${png1x1}`
+    const messages = [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url } }] }]
+    const count = await estimateAnthropicRequestTokens(body(messages))
+    expect(count).toBe(4)
+  })
 })

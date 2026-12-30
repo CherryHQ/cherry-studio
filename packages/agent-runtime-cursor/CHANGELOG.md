@@ -1,5 +1,21 @@
 # @cherrystudio/agent-runtime-cursor
 
+## 0.3.2
+
+### Patch Changes
+
+- [#30708](https://github.com/CherryHQ/cherry-studio/pull/30708) [`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88) Thanks [@DeJeune](https://github.com/DeJeune)! - Preserve optional canonical `resolvedModel` and `effort.id` on `RuntimeModelOption`, `probeClaudeModels`, and `listCursorModels`.
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
+## 0.3.1
+
+### Patch Changes
+
+- [#30732](https://github.com/CherryHQ/cherry-studio/pull/30732) [`16b11cc`](https://github.com/CherryHQ/cherry-studio/commit/16b11cc5259c8085035be40a6f949e706e04d80d) Thanks [@yanglqangela](https://github.com/yanglqangela)! - Use the Cursor catalog's default variant parameters for interactive runs when the SDK returns only a model ID.
+- Updated dependencies [[`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

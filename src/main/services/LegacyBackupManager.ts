@@ -54,6 +54,7 @@ import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
   BACKUP_BACKGROUND_TASKS_ERROR_CODE,
   BACKUP_DISK_FULL_ERROR_CODE,
+  BACKUP_FILENAME_TIMESTAMP_FORMAT,
   BACKUP_NEWER_VERSION_ERROR_CODE,
   BACKUP_OPERATION_BUSY_ERROR_CODE,
   type LocalBackupConfig,
@@ -295,7 +296,7 @@ class BackupManager {
   }
 
   private createBackupFileName(): string {
-    return `cherry-studio.${dayjs().format('YYYYMMDDHHmmssSSS')}.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
+    return `cherry-studio.${dayjs().format(BACKUP_FILENAME_TIMESTAMP_FORMAT)}.${getHostname() || 'unknown'}.${getDeviceType() || 'unknown'}.zip`
   }
 
   private createRemoteCleanupSignal(signal?: AbortSignal): AbortSignal {
@@ -377,7 +378,8 @@ class BackupManager {
     }
 
     const outputDirectory = destinationPath ?? this.backupDir
-    const outputFileName = destinationPath ? fileName : `${randomUUID()}-${path.basename(fileName)}`
+    // A remote object name can contain characters the local filesystem rejects.
+    const outputFileName = destinationPath ? fileName : `${randomUUID()}-backup.zip`
     const backupedFilePath = resolveAndValidatePath(outputDirectory, outputFileName)
     const onProgress = this.onProgress(IpcChannel.BackupProgress, true)
     const workDir = await this.createOperationDir('create')
@@ -1368,9 +1370,9 @@ class BackupManager {
       const filename = webdavConfig.fileName || 'cherry-studio.backup.zip'
       const webdavClient = await this.getWebDavInstance(webdavConfig)
       const downloadDir = await this.createOperationDir('webdav-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
-        await pipeline(webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
+        await pipeline(await webdavClient.createReadStream(filename), fs.createWriteStream(backupedFilePath))
         await this.restoreUnlocked(backupedFilePath)
       } catch (error: any) {
         logFailure(
@@ -1404,7 +1406,7 @@ class BackupManager {
 
       const s3Client = await this.getS3Storage(s3Config)
       const downloadDir = await this.createOperationDir('s3-download')
-      const backupedFilePath = path.join(downloadDir, path.basename(filename))
+      const backupedFilePath = path.join(downloadDir, 'backup.zip')
       try {
         await pipeline(await s3Client.getFileStream(filename), fs.createWriteStream(backupedFilePath))
 

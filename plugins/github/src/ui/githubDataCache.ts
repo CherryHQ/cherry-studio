@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
+import { getGitHubIdentityKey, sessionOverviewPrKey } from '../review'
 import type {
   AccountIssueDetail,
   AccountIssueList,
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   GhAuthStatus,
-  PullRequestCheck,
+  PrArtifactsResult,
   PullRequestSummary,
   WorkspaceGitHubStatus
 } from '../server/rpcContract'
 import { reviewDraftStore } from './prReviewDraftStore'
+
+export { getGitHubIdentityKey, gitHubViewerKey, sessionOverviewPrKey, countPullRequestChecksByState } from '../review'
 
 interface MemoryEntry<T> {
   value: T
@@ -279,36 +282,6 @@ export interface SessionOverviewPrEntry {
   readonly reviewDecision: PullRequestSummary['reviewDecision']
 }
 
-export function countPullRequestChecksByState(checks: readonly PullRequestCheck[]): {
-  readonly checksFailed: number
-  readonly checksPending: number
-  readonly checksPassed: number
-} {
-  let checksFailed = 0
-  let checksPending = 0
-  let checksPassed = 0
-  for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
-    else if (check.normalizedState === 'PENDING') checksPending += 1
-    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
-  }
-  return { checksFailed, checksPending, checksPassed }
-}
-
-export function sessionOverviewPrKey(entry: {
-  readonly host?: string
-  readonly owner?: string
-  readonly repo?: string
-  readonly number: number
-}): string {
-  const host = entry.host?.trim().toLowerCase()
-  if (entry.owner && entry.repo) {
-    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
-    return host ? `${host}\0${repoPart}` : repoPart
-  }
-  return `#${entry.number}`
-}
-
 export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
   const seen = new Set<string>()
   const result: SessionOverviewPrEntry[] = []
@@ -345,6 +318,14 @@ export const prDetailCache = createSwrCache<AccountPullRequestDetail>({
   staleTimeMs: 60_000,
   maxMemory: 50
 })
+
+export const prArtifactsCache = createSwrCache<PrArtifactsResult>({
+  staleTimeMs: 120_000,
+  maxMemory: 10
+})
+
+// Only a full reset clears reports. Ordinary PR edits leave this generation intact.
+export const getGitHubPrResetGeneration = prArtifactsCache.getGeneration
 
 export const prDiffCache = createSwrCache<{
   readonly diff: string
@@ -486,6 +467,7 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
   sessionPrListCache.clear()
   prInboxCache.clear()
   prDetailCache.clear()
+  prArtifactsCache.clear()
   prDiffCache.clear()
   issueListCache.clear()
   issueDetailCache.clear()
@@ -507,13 +489,6 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
       }
     }
   }
-}
-
-export function getGitHubIdentityKey(
-  auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
-): string | null {
-  if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
-  return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
 }
 
 export function getLastGitHubIdentityKey(): string | null {
@@ -565,14 +540,14 @@ export function prDetailCacheKey(identityKey: string, owner: string, repo: strin
   return `${identityKey}\0${owner}/${repo}#${number}`
 }
 
-export function prDiffCacheKey(
+export function prRevisionCacheKey(
   identityKey: string,
   owner: string,
   repo: string,
   number: number,
   revision: string
 ): string {
-  return `${identityKey}\0${owner}/${repo}#${number}@${revision}`
+  return `${prDetailCacheKey(identityKey, owner, repo, number)}@${revision}`
 }
 
 export function issueListCacheKey(params: {

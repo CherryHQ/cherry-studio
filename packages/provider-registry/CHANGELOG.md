@@ -1,5 +1,25 @@
 # @cherrystudio/provider-registry
 
+## 0.13.8
+
+### Patch Changes
+
+- [#30461](https://github.com/CherryHQ/cherry-studio/pull/30461) [`149d860`](https://github.com/CherryHQ/cherry-studio/commit/149d8603224f04733c81a23c3b2f2eba49d37c94) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Send `reasoning_effort: "off"` when reasoning is disabled on Command Code Chat Completions to prevent HTTP 400 errors.
+
+- [#30733](https://github.com/CherryHQ/cherry-studio/pull/30733) [`4d22871`](https://github.com/CherryHQ/cherry-studio/commit/4d228719cc8a1e01ba2c40f1a330392dec916f1f) Thanks [@yanglqangela](https://github.com/yanglqangela)! - Recognize `Qwen/Qwen3-VL-Reranker-8B` as a reranking model during model sync.
+
+## 0.13.7
+
+### Patch Changes
+
+- [#30443](https://github.com/CherryHQ/cherry-studio/pull/30443) [`f6894dc`](https://github.com/CherryHQ/cherry-studio/commit/f6894dc7417d2e6e1f6ad6fbdbb366ed450ff27d) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native Gemini search and URL context for Gemini 4 Carbon and Helium, including alongside function tools, and resolve the AI Studio `gemini-4-helium` alias to `gemini-helium`.
+
+## 0.13.6
+
+### Patch Changes
+
+- [#30442](https://github.com/CherryHQ/cherry-studio/pull/30442) [`be2a2ec`](https://github.com/CherryHQ/cherry-studio/commit/be2a2ec871b598ef57fd5ad5c5d898a89e3b2b24) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Enable native search for Claude 5 models on Anthropic, Vertex AI, AiHubMix and Claude Code, and send the Vertex web-search beta header for Claude 5 requests.
+
 ## 0.13.5
 
 ### Patch Changes

@@ -1,7 +1,7 @@
 import { InMemoryTransport } from '@modelcontextprotocol/client'
+import type { McpServer, Server } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 
-import type { BuiltinMcpEndpoint } from '../servers/factory'
 import { ClientMcpConnection } from './ClientMcpConnection'
 import type { McpConnection, McpConnectionEvents } from './McpConnection'
 
@@ -12,7 +12,7 @@ export async function createInProcessMcpConnection({
   connectTimeoutMs
 }: {
   appVersion: string
-  endpoint: BuiltinMcpEndpoint
+  endpoint: { createServer(): McpServer | Server; close(): Promise<void> }
   events: McpConnectionEvents
   connectTimeoutMs: number
 }): Promise<McpConnection> {

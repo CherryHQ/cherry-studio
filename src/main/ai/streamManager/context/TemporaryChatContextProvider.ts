@@ -22,6 +22,7 @@ import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBacke
 import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
+import { omitEmptyPausedTurns } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
@@ -112,14 +113,14 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     // Keep each row's creation timestamp on the projection: the optional send-time
     // prefix shaping reads `metadata.createdAt`, and dropping it here made that
     // preference a no-op for temporary chats.
-    const history: CherryUIMessage[] = temporaryChatService
-      .listMessages(req.topicId, contextSettings.maxMessages)
-      .map((m) => ({
-        id: m.id,
-        role: toContentRole(m.role),
-        parts: m.data.parts ?? [],
-        metadata: { createdAt: m.createdAt }
-      }))
+    const history: CherryUIMessage[] = omitEmptyPausedTurns(
+      temporaryChatService.listMessages(req.topicId, contextSettings.maxMessages)
+    ).map((m) => ({
+      id: m.id,
+      role: toContentRole(m.role),
+      parts: m.data.parts ?? [],
+      metadata: { createdAt: m.createdAt }
+    }))
 
     const messageId = uuidv7()
     const listeners: StreamListener[] = [

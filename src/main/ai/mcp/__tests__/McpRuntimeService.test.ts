@@ -517,7 +517,7 @@ describe('McpRuntimeService connection ownership', () => {
     getByIdMock.mockReturnValue({ ...server, type: 'stdio', dxtPath: '/packages/second' })
     response.resolve([])
     await expect(pending).rejects.toThrow('MCP skill request was invalidated')
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     await service.stopServer(server.id)
   })
 
@@ -1129,6 +1129,78 @@ describe('McpRuntimeService tools/list legacy fallback', () => {
     connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
+  it('reuses legacy stdio discovery until a restart or a modern-only upgrade', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-stdio-prior-'))
+    const trace = path.join(dir, 'methods')
+    const script = `
+      const fs = require('node:fs')
+      const record = method => fs.appendFileSync(process.argv[1], method + '\\n')
+      record('spawn')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { method, id } = JSON.parse(line)
+        if (id == null) return
+        record(method)
+        const result = method === 'initialize'
+          ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'prior', version: '1' } }
+          : { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] }
+        const upgraded = fs.existsSync(process.argv[1] + '.modern')
+        const unsupported = { error: { code: -32601, message: 'Method not found' } }
+        let response = { result: upgraded ? { ...result, resultType: 'complete', ttlMs: 0, cacheScope: 'private' } : result }
+        if (method === 'server/discover') {
+          response = upgraded ? { result: { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } } } : unsupported
+        } else if (upgraded && method === 'initialize') {
+          response = unsupported
+        }
+        console.log(JSON.stringify({ jsonrpc: '2.0', id, ...response }))
+      })
+    `
+    const stdio: McpServer = {
+      id: 'stdio-prior',
+      name: 'prior',
+      type: 'stdio',
+      command: process.execPath,
+      args: ['-e', script, trace],
+      isActive: true
+    }
+    getByIdMock.mockReturnValue(stdio)
+    const actual = await vi.importActual<typeof ExternalMcpConnectionModule>('../connections/ExternalMcpConnection')
+    connectionFactoryMocks.createExternal.mockImplementation(actual.createExternalMcpConnection)
+    const methods = () => fs.readFileSync(trace, 'utf8').trim().split('\n')
+    const cold = ['spawn', 'server/discover', 'spawn', 'initialize', 'tools/list']
+    const warm = ['spawn', 'initialize', 'tools/list']
+    const first = new McpRuntimeService()
+    try {
+      await expect(first.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+      expect(methods()).toEqual(cold)
+      await first._doStop()
+      BaseService.resetInstances()
+      const second = new McpRuntimeService()
+      try {
+        await expect(second.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual([...cold, ...warm])
+        await second.restartServer(stdio.id)
+        await second.listTools(stdio.id)
+        expect(methods().filter((m) => m !== 'ping')).toEqual([...cold, ...warm, ...cold])
+      } finally {
+        await second._doStop()
+      }
+
+      fs.writeFileSync(trace + '.modern', '')
+      fs.writeFileSync(trace, '')
+      BaseService.resetInstances()
+      const upgraded = new McpRuntimeService()
+      try {
+        await expect(upgraded.listTools(stdio.id)).resolves.toMatchObject([{ name: 'echo' }])
+        expect(methods()).toEqual(['spawn', 'initialize', 'spawn', 'server/discover', 'spawn', 'tools/list'])
+      } finally {
+        await upgraded._doStop()
+      }
+    } finally {
+      if (!first.isStopped) await first._doStop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
   it.each([true, false])('lists and calls tools over HTTP (malformed modern list: %s)', async (malformed) => {
     const service = new McpRuntimeService()
     const methods: string[] = []
@@ -1487,7 +1559,7 @@ describe('McpRuntimeService connect retry gate', () => {
     const create = vi.spyOn(service as any, 'createConnection').mockRejectedValueOnce(rejected)
 
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.listTools(server.id)).rejects.toBe(rejected)
     expect(create).toHaveBeenCalledTimes(1)
 
@@ -1534,7 +1606,7 @@ describe('McpRuntimeService connect retry gate', () => {
 
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     await expect(service.listTools(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
-    await expect(service.getServerVersion(server.id)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connect' })).resolves.toBeNull()
     await expect(service.restartServer(server.id)).rejects.toBeInstanceOf(UnauthorizedError)
     // `restartServer` clears connectFailures and tries once more, still non-interactively.
     expect(connectionFactoryMocks.createExternal).toHaveBeenCalledTimes(2)
@@ -1800,11 +1872,11 @@ describe('McpRuntimeService connect retry gate', () => {
       close: async () => {}
     })
 
-    await expect(service.getServerVersion(server.id, false)).resolves.toBeNull()
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBeNull()
     expect(create).not.toHaveBeenCalled()
 
     await service.listTools(server.id)
-    await expect(service.getServerVersion(server.id, false)).resolves.toBe('2.0.0')
+    await expect(service.getServerVersion(server.id, { mode: 'connected-only' })).resolves.toBe('2.0.0')
     expect(create).toHaveBeenCalledTimes(1)
   })
 
@@ -2173,6 +2245,13 @@ describe('redactSensitive (mcp-services-3)', () => {
     expect(out.keep).toBe('ok')
   })
 
+  it('preserves surrogate pairs when truncating long values', () => {
+    const truncated = redactSensitive(`${'a'.repeat(299)}😀b`) as string
+
+    expect(truncated.isWellFormed()).toBe(true)
+    expect(truncated).toBe(`${'a'.repeat(299)}…<3 more>`)
+  })
+
   it('does not stack-overflow on a circular enumerable graph', () => {
     const a: Record<string, unknown> = { name: 'a' }
     const b: Record<string, unknown> = { name: 'b', a }
@@ -2516,13 +2595,13 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       name: 'demo-pkg',
       command: 'node',
       args: ['index.js'],
-      env: { USER_ONLY: '1' },
+      env: { USER_ONLY: '1', PLATFORM: 'default' },
       dxtPath: pkgDir
     } as unknown as McpServer)
     const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
       command: 'bun',
       args: [path.join(pkgDir, 'win.js')],
-      env: { PLATFORM: 'win' }
+      env: { platform: 'win' }
     })
 
     try {
@@ -2530,7 +2609,10 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
         command: 'bun',
         args: [path.join(pkgDir, 'win.js')],
-        env: { USER_ONLY: '1', PLATFORM: 'win' }
+        env:
+          process.platform === 'win32'
+            ? { USER_ONLY: '1', PLATFORM: 'win' }
+            : { USER_ONLY: '1', PLATFORM: 'default', platform: 'win' }
       })
     } finally {
       resolveSpy.mockRestore()
@@ -2558,5 +2640,196 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       dxtPath: path.resolve(mcpRoot, '..', 'outside-pkg')
     } as unknown as McpServer)
     expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
+  })
+})
+
+describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', () => {
+  const oauthServer = {
+    id: 'oauth-manual-srv',
+    name: 'OAuth Manual',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.example.com/mcp',
+    isActive: true
+  } as McpServer
+
+  beforeEach(() => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    getByIdMock.mockReset().mockReturnValue(oauthServer)
+    connectionFactoryMocks.createExternal.mockReset()
+    mcpCatalogMock.refreshTools.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('includes server.oauth in getServerKey', () => {
+    const service = new McpRuntimeService()
+    const baseKey = service.getServerKey(oauthServer)
+    const customKey = service.getServerKey({
+      ...oauthServer,
+      oauth: { clientId: 'cid-1', callbackPort: 8080, scopes: 'read' }
+    })
+    expect(customKey).not.toBe(baseKey)
+  })
+
+  it('exposes authorizationUrl/browserOpenFailed while authorizing and routes submitOAuthCallback', async () => {
+    const service = new McpRuntimeService()
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c&state=s')
+    ).toThrow()
+
+    const submitSpy = vi.fn()
+    let finishConnect!: () => void
+    connectionFactoryMocks.createExternal.mockImplementation(
+      ({ onAuthorizationStarted }: { onAuthorizationStarted?: (info?: Record<string, unknown>) => void }) => {
+        onAuthorizationStarted?.()
+        onAuthorizationStarted?.({
+          authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+          browserOpenFailed: true,
+          submitCallbackUrl: (raw: string) => {
+            submitSpy(raw)
+            finishConnect()
+          }
+        })
+        return new Promise((resolve) => {
+          finishConnect = () => resolve({ era: 'modern', close: async () => {} })
+        })
+      }
+    )
+
+    const authPromise = service.authorizeServer(oauthServer.id, 'window-1')
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${oauthServer.id}`)
+    await vi.waitFor(() =>
+      expect(status()).toMatchObject({
+        state: 'connecting',
+        authorizing: true,
+        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+        browserOpenFailed: true
+      })
+    )
+
+    service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    await authPromise
+
+    expect(submitSpy).toHaveBeenCalledWith('http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(status()).not.toHaveProperty('authorizationUrl')
+    expect(status()).not.toHaveProperty('browserOpenFailed')
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c2&state=abc')
+    ).toThrow()
+  })
+
+  it('cleans up orphaned OAuth storage partitions when OAuth config changes on update', async () => {
+    const { oauthStorageKey } = await import('../oauth/storage')
+    let changeListener: ((change: McpServerChange) => void) | undefined
+    onServerChangedMock.mockImplementation((listener) => {
+      changeListener = listener
+      return { dispose: () => {} }
+    })
+
+    const previousServer: McpServer = {
+      ...oauthServer,
+      oauth: { clientId: 'old-client', scopes: 'read' }
+    }
+    const updatedServer: McpServer = {
+      ...oauthServer,
+      oauth: { clientId: 'new-client', callbackPort: 23456, scopes: 'write' }
+    }
+    const otherServer: McpServer = {
+      id: 'other-srv',
+      name: 'Other',
+      type: 'streamableHttp',
+      baseUrl: oauthServer.baseUrl,
+      oauth: { clientId: 'shared-client' },
+      isActive: true
+    }
+
+    const oauthDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-oauth-cleanup-'))
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key) => {
+      if (key === 'feature.mcp.oauth') return oauthDir
+      return `/mock/${key}`
+    })
+    try {
+      const oldFile = path.join(
+        oauthDir,
+        `${oauthStorageKey(previousServer.baseUrl!, previousServer.oauth)}_oauth.json`
+      )
+      const sharedFile = path.join(oauthDir, `${oauthStorageKey(otherServer.baseUrl!, otherServer.oauth)}_oauth.json`)
+      fs.writeFileSync(oldFile, '{}')
+      fs.writeFileSync(sharedFile, '{}')
+
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+
+      getByIdMock.mockReturnValue(updatedServer)
+      listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
+      changeListener?.({ serverId: updatedServer.id, kind: 'updated', previousServer })
+
+      await vi.waitFor(() => expect(fs.existsSync(oldFile)).toBe(false))
+
+      // If another server still references the previous partition, keep it intact.
+      getByIdMock.mockReturnValue(updatedServer)
+      listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
+      changeListener?.({
+        serverId: updatedServer.id,
+        kind: 'updated',
+        previousServer: { ...oauthServer, oauth: { clientId: 'shared-client' } }
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(fs.existsSync(sharedFile)).toBe(true)
+    } finally {
+      getPathSpy.mockRestore()
+      fs.rmSync(oauthDir, { recursive: true, force: true })
+    }
+  })
+
+  it('retains the pending scope challenge when step-up authorization fails to satisfy requiredScope', async () => {
+    const service = new McpRuntimeService()
+    const resourceMetadataUrl = new URL('https://mcp.example.com/.well-known/oauth-protected-resource')
+    const initialChallenge = new InsufficientScopeError({
+      requiredScope: 'write',
+      resourceMetadataUrl
+    })
+    const unmetChallenge = new InsufficientScopeError({
+      requiredScope: 'write',
+      resourceMetadataUrl,
+      errorDescription: 'AS only granted read'
+    })
+    const initialConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockRejectedValueOnce(initialChallenge),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+    const upgradedConnection = {
+      era: 'modern' as const,
+      serverVersion: '1.0.0',
+      callTool: vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] }),
+      health: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined)
+    }
+
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(initialConnection).mockResolvedValue(upgradedConnection)
+    connectionFactoryMocks.authorizeExternalScope.mockRejectedValueOnce(unmetChallenge).mockResolvedValueOnce(undefined)
+
+    await expect(service.callTool({ serverId: oauthServer.id, name: 'write_tool', args: {} })).rejects.toBe(
+      initialChallenge
+    )
+
+    // First authorizeServer receives an unmet scope escalation and must retain the pending challenge.
+    await expect(service.authorizeServer(oauthServer.id, 'window-1')).rejects.toBe(unmetChallenge)
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${oauthServer.id}`)
+    expect(status()).toMatchObject({ state: 'error', authRequired: true })
+
+    // A subsequent retry still runs authorizeExternalMcpScope with the retained requiredScope.
+    await expect(service.authorizeServer(oauthServer.id, 'window-1')).resolves.toBeUndefined()
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenCalledTimes(2)
+    expect(connectionFactoryMocks.authorizeExternalScope).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requiredScope: 'write',
+        resourceMetadataUrl
+      })
+    )
+    expect(status()).toMatchObject({ state: 'connected' })
   })
 })

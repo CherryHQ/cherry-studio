@@ -69,6 +69,7 @@ const mockWindowManager = {
   focus: vi.fn(() => true),
   onWindowCreated: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyed: vi.fn(() => ({ dispose: vi.fn() })),
+  onWindowRendererReset: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowCreatedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowDestroyedByType: vi.fn(() => ({ dispose: vi.fn() })),
   onWindowReleasedToPool: vi.fn(() => ({ dispose: vi.fn() })),
@@ -179,12 +180,17 @@ export const defaultServiceInstances = {
     assertSessionEditable: vi.fn(),
     closeSessionForArchive: vi.fn(async () => {}),
     resolveOriginatingReplyId: vi.fn(() => undefined),
-    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' }))
+    getInteractionState: vi.fn(() => ({ currentTurn: 'none', userResponse: 'unavailable' })),
+    onFollowupsChanged: vi.fn(() => ({ dispose: vi.fn() })),
+    getFollowupQueueRevision: vi.fn(() => 0),
+    canSteerFollowups: vi.fn(() => false),
+    editFollowupAtomic: vi.fn(async () => ({ ok: false as const, reason: 'unavailable' as const }))
   },
   ComposerFollowupQueueService: {
     hasQueuedItemsForSession: vi.fn(() => false),
     hasRunnableItemsForSession: vi.fn(() => false),
     listQueuedAgentSessionIds: vi.fn(() => []),
+    getSnapshot: vi.fn(() => ({ items: [], paused: false, queueRevision: 0 })),
     onSessionChanged: vi.fn(() => ({ dispose: vi.fn() }))
   },
   BinaryManager: { getToolSnapshots: vi.fn(async () => ({})) },

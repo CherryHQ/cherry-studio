@@ -1,0 +1,79 @@
+---
+description: 发布签名版本和执行审批，验证安装与更新
+sources:
+  - .github/workflows/plugin-release.yml
+  - .github/workflows/plugin-schemas.yml
+  - scripts/official-plugins/publish.sh
+  - scripts/official-plugins/publish.test.sh
+  - scripts/official-plugins/release.ts
+  - scripts/official-plugins/reproduce.ts
+  - src/main/features/plugins/package/official/distribution.json
+  - src/main/features/plugins/package/official/trust.ts
+  - src/main/features/plugins/package/official/OfficialActivation.ts
+  - src/main/features/plugins/package/official/OfficialInstaller.ts
+  - src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx
+  - scripts/official-plugins/trialCatalog.mjs
+  - scripts/official-plugins/trialCheck.mjs
+---
+
+# 发布官方插件
+
+[English](publishing.md) | 中文
+
+两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../src/main/features/plugins/package/official/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
+
+## 配置发布权限
+
+- `official-plugin-npm` 使用 OIDC。在 [npm 可信发布](https://docs.npmjs.com/trusted-publishers/)中，允许 `CherryHQ/cherry-studio` 的 `plugin-release.yml` 工作流从 `official-plugin-npm` 环境执行 `npm publish`。每个包单独配置。[npm 要求包已存在](https://docs.npmjs.com/cli/v11/commands/npm-trust/)，首次注册需与作用域所有者协调。即使只[暂存新包](https://docs.npmjs.com/staged-publishing/)，也会公开发布 `0.0.0-stage` 占位版本。
+- `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
+
+npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。
+
+## 检查兼容性
+
+在 `extensions.com.cherryai.studio` 中声明桌面端和 SDK 的版本范围以及 `hostAccess`。命令行工具和宿主会离线校验这些字段，并检查各版本范围是否有解。官方扩展接受指向指定仓库和路径的 `schema-v1.<minor>.<patch>` 标签 URL。可选元数据放在同级命名空间。动作和提供方在 `setup(ctx)` 中注册。使用现有 API 修改动作或页面时，只需发布插件。若要新增宿主 API 或插槽，桌面端需先提供支持，插件也要相应提高最低版本要求。
+
+## 本地演练
+
+在干净的仓库根目录运行以下命令。演练从清单 ID 选择插件，用正式构建脚本生成压缩包，再通过本地 Git 仓库、临时签名密钥和模拟的 npm 与 HTTP 端点验证发布、重试及撤销。不会改动线上仓库，也不会授予安装权限。
+
+```sh
+pnpm install --frozen-lockfile
+work=$(mktemp -d)
+for id in cherry.git cherry.github; do
+  GITHUB_SHA=$(git rev-parse HEAD) node --import tsx scripts/official-plugins/reproduce.ts "$id" "$work/$id"
+  PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$work/$id/package.tgz"
+done
+```
+
+## 发布顺序
+
+发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录安装两个已评审的版本。每个插件分别执行第 2、3 步。用户可单独安装任意一个包。
+
+1. 运行 [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml)，选择 `verify` 可在运行器上执行本地检查。已有 `main` 和 `catalog` 分支时，选择 `publish` 添加不可变标签。只有空仓库才需要用 `bootstrap` 一次性创建两个分支和标签。检查三个 Schema 和两个示例的匿名回读结果。在 `schema-v1.1.0` 发布新契约，保留 `schema-v1.0.0` 及仍引用它的清单。
+2. 运行 [Publish official plugin](../../../../.github/workflows/plugin-release.yml)，选择 `operation=append`，填写清单中的确切名称，例如 `plugin_id=cherry.github`。仅首次发布签名目录时勾选此工作流独立的 `bootstrap` 选项。构建任务检查公开契约和目录历史，在两个全新的输出目录中分别执行插件的 `build`，然后比较压缩包。
+3. 审批将已测试的压缩包发布到 npm（`@cherrystudio/official-git@1.0.0` 或 `@cherrystudio/official-github@1.0.0`）。单独审批目录任务。该任务会再次读取当前检查点，逐字节比对 npm 公开压缩包后才签名。检查公开的 `catalog.json`，确认兼容的宿主已提供手动安装入口。发布中断时用同一提交重试。压缩包字节变化时，必须使用新版本。
+
+## 审批 Worker 执行和在线更新
+
+新发布的包默认没有这两项审批。评审后选择 `operation=renew`，在 `approvals` 中填写包含全部审批决定的 JSON 数组。每项都要提供 `pluginId`、`version`、已签名版本记录中完整的 npm `integrity` 值，以及两个相互独立的布尔值。将 `worker` 设为真，允许执行已评审的插槽代码。将 `live` 设为真，允许在不重启应用的情况下切换版本。在线切换需要同时列出当前版本和目标版本。批准前请验证插件能结束运行中的任务并释放资源。
+
+留空会沿用仍符合条件的审批，填写 `[]` 会清空全部审批。撤销版本或提高最低安全版本后，不再符合条件的审批会被移除。发布任务按新目录序号单独签署 `approvals.json`，将它与目录一起提交。请核对两个文件的匿名回读结果。审批缺失、过期或不匹配时，只要版本本身仍符合条件，仍可使用静态插槽，并通过重启完成更新。
+
+## 续期与撤销
+
+在 30 天有效期结束前执行 `renew`。执行 `revoke` 或 `floor` 时均需填写 `plugin_id`，并在 `value` 中分别填写准确的 npm 完整性值或已发布的最低版本号。这些操作跳过构建和 npm 发布。若签名序号与 `catalog.json` 的变更次数不符，需先排查分支历史再重试。
+
+## 验证更新
+
+打开**插件 → 安装插件 → 官方目录**。[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)验证目录签名并列出兼容版本。点击**下载**后才获取并校验插件包。查看权限后点击**安装**，取消则丢弃预览。只有在**插件**列表打开开关后，插件服务端才首次运行。
+
+要更新已安装的插件，请在插件设置中点击**检查更新**，或重新打开**官方目录**。即使插件已停用，宿主也会提供兼容的最新版本。核对当前版本、目标版本和包大小后再点击**下载**。查看新增、移除和已关闭的权限及预计生效时间。如有新增权限，需先明确同意再点击**更新**。更新会保留用户关闭的权限。若其他窗口更改了安装状态或权限，请重新预览。
+
+显示**更新待生效**时，当前版本只要仍符合使用条件就会继续运行。保存编辑、关闭插件页面，完成或取消进行中的任务后，点击**重试**。只有新旧两个包均获批准且宿主能跟踪全部运行中任务时，才能在线切换。其他情况需重启 Cherry Studio。停用后重新启用已运行的插件也要经过同样的检查。更新已停用的插件后，插件仍保持停用，直到用户主动启用。
+
+启动时若无法刷新目录，即使上次签名的目录已过期，宿主也可以恢复原先已启用的版本。宿主会重新验证本地安装包、已知的撤销记录和最低安全版本。安装、重新启用和更新都需要有效的目录。如果宿主用过期目录离线恢复了原版本，已批准的更新会留到后续重启时再尝试。
+
+完成[打包试跑准备](README.md#run-the-packaged-github-trial)后，运行 `bash scripts/official-plugins/trial.sh --updates`，在同一桌面版本中回放本地签名的测试包。两个窗口会跳过不兼容的版本，等审查页关闭或克隆任务结束后一起切换页面和 Worker。最后一次更新需重启，摘要保持静态，直到匹配的审批到达。整个过程中，Git 始终使用原版本。
+
+同一次试跑还为一个 Agent 挂载 GitHub 的 `review` 服务器，在未打开插件页的情况下读取 PR 42。试跑让一次读取保持进行中，检查更新是否等待。切换后，原有挂载发现的工具从 `get_pull_request` 变为 `read_pull_request`。重启后，恢复原名的 `get_pull_request` 仍处于停用状态，测试记录中没有重放请求。工具改名仅用于签名测试包。

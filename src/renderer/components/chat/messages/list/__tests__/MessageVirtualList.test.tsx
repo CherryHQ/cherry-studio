@@ -19,12 +19,14 @@ const runtimeMockState = vi.hoisted(() => ({
   confirmAutoscroll: vi.fn(),
   dismissAutoscroll: vi.fn(),
   onWheel: vi.fn(),
+  onResize: vi.fn(),
   shift: false,
   scrollerRef: { current: null as HTMLDivElement | null }
 }))
 
 const virtuaMockState = vi.hoisted(() => ({
-  scrollRefReadyAtMount: [] as boolean[]
+  scrollRefReadyAtMount: [] as boolean[],
+  lastOnResize: undefined as (() => void) | undefined
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -57,8 +59,9 @@ vi.mock('react-i18next', () => {
 
 vi.mock('virtua', () => {
   return {
-    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin }: any) => {
+    Virtualizer: ({ ref, scrollRef, children, data, shift, startMargin, onResize }: any) => {
       virtuaMockState.scrollRefReadyAtMount.push(Boolean(scrollRef.current))
+      virtuaMockState.lastOnResize = onResize
       return (
         <div ref={ref} data-shift={String(shift)} data-start-margin={startMargin} data-testid="virtualizer">
           {data.map((item: unknown, index: number) => (
@@ -80,7 +83,8 @@ vi.mock('../chatVirtualizerRuntime', async () => {
       scrollerProps: {
         onScroll: vi.fn(),
         onScrollEnd: vi.fn(),
-        onWheel: runtimeMockState.onWheel
+        onWheel: runtimeMockState.onWheel,
+        onResize: runtimeMockState.onResize
       },
       scrollerRef: runtimeMockState.scrollerRef,
       vlistHandleRef: { current: null },
@@ -136,9 +140,11 @@ describe('MessageVirtualList', () => {
     runtimeMockState.confirmAutoscroll.mockClear()
     runtimeMockState.dismissAutoscroll.mockClear()
     runtimeMockState.onWheel.mockClear()
+    runtimeMockState.onResize.mockClear()
     runtimeMockState.shift = false
     runtimeMockState.scrollerRef.current = null
     virtuaMockState.scrollRefReadyAtMount.length = 0
+    virtuaMockState.lastOnResize = undefined
   })
 
   it('mounts virtua only after the external scroller ref is ready', () => {
@@ -147,6 +153,7 @@ describe('MessageVirtualList', () => {
     expect(screen.getByTestId('virtualizer')).toBeInTheDocument()
     expect(virtuaMockState.scrollRefReadyAtMount).not.toContain(false)
     expect(virtuaMockState.scrollRefReadyAtMount.length).toBeGreaterThan(0)
+    expect(virtuaMockState.lastOnResize).toBe(runtimeMockState.onResize)
   })
 
   it('exposes the message viewport as a keyboard-focusable named region', () => {

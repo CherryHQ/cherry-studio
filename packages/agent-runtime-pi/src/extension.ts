@@ -2,13 +2,16 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import * as z from 'zod'
 
+const DEFAULT_TOOL_CALL_TIMEOUT_MS = 60_000
+
 const configuration = z.object({
   nonce: z.string(),
   servers: z.array(
     z.object({
       name: z.string().regex(/^[\w-]+$/),
       url: z.url({ protocol: /^https?$/ }),
-      headers: z.record(z.string(), z.string()).optional()
+      headers: z.record(z.string(), z.string()).optional(),
+      timeoutMs: z.number().int().positive().optional()
     })
   )
 })
@@ -64,7 +67,7 @@ export default function registerHttpTools(api: unknown) {
               async execute(_, args, signal) {
                 const result = await client.callTool(
                   { name: tool.name, arguments: args as Record<string, unknown> },
-                  { signal }
+                  { signal, timeout: server.timeoutMs ?? DEFAULT_TOOL_CALL_TIMEOUT_MS }
                 )
                 const content = result.content.map((item) =>
                   item.type === 'text' || item.type === 'image'

@@ -64,6 +64,7 @@ interface PluginCatalogRowProps {
   readonly buttonLabel: string
   readonly pending: boolean
   readonly builtinBadgeLabel: string
+  readonly updateBadgeLabel?: string
   readonly skillsBadgeLabel?: string
   readonly mcpBadgeLabel?: string
   readonly onOpenDetail: (pluginId: string) => void
@@ -78,6 +79,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
   buttonLabel,
   pending,
   builtinBadgeLabel,
+  updateBadgeLabel,
   skillsBadgeLabel,
   mcpBadgeLabel,
   onOpenDetail,
@@ -106,7 +108,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                 alt={title}
                 loading="lazy"
                 decoding="async"
-                className="size-4 shrink-0 rounded object-contain"
+                className="size-4 shrink-0 rounded object-contain [color-scheme:light] dark:[color-scheme:dark]"
               />
             ) : (
               <PluginIcon
@@ -121,7 +123,9 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <SettingRowTitle className="font-medium wrap-anywhere">{title}</SettingRowTitle>
                 {!item.builtin && item.version && item.version !== '0.0.0' && (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{item.version}</span>
+                  <span className="max-w-full text-xs wrap-anywhere text-muted-foreground tabular-nums">
+                    v{item.version}
+                  </span>
                 )}
                 {item.builtin && (
                   <Badge
@@ -130,6 +134,7 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
                     {builtinBadgeLabel}
                   </Badge>
                 )}
+                {updateBadgeLabel && <Badge variant="secondary">{updateBadgeLabel}</Badge>}
                 {skillsBadgeLabel && (
                   <Badge
                     variant="secondary"
@@ -307,6 +312,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
             buttonLabel={entry.buttonLabel}
             pending={pendingIds.has(entry.item.id)}
             builtinBadgeLabel={builtinBadgeLabel}
+            updateBadgeLabel={
+              entry.item.official?.pending &&
+              t('extensions.install.official.update.pending', { version: entry.item.official.pending.version })
+            }
             skillsBadgeLabel={
               skillsCount > 0 ? t('settings.plugins.skillsCountBadge', { count: skillsCount }) : undefined
             }

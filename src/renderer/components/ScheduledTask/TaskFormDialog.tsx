@@ -1,15 +1,5 @@
 import { Bot, ChevronDown, CircleSlash } from 'lucide-react'
-import {
-  type ComponentType,
-  type FC,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { type ComponentType, type FC, type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -56,7 +46,7 @@ import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { getSessionWorkingDirectory, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -424,6 +414,11 @@ const TaskConversationPicker: FC<{
     swrOptions: { keepPreviousData: false }
   })
   const items = sessions?.items ?? []
+  const nameCounts = new Map<string, number>()
+  for (const session of items) {
+    const name = session.name || t('common.unnamed')
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  }
 
   return (
     <Select
@@ -435,11 +430,14 @@ const TaskConversationPicker: FC<{
       <SelectTrigger className="w-full" aria-label={t('agent.tasks.runMode.conversation.label')}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))]">
+      <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width) min-w-0">
         <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
         {items.map((session) => (
-          <SelectItem key={session.id} value={session.id}>
+          <SelectItem key={session.id} value={session.id} className="whitespace-normal break-all">
             {session.name || t('common.unnamed')}
+            {(nameCounts.get(session.name || t('common.unnamed')) ?? 0) > 1 && getSessionWorkingDirectory(session) && (
+              <span className="ml-2 text-muted-foreground">{getSessionWorkingDirectory(session)}</span>
+            )}
           </SelectItem>
         ))}
       </SelectContent>
@@ -541,15 +539,17 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const [polishing, setPolishing] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [initialAgentId, setInitialAgentId] = useState<string | null>(null)
-  const wasOpenRef = useRef(false)
-  const initialDraftRef = useRef<TaskDraftSnapshot | null>(null)
+  const [wasOpen, setWasOpen] = useState(false)
+  const [initialDraft, setInitialDraft] = useState<TaskDraftSnapshot | null>(null)
   const { data: workspaces, refetch: refetchWorkspaces } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetchWorkspaces())
 
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
+  // Filled in while rendering, not in an effect: the prompt field picks preview or edit from its first value.
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
       const draft = task ? taskToDraftSnapshot(task) : null
-      initialDraftRef.current = draft
+      setInitialDraft(draft)
       const defaultAgentId = task?.agentId ?? (agents.length === 1 ? agents[0].id : null)
       setInitialAgentId(defaultAgentId)
       setAgentId(defaultAgentId)
@@ -565,8 +565,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setConfirmDiscard(false)
       setPromptPreviewKey((key) => key + 1)
     }
-    wasOpenRef.current = open
-  }, [agents, open, task])
+  }
 
   const availableChannels = useMemo(
     () => (agentId ? rawChannels.map(toChannelInfo).filter((channel) => channel.agentId === agentId) : []),
@@ -593,9 +592,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const trigger = useMemo(() => formStateToTrigger(schedule), [schedule])
   const unchangedExistingSchedule =
     props.task !== undefined &&
-    scheduleInputsEqual(schedule, initialDraftRef.current?.schedule ?? taskToDraftSnapshot(props.task).schedule)
+    scheduleInputsEqual(schedule, initialDraft?.schedule ?? taskToDraftSnapshot(props.task).schedule)
   const resolvedTrigger = trigger ?? (unchangedExistingSchedule ? props.task?.trigger : null)
-  const initialDraft = initialDraftRef.current
   const hasDraft =
     agentId !== initialAgentId ||
     name !== (initialDraft?.name ?? '') ||
@@ -628,19 +626,19 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
 
       let saved: boolean
       if (props.task) {
-        const initialDraft = initialDraftRef.current ?? taskToDraftSnapshot(props.task)
+        const baseline = initialDraft ?? taskToDraftSnapshot(props.task)
         const updates: AgentTaskPatch = {}
 
-        if (name !== initialDraft.name) updates.name = name.trim()
-        if (prompt !== initialDraft.prompt) updates.prompt = prompt.trim()
-        if (schedule.timeoutMinutes !== initialDraft.schedule.timeoutMinutes) {
+        if (name !== baseline.name) updates.name = name.trim()
+        if (prompt !== baseline.prompt) updates.prompt = prompt.trim()
+        if (schedule.timeoutMinutes !== baseline.schedule.timeoutMinutes) {
           updates.timeoutMinutes = timeoutMinutes
         }
-        if (workspaceId !== initialDraft.workspaceId) updates.workspace = workspace
-        if (reuseSession !== initialDraft.reuseSession) updates.reuseSession = reuseSession
-        if (reuseSession && reuseSessionId !== initialDraft.reuseSessionId) updates.reuseSessionId = reuseSessionId
-        if (!stringArraysEqual(channelIds, initialDraft.channelIds)) updates.channelIds = channelIds
-        if (!scheduleInputsEqual(schedule, initialDraft.schedule)) {
+        if (workspaceId !== baseline.workspaceId) updates.workspace = workspace
+        if (reuseSession !== baseline.reuseSession) updates.reuseSession = reuseSession
+        if (reuseSession && reuseSessionId !== baseline.reuseSessionId) updates.reuseSessionId = reuseSessionId
+        if (!stringArraysEqual(channelIds, baseline.channelIds)) updates.channelIds = channelIds
+        if (!scheduleInputsEqual(schedule, baseline.schedule)) {
           const nextTrigger = preserveCompatibleTriggerMetadata(props.task.trigger, resolvedTrigger)
           if (!triggersEqual(nextTrigger, props.task.trigger)) updates.trigger = nextTrigger
         }
@@ -665,6 +663,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   }, [
     agentId,
     channelIds,
+    initialDraft,
     name,
     onOpenChange,
     prompt,

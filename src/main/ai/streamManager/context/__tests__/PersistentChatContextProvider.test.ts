@@ -11,6 +11,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { assistantDataService } from '@data/services/AssistantService'
 import { fileRefService } from '@data/services/FileRefService'
 import { messageService } from '@data/services/MessageService'
+import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
@@ -18,7 +19,7 @@ import type { FileEntryId } from '@shared/data/types/file'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
 
-import { prefixUserMessageTimestamps } from '../../../messages/messageRules'
+import { prefixUserMessageTimestamps, toModelMessages } from '../../../messages/messageRules'
 import { startAiChildTurnSpan } from '../../../observability'
 import { AiStreamAdmissionError } from '../../admission'
 import { PersistenceListener } from '../../listeners/PersistenceListener'
@@ -26,6 +27,7 @@ import type { StreamListener } from '../../types'
 import type { MainSteerContinuationRequest } from '../dispatch'
 import type * as ModelResolution from '../modelResolution'
 import { resolveAssistantModelId, resolveModels, resolvePersistentSiblingsGroupId } from '../modelResolution'
+import { TemporaryChatContextProvider } from '../TemporaryChatContextProvider'
 
 // Stub model resolution + tracing so the test drives the REAL DB history path
 // (`createUserMessageWithPlaceholders` → `getPathToNode`) without provider/model
@@ -183,6 +185,62 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
       const createdAt = metadataCreatedAt(m)
       expect(typeof createdAt).toBe('string')
       expect(new Date(createdAt as string).getTime()).not.toBeNaN()
+    }
+  })
+
+  it.each([{ parts: [] }, { parts: [{ type: 'step-start' as const }] }])(
+    'does not replay a question stopped before an answer when the next user message arrives (%j)',
+    async ({ parts }) => {
+      messageService.finalizeAssistantMessage('a1', { status: 'paused', data: { parts } })
+      const prepared = await provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Say hello in one short sentence.' }]
+        },
+        { hasLiveStream: false }
+      )
+
+      expect(await toModelMessages(prepared.models[0].request.messages!)).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'Say hello in one short sentence.' }] }
+      ])
+      expect(messageService.getById('u1').data.parts).toEqual([{ type: 'text', text: 'first question' }])
+      expect(messageService.getById('a1').status).toBe('paused')
+    }
+  )
+
+  it('omits a cold-stopped question from temporary chat requests without deleting its transcript', async () => {
+    const topic = temporaryChatService.createTopic({ name: 'Stopped temporary chat' })
+    try {
+      temporaryChatService.appendMessage(topic.id, {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Describe twenty road-trip stops.' }] }
+      })
+      temporaryChatService.appendMessage(topic.id, { role: 'assistant', status: 'paused', data: { parts: [] } })
+      const prepared = await new TemporaryChatContextProvider().prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: topic.id,
+          mentionedModelIds: [MODEL_ID],
+          userMessageParts: [{ type: 'text', text: 'Say hello in one short sentence.' }]
+        },
+        { hasLiveStream: false }
+      )
+
+      expect(await toModelMessages(prepared.models[0].request.messages!)).toEqual([
+        { role: 'user', content: [{ type: 'text', text: 'Say hello in one short sentence.' }] }
+      ])
+      expect(temporaryChatService.listMessages(topic.id).map((entry) => entry.status)).toEqual([
+        'success',
+        'paused',
+        'success'
+      ])
+    } finally {
+      temporaryChatService.deleteTopic(topic.id)
     }
   })
 

@@ -508,7 +508,7 @@ const ChatContentInner: FC<InnerProps> = ({
     ]
   )
   const composer = (
-    <ChatComposerStateProvider value={composerState}>
+    <ChatComposerStateProvider topicId={topic.id} value={composerState}>
       {runtime.shouldRenderHomeComposer ? (
         <ChatComposerSlot
           placement="home"

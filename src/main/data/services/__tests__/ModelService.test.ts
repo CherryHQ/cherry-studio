@@ -14,14 +14,20 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
+import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { LocalModelSeeder } from '@data/db/seeding/seeders/LocalModelSeeder'
+import { assistantDataService } from '@data/services/AssistantService'
 import { modelService, UPDATE_MODEL_FIELD_MAP } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import type * as ProviderRegistryServiceModule from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
-import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
+import {
+  encodeReasoningInvocation,
+  resolveReasoningInvocation,
+  resolveSelection
+} from '@main/ai/utils/reasoningSerializers'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
 import { ErrorCode } from '@shared/data/api/errors'
 import { MODELS_DELETE_MAX_IDS, type UpdateModelDto } from '@shared/data/api/schemas/models'
@@ -31,7 +37,8 @@ import {
   CHERRYAI_PROVIDER_ID
 } from '@shared/data/presets/cherryai'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
-import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema } from '@shared/data/types/model'
+import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
+import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema, type RuntimeReasoning } from '@shared/data/types/model'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -718,6 +725,93 @@ describe('ModelService.create', () => {
       expect(model.reasoning?.controls).toEqual(controls)
       expect(model.reasoning?.selectableEfforts).toEqual(['low', 'medium', 'high'])
     }
+  })
+
+  it('persists providerReasoning controls without turning catalog defaultEffort into a user override (#24476)', () => {
+    const registryData = {
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const controls: NonNullable<RuntimeReasoning['controls']> = [
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ]
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          providerReasoning: { controls: [...controls] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.presetModelId).toBeNull()
+    expect(stored.reasoning?.controls).toEqual(controls)
+    expect(stored.reasoning?.defaultEffort).toBeUndefined()
+    expect(created.userDefaultReasoningEffort).toBeUndefined()
+    expect(created.reasoning?.selectableEfforts).toEqual(['max', 'xhigh', 'high', 'medium', 'low', 'minimal'])
+    expect(created.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', created)).toBe('default')
+
+    // Saving and clearing a user override round-trips without losing the stored provider controls.
+    const updated = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: 'low' } })
+    expect(updated.userDefaultReasoningEffort).toBe('low')
+    expect(updated.reasoning?.controls).toEqual(controls)
+    expect(resolveSelection('default', updated)).toBe('low')
+
+    const cleared = modelService.update('openrouter', 'stealth/crouton-alpha', { reasoning: { defaultEffort: null } })
+    expect(cleared.userDefaultReasoningEffort).toBeUndefined()
+    expect(cleared.reasoning?.controls).toEqual(controls)
+    expect(cleared.reasoning?.defaultEffort).toBe('max')
+    expect(resolveSelection('default', cleared)).toBe('default')
+  })
+
+  it('leaves the descriptor to the catalog when the registry authors the model', () => {
+    const registryReasoning: RuntimeReasoning = {
+      controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+      selectableEfforts: ['low', 'medium', 'high']
+    }
+    const registryData = {
+      providerModel: {
+        id: createUniqueModelId('openrouter', 'acme/thinker'),
+        providerId: 'openrouter',
+        apiModelId: 'acme/thinker',
+        name: 'Acme Thinker',
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false,
+        reasoning: registryReasoning
+      },
+      presetModel: null,
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    }
+    resolveModelMock.mockReturnValue(registryData)
+    dbh.db.insert(userProviderTable).values(providerRow('openrouter', 'OpenRouter')).run()
+
+    const [created] = modelService.create([
+      {
+        dto: {
+          providerId: 'openrouter',
+          modelId: 'acme/thinker',
+          providerReasoning: { controls: [{ kind: 'effort', values: ['high', 'max'] }] }
+        },
+        registryData
+      }
+    ])
+
+    const stored = dbh.db.select().from(userModelTable).where(eq(userModelTable.id, created.id)).get()!
+    expect(stored.reasoning).toBeNull()
+    expect(created.reasoning?.controls).toEqual(registryReasoning.controls)
   })
 
   it('null DTO fields do not clobber preset during merge', async () => {
@@ -2503,6 +2597,101 @@ describe('ModelService — deleting a model an agent runs on', () => {
       { endpoint: '/agents', kind: 'projection' },
       { endpoint: '/agents/:agentId' }
     ])
+  })
+})
+
+describe('ModelService — deleting the saved compression model', () => {
+  const dbh = setupTestDatabase()
+  const modelId = createUniqueModelId('openai', 'gpt-4o')
+  const compressModelPrefKey = 'chat.context_settings.compress.model_id'
+
+  it.each([
+    ['delete', () => modelService.delete('openai', 'gpt-4o')],
+    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
+  ])(
+    '%s clears chat.context_settings.compress.model_id and matching assistant compression overrides',
+    async (_, deleteModel) => {
+      await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+      await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+      await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: modelId })
+      const assistant = assistantDataService.create({
+        name: 'Editor',
+        settings: {
+          ...DEFAULT_ASSISTANT_SETTINGS,
+          contextSettings: { compress: { enabled: true, modelId, thresholdPercent: 65 } }
+        }
+      })
+
+      deleteModel()
+
+      expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
+        enabled: true,
+        modelId: null,
+        thresholdPercent: 65
+      })
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/assistants', kind: 'projection', entityIds: [assistant.id] },
+        { endpoint: '/assistants/:id', entityIds: [assistant.id] }
+      ])
+      const row = dbh.db
+        .select({ value: preferenceTable.value })
+        .from(preferenceTable)
+        .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+        .get()
+      expect(row?.value).toBeNull()
+    }
+  )
+
+  it('leaves chat.context_settings.compress.model_id untouched when deleting a different model', async () => {
+    const otherModelId = createUniqueModelId('openai', 'gpt-5')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
+
+    modelService.delete('openai', 'gpt-4o')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(row?.value).toBe(otherModelId)
+  })
+
+  it('preserves trailing whitespace identity when comparing compression model ids', async () => {
+    const paddedModelId = createUniqueModelId('openai', 'gpt-4o ')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }),
+        modelRow('openai', 'gpt-4o ', { id: paddedModelId, name: 'GPT-4o padded' })
+      ])
+    await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
+
+    modelService.delete('openai', 'gpt-4o')
+
+    const afterUnpaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
+
+    modelService.delete('openai', 'gpt-4o ')
+
+    const afterPaddedDelete = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, compressModelPrefKey)))
+      .get()
+    expect(afterPaddedDelete?.value).toBeNull()
   })
 })
 

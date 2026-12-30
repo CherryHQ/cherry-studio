@@ -609,7 +609,7 @@
           "CommandOrControl",
           "N"
         ],
-        "when": "!input.focused"
+        "when": "!input.focused || composer.empty"
       }
     },
     {
@@ -997,7 +997,7 @@
     }
   ],
   "providers": {
-    "version": "58f620cbc1caf47f",
+    "version": "7dc81364b9218131",
     "count": 71,
     "entries": [
       {

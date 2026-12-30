@@ -1892,10 +1892,9 @@ export class MessageService {
         )
       }
 
-      const descendantIds = cascade ? this.getDescendantIdsTx(tx, id) : []
+      const descendantIds = this.getDescendantIdsTx(tx, id)
       let deletedIds: string[]
       let reparentedIds: string[] | undefined
-      let contextChangedIds: string[] = []
       let newActiveNodeId: string | null | undefined
 
       // Where the fallback starts descending once the rows are gone.
@@ -1947,10 +1946,8 @@ export class MessageService {
         const contextIndex = group.findIndex((member) => member.id === id)
         const successor = contextIndex < 0 ? undefined : (group[contextIndex + 1] ?? group[contextIndex - 1])
         if (successor) fallbackAnchorId = successor.id
-        if (isContextReply) {
-          contextChangedIds = this.getDescendantIdsTx(tx, id)
-          this.clearContextAnchorsTx(tx, contextChangedIds)
-        }
+        // Every surviving descendant loses an ancestor, even when no sibling inherits the conversation.
+        this.clearContextAnchorsTx(tx, descendantIds)
         reparentedIds = this.reparentChildrenTx(tx, [message], successor?.id)
 
         deletedIds = [id]
@@ -1990,7 +1987,7 @@ export class MessageService {
       return {
         topicId: message.topicId,
         deletedIds,
-        contextChangedIds,
+        contextChangedIds: cascade ? [] : descendantIds,
         reparentedIds: reparentedIds?.length ? reparentedIds : undefined,
         newActiveNodeId
       }

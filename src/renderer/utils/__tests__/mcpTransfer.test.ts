@@ -93,19 +93,29 @@ describe('MCP export transfer', () => {
     })
   })
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('preserves manual HTTP servers named %s', (name) => {
-    const manual = server(name, { type: 'streamableHttp', baseUrl: 'https://example.org/mcp', installSource: 'manual' })
-    expect(isExportableMcpServer(manual)).toBe(true)
-    expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird'])(
+    'preserves manual HTTP servers named %s',
+    (name) => {
+      const manual = server(name, {
+        type: 'streamableHttp',
+        baseUrl: 'https://example.org/mcp',
+        installSource: 'manual'
+      })
+      expect(isExportableMcpServer(manual)).toBe(true)
+      expect(isExportableMcpServer({ ...manual, installSource: 'builtin' })).toBe(false)
+    }
+  )
 
-  it.each(['@cherry/kling', '@cherry/kling-cn'])('rejects %s as an in-memory implementation', (name) => {
-    const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
-    expect(result.success).toBe(false)
-    const message = result.error?.issues[0].message
-    expect(message).toContain('built-in MCP preset that only supports the HTTP')
-    expect(message).not.toContain('not a builtin MCP server')
-  })
+  it.each(['@cherry/empiriolabs', '@cherry/kling', '@cherry/kling-cn', '@cherry/hypepaper', '@cherry/supabird'])(
+    'rejects %s as an in-memory implementation',
+    (name) => {
+      const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
+      expect(result.success).toBe(false)
+      const message = result.error?.issues[0].message
+      expect(message).toContain('built-in MCP preset that only supports the HTTP')
+      expect(message).not.toContain('not a builtin MCP server')
+    }
+  )
 
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
@@ -283,6 +293,40 @@ describe('MCP export transfer', () => {
 
   it('rejects configuration that cannot pass the unchanged strict importer', () => {
     expect(() => serializeMcpServersForExport([server('bad', { timeout: NaN })])).toThrow()
+  })
+
+  it('exports public oauth configuration while stripping clientSecret and empty oauth objects', () => {
+    const payload = JSON.parse(
+      serializeMcpServersForExport([
+        server('oauth-public', {
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: {
+            clientId: 'cid-1',
+            clientSecret: 'do-not-export',
+            callbackPort: 8080,
+            scopes: 'read write',
+            authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+          }
+        }),
+        server('oauth-secret-only', {
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp2.example.com/mcp',
+          oauth: {
+            clientSecret: 'only-secret'
+          }
+        })
+      ])
+    )
+
+    expect(payload.mcpServers['oauth-public'].oauth).toEqual({
+      clientId: 'cid-1',
+      callbackPort: 8080,
+      scopes: 'read write',
+      authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+    })
+    expect(payload.mcpServers['oauth-secret-only']).not.toHaveProperty('oauth')
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
   })
 })
 

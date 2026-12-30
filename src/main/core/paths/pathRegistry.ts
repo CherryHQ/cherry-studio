@@ -307,6 +307,7 @@ export function buildPathRegistry() {
     'feature.agents.forks': path.join(appUserDataData, 'Agents', '.forks'), // owned fork snapshots; retained for Pi lineage
     'feature.agents.system_workspaces': path.join(appUserDataData, 'Agents', 'system'), // app-owned session workspaces
     'feature.agents.projects': path.join(CHERRY_HOME, 'projects'), // user-created empty project directories
+    'feature.agents.workspace_icon_cache': path.join(appUserData, 'Cache', 'WorkspaceIcons'),
     'feature.agents.builtin': path.join(appRootResources, 'builtin-agents'), // bundled agent templates (read-only)
     'feature.agents.assistant.manifest.file': path.join(
       appRootResources,
@@ -318,6 +319,7 @@ export function buildPathRegistry() {
     // Plugins: disposable cache, private data (`PLUGIN_DATA`), user-owned assets, immutable packages, and install staging
     'feature.plugins.cache': path.join(appUserData, 'Cache', 'Plugins'),
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
+    'feature.plugins.legacy_worktrees': path.join(appUserDataData, 'Plugins', 'builtin.vcs', 'worktrees'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.user_assets.worktrees': path.join(CHERRY_HOME, 'worktrees'),
     'feature.plugins.user_assets.repos': path.join(CHERRY_HOME, 'repos'),
@@ -456,6 +458,7 @@ export function buildPathRegistry() {
     'external.glm_acp.config': path.join(sysHome, '.config', 'glm-acp-agent'),
     'external.cline.data': path.join(sysHome, '.cline', 'data'),
     'external.kilo.config': path.join(sysHome, '.config', 'kilo'),
+    'external.mimocode.config': path.join(sysHome, '.config', 'mimocode'),
     'external.goose.config': isWin
       ? path.join(sysHome, 'AppData', 'Roaming', 'Block', 'goose', 'config')
       : path.join(sysHome, '.config', 'goose'),
@@ -612,11 +615,14 @@ const NO_ENSURE = [
   'feature.agents.system_workspaces',
   // Materialized lazily only when the user creates an empty project inside it.
   'feature.agents.projects',
+  // Only the icon cache writer creates this directory. A lookup must stay read-only.
+  'feature.agents.workspace_icon_cache',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.
   'feature.plugins.cache',
   'feature.plugins.data',
+  'feature.plugins.legacy_worktrees',
   'feature.plugins.user_assets',
   'feature.plugins.user_assets.worktrees',
   'feature.plugins.user_assets.repos',

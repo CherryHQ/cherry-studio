@@ -70,14 +70,12 @@ function observeModelPickerFit(frame: HTMLElement, actions: HTMLElement) {
   function measure() {
     if (!frame.clientWidth || !actions.querySelector('[data-composer-model-picker]')) return
 
-    // Probe the expanded model button so the label can return when toolbar space is freed.
-    frame.removeAttribute(ICON_ONLY_ATTRIBUTE)
+    // Probe the expanded model button only when collapsed so wide toolbars avoid write-then-read thrashing.
+    if (frame.hasAttribute(ICON_ONLY_ATTRIBUTE)) frame.removeAttribute(ICON_ONLY_ATTRIBUTE)
     const editor = actions.closest('[data-composer-compact-row]')?.querySelector('[data-composer-editor-frame]')
     const clipsControls = [actions, ...fitGroups()].some((group) => group.scrollWidth > group.clientWidth + 1)
-    frame.toggleAttribute(
-      ICON_ONLY_ATTRIBUTE,
-      clipsControls || (!!editor && editor.clientWidth < MIN_INLINE_EDITOR_WIDTH)
-    )
+    const shouldCollapse = clipsControls || (!!editor && editor.clientWidth < MIN_INLINE_EDITOR_WIDTH)
+    if (shouldCollapse) frame.setAttribute(ICON_ONLY_ATTRIBUTE, '')
   }
 
   function scheduleMeasurement() {
@@ -101,7 +99,8 @@ function observeModelPickerFit(frame: HTMLElement, actions: HTMLElement) {
   })
   mutationObserver.observe(actions, { childList: true, characterData: true, subtree: true })
   observeFitGroups()
-  measure()
+  // Defer initial and Activity-reappear probes to rAF so layout commits never force synchronous reflows.
+  scheduleMeasurement()
 
   return () => {
     cancelAnimationFrame(animationFrame)
