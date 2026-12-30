@@ -33,6 +33,25 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 
 在 `extensions.com.cherryai.studio` 中声明桌面端和 SDK 的版本范围以及 `hostAccess`。命令行工具和宿主会离线校验这些字段，并检查各版本范围是否有解。官方扩展接受指向指定仓库和路径的 `schema-v1.<minor>.<patch>` 标签 URL。可选元数据放在同级命名空间。动作和提供方在 `setup(ctx)` 中注册。使用现有 API 修改动作或页面时，只需发布插件。若要新增宿主 API 或插槽，桌面端需先提供支持，插件也要相应提高最低版本要求。
 
+## 准备插件介绍
+
+官方插件与社区插件采用同一种源码布局。无论插件在独立仓库还是在工作区内，都把文档放在 `plugin.json` 旁边。可参考 [GitHub 插件](../../../../plugins/github/README.md)及其[版本历史](../../../../plugins/github/CHANGELOG.md)。
+
+```text
+my-plugin/
+  plugin.json
+  README.md
+  README.zh.md
+  CHANGELOG.md
+  CHANGELOG.zh.md
+```
+
+每份 README 以纯文本 `# 标题` 开头（最多 80 个字符），空一行后写简介（最多 280 个字符）。在下方说明前置条件和第一个使用场景。两个语言版本互相链接。每份 README 不超过 32 KiB，每份更新记录不超过 256 KiB。
+
+用 `## 1.1.0` 这样的二级标题标注真实插件版本，从新到旧排列。每个版本用段落或列表说明改动。中英文记录都从清单版本开始，覆盖同一组版本。
+
+运行 `pnpm plugin:validate plugins/github` 或 `pnpm plugin:validate --community /path/to/my-plugin`。传入清单文件时仅检查清单。打包时单独传入构建产物，四份 Markdown 保留在源码仓库。官方发布记录 `repository.directory` 和源码提交，使每个版本能链接到对应的文档。官方流程在构建前和发布到 npm 前均检查两种语言。
+
 ## 本地演练
 
 在干净的仓库根目录运行以下命令。演练从清单 ID 选择插件，用正式构建脚本生成压缩包，再通过本地 Git 仓库、临时签名密钥和模拟的 npm 与 HTTP 端点验证发布、重试及撤销。不会改动线上仓库，也不会授予安装权限。

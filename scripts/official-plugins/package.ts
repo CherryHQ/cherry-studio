@@ -36,11 +36,15 @@ import {
   parseCommunityManifest
 } from '../../src/main/features/plugins/package/official/manifest'
 
-export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string) {
+export function npmMetadata(target: { pluginId: string; version: string }, sourceSha?: string, directory?: string) {
   return {
     name: npmPackage(target),
     version: target.version,
-    repository: { type: 'git', url: 'git+https://github.com/CherryHQ/cherry-studio.git' },
+    repository: {
+      type: 'git',
+      url: 'git+https://github.com/CherryHQ/cherry-studio.git',
+      ...(directory && { directory })
+    },
     cherrySource: sourceSha
   }
 }
@@ -73,13 +77,13 @@ function inspectPackage(bytes: Uint8Array, channel: PackageChannel, integrity?: 
     : inspectReleaseArchive(bytes, integrity)
 }
 
-async function pack(files: Map<string, Buffer>, channel: PackageChannel) {
+async function pack(files: Map<string, Buffer>, channel: PackageChannel, directory?: string) {
   const manifest =
     channel === 'community' ? validateFiles(files, parseCommunityManifest) : validateFiles(files, parseOfficialManifest)
   const metadata =
     channel === 'community'
       ? { name: communityPackage(manifest.pluginId), version: manifest.version }
-      : npmMetadata(manifest, process.env.GITHUB_SHA)
+      : npmMetadata(manifest, process.env.GITHUB_SHA, directory)
   const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
   try {
     writePackFile(join(cwd, 'package.json'), JSON.stringify(metadata))
@@ -127,7 +131,12 @@ export function readRegularFile(path: string, limit: number) {
 }
 
 /** Read a completed, local build tree. Downloaded packages go directly to the byte verifier. */
-export async function packageDirectory(root: string, output: string, channel: PackageChannel = 'official') {
+export async function packageDirectory(
+  root: string,
+  output: string,
+  channel: PackageChannel = 'official',
+  directory?: string
+) {
   const files = new Map<string, Buffer>()
   const guard = entryGuard(channel)
   let remaining = maxArchiveBytes
@@ -151,7 +160,7 @@ export async function packageDirectory(root: string, output: string, channel: Pa
   if (realpathSync.native(root) !== realpathSync.native(build))
     throw new Error('Expected a package directory without links')
   visit(build, '', 0)
-  const packed = await pack(files, channel)
+  const packed = await pack(files, channel, directory)
   mkdirSync(output, { recursive: true })
   const path = join(output, 'package.tgz')
   const staging = mkdtempSync(join(output, '.pack-'))
