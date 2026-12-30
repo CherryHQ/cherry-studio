@@ -39,7 +39,8 @@ projects; compilers run serially. Local Vitest defaults to two workers, overrida
 through the direct Vitest command or project wrappers' `--maxWorkers` option.
 
 Required workspace packages, including sandbox, are prepared before typechecks and tests.
-CI computes the workspace cache key before installation, excluding `dist` and `node_modules`.
+CI computes the workspace cache key before installation from the paths and contents of Git-tracked
+build inputs, excluding `dist` and `node_modules`. Renaming an input invalidates the cache.
 It restores cached exports or builds on a miss, then sets `VALIDATION_WORKSPACE_PREPARED=true`
 so later groups reuse them in the same job. Unprepared local validation still builds them.
 Do not run Electron development and Node tests concurrently in one

@@ -45,9 +45,7 @@ runs:
       id: workspace-key
       if: inputs.build-workspace == 'true'
       shell: bash
-      env:
-        INPUT_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.node-version', 'package.json', 'tsconfig*.json', 'patches/**', 'scripts/validation/postinstall.mjs', 'packages/agent-runtime*/**', 'packages/remote-protocol/**', 'packages/gen-ui-protocol/**', 'packages/remote-transport/**', 'packages/sandbox/**', 'native/system-speech/**', '!**/dist/**', '!**/node_modules/**') }}
-      run: echo "key=validation-workspace-v2-$RUNNER_OS-$RUNNER_ARCH-$INPUT_HASH" >> "$GITHUB_OUTPUT"
+      run: node scripts/validation/workspaceCacheKey.mjs >> "$GITHUB_OUTPUT"
     - name: Install dependencies
       shell: bash
       env:
