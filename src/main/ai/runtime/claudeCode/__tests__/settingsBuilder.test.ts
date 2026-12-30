@@ -2504,12 +2504,19 @@ describe('buildClaudeCodeSessionSettings', () => {
     })
 
     // Claude Code keeps `cd` between Bash calls and reports the directory only to the hook.
-    it('judges a relative move from the directory the hook reports, in both approval paths', async () => {
+    it('judges moves and overwrites from the directory the hook reports, in both approval paths', async () => {
       const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'cherry-claude-move-')))
       const workspace = path.join(root, 'workspace')
       const outside = path.join(root, 'outside')
+      const agentData = path.join(root, 'agents', 'agent-1')
       await mkdir(path.join(workspace, 'sub'), { recursive: true })
       await mkdir(outside)
+      await mkdir(agentData, { recursive: true })
+      for (const directory of [workspace, outside, agentData]) await writeFile(path.join(directory, 'kept.txt'), 'kept')
+      const getPath = mocks.applicationGetPath.getMockImplementation()!
+      mocks.applicationGetPath.mockImplementation((key: string, filename?: string) =>
+        key === 'feature.agents.data' ? path.dirname(agentData) : getPath(key, filename)
+      )
       mocks.createToolPolicySnapshot.mockResolvedValue({
         resolve: vi.fn(() => undefined),
         isDisabled: vi.fn(() => false),
@@ -2555,7 +2562,14 @@ describe('buildClaudeCodeSessionSettings', () => {
         expect(await run('mv a b', outside, 'tu-move-outside')).toEqual(['ask', 'ask'])
         expect(await run('mv ../a .', path.join(workspace, 'sub'), 'tu-move-sub')).toEqual(['allow', 'allow'])
         expect(await run(`mv ${outside}/a .`, workspace, 'tu-move-absolute')).toEqual(['ask', 'ask'])
+
+        expect(await run('ls > kept.txt', outside, 'tu-overwrite-outside')).toEqual(['ask', 'ask'])
+        expect(await run(`cp sub/a ${outside}/kept.txt`, workspace, 'tu-overwrite-absolute')).toEqual(['ask', 'ask'])
+        expect(await run('ls > new.txt', outside, 'tu-new-file')).toEqual(['allow', 'allow'])
+        expect(await run('ls > ../kept.txt', path.join(workspace, 'sub'), 'tu-inside')).toEqual(['allow', 'allow'])
+        expect(await run(`ls > ${agentData}/kept.txt`, workspace, 'tu-agent-data')).toEqual(['allow', 'allow'])
       } finally {
+        mocks.applicationGetPath.mockImplementation(getPath)
         await rm(root, { recursive: true, force: true })
       }
     })

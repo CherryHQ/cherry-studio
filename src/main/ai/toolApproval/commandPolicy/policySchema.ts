@@ -17,7 +17,8 @@ export const COMMAND_DETECTORS = [
   'download-to-shell',
   'inline-interpreter',
   'git-executable-configuration',
-  'outside-workspace-move'
+  'outside-workspace-move',
+  'outside-workspace-overwrite'
 ] as const
 const selector = z.discriminatedUnion('kind', [
   z.strictObject({

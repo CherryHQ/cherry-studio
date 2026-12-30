@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "2026-12-29.1",
+  "revision": "2026-12-29.2",
   "auto": {
     "defaultDecision": "allow",
     "incompleteAnalysisDecision": "ask"
@@ -157,6 +157,15 @@
       },
       "effect": "ask",
       "reasonCode": "outside-workspace-move"
+    },
+    {
+      "id": "outside-workspace-overwrite",
+      "selector": {
+        "kind": "detector",
+        "name": "outside-workspace-overwrite"
+      },
+      "effect": "ask",
+      "reasonCode": "outside-workspace-overwrite"
     },
     {
       "id": "privilege-escalation",

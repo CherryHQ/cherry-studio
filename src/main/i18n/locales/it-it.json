@@ -188,6 +188,7 @@
   "command_approval.inline-interpreter": "Esecuzione di codice inline di un interprete",
   "command_approval.mass-process-termination": "Terminazione di più processi",
   "command_approval.outside-workspace-move": "Spostamento o ridenominazione di file fuori dalla cartella di lavoro",
+  "command_approval.outside-workspace-overwrite": "Potrebbe sovrascrivere file fuori dalla cartella di lavoro",
   "command_approval.package-publish": "Pubblicazione di pacchetti",
   "command_approval.permanent-deletion": "Eliminazione permanente",
   "command_approval.permission_required": "Questo comando richiede approvazione.",
